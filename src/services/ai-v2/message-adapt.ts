@@ -44,7 +44,7 @@ export function adaptedKeepsContent(original: string, adapted: string): { ok: tr
 }
 
 export const MESSAGE_ADAPT_SYSTEM = [
-  "Você ajusta uma mensagem pronta de atendimento para a conversa em curso, antes de ela ser enviada ao cliente pelo WhatsApp.",
+  "Você ajusta uma mensagem pronta de atendimento para a conversa em andamento, antes de ela ser enviada ao cliente pelo WhatsApp.",
   "Pode: trocar a saudação e o tratamento, ligar o começo ao que o cliente acabou de dizer, tirar trechos que claramente não se aplicam a ele e reordenar para responder primeiro o que ele perguntou.",
   "Não pode: acrescentar informação, mudar ou tirar links, números, datas, valores, prazos ou passos, nem prometer nada que a mensagem não diz.",
   "Mantenha o tom e a formatação do WhatsApp (*negrito*, listas). Responda só com o texto final da mensagem, sem comentários.",

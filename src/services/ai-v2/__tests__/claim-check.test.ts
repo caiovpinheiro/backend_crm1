@@ -4,6 +4,10 @@ vi.mock("@/services/ai/provider", () => ({ generateWithTools: vi.fn() }));
 
 import { buildClaimCheckInput, claimBackedByProductCard, claimFoundInSources, claimParaphrasesClient, notAFactClaim, parseClaimCheck, worthClaimCheck } from "../claim-check";
 
+// Vocabulário da Cruzeiro, passado por parâmetro (o motor não tem termo de ramo).
+const VERIFIABLE = ["ead", "semipresencia*", "semestre*", "reconhecid*", "mec", "certificad*", "diploma", "bolsa*", "emprego*", "salario*"];
+const EQV = [["isento", "isenta", "isentos", "isentas", "isenção", "não tem taxa", "não há taxa", "não existe taxa", "não cobra taxa", "sem taxa"]];
+
 describe("checagem por modelo — auxiliares", () => {
   it("só confere resposta com conteúdo", () => {
     expect(worthClaimCheck("Por nada!")).toBe(false);
@@ -67,11 +71,23 @@ describe("linguagem de conversa não é afirmação de fato", () => {
   });
 
   it("com característica verificável continua sendo conferida", () => {
-    expect(notAFactClaim("Boa escolha! É uma graduação EAD de 4 semestres")).toBe(false);
+    expect(notAFactClaim("Boa escolha! É uma graduação EAD de 4 semestres", VERIFIABLE)).toBe(false);
     expect(notAFactClaim("Ótima escolha, e a matrícula é isenta")).toBe(false);
     expect(notAFactClaim("Consigo sim, garanto o desconto até sexta")).toBe(false);
     expect(notAFactClaim("Vou te mandar o formulário, que leva 2 minutos")).toBe(false);
     expect(notAFactClaim("O curso tem estágio obrigatório")).toBe(false);
+  });
+});
+
+describe("notAFactClaim: termos do negócio vêm da configuração", () => {
+  it("sem configuração, EAD/semestres sem número não forçam conferência; com a lista, sim", () => {
+    const frase = "Que bom, é uma boa escolha, esse EAD de semestres fica bem leve";
+    expect(notAFactClaim(frase)).toBe(true);
+    expect(notAFactClaim(frase, VERIFIABLE)).toBe(false);
+  });
+  it("o reconhecimento pelo MEC só é verificável pela lista", () => {
+    expect(notAFactClaim("Consigo, sim, explicar: o diploma é reconhecido pelo MEC", VERIFIABLE)).toBe(false);
+    expect(notAFactClaim("Consigo, sim, explicar: o selo é reconhecido pelo órgão")).toBe(true);
   });
 });
 
@@ -85,14 +101,31 @@ describe("checador recebe as regras inteiras", () => {
 });
 
 describe("afirmação sustentada pelo cartão do produto", () => {
-  const cards = ["🎁 Matrícula isenta\nDe R$ 173,50 por R$ 121,45 ao mês", "Taxa de matrícula: *R$99,00*"];
+  const cards = ["🎓 *Administração*\n🎁 Matrícula isenta\nDe R$ 173,50 por R$ 121,45 ao mês", "Taxa de matrícula: *R$99,00*"];
   it("isenção e valores do cartão passam; valor que o cartão não traz, não", () => {
-    expect(claimBackedByProductCard("a matrícula de Administração é isenta", cards)).toBe(true);
-    expect(claimBackedByProductCard("a taxa de matrícula é R$ 99,00", cards)).toBe(true);
-    expect(claimBackedByProductCard("fica R$ 121,45 por mês", cards)).toBe(true);
-    expect(claimBackedByProductCard("a taxa de matrícula é R$ 50,00", cards)).toBe(false);
-    expect(claimBackedByProductCard("a matrícula é isenta", ["Taxa de matrícula: *R$99,00*"])).toBe(false);
-    expect(claimBackedByProductCard("o curso dura 8 semestres", cards)).toBe(false);
+    expect(claimBackedByProductCard("a matrícula de Administração é isenta", cards, EQV)).toBe(true);
+    expect(claimBackedByProductCard("a taxa de matrícula é R$ 99,00", cards, EQV)).toBe(true);
+    expect(claimBackedByProductCard("fica R$ 121,45 por mês", cards, EQV)).toBe(true);
+    expect(claimBackedByProductCard("a taxa de matrícula é R$ 50,00", cards, EQV)).toBe(false);
+    expect(claimBackedByProductCard("a matrícula é isenta", ["Taxa de matrícula: *R$99,00*"], EQV)).toBe(false);
+    expect(claimBackedByProductCard("o curso dura 8 semestres", cards, EQV)).toBe(false);
+  });
+  it("equivalentes configurados: \"não tem taxa de matrícula\" passa em \"Matrícula isenta\"", () => {
+    expect(claimBackedByProductCard("não tem taxa de matrícula em Administração", cards, EQV)).toBe(true);
+    expect(claimBackedByProductCard("não tem taxa de matrícula em Administração", cards)).toBe(false);
+  });
+  it("negação diferente da do cartão não passa", () => {
+    expect(claimBackedByProductCard("a matrícula não é isenta", cards, EQV)).toBe(false);
+    expect(claimBackedByProductCard("a matrícula não é isenta", cards)).toBe(false);
+  });
+  it("neutro: frase que repete o cartão passa; equivalentes ligam outras palavras", () => {
+    const frete = ["📦 Frete grátis\nEntrega em 3 dias"];
+    expect(claimBackedByProductCard("o frete é grátis", frete)).toBe(true);
+    expect(claimBackedByProductCard("o frete é sem custo", frete)).toBe(false);
+    expect(claimBackedByProductCard("o frete é sem custo", frete, [["grátis", "sem custo"]])).toBe(true);
+    expect(claimBackedByProductCard("o frete não é grátis", frete)).toBe(false);
+    expect(claimBackedByProductCard("a entrega é em 3 dias", frete)).toBe(true);
+    expect(claimBackedByProductCard("a entrega é em 5 dias", frete)).toBe(false);
   });
 });
 

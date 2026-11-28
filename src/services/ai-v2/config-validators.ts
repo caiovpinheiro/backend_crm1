@@ -621,6 +621,24 @@ function validateFollowUps(c: V2AgentConfig, add: (f: Omit<ValidationFinding, "a
 }
 
 /** Retomada agendada e réguas de follow-up: o que nunca sai ou só a primeira régua usa. */
+/** Vocabulário do negócio: categoria sem termo não filtra nada; termo em duas categorias fica com a primeira. */
+function validateVocabulary(c: V2AgentConfig, add: (f: Omit<ValidationFinding, "agentId">) => void): void {
+  const cats = c.vocabulary?.productCategories ?? [];
+  const owner = new Map<string, string>();
+  cats.forEach((cat, i) => {
+    const path = `vocabulary.productCategories[${i}]`;
+    if ((cat.terms ?? []).length === 0) {
+      add({ code: "categoria_sem_termo", severity: "avisa", path: `${path}.terms`, message: `Categoria ${q(cat.name)} sem termos: o motor não reconhece quando a pessoa pede essa categoria.` });
+    }
+    for (const t of cat.terms ?? []) {
+      const k = t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+      const prev = owner.get(k);
+      if (prev && prev !== cat.name) add({ code: "termo_em_duas_categorias", severity: "avisa", path: `${path}.terms`, message: `O termo ${q(t)} está em ${q(prev)} e em ${q(cat.name)}: vale a primeira da lista.`, evidence: t });
+      else owner.set(k, cat.name);
+    }
+  });
+}
+
 function validateAgenda(c: V2AgentConfig, add: (f: Omit<ValidationFinding, "agentId">) => void): void {
   const hasTemplates = (c.autoSend?.templates ?? []).length > 0 || c.autoSend?.autoPickTemplates !== false;
   if (c.scheduling?.enabled && !hasTemplates) {
@@ -883,6 +901,7 @@ export function validateAgentConfig(agentId: string, data: ConfigValidationData)
   validateTeamClosures(agent.config, data.now ?? new Date(), add);
   validateFollowUps(agent.config, add);
   validateAgenda(agent.config, add);
+  validateVocabulary(agent.config, add);
   validateFields(agent.config, add);
   validateTabulation(agent.config, data, add);
   validateAutomations(data, add);

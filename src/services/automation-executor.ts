@@ -3893,7 +3893,7 @@ export async function executeStep(
         : [];
       if (leftoverTplTokens.length > 0) {
         log.warn(
-          `send_whatsapp_template "${templateName}": o corpo aprovado na Meta contém ${leftoverTplTokens.join(", ")} como TEXTO FIXO (sem parâmetro correspondente). O aluno vai receber o token literal — recadastre o template usando {{1}}, {{2}}… e preencha os valores no passo.`,
+          `send_whatsapp_template "${templateName}": o corpo aprovado na Meta contém ${leftoverTplTokens.join(", ")} como TEXTO FIXO (sem parâmetro correspondente). O contato vai receber o token literal — recadastre o template usando {{1}}, {{2}}… e preencha os valores no passo.`,
         );
       }
       const tplContent = buildOutboundTemplateMessageContent(

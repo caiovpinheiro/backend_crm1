@@ -5,6 +5,7 @@
  * fonte e o que o cliente receberia ao transferir.
  */
 
+import { vocabularyOf } from "@/lib/ai-v2/vocabulary";
 import type { V2Action, V2AgentConfig, V2CRMContext, V2Destination, V2Rule, V2Stage } from "@/lib/ai-v2/types";
 import { evaluateV2Rules, isWithinV2BusinessHours, outsideHoursNote } from "./rules";
 import { MESSAGE_MODEL_MIN_COVERAGE, announcesSending, introBeforeMaterial, messageModelCoverage, pickPromisedModelId } from "./sent-materials";
@@ -934,7 +935,7 @@ export async function simulateV2Turn(
   if (!handoff && !closed && !interactive && reply.trim() && userMessage.trim().replace(/[?!.\s]/g, "")) {
     reply = withoutRepeatedQuestion(reply, lastAgent);
   }
-  if (!handoff && !closed && reply.trim() && promisesConfirmation(reply, noSourceReplyMessage(config)) && !executedActions.some((e) => e.action.type === "add_note")) {
+  if (!handoff && !closed && reply.trim() && promisesConfirmation(reply, noSourceReplyMessage(config), vocabularyOf(config).processSteps) && !executedActions.some((e) => e.action.type === "add_note")) {
     executedActions.push({ action: { type: "add_note", content: `Dúvida para a equipe confirmar com o cliente (o agente disse que ia confirmar): "${userMessage.trim().slice(0, 500)}"` } as V2Action, label: actionLabel("add_note") });
   }
   // Mesma ordem da produção: apresentação → cartão → pergunta. As bolhas

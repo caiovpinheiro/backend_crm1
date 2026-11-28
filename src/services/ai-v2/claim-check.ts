@@ -9,6 +9,7 @@
 
 import { generateWithTools } from "@/services/ai/provider";
 import { getLogger } from "@/lib/logger";
+import { foldTerm, termsRegex } from "@/lib/ai-v2/vocabulary";
 
 const log = getLogger("ai-v2.claim-check");
 
@@ -34,7 +35,7 @@ NÃO liste:
 - repetir o que o cliente disse sem confirmar como verdade.
 - dizer o que o atendente vai fazer agora ou em seguida ("vou te orientar", "vou te enviar o passo a passo", "segue o material"): é intenção, não fato — só é afirmação se trouxer regra, valor, prazo ou canal que as fontes não dizem;
 - frase vaga sem dado concreto ("pode levar um tempo", "depende do caso", "varia conforme a solicitação", "fica confuso"): sem número, data, nome, canal ou condição definida, o cliente não tem o que usar como verdade.
-- opinião, elogio ou validação da escolha do cliente sem dado concreto ("é uma ótima escolha", "é uma opção bacana pra quem gosta de lidar com pessoas", "faz total sentido comparar"): é jeito de conversar, não fato — só é afirmação se trouxer característica verificável (duração, preço, certificado, reconhecimento, carga horária, garantia, resultado prometido);
+- opinião, elogio ou validação da escolha do cliente sem dado concreto ("é uma ótima escolha", "é uma opção bacana pra quem gosta de lidar com pessoas", "faz total sentido comparar"): é jeito de conversar, não fato — só é afirmação se trouxer característica verificável (duração, preço, garantia, prazo, resultado prometido);
 - o que o atendente consegue fazer nesta conversa ("consigo explicar de outro jeito", "posso falar mais simples", "te mando por áudio", "te mandei aqui embaixo"): é sobre a própria conversa, não sobre a empresa.
 
 O que o atendente já disse antes na conversa não é fonte: repetir uma afirmação anterior só está sustentado se as fontes a sustentam.
@@ -275,8 +276,10 @@ export function claimFoundInSources(claim: string, sources: string[]): boolean {
  *  - repetir o que o cliente contou ("você enviou…", "você disse…").
  * Barradas, viravam reescrita e depois transferência — o agente pedia ajuda
  * à equipe justamente por dizer que não sabia.
+ * `extraVerifiable`: termos do negócio (vocabulário do agente) que tornam a
+ * frase verificável, além dos genéricos daqui.
  */
-export function notAFactClaim(claim: string): boolean {
+export function notAFactClaim(claim: string, extraVerifiable: string[] = []): boolean {
   const c = claim.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   if (/\bnao (?:consigo|posso|sei|tenho|temos|encontrei|achei)\b|\bnao (?:esta|estao|foi|ha) (?:informad|disponivel|disponiveis|confirmad|especificad|previst)|\bsem (?:essa |esta )?informacao\b|\bnao da para (?:confirmar|saber)\b/.test(c)) return true;
   // "O material n\u00e3o traz esse encontro", "n\u00e3o consta", "n\u00e3o menciona": a
@@ -288,7 +291,7 @@ export function notAFactClaim(claim: string): boolean {
   if (/\b(?:preciso|precisamos|vou precisar) que (?:um|uma|alguem|a equipe|o time|um atendente|uma pessoa|um consultor)\b|\b(?:um|uma) (?:atendente|pessoa|consultor\w*|colega|especialista)(?: da equipe| do time)? (?:vai|precisa|pode|ira) (?:analisar|verificar|conferir|avaliar|resolver|te ajudar|continuar|assumir)\b|\b(?:alguem|a equipe|o time) (?:da equipe |do time )?(?:vai|precisa|pode) (?:analisar|verificar|conferir|avaliar|resolver|te ajudar|continuar|assumir)\b/.test(c)) return true;
   // Acolhimento ("Sinto muito pela demora, a frustração faz sentido", "Entendi,
   // a distância pesou"): não afirma fato da empresa. Sem número e sem negar
-  // oferta ("não temos esse curso" continua sendo conferido).
+  // oferta ("não temos esse produto" continua sendo conferido).
   if (!/\d/.test(c) && c.split(/\s+/).length <= 14 && !/\bnao (?:temos|tem|ha|oferecemos|existe|e possivel|da)\b/.test(c)
     && /\b(?:sinto muito|lamento|que pena|poxa|imagino (?:como|que|o quanto)|compreendo|entendo (?:sua|a sua|o seu|seu|como|que)|faz (?:todo )?sentido|(?:sua |a )?frustracao|chateac\w*|(?:a |essa )?(?:distancia|demora|espera) pes\w*|pesou|desculp\w* (?:pela|pelo))\b/.test(c)) return true;
   // Cortesia ("fico feliz em ajudar", "por nada"): o checador às vezes marca.
@@ -313,9 +316,12 @@ export function notAFactClaim(claim: string): boolean {
   // cliente contou —, não afirma nada. Com a consequência junto ("se pagar
   // até dia 10, tem 15% de desconto") ou número, continua sendo conferida.
   if (/^(?:se|caso)\s/.test(c) && !/[,;:]/.test(c) && !/\d/.test(c)) return true;
-  // Característica verificável na frase (modalidade, prazo, desconto, selo):
-  // continua sendo conferida, mesmo com tom de conversa.
-  const verifiable = /\b(?:ead|online|presencia\w*|semipresencia\w*|semestre\w*|anos?|mes(?:es)?|reconhecid\w*|mec|certificad\w*|diploma|gratis|gratuit\w*|isent\w*|desconto\w*|bolsa\w*|garant\w*|prazo\w*|emprego\w*|salario\w*)\b/.test(c);
+  // Característica verificável na frase (modalidade, prazo, desconto): continua
+  // sendo conferida, mesmo com tom de conversa. Os termos do negócio vêm do
+  // vocabulário do agente.
+  const extraRe = extraVerifiable.length > 0 ? termsRegex(extraVerifiable) : null;
+  const verifiable = /\b(?:online|presencia\w*|anos?|mes(?:es)?|gratis|gratuit\w*|isent\w*|desconto\w*|garant\w*|prazo\w*)\b/.test(c)
+    || (extraRe?.test(foldTerm(claim)) ?? false);
   // Anúncio do que vai junto nesta resposta ("te mandei aqui embaixo", "vou te
   // mandar o formulário") e o que o atendente faz na conversa ("consigo, sim,
   // explicar de outro jeito"): sem número nem link, não afirma nada da empresa.
@@ -466,22 +472,54 @@ export function claimBackedByCitableValues(claim: string, values: string[]): boo
 
 const foldCard = (t: string) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[*_~]/g, "").replace(/r\$\s*/g, "r$ ");
 
+const NEGATION = /\b(?:nao|nunca|sem|nem|nenhum\w*)\b/;
+
 /**
- * Afirmação sobre taxa de matrícula, isenção ou valor que o cartão do produto
- * traz: "a matrícula é isenta" com "Matrícula isenta" no cartão; "a taxa é
- * R$ 99,00" com "Taxa de matrícula: *R$99,00*". O checador às vezes não via
- * o cartão (cortado no fim das fontes) e a resposta certa virava "não tenho
- * essa informação". Valor em reais: todos os da frase têm de estar nos cartões.
+ * Afirmação que o cartão do produto já traz: a frase que repete o texto do
+ * cartão passa. Valor em reais: todos os da frase têm de estar nos cartões.
+ * Sem valor: cada palavra de conteúdo da frase (pelo radical) tem de estar
+ * num mesmo cartão e a negação tem de bater com a do cartão ("a taxa é
+ * isenta" passa em "Taxa isenta"; "a taxa não é isenta" não). `equivalents`
+ * são grupos de frases que dizem o mesmo no negócio (["isenta", "não tem
+ * taxa"]): cada grupo vira uma palavra só antes de comparar. O checador às
+ * vezes não via o cartão (cortado no fim das fontes) e a resposta certa
+ * virava "não tenho essa informação".
  */
-export function claimBackedByProductCard(claim: string, cards: string[]): boolean {
+export function claimBackedByProductCard(claim: string, cards: string[], equivalents: string[][] = []): boolean {
   if (cards.length === 0) return false;
   const pool = foldCard(cards.join("\n"));
   const c = foldCard(claim);
   const money = c.match(/r\$ \d{1,3}(?:\.\d{3})*(?:,\d{2})?/g) ?? [];
   if (money.length > 0) return money.every((m) => pool.includes(m));
-  if (/\bisent[ao]s?\b|\bisencao\b/.test(c)) return /\bisent[ao]s?\b|\bisencao\b/.test(pool);
-  if (/\btaxa de matricula\b/.test(c) && /\bnao (?:tem|ha|existe|cobra)/.test(c)) return /\bisent[ao]\b/.test(pool);
-  return false;
+  const groups = equivalents
+    .map((g) => g.map(foldTerm).map((t) => t.trim()).filter(Boolean))
+    .map((g) => termsRegex(g, "gu"))
+    .map((re, i) => (re ? { re, token: ` eqv${"abcdefghijklmnopqrstuvwxyz"[i % 26]}${Math.floor(i / 26)} ` } : null))
+    .filter((g): g is { re: RegExp; token: string } => !!g);
+  const canon = (t: string) => groups.reduce((acc, g) => acc.replace(g.re, g.token), t);
+  const stemsOf = (t: string) =>
+    t.split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !ECHO_STOP.has(w) && !REPORT_WORDS.has(w) && !NEGATION.test(w)).map((w) => w.slice(0, 5));
+  const claimText = canon(c);
+  const wanted = [...new Set(stemsOf(claimText))];
+  if (wanted.length === 0) return false;
+  const negated = NEGATION.test(claimText);
+  // Número da frase (prazo, parcelas, duração) tem de estar no mesmo cartão:
+  // "são 6 meses" não passa em "8 meses".
+  const numbersOf = (t: string) => new Set(t.match(/\d+(?:[.,]\d+)?/g) ?? []);
+  const claimNumbers = [...numbersOf(c)];
+  return cards.some((card) => {
+    const lines = canon(foldCard(card)).split(/\n+/);
+    const have = new Set(stemsOf(lines.join(" ")));
+    if (!wanted.every((w) => have.has(w))) return false;
+    const cardNumbers = numbersOf(foldCard(card));
+    if (!claimNumbers.every((n) => cardNumbers.has(n))) return false;
+    // Negação das linhas do cartão que têm os radicais da frase.
+    const hit = lines.filter((l) => {
+      const ls = new Set(stemsOf(l));
+      return wanted.some((w) => ls.has(w));
+    });
+    return hit.some((l) => NEGATION.test(l)) === negated;
+  });
 }
 
 /** Afirmações sem fonte segundo o modelo auxiliar. Falha ou demora: lista vazia. */
@@ -500,6 +538,10 @@ export async function checkClaimsWithModel(args: {
   derivedAmounts?: string[];
   /** Texto dos cartões de produto da conversa (o que o cliente vê). */
   productCards?: string[];
+  /** Termos do negócio que tornam uma frase verificável (vocabulário do agente). */
+  verifiableTerms?: string[];
+  /** Grupos de frases equivalentes nos cartões (vocabulário do agente). */
+  cardEquivalents?: string[][];
 }): Promise<{ unsupported: string[]; inputTokens: number; outputTokens: number; ok: boolean }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -519,7 +561,7 @@ export async function checkClaimsWithModel(args: {
       }),
     ]);
     const flagged = parseClaimCheck(res.text, args.reply);
-    const unsupported = flagged.filter((c) => !notAFactClaim(c) && !claimEchoesClient(c, args.clientTexts) && !claimBackedByCitableValues(c, args.citableValues ?? []) && !claimFoundInSources(c, args.sources) && !claimBackedByArithmetic(c, args.derivedAmounts ?? [], args.clientDocuments ?? []) && !claimBackedByProductCard(c, args.productCards ?? []) && !claimParaphrasesClient(c, args.clientTexts) && !claimValueFromClient(c, args.clientTexts));
+    const unsupported = flagged.filter((c) => !notAFactClaim(c, args.verifiableTerms ?? []) && !claimEchoesClient(c, args.clientTexts) && !claimBackedByCitableValues(c, args.citableValues ?? []) && !claimFoundInSources(c, args.sources) && !claimBackedByArithmetic(c, args.derivedAmounts ?? [], args.clientDocuments ?? []) && !claimBackedByProductCard(c, args.productCards ?? [], args.cardEquivalents ?? []) && !claimParaphrasesClient(c, args.clientTexts) && !claimValueFromClient(c, args.clientTexts));
     if (unsupported.length < flagged.length) {
       log.info(
         { descartadas: flagged.length - unsupported.length },

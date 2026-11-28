@@ -16,6 +16,8 @@ import {
   splitReplyBubbles,
 } from "../conversation-profile";
 
+const STEPS = ["inscrição", "matrícula", "proposta", "formulário", "prova"];
+
 describe("perfil de conversa", () => {
   it("sem perfil ou com valor desconhecido fica em suporte, sem bloco novo no prompt", () => {
     expect(conversationProfileOf({})).toBe("support");
@@ -105,7 +107,7 @@ describe("pergunta repetida e promessa de confirmar", () => {
 
   it("reconhece a promessa de confirmar", () => {
     expect(promisesConfirmation("Sobre trancamento, isso eu te confirmo aqui, tá?")).toBe(true);
-    expect(promisesConfirmation("Isso eu te confirmo na inscrição, tá?", "Isso eu te confirmo na inscrição, tá?")).toBe(true);
+    expect(promisesConfirmation("Isso eu te confirmo na inscrição, tá?", "Isso eu te confirmo na inscrição, tá?", STEPS)).toBe(true);
     expect(promisesConfirmation("O cancelamento é sem multa.")).toBe(false);
   });
 });
@@ -121,8 +123,13 @@ describe("mensagem automática de empresa", () => {
 
 describe("promisesConfirmation: passo do processo não é promessa de retorno (rodada 2, PRE2-05)", () => {
   it("\"te confirmo na inscrição\" não pede anotação; \"te confirmo aqui\" pede", () => {
-    expect(promisesConfirmation("O valor final eu te confirmo na inscrição, tá?")).toBe(false);
-    expect(promisesConfirmation("Sobre trancamento, isso eu te confirmo aqui, tá?")).toBe(true);
+    expect(promisesConfirmation("O valor final eu te confirmo na inscrição, tá?", undefined, STEPS)).toBe(false);
+    expect(promisesConfirmation("O valor final eu te confirmo na Matrícula, tá?", undefined, STEPS)).toBe(false);
+    expect(promisesConfirmation("Sobre trancamento, isso eu te confirmo aqui, tá?", undefined, STEPS)).toBe(true);
+  });
+  it("sem etapas configuradas, \"te confirmo na inscrição\" conta como promessa", () => {
+    expect(promisesConfirmation("O valor final eu te confirmo na inscrição, tá?")).toBe(true);
+    expect(promisesConfirmation("O valor final eu te confirmo na inscrição, tá?", undefined, [])).toBe(true);
   });
 });
 

@@ -253,6 +253,13 @@ describe("listV2MessageModels", () => {
   });
 });
 
+/** Palavras do nome que não distinguem produto (vocabulário de um tenant de cursos). */
+const CRUZEIRO_IGNORE = [
+  "curso", "cursos", "bacharelado", "licenciatura", "tecnologo", "tecnologico", "graduacao", "superior",
+  "semipresencial", "presencial", "digital", "online", "semestres", "semestre", "plano", "planos", "basico",
+  "completo", "especializacao", "segunda", "licenciado", "matricula", "inscricao",
+];
+
 describe("findV2ProductsNamedIn — produto citado pelo nome na mensagem", () => {
   beforeEach(() => vi.clearAllMocks());
   const catalog = [
@@ -267,10 +274,32 @@ describe("findV2ProductsNamedIn — produto citado pelo nome na mensagem", () =>
 
   it("acha pela palavra distintiva do nome; grau e modalidade sozinhos não contam", async () => {
     mockCatalog();
-    expect((await findV2ProductsNamedIn({ message: "quero Pedagogia" })).map((p) => p.id)).toEqual(["ped"]);
-    expect((await findV2ProductsNamedIn({ message: "quero Administração mas agora tô dirigindo" })).map((p) => p.id)).toEqual(["adm"]);
-    expect(await findV2ProductsNamedIn({ message: "quero uma licenciatura" })).toEqual([]);
+    expect((await findV2ProductsNamedIn({ message: "quero Pedagogia", ignoreWords: CRUZEIRO_IGNORE })).map((p) => p.id)).toEqual(["ped"]);
+    expect((await findV2ProductsNamedIn({ message: "quero Administração mas agora tô dirigindo", ignoreWords: CRUZEIRO_IGNORE })).map((p) => p.id)).toEqual(["adm"]);
+    expect(await findV2ProductsNamedIn({ message: "quero uma licenciatura", ignoreWords: CRUZEIRO_IGNORE })).toEqual([]);
     expect(await findV2ProductsNamedIn({ message: "quanto fica?" })).toEqual([]);
+  });
+
+  it("sem vocabulário, toda palavra de 5+ letras do nome distingue: \"Bacharelado em X\" exige \"bacharelado\" na mensagem", async () => {
+    const rows = [
+      { id: "plano", name: "Plano Básico", sku: null, type: "SERVICE", unit: "mês", price: 50, description: null, customValues: [], courseConfig: null },
+      { id: "bach", name: "Bacharelado em Física", sku: null, type: "SERVICE", unit: "mês", price: 90, description: null, customValues: [], courseConfig: null },
+    ];
+    (prisma.product.findMany as ReturnType<typeof vi.fn>).mockImplementation(async (a: { where?: { id?: { in?: string[] } } }) =>
+      a?.where?.id?.in ? rows.filter((p) => a.where!.id!.in!.includes(p.id)) : rows,
+    );
+    expect((await findV2ProductsNamedIn({ message: "quero o plano básico" })).map((p) => p.id)).toEqual(["plano"]);
+    expect(await findV2ProductsNamedIn({ message: "quero física" })).toEqual([]);
+    expect((await findV2ProductsNamedIn({ message: "quero bacharelado em física" })).map((p) => p.id)).toEqual(["bach"]);
+    // Com a palavra no vocabulário, "física" basta.
+    expect((await findV2ProductsNamedIn({ message: "quero física", ignoreWords: ["bacharelado"] })).map((p) => p.id)).toEqual(["bach"]);
+  });
+
+  it("palavra ignorada com \"*\" casa o prefixo", async () => {
+    const rows = [{ id: "x", name: "Direito Semestral", sku: null, type: "SERVICE", unit: "mês", price: 90, description: null, customValues: [], courseConfig: null }];
+    (prisma.product.findMany as ReturnType<typeof vi.fn>).mockResolvedValue(rows);
+    expect((await findV2ProductsNamedIn({ message: "quero direito", ignoreWords: ["semest*"] })).map((p) => p.id)).toEqual(["x"]);
+    expect(await findV2ProductsNamedIn({ message: "quero direito" })).toEqual([]);
   });
 
   it("nome com mais palavras precisa de todas; o mais específico vence o contido nele", async () => {
@@ -281,14 +310,14 @@ describe("findV2ProductsNamedIn — produto citado pelo nome na mensagem", () =>
     (prisma.product.findMany as ReturnType<typeof vi.fn>).mockImplementation(async (a: { where?: { id?: { in?: string[] } } }) =>
       a?.where?.id?.in ? more.filter((p) => a.where!.id!.in!.includes(p.id)) : more,
     );
-    expect((await findV2ProductsNamedIn({ message: "quero Administração" })).map((p) => p.id)).toEqual(["adm"]);
-    expect((await findV2ProductsNamedIn({ message: "quero Administração Pública" })).map((p) => p.id)).toEqual(["admp"]);
+    expect((await findV2ProductsNamedIn({ message: "quero Administração", ignoreWords: CRUZEIRO_IGNORE })).map((p) => p.id)).toEqual(["adm"]);
+    expect((await findV2ProductsNamedIn({ message: "quero Administração Pública", ignoreWords: CRUZEIRO_IGNORE })).map((p) => p.id)).toEqual(["admp"]);
   });
 
   it("vários produtos citados voltam todos; acima do teto é ambíguo e não volta nenhum", async () => {
     mockCatalog();
-    expect((await findV2ProductsNamedIn({ message: "pedagogia ou letras?" })).map((p) => p.id).sort()).toEqual(["let", "ped"]);
-    expect(await findV2ProductsNamedIn({ message: "pedagogia, letras ou administração?", max: 2 })).toEqual([]);
+    expect((await findV2ProductsNamedIn({ message: "pedagogia ou letras?", ignoreWords: CRUZEIRO_IGNORE })).map((p) => p.id).sort()).toEqual(["let", "ped"]);
+    expect(await findV2ProductsNamedIn({ message: "pedagogia, letras ou administração?", max: 2, ignoreWords: CRUZEIRO_IGNORE })).toEqual([]);
   });
 });
 

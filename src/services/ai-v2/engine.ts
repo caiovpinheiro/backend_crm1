@@ -3,6 +3,7 @@
  * Nenhum domínio de cliente.
  */
 
+import { vocabularyOf } from "@/lib/ai-v2/vocabulary";
 import { prisma } from "@/lib/prisma";
 import { normalizeV2Config } from "@/lib/ai-v2/config";
 import type { V2Action, V2AgentConfig, V2CRMContext, V2Destination, V2LLMOutput, V2Owner, V2Stage, V2Theme } from "@/lib/ai-v2/types";
@@ -3195,7 +3196,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
 
   // Prometeu confirmar ("isso eu te confirmo aqui") sem transferir: a dúvida
   // vira nota para a equipe. Antes a promessa ficava sem dono.
-  if (sentReply && !anyHandoff && !anyClose && promisesConfirmation(sentReply, noSourceReplyMessage(config))
+  if (sentReply && !anyHandoff && !anyClose && promisesConfirmation(sentReply, noSourceReplyMessage(config), vocabularyOf(config).processSteps)
     && !executedActions.some((r) => r.ok && r.action.type === "add_note")) {
     const note = `Dúvida para a equipe confirmar com o cliente (o agente disse que ia confirmar): "${input.userMessage.trim().slice(0, 500)}"`;
     const noteRes = await executeV2Actions([{ type: "add_note", content: note } as V2Action], actionCtx);
