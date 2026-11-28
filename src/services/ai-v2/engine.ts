@@ -13,7 +13,7 @@ import { createDeal } from "@/services/deals";
 import { resolveV2AgentForConversation } from "./agent-resolver";
 import { loadV2Context, buildAskDealMessage, describeV2ContextForTrace, tryParseDealChoice, type V2LoadedContext } from "./context";
 import { detectV2Sentiment, shouldActOnSentiment } from "./sentiment";
-import { evaluateV2Rules, isWithinV2BusinessHours, outsideHoursNote } from "./rules";
+import { evaluateV2Rules, isCommandRule, isWithinV2BusinessHours, messageIsRuleCommand, outsideHoursNote } from "./rules";
 import { getV2ThemeById } from "./themes";
 import { themeTextForSelection, themeThresholds as themeThresholdsOf, agentAskedQuestion, selectV2ThemeSemantic, type V2ThemeSelection } from "./theme-semantic";
 import { tryGetAgentApiKey } from "@/services/ai/agent-key";
@@ -1670,7 +1670,12 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // (a palavra-chave continua na mensagem), a resposta fixa não sai: a
   // mensagem segue para o agente, que já viu o que foi mandado — e, se o
   // cliente disser que não deu certo, transfere com o contexto.
-  if (rule && rule.actions.some((a) => RULE_REPLY_ACTION_TYPES.has(a.type))) {
+  // Comando ("#corrigir …"): responde toda vez e nunca vai ao modelo — é
+  // recado para a configuração, não pergunta do cliente (28/11: do 2º
+  // "#corrigir" em diante o agente respondia como se fosse o cliente).
+  if (rule && isCommandRule(rule)) {
+    traceStep("regra", `Comando do atalho "${rule.name ?? rule.id}" → responde sempre, sem passar pelo agente`);
+  } else if (rule && rule.actions.some((a) => RULE_REPLY_ACTION_TYPES.has(a.type))) {
     const fired = await recentlyAppliedRuleIds(input.conversationId).catch(() => new Set<string>());
     if (shortcutTooNarrowFor(rule, input.userMessage)) {
       // Mensagem longa, com vários pedidos, que só cita a palavra do atalho:
@@ -1825,6 +1830,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     const actionCtx = buildActionCtx(resolved!.userId, resolved!.agentConfigId, orgId, config, loadedContext, input, contactId, mapV2AutonomyToPrisma(config.autonomyMode), (v) => { counters.surveyPending = v; });
 
     let ruleActions = rule.actions as unknown as V2Action[];
+    // Comando: a resposta fixa sai toda vez (o anti-spam barrava a 2ª igual).
+    if (isCommandRule(rule)) ruleActions = ruleActions.map((a) => (a.type === "send_message" ? { ...a, repeatable: true } : a));
     const replyActionTypes = new Set(["send_message", "send_message_model", "send_whatsapp_template"]);
     if (stop.blocksReply && ruleActions.some((a) => replyActionTypes.has(a.type))) {
       ruleActions = ruleActions.filter((a) => !replyActionTypes.has(a.type));
@@ -3599,8 +3606,17 @@ async function callLLMWithTheme(
     // Áudio/imagem já entendidos entram com o conteúdo, não com "[Áudio]".
     const mediaRows = rows.filter((m) => m.direction === "in" && understoodKindOf(m.messageType));
     const mediaTexts = mediaRows.length > 0 ? await getMediaTexts(mediaRows[0].organizationId, mediaRows.map((m) => m.id)) : new Map<string, string>();
+    // Comando de atalho ("#corrigir …") e a resposta fixa dele não entram no
+    // histórico: são recado do testador, não conversa com o cliente.
+    const commandReplies = new Set((config.rules ?? [])
+      .filter((r) => isCommandRule(r))
+      .flatMap((r) => (r.actions ?? []).map((a) => (a as { message?: string; text?: string }).message ?? (a as { text?: string }).text ?? ""))
+      .map((t) => t.trim())
+      .filter(Boolean));
     for (const m of rows.reverse()) {
       const role = m.direction === "out" || m.authorType === "bot" ? "assistant" : "user";
+      if (role === "user" && messageIsRuleCommand(config, m.content ?? "")) continue;
+      if (role === "assistant" && commandReplies.size > 0 && commandReplies.has((m.content ?? "").trim())) continue;
       const kind = understoodKindOf(m.messageType);
       const understood = kind ? mediaTexts.get(m.id) : undefined;
       let content = understood && kind ? mediaTextLine(kind, understood, m.content) : m.content ?? "";

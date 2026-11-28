@@ -185,3 +185,18 @@ describe("evaluateV2Rules — palavras-chave", () => {
   });
 });
 
+describe("palavra-chave de comando (\"#corrigir\", 28/11)", () => {
+  it("casa só com a mensagem que começa com o comando, com o #", async () => {
+    const { startsWithCommand, isCommandKeyword, messageIsRuleCommand } = await import("../rules");
+    expect(isCommandKeyword("#corrigir")).toBe(true);
+    expect(isCommandKeyword("corrigir")).toBe(false);
+    expect(startsWithCommand("#corrigir", "#corrigir")).toBe(true);
+    expect(startsWithCommand("#Corrigir na condição de agora…", "#corrigir")).toBe(true);
+    expect(startsWithCommand("#corrigirx", "#corrigir")).toBe(false);
+    expect(startsWithCommand("quero corrigir meu nome", "#corrigir")).toBe(false);
+    const config = { rules: [{ id: "r", name: "C", conditions: [{ type: "keywords", values: ["#corrigir"] }], actions: [{ type: "send_message", message: "ok" }] }] } as unknown as V2AgentConfig;
+    expect(messageIsRuleCommand(config, "#corrigir ao invés de valor cheio")).toBe(true);
+    expect(messageIsRuleCommand(config, "preciso corrigir meu e-mail")).toBe(false);
+  });
+});
+

@@ -1706,6 +1706,28 @@ describe("processV2Turn — correções do motor", () => {
     ]);
   });
 
+  it("comando de atalho (\"#corrigir …\") e a resposta fixa dele não entram no histórico (28/11)", async () => {
+    const config = baseConfig({
+      rules: [{ id: "r-cor", name: "Correção em teste", order: 1, conditions: [{ type: "keywords", values: ["#corrigir"] }], actions: [{ type: "send_message", message: "Anotado ✍️" }] }],
+    } as unknown as Partial<V2AgentConfig>);
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    mocks.callLLM.mockResolvedValue(llmOut());
+    // findMany vem do mais novo para o mais antigo.
+    mocks.messageFindMany.mockResolvedValue([
+      { direction: "out", authorType: "bot", content: "Anotado ✍️" },
+      { direction: "in", authorType: "contact", content: "#corrigir deve enaltecer o desconto por mês" },
+      { direction: "out", authorType: "bot", content: "Fica R$ 197,28 por mês." },
+      { direction: "in", authorType: "contact", content: "quanto fica?" },
+    ]);
+
+    await run("e a matrícula?");
+
+    expect(mocks.callLLM.mock.calls[0][0].previousMessages).toEqual([
+      { role: "user", content: "quanto fica?" },
+      { role: "assistant", content: "Fica R$ 197,28 por mês." },
+    ]);
+  });
+
   it("mensagem pronta sai depois da reply; não sai quando o turno transfere", async () => {
     const config = baseConfig({ allowedMessageModelIds: ["mm-1"], enabledTools: ["add_tag"] } as Partial<V2AgentConfig>);
     mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
@@ -3656,6 +3678,18 @@ describe("processV2Turn — decisões sem cobertura", () => {
     expect(outboundTypes()).not.toContain("send_message");
     expect(mocks.simpleHandoff).toHaveBeenCalledTimes(1);
     expect(mocks.upsertState.mock.calls.at(-1)![0].owner).toBe("pessoa");
+  });
+
+  it("comando \"#corrigir …\": responde toda vez pelo atalho (mesmo já disparado) e não vai ao agente (28/11)", async () => {
+    setConfig({
+      rules: [{ id: "r-cor", name: "Correção em teste", order: 1, conditions: [{ type: "keywords", values: ["#corrigir"] }], actions: [{ type: "send_message", message: "Anotado ✍️" }] }],
+    } as unknown as Partial<V2AgentConfig>);
+    mocks.appliedRules.mockResolvedValue(new Set(["r-cor"]));
+    await run("#corrigir Na condição de agora deve enaltecer o desconto por mês");
+    expect(mocks.callLLM).not.toHaveBeenCalled();
+    const sent = mocks.executeActions.mock.calls.flatMap((c) => c[0] as Array<{ type: string; repeatable?: boolean }>).find((a) => a.type === "send_message");
+    expect(sent?.repeatable).toBe(true);
+    mocks.appliedRules.mockResolvedValue(new Set());
   });
 
   it("atalho com transferência para destino próprio: avisa o cliente, transfere para o destino do atalho e registra com o atalho aplicado", async () => {
