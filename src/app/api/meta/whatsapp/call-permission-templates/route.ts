@@ -26,15 +26,40 @@ function str(v: unknown): string {
   return typeof v === "string" ? v.trim() : "";
 }
 
-/** Templates aprovados candidatos a pedido de permissão de ligação (subcategoria Meta ou nome). */
+/** O template traz o componente de pedido de ligação (`CALL_PERMISSION_REQUEST`)? */
+function hasCallPermissionComponent(components: unknown): boolean {
+  if (!Array.isArray(components)) return false;
+  return components.some((c) => {
+    const type = c && typeof c === "object" ? str((c as { type?: unknown }).type) : "";
+    return type.toUpperCase().includes("CALL_PERMISSION");
+  });
+}
+
+/**
+ * Templates aprovados candidatos a pedido de permissão de ligação: subcategoria
+ * da Meta, componente `CALL_PERMISSION_REQUEST` (a Meta nem sempre devolve a
+ * subcategoria — o `ligacao1` da Comercial Cruzeiro sumia daqui) ou nome.
+ */
 function isCallPermissionCandidate(t: TemplateRow): boolean {
   const status = str(t.status).toUpperCase();
   if (status !== "APPROVED") return false;
   const name = str(t.name).toLowerCase();
   const sub = str(t.sub_category).toUpperCase();
   if (sub.includes("CALL_PERMISSION")) return true;
+  if (hasCallPermissionComponent(t.components)) return true;
   if (/call_permission|callpermission/i.test(name)) return true;
   return false;
+}
+
+/** Teto de páginas da WABA (500 por página) — WABA com muitos templates. */
+const MAX_TEMPLATE_PAGES = 20;
+
+function nextCursor(raw: unknown): string | undefined {
+  const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+  const paging = o?.paging as Record<string, unknown> | undefined;
+  if (!paging?.next) return undefined;
+  const after = (paging.cursors as Record<string, unknown> | undefined)?.after;
+  return typeof after === "string" && after ? after : undefined;
 }
 
 /**
@@ -67,10 +92,18 @@ export async function GET(request: Request) {
       });
       if (!resolved.ok) return resolved.response;
 
-      const raw = (await resolved.client.listMessageTemplates({ limit: 200 })) as {
-        data?: TemplateRow[];
-      };
-      const rows = Array.isArray(raw.data) ? raw.data : [];
+      // Todas as páginas: antes só lia os 200 primeiros e o template de
+      // ligação de uma WABA grande ficava de fora (o "/" lia tudo e achava).
+      const rows: TemplateRow[] = [];
+      let after: string | undefined;
+      for (let page = 0; page < MAX_TEMPLATE_PAGES; page++) {
+        const raw = (await resolved.client.listMessageTemplates({ limit: 500, after })) as {
+          data?: TemplateRow[];
+        };
+        if (Array.isArray(raw?.data)) rows.push(...raw.data);
+        after = nextCursor(raw);
+        if (!after) break;
+      }
       const items = rows
         .filter((r) => isCallPermissionCandidate(r))
         .map((r) => {
