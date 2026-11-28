@@ -399,6 +399,8 @@ async function executeSendMessage(action: V2Action, ctx: V2ActionContext): Promi
       channel: ctx.channel,
       autonomyMode: ctx.autonomyMode,
       humanBehavior: v2HumanBehavior(ctx.config),
+      // Resposta de comando ("#corrigir"): repetir o comando confirma de novo.
+      ...(action.repeatable === true ? { bypassDuplicateGuard: true } : {}),
     });
     return { action, ok: true };
   } catch (err) {
