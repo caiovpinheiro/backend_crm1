@@ -239,10 +239,37 @@ function normalize(s: string): string {
  * artigo disparava a regra "Pedido de humano" — o turno virava handoff sem
  * chamar o LLM e o cliente ficava sem resposta.
  */
+/** Palavra-chave que começa com "#" é comando ("#corrigir"), não palavra solta. */
+export function isCommandKeyword(kw: string): boolean {
+  return /^#[\p{L}\p{N}_-]+/u.test(kw.trim());
+}
+
+/**
+ * A mensagem começa com o comando ("#corrigir", "#corrigir na condição…"),
+ * com o "#". Sem isso o "#" sumia na normalização e "quero corrigir meu nome"
+ * disparava o atalho de teste.
+ */
+export function startsWithCommand(text: string, kw: string): boolean {
+  const k = kw.trim().toLowerCase();
+  const t = text.trim().toLowerCase();
+  return t.startsWith(k) && !/[\p{L}\p{N}_-]/u.test(t.charAt(k.length));
+}
+
+/** Regra disparada por comando ("#…"): a mensagem é para o agente da configuração, não para o modelo. */
+export function isCommandRule(rule: { conditions?: Array<{ type: string; values?: string[] }> } | null | undefined): boolean {
+  return !!rule?.conditions?.some((c) => c.type === "keywords" && (c.values ?? []).some(isCommandKeyword));
+}
+
+/** Mensagem que começa com o comando de alguma regra do agente. */
+export function messageIsRuleCommand(config: Pick<V2AgentConfig, "rules">, text: string): boolean {
+  return (config.rules ?? []).some((r) => (r.conditions ?? []).some((c) => c.type === "keywords" && (c.values ?? []).some((v) => isCommandKeyword(v) && startsWithCommand(text, v))));
+}
+
 function containsKeywords(text: string, keywords: string[], exactWords = false): boolean {
   const words = normalize(text).split(/\s+/).filter(Boolean);
   const joined = ` ${words.join(" ")} `;
   return keywords.some((kw) => {
+    if (isCommandKeyword(kw)) return startsWithCommand(text, kw);
     const kwWords = normalize(kw).split(/\s+/).filter(Boolean);
     if (kwWords.length === 0) return false;
     if (kwWords.length > 1) return joined.includes(` ${kwWords.join(" ")} `);
