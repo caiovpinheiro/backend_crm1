@@ -475,11 +475,13 @@ const foldCard = (t: string) => t.toLowerCase().normalize("NFD").replace(/[\u030
 const NEGATION = /\b(?:nao|nunca|sem|nem|nenhum\w*)\b/;
 
 /**
- * Afirmação que o cartão do produto já traz: a frase que repete o texto do
+ * Afirmação que o cartão do produto já traz: a frase que repete uma linha do
  * cartão passa. Valor em reais: todos os da frase têm de estar nos cartões.
- * Sem valor: cada palavra de conteúdo da frase (pelo radical) tem de estar
- * num mesmo cartão e a negação tem de bater com a do cartão ("a taxa é
- * isenta" passa em "Taxa isenta"; "a taxa não é isenta" não). `equivalents`
+ * Sem valor: as palavras de conteúdo da frase (pelo radical) têm de estar
+ * numa mesma linha do cartão — fora as do título (primeira linha, sem ":" e
+ * sem número), que pode trazer o nome do produto —, com a mesma negação e os
+ * mesmos números ("a taxa é isenta" passa em "Taxa isenta"; "a taxa não é
+ * isenta" e palavras espalhadas por linhas diferentes não). `equivalents`
  * são grupos de frases que dizem o mesmo no negócio (["isenta", "não tem
  * taxa"]): cada grupo vira uma palavra só antes de comparar. O checador às
  * vezes não via o cartão (cortado no fim das fontes) e a resposta certa
@@ -492,33 +494,33 @@ export function claimBackedByProductCard(claim: string, cards: string[], equival
   const money = c.match(/r\$ \d{1,3}(?:\.\d{3})*(?:,\d{2})?/g) ?? [];
   if (money.length > 0) return money.every((m) => pool.includes(m));
   const groups = equivalents
-    .map((g) => g.map(foldTerm).map((t) => t.trim()).filter(Boolean))
     .map((g) => termsRegex(g, "gu"))
     .map((re, i) => (re ? { re, token: ` eqv${"abcdefghijklmnopqrstuvwxyz"[i % 26]}${Math.floor(i / 26)} ` } : null))
     .filter((g): g is { re: RegExp; token: string } => !!g);
   const canon = (t: string) => groups.reduce((acc, g) => acc.replace(g.re, g.token), t);
   const stemsOf = (t: string) =>
-    t.split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !ECHO_STOP.has(w) && !REPORT_WORDS.has(w) && !NEGATION.test(w)).map((w) => w.slice(0, 5));
+    new Set(t.split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !ECHO_STOP.has(w) && !REPORT_WORDS.has(w) && !NEGATION.test(w)).map((w) => w.slice(0, 5)));
+  const numbersOf = (t: string) => new Set(t.match(/\d+(?:[.,]\d+)?/g) ?? []);
   const claimText = canon(c);
-  const wanted = [...new Set(stemsOf(claimText))];
+  const wanted = [...stemsOf(claimText)];
   if (wanted.length === 0) return false;
   const negated = NEGATION.test(claimText);
-  // Número da frase (prazo, parcelas, duração) tem de estar no mesmo cartão:
-  // "são 6 meses" não passa em "8 meses".
-  const numbersOf = (t: string) => new Set(t.match(/\d+(?:[.,]\d+)?/g) ?? []);
   const claimNumbers = [...numbersOf(c)];
   return cards.some((card) => {
-    const lines = canon(foldCard(card)).split(/\n+/);
-    const have = new Set(stemsOf(lines.join(" ")));
-    if (!wanted.every((w) => have.has(w))) return false;
-    const cardNumbers = numbersOf(foldCard(card));
-    if (!claimNumbers.every((n) => cardNumbers.has(n))) return false;
-    // Negação das linhas do cartão que têm os radicais da frase.
-    const hit = lines.filter((l) => {
-      const ls = new Set(stemsOf(l));
-      return wanted.some((w) => ls.has(w));
+    const lines = canon(foldCard(card)).split(/\n+/).map((l) => l.trim()).filter(Boolean);
+    if (lines.length === 0) return false;
+    const title = !/[:\d]/.test(lines[0]) ? lines[0] : "";
+    const titleStems = stemsOf(title);
+    const rest = wanted.filter((w) => !titleStems.has(w));
+    // Cada linha: as palavras que faltam no título, a negação e os números.
+    const candidates = rest.length === 0 ? [title] : lines.filter((l) => l !== title);
+    return candidates.some((line) => {
+      const ls = stemsOf(line);
+      if (!rest.every((w) => ls.has(w))) return false;
+      if (NEGATION.test(line) !== negated) return false;
+      const nums = new Set([...numbersOf(line), ...numbersOf(title)]);
+      return claimNumbers.every((n) => nums.has(n));
     });
-    return hit.some((l) => NEGATION.test(l)) === negated;
   });
 }
 

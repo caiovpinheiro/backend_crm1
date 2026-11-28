@@ -2224,6 +2224,37 @@ describe("cartão de categoria diferente da pedida (vocabulário do agente)", ()
     expect(await run(CRUZEIRO_VOCAB, "o que vocês têm em gestão?", "Temos o MBA em Gestão.")).toEqual(["mba"]);
   });
 
+  it("pediu \"pós-graduação\" ou \"pós-grad\": vale pós (a primeira da lista), não graduação", async () => {
+    expect(await run(CRUZEIRO_VOCAB, "tem pós-graduação em gestão?")).toEqual(["mba"]);
+    expect(await run(CRUZEIRO_VOCAB, "quero uma pós-grad em gestão")).toEqual(["mba"]);
+  });
+
+  it("a resposta cita outra categoria que nenhum cartão tem: não tira o cartão", async () => {
+    vi.clearAllMocks();
+    (findV2ProductsNamedIn as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(
+      JSON.stringify({ reply: "Segue! Só precisa ter graduação concluída.", actions: [{ type: "send_product", productId: "mba" }] }),
+      [{ toolName: "search_products", args: { query: "gestão" }, result: { total: 2, products } }],
+    ));
+    const config = baseConfig({ productPolicy: { enabled: true, sendCard: true }, vocabulary: CRUZEIRO_VOCAB } as Partial<V2AgentConfig>);
+    const r = await callV2LLM({ agentId: "agent-1", config, context: { contact: null, deals: [], selectedDeal: null, fields: config.contextFields }, userMessage: "me manda Gestão de Projetos", stage: "active" });
+    expect(r.output.actions.filter((x) => x.type === "send_product").map((x) => (x as unknown as { productId: string }).productId)).toEqual(["mba"]);
+  });
+
+  it("categoria pelo nome quando o produto não tem atributos (qualquer negócio)", async () => {
+    vi.clearAllMocks();
+    (findV2ProductsNamedIn as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    const planos = [{ id: "vip", name: "Plano VIP Anual" }, { id: "basic", name: "Plano Essencial" }];
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(
+      JSON.stringify({ reply: "Te mandei aqui embaixo.", actions: [{ type: "send_product", productId: "vip" }, { type: "send_product", productId: "basic" }] }),
+      [{ toolName: "search_products", args: { query: "plano" }, result: { total: 2, products: planos } }],
+    ));
+    const vocabulary = { ...CRUZEIRO_VOCAB, productCategories: [{ name: "Premium", terms: ["vip"] }, { name: "Básico", terms: ["essencial"] }] };
+    const config = baseConfig({ productPolicy: { enabled: true, sendCard: true }, vocabulary } as Partial<V2AgentConfig>);
+    const r = await callV2LLM({ agentId: "agent-1", config, context: { contact: null, deals: [], selectedDeal: null, fields: config.contextFields }, userMessage: "quero o vip", stage: "active" });
+    expect(r.output.actions.filter((x) => x.type === "send_product").map((x) => (x as unknown as { productId: string }).productId)).toEqual(["vip"]);
+  });
+
   it("vocabulário vazio: não filtra por categoria, os dois cartões saem", async () => {
     expect(await run(undefined, "quero uma pós em gestão")).toEqual(["adm", "mba"]);
     expect(await run({ ...CRUZEIRO_VOCAB, productCategories: [] }, "quero uma pós em gestão")).toEqual(["adm", "mba"]);

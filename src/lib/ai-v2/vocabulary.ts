@@ -57,7 +57,7 @@ function termPattern(term: string): string | null {
   const body = (prefix ? t.slice(0, -1) : t).trim();
   if (!body) return null;
   const core = body.split(/\s+/).map(escape).join("\\s+");
-  return prefix ? `${core}[\\p{L}\\p{N}-]*` : core;
+  return prefix ? `${core}[\\p{L}\\p{N}]*` : core;
 }
 
 /**
@@ -67,10 +67,10 @@ function termPattern(term: string): string | null {
 export function termsRegex(terms: string[], flags = "u"): RegExp | null {
   const parts = terms.map(termPattern).filter((p): p is string => !!p);
   if (parts.length === 0) return null;
-  // Mais longos primeiro. Hífen faz parte da palavra: "pos" não casa
-  // "pos-venda"; para casar, o termo com hífen tem de estar na lista.
+  // Mais longos primeiro ("pos-graduacao" antes de "pos"). Hífen separa
+  // palavras, como espaço: "pos" casa "pos-grad"; termo com hífen também vale.
   parts.sort((a, b) => b.length - a.length);
-  return new RegExp(`(?<![\\p{L}\\p{N}-])(?:${parts.join("|")})(?![\\p{L}\\p{N}-])`, flags.includes("u") ? flags : `${flags}u`);
+  return new RegExp(`(?<![\\p{L}\\p{N}])(?:${parts.join("|")})(?![\\p{L}\\p{N}])`, flags.includes("u") ? flags : `${flags}u`);
 }
 
 /** O texto cita algum dos termos (palavra inteira, sem acento nem maiúscula)? */

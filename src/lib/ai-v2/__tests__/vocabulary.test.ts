@@ -31,9 +31,10 @@ describe("vocabulary", () => {
     expect(textHasTerm("qualquer coisa", [])).toBe(false);
   });
 
-  it("hífen faz parte da palavra", () => {
-    expect(textHasTerm("premium-plus anual", ["premium"])).toBe(false);
+  it("hífen separa palavras; termo com hífen também casa", () => {
+    expect(textHasTerm("premium-plus anual", ["premium"])).toBe(true);
     expect(textHasTerm("premium-plus anual", ["premium-plus*"])).toBe(true);
+    expect(textHasTerm("premiumplus", ["premium"])).toBe(false);
   });
 
   it("categoria pela ordem de prioridade", () => {
@@ -70,6 +71,16 @@ describe("vocabulary", () => {
       cardEquivalents: [["grátis", "sem custo"]],
       processSteps: ["cadastro"],
     });
+    // Campo ruim não apaga o resto: nome longo é cortado, lista inválida vira vazia.
+    const messy = normalizeV2Config({
+      ...preset,
+      vocabulary: { productCategories: [{ name: "x".repeat(90), terms: ["vip"] }, null, "a"], priceTerms: "mensal", processSteps: ["cadastro"] },
+    });
+    expect(messy.vocabulary?.productCategories).toEqual([{ name: "x".repeat(80), terms: ["vip"] }]);
+    expect(messy.vocabulary?.priceTerms).toEqual([]);
+    expect(messy.vocabulary?.processSteps).toEqual(["cadastro"]);
+    expect(normalizeV2Config({ ...preset, vocabulary: null }).vocabulary).toBeUndefined();
+    expect(normalizeV2Config({ ...preset, vocabulary: ["x"] }).vocabulary).toBeUndefined();
     // Ida e volta (rascunho salvo e lido de novo) não perde nada.
     expect(normalizeV2Config(JSON.parse(JSON.stringify(cfg))).vocabulary).toEqual(cfg.vocabulary);
   });

@@ -545,5 +545,7 @@ describe("vocabulário do negócio", () => {
     expect(find(d, "termo_em_duas_categorias")).toHaveLength(1);
     expect(find(d, "categoria_sem_termo")).toHaveLength(1);
     expect(find(d, "categoria_sem_termo")[0].severity).toBe("avisa");
+    const d2 = data({ agents: [agent("a", { config: { channelIds: ["ch-1"], vocabulary: { productIgnoreWords: ["plano", "segunda via"] } } })] });
+    expect(find(d2, "palavra_ignorada_composta").map((f) => f.evidence)).toEqual(["segunda via"]);
   });
 });

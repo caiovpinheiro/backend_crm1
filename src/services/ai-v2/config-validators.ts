@@ -623,6 +623,9 @@ function validateFollowUps(c: V2AgentConfig, add: (f: Omit<ValidationFinding, "a
 /** Retomada agendada e réguas de follow-up: o que nunca sai ou só a primeira régua usa. */
 /** Vocabulário do negócio: categoria sem termo não filtra nada; termo em duas categorias fica com a primeira. */
 function validateVocabulary(c: V2AgentConfig, add: (f: Omit<ValidationFinding, "agentId">) => void): void {
+  (c.vocabulary?.productIgnoreWords ?? []).forEach((w, i) => {
+    if (/\s/.test(w.trim())) add({ code: "palavra_ignorada_composta", severity: "avisa", path: `vocabulary.productIgnoreWords[${i}]`, message: `${q(w)} tem mais de uma palavra: a busca compara palavra por palavra, então este item não vale. Separe em itens.`, evidence: w });
+  });
   const cats = c.vocabulary?.productCategories ?? [];
   const owner = new Map<string, string>();
   cats.forEach((cat, i) => {

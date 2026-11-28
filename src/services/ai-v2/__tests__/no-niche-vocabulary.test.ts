@@ -39,13 +39,20 @@ const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,
 
 /** Fonte de regex legível como texto: `p[óo]s` → "pós", `isen\p{L}*` → "isen". */
 function regexAsText(src: string): string {
-  return src
-    .replace(/\\[pP]\{[^}]+\}[*+?]?/g, "")
+  const plain = (r: string) => r
     .replace(/\[\^?([^\]\\])(?:[^\]\\]|\\.)*\]/g, "$1")
     .replace(/\\[sS][*+?]?/g, " ")
     .replace(/\\[wWdDbB][*+?]?/g, "")
     .replace(/\(\?(?:[:=!]|<[=!])/g, "(")
     .replace(/[()|?*+{}0-9,]/g, " ");
+  const base = src
+    .replace(/\\u\{?([0-9a-fA-F]{4,5})\}?/g, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/\\[pP]\{[^}]+\}[*+?]?/g, "");
+  // Alternativa colada na palavra (`inscri(?:ção|cao)`): lê também com a
+  // primeira opção de cada grupo, além do texto com todas as opções.
+  let glued = base;
+  for (let i = 0; i < 5; i++) glued = glued.replace(/\((?:\?:)?([^()|]*)\|[^()]*\)/g, "$1");
+  return `${plain(base)} ${plain(glued)}`;
 }
 
 function sourceFiles(dir: string): string[] {
@@ -105,6 +112,8 @@ describe("motor sem viés de produto", () => {
       "const b = /p[óo]s-gradua\\p{L}*/iu;",
       "const c = `primeira ${'x'} mensalidade`;",
       "const d = \"pós-venda e recurso\";",
+      "const e = /inscri(?:ção|cao)/;",
+      "const f = /(?:valor|curso)/;",
     ].join("\n");
     const sf = ts.createSourceFile("x.ts", sample, ts.ScriptTarget.Latest, true);
     const texts: string[] = [];
@@ -114,7 +123,7 @@ describe("motor sem viés de produto", () => {
       ts.forEachChild(n, visit);
     };
     visit(sf);
-    const flagged = texts.map((t) => (fold(t).match(NICHE_RE) ?? []).join(",")).filter(Boolean);
-    expect(flagged).toEqual(["matricula", "pos-gradua", "mensalidade"]);
+    const flagged = texts.map((t) => [...new Set(fold(t).match(NICHE_RE) ?? [])].join(",")).filter(Boolean);
+    expect(flagged).toEqual(["matricula", "pos-gradua", "mensalidade", "inscricao", "curso"]);
   });
 });

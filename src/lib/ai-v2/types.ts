@@ -294,16 +294,17 @@ export interface V2ProductPolicy {
 /**
  * Termos do negócio, configurados por agente. Termo terminado em "*" casa o
  * começo da palavra ("parcel*" casa "parcela", "parcelas"). Acento e
- * maiúscula não contam.
+ * maiúscula não contam; hífen separa palavras, como espaço. Quando dois
+ * termos casam, a ordem da lista desempata.
  */
 export interface V2Vocabulary {
-  /** Palavras do nome do produto que não o distinguem de outro (linha, modalidade, formato). */
+  /** Palavras do nome do produto que não o distinguem de outro (linha, modalidade, formato). Uma palavra por item. */
   productIgnoreWords: string[];
   /**
    * Categorias (níveis) de produto com sinônimos, em ordem de prioridade. A
    * pessoa pede uma categoria (ou a resposta oferece só uma) e o cartão de
-   * produto de outra categoria não sai. A categoria do produto vem dos
-   * atributos do cadastro. Vazio = não filtra.
+   * produto de outra categoria não sai. A categoria do produto vem do nome
+   * e dos atributos do cadastro. Vazio = não filtra.
    */
   productCategories: Array<{ name: string; terms: string[] }>;
   /** Termos a mais que contam como pergunta de preço. */

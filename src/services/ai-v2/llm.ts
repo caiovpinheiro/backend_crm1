@@ -162,10 +162,9 @@ function isPriceQuestion(text: string, vocab: V2Vocabulary): boolean {
 /** Resposta que foge do valor: o padrão neutro mais os termos de preço do vocabulário. */
 function isPriceDodge(text: string, vocab: V2Vocabulary): boolean {
   if (PRICE_DODGE.test(text)) return true;
-  const terms = displayTerms(vocab.priceTerms).map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  if (terms.length === 0) return false;
-  return new RegExp(`não\\s+(?:tenho|consigo|sei|posso)[^.!?]{0,50}(?:${terms.join("|")})`, "iu").test(text)
-    || new RegExp(`nao\\s+(?:tenho|consigo|sei|posso)[^.!?]{0,50}(?:${terms.join("|")})`, "iu").test(foldTerm(text));
+  const extra = termsRegex(vocab.priceTerms);
+  if (!extra) return false;
+  return new RegExp(`nao\\s+(?:tenho|consigo|sei|posso)[^.!?]{0,50}?${extra.source}`, "u").test(foldTerm(text));
 }
 
 /** Texto do prompt com os termos de condição do vocabulário, ", a, b" ou vazio. */
@@ -2748,20 +2747,14 @@ export async function callV2LLM(args: {
     if (cats.length === 0) return;
     const cards = (r.output.actions ?? []).filter((a) => a.type === "send_product");
     if (cards.length === 0) return;
-    const asked = categoriesIn(userMessage, cats);
-    let want: string | null = null;
-    if (asked.length > 0) want = asked[0];
-    else {
-      const inReply = categoriesIn(r.output.reply, cats);
-      want = inReply.length === 1 ? inReply[0] : null;
-    }
-    if (!want) return;
     const categoryById = new Map<string, string>();
     const collect = (products: unknown) => {
       if (!Array.isArray(products)) return;
-      for (const p of products as Array<{ id?: unknown; course?: unknown }>) {
-        if (typeof p?.id !== "string" || !p.course || typeof p.course !== "object") continue;
-        const attrs = Object.values(p.course as Record<string, unknown>).filter((v): v is string => typeof v === "string").join(" ");
+      for (const p of products as Array<{ id?: unknown; name?: unknown; course?: unknown }>) {
+        if (typeof p?.id !== "string") continue;
+        // Nome e atributos do cadastro (nível, grau, modalidade…).
+        const course = p.course && typeof p.course === "object" ? Object.values(p.course as Record<string, unknown>) : [];
+        const attrs = [...course, p.name].filter((v): v is string => typeof v === "string").join(" ");
         const cat = categoryOf(attrs, cats);
         if (cat) categoryById.set(p.id, cat);
       }
@@ -2771,6 +2764,18 @@ export async function callV2LLM(args: {
     }
     collect(catalogMatches);
     collect(historyCatalog);
+    const cardCategories = new Set(cards.map((a) => categoryById.get(String((a as { productId?: unknown }).productId))).filter(Boolean));
+    // A pessoa pediu uma categoria: vale a primeira da lista. Sem pedido, vale
+    // a única que a resposta oferece, e só se algum cartão é dela ("só precisa
+    // ter <outra categoria> concluída" não tira o cartão certo).
+    const asked = categoriesIn(userMessage, cats);
+    let want: string | null = null;
+    if (asked.length > 0) want = asked[0];
+    else {
+      const inReply = categoriesIn(r.output.reply, cats);
+      want = inReply.length === 1 && cardCategories.has(inReply[0]) ? inReply[0] : null;
+    }
+    if (!want) return;
     const dropped = cards.filter((a) => {
       const cat = categoryById.get(String((a as { productId?: unknown }).productId));
       return !!cat && cat !== want;

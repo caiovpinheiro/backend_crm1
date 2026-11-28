@@ -127,6 +127,15 @@ describe("afirmação sustentada pelo cartão do produto", () => {
     expect(claimBackedByProductCard("a entrega é em 3 dias", frete)).toBe(true);
     expect(claimBackedByProductCard("a entrega é em 5 dias", frete)).toBe(false);
   });
+  it("palavras espalhadas por linhas diferentes do cartão não passam", () => {
+    const direito = ["*Direito*\nTaxa de matrícula: *R$ 99,00*\nSem taxa de rematrícula\n10 semestres"];
+    expect(claimBackedByProductCard("A matrícula de Direito é isenta", direito, EQV)).toBe(false);
+    expect(claimBackedByProductCard("Direito não tem taxa de matrícula", direito, EQV)).toBe(false);
+    const semTitulo = ["Taxa de matrícula: isenta\nDesconto de 30% nas mensalidades"];
+    expect(claimBackedByProductCard("Pedagogia tem desconto na matrícula", semTitulo, EQV)).toBe(false);
+    expect(claimBackedByProductCard("A matrícula tem desconto de 30%", semTitulo, EQV)).toBe(false);
+    expect(claimBackedByProductCard("tem desconto de 30% nas mensalidades", semTitulo, EQV)).toBe(true);
+  });
 });
 
 describe("texto das regras vale como fonte (cópia, frase-modelo e negação curta)", () => {

@@ -67,22 +67,35 @@ const termListSchema = z.preprocess(
   z.array(z.string()),
 );
 
-/** Vocabulário do negócio (ver V2Vocabulary). Tudo vazio = motor neutro. */
-const vocabularySchema = z.object({
-  productIgnoreWords: termListSchema,
-  productCategories: z.preprocess(
-    (v) => (Array.isArray(v) ? v.filter((c) => c && typeof c === "object" && typeof (c as { name?: unknown }).name === "string" && (c as { name: string }).name.trim()).slice(0, 20) : []),
-    z.array(z.object({ name: z.string().trim().max(80), terms: termListSchema })),
-  ),
-  priceTerms: termListSchema,
-  conditionTerms: termListSchema,
-  verifiableTerms: termListSchema,
-  cardEquivalents: z.preprocess(
-    (v) => (Array.isArray(v) ? v.filter(Array.isArray).slice(0, 50) : []),
-    z.array(termListSchema),
-  ).transform((groups) => groups.filter((g) => g.length >= 2)),
-  processSteps: termListSchema,
-}).optional().catch(undefined);
+/**
+ * Vocabulário do negócio (ver V2Vocabulary). Tudo vazio = motor neutro.
+ * Cada campo se conserta sozinho (item inválido sai, nome longo é cortado):
+ * um campo ruim nunca apaga o vocabulário inteiro.
+ */
+const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const vocabularySchema = z.preprocess(
+  (v) => (isPlainObject(v) ? v : undefined),
+  z.object({
+    productIgnoreWords: termListSchema,
+    productCategories: z.preprocess(
+      (v) => (Array.isArray(v)
+        ? v
+            .filter((c): c is Record<string, unknown> => isPlainObject(c) && typeof c.name === "string" && c.name.trim() !== "")
+            .map((c) => ({ name: String(c.name).trim().slice(0, 80), terms: c.terms }))
+            .slice(0, 20)
+        : []),
+      z.array(z.object({ name: z.string(), terms: termListSchema })),
+    ),
+    priceTerms: termListSchema,
+    conditionTerms: termListSchema,
+    verifiableTerms: termListSchema,
+    cardEquivalents: z.preprocess(
+      (v) => (Array.isArray(v) ? v.filter(Array.isArray).slice(0, 50) : []),
+      z.array(termListSchema),
+    ).transform((groups) => groups.filter((g) => g.length >= 2)),
+    processSteps: termListSchema,
+  }).optional(),
+);
 
 const fieldConfigSchema = z.object({
   key: z.string(),
