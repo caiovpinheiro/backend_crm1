@@ -193,6 +193,13 @@ export async function sendAgentMessage(args: {
    */
   bypassDuplicateGuard?: boolean;
   /**
+   * Confirmação de comando de teste (`#reset`): sai mesmo que a última
+   * mensagem ao cliente tenha sido de uma pessoa. Sem isto o `#reset total`
+   * reiniciava tudo e não confirmava no WhatsApp (28/11, ticket com "kj" da
+   * equipe como última saída).
+   */
+  bypassHumanReplyGuard?: boolean;
+  /**
    * Trechos que o anti-spam não conta ao comparar (fecho configurado, igual
    * de propósito em várias respostas).
    */
@@ -297,7 +304,7 @@ export async function sendAgentMessage(args: {
     if (!auth.ok) {
       return { status: "skipped", reason: auth.reason };
     }
-  } else {
+  } else if (!args.bypassHumanReplyGuard) {
     // Ainda bloqueia se humano já assumiu e respondeu nesta conversa.
     const lastOut = await prisma.message.findFirst({
       where: {
