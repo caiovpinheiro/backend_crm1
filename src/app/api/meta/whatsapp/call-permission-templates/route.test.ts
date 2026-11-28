@@ -13,6 +13,9 @@ const h = vi.hoisted(() => ({
     | { response?: undefined; conversation: { channelId: string | null } }
     | null,
   templates: [] as unknown[],
+  /** Páginas da Graph (quando definido, substitui `templates`). */
+  pages: null as null | Array<{ data: unknown[]; paging?: unknown }>,
+  calls: [] as Array<{ limit?: number; after?: string }>,
 }));
 
 vi.mock("@/lib/auth-helpers", () => ({
@@ -30,7 +33,14 @@ vi.mock("@/lib/meta-whatsapp/resolve-templates-client", () => ({
     return {
       ok: true,
       channelId: "ch",
-      client: { listMessageTemplates: async () => ({ data: h.templates }) },
+      client: {
+        listMessageTemplates: async (opts: { limit?: number; after?: string }) => {
+          h.calls.push(opts);
+          if (!h.pages) return { data: h.templates };
+          const i = opts.after ? Number(opts.after) : 0;
+          return h.pages[i];
+        },
+      },
     };
   }),
 }));
@@ -46,6 +56,8 @@ const req = (qs = "") =>
 beforeEach(() => {
   h.resolveArgs = [];
   h.access = null;
+  h.pages = null;
+  h.calls = [];
   h.templates = [
     { name: "ligacao1", status: "APPROVED", sub_category: "CALL_PERMISSIONS_REQUEST", language: "pt_BR", components: [] },
     { name: "boas_vindas", status: "APPROVED", sub_category: "CUSTOM", language: "pt_BR", components: [] },
@@ -77,5 +89,42 @@ describe("GET call-permission-templates", () => {
   it("sem parâmetro, mantém o comportamento antigo (canal padrão da org)", async () => {
     await GET(req());
     expect(h.resolveArgs[0]).toMatchObject({ channelId: null });
+  });
+
+  it("acha o template pelo componente CALL_PERMISSION_REQUEST mesmo sem subcategoria", async () => {
+    h.templates = [
+      {
+        name: "ligacao1",
+        status: "APPROVED",
+        category: "MARKETING",
+        language: "pt_BR",
+        components: [
+          { type: "BODY", text: "Aceite a ligação abaixo para conseguirmos te ligar!" },
+          { type: "CALL_PERMISSION_REQUEST" },
+        ],
+      },
+      { name: "promo", status: "APPROVED", category: "MARKETING", components: [{ type: "BODY", text: "x" }] },
+      { name: "ligacao_pendente", status: "PENDING", components: [{ type: "call_permission_request" }] },
+    ];
+    const body = (await (await GET(req())).json()) as { items: { name: string; bodyText: string }[] };
+    expect(body.items.map((i) => i.name)).toEqual(["ligacao1"]);
+  });
+
+  it("lê todas as páginas da WABA (antes parava nos 200 primeiros)", async () => {
+    const filler = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ name: `t${i}`, status: "APPROVED", components: [] }));
+    h.pages = [
+      { data: filler(500), paging: { cursors: { after: "1" }, next: "https://graph/next" } },
+      {
+        data: [{ name: "ligacao1", status: "APPROVED", components: [{ type: "CALL_PERMISSION_REQUEST" }] }],
+        paging: { cursors: { after: "2" } },
+      },
+    ];
+    const body = (await (await GET(req())).json()) as { items: { name: string }[] };
+    expect(body.items.map((i) => i.name)).toEqual(["ligacao1"]);
+    expect(h.calls).toEqual([
+      { limit: 500, after: undefined },
+      { limit: 500, after: "1" },
+    ]);
   });
 });
