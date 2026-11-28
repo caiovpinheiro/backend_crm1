@@ -91,6 +91,8 @@ describe("#reset total (28/11)", () => {
     expect(((m.sendAgentMessage.mock.calls as unknown as unknown[][])[0][0] as { text: string }).text).toContain("Reset total: 1 negócio(s) na 1ª etapa");
     expect((m.logTurn.mock.calls as unknown as unknown[][])[0][0]).toMatchObject({ inboundText: "#reset total" });
     expect(m.resolve).toHaveBeenCalled();
+    // A confirmação sai mesmo com a última mensagem ao cliente sendo de uma pessoa.
+    expect(((m.sendAgentMessage.mock.calls as unknown as unknown[][])[0][0] as { bypassHumanReplyGuard?: boolean }).bypassHumanReplyGuard).toBe(true);
   });
 
   it("#reset simples não mexe no negócio", async () => {
