@@ -264,7 +264,7 @@ export async function handleV2ResetCommand(input: {
   ].filter(Boolean).join("\n\n");
 
   const { sendAgentMessage } = await import("@/services/ai/send-agent-message");
-  await sendAgentMessage({
+  const confirmationSent = await sendAgentMessage({
     conversationId: input.conversationId,
     contactId: input.contactId,
     agentUserId: agent.userId,
@@ -274,7 +274,14 @@ export async function handleV2ResetCommand(input: {
     kind: "text",
     bypassAssigneeCheck: true,
     bypassDuplicateGuard: true,
-  }).catch(() => null);
+    bypassHumanReplyGuard: true,
+  }).catch((err) => {
+    log.warn({ err, conversationId: input.conversationId }, "[ai-v2] reset: confirmação falhou");
+    return null;
+  });
+  if (confirmationSent && (confirmationSent as { status?: string }).status === "skipped") {
+    log.warn({ conversationId: input.conversationId, reason: (confirmationSent as { reason?: string }).reason }, "[ai-v2] reset: confirmação não saiu");
+  }
 
   // Marcador de sessão na tela de conversas de teste.
   const { logV2Turn } = await import("./log");
