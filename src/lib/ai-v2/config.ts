@@ -48,6 +48,42 @@ const productPolicySchema = z.object({
   priceChannel: optionalText,
 });
 
+/** Lista de termos: só texto, sem vazio nem repetido (sem diferenciar maiúscula), até 200. */
+const termListSchema = z.preprocess(
+  (v) => {
+    if (!Array.isArray(v)) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of v) {
+      if (typeof raw !== "string") continue;
+      const t = raw.trim().slice(0, 80);
+      const k = t.toLowerCase();
+      if (!t || seen.has(k)) continue;
+      seen.add(k);
+      out.push(t);
+    }
+    return out.slice(0, 200);
+  },
+  z.array(z.string()),
+);
+
+/** Vocabulário do negócio (ver V2Vocabulary). Tudo vazio = motor neutro. */
+const vocabularySchema = z.object({
+  productIgnoreWords: termListSchema,
+  productCategories: z.preprocess(
+    (v) => (Array.isArray(v) ? v.filter((c) => c && typeof c === "object" && typeof (c as { name?: unknown }).name === "string" && (c as { name: string }).name.trim()).slice(0, 20) : []),
+    z.array(z.object({ name: z.string().trim().max(80), terms: termListSchema })),
+  ),
+  priceTerms: termListSchema,
+  conditionTerms: termListSchema,
+  verifiableTerms: termListSchema,
+  cardEquivalents: z.preprocess(
+    (v) => (Array.isArray(v) ? v.filter(Array.isArray).slice(0, 50) : []),
+    z.array(termListSchema),
+  ).transform((groups) => groups.filter((g) => g.length >= 2)),
+  processSteps: termListSchema,
+}).optional().catch(undefined);
+
 const fieldConfigSchema = z.object({
   key: z.string(),
   label: z.string().optional(),
@@ -644,6 +680,7 @@ export const v2AgentConfigSchema = z.object({
    * e continua a partir dessa resposta. Desligado: não busca esse texto.
    */
   useDispatchText: z.boolean().optional().default(false),
+  vocabulary: vocabularySchema,
   inactivity: inactivitySchema,
   autoSend: autoSendSchema,
   scheduling: schedulingSchema,

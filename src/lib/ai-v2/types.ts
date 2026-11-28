@@ -291,6 +291,33 @@ export interface V2ProductPolicy {
   priceChannel?: string;
 }
 
+/**
+ * Termos do negócio, configurados por agente. Termo terminado em "*" casa o
+ * começo da palavra ("parcel*" casa "parcela", "parcelas"). Acento e
+ * maiúscula não contam.
+ */
+export interface V2Vocabulary {
+  /** Palavras do nome do produto que não o distinguem de outro (linha, modalidade, formato). */
+  productIgnoreWords: string[];
+  /**
+   * Categorias (níveis) de produto com sinônimos, em ordem de prioridade. A
+   * pessoa pede uma categoria (ou a resposta oferece só uma) e o cartão de
+   * produto de outra categoria não sai. A categoria do produto vem dos
+   * atributos do cadastro. Vazio = não filtra.
+   */
+  productCategories: Array<{ name: string; terms: string[] }>;
+  /** Termos a mais que contam como pergunta de preço. */
+  priceTerms: string[];
+  /** Termos a mais de condição do cartão (pergunta de condição e texto do prompt). */
+  conditionTerms: string[];
+  /** Características a mais que a conferência sempre confere, mesmo em frase de conversa. */
+  verifiableTerms: string[];
+  /** Grupos de expressões equivalentes na conferência do cartão ("isenta" = "sem taxa"). */
+  cardEquivalents: string[][];
+  /** Etapas do processo: "a gente confirma na <etapa>" adia para o processo, não promete retorno. */
+  processSteps: string[];
+}
+
 export type V2VoiceModel = "eleven_flash_v2_5" | "eleven_multilingual_v2" | "eleven_v3";
 
 /** Ajustes da voz gerada. Faixas: 0–1, exceto `speed` (0,7–1,2). */
@@ -862,6 +889,12 @@ export interface V2AgentConfig {
   replyBubbles?: "single" | "split";
   /** Lê o texto do último disparo no chat e atende a partir dele. */
   useDispatchText?: boolean;
+  /**
+   * Vocabulário do negócio que o motor usa (busca de produto, pergunta de
+   * preço/condição, conferência, categorias). Vazio = comportamento neutro.
+   * Nenhum termo de ramo fica no código: vem daqui.
+   */
+  vocabulary?: V2Vocabulary;
   /** Inatividade do cliente. */
   inactivity?: V2InactivityConfig;
   /** Regras comuns dos envios automáticos (retomada e follow-up). */
