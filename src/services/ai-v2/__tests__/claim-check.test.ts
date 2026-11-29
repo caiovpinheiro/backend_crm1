@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/services/ai/provider", () => ({ generateWithTools: vi.fn() }));
 
-import { buildClaimCheckInput, claimBackedByProductCard, claimFoundInSources, claimParaphrasesClient, notAFactClaim, parseClaimCheck, worthClaimCheck } from "../claim-check";
+import { buildClaimCheckInput, claimBackedByProductCard, claimEchoesClient, claimFoundInSources, claimParaphrasesClient, notAFactClaim, parseClaimCheck, worthClaimCheck } from "../claim-check";
 
 // Vocabulário da Cruzeiro, passado por parâmetro (o motor não tem termo de ramo).
 const VERIFIABLE = ["ead", "semipresencia*", "semestre*", "reconhecid*", "mec", "certificad*", "diploma", "bolsa*", "emprego*", "salario*"];
@@ -164,5 +164,52 @@ describe("paráfrase do relato do cliente", () => {
     expect(claimParaphrasesClient("Entendi, o pix que você fez ainda aparece como pendente", ["fiz o pix ontem e ainda tá pendente"])).toBe(true);
     expect(claimParaphrasesClient("o pix cai em 2 dias", ["fiz o pix"])).toBe(false);
     expect(claimParaphrasesClient("o pix foi estornado", ["fiz o pix e tá pendente"])).toBe(false);
+  });
+});
+
+describe("frase mista: fica marcada só a oração sem fonte", () => {
+  const SOURCES = ["Entrega: a entrega leva até 48 horas após a confirmação do pagamento."];
+
+  it("separa orações por vírgula, travessão e \" e \" entre orações; a condição fica presa à consequência", async () => {
+    const { claimClauses } = await import("../claim-check");
+    expect(claimClauses("Seu cadastro já foi aprovado e a entrega leva até 48 horas")).toEqual(["Seu cadastro já foi aprovado", "a entrega leva até 48 horas"]);
+    expect(claimClauses("Use cadastro e senha")).toEqual(["Use cadastro e senha"]);
+    expect(claimClauses("Como seu cadastro foi aprovado, se pagar no boleto, a entrega leva até 48 horas")).toEqual(["seu cadastro foi aprovado", "se pagar no boleto, a entrega leva até 48 horas"]);
+  });
+
+  it("estreita só quando há oração sustentada e outra sem fonte", async () => {
+    const { narrowUnsupportedClaim } = await import("../claim-check");
+    const backed = (c: string) => claimFoundInSources(c, SOURCES);
+    const fromClient = (c: string) => notAFactClaim(c);
+    expect(narrowUnsupportedClaim("Seu cadastro já foi aprovado e a entrega leva até 48 horas", { fromClient, backed })).toEqual(["Seu cadastro já foi aprovado"]);
+    // Nenhuma oração sustentada: a marcação fica como veio.
+    expect(narrowUnsupportedClaim("Seu cadastro já foi aprovado e o frete sai de graça", { fromClient, backed })).toEqual(["Seu cadastro já foi aprovado e o frete sai de graça"]);
+    // Uma oração só: nada a estreitar.
+    expect(narrowUnsupportedClaim("A garantia é de cinco anos", { fromClient, backed })).toEqual(["A garantia é de cinco anos"]);
+  });
+
+  it("oração que repete o relato do cliente + oração sustentada: a marcação sai; duas de fato da empresa, fica", async () => {
+    const { narrowUnsupportedClaim } = await import("../claim-check");
+    const clientTexts = ["Meu cadastro foi aprovado ontem."];
+    const backed = (c: string) => claimFoundInSources(c, [...SOURCES, "Troca: a troca é grátis em até 7 dias."]);
+    const fromClient = (c: string) => notAFactClaim(c) || claimEchoesClient(c, clientTexts);
+    expect(narrowUnsupportedClaim("Seu cadastro foi aprovado e a entrega leva até 48 horas", { fromClient, backed })).toEqual([]);
+    const two = "A entrega leva até 48 horas após a confirmação, e a troca é grátis em até 7 dias";
+    expect(narrowUnsupportedClaim(two, { fromClient, backed })).toEqual([two]);
+  });
+
+  it("checkClaimsWithModel: o checador devolve a frase inteira e sai só o trecho sem fonte", async () => {
+    const { generateWithTools } = await import("@/services/ai/provider");
+    const { checkClaimsWithModel } = await import("../claim-check");
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue({
+      text: '{"unsupported": ["Seu cadastro já foi aprovado e a entrega leva até 48 horas após a confirmação do pagamento"]}',
+      inputTokens: 10,
+      outputTokens: 5,
+    });
+    const reply = "Seu cadastro já foi aprovado e a entrega leva até 48 horas após a confirmação do pagamento.";
+    const out = await checkClaimsWithModel({ model: "m", apiKey: "k", reply, sources: SOURCES, clientTexts: ["Quanto tempo leva a entrega?"] });
+    expect(out.unsupported).toEqual(["Seu cadastro já foi aprovado"]);
+    const system = String((generateWithTools as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0].system ?? "");
+    expect(system).toContain("liste só a parte sem fonte");
   });
 });
