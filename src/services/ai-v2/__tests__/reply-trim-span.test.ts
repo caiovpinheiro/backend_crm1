@@ -116,3 +116,30 @@ describe("frase literal da configuração quando a reescrita apaga a resposta", 
     expect(prescribedReplyMatching(['Não prometa vaga.'], wiped, formSent)).toBeNull();
   });
 });
+
+describe("oração curta sem fonte dentro de frase que o material sustenta", () => {
+  it("\"X e Y\": sai só a oração marcada, mesmo curta, e o resto fica de pé", () => {
+    const reply = "Seu cadastro já foi aprovado e a entrega leva até 48 horas após a confirmação do pagamento no aplicativo.";
+    const r = trimUnsupportedSentences(reply, ["Seu cadastro já foi aprovado"]);
+    expect(r?.reply).toBe("A entrega leva até 48 horas após a confirmação do pagamento no aplicativo.");
+  });
+
+  it("\"Como X, se Y, Z\": sai a oração da frente com o conector; a condição com a consequência abre a resposta", () => {
+    const reply = "Como seu cadastro já foi aprovado, se pagar no boleto, a compensação leva até 48 horas úteis depois do envio do comprovante.";
+    const r = trimUnsupportedSentences(reply, ["seu cadastro já foi aprovado"]);
+    expect(r?.reply).toBe("Se pagar no boleto, a compensação leva até 48 horas úteis depois do envio do comprovante.");
+  });
+
+  it("oração curta no meio da frase, fora de limite de oração: não corta pela metade (a frase sai inteira)", () => {
+    const reply = "O pagamento pode ser feito pelo aplicativo da loja ou no boleto bancário. A entrega do pedido aprovado leva até 48 horas após a confirmação.";
+    const r = trimUnsupportedSentences(reply, ["pedido aprovado"]);
+    expect(r?.reply).toBe("O pagamento pode ser feito pelo aplicativo da loja ou no boleto bancário.");
+  });
+
+  it("condição que era frase própria continua mutilada; condição tirada do meio da primeira frase, não", () => {
+    expect(isMutilated("Oi, Ana. Se aparecer uma tela, clique em Avançar.", "Se aparecer uma tela, clique em Avançar.")).toBe(true);
+    expect(isMutilated("Como você já confirmou, se pagar hoje, a entrega sai amanhã pela manhã.", "Se pagar hoje, a entrega sai amanhã pela manhã.")).toBe(false);
+    // Condição sem consequência não fica de pé.
+    expect(isMutilated("Como você já confirmou, se pagar hoje.", "Se pagar hoje.")).toBe(true);
+  });
+});

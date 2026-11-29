@@ -2151,12 +2151,13 @@ describe("apuração 26/11 — preço do produto da conversa e motivo depois da 
     expect((generateWithTools as ReturnType<typeof vi.fn>).mock.calls[1][0].system).toContain("Não transfira por causa de preço");
   });
 
-  it("se a nova geração ainda não traz o valor, sai a linha de preço do cartão, sem transferir", async () => {
+  it("se a nova geração ainda não traz o valor, sai o valor do catálogo numa frase (nunca a linha crua do cartão), sem transferir", async () => {
     (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Não tenho o valor da mensalidade aqui.", handoff: true, actions: [] })));
     const c = cfg();
     const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "qto fica por mês?", stage: "active", previousMessages: history });
     expect(r.output.handoff).toBe(false);
-    expect(r.output.reply).toBe("💰 De R$ 173,50 por R$ 121,45 ao mês");
+    expect(r.output.reply).toBe("Administração: de R$ 173,50 por R$ 121,45.");
+    expect(r.output.reply).not.toContain("💰");
   });
 
   it("resposta com o valor não é tocada", async () => {
@@ -2174,6 +2175,77 @@ describe("apuração 26/11 — preço do produto da conversa e motivo depois da 
     const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "onde clico?", stage: "active" });
     expect(r.output.reply).toBe("Te confirmo.");
     expect(r.output.reason).toContain("A conferência mudou a resposta enviada");
+  });
+});
+
+describe("conferência: frase mista e resposta de reserva sem linha crua do cartão", () => {
+  const PRODUCT = { id: "p1", name: "Assinatura Prata", sku: null, type: "SERVICE", unit: "mês", price: 20, priceFormatted: "R$ 20,00", description: null, customFields: [] };
+  const CARD = "⭐ Assinatura Prata\n🎁 Primeira parcela R$ 20,00 ( Pagamento Imediato )";
+  const RULE = "Pagamento no boleto: a compensação leva até 48 horas úteis depois do pagamento.";
+  const history = [{ role: "user" as const, content: "quero a assinatura prata" }, { role: "assistant" as const, content: "Te mandei a Assinatura Prata aqui embaixo 😊" }];
+  const question = "Se eu pagar a primeira parcela no boleto, demora pra compensar?";
+  const cfg = (o: Partial<V2AgentConfig> = {}) =>
+    baseConfig({
+      groundingCheck: "model",
+      globalRules: [RULE],
+      productPolicy: { enabled: true, sendCard: true },
+      vocabulary: { productIgnoreWords: [], productCategories: [], priceTerms: ["parcela"], conditionTerms: [], verifiableTerms: [], cardEquivalents: [], processSteps: [] },
+      ...o,
+    } as Partial<V2AgentConfig>);
+  const ctx = (c: V2AgentConfig) => ({ contact: null, deals: [], selectedDeal: null, fields: c.contextFields });
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (findV2ProductsNamedIn as ReturnType<typeof vi.fn>).mockImplementation(async (a: { message: string }) => (/assinatura prata/i.test(a.message) ? [PRODUCT] : []));
+    (buildV2ProductCard as ReturnType<typeof vi.fn>).mockImplementation(async () => ({ productId: "p1", name: "Assinatura Prata", text: CARD, image: null }));
+  });
+
+  it("o checador marca a frase inteira; sai só a oração sem fonte e fica o prazo que a regra sustenta", async () => {
+    const reply = "Seu cadastro já foi aprovado e a compensação do boleto leva até 48 horas úteis depois do pagamento. Quer seguir assim?";
+    (generateWithTools as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply, reason: "Respondeu o prazo do boleto", actions: [] })))
+      .mockResolvedValue(makeLLMResponse('{"unsupported": ["Seu cadastro já foi aprovado e a compensação do boleto leva até 48 horas úteis depois do pagamento"]}'));
+    const c = cfg();
+    const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: question, stage: "active", previousMessages: history });
+    expect(r.output.reply).toBe("A compensação do boleto leva até 48 horas úteis depois do pagamento. Quer seguir assim?");
+    expect(r.output.handoff).toBeFalsy();
+    expect(r.output.reason).toContain("A conferência mudou a resposta enviada");
+  });
+
+  it("pergunta que só cita o termo de preço: a resposta conferida sem valor não vira a linha do cartão", async () => {
+    const reply = "Pagando no boleto, a compensação leva até 48 horas úteis depois do pagamento. Quer seguir assim?";
+    (generateWithTools as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply, actions: [] })))
+      .mockResolvedValue(makeLLMResponse('{"unsupported": []}'));
+    const c = cfg();
+    const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: question, stage: "active", previousMessages: history });
+    expect(r.output.reply).toBe(reply);
+    expect(r.output.reply).not.toContain("🎁");
+    expect(r.output.reason ?? "").not.toContain("A conferência mudou a resposta enviada");
+    // Nenhuma nova geração "de preço": só a resposta e as duas leituras do checador.
+    const systems = (generateWithTools as ReturnType<typeof vi.fn>).mock.calls.map((call) => String(call[0].system ?? ""));
+    expect(systems.some((sys) => sys.includes("A pessoa perguntou o valor"))).toBe(false);
+  });
+
+  it("a conferência cortou tudo e transferiu: a reserva não cola a linha crua do cartão", async () => {
+    const reply = "Seu cadastro já foi aprovado e o boleto compensa na hora.";
+    (generateWithTools as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply, actions: [] })))
+      .mockImplementation(async (a: { system?: string }) =>
+        makeLLMResponse(String(a.system ?? "").includes("# REVISÃO") ? JSON.stringify({ reply, actions: [] }) : '{"unsupported": ["Seu cadastro já foi aprovado e o boleto compensa na hora"]}'),
+      );
+    const c = cfg();
+    const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: question, stage: "active", previousMessages: history });
+    expect(r.output.reply).not.toContain("🎁");
+    expect(r.output.reply).not.toContain("Pagamento Imediato");
+    expect(r.output.reply).not.toContain("compensa na hora");
+  });
+
+  it("pergunta de valor de verdade continua garantindo o valor, com frase do catálogo", async () => {
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Não tenho o valor da parcela aqui.", handoff: true, actions: [] })));
+    const c = cfg({ groundingCheck: "rules" } as Partial<V2AgentConfig>);
+    const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "e a parcela?", stage: "active", previousMessages: history });
+    expect(r.output.handoff).toBe(false);
+    expect(r.output.reply).toBe("Assinatura Prata: R$ 20,00.");
   });
 });
 

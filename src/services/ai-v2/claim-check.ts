@@ -46,6 +46,8 @@ Valor que é a soma ou a diferença de valores das fontes ou dos documentos do c
 
 O que o cliente disse sobre a própria situação (o valor que veio na cobrança dele, a data em que comprou, o que aparece na tela dele) pode ser usado para explicar a regra das fontes: isso NÃO é afirmação sem fonte. Só é sem fonte quando a resposta confirma como regra, preço, prazo ou condição da empresa algo que só o cliente afirmou e as fontes não dizem (ex.: cliente "a taxa é R$ 30, né?" → resposta "Isso, a taxa é R$ 30").
 
+Frase que junta uma parte sustentada e outra sem fonte: liste só a parte sem fonte (a oração dela, copiada da resposta), nunca a frase inteira. A parte que as fontes sustentam fica na resposta.
+
 Responda só com JSON: {"unsupported": ["trecho curto da resposta com a afirmação sem fonte", ...]}. Sem nenhuma, {"unsupported": []}.`;
 
 /** Primeiro objeto JSON do texto (o modelo às vezes escreve antes/depois). */
@@ -524,6 +526,66 @@ export function claimBackedByProductCard(claim: string, cards: string[], equival
   });
 }
 
+/** Conector no começo da oração ("e", "mas", "como"): não faz parte do que ela afirma. */
+const CLAUSE_CONNECTOR = /^(?:e|mas|por[ée]m|como|j[áa] que|uma vez que|pois|porque|ent[ãa]o|al[ée]m disso|tamb[ée]m)\s+/i;
+
+/** Oração de condição: sozinha não afirma nada, vale junto da consequência. */
+const CONDITION_CLAUSE = /^(?:se|caso|quando|desde que|contanto que|a menos que|exceto se|salvo se)\s/i;
+
+/**
+ * Orações da marcação: frases, e dentro delas as partes separadas por
+ * vírgula, ponto e vírgula, travessão ou " e " entre duas orações (três
+ * palavras ou mais de cada lado: "cadastro e senha" não separa). A condição
+ * fica presa à oração seguinte ("se pagar até o dia 10, tem desconto" é uma
+ * afirmação só). Sem o conector do começo e sem a pontuação do fim.
+ */
+export function claimClauses(claim: string): string[] {
+  const out: string[] = [];
+  const clean = (p: string) => p.trim().replace(CLAUSE_CONNECTOR, "").replace(/[\s.,;:!?]+$/, "").trim();
+  for (const sentence of claim.split(/(?<=[.!?])\s+/)) {
+    const parts: string[] = [];
+    for (const piece of sentence.split(/[,;]\s+|\s+[—–]\s+/)) {
+      const words = piece.trim().split(/\s+/);
+      let start = 0;
+      for (let i = 3; i <= words.length - 4; i += 1) {
+        if (words[i].toLowerCase() !== "e") continue;
+        parts.push(words.slice(start, i).join(" "));
+        start = i + 1;
+        i += 3;
+      }
+      parts.push(words.slice(start).join(" "));
+    }
+    const cleaned = parts.map(clean).filter((p) => /\p{L}/u.test(p));
+    for (let i = 0; i < cleaned.length; i += 1) {
+      let clause = cleaned[i];
+      while (CONDITION_CLAUSE.test(clause) && i + 1 < cleaned.length) clause = `${clause}, ${cleaned[++i]}`;
+      out.push(clause);
+    }
+  }
+  return out;
+}
+
+/**
+ * A marcação junta uma oração sustentada (ou que não é afirmação da empresa)
+ * com outra sem fonte ("seu cadastro foi aprovado e a entrega leva até 48
+ * horas", com só a entrega no material): fica marcada só a oração sem fonte.
+ * Antes a frase inteira saía e levava junto o que o material diz.
+ * `fromClient`: a oração não afirma fato da empresa (cortesia, o que o
+ * cliente contou). `backed`: as fontes, o cartão ou o cadastro a sustentam.
+ * Todas resolvidas uma a uma: sai a marcação quando só uma delas é fato da
+ * empresa (juntar com o relato do cliente não cria fato novo); com duas ou
+ * mais, a combinação pode ser o que não tem fonte e a marcação fica.
+ */
+export function narrowUnsupportedClaim(claim: string, check: { fromClient: (clause: string) => boolean; backed: (clause: string) => boolean }): string[] {
+  const clauses = claimClauses(claim);
+  if (clauses.length < 2) return [claim];
+  const facts = clauses.filter((c) => !check.fromClient(c));
+  const open = facts.filter((c) => !check.backed(c));
+  if (open.length === clauses.length) return [claim];
+  if (open.length > 0) return open;
+  return facts.length <= 1 ? [] : [claim];
+}
+
 /** Afirmações sem fonte segundo o modelo auxiliar. Falha ou demora: lista vazia. */
 export async function checkClaimsWithModel(args: {
   model: string;
@@ -563,10 +625,17 @@ export async function checkClaimsWithModel(args: {
       }),
     ]);
     const flagged = parseClaimCheck(res.text, args.reply);
-    const unsupported = flagged.filter((c) => !notAFactClaim(c, args.verifiableTerms ?? []) && !claimEchoesClient(c, args.clientTexts) && !claimBackedByCitableValues(c, args.citableValues ?? []) && !claimFoundInSources(c, args.sources) && !claimBackedByArithmetic(c, args.derivedAmounts ?? [], args.clientDocuments ?? []) && !claimBackedByProductCard(c, args.productCards ?? [], args.cardEquivalents ?? []) && !claimParaphrasesClient(c, args.clientTexts) && !claimValueFromClient(c, args.clientTexts));
-    if (unsupported.length < flagged.length) {
+    const fromClient = (c: string) => notAFactClaim(c, args.verifiableTerms ?? []) || claimEchoesClient(c, args.clientTexts) || claimParaphrasesClient(c, args.clientTexts) || claimValueFromClient(c, args.clientTexts);
+    const backed = (c: string) => claimBackedByCitableValues(c, args.citableValues ?? []) || claimFoundInSources(c, args.sources) || claimBackedByArithmetic(c, args.derivedAmounts ?? [], args.clientDocuments ?? []) || claimBackedByProductCard(c, args.productCards ?? [], args.cardEquivalents ?? []);
+    const kept = flagged.filter((c) => !fromClient(c) && !backed(c));
+    // Marcação que junta o que tem fonte com o que não tem: fica só o que não tem.
+    const unsupported = [...new Set(kept.flatMap((c) => narrowUnsupportedClaim(c, { fromClient, backed })))].slice(0, 5);
+    if (unsupported.join("\n") !== kept.join("\n")) {
+      log.info({ marcacoes: kept.length, oracoes: unsupported.length }, "[ai-v2] checagem por modelo: marcação estreitada à oração sem fonte");
+    }
+    if (kept.length < flagged.length) {
       log.info(
-        { descartadas: flagged.length - unsupported.length },
+        { descartadas: flagged.length - kept.length },
         "[ai-v2] checagem por modelo: marcação descartada, está nas fontes",
       );
     }

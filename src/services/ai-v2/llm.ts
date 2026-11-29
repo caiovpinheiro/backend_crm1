@@ -56,7 +56,7 @@ import { MAIN_SOURCE_SIMILARITY, WEAK_MATCH_SIMILARITY, knowledgeMinSimilarity }
 import { checkClaimsWithModel, clientDocumentTexts, sameClaim, worthClaimCheck } from "./claim-check";
 import { activeNotices, noticesForTurn, noticesPromptSection } from "./notices";
 import { brHolidayName, isBrazilTimezone, nextBrBusinessDay } from "@/lib/br-holidays";
-import { isMutilated, onlyKeptSentences, prescribedReplyMatching, trimDroppedAPart, trimDroppedTheAnswer, trimUnsupportedSentences } from "./reply-trim";
+import { contentStems, isMutilated, onlyKeptSentences, prescribedReplyMatching, trimDroppedAPart, trimDroppedTheAnswer, trimUnsupportedSentences } from "./reply-trim";
 import { MATERIAL_ATTACHMENT_LIMITS, attachmentsForDocs, attachmentsPromptSection } from "./material-attachments";
 import { humanRequestTerms } from "@/lib/ai-v2/config";
 import { defaultV2Counters } from "./limits";
@@ -157,6 +157,33 @@ function isPriceQuestion(text: string, vocab: V2Vocabulary): boolean {
   if (PRICE_QUESTION.test(text)) return true;
   const extra = extraPriceRegex(vocab);
   return !!extra && extra.test(foldTerm(text));
+}
+
+/**
+ * A pergunta é de valor mesmo: o padrão neutro ("quanto custa", "valor"), ou
+ * um termo de preço do vocabulário quase sozinho ("e a <termo>?"). Termo de
+ * preço no meio de outra pergunta ("se eu pagar a <termo> no boleto, demora
+ * pra compensar?") não pede o valor: a resposta sem "R$" não foge de nada, e
+ * trocá-la pela linha de preço respondia outra coisa.
+ */
+export function asksForPrice(text: string, vocab: V2Vocabulary): boolean {
+  if (PRICE_QUESTION.test(text)) return true;
+  const extra = extraPriceRegex(vocab);
+  if (!extra || !extra.test(foldTerm(text))) return false;
+  const others = [...new Set(contentStems(text))].filter((w) => !extra.test(w));
+  return others.length < 2;
+}
+
+/**
+ * Valor do produto em uma frase, dos campos do catálogo (nome, valor, valor
+ * cheio). Nunca a linha do cartão: ela traz emoji e o texto livre do cadastro,
+ * e colada sozinha não era resposta.
+ */
+export function catalogPriceSentence(product: { name: string; priceFormatted?: string | null; listPriceFormatted?: string | null }): string {
+  const price = String(product.priceFormatted ?? "").trim();
+  const list = String(product.listPriceFormatted ?? "").trim();
+  const name = product.name.replace(/[*_~]/g, "").replace(/\s+/g, " ").trim();
+  return `${name}: ${list && list !== price ? `de ${list} por ${price}` : price}.`;
 }
 
 /** Resposta que foge do valor: o padrão neutro mais os termos de preço do vocabulário. */
@@ -2698,7 +2725,10 @@ export async function callV2LLM(args: {
     const product = pool.length === 1 && pool[0].priceFormatted ? pool[0] : null;
     if (!product) return;
     const o = r.output;
-    const dodges = o.handoff || isPriceDodge(o.reply, vocab) || !/R\$\s?\d/.test(o.reply);
+    // Pergunta que só cita o termo de preço: transferência ou resposta sem
+    // valor não são por preço; só o "não tenho o valor" escrito conta.
+    const explicit = asksForPrice(userMessage, vocab);
+    const dodges = isPriceDodge(o.reply, vocab) || (explicit && (o.handoff || !/R\$\s?\d/.test(o.reply)));
     if (!dodges) return;
     const card = cardTexts.get(product.id) ?? "";
     const priceOf = (t: string) => t.replace(/\s+/g, "").includes(String(product.priceFormatted).replace(/\s+/g, ""));
@@ -2731,9 +2761,8 @@ export async function callV2LLM(args: {
     } catch (err) {
       log.warn({ err: err instanceof Error ? err.message : err }, "[ai-v2] nova geração para pergunta de preço falhou");
     }
-    const line = card.split(/\n+/).map((l) => l.trim()).find((l) => /R\$\s?\d/.test(l)) ?? `${product.name}: ${product.priceFormatted}`;
-    r.output = { ...o, reply: line.replace(/[*_~]/g, ""), handoff: false, actions: (o.actions ?? []).filter((a) => a.type !== "handoff") };
-    traceStep("verificação", "A nova geração não trouxe o valor → sai a linha de preço do cartão, sem transferir");
+    r.output = { ...o, reply: catalogPriceSentence(product), handoff: false, actions: (o.actions ?? []).filter((a) => a.type !== "handoff") };
+    traceStep("verificação", "A nova geração não trouxe o valor → sai o valor do catálogo numa frase, sem transferir");
   }
 
   /**
