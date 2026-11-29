@@ -19,7 +19,9 @@ import { prisma } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
 import {
   parseProductWhatsAppSendMode,
+  PRODUCT_WHATSAPP_LIST_SECTION_TITLE_KEY,
   PRODUCT_WHATSAPP_SEND_MODE_KEY,
+  resolveProductListSectionTitle,
   resolveProductSendFormat,
   type ProductSendFormat,
   type ProductWhatsAppSendMode,
@@ -361,6 +363,12 @@ export async function sendProductsToConversation(args: {
   });
   void noteMessageChange(saved.organizationId, saved.conversationId, "new", saved.id, saved.externalId);
 
+  const sectionTitle = useCarousel
+    ? resolveProductListSectionTitle(
+        await getOrgSetting(PRODUCT_WHATSAPP_LIST_SECTION_TITLE_KEY).catch(() => null),
+      )
+    : null;
+
   let externalId: string | null = null;
   try {
     const result = useCarousel
@@ -372,7 +380,7 @@ export async function sendProductsToConversation(args: {
             body: "Confira as opções:",
             sections: [
               {
-                title: "Cursos",
+                title: sectionTitle ?? resolveProductListSectionTitle(null),
                 productRetailerIds: resolvedRetailerIds,
               },
             ],

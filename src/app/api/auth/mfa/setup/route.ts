@@ -4,6 +4,7 @@ import { auth } from "@/lib/auth";
 import { prismaBase } from "@/lib/prisma-base";
 import { generateTotpSecret, buildOtpauthUri } from "@/lib/auth/totp";
 import { encryptSecret } from "@/lib/crypto/secrets";
+import { productDisplayName } from "@/lib/product-brand";
 
 /**
  * POST /api/auth/mfa/setup
@@ -59,7 +60,7 @@ export async function POST() {
   });
 
   const uri = buildOtpauthUri({
-    issuer: "CRM EduIT",
+    issuer: productDisplayName(),
     account: user.email,
     secret: plain,
   });

@@ -4,6 +4,21 @@
  */
 export const PRODUCT_WHATSAPP_SEND_MODE_KEY = "products.whatsappSendMode";
 
+/**
+ * Título da seção na lista de catálogo do WhatsApp (`catalog_product_list`).
+ * Setting da organização; ausente = "Produtos". A Meta corta em 24 caracteres.
+ */
+export const PRODUCT_WHATSAPP_LIST_SECTION_TITLE_KEY = "products.whatsappListSectionTitle";
+export const DEFAULT_PRODUCT_LIST_SECTION_TITLE = "Produtos";
+export const PRODUCT_LIST_SECTION_TITLE_MAX = 24;
+
+/** Normaliza o título salvo: vazio cai no padrão; acima de 24 caracteres é cortado. */
+export function resolveProductListSectionTitle(raw: string | null | undefined): string {
+  const title = typeof raw === "string" ? raw.trim() : "";
+  if (!title) return DEFAULT_PRODUCT_LIST_SECTION_TITLE;
+  return Array.from(title).slice(0, PRODUCT_LIST_SECTION_TITLE_MAX).join("");
+}
+
 export const PRODUCT_WHATSAPP_SEND_MODES = [
   "normal",
   "catalog_always",

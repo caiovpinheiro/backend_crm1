@@ -34,6 +34,7 @@ import { getLogger } from "@/lib/logger";
 import { noteMessageChange } from "@/lib/cache/message-versions";
 import { decideReconnect, disconnectReasonName } from "./reconnect-policy";
 import { PROCESS_OWNER } from "./session-lock";
+import { productDisplayName } from "@/lib/product-brand";
 
 const log = getLogger("worker.baileys.baileys-session");
 
@@ -234,7 +235,7 @@ export class BaileysSession {
       },
       version,
       printQRInTerminal: false,
-      browser: ["CRM Eduit", "Chrome", "4.0.0"],
+      browser: [productDisplayName(), "Chrome", "4.0.0"],
       generateHighQualityLinkPreview: false,
       syncFullHistory: false,
       cachedGroupMetadata: async (jid) => this.groupCache.get(jid),
