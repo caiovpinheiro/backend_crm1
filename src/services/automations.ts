@@ -36,6 +36,7 @@ export const AUTOMATION_TRIGGER_TYPES = [
   "attendance_closing",
   "whatsapp_session_expiring",
   "activity_scheduled",
+  "activity_created",
   "lead_distributed",
 ] as const;
 
@@ -366,6 +367,21 @@ export function evaluateTrigger(
       return normalizeHoursBeforeExpiry(cfg.hoursBeforeExpiry) !== null;
     case "activity_scheduled":
       return normalizeActivityScheduleConfig(cfg) !== null;
+    case "activity_created": {
+      // Tarefa criada num negócio. Filtros opcionais: pipeline, estágio
+      // atual do negócio e tipo da tarefa.
+      const pipelineId = readString(cfg, "pipelineId");
+      const dataPipelineId = readString(data, "pipelineId");
+      if (pipelineId && dataPipelineId !== pipelineId) return false;
+      const stageIds = readTriggerStageIds(cfg);
+      const dataStageId = readString(data, "stageId");
+      if (stageIds.length > 0 && (!dataStageId || !stageIds.includes(dataStageId))) return false;
+      const activityType = readString(cfg, "activityType");
+      if (activityType && readString(data, "activityType") !== activityType.toUpperCase()) {
+        return false;
+      }
+      return true;
+    }
     case "lead_distributed": {
       // Disparado pelo motor quando um HUMAN assume vindo de IA/sem dono
       // (inclui conversas que já tiveram resposta humana). Filtro opcional por depto.

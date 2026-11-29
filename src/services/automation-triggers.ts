@@ -1101,3 +1101,70 @@ export async function notifyTagAdded(opts: {
     );
   }
 }
+
+/**
+ * Gatilho `activity_created`: tarefa criada vinculada a um negócio.
+ * Chamado pela rota POST /api/activities (criação por pessoa). Tarefas
+ * criadas pelo passo `create_activity` de automação NÃO passam por aqui —
+ * evita loop "tarefa criada → automação cria tarefa → ...".
+ */
+export async function notifyActivityCreated(opts: {
+  activity: {
+    id: string;
+    type: string;
+    title: string;
+    description?: string | null;
+    scheduledAt?: Date | null;
+    dealId: string;
+    contactId?: string | null;
+    companyId?: string | null;
+    userId?: string | null;
+    departmentId?: string | null;
+    createdById?: string | null;
+  };
+  depth?: number;
+}): Promise<void> {
+  try {
+    const a = opts.activity;
+    const deal = await prisma.deal.findUnique({
+      where: { id: a.dealId },
+      select: { contactId: true, stageId: true, stage: { select: { pipelineId: true } } },
+    });
+    if (!deal) return;
+    await fireTrigger("activity_created", {
+      contactId: a.contactId ?? deal.contactId ?? undefined,
+      dealId: a.dealId,
+      data: {
+        activityId: a.id,
+        activityType: a.type,
+        activityTitle: a.title,
+        activityDescription: a.description ?? "",
+        activityScheduledAt: a.scheduledAt ? a.scheduledAt.toISOString() : null,
+        activityScheduledAtFormatted: a.scheduledAt
+          ? new Intl.DateTimeFormat("pt-BR", {
+              timeZone: "America/Sao_Paulo",
+              day: "2-digit",
+              month: "2-digit",
+              year: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+            })
+              .format(a.scheduledAt)
+              .replace(",", "")
+          : "",
+        activityAssigneeUserId: a.userId ?? null,
+        activityDepartmentId: a.departmentId ?? null,
+        activityCompanyId: a.companyId ?? null,
+        activityCreatedById: a.createdById ?? null,
+        pipelineId: deal.stage?.pipelineId ?? null,
+        stageId: deal.stageId,
+      },
+      depth: opts.depth ?? 0,
+    });
+  } catch (err) {
+    log.error(
+      { err: err instanceof Error ? err.message : err },
+      "[notifyActivityCreated] falha ao disparar activity_created",
+    );
+  }
+}

@@ -13,6 +13,10 @@ import {
   loadDealProductsForWebhook,
   webhookUsesDealProducts,
 } from "@/services/automation-deal-products";
+import {
+  loadActivityCompanyForWebhook,
+  webhookUsesActivityCompany,
+} from "@/services/automation-activity-company";
 import { logAutomationRoute } from "@/lib/automation-route-log";
 import { rewriteStorageUrlsForWebhook, toPublicMediaUrl } from "@/lib/public-media-url";
 import {
@@ -4829,6 +4833,7 @@ export async function executeStep(
       const root: Record<string, unknown> = {
         ...buildWebhookRoot(rt),
         ...(webhookUsesDealProducts(cfg) ? await loadDealProductsForWebhook(rt.dealId) : {}),
+        ...(webhookUsesActivityCompany(cfg) ? await loadActivityCompanyForWebhook(rt.data) : {}),
       };
 
       const h = new Headers({ "Content-Type": "application/json" });
