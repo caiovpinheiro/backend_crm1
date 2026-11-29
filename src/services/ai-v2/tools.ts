@@ -60,26 +60,33 @@ function scoreTextMatch(haystack: string, query: string): number {
   return 20 + (hits / qWords.length) * 40 + (whole === qWords.length ? 10 : 0);
 }
 
-/** Palavras do nome que não distinguem um produto de outro (grau, modalidade). */
 /**
  * Palavras comuns que, sozinhas, não indicam produto: um produto ativo chamado
  * "teste" casava com "[CPF de teste]" e o cartão dele saía junto do formulário.
  */
 const COMMON_NOISE_WORDS = new Set([
   "teste", "testes", "exemplo", "modelo", "padrao", "produto", "produtos", "servico", "servicos", "valor", "valores",
-  "preco", "pagamento", "matricula", "inscricao", "documento", "contato", "cadastro", "formulario", "mensagem",
+  "preco", "pagamento", "documento", "contato", "cadastro", "formulario", "mensagem",
 ]);
 
-const GENERIC_PRODUCT_WORDS = new Set([
-  "curso", "cursos", "bacharelado", "licenciatura", "tecnologo", "tecnologico", "graduacao", "superior",
-  "semipresencial", "presencial", "digital", "online", "semestres", "semestre", "plano", "planos",
-  "basico", "completo", "especializacao", "segunda", "licenciado",
-]);
+/** Palavra ignorada do vocabulário (sem acento, minúscula); "*" no fim casa o prefixo. */
+function ignoreMatcher(words: string[] | undefined): (w: string) => boolean {
+  const exact = new Set<string>();
+  const prefixes: string[] = [];
+  for (const raw of words ?? []) {
+    const t = normalizeSearch(raw.replace(/\*+$/, ""));
+    if (!t) continue;
+    if (raw.trim().endsWith("*")) prefixes.push(t);
+    else exact.add(t);
+  }
+  return (w) => exact.has(w) || prefixes.some((p) => w.startsWith(p));
+}
 
 /**
  * Produtos cujo nome a mensagem cita ("quero Pedagogia"): uma palavra
- * distintiva do nome (5+ letras, fora de grau e modalidade) aparece inteira
- * na mensagem. Mais de `max` produtos = ambíguo, nenhum. Volta no formato
+ * distintiva do nome (5+ letras, fora de `ignoreWords`) aparece inteira
+ * na mensagem. `ignoreWords` = palavras do nome que não distinguem um produto
+ * de outro (vocabulário do agente; "*" no fim casa o prefixo). Mais de `max` produtos = ambíguo, nenhum. Volta no formato
  * do search_products.
  */
 export async function findV2ProductsNamedIn(args: {
@@ -87,7 +94,9 @@ export async function findV2ProductsNamedIn(args: {
   allowedIds?: string[];
   priceChannel?: string;
   max?: number;
+  ignoreWords?: string[];
 }): Promise<Awaited<ReturnType<typeof searchV2Products>>["products"]> {
+  const ignored = ignoreMatcher(args.ignoreWords);
   const words = new Set(normalizeSearch(args.message).split(" ").filter((w) => w.length >= 5));
   if (words.size === 0) return [];
   const orgId = getOrgIdOrThrow();
@@ -99,7 +108,7 @@ export async function findV2ProductsNamedIn(args: {
   });
   // Todas as palavras distintivas do nome têm de estar na mensagem:
   // "quero Administração" casa "Administração", não "Administração Pública".
-  const distinctive = (name: string) => [...new Set(normalizeSearch(name).split(" ").filter((w) => w.length >= 5 && !GENERIC_PRODUCT_WORDS.has(w)))];
+  const distinctive = (name: string) => [...new Set(normalizeSearch(name).split(" ").filter((w) => w.length >= 5 && !ignored(w)))];
   const scored = rows
     .map((r) => ({ r, d: distinctive(r.name) }))
     .filter(({ d }) => d.length > 0 && d.every((w) => words.has(w)) && !d.every((w) => COMMON_NOISE_WORDS.has(w)));

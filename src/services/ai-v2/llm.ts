@@ -24,6 +24,8 @@ import {
   denialPayload,
   type ToolCallLimits,
 } from "@/services/ai/tool-governor";
+import { vocabularyOf, foldTerm, termsRegex, displayTerms, categoryOf, categoriesIn } from "@/lib/ai-v2/vocabulary";
+import type { V2Vocabulary } from "@/lib/ai-v2/types";
 import type {
   V2Action,
   V2AgentConfig,
@@ -140,10 +142,36 @@ function searchCardTexts(toolCalls: Array<{ toolName: string; result: unknown }>
 /** Quantos resultados de search_products levam o texto do cartão (cada cartão lê o produto e o modelo de mensagem). */
 const SEARCH_CARD_LIMIT = 3;
 
-/** Pergunta de preço: "quanto fica", "qto fica por mês", "valor", "mensalidade", "quanto custa". */
-const PRICE_QUESTION = /(?<![\p{L}])(?:quanto|qto|qnto|quantos?)\s+(?:fica|custa|sai|é|e|vou\s+pagar|pago|seria)|(?<![\p{L}])(?:valor|valores|mensalidade|pre[çc]o)(?![\p{L}])/iu;
-/** Resposta que foge do valor ("não tenho o valor da mensalidade aqui"). */
-const PRICE_DODGE = /n[ãa]o\s+(?:tenho|consigo|sei|posso)[^.!?]{0,50}(?:valor|mensalidade|pre[çc]o)/iu;
+/** Pergunta de preço: "quanto fica", "qto fica por mês", "valor", "quanto custa". */
+const PRICE_QUESTION = /(?<![\p{L}])(?:quanto|qto|qnto|quantos?)\s+(?:fica|custa|sai|é|e|vou\s+pagar|pago|seria)|(?<![\p{L}])(?:valor|valores|pre[çc]o)(?![\p{L}])/iu;
+/** Resposta que foge do valor ("não tenho o valor aqui"). */
+const PRICE_DODGE = /n[ãa]o\s+(?:tenho|consigo|sei|posso)[^.!?]{0,50}(?:valor|valores|pre[çc]o)/iu;
+
+/** Termos a mais de preço do vocabulário, como regex sobre texto dobrado. */
+function extraPriceRegex(vocab: V2Vocabulary): RegExp | null {
+  return termsRegex(vocab.priceTerms);
+}
+
+/** Pergunta de preço: o padrão neutro mais os termos do vocabulário. */
+function isPriceQuestion(text: string, vocab: V2Vocabulary): boolean {
+  if (PRICE_QUESTION.test(text)) return true;
+  const extra = extraPriceRegex(vocab);
+  return !!extra && extra.test(foldTerm(text));
+}
+
+/** Resposta que foge do valor: o padrão neutro mais os termos de preço do vocabulário. */
+function isPriceDodge(text: string, vocab: V2Vocabulary): boolean {
+  if (PRICE_DODGE.test(text)) return true;
+  const extra = termsRegex(vocab.priceTerms);
+  if (!extra) return false;
+  return new RegExp(`nao\\s+(?:tenho|consigo|sei|posso)[^.!?]{0,50}?${extra.source}`, "u").test(foldTerm(text));
+}
+
+/** Texto do prompt com os termos de condição do vocabulário, ", a, b" ou vazio. */
+function conditionExtra(vocab: V2Vocabulary): string {
+  const t = displayTerms(vocab.conditionTerms);
+  return t.length > 0 ? `, ${t.join(", ")}` : "";
+}
 
 type PrefetchedChunk = { docId: string; docTitle: string; content: string; distance: number; priority?: boolean };
 /** Trecho do material do assunto vai inteiro (o comum é cortado em PREFETCH_CHUNK_CHARS). */
@@ -620,9 +648,9 @@ export function buildV2ToolSet(args: {
           : undefined,
         priceChannel,
       });
-      // O texto do cartão (primeira mensalidade, de/por, taxa, campanha) só
-      // existe no cartão: sem ele o modelo chutava "a primeira mensalidade é
-      // R$ 119,80" e a conferência cortava os valores (Pós, 28/11). Vai junto
+      // O texto do cartão (valor da primeira parcela, de/por, taxa, campanha) só
+      // existe no cartão: sem ele o modelo chutava o valor e a conferência
+      // cortava (Pós, 28/11). Vai junto
       // dos primeiros resultados — e, por estar no resultado, vale como fonte.
       if (!args.config.productPolicy?.enabled || found.products.length === 0) return found;
       const top = found.products.slice(0, SEARCH_CARD_LIMIT);
@@ -630,7 +658,7 @@ export function buildV2ToolSet(args: {
       if (cards.size === 0) return found;
       return {
         ...found,
-        cardNote: "card = o texto do cartão que o cliente vê ao receber o produto (send_product). Valores, primeira mensalidade, de/por e taxa: responda por ele, como está.",
+        cardNote: `card = o texto do cartão que o cliente vê ao receber o produto (send_product). Valores, taxas, parcelas, de/por e campanha${conditionExtra(vocabularyOf(args.config))}: responda por ele, como está.`,
         products: found.products.map((p) => (cards.has(p.id) ? { ...p, card: cards.get(p.id) } : p)),
       };
     },
@@ -1410,7 +1438,7 @@ function buildV2SystemPrompt(
     // Produto citado pelo nome: o catálogo responde por ele. O aviso continua
     // para o resto ("tenho direito a desconto?" não é pergunta sobre o curso
     // de Direito só porque a palavra casou).
-    if (catalogSection) lines.push("Exceção: se a mensagem trata de um dos produtos do catálogo listados acima (o curso, o valor, o cartão), responda com os dados dele e envie o cartão; não transfira por falta de material.");
+    if (catalogSection) lines.push("Exceção: se a mensagem trata de um dos produtos do catálogo listados acima (o produto, o valor, o cartão), responda com os dados dele e envie o cartão; não transfira por falta de material.");
     lines.push("A busca nos materiais não achou trecho que responda a esta mensagem (os que aparecem acima, se houver, só se parecem com ela). Antes de tudo, confira as Regras globais, as Informações fixas, o calendário e os produtos do catálogo acima: o que estiver escrito lá é fonte e vale como resposta — responda por eles, sem transferir. Só se a resposta não estiver em nenhum desses lugares e a mensagem pede informação sobre produto, serviço, preço, prazo, regra, política ou como fazer algo: não responda com conhecimento geral nem com o que parece óbvio; diga com naturalidade que não tem essa informação. Transferir segue as instruções do agente: se elas mandam oferecer a equipe antes, ofereça e não marque handoff; sem instrução sobre isso, marque handoff=true se o cliente precisa da informação para seguir. Cumprimento, agradecimento, confirmação e perguntas sobre os dados do próprio cliente você responde normalmente.");
   }
   if (messageModels.length > 0) {
@@ -1590,6 +1618,7 @@ export async function callV2LLM(args: {
 }> {
   const apiKey = await getAgentApiKey(args.agentId);
   noteV2Fact("model", args.config.model);
+  const vocab = vocabularyOf(args.config);
   const promptTheme = activeTheme(args.config, args.themeId);
   const promptDocIds = knowledgeDocIdsFor(args.config, promptTheme);
   const modelIds = allowedMessageModelIdsFor(args.config, promptTheme);
@@ -1720,6 +1749,7 @@ export async function callV2LLM(args: {
           message: userMessage,
           allowedIds: args.config.productPolicy?.enabled ? args.config.productPolicy.allowedProductIds : undefined,
           priceChannel: args.config.productPolicy?.enabled ? args.config.productPolicy.priceChannel : undefined,
+          ignoreWords: vocab.productIgnoreWords,
         }))
         .catch(() => [])
     : [];
@@ -1754,6 +1784,7 @@ export async function callV2LLM(args: {
       message,
       allowedIds: args.config.productPolicy?.enabled ? args.config.productPolicy.allowedProductIds : undefined,
       priceChannel: args.config.productPolicy?.enabled ? args.config.productPolicy.priceChannel : undefined,
+      ignoreWords: vocab.productIgnoreWords,
     }))
     .catch(() => [] as NonNullable<typeof catalogMatches>);
   let historyText = recentHistory;
@@ -1766,7 +1797,8 @@ export async function callV2LLM(args: {
   // conferência cortava o valor (PRE2-01, 27/11). Tenta mensagem a
   // mensagem, da mais recente para a mais antiga.
   // Só para pergunta de valor/condição (cada tentativa lê o catálogo).
-  const asksCondition = PRICE_QUESTION.test(userMessage) || /(?<![\p{L}])(?:parcel\p{L}*|taxa|matr[íi]cula|desconto|bolsa|isen\p{L}*|pagamento|investimento)(?![\p{L}])/iu.test(userMessage);
+  const conditionRe = termsRegex(["parcel*", "taxa", "desconto", "pagamento", "investimento", ...vocab.conditionTerms]);
+  const asksCondition = isPriceQuestion(userMessage, vocab) || !!conditionRe?.test(foldTerm(userMessage));
   if (catalogOn && asksCondition && historyCatalog.length === 0 && !catalogMatches?.length) {
     for (const m of previousMessages.slice(-6).reverse()) {
       if (!m.content?.trim()) continue;
@@ -1792,11 +1824,10 @@ export async function callV2LLM(args: {
     const card = cardTexts.get(p.id);
     return `- ${JSON.stringify({ id: p.id, name: p.name, price: p.priceFormatted, listPrice: p.listPriceFormatted, discountPercent: p.discountPercent, course: p.course })}${card ? `\n  Cartão (o que o cliente vê): ${card.replace(/\s*\n\s*/g, " / ")}` : ""}`;
   };
-  // O que o cartão diz (taxa de matrícula ou isenção, parcelas, de/por,
-  // campanha) vale como está, produto a produto, mesmo que uma regra geral
+  // O que o cartão diz (valores, taxas, parcelas, de/por, campanha) vale como está, produto a produto, mesmo que uma regra geral
   // fale da condição de forma genérica.
   const cardRule = cardTexts.size > 0
-    ? "Taxa de matrícula ou isenção, parcelas, valor cheio e com desconto e campanha: responda pelo cartão de cada produto, como está nele. O cartão vale sobre o que as regras gerais dizem de forma genérica."
+    ? `Condições do cartão (valores, taxas, parcelas, valor cheio e com desconto, campanha${conditionExtra(vocab)}): responda pelo cartão de cada produto, como está nele. O cartão vale sobre o que as regras gerais dizem de forma genérica.`
     : "";
   const catalogSection = [
     ...(catalogMatches?.length
@@ -1810,7 +1841,7 @@ export async function callV2LLM(args: {
     ...(historyCatalog?.length
       ? [
           "# Produtos já citados nesta conversa",
-          "Dados do catálogo dos produtos de que a conversa já tratou (o cartão pode já ter sido enviado). Valem como fonte: se a pessoa pergunta o valor, a taxa ou a matrícula, responda com eles.",
+          "Dados do catálogo dos produtos de que a conversa já tratou (o cartão pode já ter sido enviado). Valem como fonte: se a pessoa pergunta o valor ou uma condição, responda com eles.",
           ...(cardRule && !catalogMatches?.length ? [cardRule] : []),
           ...historyCatalog.map(productLine),
         ]
@@ -2249,7 +2280,7 @@ export async function callV2LLM(args: {
       const clientDocuments = clientDocumentTexts(clientTexts);
       const derivedAmounts = [...moneyDerivations(output.reply, sources), ...percentDerivations(output.reply, sources)].map((d) => `${d.token} = ${d.expr}`);
       if (derivedAmounts.length > 0) traceStep("verificação", `Conta conferida: ${derivedAmounts.join("; ")}`);
-      const checkArgs = { model: v2FastAuxModel(args.config.model), apiKey, reply: output.reply, sources: claimSources, clientTexts, agentHistory, citableValues, clientDocuments, derivedAmounts, productCards: [...cardTexts.values(), ...turnCardTexts, ...searchCardTexts(r.toolCalls)] };
+      const checkArgs = { model: v2FastAuxModel(args.config.model), apiKey, reply: output.reply, sources: claimSources, clientTexts, agentHistory, citableValues, clientDocuments, derivedAmounts, productCards: [...cardTexts.values(), ...turnCardTexts, ...searchCardTexts(r.toolCalls)], verifiableTerms: vocab.verifiableTerms, cardEquivalents: vocab.cardEquivalents };
       // As duas leituras saem juntas (em paralelo): a segunda serve de nova
       // tentativa quando a primeira falha e de confirmação quando ela marca
       // algo. Em série, cada uma somava até 8 s à espera do cliente.
@@ -2456,7 +2487,7 @@ export async function callV2LLM(args: {
     const reviewSystem = [
       system,
       "# REVISÃO",
-      `Sua resposta anterior cita ${list}, que não aparece nos trechos da base, nas instruções nem na conversa. Tire essas afirmações da resposta e mantenha o resto como está: não as substitua por outra afirmação parecida, por uma generalidade ("pode variar", "depende do caso") nem por algo que também não esteja nas fontes. Use só nomes, passos e caminhos que estão nos trechos. Nome que o cliente citou e que não está nas fontes: não confirme que existe nem atribua a ele data, valor ou regra própria — dê a regra geral e diga que não consegue confirmar esse item. Não monte um passo a passo geral a partir do procedimento de outro serviço nem do que aparece numa imagem. Mantenha a resposta a cada pergunta da mensagem do cliente que tem fonte, o acolhimento e o próximo passo (a pergunta ou o pedido do fim); tirar uma frase não é motivo para deixar outra pergunta sem resposta; pergunta cuja resposta saiu ganha meia frase dizendo que esse ponto depende do curso ou que não tem essa informação aqui, nunca fica em silêncio. Mantenha também o acolhimento, as frases do próprio atendimento ("anotei", "já está com a equipe", "te respondo por aqui"), o que as Regras globais escrevem literalmente (telefones, horários, frases entre aspas) e a pergunta ou o passo do fim. Se, sem essas afirmações, não sobra resposta ao que o cliente pediu, diga com naturalidade que não tem essa informação e diga o que as fontes mostram sobre o assunto (o cartão do produto, por exemplo). Transferir segue as instruções do agente: se elas mandam oferecer a equipe antes (perguntar se a pessoa quer que alguém continue), ofereça e não marque handoff; marque handoff=true só se as instruções mandam transferir, se a pessoa já pediu ou aceitou, ou se não há instrução sobre isso e ela precisa da informação para seguir. Nunca transfira por causa de preço de produto que está no cartão. Devolva o JSON completo no formato exigido.`,
+      `Sua resposta anterior cita ${list}, que não aparece nos trechos da base, nas instruções nem na conversa. Tire essas afirmações da resposta e mantenha o resto como está: não as substitua por outra afirmação parecida, por uma generalidade ("pode variar", "depende do caso") nem por algo que também não esteja nas fontes. Use só nomes, passos e caminhos que estão nos trechos. Nome que o cliente citou e que não está nas fontes: não confirme que existe nem atribua a ele data, valor ou regra própria — dê a regra geral e diga que não consegue confirmar esse item. Não monte um passo a passo geral a partir do procedimento de outro serviço nem do que aparece numa imagem. Mantenha a resposta a cada pergunta da mensagem do cliente que tem fonte, o acolhimento e o próximo passo (a pergunta ou o pedido do fim); tirar uma frase não é motivo para deixar outra pergunta sem resposta; pergunta cuja resposta saiu ganha meia frase dizendo que não tem essa informação aqui, nunca fica em silêncio. Mantenha também o acolhimento, as frases do próprio atendimento ("anotei", "já está com a equipe", "te respondo por aqui"), o que as Regras globais escrevem literalmente (telefones, horários, frases entre aspas) e a pergunta ou o passo do fim. Se, sem essas afirmações, não sobra resposta ao que o cliente pediu, diga com naturalidade que não tem essa informação e diga o que as fontes mostram sobre o assunto (o cartão do produto, por exemplo). Transferir segue as instruções do agente: se elas mandam oferecer a equipe antes (perguntar se a pessoa quer que alguém continue), ofereça e não marque handoff; marque handoff=true só se as instruções mandam transferir, se a pessoa já pediu ou aceitou, ou se não há instrução sobre isso e ela precisa da informação para seguir. Nunca transfira por causa de preço de produto que está no cartão. Devolva o JSON completo no formato exigido.`,
     ].join("\n\n");
     try {
       const res = await generateWithTools({
@@ -2662,12 +2693,12 @@ export async function callV2LLM(args: {
    * preço do próprio cartão (o mesmo que a pessoa vê). Nunca transfere por preço.
    */
   async function ensurePriceAnswer(r: Awaited<ReturnType<typeof attempt>>): Promise<void> {
-    if (!PRICE_QUESTION.test(userMessage)) return;
+    if (!isPriceQuestion(userMessage, vocab)) return;
     const pool = catalogMatches?.length ? catalogMatches : historyCatalog ?? [];
     const product = pool.length === 1 && pool[0].priceFormatted ? pool[0] : null;
     if (!product) return;
     const o = r.output;
-    const dodges = o.handoff || PRICE_DODGE.test(o.reply) || !/R\$\s?\d/.test(o.reply);
+    const dodges = o.handoff || isPriceDodge(o.reply, vocab) || !/R\$\s?\d/.test(o.reply);
     if (!dodges) return;
     const card = cardTexts.get(product.id) ?? "";
     const priceOf = (t: string) => t.replace(/\s+/g, "").includes(String(product.priceFormatted).replace(/\s+/g, ""));
@@ -2706,26 +2737,26 @@ export async function callV2LLM(args: {
   }
 
   /**
-   * Cartão de nível diferente do pedido: a pessoa quer pós (ou a resposta
-   * oferece pós) e o cartão é de graduação — ou o contrário. O cartão de
-   * Administração (graduação) saía junto com o texto das pós de gestão.
-   * O nível vem do cadastro de curso do produto (search_products/catálogo).
+   * Cartão de categoria diferente da pedida: a pessoa quer uma categoria (ou a
+   * resposta oferece só uma) e o cartão é de outra. As categorias vêm do
+   * vocabulário do agente (em ordem de prioridade); sem elas, não filtra.
+   * A categoria do produto sai dos atributos do cadastro (search_products/catálogo).
    */
-  function dropMismatchedLevelCards(r: Awaited<ReturnType<typeof attempt>>): void {
+  function dropMismatchedCategoryCards(r: Awaited<ReturnType<typeof attempt>>): void {
+    const cats = vocab.productCategories;
+    if (cats.length === 0) return;
     const cards = (r.output.actions ?? []).filter((a) => a.type === "send_product");
     if (cards.length === 0) return;
-    const POS = /(?<![\p{L}])(?:p[óo]s|p[óo]s-gradua\p{L}*|mba|especializa\p{L}*)(?![\p{L}])/iu;
-    const GRAD = /(?<![\p{L}])(?:gradua[çc][ãa]o|bacharelado|licenciatura|tecn[óo]logo)(?![\p{L}])/iu;
-    const askedPos = POS.test(userMessage);
-    const askedGrad = GRAD.test(userMessage) && !askedPos;
-    const wantPos = askedPos || (!askedGrad && POS.test(r.output.reply) && !GRAD.test(r.output.reply));
-    const wantGrad = askedGrad;
-    if (!wantPos && !wantGrad) return;
-    const levelOf = new Map<string, string>();
+    const categoryById = new Map<string, string>();
     const collect = (products: unknown) => {
       if (!Array.isArray(products)) return;
-      for (const p of products as Array<{ id?: unknown; course?: { level?: unknown } }>) {
-        if (typeof p?.id === "string" && typeof p.course?.level === "string") levelOf.set(p.id, p.course.level);
+      for (const p of products as Array<{ id?: unknown; name?: unknown; course?: unknown }>) {
+        if (typeof p?.id !== "string") continue;
+        // Nome e atributos do cadastro (nível, grau, modalidade…).
+        const course = p.course && typeof p.course === "object" ? Object.values(p.course as Record<string, unknown>) : [];
+        const attrs = [...course, p.name].filter((v): v is string => typeof v === "string").join(" ");
+        const cat = categoryOf(attrs, cats);
+        if (cat) categoryById.set(p.id, cat);
       }
     };
     for (const call of [...prefetchCalls, ...(r.toolCalls ?? [])]) {
@@ -2733,15 +2764,25 @@ export async function callV2LLM(args: {
     }
     collect(catalogMatches);
     collect(historyCatalog);
-    const isPos = (level: string) => /p[óo]s/i.test(level);
+    const cardCategories = new Set(cards.map((a) => categoryById.get(String((a as { productId?: unknown }).productId))).filter(Boolean));
+    // A pessoa pediu uma categoria: vale a primeira da lista. Sem pedido, vale
+    // a única que a resposta oferece, e só se algum cartão é dela ("só precisa
+    // ter <outra categoria> concluída" não tira o cartão certo).
+    const asked = categoriesIn(userMessage, cats);
+    let want: string | null = null;
+    if (asked.length > 0) want = asked[0];
+    else {
+      const inReply = categoriesIn(r.output.reply, cats);
+      want = inReply.length === 1 && cardCategories.has(inReply[0]) ? inReply[0] : null;
+    }
+    if (!want) return;
     const dropped = cards.filter((a) => {
-      const level = levelOf.get(String((a as { productId?: unknown }).productId));
-      if (!level) return false;
-      return (wantPos && !isPos(level)) || (wantGrad && isPos(level));
+      const cat = categoryById.get(String((a as { productId?: unknown }).productId));
+      return !!cat && cat !== want;
     });
     if (dropped.length === 0) return;
     r.output.actions = (r.output.actions ?? []).filter((a) => !dropped.includes(a));
-    traceStep("catálogo", `Cartão de nível diferente do pedido (${wantPos ? "pós" : "graduação"}) não sai: ${dropped.length} cartão(ões)`);
+    traceStep("catálogo", `Cartão de categoria diferente da pedida (${want}) não sai: ${dropped.length} cartão(ões)`);
   }
 
   let lastError: Error | undefined;
@@ -2766,7 +2807,7 @@ export async function callV2LLM(args: {
       await checkQuotedTerms(r);
       await avoidRepeat(r);
       ensureNamedProductCard(r);
-      dropMismatchedLevelCards(r);
+      dropMismatchedCategoryCards(r);
       await ensurePriceAnswer(r);
       if (r.output.reply !== replyBefore && !r.output.handoff) {
         // Áudio pedido: a resposta reescrita continua por áudio; o roteiro

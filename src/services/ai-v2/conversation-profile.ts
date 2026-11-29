@@ -5,6 +5,7 @@
  */
 
 import type { V2AgentConfig } from "@/lib/ai-v2/types";
+import { foldTerm, termsRegex } from "@/lib/ai-v2/vocabulary";
 
 export type V2ConversationProfile = "support" | "sales" | "collections" | "aftercare";
 
@@ -204,16 +205,21 @@ export function withoutRepeatedQuestion(reply: string, lastAgent: string | null 
   return out.split(/\s+/).filter(Boolean).length >= 3 ? out : reply;
 }
 
-/** A resposta promete que alguém vai confirmar depois ("isso eu te confirmo aqui"). */
-export function promisesConfirmation(reply: string, noSourceMessage?: string): boolean {
+/**
+ * A resposta promete que alguém vai confirmar depois ("isso eu te confirmo aqui").
+ * `processSteps`: etapas do processo do negócio (vocabulário do agente). "A
+ * gente confirma na <etapa>" adia para o processo, não promete que alguém
+ * volta: não vira nota. Sem etapas configuradas, não há essa exceção.
+ */
+export function promisesConfirmation(reply: string, noSourceMessage?: string, processSteps: string[] = []): boolean {
   if (noSourceMessage?.trim() && reply.includes(noSourceMessage.trim())) return true;
-  // "A gente confirma na inscrição/na proposta" adia para o processo, não
-  // promete que alguém volta: não vira nota (gerava anotação sem pedido).
+  const stepRe = processSteps.length > 0 ? termsRegex(processSteps) : null;
+  const deferral = stepRe ? new RegExp(`(?<![\\p{L}])(?:na|no|pela|pelo)\\s+${stepRe.source}`, "u") : null;
   return reply
     .split(/(?<=[.!?])\s+|\n+/)
     .some((s) =>
       /(?<![\p{L}])(?:te\s+confirmo|eu\s+confirmo|a\s+gente\s+confirma|vou\s+confirmar|confirmo\s+(?:com|pra|para)\s+voc[eê])(?![\p{L}])/iu.test(s) &&
-      !/\b(?:na|no|pela|pelo)\s+(?:inscri[çc][ãa]o|matr[ií]cula|proposta|formul[áa]rio|prova)\b/iu.test(s),
+      !(deferral && deferral.test(foldTerm(s))),
     );
 }
 

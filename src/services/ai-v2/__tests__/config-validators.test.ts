@@ -530,3 +530,22 @@ describe("7. mensagens x configuração", () => {
     expect(find(data({ agents: [agent("a", { config: { channelIds: ["ch-1"] } })] }), "checagem_modelo_desligada")).toHaveLength(0);
   });
 });
+
+describe("vocabulário do negócio", () => {
+  it("sem vocabulário, nenhum achado; categoria sem termo e termo repetido avisam", () => {
+    expect(codes(data({ agents: [agent("a", { config: { channelIds: ["ch-1"] } })] }))).toEqual([]);
+    const d = data({
+      agents: [agent("a", {
+        config: {
+          channelIds: ["ch-1"],
+          vocabulary: { productCategories: [{ name: "Premium", terms: ["vip", "Plus"] }, { name: "Básico", terms: ["plus"] }, { name: "Avulso", terms: [] }] },
+        },
+      })],
+    });
+    expect(find(d, "termo_em_duas_categorias")).toHaveLength(1);
+    expect(find(d, "categoria_sem_termo")).toHaveLength(1);
+    expect(find(d, "categoria_sem_termo")[0].severity).toBe("avisa");
+    const d2 = data({ agents: [agent("a", { config: { channelIds: ["ch-1"], vocabulary: { productIgnoreWords: ["plano", "segunda via"] } } })] });
+    expect(find(d2, "palavra_ignorada_composta").map((f) => f.evidence)).toEqual(["segunda via"]);
+  });
+});
