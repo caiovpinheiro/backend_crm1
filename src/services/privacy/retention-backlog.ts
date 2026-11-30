@@ -86,6 +86,31 @@ function quoteLiteral(s: string): string {
   return `'${s.replace(/'/g, "''")}'`;
 }
 
+/**
+ * Opções da transação interativa. O padrão do Prisma (5 s de vida, 2 s de
+ * espera por conexão) cortaria a contagem antes do `statement_timeout`
+ * declarado: a transação vive o teto da consulta mais uma margem para os
+ * SELECT de catálogo, e espera até 10 s por conexão do pool.
+ */
+export const TX_MARGIN_MS = 5_000;
+export const TX_MAX_WAIT_MS = 10_000;
+export function transactionOptions(timeoutMs: number): { timeout: number; maxWait: number } {
+  return { timeout: timeoutMs + TX_MARGIN_MS, maxWait: TX_MAX_WAIT_MS };
+}
+
+/**
+ * Timeout do Postgres (57014, `statement timeout`) ou expiração/espera da
+ * transação interativa do Prisma (P2028, "Transaction already closed",
+ * "expired", "Unable to start a transaction in the given time").
+ */
+export function isTimeoutError(err: unknown, msg: string): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return (
+    code === "P2028" ||
+    /statement timeout|57014|P2028|transaction already closed|expired|unable to start a transaction in the given time/i.test(msg)
+  );
+}
+
 export type BacklogOptions = {
   targets?: BacklogTarget[];
   /** Só estas tabelas (canário). Vazio/ausente = todos os alvos. */
@@ -145,11 +170,11 @@ export async function countRetentionBacklog(opts: BacklogOptions = {}): Promise<
         // raw-sql-revisado: contagem agregada entre organizações, sem dado de cliente; identificadores constantes do registro
         const rows = await tx.$queryRawUnsafe<{ n: bigint }[]>(overdueSql(t), cutoff);
         return { ...info, overdue: Number(rows[0]?.n ?? 0) };
-      });
+      }, transactionOptions(timeoutMs));
       out.push({ ...base, ...result, durationMs: Date.now() - started });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      const skipped = /statement timeout|57014/i.test(msg) ? "timeout" : /permission denied|42501/i.test(msg) ? "sem_acesso" : "erro";
+      const skipped = isTimeoutError(err, msg) ? "timeout" : /permission denied|42501/i.test(msg) ? "sem_acesso" : "erro";
       out.push({ ...base, overdue: null, estRows: null, estAt: null, role: null, durationMs: Date.now() - started, skipped });
     }
   }

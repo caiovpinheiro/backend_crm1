@@ -8,12 +8,14 @@ const h = vi.hoisted(() => ({
   denied: new Set<string>(),
   deniedAtQuery: new Set<string>(),
   txFails: new Set<string>(),
+  txOptions: [] as unknown[],
   current: "",
 }));
 
 vi.mock("@/lib/prisma-base", () => ({
   prismaBase: {
-    $transaction: async (fn: (tx: unknown) => unknown) => {
+    $transaction: async (fn: (tx: unknown) => unknown, opts?: unknown) => {
+      h.txOptions.push(opts);
       // Falha de conexão/abertura da transação (antes de qualquer SQL).
       const next = h.txFails.values().next();
       if (!next.done && h.current === "") {
@@ -29,7 +31,9 @@ import {
   backlogReportSql,
   backlogTargets,
   countRetentionBacklog,
+  isTimeoutError,
   overdueSql,
+  transactionOptions,
 } from "@/services/privacy/retention-backlog";
 
 beforeEach(() => {
@@ -40,6 +44,7 @@ beforeEach(() => {
   h.denied.clear();
   h.deniedAtQuery.clear();
   h.txFails.clear();
+  h.txOptions.length = 0;
   h.current = "";
   h.queryRaw.mockImplementation(async (sql: string, arg: unknown) => {
     if (sql.includes("to_regclass")) {
@@ -115,6 +120,25 @@ describe("retention-backlog (E0.5a, só contagem)", () => {
     const rows = await countRetentionBacklog();
     expect(rows[0]).toMatchObject({ overdue: null, skipped: "erro" });
     expect(rows.slice(1).every((r) => r.overdue === 7)).toBe(true);
+  });
+
+  it("a transação vive o teto declarado + margem (o padrão do Prisma, 5 s, cortaria a contagem)", async () => {
+    await countRetentionBacklog({ only: ["automation_logs"], timeoutMs: 20_000 });
+    expect(h.txOptions).toEqual([{ timeout: 25_000, maxWait: 10_000 }]);
+    expect(transactionOptions(120_000)).toEqual({ timeout: 125_000, maxWait: 10_000 });
+  });
+
+  it("expiração da transação do Prisma (P2028) conta como timeout, não como erro", async () => {
+    const prismaErr = Object.assign(new Error("Transaction API error: Transaction already closed: A query cannot be executed on an expired transaction."), { code: "P2028" });
+    expect(isTimeoutError(prismaErr, prismaErr.message)).toBe(true);
+    expect(isTimeoutError(new Error("x"), "Unable to start a transaction in the given time.")).toBe(true);
+    expect(isTimeoutError(new Error("x"), "relation does not exist")).toBe(false);
+    h.queryRaw.mockImplementation(async (sql: string) => {
+      if (sql.includes("to_regclass")) return [{ exists: true, est: 1n, estAt: null, role: "crm_app", canRead: true }];
+      throw prismaErr;
+    });
+    const [row] = await countRetentionBacklog({ only: ["automation_logs"] });
+    expect(row).toMatchObject({ overdue: null, skipped: "timeout" });
   });
 
   it("canário: `only` restringe às tabelas pedidas", async () => {

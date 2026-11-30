@@ -92,6 +92,12 @@ export type RegistryEntry = {
   dataClass: DataClass;
   deletion: DeletionPath;
   retention: Retention | null;
+  /**
+   * `pii_sem_chave`: colunas onde fica o dado do contato (telefone, texto,
+   * payload). O teste sintético grava o telefone do contato sintético nelas
+   * e confere que a exclusão por contato não o alcança.
+   */
+  contactColumns?: readonly string[];
   note?: string;
 };
 
@@ -369,33 +375,35 @@ export const CONTACT_DATA_REGISTRY: readonly RegistryEntry[] = [
     dataClass: "conteudo",
     deletion: "sem_chave",
     retention: { column: "receivedAt", days: 30, status: "declarado", onlyWhere: `"processed" = true` },
+    contactColumns: ["fromPhone", "rawBody"],
     note: "Corpo bruto do webhook, telefone, wamid. Único alvo do expurgo diário.",
   },
   ...(
     [
-      ["whatsapp_group_messages", "conteudo", "createdAt", "Mensagens de grupo (WhatsApp QR): texto, telefone, id externo."],
-      ["whatsapp_group_members", "identificacao", "updatedAt", "Telefone e nome de participantes de grupo."],
-      ["whatsapp_groups", "conteudo", "updatedAt", "Prévia da última mensagem e jid do dono."],
-      ["call_events", "conteudo", "received_at", "Payload bruto do provedor de telefonia."],
-      ["activity_outbox", "conteudo", "createdAt", "Payload do evento antes da projeção."],
-      ["bulk_operations", "conteudo", "createdAt", "Payload de operação em lote (pode listar contatos)."],
-      ["ai_v2_listen_proposals", "conteudo", "createdAt", "Evidência e resumo derivados de conversas (ddl em listen.ts)."],
-      ["ai_simple_media_texts", "conteudo", "createdAt", "Transcrição de mídia por messageId, sem FK (ddl em media-understanding.ts)."],
-      ["ai_agent_messages", "conteudo", "createdAt", "Trace de IA; cai com ai_agent_runs, que a exclusão não alcança."],
-      ["team_chat_message_forwards", "conteudo", "createdAt", "Trecho (excerpt) de mensagem encaminhada ao chat interno."],
-      ["team_chat_message_anchors", "operacional", "createdAt", "anchorType/anchorId: ponteiro genérico, sem FK, para conversa/contato."],
-      ["distribution_leads_executions", "operacional", "createdAt", "Resultado da distribuição por contexto de automação."],
-      ["student_academic_records", "identificacao", "created_at", "CPF, nome, e-mail, telefone, nascimento; vínculo por telefone/CPF, não por id."],
+      ["whatsapp_group_messages", "conteudo", "createdAt", ["fromPhone", "text"], "Mensagens de grupo (WhatsApp QR): texto, telefone, id externo."],
+      ["whatsapp_group_members", "identificacao", "updatedAt", ["phone"], "Telefone e nome de participantes de grupo."],
+      ["whatsapp_groups", "conteudo", "updatedAt", ["lastMessagePreview", "ownerJid"], "Prévia da última mensagem e jid do dono."],
+      ["call_events", "conteudo", "received_at", ["raw_payload"], "Payload bruto do provedor de telefonia."],
+      ["activity_outbox", "conteudo", "createdAt", ["payload"], "Payload do evento antes da projeção."],
+      ["bulk_operations", "conteudo", "createdAt", ["payload"], "Payload de operação em lote (pode listar contatos)."],
+      ["ai_v2_listen_proposals", "conteudo", "createdAt", ["evidence", "summary"], "Evidência e resumo derivados de conversas (ddl em listen.ts)."],
+      ["ai_simple_media_texts", "conteudo", "createdAt", ["text"], "Transcrição de mídia por messageId, sem FK (ddl em media-understanding.ts)."],
+      ["ai_agent_messages", "conteudo", "createdAt", ["content"], "Trace de IA; cai com ai_agent_runs, que a exclusão não alcança."],
+      ["team_chat_message_forwards", "conteudo", "createdAt", ["excerpt"], "Trecho (excerpt) de mensagem encaminhada ao chat interno."],
+      ["team_chat_message_anchors", "operacional", "createdAt", ["anchorId"], "anchorType/anchorId: ponteiro genérico, sem FK, para conversa/contato."],
+      ["distribution_leads_executions", "operacional", "createdAt", ["result"], "Resultado da distribuição por contexto de automação."],
+      ["student_academic_records", "identificacao", "created_at", ["phone", "cpf", "email"], "CPF, nome, e-mail, telefone, nascimento; vínculo por telefone/CPF, não por id. Prazo provisório só para contagem: guarda acadêmica pode exigir prazo maior (decisão do controlador)."],
     ] as const
   ).map(
-    ([table, dataClass, column, note]): RegistryEntry => ({
+    ([table, dataClass, column, contactColumns, note]): RegistryEntry => ({
       table,
       origin: ["ai_v2_listen_proposals", "ai_simple_media_texts"].includes(table) ? "ddl_em_execucao" : "prisma",
       category: "pii_sem_chave",
       keys: {},
       dataClass,
       deletion: "sem_chave",
-      retention: table === "student_academic_records" ? null : prov(column),
+      retention: prov(column),
+      contactColumns,
       note,
     }),
   ),
@@ -443,7 +451,7 @@ export const REVIEWED_WITHOUT_CONTACT_DATA: Readonly<Record<string, string>> = {
   audit_logs: "E-mail de usuário interno.",
   campaigns: "Configuração de campanha; texto do modelo.",
   channels: "Telefone do canal da organização.",
-  companies: "Cliente B2B (pessoa jurídica).",
+  companies: "Cliente B2B (pessoa jurídica): só telefone da empresa no catálogo. Se passar a guardar pessoa de contato, sai daqui (revisão pedida em 30/11).",
   data_requests: "Exportação de dados do usuário interno.",
   demand_comments: "Texto livre interno.",
   demand_events: "Texto livre interno.",

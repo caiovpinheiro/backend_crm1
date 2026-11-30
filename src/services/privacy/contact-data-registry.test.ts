@@ -164,6 +164,13 @@ describe("coerência interna do registro", () => {
     expect(by("backup")).toHaveLength(10);
   });
 
+  it("toda tabela com dado sem chave diz em que colunas o dado do contato fica", () => {
+    const bad = CONTACT_DATA_REGISTRY.filter(
+      (e) => (e.category === "pii_sem_chave") !== ((e.contactColumns?.length ?? 0) > 0),
+    ).map((e) => e.table);
+    expect(bad).toEqual([]);
+  });
+
   it("prazo declarado é o mesmo de retentionTargets(); provisório nunca é alvo de apagamento", () => {
     const targets = new Map(retentionTargets().map((t) => [t.table, t]));
     for (const e of CONTACT_DATA_REGISTRY) {

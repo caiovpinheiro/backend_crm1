@@ -1,11 +1,14 @@
 /**
  * E0.5a — teste sintético de exclusão de contato (Postgres local de teste).
  *
- * Só roda com as DUAS condições:
+ * Só roda com as TRÊS condições:
  *   - DATABASE_URL em localhost/127.0.0.1/::1 (nunca host gerenciado);
+ *   - nome do banco terminado em `_test` (um túnel SSH para produção também
+ *     aparece como localhost; o nome é a segunda trava);
  *   - PRIVACY_SYNTHETIC_DB=1 (o teste cria tabelas de tempo de execução e
  *     FKs de migração no banco; use um banco descartável).
- * Sem isso, skip — e skip não é validação.
+ * Sem isso, skip — e skip não é validação. No CI roda no workflow
+ * `privacy-integration.yml`, com Postgres efêmero.
  *
  * Preparação do banco (uma vez):
  *   createdb -h localhost crm_e05a_test
@@ -15,8 +18,9 @@
  *
  * O que faz:
  *  1. Completa o schema do `db push` com o que só existe fora do Prisma: FK
- *     de migração (log de turno e estado de IA) e tabelas criadas em tempo
- *     de execução (DDL extraído do próprio código-fonte).
+ *     de migração (log de turno e estado de IA) e TODAS as tabelas criadas
+ *     em tempo de execução em `src/` (DDL extraído do próprio código-fonte),
+ *     para que tabela nova criada assim também seja pega pelo catálogo.
  *  2. Compara o catálogo com o registro (`checkCatalog`): zero divergência.
  *  3. Cria um contato e uma conversa sintéticos e UMA linha sintética em
  *     cada tabela do registro presente no banco (preenchedor genérico a
@@ -28,7 +32,7 @@
  *     registro não pode mentir sobre o que a exclusão alcança.
  */
 import { randomBytes, randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { beforeAll, describe, expect, it } from "vitest";
@@ -56,7 +60,18 @@ function isSafeLocalPostgres(url: string | undefined): boolean {
   return host === "localhost" || host === "127.0.0.1" || host === "::1";
 }
 
-const ENABLED = isSafeLocalPostgres(process.env.DATABASE_URL) && process.env.PRIVACY_SYNTHETIC_DB === "1";
+function isTestDatabaseName(url: string | undefined): boolean {
+  try {
+    return new URL(url ?? "").pathname.replace(/^\//, "").endsWith("_test");
+  } catch {
+    return false;
+  }
+}
+
+const ENABLED =
+  isSafeLocalPostgres(process.env.DATABASE_URL) &&
+  isTestDatabaseName(process.env.DATABASE_URL) &&
+  process.env.PRIVACY_SYNTHETIC_DB === "1";
 const ROOT = path.resolve(__dirname, "../../..");
 
 type Db = {
@@ -70,13 +85,25 @@ const MIGRATION_FKS: Array<[table: string, name: string]> = [
   ["ai_simple_conversation_states", "ai_simple_conversation_states_conversationId_fkey"],
 ];
 
-/** Fonte do DDL das tabelas criadas em tempo de execução. */
-const RUNTIME_DDL_SOURCES = [
-  "src/services/ai-v2/replay.ts",
-  "src/services/ai-v2/voice.ts",
-  "src/services/ai-v2/listen.ts",
-  "src/services/ai-v2/media-understanding.ts",
-];
+/** Todo `CREATE TABLE IF NOT EXISTS` literal em `src/` (sem testes). */
+function runtimeDdl(): Map<string, { sql: string; file: string }> {
+  const out = new Map<string, { sql: string; file: string }>();
+  const walk = (rel: string) => {
+    for (const ent of readdirSync(path.join(ROOT, rel), { withFileTypes: true })) {
+      const child = `${rel}/${ent.name}`;
+      if (ent.isDirectory()) {
+        if (!["generated", "test-setup", "__tests__"].includes(ent.name)) walk(child);
+      } else if (/\.tsx?$/.test(ent.name) && !/\.test\.tsx?$/.test(ent.name)) {
+        const src = readFileSync(path.join(ROOT, child), "utf8");
+        for (const m of src.matchAll(/`(\s*CREATE TABLE IF NOT EXISTS "(\w+)"[\s\S]*?)`/g)) {
+          if (!out.has(m[2])) out.set(m[2], { sql: m[1], file: child });
+        }
+      }
+    }
+  };
+  walk("src");
+  return out;
+}
 
 async function completeSchema(db: Db): Promise<void> {
   for (const [table, name] of MIGRATION_FKS) {
@@ -91,15 +118,29 @@ async function completeSchema(db: Db): Promise<void> {
     }
   }
   const wanted = new Set(CONTACT_DATA_REGISTRY.filter((e) => e.origin === "ddl_em_execucao").map((e) => e.table));
-  const ddl = new Map<string, string>();
-  for (const file of RUNTIME_DDL_SOURCES) {
-    const src = readFileSync(path.join(ROOT, file), "utf8");
-    // Extrai também as tabelas-mãe referenciadas (ex.: runs/sessions), na ordem do arquivo.
-    for (const m of src.matchAll(/`(\s*CREATE TABLE IF NOT EXISTS "(\w+)"[\s\S]*?)`/g)) ddl.set(m[2], m[1]);
-  }
+  const ddl = runtimeDdl();
   for (const t of wanted) expect(ddl.has(t), `DDL de ${t} não achado no código`).toBe(true);
-  for (const sql of ddl.values()) await db.$executeRawUnsafe(sql);
+  // DDL com interpolação (`${...}`) não é executável fora do código; fica listado.
+  let pending = [...ddl.entries()].filter(([, d]) => !d.sql.includes("${"));
+  runtimeDdlSkipped.push(...[...ddl.entries()].filter(([, d]) => d.sql.includes("${")).map(([t, d]) => `${t} (${d.file})`));
+  // Em rodadas: uma tabela pode referenciar outra criada em outro arquivo.
+  for (let round = 0; pending.length > 0 && round < 5; round++) {
+    const failed: typeof pending = [];
+    for (const entry of pending) {
+      try {
+        await db.$executeRawUnsafe(entry[1].sql);
+      } catch {
+        failed.push(entry);
+      }
+    }
+    if (failed.length === pending.length) break;
+    pending = failed;
+  }
+  expect(pending.map(([t, d]) => `${t} (${d.file})`), "DDL de tempo de execução que não roda no banco de teste").toEqual([]);
 }
+
+/** Tabelas de DDL em tempo de execução que o teste não consegue criar. */
+const runtimeDdlSkipped: string[] = [];
 
 type Column = { name: string; type: string; notNull: boolean; hasDefault: boolean; enumFirst: string | null };
 type Fk = { column: string; refTable: string; refColumn: string };
@@ -207,6 +248,15 @@ const EXPECTED: Record<DeletionPath, Outcome> = {
 
 type Seeded = { entry: RegistryEntry; pk: Row; keyCols: string[] } | { entry: RegistryEntry; error: string };
 
+/** Telefone fictício do contato sintético (DDI 55 + prefixo inexistente 00900). */
+const SYNTHETIC_PHONE = `5500900${String(Date.now()).slice(-6)}`;
+
+/** Tabelas sem FK (13) e com dado sem chave (14) presentes no banco de teste: provadas uma a uma. */
+const SEM_FK = CONTACT_DATA_REGISTRY.filter(
+  (e) => e.origin !== "manual_producao" && Object.values(e.keys).includes("sem_fk"),
+).map((e) => e.table);
+const PII_SEM_CHAVE = CONTACT_DATA_REGISTRY.filter((e) => e.category === "pii_sem_chave").map((e) => e.table);
+
 describe.skipIf(!ENABLED)("exclusão de contato sintético (E0.5a, Postgres local)", () => {
   let db: Db;
   const base = new Map<string, Row>();
@@ -232,7 +282,7 @@ describe.skipIf(!ENABLED)("exclusão de contato sintético (E0.5a, Postgres loca
     const org = await insertSynthetic(db, "organizations", {}, base);
     base.set("organizations", org);
     base.set("users", await insertSynthetic(db, "users", orgOverride(base), base));
-    const contact = await insertSynthetic(db, "contacts", { ...orgOverride(base) }, base);
+    const contact = await insertSynthetic(db, "contacts", { ...orgOverride(base), phone: SYNTHETIC_PHONE }, base);
     contactId = String(contact.id);
     base.set("contacts", contact);
     const conv = await insertSynthetic(db, "conversations", { ...orgOverride(base), contactId }, base);
@@ -259,6 +309,16 @@ describe.skipIf(!ENABLED)("exclusão de contato sintético (E0.5a, Postgres loca
       const keyCols = Object.keys(entry.keys);
       const overrides: Row = { ...orgOverride(base) };
       for (const k of keyCols) overrides[k] = keyValue[k];
+      // Dado sem chave: o telefone do contato sintético vai nas colunas onde
+      // o dado do contato fica, para provar que a exclusão não o alcança.
+      if (entry.contactColumns?.length) {
+        const { columns } = await tableInfo(db, entry.table);
+        for (const col of entry.contactColumns) {
+          const c = columns.find((x) => x.name === col);
+          expect(c, `${entry.table}.${col} não existe`).toBeDefined();
+          overrides[col] = /^jsonb?$/.test(c!.type) ? JSON.stringify({ telefone: SYNTHETIC_PHONE }) : `${SYNTHETIC_PHONE} sintetico`;
+        }
+      }
       try {
         // Cache de linhas-pai compartilhado: FK com UNIQUE (ex.: ai_agent_configs.userId) não pode duplicar.
         const row = await insertSynthetic(db, entry.table, overrides, base);
@@ -331,11 +391,46 @@ describe.skipIf(!ENABLED)("exclusão de contato sintético (E0.5a, Postgres loca
         `Ficam apontando para o contato/conversa apagados: ${present.filter((s) => s.entry.deletion === "nao_alcanca").length}. ` +
         `Sem chave (nunca alcançadas): ${present.filter((s) => s.entry.deletion === "sem_chave").length}.`,
       `Fora do banco de teste (só em produção): ${CONTACT_DATA_REGISTRY.filter((e) => !present.some((p) => p.entry.table === e.table)).map((e) => `\`${e.table}\``).join(", ")}.`,
+      `DDL de tempo de execução criado a partir do código: ${runtimeDdl().size - runtimeDdlSkipped.length} tabelas. Com interpolação, não criado: ${runtimeDdlSkipped.join(", ") || "nenhum"}.`,
     ];
     const report = `${summary.join("\n\n")}\n\n${lines.join("\n")}\n`;
     if (process.env.PRIVACY_SYNTHETIC_REPORT) writeFileSync(process.env.PRIVACY_SYNTHETIC_REPORT, report);
     expect(mismatches, report).toEqual([]);
   }, 60_000);
+
+  it("as listas explícitas têm 13 tabelas sem FK e 14 com dado sem chave", () => {
+    expect(SEM_FK).toHaveLength(13);
+    expect(PII_SEM_CHAVE).toHaveLength(14);
+  });
+
+  it.each(SEM_FK)("sem FK: %s — a linha sintética fica apontando para o contato apagado (ou sai, se o registro diz que a exclusão apaga)", async (table) => {
+    const s = seeded.find((x) => x.entry.table === table);
+    expect(s && "pk" in s, `${table} não foi semeada`).toBe(true);
+    const seededRow = s as Extract<Seeded, { pk: Row }>;
+    const cols = seededRow.keyCols.map((k) => `"${k}"::text AS "${k}"`).join(", ");
+    const rows = await db.$queryRawUnsafe<Row[]>(`SELECT ${cols} FROM "${table}" WHERE "id"::text = $1`, String(seededRow.pk.id));
+    if (seededRow.entry.deletion === "apaga_no_delete_contact") {
+      expect(rows).toHaveLength(0);
+    } else {
+      expect(rows).toHaveLength(1);
+      expect(Object.values(rows[0]).some((v) => v === contactId || v === conversationId)).toBe(true);
+    }
+  });
+
+  it.each(PII_SEM_CHAVE)("dado sem chave: %s — o telefone do contato apagado continua na linha", async (table) => {
+    const s = seeded.find((x) => x.entry.table === table);
+    expect(s && "pk" in s, `${table} não foi semeada`).toBe(true);
+    const seededRow = s as Extract<Seeded, { pk: Row }>;
+    const contactCols = seededRow.entry.contactColumns ?? [];
+    const where = Object.keys(seededRow.pk).map((c, i) => `"${c}"::text = $${i + 1}`).join(" AND ");
+    const hit = contactCols.map((c) => `"${c}"::text LIKE '%' || $${Object.keys(seededRow.pk).length + 1} || '%'`).join(" OR ");
+    const rows = await db.$queryRawUnsafe<{ n: number }[]>(
+      `SELECT count(*)::int AS n FROM "${table}" WHERE ${where} AND (${hit})`,
+      ...Object.values(seededRow.pk).map(String),
+      SYNTHETIC_PHONE,
+    );
+    expect(rows[0].n, `${table}: a exclusão por contato não alcança ${contactCols.join(", ")}`).toBe(1);
+  });
 
   it("contagem além do prazo roda no Postgres real, só leitura", async () => {
     const { countRetentionBacklog, backlogTargets } = await import("@/services/privacy/retention-backlog");
@@ -355,4 +450,39 @@ describe.skipIf(!ENABLED)("exclusão de contato sintético (E0.5a, Postgres loca
       }),
     ).rejects.toThrow(/read-only transaction/);
   }, 60_000);
+
+  describe("teto de tempo da contagem (transação interativa do Prisma)", () => {
+    const SLOW = "zz_privacy_slow_view";
+    const slowTarget = [{ table: SLOW, retention: { column: "createdAt", days: 120, status: "provisorio" as const } }];
+
+    beforeAll(async () => {
+      // Visão que leva ~6 s para contar e devolve 1 linha além do prazo.
+      await db.$executeRawUnsafe(
+        `CREATE OR REPLACE VIEW "${SLOW}" AS SELECT (now() - interval '400 days')::timestamp AS "createdAt" FROM pg_sleep(6)`,
+      );
+    });
+
+    it("contagem de ~6 s termina com o teto de 20 s (o padrão do Prisma, 5 s, cortaria)", async () => {
+      const { countRetentionBacklog } = await import("@/services/privacy/retention-backlog");
+      const [row] = await countRetentionBacklog({ targets: slowTarget, timeoutMs: 20_000 });
+      expect(row).toMatchObject({ table: SLOW, overdue: 1 });
+      expect(row.skipped).toBeUndefined();
+      expect(row.durationMs).toBeGreaterThanOrEqual(5_500);
+    }, 60_000);
+
+    it("sem as opções, a transação do Prisma expira em 5 s (o defeito que a revisão apontou)", async () => {
+      const { prismaBase } = await import("@/lib/prisma-base");
+      await expect(
+        prismaBase.$transaction(async (tx) => {
+          await tx.$queryRawUnsafe(`SELECT count(*) FROM "${SLOW}"`);
+        }),
+      ).rejects.toThrow();
+    }, 60_000);
+
+    it("teto menor que a consulta vira skipped: timeout, não erro", async () => {
+      const { countRetentionBacklog } = await import("@/services/privacy/retention-backlog");
+      const [row] = await countRetentionBacklog({ targets: slowTarget, timeoutMs: 2_000 });
+      expect(row).toMatchObject({ table: SLOW, overdue: null, skipped: "timeout" });
+    }, 60_000);
+  });
 });
