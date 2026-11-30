@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => {
     publishNewMessage: vi.fn(),
     touchInbound: vi.fn(),
     maybeDistribute: vi.fn(),
+    emitConversationCreated: vi.fn(),
   };
 });
 
@@ -106,7 +107,7 @@ vi.mock("@/services/whatsapp-call-consent-webhook", () => ({
 vi.mock("@/services/automation-triggers", () => ({
   fireTrigger: mocks.fireTrigger,
   buildMessageTriggerData: (d: unknown) => d,
-  emitConversationCreated: vi.fn(),
+  emitConversationCreated: mocks.emitConversationCreated,
   openingMessageTriggerExtra: () => ({}),
 }));
 vi.mock("@/services/meta-ad-resolver", mocks.empty);
@@ -333,10 +334,76 @@ describe("webhook Meta — clique em botão de produto (pm:)", () => {
     await processMetaWebhookPayload(interactiveBody("pm:b1:p1:d1"), { metaWebhookEventId: null });
 
     expect(order).toEqual(["click", "distribute"]);
+    expect(mocks.maybeDistribute).toHaveBeenCalledTimes(1);
     expect(mocks.maybeDistribute).toHaveBeenCalledWith({
       conversationId: "conv-1",
       contactId: "contact-1",
       assignedToId: null,
+      skipAiFirstAttendance: true,
+    });
+  });
+
+  describe("ticket encerrado (RESOLVED): clique abre ticket novo", () => {
+    const CREATED = { ...CONVERSATION, id: "conv-new" };
+    beforeEach(() => {
+      // Nenhum ticket ativo no canal (o anterior está RESOLVED) → cria um novo.
+      mocks.prisma.conversation.findFirst.mockResolvedValue(null);
+      mocks.prisma.conversation.create.mockResolvedValue(CREATED);
+    });
+
+    it("sem conversation_created nem 1º atendimento IA; distribuição humana roda depois do clique", async () => {
+      const order: string[] = [];
+      mocks.handleProductButtonClick.mockImplementation(async () => {
+        order.push("click");
+        return { handled: true, actionsRun: ["grade"], errors: [] };
+      });
+      mocks.maybeDistribute.mockImplementation(async () => {
+        order.push("distribute");
+      });
+
+      await processMetaWebhookPayload(interactiveBody("pm:b1:p1:d1"), { metaWebhookEventId: null });
+
+      expect(mocks.prisma.conversation.create).toHaveBeenCalledTimes(1);
+      expect(mocks.emitConversationCreated).not.toHaveBeenCalled();
+      expect(mocks.ensureInboundAiAttendance).not.toHaveBeenCalled();
+      expect(mocks.handleProductButtonClick).toHaveBeenCalledTimes(1);
+      expect(mocks.handleProductButtonClick.mock.calls[0][0]).toMatchObject({ conversationId: "conv-new" });
+      expect(order).toEqual(["click", "distribute"]);
+      expect(mocks.maybeDistribute).toHaveBeenCalledTimes(1);
+      expect(mocks.maybeDistribute).toHaveBeenCalledWith({
+        conversationId: "conv-new",
+        contactId: "contact-1",
+        assignedToId: null,
+        skipAiFirstAttendance: true,
+      });
+    });
+
+    it("botão com move_queue já distribuiu: não distribui de novo depois do clique", async () => {
+      mocks.handleProductButtonClick.mockResolvedValue({ handled: true, actionsRun: ["move_queue"], errors: [] });
+
+      await processMetaWebhookPayload(interactiveBody("pm:b1:p1:d1"), { metaWebhookEventId: null });
+
+      expect(mocks.emitConversationCreated).not.toHaveBeenCalled();
+      expect(mocks.maybeDistribute).not.toHaveBeenCalled();
+    });
+
+    it("mensagem comum (não pm:) segue o caminho antigo: distribui na criação e emite conversation_created", async () => {
+      await processMetaWebhookPayload(interactiveBody("auto_1"), { metaWebhookEventId: null });
+
+      expect(mocks.handleProductButtonClick).not.toHaveBeenCalled();
+      expect(mocks.maybeDistribute).toHaveBeenCalledTimes(1);
+      expect(mocks.maybeDistribute).toHaveBeenCalledWith({
+        conversationId: "conv-new",
+        contactId: "contact-1",
+        assignedToId: null,
+        skipAiFirstAttendance: false,
+      });
+      expect(mocks.emitConversationCreated).toHaveBeenCalledTimes(1);
+      expect(mocks.emitConversationCreated.mock.calls[0][0]).toMatchObject({
+        conversationId: "conv-new",
+        source: "inbound_meta",
+      });
+      expect(mocks.ensureInboundAiAttendance).toHaveBeenCalledTimes(1);
     });
   });
 
