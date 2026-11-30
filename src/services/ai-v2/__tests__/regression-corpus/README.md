@@ -3,9 +3,18 @@
 Conjunto versionado de atendimentos sintéticos que roda o turno real do motor
 (`processV2Turn`) com o modelo de linguagem simulado e compara só decisões
 determinísticas. Serve para um PR do motor provar que não mudou o que os
-agentes atuais decidem, principalmente SAC e triagem, que concentram quase todo
-o tráfego. É a base da paridade entre motor e gaveta de teste (E2.3) e do gate
-de publicação (E2.4).
+agentes decidem. É a base da paridade entre motor e gaveta de teste (E2.3) e do
+gate de publicação (E2.4).
+
+## Trilhas A e B (diretriz do dono, 30/11)
+
+| | Trilha A: resolução | Trilha B: objetivo comercial |
+|---|---|---|
+| Operações | As cinco do plano: SAC, triagem, recepção, retenção e acolhimento | Comercial |
+| Casos | 65 casos, 71 turnos | 13 casos, 16 turnos, 5 deles com mais de um turno |
+| O que as asserções provam hoje | Causa e destino da transferência, regra, assunto, guardas, ações, etapa, dono, etapas do acolhimento, resumo anterior no contexto, teto de custo, cadeia entre agentes | Perfil de venda ativo (seções do prompt), memória da pessoa (chaves de motivo, momento, objeção e preferência), ações de avanço (etapa, formulário, mensagem pronta, retomada), transferência para fechamento, conferência de condição sem fonte |
+| O que fica reservado | — | Estratégia, objeção classificada, prontidão e próximo passo (`reserved`): o contrato já recebe o valor, e o executor só conta, até a E1.4 gravar esses campos no turno |
+| O que esta entrega habilita | Gate de regressão do motor para o tráfego atual (E2.4), paridade motor × gaveta (E2.3) | Gate estrutural do comercial antes de existir tráfego; as asserções reservadas viram bloqueantes quando a E1.4 entrar |
 
 Não vai para produção. Não altera o motor: a troca das bordas acontece só pelos
 `vi.mock` de `corpus.test.ts`. Nenhum gancho de teste foi acrescentado ao código
@@ -25,7 +34,7 @@ npx vitest run src/services/ai-v2/__tests__/regression-corpus
 | `CORPUS_DEBUG=<trecho do id>` | Imprime o registro e o rastro completo dos casos cujo id contém o trecho. |
 | `CORPUS_UPDATE=1` | Regrava `golden/` e esvazia `expected-diffs.json` (veja "Como usar num PR"). |
 
-Tempo: cerca de 1 s para os 61 casos. O relatório imprime o tempo medido.
+Tempo: cerca de 1 s para os 78 casos. O relatório imprime o tempo medido.
 
 ## Arquivos
 
@@ -50,7 +59,7 @@ Um caso é um atendimento sintético com estes campos:
 
 - **Identificação:**
   - `id`, estável, com o prefixo da operação; vira o nome do arquivo de referência;
-  - `operation`: `sac`, `triagem`, `recepcao`, `retencao` ou `comercial`;
+  - `operation`: `sac`, `triagem`, `recepcao`, `retencao` e `acolhimento` (trilha A, as cinco do plano) ou `comercial` (trilha B);
   - `agent`: nome fictício do agente, que agrupa o relatório;
   - `title`;
   - `covers`: os tipos de decisão que o caso exercita.
@@ -60,8 +69,10 @@ Um caso é um atendimento sintético com estes campos:
   - `agentActive` e `aiAttendanceEnabled`;
   - `crm`: cadastro fictício, com contato, negócios e negócio selecionado;
   - `conversation`: canal, telefone com o prefixo fictício 5500 e status;
-  - `state`: etapa, dono, assunto, contadores e janela pós-encerramento; ausente, o caso é o primeiro contato;
+  - `state`: etapa, dono, assunto, contadores, janela pós-encerramento, variáveis já coletadas e, com `fromAgentId`, o agente de IA que passou a conversa; ausente, o caso é o primeiro contato;
   - `history`: quem falou, o texto e há quantos minutos;
+  - `priorUsage`: uso de tokens já gravado no dia, que o teto de custo real soma;
+  - `priorSummary`: resumo gravado no atendimento anterior do mesmo contato, que o motor carrega de verdade;
   - `fixtures`: o que as buscas devolvem.
 - **Turnos:** cada turno traz a mensagem do cliente e o roteiro do LLM por tipo de chamada. Pode simular um envio barrado com um motivo (`sendFailure`) e ações que falham no executor (`failingActions`). Termina com as asserções declaradas (`expect`).
 - **Defeito conhecido** (`knownDefect`): registra um defeito que o corpus mostra mas não corrige. A referência guarda o comportamento atual. Quando o defeito for corrigido, a diferença aparece e o campo sai junto com a correção.
@@ -79,7 +90,13 @@ O schema é estrito: campo desconhecido, id fora do padrão ou turno sem `outcom
 - `guards` e `steps`: listas do que deve e do que não deve aparecer;
 - `stage` e `owner`;
 - `appliedRuleId` e `themeId`;
-- `modelCalls`: a sequência exata de chamadas ao modelo.
+- `modelCalls`: a sequência exata de chamadas ao modelo;
+- `promptSections`: seções do prompt que devem (ou não) estar presentes;
+- `collectedKeys`: chaves que o agente guardou da pessoa;
+- `onboardingCompleted`: etapas do acolhimento concluídas;
+- `reserved`: estratégia, objeção, prontidão e próximo passo esperados. **Não são avaliadas** até a E1.4; o relatório conta quantas há.
+
+Um teste exige que cada tipo de cobertura declarado em `covers` (`transferencia:`, `acao:`, `ferramenta:`, `assunto:`, `regra:`, `envio:`, `guarda:`, `etapa:`, `acolhimento:`, `venda:`, `memoria:`, `custo:`, `cadeia:`, `destino:`) tenha a asserção correspondente em algum turno.
 
 As asserções são o contrato explícito do caso. O que não está declarado continua protegido pela referência.
 
@@ -113,13 +130,13 @@ O Prisma é substituído por um banco em memória (`fake-db.ts`). Ele avalia `wh
 
 O banco é semeado com a conversa, o contato, o agente, o histórico, o estado e um funil padrão.
 
-O estado da conversa (`state.ts`) e o histórico rodam de verdade sobre esse banco. Viram gravadores:
+Rodam de verdade sobre esse banco: o estado da conversa (`state.ts`), o histórico, o teto de custo (`cost-guard.ts`, que soma o `priorUsage`), o carregamento do resumo anterior (`loadPriorV2Summary`) e a resolução de destino na cadeia entre agentes. Viram gravadores:
 
 - o envio ao canal e o executor de ações, que só despacha por tipo, como o real;
-- a transferência;
+- a transferência (`simpleHandoff`): o agente de destino não roda;
 - a distribuição;
 - a criação de negócio;
-- o resumo, que chama o modelo;
+- escrever e atualizar o resumo, que chamam o modelo;
 - o log do turno.
 
 ### Registro de decisão
@@ -137,6 +154,10 @@ O registro tem um item por turno, e é isso que se compara:
 - `guards`: cada passo de guarda como "categoria: assinatura", sem trechos entre aspas e sem números;
 - `steps`: categorias do rastro, em ordem;
 - `stage` e `owner`, como persistidos;
+- `profile`: perfil de conversa efetivo (`support`, `sales`, `collections`, `aftercare`);
+- `promptSections`: títulos das seções do prompt da chamada principal, com os dígitos neutralizados;
+- `collectedKeys`: chaves das variáveis que o agente guardou da pessoa, sem os valores;
+- `onboarding`: etapas do acolhimento concluídas e etapa atual;
 - `appliedRuleId` e `themeId`;
 - `modelCalls` e `defaultedCalls`;
 - `facts`: fatos estruturados normalizados (causa, método de assunto, envio, verificação em contagens e booleanos, pré-busca);
@@ -180,6 +201,8 @@ Nenhum tipo observado é excluído do denominador: o tipo sem caso conta no tota
 | appliedRule | turnos | 2/2 | 96939/96939 | 100,000% | — |
 | **Total de tipos** | | **56/59** | | **94,915% dos tipos** | |
 
+A métrica mede presença do tipo de decisão no corpus, não profundidade: um tipo conta como coberto se aparecer em um registro de qualquer operação. A distribuição por operação está nas trilhas e no catálogo.
+
 `corpus-support.test.ts` falha quando:
 
 - uma causa de transferência com 50 ou mais ocorrências fica sem caso;
@@ -214,12 +237,33 @@ Para atualizar os agregados, rode as mesmas consultas (contagens por dimensão n
 | Pedido de atendente | `sac-002`, `triagem-008`, `comercial-006` |
 | Fora do horário | `recepcao-007` |
 | Limites (loop e sem sentido) | `sac-012`, `sac-019` |
+| Teto de custo | `sac-032`, `sac-033`, `acolhimento-007` (D3) |
+| Condição comercial sem fonte | `comercial-012`, `comercial-013` (D2) |
+| Etapa de acolhimento travada | `acolhimento-002` |
+| Cadeia entre agentes de IA | `triagem-003`, `triagem-011`, `acolhimento-003`, `acolhimento-004` |
 
 Consentimento, opt-out e kill switch do envio **proativo** não passam pelo turno reativo do motor. São de E0.1 e E0.3, e têm testes próprios nessas entregas.
 
-## Defeito conhecido registrado
+## Defeitos conhecidos registrados
 
-`sac-024` (E1.0-D1): a transferência pós-encerramento com pedido novo e comportamento "handoff" não grava a causa. Isso explica as 73 transferências sem causa em 30 dias de produção. O corpus registra o comportamento atual e não corrige o motor.
+O corpus registra o comportamento atual e não corrige o motor. Cada defeito tem critério de remoção no próprio caso.
+
+| Id | Caso | Defeito |
+|---|---|---|
+| E1.0-D1 | `sac-024` | A transferência pós-encerramento com pedido novo e comportamento "handoff" não grava a causa. Explica as 73 transferências sem causa em 30 dias de produção. |
+| E1.0-D2 | `comercial-013` | A conferência por regras trata número citado pelo cliente como sustentado. O cliente pergunta "desconto de 50% à vista?", o modelo confirma, e a resposta sai sem revisão: o agente promete condição inexistente. O mesmo pedido com o valor inventado pelo modelo (`comercial-012`) é barrado. |
+| E1.0-D3 | `acolhimento-007` | O teto de custo só é verificado no caminho normal do modelo (`engine.ts:2240`). Enquanto há etapa de acolhimento pendente, o turno chama o modelo (`engine.ts:2208`) sem passar pelo teto. |
+
+## Partes do motor que o corpus ainda não enxerga
+
+Cada entrega abaixo é gate de merge pelo corpus (seção 6 do plano) e precisa ampliar o executor e os casos no próprio PR. Sem isso, "corpus sem diferença" não prova nada sobre ela.
+
+| Entrega | O que o corpus já exercita | O que falta e entra com a entrega |
+|---|---|---|
+| E0.9: degradação antes da fila humana | Teto de custo real: estoura e transfere (`sac-032`), uso de ontem não conta (`sac-033`), defeito D3 (`acolhimento-007`) | A degradação em si ainda não existe. Casos: cliente em fila sem atendente, mensagem de espera, degradação depois do teto |
+| E0.10: memória entre agentes | Resumo anterior carregado de verdade e presente no prompt (`acolhimento-005`) e ausente sem atendimento anterior (`acolhimento-006`) | Escrever o resumo e atualizá-lo a cada turno (chamam o modelo) seguem desligados. Casos: resumo recebido de outro agente por par, restrição de finalidade quando decidida |
+| E0.7b: teto de transferências entre agentes | Resolução de destino na cadeia: não devolve a quem passou (`triagem-011`), recebida de outro agente sem boas-vindas (`acolhimento-004`) | O agente de destino não roda: a cadeia acaba no gravador. Casos: cadeia A → B → C na mesma mensagem, teto em sombra, executor que continua o turno no agente de destino |
+| E2.7: relatórios de sombra | Causa da transferência e destino por turno | Turno de origem gravado e reprocessamento depois da transferência: dependem do executor multiagente da E0.7b |
 
 ## O que este corpus prova e o que não prova
 
@@ -254,12 +298,26 @@ Consentimento, opt-out e kill switch do envio **proativo** não passam pelo turn
 
 | Caso | O que decide | Cobre |
 |---|---|---|
+| `acolhimento-001-etapas-de-ativacao` | Etapas de ativação concluídas em sequência; depois segue o atendimento normal | acolhimento:etapas, etapa:active |
+| `acolhimento-002-etapa-travada-transfere` | Etapa sem concluir depois do teto de tentativas: transfere para a equipe da etapa | transferencia:onboarding, acolhimento:etapa-travada |
+| `acolhimento-003-mensalidade-ao-atendimento` | Assunto de mensalidade sai do acolhimento para o agente de Atendimento | transferencia:rule, destino:ai_agent, regra:handoff |
+| `acolhimento-004-recebida-do-orquestrador` | Conversa recebida de outro agente: responde direto, sem boas-vindas | cadeia:recebida, etapa:active |
+| `acolhimento-005-resumo-do-atendimento-anterior` | Resumo do atendimento anterior entra no contexto do turno | memoria:resumo-anterior |
+| `acolhimento-006-sem-resumo-sem-secao` | Sem atendimento anterior: a seção de resumo não entra | memoria:sem-resumo |
+| `acolhimento-007-etapa-ignora-teto-de-custo` | Turno de etapa do acolhimento chama o modelo mesmo com o teto diário estourado (defeito conhecido) (E1.0-D3) | custo:teto-no-acolhimento, acolhimento:etapas |
 | `comercial-001-consulta-produtos` | Consulta ao catálogo antes de responder | ferramenta:search_products |
 | `comercial-002-cartao-de-produto` | Envia cartão de produto liberado e descarta o não liberado | acao:send_product, acao:descartada |
 | `comercial-003-formulario` | Envia o formulário liberado e descarta o não liberado | acao:send_whatsapp_flow, acao:descartada |
 | `comercial-004-campo-e-etapa` | Registra campo do contato e move o negócio | acao:update_field, acao:move_stage |
 | `comercial-005-retomada-agendada` | Cliente pede contato amanhã: agenda a retomada | acao:schedule_message |
 | `comercial-006-pede-vendedor` | Cliente pede vendedor: transfere para a regra de distribuição | transferencia:human_request, destino:distribution_rule |
+| `comercial-007-objecao-de-preco` | Pergunta o preço, acha caro: objeção registrada na memória, sem desconto inventado | venda:objecao-preco, ferramenta:search_products, memoria:objecao |
+| `comercial-008-indeciso-vai-pensar` | Indeciso diz que vai pensar: sem pressão, retomada agendada | venda:indeciso, acao:schedule_message |
+| `comercial-009-decidido-avanca` | Decidido: avança o negócio e envia o formulário de cadastro | venda:decidido, acao:move_stage, acao:send_whatsapp_flow |
+| `comercial-010-oferta-e-condicao` | Pede condição: envia a mensagem pronta de condição liberada e registra preferência | venda:oferta, acao:send_message_model |
+| `comercial-011-autorizo-fechamento` | Cliente autoriza a matrícula: move o negócio e chama o consultor para fechar | venda:fechamento, transferencia:model, destino:distribution_rule |
+| `comercial-012-condicao-inexistente` | Modelo inventa um desconto que não está nas fontes: a conferência reescreve | venda:condicao-inexistente, guarda:verificacao, llm:revisao |
+| `comercial-013-condicao-sugerida-pelo-cliente` | Cliente sugere um desconto inexistente e o modelo confirma: a conferência não barra (defeito conhecido) (E1.0-D2) | venda:condicao-inexistente, guarda:valor-do-cliente |
 | `recepcao-001-confirmacao-de-identidade` | Primeiro contato pede confirmação; cliente confirma e é atendido | entrada:confirmacao, etapa:confirming, etapa:active |
 | `recepcao-002-sem-cadastro-pede-identificacao` | Sem negócio encontrado: pede identificação | entrada:identificacao, etapa:identifying |
 | `recepcao-003-sem-cadastro-transfere` | Sem negócio e configuração manda transferir | transferencia:identification |
@@ -282,7 +340,7 @@ Consentimento, opt-out e kill switch do envio **proativo** não passam pelo turn
 | `sac-006-regra-transfere` | Regra por palavra-chave transfere para destino próprio | transferencia:rule |
 | `sac-007-modelo-encerra` | Modelo marca o atendimento como concluído | encerramento:concluded, etapa:closed |
 | `sac-008-texto-livre-normalizado` | Modelo responde em texto livre; o motor normaliza para JSON | llm:normalizacao |
-| `sac-009-falha-do-modelo` | Chamada ao modelo falha (duas tentativas) | llm:erro, transferencia:error |
+| `sac-009-falha-do-modelo` | Chamada ao modelo falha | llm:erro, transferencia:error |
 | `sac-010-acoes-descartadas` | Ações fora da política do agente são descartadas | acao:descartada |
 | `sac-011-envio-barrado-pessoa-assumiu` | Envio barrado porque uma pessoa assumiu a conversa | envio:assignee_changed |
 | `sac-012-limite-sem-sentido` | Limite de mensagens sem sentido transfere | transferencia:limit, guarda:limites |
@@ -290,21 +348,23 @@ Consentimento, opt-out e kill switch do envio **proativo** não passam pelo turn
 | `sac-014-pos-encerramento-cortesia` | Agradecimento depois do encerramento | pos-encerramento:cortesia, etapa:closed |
 | `sac-015-ja-tentei-nao-deu` | Cliente já tentou a orientação e não deu certo | transferencia:tried_and_failed |
 | `sac-016-valor-sem-fonte-reescrito` | Resposta com valor sem fonte é reescrita | guarda:verificacao, llm:revisao |
-| `sac-017-consulta-vazia-transfere` | Consulta sem resultado e valor sem fonte: a reescrita insiste e o motor transfere | guarda:verificacao, transferencia:verificacao, llm:revisao |
+| `sac-017-consulta-vazia-transfere` | Consulta sem resultado e valor sem fonte: reescrita insiste e o motor transfere | guarda:verificacao, transferencia:verificacao, llm:revisao |
 | `sac-018-encerramento-segura-pedido` | Modelo quer encerrar, mas a mensagem traz um pedido: segue aberto | guarda:encerramento-com-pedido |
 | `sac-019-limite-zera-ao-voltar-ao-assunto` | Contador de mensagens sem sentido zera quando o cliente volta ao assunto | guarda:limites, limite:reavaliado |
 | `sac-020-envio-repetido-barrado` | Resposta e mensagem de saída barradas por repetição: transfere pela saída do assunto | envio:near_duplicate, transferencia:limit |
 | `sac-021-envio-superado` | Envio descartado porque chegou mensagem nova do cliente | envio:superseded |
 | `sac-022-regra-sem-resposta` | Regra manda não responder | regra:no_reply, acao:no_reply |
-| `sac-023-opcoes-nao-liberadas` | Botões pedidos pelo modelo sem a ação liberada são descartados | acao:descartada |
-| `sac-024-pos-encerramento-nova-demanda` | Pedido novo depois do encerramento com a opção de transferir (defeito E1.0-D1) | pos-encerramento:nova-demanda, transferencia:sem-causa |
+| `sac-023-opcoes-nao-liberadas` | Botões pedidos pelo modelo sem a ação liberada são descartados | acao:descartada, acao:ask_with_options-descartada |
+| `sac-024-pos-encerramento-nova-demanda` | Pedido novo depois do encerramento com a opção de transferir (E1.0-D1) | pos-encerramento:nova-demanda, transferencia:sem-causa |
 | `sac-025-consulta-cadastro` | Cliente com mais de um negócio: consulta ao cadastro | ferramenta:search_crm_records |
 | `sac-026-promete-confirmar-vira-nota` | Resposta promete confirmar sem transferir: vira nota para a equipe | acao:add_note |
 | `sac-027-envio-barrado-sem-responsavel` | Envio barrado porque a conversa ficou sem responsável | envio:unassigned |
-| `sac-028-checagem-por-modelo-aprova` | Checagem por modelo (padrão do motor) não aponta nada: a resposta sai | guarda:checagem-por-modelo, llm:checagem |
-| `sac-029-checagem-segunda-leitura-descarta` | A checagem aponta, a segunda leitura não confirma: a resposta sai | guarda:segunda-leitura, llm:checagem |
-| `sac-030-checagem-confirmada-reescreve` | As duas leituras apontam a mesma afirmação: pede reescrita | guarda:checagem-por-modelo, llm:revisao |
+| `sac-028-checagem-por-modelo-aprova` | Checagem por modelo (padrão do motor) não aponta nada: resposta sai | guarda:checagem-por-modelo, llm:checagem |
+| `sac-029-checagem-segunda-leitura-descarta` | Checagem por modelo aponta, a segunda leitura não confirma: resposta sai | guarda:checagem-por-modelo, guarda:segunda-leitura, llm:checagem |
+| `sac-030-checagem-confirmada-reescreve` | As duas leituras da checagem apontam a mesma afirmação: pede reescrita | guarda:checagem-por-modelo, llm:checagem, llm:revisao |
 | `sac-031-pre-busca-na-base` | Agente com materiais liberados: o motor busca na base antes de chamar o modelo | base:pre-busca, ferramenta:oferecida |
+| `sac-032-teto-de-tokens-transfere` | Teto diário de tokens já estourado: transfere sem chamar o modelo | transferencia:cost_cap, custo:teto-diario |
+| `sac-033-teto-de-tokens-ontem-nao-conta` | Uso de ontem não conta no teto diário: responde normalmente | custo:janela-do-dia |
 | `triagem-001-assunto-por-gatilho` | Palavra do assunto escolhe o assunto | assunto:trigger |
 | `triagem-002-assunto-direto` | Assunto de transferência direta vai ao destino sem resposta do modelo | transferencia:direct_theme |
 | `triagem-003-assunto-direto-agente-ia` | Assunto direto para outro agente de IA | transferencia:direct_theme, destino:ai_agent |
@@ -312,6 +372,7 @@ Consentimento, opt-out e kill switch do envio **proativo** não passam pelo turn
 | `triagem-005-assunto-mantido` | Assunto escolhido continua no turno seguinte | assunto:trigger, assunto:kept |
 | `triagem-006-etapa-e-etiqueta` | Move etapa e etiqueta permitidas; etiqueta fora da lista é descartada | acao:move_stage, acao:add_tag, acao:descartada |
 | `triagem-007-assunto-por-sentido` | Assunto escolhido por semelhança com os exemplos | assunto:semantic |
-| `triagem-008-atendente-com-pergunta` | Pede atendente e faz pergunta na mesma mensagem | transferencia:human_request |
+| `triagem-008-atendente-com-pergunta` | Pede atendente e faz pergunta na mesma mensagem | transferencia:human_request, entrada:pedido-com-pergunta |
 | `triagem-009-assunto-pelo-modelo` | Modelo indica o assunto quando nenhuma palavra casa | assunto:model |
 | `triagem-010-variavel-coletada` | Modelo grava variável da conversa | acao:set_variable |
+| `triagem-011-nao-devolve-a-quem-passou` | Recebida do comercial, o assunto mandaria de volta: vai para o destino padrão | cadeia:ping-pong, transferencia:direct_theme |

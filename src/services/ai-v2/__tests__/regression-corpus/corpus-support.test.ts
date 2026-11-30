@@ -19,6 +19,7 @@ import { classifyModelCall, deterministicEmbedding } from "./scripted-llm";
 const HERE = dirname(fileURLToPath(import.meta.url));
 
 function jsonFiles(dir: string): string[] {
+  // Pasta da operação nova pode não ter caso ainda; o teste de cobertura acusa.
   return readdirSync(join(HERE, dir), { recursive: true })
     .map(String)
     .filter((f) => f.endsWith(".json"))
@@ -41,8 +42,9 @@ describe("privacidade dos casos", () => {
     ["token JWT", /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/],
   ];
 
-  for (const file of jsonFiles("cases")) {
-    it(`sem dado pessoal: ${file.split("/cases/")[1]}`, () => {
+  const scanned = [...jsonFiles("cases"), ...jsonFiles("golden"), join(HERE, "producao-30d.json"), join(HERE, "expected-diffs.json")];
+  for (const file of scanned) {
+    it(`sem dado pessoal: ${file.split("/regression-corpus/")[1]}`, () => {
       const text = readFileSync(file, "utf8");
       for (const [name, re] of PATTERNS) expect(re.test(text), `${name} em ${file}`).toBe(false);
       // Nomes de contato só os fictícios do corpus.

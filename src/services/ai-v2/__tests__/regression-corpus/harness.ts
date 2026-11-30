@@ -18,6 +18,8 @@
 
 import { vi } from "vitest";
 
+import { conversationProfileOf } from "../../conversation-profile";
+
 import type { CorpusCase, CorpusTurn, DecisionRecord } from "./contract";
 import { createFakeDb } from "./fake-db";
 import { classifyModelCall, createScriptedLlm, deterministicEmbedding } from "./scripted-llm";
@@ -71,6 +73,8 @@ type Capture = {
   offeredTools: string[] | null;
   /** Buscas que o próprio motor faz (pré-busca na base, produtos citados), com argumentos estruturais. */
   lookups: string[];
+  /** Títulos das seções do prompt da primeira chamada principal. */
+  promptSections: string[] | null;
   dealsCreated: number;
   distributions: number;
   logs: Array<Record<string, unknown>>;
@@ -79,7 +83,7 @@ type Capture = {
 };
 
 function emptyCapture(): Capture {
-  return { sentTexts: 0, sentByActions: 0, executorActions: [], executorDetails: [], handoffs: [], offeredTools: null, lookups: [], dealsCreated: 0, distributions: 0, logs: [], trace: [], facts: {} };
+  return { sentTexts: 0, sentByActions: 0, executorActions: [], executorDetails: [], handoffs: [], offeredTools: null, lookups: [], promptSections: null, dealsCreated: 0, distributions: 0, logs: [], trace: [], facts: {} };
 }
 
 export const session = {
@@ -101,6 +105,11 @@ export const providerMock = {
   generateWithTools: vi.fn(async (args: { system: string; tools?: Record<string, unknown> }) => {
     if (session.cap.offeredTools === null && classifyModelCall(args.system) === "principal") {
       session.cap.offeredTools = Object.keys(args.tools ?? {}).sort();
+      // Só os títulos ("# …"), com dígitos neutralizados (datas e horas do prompt).
+      session.cap.promptSections = String(args.system ?? "")
+        .split("\n")
+        .filter((line) => /^# \S/.test(line))
+        .map((line) => line.replace(/\d+/g, "#").trim());
     }
     return session.llm.generate(args);
   }),
@@ -192,10 +201,13 @@ export const resolverMock = {
   isSimpleEngineConversation: vi.fn(() => true),
 };
 
-/** `../summary`: o resumo chama o modelo; no corpus ele é desligado e só contado. */
+/**
+ * `../summary`: escrever e atualizar o resumo chamam o modelo e ficam
+ * desligados. Carregar o resumo anterior (`loadPriorV2Summary`) roda de
+ * verdade sobre o banco em memória (caso com `priorSummary`).
+ */
 export const summaryMock = {
   writeV2Summary: vi.fn(async () => null),
-  loadPriorV2Summary: vi.fn(async () => null),
   updateRunningSummary: vi.fn(async () => null),
 };
 
@@ -299,7 +311,7 @@ function seed(c: CorpusCase, now: number): void {
         id: "estado-corpus",
         organizationId: IDS.org,
         conversationId: IDS.conversation,
-        agentId: IDS.agent,
+        agentId: c.state.fromAgentId ?? IDS.agent,
         stage: c.state.stage,
         owner: c.state.owner,
         mode: null,
@@ -313,12 +325,38 @@ function seed(c: CorpusCase, now: number): void {
         entryConfirmationPending: c.state.entryConfirmationPending ?? false,
         identificationAttempts: 0,
         counters: c.state.counters ?? {},
-        collectedVariables: {},
+        collectedVariables: c.state.collectedVariables ?? {},
         updatedAt: new Date(now - 60_000),
       }]
     : [];
+  // Atendimento anterior do mesmo contato, encerrado, com o resumo gravado.
+  const previous = c.priorSummary
+    ? {
+        id: "conv-anterior-corpus",
+        createdAt: new Date(now - (c.priorSummary.hoursAgo + 1) * 3600_000),
+        closedAt: new Date(now - c.priorSummary.hoursAgo * 3600_000),
+      }
+    : null;
   session.db.reset({
-    conversation: [{
+    aISimpleTurnLog: (c.priorUsage ?? []).map((u, i) => ({
+      id: `log-anterior-${i + 1}`,
+      organizationId: IDS.org,
+      agentId: IDS.agent,
+      createdAt: new Date(now - u.minutesAgo * 60_000),
+      inputTokens: u.inputTokens,
+      outputTokens: u.outputTokens,
+    })),
+    conversation: [...(previous ? [{
+      id: previous.id,
+      organizationId: IDS.org,
+      contactId: IDS.contact,
+      assignedToId: null,
+      status: "RESOLVED",
+      channel: c.conversation?.channel ?? "meta",
+      createdAt: previous.createdAt,
+      closedAt: previous.closedAt,
+      updatedAt: previous.closedAt,
+    }] : []), {
       id: IDS.conversation,
       organizationId: IDS.org,
       contactId: IDS.contact,
@@ -333,7 +371,22 @@ function seed(c: CorpusCase, now: number): void {
     }],
     contact: [{ id: IDS.contact, organizationId: IDS.org, phone, ...(c.crm.contact ?? {}) }],
     aIAgentConfig: [{ id: IDS.agent, organizationId: IDS.org, userId: IDS.agentUser, engine: "simple", active: c.agentActive ?? true, simpleConfig: config }],
-    message: history,
+    message: [
+      ...history,
+      ...(previous && c.priorSummary ? [messageRow({
+        id: "msg-resumo-anterior",
+        conversationId: previous.id,
+        direction: "out",
+        authorType: "bot",
+        messageType: "ai_summary",
+        isPrivate: true,
+        content: c.priorSummary.text,
+        senderName: c.priorSummary.agent,
+        createdAt: previous.closedAt,
+        // Relação embutida: o filtro `conversation: { contactId, id: { not } }` do resumo avalia sobre ela.
+        conversation: { id: previous.id, contactId: IDS.contact, createdAt: previous.createdAt },
+      })] : []),
+    ],
     aISimpleConversationState: state,
     // Funil padrão: o motor cria o negócio inicial na primeira etapa dele.
     pipeline: [{ id: "funil-corpus", organizationId: IDS.org, isDefault: true, createdAt: new Date(now - 365 * 24 * 3600_000) }],
@@ -397,6 +450,15 @@ function normalizeFacts(raw: Record<string, unknown>, handoff: boolean): Record<
   return out;
 }
 
+function onboardingOf(vars: unknown): DecisionRecord["onboarding"] {
+  const raw = (vars as Record<string, unknown> | undefined)?.onboarding_state as { completedStepIds?: unknown; currentStepId?: unknown } | undefined;
+  if (!raw) return null;
+  return {
+    completed: Array.isArray(raw.completedStepIds) ? raw.completedStepIds.map(String) : [],
+    current: typeof raw.currentStepId === "string" ? raw.currentStepId : null,
+  };
+}
+
 function buildRecord(result: { handoff: boolean; closed: boolean; error?: string }): DecisionRecord {
   const cap = session.cap;
   const lastLog = cap.logs[cap.logs.length - 1] ?? {};
@@ -432,6 +494,10 @@ function buildRecord(result: { handoff: boolean; closed: boolean; error?: string
     steps: compactSteps(cap.trace),
     stage: (stateRow?.stage as string | undefined) ?? (lastLog.stage as string | undefined) ?? null,
     owner: (stateRow?.owner as string | undefined) ?? (lastLog.owner as string | undefined) ?? null,
+    profile: conversationProfileOf(session.current!.agentConfig as { conversationProfile?: "support" | "sales" | "collections" | "aftercare" }),
+    promptSections: cap.promptSections,
+    collectedKeys: Object.keys((stateRow?.collectedVariables as Record<string, unknown> | undefined) ?? {}).filter((k) => k !== "onboarding_state").sort(),
+    onboarding: onboardingOf(stateRow?.collectedVariables),
     appliedRuleId: (lastLog.appliedRuleId as string | undefined) ?? null,
     themeId: (lastLog.themeId as string | undefined) ?? null,
     modelCalls: [...session.llm.calls],

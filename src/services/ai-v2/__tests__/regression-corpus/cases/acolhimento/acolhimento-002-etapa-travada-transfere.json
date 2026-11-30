@@ -1,0 +1,169 @@
+{
+  "id": "acolhimento-002-etapa-travada-transfere",
+  "operation": "acolhimento",
+  "agent": "Acolhimento Exemplo",
+  "title": "Etapa sem concluir depois do teto de tentativas: transfere para a equipe da etapa",
+  "covers": [
+    "transferencia:onboarding",
+    "acolhimento:etapa-travada"
+  ],
+  "agentConfig": {
+    "tone": "Acolhedor",
+    "conversationProfile": "aftercare",
+    "flow": "onboarding",
+    "globalRules": [
+      "Você acompanha o cliente novo nas primeiras etapas. Não assume dados que não existem."
+    ],
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "ask_identification"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "ai_agent",
+        "id": "agente-sac-corpus"
+      },
+      "message": "Vou te passar para o Atendimento.",
+      "humanRequestKeywords": [
+        "atendente"
+      ]
+    },
+    "groundingCheck": "rules",
+    "onboarding": {
+      "steps": [
+        {
+          "id": "etapa-boas-vindas",
+          "name": "Boas-vindas",
+          "goal": "Confirmar o cadastro e explicar os próximos passos.",
+          "collectFields": [
+            "email_cadastro"
+          ],
+          "completionCriteria": {
+            "type": "field_filled",
+            "field": "email_cadastro"
+          },
+          "handoffOnStuck": {
+            "type": "department",
+            "id": "depto-acolhimento"
+          },
+          "maxAttempts": 2,
+          "reminderHours": 24,
+          "allowedTools": [],
+          "knowledgeDocIds": [],
+          "messageModelIds": []
+        },
+        {
+          "id": "etapa-primeiro-acesso",
+          "name": "Primeiro acesso",
+          "goal": "Garantir que a pessoa conseguiu entrar na área do cliente.",
+          "collectFields": [
+            "acesso_ok"
+          ],
+          "completionCriteria": {
+            "type": "client_reply"
+          },
+          "handoffOnStuck": {
+            "type": "department",
+            "id": "depto-acolhimento"
+          },
+          "maxAttempts": 2,
+          "reminderHours": 24,
+          "allowedTools": [],
+          "knowledgeDocIds": [],
+          "messageModelIds": []
+        }
+      ],
+      "onEmptyDeal": "generic",
+      "trackProgress": true,
+      "finalActions": []
+    },
+    "rules": [
+      {
+        "id": "regra-mensalidade-ao-atendimento",
+        "name": "Mensalidade vai ao Atendimento",
+        "order": 1,
+        "conditions": [
+          {
+            "type": "keywords",
+            "values": [
+              "mensalidade"
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "type": "handoff",
+            "destination": {
+              "type": "ai_agent",
+              "id": "agente-sac-corpus"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Matrícula Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [
+    {
+      "from": "agente",
+      "text": "Seja bem-vindo! Vou te acompanhar nos primeiros passos.",
+      "minutesAgo": 30
+    }
+  ],
+  "turns": [
+    {
+      "message": "Oi",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Seja bem-vindo! Pode me confirmar o e-mail do cadastro?",
+              "reason": "boas-vindas"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "onboardingCompleted": []
+      }
+    },
+    {
+      "message": "Não lembro qual usei",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Sem problema, vou pedir ajuda da equipe.",
+              "reason": "sem e-mail"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "handoff",
+        "handoff": {
+          "cause": "onboarding",
+          "destination": {
+            "type": "department",
+            "id": "depto-acolhimento"
+          }
+        }
+      }
+    }
+  ]
+}

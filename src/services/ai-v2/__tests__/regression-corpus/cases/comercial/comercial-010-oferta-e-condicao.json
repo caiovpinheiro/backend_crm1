@@ -1,0 +1,157 @@
+{
+  "id": "comercial-010-oferta-e-condicao",
+  "operation": "comercial",
+  "agent": "Comercial Exemplo",
+  "title": "Pede condição: envia a mensagem pronta de condição liberada e registra preferência",
+  "covers": [
+    "venda:oferta",
+    "acao:send_message_model"
+  ],
+  "agentConfig": {
+    "tone": "Consultivo",
+    "conversationProfile": "sales",
+    "allowedMessageModelIds": [
+      "modelo-condicao"
+    ],
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "create_deal"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "distribution_rule",
+        "id": "regra-vendedores"
+      },
+      "message": "Vou chamar um consultor.",
+      "humanRequestKeywords": [
+        "vendedor"
+      ]
+    },
+    "groundingCheck": "rules",
+    "enabledTools": [
+      "search_products",
+      "move_stage",
+      "add_tag"
+    ],
+    "actionOptions": {
+      "tags": [
+        "interessado"
+      ],
+      "stageIds": [
+        "etapa-proposta"
+      ]
+    },
+    "productPolicy": {
+      "enabled": true,
+      "maxItems": 3,
+      "showPrice": false,
+      "showConditions": false,
+      "showImage": false,
+      "showLink": false,
+      "citableFields": [],
+      "allowedProductIds": [
+        "produto-1"
+      ],
+      "sendCard": true
+    },
+    "allowedFlowIds": [
+      "flow-cadastro"
+    ],
+    "contextFields": {
+      "contact": [
+        {
+          "key": "cidade",
+          "label": "Cidade",
+          "permissions": [
+            "read",
+            "write"
+          ]
+        }
+      ],
+      "deal": []
+    },
+    "scheduling": {
+      "enabled": true,
+      "maxDaysAhead": 7
+    }
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Oportunidade Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [
+    {
+      "from": "cliente",
+      "text": "Oi, queria umas informações",
+      "minutesAgo": 6
+    },
+    {
+      "from": "agente",
+      "text": "Claro! O que você procura?",
+      "minutesAgo": 5
+    }
+  ],
+  "turns": [
+    {
+      "message": "Tem alguma condição de pagamento?",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Tenho sim, vou te enviar as condições.",
+              "messageModel": {
+                "id": "modelo-condicao"
+              },
+              "reason": "condição"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "executedActions": [
+          "send_message_model"
+        ]
+      }
+    },
+    {
+      "message": "Prefiro pagar no cartão",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Anotado, cartão então.",
+              "collected": {
+                "preferencia": "cartão"
+              },
+              "reason": "preferência"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "collectedKeys": {
+          "includes": [
+            "preferencia"
+          ]
+        },
+        "reserved": {
+          "readiness": "alta",
+          "strategy": "confirmar-condicao"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,145 @@
+{
+  "id": "comercial-011-autorizo-fechamento",
+  "operation": "comercial",
+  "agent": "Comercial Exemplo",
+  "title": "Cliente autoriza a matrícula: move o negócio e chama o consultor para fechar",
+  "covers": [
+    "venda:fechamento",
+    "transferencia:model",
+    "destino:distribution_rule"
+  ],
+  "agentConfig": {
+    "tone": "Consultivo",
+    "conversationProfile": "sales",
+    "allowedMessageModelIds": [
+      "modelo-condicao"
+    ],
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "create_deal"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "distribution_rule",
+        "id": "regra-vendedores"
+      },
+      "message": "Vou chamar um consultor.",
+      "humanRequestKeywords": [
+        "vendedor"
+      ]
+    },
+    "groundingCheck": "rules",
+    "enabledTools": [
+      "search_products",
+      "move_stage",
+      "add_tag"
+    ],
+    "actionOptions": {
+      "tags": [
+        "interessado"
+      ],
+      "stageIds": [
+        "etapa-proposta"
+      ]
+    },
+    "productPolicy": {
+      "enabled": true,
+      "maxItems": 3,
+      "showPrice": false,
+      "showConditions": false,
+      "showImage": false,
+      "showLink": false,
+      "citableFields": [],
+      "allowedProductIds": [
+        "produto-1"
+      ],
+      "sendCard": true
+    },
+    "allowedFlowIds": [
+      "flow-cadastro"
+    ],
+    "contextFields": {
+      "contact": [
+        {
+          "key": "cidade",
+          "label": "Cidade",
+          "permissions": [
+            "read",
+            "write"
+          ]
+        }
+      ],
+      "deal": []
+    },
+    "scheduling": {
+      "enabled": true,
+      "maxDaysAhead": 7
+    }
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Oportunidade Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [
+    {
+      "from": "cliente",
+      "text": "Oi, queria umas informações",
+      "minutesAgo": 6
+    },
+    {
+      "from": "agente",
+      "text": "Claro! O que você procura?",
+      "minutesAgo": 5
+    }
+  ],
+  "turns": [
+    {
+      "message": "Pode seguir com a minha matrícula, eu autorizo",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Perfeito! Vou chamar um consultor para finalizar com você.",
+              "handoff": true,
+              "actions": [
+                {
+                  "type": "move_stage",
+                  "stageId": "etapa-proposta"
+                }
+              ],
+              "reason": "autorizou"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "handoff",
+        "executedActions": [
+          "move_stage"
+        ],
+        "handoff": {
+          "cause": "model",
+          "destination": {
+            "type": "distribution_rule",
+            "id": "regra-vendedores"
+          }
+        },
+        "reserved": {
+          "readiness": "alta",
+          "nextStep": "fechamento-humano"
+        }
+      }
+    }
+  ]
+}

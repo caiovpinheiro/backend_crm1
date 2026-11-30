@@ -190,7 +190,22 @@ export function createFakeDb(): FakeDb {
     },
     findMany: async (args: { where?: unknown; orderBy?: unknown; take?: number; skip?: number } = {}) => find(model, args),
     count: async (args: { where?: unknown } = {}) => find(model, args).length,
-    aggregate: async () => ({ _count: 0, _sum: {}, _max: {}, _min: {} }),
+    aggregate: async (args: { where?: unknown; _sum?: Record<string, boolean>; _count?: unknown; _max?: Record<string, boolean>; _min?: Record<string, boolean> } = {}) => {
+      // Soma, contagem, máximo e mínimo sobre as linhas filtradas: o teto de
+      // custo (cost-guard) roda de verdade sobre o uso sintético do caso.
+      const rows = find(model, { where: args.where });
+      const fold = (spec: Record<string, boolean> | undefined, pick: (vals: number[]) => number | null) =>
+        Object.fromEntries(Object.keys(spec ?? {}).map((k) => {
+          const vals = rows.map((r) => r[k]).filter((v): v is number => typeof v === "number");
+          return [k, vals.length > 0 ? pick(vals) : null];
+        }));
+      return {
+        _count: rows.length,
+        _sum: fold(args._sum, (v) => v.reduce((a, b) => a + b, 0)),
+        _max: fold(args._max, (v) => Math.max(...v)),
+        _min: fold(args._min, (v) => Math.min(...v)),
+      };
+    },
     groupBy: async () => [],
     create: async (args: { data?: Row } = {}) => {
       writes.push(`${model}.create`);

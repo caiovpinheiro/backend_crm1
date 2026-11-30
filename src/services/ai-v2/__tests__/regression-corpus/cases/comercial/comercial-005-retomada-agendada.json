@@ -8,6 +8,10 @@
   ],
   "agentConfig": {
     "tone": "Consultivo",
+    "conversationProfile": "sales",
+    "allowedMessageModelIds": [
+      "modelo-condicao"
+    ],
     "entry": {
       "confirmContact": false,
       "onDealNotFound": "create_deal"

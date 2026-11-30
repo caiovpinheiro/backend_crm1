@@ -11,16 +11,22 @@
  * resposta nunca é comparado.
  *
  * Nenhum dado pessoal: nomes, telefones e textos são inventados para o
- * corpus (ver `privacy.test.ts`, que barra padrões de telefone, e-mail e
- * documento).
+ * corpus (ver `corpus-support.test.ts`, "privacidade dos casos", que barra
+ * telefone, e-mail, documento, URL e segredos).
  *
  * O contrato em prosa, com as decisões e limitações, está no README.md.
  */
 
 import { z } from "zod";
 
-/** Operações com tráfego que o corpus precisa cobrir (seção E1.0 do plano). */
-export const OPERATIONS = ["sac", "triagem", "recepcao", "retencao", "comercial"] as const;
+/**
+ * Operações do corpus. As cinco com tráfego da seção E1.0 do plano (triagem,
+ * recepção, SAC, retenção e acolhimento) formam a trilha A (resolução). O
+ * comercial é a trilha B (objetivo), pela diretriz do dono de 30/11: valida
+ * estratégia e fechamento mesmo sem tráfego.
+ */
+export const OPERATIONS = ["sac", "triagem", "recepcao", "retencao", "acolhimento", "comercial"] as const;
+export const PLAN_OPERATIONS = ["acolhimento", "recepcao", "retencao", "sac", "triagem"] as const;
 export type CorpusOperation = (typeof OPERATIONS)[number];
 
 /**
@@ -117,6 +123,27 @@ export const turnExpectSchema = z
     steps: listCheckSchema.optional(),
     stage: z.enum(["idle", "confirming", "identifying", "active", "closed"]).optional(),
     owner: z.enum(["pessoa", "automation", "agente", "ninguem"]).optional(),
+    /** Seções do prompt da chamada principal (títulos "# …"): perfil, memória, resumo anterior… */
+    promptSections: listCheckSchema.optional(),
+    /** Chaves que o agente guardou da pessoa (memória e variáveis coletadas), sem os valores. */
+    collectedKeys: listCheckSchema.optional(),
+    /** Etapas do acolhimento já concluídas, na ordem. */
+    onboardingCompleted: z.array(z.string()).optional(),
+    /**
+     * Asserção reservada: decisões comerciais que o registro ainda não tem
+     * (estratégia, objeção, prontidão e próximo passo chegam com a E1.4).
+     * O contrato já recebe o valor esperado; o executor não avalia e conta no
+     * relatório. Quando o campo existir no registro, a asserção passa a valer.
+     */
+    reserved: z
+      .object({
+        strategy: z.string().optional(),
+        objection: z.string().optional(),
+        readiness: z.enum(["baixa", "media", "alta"]).optional(),
+        nextStep: z.string().optional(),
+      })
+      .strict()
+      .optional(),
     appliedRuleId: z.string().nullable().optional(),
     themeId: z.string().nullable().optional(),
     /** Sequência exata dos tipos de chamada ao modelo. */
@@ -198,11 +225,22 @@ export const corpusCaseSchema = z
         entryConfirmationPending: z.boolean().optional(),
         postCloseMinutesLeft: z.number().optional(),
         closeReason: z.string().nullable().optional(),
+        /** O estado pertence a outro agente de IA: a conversa chegou por transferência entre agentes. */
+        fromAgentId: z.string().optional(),
+        /** Variáveis já coletadas (memória da pessoa, progresso do acolhimento). */
+        collectedVariables: z.record(z.string(), z.unknown()).optional(),
       })
       .strict()
       .nullable()
       .optional(),
     history: z.array(historyItemSchema).default([]),
+    /**
+     * Uso de tokens já gravado no log de turnos do agente: o teto de custo
+     * real (cost-guard) soma isto. Minutos antes do "agora" do caso.
+     */
+    priorUsage: z.array(z.object({ minutesAgo: z.number().nonnegative(), inputTokens: z.number().int().nonnegative(), outputTokens: z.number().int().nonnegative() }).strict()).optional(),
+    /** Resumo gravado no atendimento anterior do mesmo contato (outra conversa, encerrada). */
+    priorSummary: z.object({ text: z.string().min(1), agent: z.string().min(1), hoursAgo: z.number().positive() }).strict().optional(),
     /** Resultados das buscas (base de conhecimento, produtos) que as ferramentas devolvem. */
     fixtures: z
       .object({
@@ -243,6 +281,14 @@ export type DecisionRecord = {
   steps: string[];
   stage: string | null;
   owner: string | null;
+  /** Perfil de conversa efetivo da configuração (support, sales, collections, aftercare). */
+  profile: string;
+  /** Títulos das seções do prompt da primeira chamada principal (dígitos viram "#"); null sem chamada. */
+  promptSections: string[] | null;
+  /** Chaves das variáveis coletadas persistidas no estado, sem valores. */
+  collectedKeys: string[];
+  /** Progresso do acolhimento persistido: etapas concluídas e etapa atual. */
+  onboarding: { completed: string[]; current: string | null } | null;
   appliedRuleId: string | null;
   themeId: string | null;
   modelCalls: ModelCallKind[];

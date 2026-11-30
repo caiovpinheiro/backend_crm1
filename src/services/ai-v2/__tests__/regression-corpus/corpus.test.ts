@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { classifyCaseDiffs, formatReport, type ExpectedDiff, type FieldDiff } from "./compare";
-import { corpusCaseSchema, type CorpusCase, type DecisionRecord, type TurnExpect } from "./contract";
+import { PLAN_OPERATIONS, corpusCaseSchema, type CorpusCase, type DecisionRecord, type TurnExpect } from "./contract";
 
 // --- troca das bordas do motor ---------------------------------------------
 
@@ -77,10 +77,8 @@ vi.mock("../../automation-bridge", () => ({
   continueV2AutomationOnClose: vi.fn(async () => undefined),
 }));
 
-vi.mock("../../cost-guard", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../cost-guard")>()),
-  checkV2CostCap: vi.fn(async () => ({ allowed: true })),
-}));
+// O teto de custo (cost-guard) roda de verdade: soma o uso sintético do caso
+// (`priorUsage`) no banco em memória.
 
 vi.mock("../../media-turn", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../media-turn")>()),
@@ -176,6 +174,8 @@ const usedEntries = new Set<ExpectedDiff>();
 const firstRun = new Map<string, DecisionRecord[]>();
 let totalTurns = 0;
 let startedAt = 0;
+/** Asserções reservadas (aguardam campos da E1.4): contadas, não avaliadas. */
+let reservedCount = 0;
 /** Sentinela de rede: um mock que falhasse deixaria o motor chamar a internet. */
 const networkCalls: string[] = [];
 
@@ -214,6 +214,12 @@ function assertDeclared(record: DecisionRecord, exp: TurnExpect, where: string):
   if (exp.appliedRuleId !== undefined) expect(record.appliedRuleId, `${where}: regra aplicada`).toBe(exp.appliedRuleId);
   if (exp.themeId !== undefined) expect(record.themeId, `${where}: assunto`).toBe(exp.themeId);
   if (exp.modelCalls) expect(record.modelCalls, `${where}: chamadas ao modelo`).toEqual(exp.modelCalls);
+  for (const t of exp.promptSections?.includes ?? []) expect(matchesListCheck(record.promptSections ?? [], t), `${where}: seção do prompt "${t}"; presentes: ${JSON.stringify(record.promptSections)}`).toBe(true);
+  for (const t of exp.promptSections?.excludes ?? []) expect(matchesListCheck(record.promptSections ?? [], t), `${where}: seção do prompt "${t}" não deveria estar`).toBe(false);
+  for (const k of exp.collectedKeys?.includes ?? []) expect(record.collectedKeys, `${where}: chave coletada`).toContain(k);
+  for (const k of exp.collectedKeys?.excludes ?? []) expect(record.collectedKeys, `${where}: chave coletada`).not.toContain(k);
+  if (exp.onboardingCompleted) expect(record.onboarding?.completed ?? [], `${where}: etapas do acolhimento`).toEqual(exp.onboardingCompleted);
+  if (exp.reserved) reservedCount += Object.keys(exp.reserved).length;
 }
 
 // --- execução ---------------------------------------------------------------
@@ -236,7 +242,7 @@ describe("corpus de regressão determinística (E1.0)", () => {
     vi.unstubAllGlobals();
     const stale = UPDATE ? [] : EXPECTED.filter((e) => !usedEntries.has(e));
     const seconds = ((performance.now() - startedAt) / 1000).toFixed(1);
-    const report = `${formatReport({ diffs: allDiffs, totalCases: CASES.length, totalTurns, staleEntries: stale })}\nTempo do corpus: ${seconds} s.`;
+    const report = `${formatReport({ diffs: allDiffs, totalCases: CASES.length, totalTurns, staleEntries: stale })}\nAsserções reservadas (aguardam a E1.4, não avaliadas): ${reservedCount}.\nTempo do corpus: ${seconds} s.`;
     if (allDiffs.length > 0 || stale.length > 0 || process.env.CORPUS_REPORT) process.stdout.write(`\n${report}\n\n`);
     if (process.env.CORPUS_REPORT) writeFileSync(process.env.CORPUS_REPORT, `${report}\n`);
     if (UPDATE) writeFileSync(EXPECTED_FILE, `${JSON.stringify({ diffs: [] }, null, 2)}\n`);
@@ -255,6 +261,12 @@ describe("corpus de regressão determinística (E1.0)", () => {
       ["envio:", (e) => e.owner !== undefined || e.handoff !== undefined],
       ["guarda:", (e) => !!e.guards || !!e.steps || !!e.modelCalls || e.closed !== undefined],
       ["etapa:", (e) => e.stage !== undefined],
+      ["acolhimento:", (e) => !!e.onboardingCompleted || (e.handoff !== undefined && e.handoff !== false)],
+      ["venda:", (e) => !!e.reserved || !!e.collectedKeys || !!e.executedActions || !!e.guards || (e.handoff !== undefined && e.handoff !== false)],
+      ["memoria:", (e) => !!e.collectedKeys || !!e.promptSections],
+      ["custo:", (e) => e.handoff !== undefined || !!e.modelCalls],
+      ["cadeia:", (e) => (e.handoff !== undefined && e.handoff !== false) || !!e.steps],
+      ["destino:", (e) => typeof e.handoff === "object" && !!e.handoff.destination],
     ];
     const missing: string[] = [];
     for (const c of CASES) {
@@ -266,9 +278,10 @@ describe("corpus de regressão determinística (E1.0)", () => {
     expect(missing).toEqual([]);
   });
 
-  it("o corpus cobre as cinco operações com tráfego", () => {
+  it("o corpus cobre as cinco operações do plano (trilha A) e o comercial (trilha B)", () => {
     const ops = new Set(CASES.map((c) => c.operation));
-    expect([...ops].sort()).toEqual(["comercial", "recepcao", "retencao", "sac", "triagem"]);
+    for (const op of PLAN_OPERATIONS) expect(ops.has(op), `operação do plano sem caso: ${op}`).toBe(true);
+    expect(ops.has("comercial"), "trilha B (comercial) sem caso").toBe(true);
     expect(new Set(CASES.map((c) => c.id)).size, "ids repetidos").toBe(CASES.length);
   });
 
