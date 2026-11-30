@@ -20,6 +20,8 @@ const MAX_BUTTONS = 3;
 const MAX_LABEL = 20;
 const REPLY_PREFIX = "pm";
 const MAX_REPLY_ID = 256;
+/** Id de botão informado pelo cliente acima disso é regenerado (mantém o reply id curto). */
+const MAX_BUTTON_ID = 64;
 
 function newButtonId(): string {
   return randomUUID().replace(/-/g, "");
@@ -138,7 +140,7 @@ export async function validateButtonsInput(raw: unknown): Promise<ValidationResu
     }
 
     let id = str(item.id).trim();
-    if (!id || id.includes(":") || seenIds.has(id)) id = newButtonId();
+    if (!id || id.includes(":") || id.length > MAX_BUTTON_ID || seenIds.has(id)) id = newButtonId();
     seenIds.add(id);
 
     buttons.push({ id, label, kind, actions });
