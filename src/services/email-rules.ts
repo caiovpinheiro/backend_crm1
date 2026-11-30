@@ -9,6 +9,7 @@ import { sendSmtpMail } from "@/services/email-smtp";
 import { prisma } from "@/lib/prisma";
 import { withOrg } from "@/lib/prisma-helpers";
 import { getRequestContext, runWithContext } from "@/lib/request-context";
+import { checkProactiveSend, isProactiveSendHeldError, withProactiveSendScope } from "@/lib/proactive-send-guard";
 
 export const RULE_FIELDS = ["FROM", "TO", "SUBJECT", "BODY", "ALWAYS"] as const;
 export const RULE_ACTIONS = ["MOVE", "TRASH", "SPAM", "FORWARD", "REPLY", "MARK_READ"] as const;
@@ -365,7 +366,18 @@ async function applyAction(email: Email, account: EmailAccount, rule: EmailRule)
       "",
       email.bodyText?.trim() || "(sem conteúdo)",
     ].join("\n");
-    const ok = await recordOutgoing(account, { to, subject, bodyText: body });
+    // Encaminhamento automático a terceiro é envio proativo (E0.1): com o
+    // kill switch acionado não sai; o e-mail fica sem `autoHandled`.
+    // Responder ao remetente (REPLY, ausência) é reativo e segue.
+    const gate = await checkProactiveSend({ organizationId: account.organizationId, origin: "email_rule_forward" });
+    if (!gate.allowed) return email;
+    const ok = await withProactiveSendScope("email_rule_forward", () =>
+      recordOutgoing(account, { to, subject, bodyText: body }),
+      account.organizationId,
+    ).catch((err) => {
+      if (isProactiveSendHeldError(err)) return false;
+      throw err;
+    });
     if (!ok) return email;
     return prisma.email.update({
       where: { id: email.id },

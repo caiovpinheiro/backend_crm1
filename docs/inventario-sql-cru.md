@@ -8,23 +8,23 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 513 | 92 |
-| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 249 | 24 |
+| `src/` inteiro | 515 | 92 |
+| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 250 | 24 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
-| org_no_texto | 277 | 111 |
-| sem_org_no_texto | 118 | 75 |
+| org_no_texto | 278 | 111 |
+| sem_org_no_texto | 119 | 76 |
 | catalogo_ou_ddl | 118 | 63 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 513 |
+| cru | 515 |
 
 | Método | Chamadas |
 |---|---|
-| $queryRaw | 172 |
-| $executeRawUnsafe | 158 |
+| $queryRaw | 173 |
+| $executeRawUnsafe | 159 |
 | $queryRawUnsafe | 143 |
 | $executeRaw | 40 |
 
@@ -34,8 +34,8 @@ Uma consulta pode ter mais de uma fonte, então a soma passa do total. `outro` =
 
 | Fonte (heurística) | `src/` | Motor |
 |---|---|---|
-| parametro | 62 | 48 |
-| outro | 61 | 34 |
+| parametro | 63 | 49 |
+| outro | 62 | 35 |
 | constante | 18 | 14 |
 | contexto | 13 | 11 |
 | derivado_de_consulta | 13 | 11 |
@@ -74,6 +74,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `uninstall` | cru | — | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
 | `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `waitEffectInFlight` | cru | `pg_stat_activity` | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
 | `src/app/api/webhooks/stripe/route.ts` | `lockOrg` | cru | — | só pg_advisory_xact_lock por org; não lê nem grava tabela. |
+| `src/services/ai-v2/agenda-worker.ts` | `holdAgendaRow` | cru | `ai_v2_scheduled_sends` | worker de sistema sem contexto de org; atualiza por id a própria linha já lida em listDue (mesmo padrão de reschedule), sem dado pessoal |
 | `src/services/ai-v2/agent-task.ts` | `withAgentTaskLock` | cru | — | só pg_advisory_xact_lock(hashtext($1)); não lê nem grava tabela de nenhuma organização. |
 | `src/services/ai-v2/agents.ts` | `loadV2AgentPublishSnapshot` | cru | `ai_agent_configs` | filtra a linha do agente por id e "organizationId" (parâmetros $1 e $2). |
 | `src/services/ai-v2/agents.ts` | `publishV2AgentVersion` | cru | `ai_agent_configs` | trava a linha do agente filtrando por id e "organizationId" (parâmetros $1 e $2). |
@@ -85,6 +86,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/privacy/retention-backlog.ts` | `result` | cru | `pg_class`, `pg_stat_user_tables` | catálogo, sem dado de cliente; nome da tabela é constante do registro |
 | `src/services/privacy/retention-backlog.ts` | `result` | cru | — | SET LOCAL do teto de tempo, só nesta transação |
 | `src/services/privacy/retention-backlog.ts` | `result` | cru | — | contagem agregada entre organizações, sem dado de cliente; identificadores constantes do registro |
+| `src/workers/campaigns-worker.ts` | `expireHeldCampaignRecipients` | cru | `campaign_recipients`, `campaigns` | worker de sistema; organizationId explícito no WHERE, só muda status/errorMessage e devolve campaignId |
 
 ## Por arquivo
 
@@ -124,7 +126,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/activity-outbox-metrics.ts` | 1 | 1 | 0 | 0 |  |
 | `src/services/activity-outbox.ts` | 7 | 4 | 3 | 0 |  |
 | `src/services/ai-v2/actions-report.ts` | 3 | 3 | 0 | 0 | sim |
-| `src/services/ai-v2/agenda-worker.ts` | 21 | 9 | 11 | 1 | sim |
+| `src/services/ai-v2/agenda-worker.ts` | 22 | 9 | 12 | 1 | sim |
 | `src/services/ai-v2/agent-task.ts` | 1 | 0 | 0 | 1 | sim |
 | `src/services/ai-v2/agents.ts` | 4 | 3 | 1 | 0 | sim |
 | `src/services/ai-v2/audit.ts` | 5 | 2 | 3 | 0 | sim |
@@ -180,7 +182,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/tabulation-analytics.ts` | 3 | 0 | 3 | 0 |  |
 | `src/services/whatsapp-call-consent-webhook.ts` | 3 | 3 | 0 | 0 |  |
 | `src/services/whatsapp-session-expiry-sweeper.ts` | 1 | 1 | 0 | 0 |  |
-| `src/workers/campaigns-worker.ts` | 2 | 2 | 0 | 0 |  |
+| `src/workers/campaigns-worker.ts` | 3 | 3 | 0 | 0 |  |
 | `src/workers/distribution-worker.ts` | 1 | 1 | 0 | 0 |  |
 
 ## Consultas sem organização no texto
@@ -193,6 +195,7 @@ Motor primeiro (G1 e G2), depois o resto. A linha atual está em `raw-sql-except
 | `src/services/ai-v2/agenda-worker.ts` | `failStaleSending` | UPDATE | `ai_v2_scheduled_sends` | sim | outro |
 | `src/services/ai-v2/agenda-worker.ts` | `finish` | UPDATE | `ai_v2_scheduled_sends` | sim | outro, parametro |
 | `src/services/ai-v2/agenda-worker.ts` | `followUpRowsSince` | SELECT | `ai_v2_scheduled_sends` | sim | outro, parametro |
+| `src/services/ai-v2/agenda-worker.ts` | `holdAgendaRow` | UPDATE | `ai_v2_scheduled_sends` | sim | outro, parametro |
 | `src/services/ai-v2/agenda-worker.ts` | `lastAgentMessageId` | SELECT | `messages` | sim | outro, parametro |
 | `src/services/ai-v2/agenda-worker.ts` | `loadSnapshotData` | SELECT | `ai_v2_scheduled_sends` | sim | derivado_de_consulta, outro |
 | `src/services/ai-v2/agenda-worker.ts` | `loadSnapshotData` | SELECT | `messages` | sim | derivado_de_consulta |

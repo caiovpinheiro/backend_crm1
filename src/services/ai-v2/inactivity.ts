@@ -436,6 +436,9 @@ async function followUpSequenceCovers(config: V2AgentConfig, dealId: string | nu
   }
 }
 
+/** Lembretes vencidos já registrados (evita repetir a métrica a cada passada). */
+const expiredIdleNoted = new Set<string>();
+
 /** Uma passada: manda lembretes e encerra o que venceu. */
 export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: number; closed: number }> {
   const withAgenda = await import("./agenda-worker").then((m) => m.agendaTableReady()).catch(() => false);
@@ -450,6 +453,8 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
   const { logV2Turn } = await import("./log");
   const { runWithV2Trace, traceStep } = await import("./trace");
   const { getV2ThemeById } = await import("./themes");
+  const { checkProactiveSend, isProactiveSendHeldError, noteProactiveHoldExpired, readProactiveHoldMaxMs, withProactiveSendScope } =
+    await import("@/lib/proactive-send-guard");
 
   for (const row of rows) {
     let config: V2AgentConfig;
@@ -518,9 +523,29 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
       now,
     });
     if (decision.action === "none") continue;
+    // Kill switch de envio proativo (E0.1): lembrete, encerramento com
+    // mensagem e transferência por prazo ficam retidos — nada muda nesta
+    // passada e a próxima relê a chave. Sem envio, sem progresso gravado.
+    const gate = await checkProactiveSend({ organizationId: row.organization_id, origin: "inactivity" });
+    if (!gate.allowed) continue;
+    // Validade (E0.1): lembrete cujo horário passou da validade (ficou retido
+    // pelo kill switch, ou o worker parou) não sai atrasado na liberação.
+    if (decision.action === "followup") {
+      const step = followUpSteps(inactivity)[decision.index];
+      const dueAt = progress.anchorAt.getTime() + (step?.after ?? 0) * MINUTE;
+      if (now.getTime() - dueAt > (await readProactiveHoldMaxMs(row.organization_id))) {
+        const key = `${row.conversation_id}:${progress.anchorAt.toISOString()}:${decision.index}`;
+        if (!expiredIdleNoted.has(key)) {
+          expiredIdleNoted.add(key);
+          if (expiredIdleNoted.size > 10_000) expiredIdleNoted.clear();
+          noteProactiveHoldExpired("inactivity", "stopped", row.organization_id);
+        }
+        continue;
+      }
+    }
     try {
       await withSystemContext(row.organization_id, () =>
-        runWithV2Trace(async () => {
+        withProactiveSendScope("inactivity", () => runWithV2Trace(async () => {
           const send = (text: string) =>
             sendV2TextMessage({
               conversationId: row.conversation_id,
@@ -642,9 +667,11 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
             owner: "agente",
             stage: decision.action === "close" ? "closed" : "active",
           });
-        }),
+        }), row.organization_id),
       );
     } catch (err) {
+      // Acionado durante o envio: nada sai; a próxima passada relê a chave.
+      if (isProactiveSendHeldError(err)) continue;
       log.warn(
         { conv: row.conversation_id, err: err instanceof Error ? err.message : err },
         "[ai-v2 inatividade] falhou",

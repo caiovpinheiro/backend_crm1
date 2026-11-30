@@ -4,6 +4,7 @@ import * as socks from "socks";
 import type { EmailEncryption } from "@prisma/client";
 
 import { getLogger } from "@/lib/logger";
+import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
 import { runtimeEnv } from "@/lib/runtime-env";
 import {
   flattenMailerError,
@@ -320,6 +321,8 @@ export async function sendSmtpMail(
   mail: SmtpMailInput,
 ): Promise<{ ok: true; messageId: string } | EmailFieldError> {
   // From com nome, Content-Language e <html lang> — ver email-smtp-payload.ts.
+  // Kill switch de envio proativo (E0.1): e-mail de automação para aqui.
+  await assertProactiveScopeAllowed("email");
   const payload = buildSmtpMailPayload({ email: input.email, fromName: input.fromName }, mail);
   const transport = createTransport(input);
   try {

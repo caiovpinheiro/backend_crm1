@@ -25,6 +25,7 @@ import {
 import { normalizePhone } from "@/lib/phone";
 import { maskPhone } from "@/lib/pii-mask";
 import { prisma } from "@/lib/prisma";
+import { isProactiveSendHeldError, PROACTIVE_SENDS_STOPPED_CODE } from "@/lib/proactive-send-guard";
 
 const log = getLogger("manager-whatsapp-notify");
 
@@ -237,8 +238,11 @@ export async function notifyManagersByTemplate(
         if (messageId) result.messageId = messageId;
       } catch (err) {
         result.status = "failed";
-        const code =
-          isMetaGraphError(err) && err.code != null
+        // Kill switch (E0.1): a rota só aceita Bearer, então o envio roda no
+        // escopo `api_external` e a Meta relê a chave; retido = nada saiu.
+        const code = isProactiveSendHeldError(err)
+          ? PROACTIVE_SENDS_STOPPED_CODE
+          : isMetaGraphError(err) && err.code != null
             ? `META_${err.code}`
             : err instanceof Error && /timeout|abort/i.test(err.name)
               ? "TIMEOUT"
