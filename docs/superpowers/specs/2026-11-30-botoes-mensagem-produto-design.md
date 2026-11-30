@@ -146,3 +146,16 @@ atendente" → fila X, etc.). Isso destrava a importação das 128 grades da Cru
 1. Grade fora do envio automático + botão "Enviar grade" no card (pequeno; libera a
    importação das grades).
 2. Botões com ações na mensagem do produto.
+
+## Revisão do texto antes do envio (ajuste de 30/11/2026, decidido com o usuário)
+O envio direto (só com "Enviar mensagem com botões para o lead?") tirou do consultor a
+edição do texto. O certo: o consultor **edita o texto**, mas **nunca os botões**.
+- "Enviar produto" abre a **janela de revisão**: texto preenchido e editável (contador de
+  1024), imagem do produto, botões com cadeado (só visualização) e prévia do WhatsApp.
+  Vários produtos → uma janela por produto; cancelar um não impede os outros.
+- `POST /api/deals/:id/product-message` ganha `preview: true` (devolve texto, imagem e
+  rótulos dos botões, sem enviar nem abrir conversa) e `text` (texto revisado, 1–1024; vazio
+  ou acima do limite → 400). Os botões são sempre os do template: o corpo da requisição não
+  consegue alterá-los.
+- Canal sem botões (`sent:false`) → o texto revisado vai para o campo do chat, como antes.
+

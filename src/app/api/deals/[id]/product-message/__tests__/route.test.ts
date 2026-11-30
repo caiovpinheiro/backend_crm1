@@ -174,4 +174,51 @@ describe("POST /api/deals/:id/product-message", () => {
     expect(res.status).toBe(404);
     expect(m.send).not.toHaveBeenCalled();
   });
+
+  it("prévia: devolve texto, imagem e botões sem enviar nem abrir conversa", async () => {
+    const res = await POST(req({ productId: "p1", preview: true }), ctx);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      preview: true,
+      text: "Texto do curso",
+      imageUrl: "https://img/p.png",
+      imageMime: "image/png",
+      imageName: "p.png",
+      buttons: [{ label: "Ver grade curricular" }, { label: "Quero me inscrever" }],
+    });
+    expect(m.send).not.toHaveBeenCalled();
+    expect(m.ensure).not.toHaveBeenCalled();
+    expect(m.getConversationSession).not.toHaveBeenCalled();
+  });
+
+  it("texto editado pelo consultor vai no corpo; botões continuam os do template", async () => {
+    const res = await POST(
+      req({
+        productId: "p1",
+        text: "  Texto ajustado pelo consultor  ",
+        buttons: [{ id: "x", title: "Botão inventado" }],
+      }),
+      ctx,
+    );
+    expect(await res.json()).toEqual({ sent: true, messageId: "msg1" });
+    const arg = m.send.mock.calls[0][0];
+    expect(arg.body).toBe("Texto ajustado pelo consultor");
+    expect(arg.buttons).toEqual([
+      { id: "pm:grade:p1:d1", title: "Ver grade curricular" },
+      { id: "pm:b2:p1:d1", title: "Quero me inscrever" },
+    ]);
+  });
+
+  it("texto editado vazio: 400 e nada enviado", async () => {
+    const res = await POST(req({ productId: "p1", text: "   " }), ctx);
+    expect(res.status).toBe(400);
+    expect(m.send).not.toHaveBeenCalled();
+  });
+
+  it("texto editado acima de 1024: 400 BODY_TOO_LONG e nada enviado", async () => {
+    const res = await POST(req({ productId: "p1", text: "a".repeat(1025) }), ctx);
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe("BODY_TOO_LONG");
+    expect(m.send).not.toHaveBeenCalled();
+  });
 });
