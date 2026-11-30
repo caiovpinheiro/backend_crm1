@@ -40,6 +40,7 @@ import { findInheritablePostCloseState, getV2ConversationState, upsertV2Conversa
 import { isCourtesyOnly, scheduleReplyNote } from "./agenda";
 import { logV2Turn } from "./log";
 import { resolveLoadedVersion, turnSourceOf } from "./version-lineage";
+import { noteDecisionDiscard, noteDecisionEligible, noteDecisionMoment, noteDecisionObservation, noteDecisionOperation } from "./decision-record";
 import { noteV2Fact, peekV2Fact, runWithV2Trace, traceStep, v2TraceWasLogged } from "./trace";
 import { evaluateV2StopLimits, parseV2Counters, shouldStopStalled, type V2Counters } from "./limits";
 import { answerToPostCloseQuestion, classifyPostCloseMessage, getPostCloseBehavior, isGreetingOnlyMessage, keepOpenOnNewRequest, postCloseHandoffMessage, postCloseQuestion, postCloseShortReply, isExplicitResolution } from "./closure";
@@ -851,6 +852,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // agente depois de uma transferência e a conversas antigas. E o rótulo de
   // produção ou teste, anotado antes de qualquer saída antecipada.
   noteV2Fact("source", turnSourceOf(config));
+  noteDecisionOperation(config);
   noteV2Fact("loadedVersion", await resolveLoadedVersion({
     agentId: resolved.agentConfigId,
     organizationId: agent.organizationId,
@@ -988,6 +990,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     chosenOption = chosen;
     if (chosen) {
       traceStep("opções", `Cliente escolheu a opção "${chosen}"`);
+      noteDecisionObservation({ key: "option_click", origin: "fact", source: "client_input", independentOfReply: true });
       if (chosen !== input.userMessage.trim()) input = { ...input, userMessage: chosen };
     }
   }
@@ -2493,25 +2496,31 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     }
     if (!allowedTools.has(a.type) || !actionValueAllowed(config, a)) {
       discardedActions.push(a);
+      noteDecisionDiscard({ kind: "action", type: a.type, reason: allowedTools.has(a.type) ? "value_not_allowed" : "tool_not_allowed", layer: "config_policy" });
       continue;
     }
     // Modelo fora da lista liberada = o LLM inventou/escolheu um modelo que
     // o operador não autorizou para este agente/assunto.
     if (a.type === "send_message_model" && !allowedModelIds.includes(String((a as { modelId?: unknown }).modelId ?? ""))) {
       discardedActions.push(a);
+      noteDecisionDiscard({ kind: "action", type: a.type, reason: "message_model_not_allowed", layer: "config_policy" });
       continue;
     }
     if (a.type === "send_whatsapp_flow" && !allowedFlowIds.includes(String((a as { flowId?: unknown }).flowId ?? ""))) {
       discardedActions.push(a);
+      noteDecisionDiscard({ kind: "action", type: a.type, reason: "flow_not_allowed", layer: "config_policy" });
       continue;
     }
     // Cartão de produto fora da lista liberada no catálogo do agente.
     if (a.type === "send_product" && !productAllowedByPolicy(config, String((a as { productId?: unknown }).productId ?? ""))) {
       discardedActions.push(a);
+      noteDecisionDiscard({ kind: "action", type: a.type, reason: "product_not_allowed", layer: "config_policy" });
       continue;
     }
     allowedActions.push(a);
   }
+  // Registro de decisão (E1.4): o que a política permitia neste turno.
+  noteDecisionEligible([...allowedTools, "handoff"], allowedTools.has("close_conversation") ? ["reply", "handoff", "close"] : ["reply", "handoff"]);
 
   if (discardedActions.length > 0) {
     traceStep("ações", `Descartadas (fora do permitido neste assunto/config): ${discardedActions.map((a) => a.type).join(", ")}`);
@@ -2531,6 +2540,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     llmOutput.handoff = false;
     llmOutput.reply = rephraseAfterConfusion(lastAgentMessage, config);
     traceStep("resposta", "Cliente mostrou que não entendeu → refaz a pergunta em vez de transferir");
+    noteDecisionDiscard({ kind: "strategy", type: "handoff", reason: "confusion_rephrase", layer: "engine_policy" });
   }
 
   // "Se continuar divergente, encaminho": a resposta condiciona a
@@ -2543,6 +2553,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     llmOutput.handoff = false;
     conditionalWait = true;
     traceStep("transferência", "A resposta condiciona a transferência (“se … encaminho”) → espera o cliente responder");
+    noteDecisionDiscard({ kind: "strategy", type: "handoff", reason: "conditional_handoff_wait", layer: "engine_policy" });
   }
   // Pediu pessoa com o assunto e a configuração é "tentar resolver antes":
   // o modelo respondia E transferia no mesmo turno (passo a passo seguido
@@ -2558,14 +2569,18 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       counters.humanRequestOffered = true;
       humanRequestOffer = true;
       traceStep("transferência", "Pediu pessoa com o assunto: respondeu primeiro e ofereceu a equipe se não resolver → não transfere agora");
+      noteDecisionDiscard({ kind: "strategy", type: "handoff", reason: "human_request_offer", layer: "engine_policy" });
     }
   }
 
   // Sentimento
   const sentiment = detectV2Sentiment(config, input.userMessage);
+  // Só com a detecção ligada: desligada, o "neutro" é valor fixo, não observação.
+  if (config.sentiment.enabled) noteDecisionObservation({ key: "sentiment", origin: "inference", source: "keywords", independentOfReply: true, ref: sentiment });
   if (shouldActOnSentiment(config, sentiment)) {
     // "Notificar e continuar" e "Apenas registrar" também transferiam.
     if (config.sentiment.action === "handoff") {
+      if (!wantsHandoff) noteDecisionDiscard({ kind: "strategy", type: "reply", reason: "sentiment_handoff", layer: "engine_policy" });
       wantsHandoff = true;
       noteV2Fact("handoffCause", "sentiment", { keepFirst: true });
       traceStep("sentimento", `Cliente classificado como "${sentiment}" → transferência`);
@@ -2637,9 +2652,14 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   }
   if (guard.warnings.length > 0) traceStep("guarda", guard.warnings.join("; "));
   if (guard.forceHandoff) {
+    if (!wantsHandoff) noteDecisionDiscard({ kind: "strategy", type: "reply", reason: "guard_handoff", layer: "guard" });
     wantsHandoff = true;
     noteV2Fact("handoffCause", "guard", { keepFirst: true });
   }
+
+  // Registro de decisão (E1.4): desfecho e ações deste caminho fixados aqui,
+  // depois da política e das guardas e antes de executar.
+  noteDecisionMoment(allowedActions.map((a) => a.type));
 
   // Executa ações
   const actionCtx = buildActionCtx(resolved!.userId, resolved!.agentConfigId, orgId, config, loadedContext, input, contactId, mapV2AutonomyToPrisma(config.autonomyMode), (v) => { counters.surveyPending = v; });

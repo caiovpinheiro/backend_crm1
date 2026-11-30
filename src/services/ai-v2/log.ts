@@ -11,6 +11,7 @@ import { dropLoneSurrogates, takeV2Facts, takeV2TraceForLog } from "./trace";
 import { ensureV2AgentSchema } from "./ensure-schema";
 import { maskSensitive, maskSensitiveDeep } from "./sensitive";
 import { normalizeV2Config } from "@/lib/ai-v2/config";
+import { DECISION_NOTE_KEYS, buildV2DecisionRecordSafe, decisionOperationOf, type DecisionInput } from "./decision-record";
 import { LINEAGE_SCHEMA_VERSION, isLoadedVersion, resolveLoadedVersion, turnSourceOf, type V2LoadedVersion, type V2TurnSourceBasis } from "./version-lineage";
 export async function logV2Turn(args: {
   organizationId: string;
@@ -45,6 +46,22 @@ export async function logV2Turn(args: {
   // Linhagem (E1.1): todo registro sai com rótulo e versão, inclusive os que
   // não passam pela carga do motor (inatividade, agenda, limpeza).
   await completeLineageFacts(facts, args.agentId, args.organizationId);
+  // Registro de decisão (E1.4): montado do que o motor anotou; as anotações
+  // de montagem não ficam soltas no log.
+  facts.decision = buildV2DecisionRecordSafe({
+    facts,
+    handoff: args.handoff,
+    closed: args.closed,
+    reply: args.reply,
+    error: args.error,
+    executedActions: args.executedActions as unknown as DecisionInput["executedActions"],
+    discardedActions: args.discardedActions as unknown as DecisionInput["discardedActions"],
+    appliedRuleId: args.appliedRuleId,
+    llmOutput: args.llmOutput,
+    inputTokens: args.inputTokens,
+    crmContext: args.crmContext as unknown as DecisionInput["crmContext"],
+  });
+  for (const k of DECISION_NOTE_KEYS) delete facts[k];
   const model = typeof facts.model === "string" && facts.model ? facts.model : "gpt-4o-mini";
   const maskIdentity = contactIdentityMasker(args.crmContext);
   // DEV não aplica migrations: a coluna `feedback` pode ainda não existir e
@@ -97,8 +114,8 @@ export async function logV2Turn(args: {
 }
 
 /**
- * Garante `facts.source` (produção ou teste), `facts.sourceBasis` e
- * `facts.loadedVersion`. O que o motor anotou no turno vale; o que falta é
+ * Garante `facts.source` (produção ou teste), `facts.sourceBasis`,
+ * `facts.loadedVersion` e a operação da decisão (`facts.decisionOperation`, E1.4). O que o motor anotou no turno vale; o que falta é
  * resolvido aqui pela configuração vigente do agente do registro, com a
  * origem declarada (`agent_config_at_log`, `resolved_at_log`). Nunca lança.
  */
@@ -110,8 +127,9 @@ export async function completeLineageFacts(
 ): Promise<void> {
   const hasSource = facts.source === "production" || facts.source === "test";
   const hasVersion = isLoadedVersion(facts.loadedVersion);
+  const hasOperation = !!facts.decisionOperation && typeof facts.decisionOperation === "object";
   if (hasSource) facts.sourceBasis = "turn" satisfies V2TurnSourceBasis;
-  if (hasSource && hasVersion) return;
+  if (hasSource && hasVersion && hasOperation) return;
 
   let rawConfig: unknown;
   let loaded = false;
@@ -143,6 +161,17 @@ export async function completeLineageFacts(
     }
     facts.source = source;
     facts.sourceBasis = basis;
+  }
+  if (!hasOperation) {
+    let operation = decisionOperationOf(null);
+    if (loaded) {
+      try {
+        operation = decisionOperationOf(normalizeV2Config(rawConfig));
+      } catch {
+        operation = decisionOperationOf(null);
+      }
+    }
+    facts.decisionOperation = operation;
   }
   if (!hasVersion) {
     facts.loadedVersion = loaded
