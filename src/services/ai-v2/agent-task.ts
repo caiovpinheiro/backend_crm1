@@ -69,8 +69,23 @@ async function resolveAssignee(input: AgentTaskInput): Promise<Assignee> {
   return fallbackAssignee(input);
 }
 
+/**
+ * Contato e negócio têm de ser da org da sessão (o `prisma` escopado soma a
+ * org ao filtro; sem contexto, ele lança). `createActivity` só confere o
+ * departamento: sem isto, um id de outra org viraria vínculo cruzado.
+ */
+async function assertTargetsInOrg(input: AgentTaskInput): Promise<void> {
+  const contact = await prisma.contact.findFirst({ where: { id: input.contactId }, select: { id: true } });
+  if (!contact) throw new Error("CONTACT_NOT_IN_ORG");
+  if (input.dealId) {
+    const deal = await prisma.deal.findFirst({ where: { id: input.dealId }, select: { id: true } });
+    if (!deal) throw new Error("DEAL_NOT_IN_ORG");
+  }
+}
+
 /** Cria a tarefa. Erro do serviço sobe para quem chamou registrar. */
 export async function createAgentTask(input: AgentTaskInput): Promise<{ id: string }> {
+  await assertTargetsInOrg(input);
   const content = input.content.trim();
   const title = agentTaskTitle(input.title?.trim() ? input.title : content);
   const type: ActivityType =

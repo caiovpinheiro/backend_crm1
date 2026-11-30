@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   departmentFindFirst: vi.fn(async (_a: unknown): Promise<{ id: string } | null> => ({ id: "dep-1" })),
   dealFindFirst: vi.fn(async (_a: unknown): Promise<{ ownerId: string | null } | null> => ({ ownerId: "owner-1" })),
   userFindFirst: vi.fn(async (_a: unknown): Promise<{ id: string } | null> => ({ id: "user-dest" })),
+  contactFindFirst: vi.fn(async (_a: unknown): Promise<{ id: string } | null> => ({ id: "ct-1" })),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -20,6 +21,7 @@ vi.mock("@/lib/prisma", () => ({
     department: { findFirst: mocks.departmentFindFirst },
     deal: { findFirst: mocks.dealFindFirst },
     user: { findFirst: mocks.userFindFirst },
+    contact: { findFirst: mocks.contactFindFirst },
   },
 }));
 
@@ -52,6 +54,15 @@ describe("createAgentTask", () => {
     mocks.departmentFindFirst.mockResolvedValue({ id: "dep-1" });
     mocks.dealFindFirst.mockResolvedValue({ ownerId: "owner-1" });
     mocks.userFindFirst.mockResolvedValue({ id: "user-dest" });
+    mocks.contactFindFirst.mockResolvedValue({ id: "ct-1" });
+  });
+
+  it("contato ou negócio fora da org da sessão: não cria (nada de vínculo cruzado)", async () => {
+    mocks.contactFindFirst.mockResolvedValueOnce(null);
+    await expect(inOrg(() => createAgentTask(base))).rejects.toThrow("CONTACT_NOT_IN_ORG");
+    mocks.dealFindFirst.mockResolvedValueOnce(null);
+    await expect(inOrg(() => createAgentTask(base))).rejects.toThrow("DEAL_NOT_IN_ORG");
+    expect(mocks.activityCreate).not.toHaveBeenCalled();
   });
 
   it("cria com título, descrição, autor e o dono do negócio como responsável (destino sem id)", async () => {
