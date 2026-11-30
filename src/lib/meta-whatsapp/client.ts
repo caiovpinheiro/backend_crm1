@@ -642,7 +642,7 @@ export class MetaWhatsAppClient {
     to: string | undefined,
     body: string,
     buttons: { id: string; title: string }[],
-    header?: string | { imageMediaId: string },
+    header?: string | { imageMediaId: string } | { imageLink: string },
     footer?: string,
     recipient?: string
   ): Promise<{ messages: Array<{ id: string }> }> {
@@ -658,7 +658,10 @@ export class MetaWhatsAppClient {
       },
     };
     if (header && typeof header === "object") {
-      interactive.header = { type: "image", image: { id: header.imageMediaId } };
+      interactive.header =
+        "imageLink" in header
+          ? { type: "image", image: { link: header.imageLink } }
+          : { type: "image", image: { id: header.imageMediaId } };
     } else if (header) {
       interactive.header = { type: "text", text: header };
     }
