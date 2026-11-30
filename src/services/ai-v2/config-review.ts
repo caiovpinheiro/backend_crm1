@@ -18,7 +18,7 @@ import { v2ModelCaps, v2ModelProvider } from "@/lib/ai-v2/models";
 import { estimateCostForOrg, isModelAvailableForOrg } from "./model-catalog";
 import type { V2AgentConfig } from "@/lib/ai-v2/types";
 import { getV2Agent, saveV2AgentDraft } from "./agents";
-import { GUARD_CONFIG_PATHS, PROTECTED_NESTED_KEYS, applyConfigChanges, applyUnprotectedChanges, findProtectedChange, getAtPath, protectedChangeMessage, type V2ConfigChange } from "./config-patch";
+import { GUARD_CONFIG_PATHS, PROTECTED_NESTED_KEYS, ProtectedChangeError, applyConfigChanges, applyUnprotectedChanges, getAtPath, protectedChangeMessage, protectedChangePaths, type V2ConfigChange } from "./config-patch";
 import { buildAgentRulesMarkdown, detectConfigGaps } from "./rules-export";
 import { loadExportNames } from "./rules-export-names";
 import { maskSensitive } from "./sensitive";
@@ -52,6 +52,12 @@ export type ReviewSuggestion = {
   rebaixada?: string;
   /** Identidade da sugestão entre revisões (mesma alteração = mesma sugestão). */
   fingerprint?: string;
+  /**
+   * Campos protegidos que a sugestão tocaria (E0.7d). Com algum, a sugestão
+   * não se aplica: o campo só muda por edição manual, com publicação. A tela
+   * marca esses caminhos como ignorados.
+   */
+  protegidos?: string[];
 };
 
 /**
@@ -250,10 +256,10 @@ export function checkSuggestions(
     const alteracoes: ReviewChange[] = s.alteracoes.map((a) => ({ ...a, before: getAtPath(config, a.path) }));
     let aplicavel = alteracoes.length > 0;
     let erro: string | undefined;
-    const protectedPath = findProtectedChange(config, alteracoes.map(({ before: _b, ...ch }) => ch));
-    if (protectedPath) {
+    const protegidos = protectedChangePaths(config, alteracoes.map(({ before: _b, ...ch }) => ch));
+    if (protegidos.length > 0) {
       aplicavel = false;
-      erro = protectedChangeMessage(protectedPath);
+      erro = protectedChangeMessage(protegidos[0]);
     }
     if (aplicavel) {
       try {
@@ -296,6 +302,7 @@ export function checkSuggestions(
       fingerprint,
       ...(rebaixada ? { rebaixada } : {}),
       ...(erro ? { erro } : {}),
+      ...(protegidos.length > 0 ? { protegidos } : {}),
     });
   }
   return kept
@@ -414,6 +421,34 @@ export async function currentReviewConfigHash(organizationId: string, agentId: s
 
 /** Revisão "em andamento" há mais que isso foi interrompida (ex.: servidor reiniciado). */
 const STALE_RUN_MS = 15 * 60_000;
+
+/**
+ * Marca, com a configuração ATUAL do agente, os campos protegidos que cada
+ * sugestão ainda não aplicada tocaria. Vale também para revisões gravadas
+ * antes da lista ampliada (E0.7d): a tela mostra o que seria ignorado antes
+ * do clique, e a aplicação confere de novo de qualquer jeito.
+ */
+export function markProtectedSuggestions(run: ReviewRun, config: unknown): ReviewRun {
+  if (!config) return run;
+  return {
+    ...run,
+    suggestions: run.suggestions.map((s) => {
+      if (s.aplicada || s.alteracoes.length === 0) return s;
+      const protegidos = protectedChangePaths(config, s.alteracoes.map(({ before: _b, ...ch }) => ch));
+      if (protegidos.length === 0) {
+        const { protegidos: _p, ...rest } = s;
+        return rest;
+      }
+      return { ...s, aplicavel: false, protegidos, erro: protectedChangeMessage(protegidos[0]) };
+    }),
+  };
+}
+
+/** Configuração que a revisão confere hoje (rascunho, senão a publicada). */
+export async function currentReviewConfig(organizationId: string, agentId: string): Promise<unknown> {
+  const agent = await getV2Agent(agentId, organizationId);
+  return agent ? agent.draftConfig ?? agent.publishedConfig : null;
+}
 
 export async function listConfigReviews(organizationId: string, agentId: string): Promise<ReviewRun[]> {
   await ensureSchema();
@@ -536,7 +571,7 @@ export async function applyReviewSuggestions(args: {
   agentId: string;
   runId: string;
   suggestionIds: string[];
-}): Promise<{ applied: string[]; failed: Array<{ id: string; erro: string }> }> {
+}): Promise<{ applied: string[]; failed: Array<{ id: string; erro: string; protegidos?: string[] }> }> {
   await ensureSchema();
   const run = await getConfigReview(args.organizationId, args.agentId, args.runId);
   if (!run || run.status !== "done") throw new Error("Revisão não encontrada.");
@@ -557,7 +592,7 @@ export async function applyReviewSuggestions(args: {
       config = valid.data;
       applied.push(id);
     } catch (e) {
-      failed.push({ id, erro: e instanceof Error ? e.message : String(e) });
+      failed.push({ id, erro: e instanceof Error ? e.message : String(e), ...(e instanceof ProtectedChangeError ? { protegidos: [e.path] } : {}) });
     }
   }
   if (applied.length > 0) {

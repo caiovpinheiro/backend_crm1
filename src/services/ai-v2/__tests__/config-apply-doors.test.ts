@@ -79,6 +79,7 @@ describe("portas de aplicação de sugestão automática (E0.7d)", () => {
       expect(r.applied).toEqual([]);
       expect(r.failed.map((f) => f.id)).toEqual(["S01", "S02", "S03"]);
       for (const f of r.failed) expect(f.erro).toMatch(/protegido/);
+      expect(r.failed.map((f) => f.protegidos)).toEqual([["groundingCheck"], ["actionOptions.stageIds"], ["themes[id=t1].allowedTools"]]);
       expect(r.failed[2].erro).toContain("themes[id=t1].allowedTools");
       expect(mocks.saveDraft).not.toHaveBeenCalled();
       expect(reviewWrites()).toHaveLength(0);
@@ -115,7 +116,7 @@ describe("portas de aplicação de sugestão automática (E0.7d)", () => {
   });
 
   describe("aplicar proposta da escuta", () => {
-    it("toca guarda (direto ou pelo pai): não grava o rascunho e marca a proposta com o erro", async () => {
+    it("toca guarda (direto ou pelo pai): não grava o rascunho; a proposta fica aberta e devolve os campos protegidos", async () => {
       for (const alt of [
         { path: "costCap", op: "set" as const, value: { maxUsdPerDay: 999, maxUsdPerMonth: 9999 } },
         { path: "enabledTools", op: "add" as const, value: "move_stage" },
@@ -126,9 +127,10 @@ describe("portas de aplicação de sugestão automática (E0.7d)", () => {
         const r = await applyListenProposal({ ...ids, proposalId: "p-1", userId: "u-1" });
         expect(r.applied, alt.path).toBe(false);
         expect(r.error, alt.path).toMatch(/protegido/);
-        const marks = proposalMarks();
-        expect(marks).toHaveLength(1);
-        expect(marks[0].params[1]).toBe("stale");
+        expect(r.error, alt.path).toMatch(/edição manual.*publicação/);
+        expect(r.protegidos?.length, alt.path).toBe(1);
+        // Não vira "stale" (sumiria da lista): fica aberta para a tela marcar.
+        expect(proposalMarks(), alt.path).toHaveLength(0);
       }
       expect(mocks.saveDraft).not.toHaveBeenCalled();
     });
@@ -136,11 +138,23 @@ describe("portas de aplicação de sugestão automática (E0.7d)", () => {
     it("caminho inválido: não grava; livre: grava", async () => {
       proposalWith([{ path: "themes[id=zz].when", op: "add", value: "x" }]);
       expect(await applyListenProposal({ ...ids, proposalId: "p-1", userId: "u-1" })).toMatchObject({ applied: false });
+      expect(proposalMarks().at(-1)?.params[1]).toBe("stale");
       expect(mocks.saveDraft).not.toHaveBeenCalled();
 
       proposalWith([{ path: "tone", op: "set", value: "Direto" }]);
       expect(await applyListenProposal({ ...ids, proposalId: "p-1", userId: "u-1" })).toEqual({ applied: true });
       expect(mocks.saveDraft).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe("leitura da escuta marca os campos protegidos (E0.7d)", () => {
+  it("markProtectedProposal: só proposta aberta com alteração; livre fica sem marca", async () => {
+    const { markProtectedProposal } = await import("../listen");
+    const base = { id: "p", sessionId: "s", kind: "approach", title: "x", summary: "", occurrences: 1, sampleCount: 1, evidence: [], error: null, statusAt: null, appliedRef: null, createdAt: "" } as const;
+    const open = (alteracoes: Alt[], status: "open" | "applied" = "open") => ({ ...base, status, payload: { alteracoes: alteracoes.map((a) => ({ ...a, before: null })) } }) as never;
+    expect(markProtectedProposal(open([{ path: "enabledTools", op: "add", value: "move_stage" }]), config).protegidos).toEqual(["enabledTools"]);
+    expect(markProtectedProposal(open([{ path: "tone", op: "set", value: "Direto" }]), config).protegidos).toBeUndefined();
+    expect(markProtectedProposal(open([{ path: "enabledTools", op: "add", value: "x" }], "applied"), config).protegidos).toBeUndefined();
   });
 });

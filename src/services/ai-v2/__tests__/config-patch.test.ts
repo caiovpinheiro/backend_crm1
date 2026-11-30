@@ -9,6 +9,7 @@ import {
   findProtectedChange,
   getAtPath,
   parseConfigPath,
+  protectedChangePaths,
   touchesProtectedPath,
 } from "../config-patch";
 
@@ -154,5 +155,16 @@ describe("campos protegidos contra sugestão automática (E0.7d)", () => {
       { path: "themes[id=t1].when", op: "add", value: "entrega" },
       { path: "groundingCheck", op: "set", value: "rules" },
     ])).toThrow(ProtectedChangeError);
+  });
+
+  it("protectedChangePaths: todos os campos, sem repetir; pelo caminho mesmo quando não aplica", () => {
+    expect(protectedChangePaths(guarded, [
+      { path: "groundingCheck", op: "set", value: "rules" },
+      { path: "themes[id=t1].when", op: "add", value: "x" },
+      { path: "themes[id=t2]", op: "set", value: { id: "t2", name: "Troca", when: ["trocar"], allowedTools: ["move_stage"] } },
+      { path: "groundingCheck", op: "set", value: "model" },
+    ])).toEqual(["groundingCheck", "themes[id=t2].allowedTools"]);
+    expect(protectedChangePaths(guarded, [{ path: "costCap", op: "set", value: 1 }, { path: "themes[id=zz].when", op: "add", value: "x" }])).toEqual(["costCap"]);
+    expect(protectedChangePaths(guarded, [{ path: "themes[id=t1].when", op: "add", value: "x" }])).toEqual([]);
   });
 });

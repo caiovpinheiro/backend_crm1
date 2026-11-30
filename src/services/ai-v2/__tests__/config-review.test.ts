@@ -4,7 +4,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/prisma-base", () => ({ prismaBase: {} }));
 
 import { normalizeV2Config } from "@/lib/ai-v2/config";
-import { REVIEW_SYSTEM, TEXT_REVIEW_AREAS, TEXT_REVIEW_SYSTEM, checkSuggestions, normalizeTextArea, parseReview, suggestionFingerprint } from "../config-review";
+import { REVIEW_SYSTEM, TEXT_REVIEW_AREAS, TEXT_REVIEW_SYSTEM, checkSuggestions, markProtectedSuggestions, normalizeTextArea, parseReview, suggestionFingerprint } from "../config-review";
 
 const config = normalizeV2Config({
   name: "Agente",
@@ -98,7 +98,37 @@ describe("revisão da configuração com IA", () => {
     for (const s of out) {
       expect(s.aplicavel, s.titulo).toBe(false);
       expect(s.erro, s.titulo).toMatch(/protegido/);
+      expect(s.erro, s.titulo).toMatch(/edição manual na configuração do agente, com publicação/);
+      expect(s.protegidos?.length, s.titulo).toBeGreaterThan(0);
     }
+    expect(out.find((s) => s.titulo === "ações do assunto pelo pai")?.protegidos).toEqual(["themes[id=t1].allowedTools"]);
+  });
+
+  it("E0.7d: sugestão livre não traz `protegidos`", () => {
+    const base = { area: "", problema: "", evidencia: "", correcao: "", atendimentos: [] as string[], pontos: [] as string[] };
+    const [s] = checkSuggestions(config, [{ ...base, titulo: "Gatilho", gravidade: "media", alteracoes: [{ path: "themes[id=t1].when", op: "add", value: "entrega" }] }]);
+    expect(s.aplicavel).toBe(true);
+    expect(s.protegidos).toBeUndefined();
+  });
+
+  it("E0.7d: na leitura, marca pela configuração atual — inclusive revisão gravada antes (aplicavel=true sem `protegidos`)", () => {
+    const run = {
+      id: "run-1", status: "done", params: {}, resumo: null, error: null, costUsd: 0, createdAt: "", finishedAt: null, configHash: null, descartadas: 0,
+      suggestions: [
+        { id: "S01", titulo: "Antiga, guarda", gravidade: "media", area: "", problema: "", evidencia: "", correcao: "", aplicavel: true, alteracoes: [{ path: "groundingCheck", op: "set", value: "rules", before: "model" }] },
+        { id: "S02", titulo: "Livre", gravidade: "media", area: "", problema: "", evidencia: "", correcao: "", aplicavel: true, protegidos: ["velho"], alteracoes: [{ path: "themes[id=t1].when", op: "add", value: "x", before: [] }] },
+        { id: "S03", titulo: "Já aplicada", gravidade: "media", area: "", problema: "", evidencia: "", correcao: "", aplicavel: true, aplicada: true, alteracoes: [{ path: "allowedDomains", op: "add", value: "a.test", before: [] }] },
+        { id: "S04", titulo: "Sem alteração", gravidade: "baixa", area: "", problema: "", evidencia: "", correcao: "x", aplicavel: false, alteracoes: [] },
+      ],
+    } as never;
+    const out = markProtectedSuggestions(run, config).suggestions;
+    expect(out[0]).toMatchObject({ aplicavel: false, protegidos: ["groundingCheck"], erro: expect.stringMatching(/protegido/) });
+    expect(out[1].protegidos).toBeUndefined();
+    expect(out[1].aplicavel).toBe(true);
+    expect(out[2]).toMatchObject({ aplicada: true, aplicavel: true });
+    expect(out[2].protegidos).toBeUndefined();
+    expect(out[3]).toMatchObject({ aplicavel: false });
+    expect(markProtectedSuggestions(run, null)).toBe(run);
   });
 
   it("E0.7d: o prompt da revisão lista os guardas", () => {

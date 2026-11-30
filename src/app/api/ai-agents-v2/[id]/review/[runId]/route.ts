@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { requireAuth, requirePermission, runInSessionContext } from "@/lib/auth-helpers";
-import { getConfigReview } from "@/services/ai-v2/config-review";
+import { currentReviewConfig, getConfigReview, markProtectedSuggestions } from "@/services/ai-v2/config-review";
 import { getLogger } from "@/lib/logger";
 
 const log = getLogger("api/ai-agents-v2/[id]/review/[runId]");
@@ -15,9 +15,11 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   if (denied) return denied;
   return runInSessionContext(r.session, async () => {
     try {
-      const run = await getConfigReview(r.session.user.organizationId!, id, runId);
+      const orgId = r.session.user.organizationId!;
+      const [run, config] = await Promise.all([getConfigReview(orgId, id, runId), currentReviewConfig(orgId, id)]);
       if (!run) return NextResponse.json({ message: "Revisão não encontrada." }, { status: 404 });
-      return NextResponse.json({ run });
+      // Campos protegidos que a sugestão tocaria, pela configuração de hoje (E0.7d).
+      return NextResponse.json({ run: markProtectedSuggestions(run, config) });
     } catch (err) {
       log.error({ err }, "[GET /api/ai-agents-v2/[id]/review/[runId]]");
       return NextResponse.json({ message: err instanceof Error ? err.message : "Erro ao carregar a revisão." }, { status: 500 });

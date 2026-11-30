@@ -99,20 +99,24 @@ export function changedNestedGuards(before: unknown, after: unknown): string[] {
 }
 
 /**
- * Primeiro campo protegido que estas alterações tocariam, ou null. Usado por
- * todo caminho que aplica sugestão automática. Alteração que nem aplica
- * devolve null aqui: quem chama recebe o erro da aplicação.
+ * Todos os campos protegidos que estas alterações tocariam (pelo caminho e,
+ * se as alterações aplicam, pela diferença dos guardas de assunto/passo),
+ * sem repetição. É o que a tela marca como "ignorado". Alteração que nem
+ * aplica só entra pelo caminho: quem chama recebe o erro da aplicação.
  */
-export function findProtectedChange(config: unknown, changes: V2ConfigChange[]): string | null {
-  const byPath = changes.find((c) => touchesProtectedPath(c.path));
-  if (byPath) return byPath.path;
-  let next: unknown;
+export function protectedChangePaths(config: unknown, changes: V2ConfigChange[]): string[] {
+  const out = new Set(changes.filter((c) => touchesProtectedPath(c.path)).map((c) => c.path.trim()));
   try {
-    next = applyConfigChanges(config, changes);
+    for (const p of changedNestedGuards(config, applyConfigChanges(config, changes))) out.add(p);
   } catch {
-    return null;
+    // não aplica: fica só o que o caminho já mostrou
   }
-  return changedNestedGuards(config, next)[0] ?? null;
+  return [...out];
+}
+
+/** Primeiro campo protegido que estas alterações tocariam, ou null. */
+export function findProtectedChange(config: unknown, changes: V2ConfigChange[]): string | null {
+  return protectedChangePaths(config, changes)[0] ?? null;
 }
 
 /** A sugestão toca um campo protegido: não é aplicada. */
@@ -141,7 +145,7 @@ export function applyUnprotectedChanges<T>(config: T, changes: V2ConfigChange[])
 
 /** Mensagem para o operador quando a sugestão toca um campo protegido. */
 export function protectedChangeMessage(path: string): string {
-  return `Mexe em ${path}, que é protegido (publicação, conferência, domínios, política de produto, teto de custo ou lista de ações): mude à mão, se fizer sentido.`;
+  return `Mexe em ${path}, que é protegido (publicação, conferência, domínios, política de produto, teto de custo ou lista de ações): sugestão automática não muda este campo. Só muda por edição manual na configuração do agente, com publicação.`;
 }
 
 /** Nomes que levariam ao protótipo dos objetos: nunca aceitos num caminho. */
