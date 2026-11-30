@@ -74,7 +74,8 @@
       },
       "expect": {
         "outcome": "close",
-        "closed": true
+        "closed": true,
+        "stage": "closed"
       }
     }
   ]

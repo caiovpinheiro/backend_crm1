@@ -18,6 +18,10 @@
       "discarded": []
     },
     "tools": [],
+    "offeredTools": [
+      "knowledge_search"
+    ],
+    "lookups": [],
     "guards": [
       "verificação: Checagem por modelo desligada na configuração — só as regras fixas conferiram a resposta"
     ],

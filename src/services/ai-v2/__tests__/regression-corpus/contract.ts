@@ -109,6 +109,8 @@ export const turnExpectSchema = z
     discardedActions: z.array(z.string()).optional(),
     /** Ferramentas de consulta usadas no turno, na ordem. */
     tools: z.array(z.string()).optional(),
+    /** Ferramentas que o motor oferece ao modelo (incluídas/excluídas). */
+    offeredTools: listCheckSchema.optional(),
     /** Guardas: cada item casa com a categoria ("verificação") ou com um trecho da assinatura. */
     guards: listCheckSchema.optional(),
     /** Categorias do rastro do turno ("regra", "transferência"…). */
@@ -229,7 +231,12 @@ export type DecisionRecord = {
   discardedActions: string[];
   /** Ações com os parâmetros de configuração (ids, etapa, etiqueta, campo, destino, nº de opções); nunca valores livres. */
   actionDetails: { executed: string[]; discarded: string[] };
+  /** Ferramentas que o modelo usou (do roteiro: mostram a reação do motor ao uso, não a escolha). */
   tools: string[];
+  /** Ferramentas que o motor ofereceu ao modelo na chamada principal (decisão do motor); null se não houve chamada. */
+  offeredTools: string[] | null;
+  /** Buscas feitas pelo próprio motor, com argumentos estruturais (documentos, limite, similaridade). */
+  lookups: string[];
   /** "categoria: assinatura" de cada passo de guarda, na ordem. */
   guards: string[];
   /** Categorias do rastro, na ordem, sem repetição consecutiva. */

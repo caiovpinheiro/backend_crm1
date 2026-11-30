@@ -18,6 +18,8 @@
       "discarded": []
     },
     "tools": [],
+    "offeredTools": [],
+    "lookups": [],
     "guards": [],
     "steps": [
       "entrada",

@@ -14,6 +14,10 @@
     "tools": [
       "knowledge_search"
     ],
+    "offeredTools": [
+      "knowledge_search"
+    ],
+    "lookups": [],
     "guards": [
       "verificação: Checagem por modelo: tudo sustentado pelos materiais"
     ],

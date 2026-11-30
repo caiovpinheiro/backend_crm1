@@ -20,6 +20,10 @@
     "tools": [
       "knowledge_search"
     ],
+    "offeredTools": [
+      "knowledge_search"
+    ],
+    "lookups": [],
     "guards": [
       "verificação: Resposta cita # dias úteis, que não está no material nem na conversa — pedindo reescrita",
       "verificação: A reescrita ainda cita o que não está no material — transferindo só com o aviso"

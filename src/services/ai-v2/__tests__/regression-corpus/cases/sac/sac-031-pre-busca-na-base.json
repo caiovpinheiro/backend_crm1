@@ -1,0 +1,102 @@
+{
+  "id": "sac-031-pre-busca-na-base",
+  "operation": "sac",
+  "agent": "SAC Exemplo",
+  "title": "Agente com materiais liberados: o motor busca na base antes de chamar o modelo",
+  "covers": [
+    "base:pre-busca",
+    "ferramenta:oferecida"
+  ],
+  "agentConfig": {
+    "tone": "Cordial e direto",
+    "globalRules": [
+      "Responda só com o que estiver nas fontes."
+    ],
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "ask_identification"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "department",
+        "id": "depto-atendimento"
+      },
+      "message": "Vou chamar alguém da equipe.",
+      "humanRequestKeywords": [
+        "atendente"
+      ]
+    },
+    "groundingCheck": "rules",
+    "enabledTools": [
+      "knowledge_search"
+    ],
+    "allowedKnowledgeDocIds": [
+      "doc-reembolso"
+    ]
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Plano Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [
+    {
+      "from": "cliente",
+      "text": "Oi, bom dia",
+      "minutesAgo": 6
+    },
+    {
+      "from": "agente",
+      "text": "Bom dia! Como posso ajudar?",
+      "minutesAgo": 5
+    }
+  ],
+  "fixtures": {
+    "knowledge": [
+      {
+        "docId": "doc-reembolso",
+        "docTitle": "Reembolso",
+        "content": "O reembolso é feito em até 10 dias úteis depois da aprovação.",
+        "distance": 0.12
+      }
+    ]
+  },
+  "turns": [
+    {
+      "message": "Em quanto tempo sai o reembolso do meu pedido?",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "O reembolso é feito em até 10 dias úteis depois da aprovação.",
+              "reason": "base"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "handoff": false,
+        "offeredTools": {
+          "includes": [
+            "knowledge_search"
+          ]
+        },
+        "modelCalls": [
+          "consultas",
+          "principal"
+        ]
+      }
+    }
+  ]
+}

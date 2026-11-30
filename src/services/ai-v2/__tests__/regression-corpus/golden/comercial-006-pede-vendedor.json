@@ -18,6 +18,13 @@
       "discarded": []
     },
     "tools": [],
+    "offeredTools": [
+      "search_products"
+    ],
+    "lookups": [
+      "findV2ProductsNamedIn(allowedIds=produto-1)",
+      "findV2ProductsNamedIn(allowedIds=produto-1)"
+    ],
     "guards": [],
     "steps": [
       "entrada",

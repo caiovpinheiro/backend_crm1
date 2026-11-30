@@ -78,15 +78,40 @@ export function computeCoverage(records: DecisionRecord[], prod: ProductionAggre
   });
 }
 
-const pct = (a: number, b: number) => (b === 0 ? "—" : `${((100 * a) / b).toFixed(1)}%`);
+/**
+ * Unidade de contagem de cada dimensão (o denominador do volume). Nenhum tipo
+ * observado é excluído: tipo sem caso conta no denominador e não no numerador.
+ */
+export const DIMENSION_UNITS: Record<string, string> = {
+  handoffCause: "turnos transferidos",
+  executedAction: "ações executadas",
+  discardedAction: "ações descartadas",
+  themeMethod: "turnos",
+  stage: "turnos",
+  sendBlocked: "envios barrados",
+  verification: "turnos com verificação",
+  tool: "chamadas de ferramenta",
+  outcome: "turnos",
+  appliedRule: "turnos",
+};
+
+/** Percentual com 3 casas, sem arredondar para cima: 99,9996% nunca vira 100%. */
+export function pct(a: number, b: number): string {
+  if (b === 0) return "—";
+  const v = Math.floor((100_000 * a) / b) / 1000;
+  return `${v.toFixed(3).replace(".", ",")}%`;
+}
 
 export function formatCoverage(rows: DimensionCoverage[]): string {
-  const lines = ["| Dimensão | Tipos cobertos | Volume coberto | Tipos sem caso (contagem em 30 dias) |", "|---|---|---|---|"];
+  const lines = [
+    "| Dimensão | Unidade | Tipos cobertos / observados | Volume coberto / total | % do volume | Tipos sem caso (ocorrências) |",
+    "|---|---|---|---|---|---|",
+  ];
   for (const r of rows) {
-    lines.push(`| ${r.dimension} | ${r.coveredTypes}/${r.observedTypes} | ${pct(r.coveredVolume, r.volume)} | ${r.missing.map((m) => `${m.type} (${m.count})`).join(", ") || "—"} |`);
+    lines.push(`| ${r.dimension} | ${DIMENSION_UNITS[r.dimension] ?? "?"} | ${r.coveredTypes}/${r.observedTypes} | ${r.coveredVolume}/${r.volume} | ${pct(r.coveredVolume, r.volume)} | ${r.missing.map((m) => `${m.type} (${m.count})`).join(", ") || "—"} |`);
   }
   const types = rows.reduce((s, r) => s + r.observedTypes, 0);
   const covered = rows.reduce((s, r) => s + r.coveredTypes, 0);
-  lines.push(`| **Total** | **${covered}/${types} (${pct(covered, types)})** | | |`);
+  lines.push(`| **Total de tipos** | | **${covered}/${types}** | | **${pct(covered, types)} dos tipos** | |`);
   return lines.join("\n");
 }

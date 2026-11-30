@@ -27,8 +27,22 @@
     },
     "groundingCheck": "rules",
     "enabledTools": [
-      "knowledge_search"
-    ]
+      "knowledge_search",
+      "search_crm_records"
+    ],
+    "contextFields": {
+      "contact": [],
+      "deal": [
+        {
+          "key": "vencimento",
+          "label": "Vencimento",
+          "permissions": [
+            "read",
+            "cite"
+          ]
+        }
+      ]
+    }
   },
   "crm": {
     "contact": {
@@ -96,7 +110,12 @@
         "outcome": "reply",
         "tools": [
           "search_crm_records"
-        ]
+        ],
+        "offeredTools": {
+          "includes": [
+            "search_crm_records"
+          ]
+        }
       }
     }
   ]

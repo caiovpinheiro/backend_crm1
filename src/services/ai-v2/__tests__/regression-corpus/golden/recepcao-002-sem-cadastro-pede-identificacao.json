@@ -12,6 +12,8 @@
       "discarded": []
     },
     "tools": [],
+    "offeredTools": null,
+    "lookups": [],
     "guards": [],
     "steps": [
       "entrada",

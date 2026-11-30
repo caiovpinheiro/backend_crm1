@@ -34,6 +34,11 @@ describe("privacidade dos casos", () => {
     ["CNPJ", /\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/],
     ["telefone", /(?<![\d-])(?!5500)\+?\d{10,13}(?![\d-])/],
     ["telefone formatado", /\(\d{2}\)\s?9?\d{4}-\d{4}/],
+    ["CEP", /\b\d{5}-\d{3}\b/],
+    ["URL", /https?:\/\/|www\./i],
+    ["chave de API", /\b(sk|pk|rk)[-_][A-Za-z0-9_-]{16,}|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{20,}/],
+    ["segredo longo (hex/base64)", /\b[a-f0-9]{32,}\b|\b[A-Za-z0-9+/]{40,}={0,2}(?![A-Za-z0-9+/=])/],
+    ["token JWT", /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/],
   ];
 
   for (const file of jsonFiles("cases")) {
@@ -46,6 +51,23 @@ describe("privacidade dos casos", () => {
       if (name) expect(name, "nome de contato fora da lista fictícia").toMatch(/Exemplo|Teste/);
     });
   }
+});
+
+describe("pareamento caso ↔ referência", () => {
+  it("todo caso tem referência e toda referência tem caso", () => {
+    const base = (f: string) => f.split("/").pop()!.replace(/\.json$/, "");
+    const cases = jsonFiles("cases").map(base).sort();
+    const golden = jsonFiles("golden").map(base).sort();
+    expect(golden).toEqual(cases);
+  });
+
+  it("a referência tem um registro por turno do caso", () => {
+    for (const f of jsonFiles("cases")) {
+      const c = JSON.parse(readFileSync(f, "utf8")) as { id: string; turns: unknown[] };
+      const g = JSON.parse(readFileSync(join(HERE, "golden", `${c.id}.json`), "utf8")) as unknown[];
+      expect(g.length, c.id).toBe(c.turns.length);
+    }
+  });
 });
 
 describe("cobertura sobre produção (30 dias)", () => {

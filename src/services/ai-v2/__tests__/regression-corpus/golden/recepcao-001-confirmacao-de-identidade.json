@@ -12,6 +12,8 @@
       "discarded": []
     },
     "tools": [],
+    "offeredTools": null,
+    "lookups": [],
     "guards": [],
     "steps": [
       "entrada",
@@ -53,6 +55,8 @@
       "discarded": []
     },
     "tools": [],
+    "offeredTools": [],
+    "lookups": [],
     "guards": [],
     "steps": [
       "entrada",
@@ -113,6 +117,8 @@
       "discarded": []
     },
     "tools": [],
+    "offeredTools": [],
+    "lookups": [],
     "guards": [
       "verificação: Checagem por modelo desligada na configuração — só as regras fixas conferiram a resposta"
     ],

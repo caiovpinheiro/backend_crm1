@@ -203,6 +203,8 @@ function assertDeclared(record: DecisionRecord, exp: TurnExpect, where: string):
   if (exp.executedActions) expect(record.executedActions, `${where}: ações executadas`).toEqual(exp.executedActions);
   if (exp.discardedActions) expect(record.discardedActions, `${where}: ações descartadas`).toEqual(exp.discardedActions);
   if (exp.tools) expect(record.tools, `${where}: ferramentas`).toEqual(exp.tools);
+  for (const t of exp.offeredTools?.includes ?? []) expect(record.offeredTools ?? [], `${where}: ferramenta oferecida`).toContain(t);
+  for (const t of exp.offeredTools?.excludes ?? []) expect(record.offeredTools ?? [], `${where}: ferramenta oferecida`).not.toContain(t);
   for (const g of exp.guards?.includes ?? []) expect(matchesListCheck(record.guards, g), `${where}: guarda "${g}" deveria ter sido acionada; acionadas: ${JSON.stringify(record.guards)}`).toBe(true);
   for (const g of exp.guards?.excludes ?? []) expect(matchesListCheck(record.guards, g), `${where}: guarda "${g}" não deveria ter sido acionada`).toBe(false);
   for (const s of exp.steps?.includes ?? []) expect(record.steps, `${where}: etapa do rastro`).toContain(s);
@@ -240,6 +242,30 @@ describe("corpus de regressão determinística (E1.0)", () => {
     if (UPDATE) writeFileSync(EXPECTED_FILE, `${JSON.stringify({ diffs: [] }, null, 2)}\n`);
   });
 
+  it("o que o caso diz cobrir está declarado, não só gravado na referência", () => {
+    // Prefixo de "covers" → asserção que algum turno precisa declarar. Assim
+    // a regravação da referência não muda, calada, a decisão que o caso existe
+    // para proteger.
+    const REQUIRED: Array<[string, (e: TurnExpect) => boolean]> = [
+      ["transferencia:", (e) => e.handoff !== undefined && e.handoff !== false],
+      ["acao:", (e) => !!e.executedActions || !!e.discardedActions],
+      ["ferramenta:", (e) => !!e.tools || !!e.offeredTools],
+      ["assunto:", (e) => e.themeId !== undefined],
+      ["regra:", (e) => e.appliedRuleId !== undefined],
+      ["envio:", (e) => e.owner !== undefined || e.handoff !== undefined],
+      ["guarda:", (e) => !!e.guards || !!e.steps || !!e.modelCalls || e.closed !== undefined],
+      ["etapa:", (e) => e.stage !== undefined],
+    ];
+    const missing: string[] = [];
+    for (const c of CASES) {
+      for (const cover of c.covers) {
+        const rule = REQUIRED.find(([prefix]) => cover.startsWith(prefix));
+        if (rule && !c.turns.some((t) => rule[1](t.expect))) missing.push(`${c.id}: ${cover}`);
+      }
+    }
+    expect(missing).toEqual([]);
+  });
+
   it("o corpus cobre as cinco operações com tráfego", () => {
     const ops = new Set(CASES.map((c) => c.operation));
     expect([...ops].sort()).toEqual(["comercial", "recepcao", "retencao", "sac", "triagem"]);
@@ -275,6 +301,10 @@ describe("corpus de regressão determinística (E1.0)", () => {
         const where = `${c.id} turno ${i + 1}`;
         expect(r.record.unscriptedCalls, `${where}: chamada ao modelo sem roteiro`).toEqual([]);
         expect(r.leftovers, `${where}: respostas roteirizadas que o motor não pediu`).toEqual([]);
+        // O roteiro só pode usar ferramenta que o motor ofereceu ao modelo:
+        // senão o caso testa uma conversa impossível.
+        const notOffered = r.record.tools.filter((t) => !(r.record.offeredTools ?? []).includes(t));
+        expect(notOffered, `${where}: roteiro usa ferramenta que o motor não ofereceu`).toEqual([]);
         assertDeclared(r.record, c.turns[i].expect, where);
       });
 

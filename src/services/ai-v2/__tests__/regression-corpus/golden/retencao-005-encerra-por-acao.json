@@ -16,6 +16,10 @@
       "discarded": []
     },
     "tools": [],
+    "offeredTools": [
+      "list_message_models"
+    ],
+    "lookups": [],
     "guards": [
       "verificação: Checagem por modelo desligada na configuração — só as regras fixas conferiram a resposta"
     ],

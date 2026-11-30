@@ -78,7 +78,12 @@
         "owner": "agente",
         "modelCalls": [
           "principal"
-        ]
+        ],
+        "offeredTools": {
+          "excludes": [
+            "search_crm_records"
+          ]
+        }
       }
     }
   ]

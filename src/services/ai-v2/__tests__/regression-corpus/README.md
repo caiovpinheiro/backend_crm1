@@ -25,7 +25,7 @@ npx vitest run src/services/ai-v2/__tests__/regression-corpus
 | `CORPUS_DEBUG=<trecho do id>` | Imprime o registro e o rastro completo dos casos cujo id contém o trecho. |
 | `CORPUS_UPDATE=1` | Regrava `golden/` e esvazia `expected-diffs.json` (veja "Como usar num PR"). |
 
-Tempo: cerca de 1 s para os 60 casos. O relatório imprime o tempo medido.
+Tempo: cerca de 1 s para os 61 casos. O relatório imprime o tempo medido.
 
 ## Arquivos
 
@@ -75,7 +75,7 @@ O schema é estrito: campo desconhecido, id fora do padrão ou turno sem `outcom
 - `handoff`: um booleano, ou a causa e o destino;
 - `closed`;
 - `executedActions` e `discardedActions`: listas ordenadas de tipos;
-- `tools`;
+- `tools` e `offeredTools`;
 - `guards` e `steps`: listas do que deve e do que não deve aparecer;
 - `stage` e `owner`;
 - `appliedRuleId` e `themeId`;
@@ -131,7 +131,9 @@ O registro tem um item por turno, e é isso que se compara:
 - `closed` e `error`;
 - `executedActions` e `discardedActions`;
 - `actionDetails`: tipo e parâmetros vindos da configuração (ids, etapa, etiqueta, campo, destino, número de opções), nunca valores livres;
-- `tools`;
+- `tools`: ferramentas que o modelo usou (vêm do roteiro);
+- `offeredTools`: ferramentas que o motor ofereceu ao modelo;
+- `lookups`: buscas que o próprio motor fez, com argumentos estruturais;
 - `guards`: cada passo de guarda como "categoria: assinatura", sem trechos entre aspas e sem números;
 - `steps`: categorias do rastro, em ordem;
 - `stage` e `owner`, como persistidos;
@@ -162,19 +164,21 @@ A métrica do plano é: decisões cobertas pelo corpus sobre tipos de decisão o
 - **Denominador:** `producao-30d.json`, com agregados do log de turno (`ai_simple_turn_logs`) de 31/10 a 30/11/2026: 96.939 turnos, 21.648 transferências, 7 agentes ativos.
 - **Numerador:** o que os registros de `golden/` realmente exercitam.
 
-| Dimensão | Tipos cobertos | Volume coberto | Tipos sem caso (contagem em 30 dias) |
-|---|---|---|---|
-| handoffCause | 12/13 | 100,0% | no_source (3) |
-| executedAction | 14/14 | 100,0% | — |
-| discardedAction | 3/3 | 100,0% | — |
-| themeMethod | 6/6 | 100,0% | — |
-| stage | 5/5 | 100,0% | — |
-| sendBlocked | 4/4 | 100,0% | — |
-| verification | 2/2 | 100,0% | — |
-| tool | 4/6 | 100,0% | x (2), none (1): nomes de ferramenta inventados pelo modelo |
-| outcome | 4/4 | 100,0% | — |
-| appliedRule | 2/2 | 100,0% | — |
-| **Total** | **56/59 (94,9%)** | | |
+Nenhum tipo observado é excluído do denominador: o tipo sem caso conta no total e não no coberto. O percentual é truncado em três casas, para 99,986% nunca aparecer como 100%.
+
+| Dimensão | Unidade | Tipos cobertos / observados | Volume coberto / total | % do volume | Tipos sem caso (ocorrências) |
+|---|---|---|---|---|---|
+| handoffCause | turnos transferidos | 12/13 | 21645/21648 | 99,986% | no_source (3) |
+| executedAction | ações executadas | 14/14 | 61895/61895 | 100,000% | — |
+| discardedAction | ações descartadas | 3/3 | 2429/2429 | 100,000% | — |
+| themeMethod | turnos | 6/6 | 96939/96939 | 100,000% | — |
+| stage | turnos | 5/5 | 96939/96939 | 100,000% | — |
+| sendBlocked | envios barrados | 4/4 | 537/537 | 100,000% | — |
+| verification | turnos com verificação | 2/2 | 2561/2561 | 100,000% | — |
+| tool | chamadas de ferramenta | 4/6 | 24309/24312 | 99,987% | x (2), none (1): nomes inventados pelo modelo |
+| outcome | turnos | 4/4 | 96939/96939 | 100,000% | — |
+| appliedRule | turnos | 2/2 | 96939/96939 | 100,000% | — |
+| **Total de tipos** | | **56/59** | | **94,915% dos tipos** | |
 
 `corpus-support.test.ts` falha quando:
 
@@ -217,18 +221,33 @@ Consentimento, opt-out e kill switch do envio **proativo** não passam pelo turn
 
 `sac-024` (E1.0-D1): a transferência pós-encerramento com pedido novo e comportamento "handoff" não grava a causa. Isso explica as 73 transferências sem causa em 30 dias de produção. O corpus registra o comportamento atual e não corrige o motor.
 
+## O que este corpus prova e o que não prova
+
+- **Prova regressão, não correção.** A referência é o comportamento atual do motor. O que o caso existe para proteger está nas asserções declaradas, e um teste exige que cada tipo de cobertura (`transferencia:`, `acao:`, `ferramenta:`, `assunto:`, `regra:`, `envio:`, `guarda:`, `etapa:`) tenha a asserção correspondente em algum turno. Defeito conhecido fica marcado em `knownDefect`.
+- **Fora do gate, de propósito:**
+  - concorrência entre turnos e entre humano e IA;
+  - retentativa do mesmo turno, interrupção no meio do despacho e idempotência de envio (E0.6, E0.8);
+  - transações, constraints e isolamento por organização no banco real (E2.2b);
+  - consentimento, opt-out e kill switch do envio proativo (E0.1, E0.3);
+  - qualidade e segurança do texto da resposta.
+  O corpus não serve de evidência para essas entregas nem para deploy ou ativação.
+
 ## Limitações
 
 - **Banco simulado.** O banco em memória não reproduz transação, constraint, unicidade, cascata, collation, nem a camada de isolamento por organização do Prisma. Regressão que só aparece na semântica real do banco não é pega aqui. O isolamento entre organizações é de E2.2b.
 - **Sem concorrência.** O corpus roda um turno de cada vez. Concorrência, retentativa do mesmo turno e idempotência de envio ficam fora: E0.6 e E0.8 tratam idempotência.
 - **Executor e transferência simulados.** O executor de ações e a distribuição são gravadores. O que eles fazem depois do despacho tem testes próprios (`actions-executors.test.ts`, `handoff.test.ts`).
-- **Ferramentas roteirizadas.** O resultado das ferramentas de consulta vem do roteiro. O corpus testa a reação do motor ao resultado, não a busca. Os argumentos das ferramentas são entrada do roteiro e por isso não são comparados.
+- **Ferramentas: o que é comparado e o que não é.**
+  - Comparado, por ser decisão do motor: as ferramentas que ele oferece ao modelo (`offeredTools`) e as buscas que ele mesmo faz, como a pré-busca na base e os produtos citados pelo nome (`lookups`: documentos liberados, limite, similaridade mínima, produtos liberados). A consulta textual não entra, porque deriva do texto do cliente.
+  - Não comparado: os argumentos das ferramentas que o modelo chama. No corpus, quem escreve esses argumentos é o roteiro, não o motor; compará-los seria comparar o roteiro com ele mesmo. A escolha e os argumentos de ferramenta pelo modelo real são qualidade do modelo, fora de um corpus com o modelo fixo.
+  - O executor reprova o caso cujo roteiro usa uma ferramenta que o motor não ofereceu: o caso estaria testando uma conversa impossível.
 - **Classificação acoplada ao prompt.** A classificação das chamadas ao modelo depende de marcas da instrução de sistema ("# REVISÃO", "# Saída"…). Mudar essas marcas exige ajustar `classifyModelCall`. Uma chamada que não casa vira `outra` e reprova o caso.
 - **Assinaturas de guarda textuais.** As assinaturas vêm do texto do rastro: mudar a redação do rastro gera diferença, que se classifica como esperada. Um código estável por guarda exigiria mudar o motor, o que esta entrega não faz; o contrato principal são os campos estruturados.
 - **Sem avaliação de texto.** O corpus não avalia tom, promessa indevida ou qualidade da resposta. Isso é de uma suíte por propriedades (E2.4), não do corpus determinístico.
 - **Similaridade lexical.** Os embeddings são lexicais, então a escolha de assunto por sentido é reproduzível, mas não semântica.
 - **Resumo desligado.** O resumo, que chama o modelo, é desligado, e `writeV2Summary` é só contado.
 - **Origem dos casos.** Os casos de comercial e retenção foram desenhados a partir das regras do motor, porque essas operações quase não têm tráfego. SAC e triagem seguem os tipos de decisão mais frequentes em produção.
+- **Privacidade.** Os casos são escritos do zero, nunca copiados de atendimento. A checagem automática barra e-mail, CPF, CNPJ, CEP, telefone, URL, chave de API, token JWT e segredo longo (hex/base64), e exige nome de contato fictício. Isso é controle, não prova absoluta: não há scanner de segredo instalado no projeto, e a amostragem humana dos JSONs fica com o revisor do PR.
 - **Sinal necessário, não suficiente.** Para o gate de E2.4, o corpus entra junto com versão publicada, aprovação humana e checagens de segurança.
 
 ## Catálogo
@@ -285,6 +304,7 @@ Consentimento, opt-out e kill switch do envio **proativo** não passam pelo turn
 | `sac-028-checagem-por-modelo-aprova` | Checagem por modelo (padrão do motor) não aponta nada: a resposta sai | guarda:checagem-por-modelo, llm:checagem |
 | `sac-029-checagem-segunda-leitura-descarta` | A checagem aponta, a segunda leitura não confirma: a resposta sai | guarda:segunda-leitura, llm:checagem |
 | `sac-030-checagem-confirmada-reescreve` | As duas leituras apontam a mesma afirmação: pede reescrita | guarda:checagem-por-modelo, llm:revisao |
+| `sac-031-pre-busca-na-base` | Agente com materiais liberados: o motor busca na base antes de chamar o modelo | base:pre-busca, ferramenta:oferecida |
 | `triagem-001-assunto-por-gatilho` | Palavra do assunto escolhe o assunto | assunto:trigger |
 | `triagem-002-assunto-direto` | Assunto de transferência direta vai ao destino sem resposta do modelo | transferencia:direct_theme |
 | `triagem-003-assunto-direto-agente-ia` | Assunto direto para outro agente de IA | transferencia:direct_theme, destino:ai_agent |

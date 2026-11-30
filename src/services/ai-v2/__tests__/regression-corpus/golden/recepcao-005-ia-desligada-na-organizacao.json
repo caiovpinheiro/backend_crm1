@@ -12,6 +12,8 @@
       "discarded": []
     },
     "tools": [],
+    "offeredTools": null,
+    "lookups": [],
     "guards": [
       "parada: Turno encerrado sem resposta: AI attendance disabled"
     ],

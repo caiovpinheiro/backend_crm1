@@ -12,6 +12,10 @@
       "discarded": []
     },
     "tools": [],
+    "offeredTools": [
+      "knowledge_search"
+    ],
+    "lookups": [],
     "guards": [
       "verificação: Resposta cita R$ #, que não está no material nem na conversa — pedindo reescrita",
       "verificação: Checagem por modelo desligada na configuração — só as regras fixas conferiram a resposta",

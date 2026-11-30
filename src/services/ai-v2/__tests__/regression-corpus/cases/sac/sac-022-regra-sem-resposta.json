@@ -84,7 +84,10 @@
       "expect": {
         "outcome": "silent",
         "appliedRuleId": "regra-silencio",
-        "modelCalls": []
+        "modelCalls": [],
+        "executedActions": [
+          "no_reply"
+        ]
       }
     }
   ]

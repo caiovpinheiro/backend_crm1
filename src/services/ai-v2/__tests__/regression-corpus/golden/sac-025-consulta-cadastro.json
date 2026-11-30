@@ -14,6 +14,11 @@
     "tools": [
       "search_crm_records"
     ],
+    "offeredTools": [
+      "knowledge_search",
+      "search_crm_records"
+    ],
+    "lookups": [],
     "guards": [
       "verificação: Checagem por modelo desligada na configuração — só as regras fixas conferiram a resposta"
     ],

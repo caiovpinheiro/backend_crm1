@@ -18,6 +18,10 @@
       "discarded": []
     },
     "tools": [],
+    "offeredTools": [
+      "knowledge_search"
+    ],
+    "lookups": [],
     "guards": [
       "limites: Limite de parada atingido: limite de mensagens sem sentido → handoff",
       "limites: Limite de parada atingido: limite de mensagens sem sentido → handoff"

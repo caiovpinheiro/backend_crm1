@@ -73,7 +73,8 @@
       "message": "Preciso de ajuda com outra coisa, quero trocar meu plano",
       "expect": {
         "outcome": "handoff",
-        "modelCalls": []
+        "modelCalls": [],
+        "handoff": true
       }
     }
   ]

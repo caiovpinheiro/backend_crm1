@@ -14,6 +14,10 @@
     "tools": [
       "knowledge_search"
     ],
+    "offeredTools": [
+      "knowledge_search"
+    ],
+    "lookups": [],
     "guards": [
       "verificação: Checagem por modelo: # afirmação(ões) sem fonte — …",
       "verificação: Resposta cita … (afirmação que não está nos materiais), que não está no material nem na conversa — pedindo reescrita",

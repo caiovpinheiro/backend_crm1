@@ -20,7 +20,7 @@ import { vi } from "vitest";
 
 import type { CorpusCase, CorpusTurn, DecisionRecord } from "./contract";
 import { createFakeDb } from "./fake-db";
-import { createScriptedLlm, deterministicEmbedding } from "./scripted-llm";
+import { classifyModelCall, createScriptedLlm, deterministicEmbedding } from "./scripted-llm";
 
 export const IDS = {
   org: "org-corpus",
@@ -67,6 +67,10 @@ type Capture = {
   executorActions: string[];
   executorDetails: string[];
   handoffs: Array<{ type: string; id: string | null }>;
+  /** Ferramentas oferecidas ao modelo na primeira chamada principal (decisão do motor). */
+  offeredTools: string[] | null;
+  /** Buscas que o próprio motor faz (pré-busca na base, produtos citados), com argumentos estruturais. */
+  lookups: string[];
   dealsCreated: number;
   distributions: number;
   logs: Array<Record<string, unknown>>;
@@ -75,7 +79,7 @@ type Capture = {
 };
 
 function emptyCapture(): Capture {
-  return { sentTexts: 0, sentByActions: 0, executorActions: [], executorDetails: [], handoffs: [], dealsCreated: 0, distributions: 0, logs: [], trace: [], facts: {} };
+  return { sentTexts: 0, sentByActions: 0, executorActions: [], executorDetails: [], handoffs: [], offeredTools: null, lookups: [], dealsCreated: 0, distributions: 0, logs: [], trace: [], facts: {} };
 }
 
 export const session = {
@@ -94,7 +98,12 @@ export const session = {
 
 /** `@/services/ai/provider` */
 export const providerMock = {
-  generateWithTools: vi.fn(async (args: { system: string }) => session.llm.generate(args)),
+  generateWithTools: vi.fn(async (args: { system: string; tools?: Record<string, unknown> }) => {
+    if (session.cap.offeredTools === null && classifyModelCall(args.system) === "principal") {
+      session.cap.offeredTools = Object.keys(args.tools ?? {}).sort();
+    }
+    return session.llm.generate(args);
+  }),
   embedTexts: vi.fn(async (texts: string[]) => ({ embeddings: texts.map(deterministicEmbedding), tokens: 0 })),
   transcribeWithOpenAI: vi.fn(async () => {
     throw new Error("corpus: transcrição não simulada");
@@ -222,12 +231,34 @@ export const attendanceMock = {
   isAiAttendanceEnabled: vi.fn(async () => session.current?.aiAttendanceEnabled !== false),
 };
 
-/** `../tools`: buscas devolvem os fixtures do caso. */
+/**
+ * Assinatura estrutural de uma busca do motor: nº de documentos liberados,
+ * limite e similaridade mínima. A consulta em si não entra: é derivada do
+ * texto do cliente (comparar seria comparar texto).
+ */
+function lookupSignature(name: string, args: Record<string, unknown> | undefined): string {
+  const a = args ?? {};
+  const parts: string[] = [];
+  if (Array.isArray(a.allowedDocIds)) parts.push(`docs=${[...a.allowedDocIds].sort().join("|")}`);
+  if (Array.isArray(a.allowedIds)) parts.push(`allowedIds=${[...a.allowedIds].sort().join("|")}`);
+  if (typeof a.limit === "number") parts.push(`limit=${a.limit}`);
+  if (typeof a.minSimilarity === "number") parts.push(`minSimilarity=${a.minSimilarity}`);
+  if (typeof a.priceChannel === "string") parts.push(`priceChannel=${a.priceChannel}`);
+  return `${name}(${parts.join(",")})`;
+}
+
+/** `../tools`: buscas devolvem os fixtures do caso e ficam gravadas com a assinatura estrutural. */
 export const toolsMock = {
-  findV2ProductsNamedIn: vi.fn(async () => []),
+  findV2ProductsNamedIn: vi.fn(async (args?: Record<string, unknown>) => {
+    session.cap.lookups.push(lookupSignature("findV2ProductsNamedIn", args));
+    return [];
+  }),
   searchV2Products: vi.fn(async () => ({ items: session.current?.fixtures?.products ?? [], total: (session.current?.fixtures?.products ?? []).length })),
   searchV2CrmRecords: vi.fn(async () => ({ items: [], total: 0 })),
-  searchV2Knowledge: vi.fn(async () => session.current?.fixtures?.knowledge ?? []),
+  searchV2Knowledge: vi.fn(async (args?: Record<string, unknown>) => {
+    session.cap.lookups.push(lookupSignature("searchV2Knowledge", args));
+    return { query: String(args?.query ?? ""), chunks: session.current?.fixtures?.knowledge ?? [] };
+  }),
   listV2MessageModels: vi.fn(async () => []),
   describeV2MessageModels: vi.fn(async () => []),
   knowledgeChunksContaining: vi.fn(async () => []),
@@ -395,6 +426,8 @@ function buildRecord(result: { handoff: boolean; closed: boolean; error?: string
       discarded: Array.isArray(lastLog.discardedActions) ? (lastLog.discardedActions as Array<Record<string, unknown>>).map(actionDetail) : [],
     },
     tools: Array.isArray(lastLog.toolCalls) ? (lastLog.toolCalls as Array<{ toolName: string }>).map((t) => t.toolName) : [],
+    offeredTools: cap.offeredTools,
+    lookups: [...cap.lookups],
     guards: cap.trace.filter((t) => GUARD_CATEGORIES.has(t.step)).map((t) => `${t.step}: ${guardSignature(t.detail)}`),
     steps: compactSteps(cap.trace),
     stage: (stateRow?.stage as string | undefined) ?? (lastLog.stage as string | undefined) ?? null,

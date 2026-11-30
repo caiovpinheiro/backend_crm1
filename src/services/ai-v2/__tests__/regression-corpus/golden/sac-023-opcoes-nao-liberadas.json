@@ -16,6 +16,10 @@
       ]
     },
     "tools": [],
+    "offeredTools": [
+      "knowledge_search"
+    ],
+    "lookups": [],
     "guards": [],
     "steps": [
       "entrada",
