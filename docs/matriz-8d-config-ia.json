@@ -265,6 +265,7 @@
     "src/services/ai-v2/__tests__/grounding.test.ts",
     "src/services/ai-v2/__tests__/handoff-department.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
+    "src/services/ai-v2/__tests__/lineage-report.test.ts",
     "src/services/ai-v2/__tests__/listen-extract.test.ts",
     "src/services/ai-v2/__tests__/listen.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
@@ -298,6 +299,8 @@
     "src/services/ai-v2/__tests__/theme-semantic.test.ts",
     "src/services/ai-v2/__tests__/tools.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts",
+    "src/services/ai-v2/__tests__/version-lineage.integration.test.ts",
+    "src/services/ai-v2/__tests__/version-lineage.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts",
     "src/services/ai/__tests__/llm-retry.test.ts",
     "src/services/ai/__tests__/provider-retry.test.ts",
@@ -506,6 +509,7 @@
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts",
+    "src/services/ai-v2/__tests__/version-lineage.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts",
     "src/services/ai/__tests__/embed-cache.test.ts",
     "src/services/ai/__tests__/provider-json-mode.test.ts",
@@ -632,6 +636,8 @@
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts",
+    "src/services/ai-v2/__tests__/version-lineage.integration.test.ts",
+    "src/services/ai-v2/__tests__/version-lineage.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
    ],
    "1_existencia": {
@@ -2003,7 +2009,8 @@
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
     "src/services/ai-v2/__tests__/theme-semantic.test.ts",
-    "src/services/ai-v2/__tests__/unit.test.ts"
+    "src/services/ai-v2/__tests__/unit.test.ts",
+    "src/services/ai-v2/__tests__/version-lineage.integration.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -2081,7 +2088,8 @@
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
     "src/services/ai-v2/__tests__/theme-semantic.test.ts",
-    "src/services/ai-v2/__tests__/unit.test.ts"
+    "src/services/ai-v2/__tests__/unit.test.ts",
+    "src/services/ai-v2/__tests__/version-lineage.integration.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -2154,7 +2162,8 @@
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
     "src/services/ai-v2/__tests__/theme-semantic.test.ts",
-    "src/services/ai-v2/__tests__/unit.test.ts"
+    "src/services/ai-v2/__tests__/unit.test.ts",
+    "src/services/ai-v2/__tests__/version-lineage.integration.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -8975,7 +8984,8 @@
     "src/services/ai-v2/actions-report.ts",
     "src/services/ai-v2/agenda-worker.ts",
     "src/services/ai-v2/engine.ts",
-    "src/services/ai-v2/feedback.ts"
+    "src/services/ai-v2/feedback.ts",
+    "src/services/ai-v2/version-lineage.ts"
    ],
    "papeis": [
     "decisao",
@@ -8991,7 +9001,8 @@
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/reset-total.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
-    "src/services/ai-v2/__tests__/test-tools.test.ts"
+    "src/services/ai-v2/__tests__/test-tools.test.ts",
+    "src/services/ai-v2/__tests__/version-lineage.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -9003,7 +9014,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/engine.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/engine.ts, src/services/ai-v2/version-lineage.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -16038,6 +16049,7 @@
     "src/services/ai-v2/__tests__/handoff-explanation-r4.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/interactive.test.ts",
+    "src/services/ai-v2/__tests__/lineage-report.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/message-adapt.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/contract.ts",
