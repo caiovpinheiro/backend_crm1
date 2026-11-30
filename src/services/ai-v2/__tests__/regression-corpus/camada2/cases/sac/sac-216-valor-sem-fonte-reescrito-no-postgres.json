@@ -1,0 +1,12 @@
+{
+  "id": "sac-216-valor-sem-fonte-reescrito-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Resposta com valor sem fonte é reescrita (Postgres real)",
+  "replays": "sac-016-valor-sem-fonte-reescrito",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

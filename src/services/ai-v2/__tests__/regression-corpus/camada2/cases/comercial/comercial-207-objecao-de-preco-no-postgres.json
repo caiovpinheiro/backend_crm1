@@ -1,0 +1,12 @@
+{
+  "id": "comercial-207-objecao-de-preco-no-postgres",
+  "layer": 2,
+  "operation": "comercial",
+  "title": "Pergunta o preço, acha caro: objeção registrada na memória, sem desconto inventado (Postgres real)",
+  "replays": "comercial-007-objecao-de-preco",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

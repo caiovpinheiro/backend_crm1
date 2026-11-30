@@ -206,6 +206,8 @@ model Organization {
   webchatConversationRefs  WebchatConversationRef[]
   whatsAppGroupMembers     WhatsAppGroupMember[]
   whatsAppGroupMessages    WhatsAppGroupMessage[]
+  aiSimpleConversationStates AISimpleConversationState[]
+  aiSimpleTurnLogs         AISimpleTurnLog[]
 
   @@index([status])
   @@map("organizations")
@@ -3295,6 +3297,8 @@ model Conversation {
   tabulationId String?
   tabulation   Tabulation? @relation(fields: [tabulationId], references: [id], onDelete: SetNull)
   automationSessionExpiryClaims AutomationSessionExpiryClaim[]
+  aiSimpleConversationState AISimpleConversationState?
+  aiSimpleTurnLogs          AISimpleTurnLog[]
 
   /// Identidade confirmada pela IA: entidade (contact/deal/company...), id do registro,
   /// referência amigável e campo/origem. Null enquanto não identificado.
@@ -5519,6 +5523,8 @@ model AIAgentConfig {
   runs          AIAgentRun[]
   configAudits  AIAgentConfigAudit[]
   versions      AIAgentConfigVersion[]
+  aiSimpleConversationStates AISimpleConversationState[]
+  aiSimpleTurnLogs           AISimpleTurnLog[]
 
   @@index([organizationId])
   @@index([organizationId, active])
@@ -5826,6 +5832,10 @@ model AISimpleConversationState {
   createdAt                DateTime      @default(now())
   updatedAt                DateTime      @updatedAt
 
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  conversation Conversation       @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  agent        AIAgentConfig      @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
   @@index([organizationId])
   @@index([agentId])
   @@index([conversationId])
@@ -5854,6 +5864,10 @@ model AISimpleTurnLog {
   /// diagnóstico gerado (o que corrigir na config ou pedir ao dev).
   feedback          Json?
   createdAt         DateTime      @default(now())
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  conversation Conversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  agent        AIAgentConfig @relation(fields: [agentId], references: [id], onDelete: Cascade)
 
   @@index([organizationId])
   @@index([conversationId])

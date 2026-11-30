@@ -1,0 +1,12 @@
+{
+  "id": "triagem-210-variavel-coletada-no-postgres",
+  "layer": 2,
+  "operation": "triagem",
+  "title": "Modelo grava variável da conversa (Postgres real)",
+  "replays": "triagem-010-variavel-coletada",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

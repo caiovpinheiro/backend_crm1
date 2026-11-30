@@ -1,0 +1,12 @@
+{
+  "id": "comercial-209-decidido-avanca-no-postgres",
+  "layer": 2,
+  "operation": "comercial",
+  "title": "Decidido: avança o negócio e envia o formulário de cadastro (Postgres real)",
+  "replays": "comercial-009-decidido-avanca",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

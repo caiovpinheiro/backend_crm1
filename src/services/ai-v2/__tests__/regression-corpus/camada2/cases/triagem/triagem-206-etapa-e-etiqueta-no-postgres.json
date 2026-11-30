@@ -1,0 +1,12 @@
+{
+  "id": "triagem-206-etapa-e-etiqueta-no-postgres",
+  "layer": 2,
+  "operation": "triagem",
+  "title": "Move etapa e etiqueta permitidas; etiqueta fora da lista é descartada (Postgres real)",
+  "replays": "triagem-006-etapa-e-etiqueta",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

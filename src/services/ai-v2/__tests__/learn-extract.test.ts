@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildTranscript, isSuccess, parseAnalysis, parseDocs, searchTerms, speaker } from "@/services/ai-v2/learn-extract";
+import { LEARN_WHO_DEFAULT, buildTranscript, isSuccess, parseAnalysis, parseDocs, parseLearnWho, searchTerms, speaker } from "@/services/ai-v2/learn-extract";
 
 const at = new Date("2026-09-01T12:00:00Z");
 
@@ -86,5 +86,19 @@ describe("parseDocs", () => {
     expect(docs.map((d) => d.title)).toEqual(["Caminho A", "B", "C"]);
     expect(docs[0].basedOn).toEqual([1, 2]);
     expect(parseDocs({}, 2)).toEqual([]);
+  });
+});
+
+describe("parseLearnWho (E0.7c)", () => {
+  it("padrão é só a equipe; a IA só entra quando pedida", () => {
+    expect(LEARN_WHO_DEFAULT).toBe("human");
+    expect(parseLearnWho(undefined)).toBe("human");
+    expect(parseLearnWho(null)).toBe("human");
+    expect(parseLearnWho("")).toBe("human");
+    expect(parseLearnWho("ambos")).toBe("human");
+    expect(parseLearnWho(1)).toBe("human");
+    expect(parseLearnWho("both")).toBe("both");
+    expect(parseLearnWho("agent")).toBe("agent");
+    expect(parseLearnWho("human")).toBe("human");
   });
 });

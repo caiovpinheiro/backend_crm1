@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { requireAuth, requirePermission, runInSessionContext } from "@/lib/auth-helpers";
 import { listLearnRuns, listLearnTabulations, startLearnRun } from "@/services/ai-v2/learn";
-import type { LearnParams } from "@/services/ai-v2/learn-extract";
+import { parseLearnWho, type LearnParams } from "@/services/ai-v2/learn-extract";
 import { getLogger } from "@/lib/logger";
 
 const log = getLogger("api/ai-agents-v2/[id]/learn");
@@ -15,7 +15,7 @@ function parseParams(body: Record<string, unknown>): LearnParams | null {
     topic,
     days: days === 30 || days === 180 ? days : 90,
     tabulationIds: Array.isArray(body.tabulationIds) ? body.tabulationIds.filter((t): t is string => typeof t === "string").slice(0, 50) : [],
-    who: body.who === "human" || body.who === "agent" ? body.who : "both",
+    who: parseLearnWho(body.who),
     onlyResolved: body.onlyResolved !== false,
   };
 }

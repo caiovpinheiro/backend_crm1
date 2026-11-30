@@ -8,6 +8,18 @@ import { maskEvidenceText } from "./feedback-extract";
 
 export type LearnWho = "human" | "agent" | "both";
 
+/**
+ * Padrão: só as falas da equipe. Aprender com as respostas da própria IA
+ * realimenta o que ela já faz (inclusive erros); ela só entra quando pedida
+ * de forma explícita (`agent` ou `both`).
+ */
+export const LEARN_WHO_DEFAULT: LearnWho = "human";
+
+/** Valor vindo do cliente HTTP: só os três aceitos; qualquer outro, o padrão. */
+export function parseLearnWho(v: unknown): LearnWho {
+  return v === "human" || v === "agent" || v === "both" ? v : LEARN_WHO_DEFAULT;
+}
+
 export type LearnParams = {
   /** Assunto em palavras do usuário (ex.: o processo que ele quer documentar). */
   topic: string;

@@ -1,0 +1,19 @@
+{
+  "_sobre": "Agregados de produção usados como denominador da cobertura do corpus (E1.0). Só contagens; nenhum texto de mensagem nem dado pessoal. Fonte: tabela ai_simple_turn_logs (log de turno do motor), leitura por psql service=crm_leitura. Janela: [2026-10-31 00:00, 2026-11-30 00:00) no fuso de Brasília. População: todos os turnos do motor de agentes, 7 agentes ativos. Atualizar com a mesma consulta descrita no README.",
+  "janela": { "inicio": "2026-10-31T00:00:00-03:00", "fim": "2026-11-30T00:00:00-03:00" },
+  "turnos": 96939,
+  "turnosTransferidos": 21648,
+  "agentesAtivos": 7,
+  "dimensoes": {
+    "handoffCause": { "model": 10090, "direct_theme": 6963, "rule": 2253, "identification": 1209, "human_request": 647, "limit": 173, "tried_and_failed": 97, "(sem causa)": 73, "verification": 67, "error": 56, "message_model_not_allowed": 11, "sentiment": 6, "no_source": 3 },
+    "executedAction": { "move_stage": 14724, "ask_with_options": 10639, "send_whatsapp_flow": 7310, "update_field": 6947, "add_tag": 6917, "set_variable": 5698, "handoff": 4191, "no_reply": 2985, "send_message": 1139, "send_message_model": 696, "close_conversation": 580, "send_product": 52, "add_note": 14, "schedule_message": 3 },
+    "discardedAction": { "no_reply": 2417, "send_message_model": 11, "ask_with_options": 1 },
+    "themeMethod": { "(sem fato)": 38171, "trigger": 23563, "kept": 13436, "semantic": 11479, "none": 6722, "model": 3568 },
+    "stage": { "active": 83557, "closed": 6593, "idle": 4511, "identifying": 2277, "confirming": 1 },
+    "sendBlocked": { "superseded": 381, "near_duplicate": 153, "unassigned": 2, "assignee_changed": 1 },
+    "verification": { "rewritten": 2494, "forcedHandoff": 67 },
+    "tool": { "knowledge_search": 23870, "search_crm_records": 268, "search_products": 117, "list_message_models": 54, "x": 2, "none": 1 },
+    "outcome": { "reply": 53605, "handoff": 21648, "silent": 13621, "close": 8065 },
+    "appliedRule": { "false": 78454, "true": 18485 }
+  }
+}

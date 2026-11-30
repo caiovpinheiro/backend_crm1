@@ -1,0 +1,60 @@
+name: Cross-org integration
+
+# E2.2b: teste cruzado entre duas organizações sintéticas num Postgres efêmero
+# (schema por `prisma db push`). Só CI: sem build, sem deploy, sem segredo.
+# Banco descartável do container do runner; nenhum dado real.
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+concurrency:
+  group: cross-org-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cross-org:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: crm_e22b_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d crm_e22b_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/crm_e22b_test
+      CROSSORG_SYNTHETIC_DB: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Schema no Postgres efêmero
+        run: npx prisma db push --skip-generate --accept-data-loss
+      - name: Teste cruzado
+        run: |
+          set -o pipefail
+          CROSSORG_REPORT="$RUNNER_TEMP/cross-org.md" npx vitest run src/services/__tests__/cross-org.integration.test.ts 2>&1 | tee /tmp/crossorg.log
+      - name: Resumo
+        if: always()
+        run: |
+          {
+            echo "### E2.2b: teste cruzado entre organizações"
+            echo '```'
+            grep -E "Test Files|Tests  " /tmp/crossorg.log | tail -2 || true
+            echo '```'
+            if [ -f "$RUNNER_TEMP/cross-org.md" ]; then cat "$RUNNER_TEMP/cross-org.md"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
