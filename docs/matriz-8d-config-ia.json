@@ -118,6 +118,9 @@
     "src/app/api/startup-cache-routes.test.ts",
     "src/app/api/users/[id]/sessions/revoke/route.test.ts",
     "src/app/api/users/route.test.ts",
+    "src/app/api/webhooks/stripe/__tests__/route.effects-matrix.integration.test.ts",
+    "src/app/api/webhooks/stripe/__tests__/route.integration.test.ts",
+    "src/app/api/webhooks/stripe/__tests__/route.redis.integration.test.ts",
     "src/app/api/whatsapp-groups/[id]/attachments/__tests__/route.test.ts",
     "src/app/api/whatsapp-groups/[id]/company/__tests__/route.test.ts",
     "src/app/api/whatsapp-groups/[id]/messages/[messageId]/reaction/__tests__/route.test.ts",
@@ -10545,6 +10548,8 @@
     "src/app/api/presence/join/route.test.ts",
     "src/app/api/profile/route.test.ts",
     "src/app/api/users/[id]/sessions/revoke/route.test.ts",
+    "src/app/api/webhooks/stripe/__tests__/route.effects-matrix.integration.test.ts",
+    "src/app/api/webhooks/stripe/__tests__/route.integration.test.ts",
     "src/lib/auth/session-renewal.test.ts",
     "src/services/__tests__/activity-alerts.test.ts",
     "src/services/__tests__/activity-comments.test.ts",
@@ -14513,6 +14518,7 @@
     "decisao"
    ],
    "testes": [
+    "src/app/api/webhooks/stripe/__tests__/stripe-test-kit.ts",
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
@@ -14526,7 +14532,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/__tests__/field-mask.test.ts, src/services/ai-v2/__tests__/config-validators.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/webhooks/stripe/__tests__/stripe-test-kit.ts, src/lib/ai-v2/__tests__/field-mask.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16600,6 +16606,7 @@
     "src/app/api/sse/messages/route.limit.test.ts",
     "src/app/api/sse/messages/route.test.ts",
     "src/app/api/users/[id]/sessions/revoke/route.test.ts",
+    "src/app/api/webhooks/stripe/__tests__/route.integration.test.ts",
     "src/lib/__tests__/transfer-distribution.test.ts",
     "src/lib/ai-v2/liveness/liveness.test.ts",
     "src/lib/api-auth.revoked.test.ts",
