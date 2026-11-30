@@ -75,6 +75,8 @@ export type AgendaOutcome =
   | "daily_cap"
   | "superseded"
   | "agent_off"
+  /** Retida pelo kill switch de envio proativo além da validade (E0.1): não enviada. */
+  | "proactive_hold_expired"
   | "channel"
   | "not_allowed"
   | "late"

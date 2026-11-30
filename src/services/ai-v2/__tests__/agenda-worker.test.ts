@@ -21,6 +21,9 @@ type Db = {
 };
 
 const mocks = vi.hoisted(() => ({
+  // Kill switch de envio proativo (E0.1): null = chave ausente (liberado).
+  killSwitch: null as string | null,
+  settingFindFirst: vi.fn(async (_a: Record<string, unknown>) => null as { value: string } | null),
   db: {} as Db,
   claims: new Map<string, number>(),
   exec: [] as Array<{ sql: string; params: unknown[] }>,
@@ -54,6 +57,7 @@ function queryRaw(sql: string): unknown[] {
 
 vi.mock("@/lib/prisma-base", () => ({
   prismaBase: {
+    organizationSetting: { findFirst: (a: Record<string, unknown>) => mocks.settingFindFirst(a).then((r) => r ?? (mocks.killSwitch === null ? null : { value: mocks.killSwitch })) },
     $queryRawUnsafe: vi.fn(async (sql: string) => queryRaw(sql)),
     $executeRawUnsafe: vi.fn(async (sql: string, ...params: unknown[]) => {
       mocks.exec.push({ sql, params });
@@ -369,5 +373,145 @@ describe("worker da agenda", () => {
     await processAgendaV2(NOW);
     expect(mocks.sendText).not.toHaveBeenCalled();
     expect(lastFinish()).toMatchObject({ status: "CANCELLED", outcome: "stage_changed" });
+  });
+});
+
+describe("worker da agenda — kill switch de envio proativo (E0.1)", () => {
+  const rescheduled = () =>
+    mocks.exec.filter((e) => e.sql.includes(`SET "status" = 'PENDING', "dueAt" = $2`));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.exec.length = 0;
+    mocks.claims.clear();
+    mocks.killSwitch = null;
+    resetAgendaTableCheckForTest();
+    setDb();
+  });
+
+  it("acionado: nada sai, a linha volta a PENDING em 5 min (não cancela, não falha)", async () => {
+    mocks.killSwitch = "true";
+    expect(await processAgendaV2(NOW)).toMatchObject({ sent: 0, cancelled: 0 });
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(mocks.sendTemplate).not.toHaveBeenCalled();
+    expect(lastFinish()).toBeNull();
+    expect(rescheduled()).toHaveLength(1);
+    expect((rescheduled()[0].params[1] as Date).getTime()).toBe(NOW.getTime() + 5 * 60_000);
+  });
+
+  it("leitura da chave falha: retém (falha fechada)", async () => {
+    mocks.settingFindFirst.mockRejectedValueOnce(new Error("db down"));
+    await processAgendaV2(NOW);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(rescheduled()).toHaveLength(1);
+  });
+
+  it("valor desconhecido na chave: retém", async () => {
+    mocks.killSwitch = "sim";
+    await processAgendaV2(NOW);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(rescheduled()).toHaveLength(1);
+  });
+
+  it("retirado (\"false\"): envia normalmente", async () => {
+    mocks.killSwitch = "false";
+    expect(await processAgendaV2(NOW)).toMatchObject({ sent: 1 });
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+  });
+
+  it("acionado no meio do despacho (texto): o provedor recusa e a linha é reagendada, não marcada como falha", async () => {
+    const { ProactiveSendHeldError } = await import("@/lib/proactive-send-guard");
+    mocks.sendText.mockRejectedValueOnce(new ProactiveSendHeldError("agenda", "stopped"));
+    await processAgendaV2(NOW);
+    expect(lastFinish()).toBeNull();
+    expect(rescheduled()).toHaveLength(1);
+  });
+
+  it("acionado no meio do despacho (modelo): idem", async () => {
+    setDb({ conv: { ...mocks.db.conv!, last_inbound_at: ago(30 * HOUR) } });
+    mocks.sendTemplate.mockResolvedValueOnce({ ok: false, error: "PROACTIVE_SENDS_STOPPED" });
+    await processAgendaV2(NOW);
+    expect(mocks.sendTemplate.mock.calls[0][0]).toMatchObject({ proactiveOrigin: "agenda" });
+    expect(lastFinish()).toBeNull();
+    expect(rescheduled()).toHaveLength(1);
+  });
+
+  it("o despacho roda dentro do escopo proativo \"agenda\" (o provedor relê a chave)", async () => {
+    const { currentProactiveSendScope } = await import("@/lib/proactive-send-guard");
+    let seen: unknown = null;
+    mocks.sendText.mockImplementationOnce(async () => {
+      seen = currentProactiveSendScope();
+      return { sent: true };
+    });
+    await processAgendaV2(NOW);
+    expect(seen).toEqual({ origin: "agenda", organizationId: "org-1" });
+  });
+
+  it("cada passada relê a chave no banco: retirar libera já na passada seguinte", async () => {
+    mocks.killSwitch = "true";
+    await processAgendaV2(NOW);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    mocks.killSwitch = "false";
+    mocks.claims.clear();
+    await processAgendaV2(NOW);
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("worker da agenda — validade da retenção (E0.1, ajuste do dono)", () => {
+  const holdWrites = () => mocks.exec.filter((e) => e.sql.includes(`"lastError" = $3`) && e.sql.includes(`SET "status" = 'PENDING'`));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.exec.length = 0;
+    mocks.claims.clear();
+    mocks.killSwitch = null;
+    resetAgendaTableCheckForTest();
+    setDb();
+  });
+
+  it("1ª retenção grava quando começou; as seguintes mantêm o mesmo início", async () => {
+    mocks.killSwitch = "true";
+    await processAgendaV2(NOW);
+    expect(holdWrites()[0].params[2]).toBe(`proactive_hold_since=${NOW.toISOString()}`);
+
+    mocks.exec.length = 0;
+    mocks.claims.clear();
+    const since = new Date(NOW.getTime() - 3 * HOUR);
+    setDb({ due: [dueRow({ lastError: `proactive_hold_since=${since.toISOString()}` })] });
+    await processAgendaV2(NOW);
+    expect(holdWrites()[0].params[2]).toBe(`proactive_hold_since=${since.toISOString()}`);
+  });
+
+  it("retida há mais de 24 h (padrão): cancelada com motivo, não enviada", async () => {
+    mocks.killSwitch = "true";
+    setDb({ due: [dueRow({ lastError: `proactive_hold_since=${new Date(NOW.getTime() - 25 * HOUR).toISOString()}` })] });
+    expect(await processAgendaV2(NOW)).toMatchObject({ sent: 0, cancelled: 1 });
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(lastFinish()).toMatchObject({ status: "CANCELLED", outcome: "proactive_hold_expired" });
+  });
+
+  it("liberada a chave: linha retida há mais da validade NÃO sai na passada seguinte (sem lote de vencidas)", async () => {
+    setDb({ due: [dueRow({ lastError: `proactive_hold_since=${new Date(NOW.getTime() - 30 * HOUR).toISOString()}` })] });
+    await processAgendaV2(NOW);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(lastFinish()).toMatchObject({ status: "CANCELLED", outcome: "proactive_hold_expired" });
+  });
+
+  it("liberada a chave: linha retida dentro da validade sai normalmente", async () => {
+    setDb({ due: [dueRow({ lastError: `proactive_hold_since=${new Date(NOW.getTime() - 2 * HOUR).toISOString()}` })] });
+    expect(await processAgendaV2(NOW)).toMatchObject({ sent: 1 });
+  });
+
+  it("validade da org (proactive.holdMaxHours = 2) vale dentro do teto", async () => {
+    mocks.killSwitch = "true";
+    mocks.settingFindFirst.mockImplementation(async (a: Record<string, unknown>) => {
+      const key = (a as { where: { key: string } }).where.key;
+      return key === "proactive.holdMaxHours" ? { value: "2" } : { value: "true" };
+    });
+    setDb({ due: [dueRow({ lastError: `proactive_hold_since=${new Date(NOW.getTime() - 3 * HOUR).toISOString()}` })] });
+    expect(await processAgendaV2(NOW)).toMatchObject({ cancelled: 1 });
+    mocks.settingFindFirst.mockReset();
+    mocks.settingFindFirst.mockImplementation(async () => null);
   });
 });

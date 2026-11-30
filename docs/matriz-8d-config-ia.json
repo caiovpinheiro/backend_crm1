@@ -83,6 +83,7 @@
     "src/app/api/dashboard/layout/import/route.test.ts",
     "src/app/api/dashboard/layout/route.test.ts",
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
+    "src/app/api/deals/[id]/messages/route.proactive.test.ts",
     "src/app/api/deals/[id]/product-message/__tests__/route.test.ts",
     "src/app/api/deals/[id]/products/__tests__/route-grade.test.ts",
     "src/app/api/deals/[id]/route.stage-move.test.ts",
@@ -169,6 +170,9 @@
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
     "src/lib/meta-whatsapp/template-header-media-original.test.ts",
     "src/lib/prisma-tenant-helpers.test.ts",
+    "src/lib/proactive-send-coverage.test.ts",
+    "src/lib/proactive-send-queue.redis.test.ts",
+    "src/lib/queue-proactive-mark.test.ts",
     "src/lib/rate-limit-auth-hard.test.ts",
     "src/lib/realtime-contract.test.ts",
     "src/lib/safe-fetch.test.ts",
@@ -214,6 +218,7 @@
     "src/services/__tests__/deal-search-sql.test.ts",
     "src/services/__tests__/deals-move-board.test.ts",
     "src/services/__tests__/deals-terminal-stage-backfill.test.ts",
+    "src/services/__tests__/manager-notify-proactive-kill-switch.test.ts",
     "src/services/__tests__/outbound-interactive-image-header.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/__tests__/painel-agents.test.ts",
@@ -227,6 +232,7 @@
     "src/services/__tests__/product-messages-buttons.test.ts",
     "src/services/__tests__/product-messages-grade-variable.test.ts",
     "src/services/__tests__/product-messages-main-option.test.ts",
+    "src/services/__tests__/scheduled-messages-proactive-kill-switch.test.ts",
     "src/services/__tests__/small-table-caches.query-count.test.ts",
     "src/services/__tests__/tabulation-actor.test.ts",
     "src/services/__tests__/whatsapp-groups-media.test.ts",
@@ -323,6 +329,8 @@
     "src/test-setup/fake-db.ts",
     "src/test-setup/inbox-fixture.ts",
     "src/test-setup/io-probe.ts",
+    "src/workers/__tests__/campaign-proactive-kill-switch.test.ts",
+    "src/workers/__tests__/send-queues-proactive-retry.test.ts",
     "src/workers/baileys/__tests__/group-media.test.ts",
     "src/workers/graceful-shutdown.test.ts"
    ],
@@ -354,9 +362,11 @@
     "src/app/api/conversations/query-count.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
+    "src/lib/proactive-send-coverage.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-template-url-button.test.ts",
+    "src/services/__tests__/missed-call-offer-proactive-kill-switch.test.ts",
     "src/services/__tests__/outbound-interactive-image-header.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/__tests__/painel-volume-partition.test.ts",
@@ -709,6 +719,8 @@
     "src/lib/meta-whatsapp/template-header-media-original.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
+    "src/services/__tests__/automation-proactive-kill-switch.test.ts",
+    "src/services/__tests__/manager-notify-proactive-kill-switch.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
@@ -818,6 +830,9 @@
    ],
    "testes": [
     "src/services/__tests__/automation-course-reload.test.ts",
+    "src/services/__tests__/automation-proactive-kill-switch.test.ts",
+    "src/services/__tests__/manager-notify-proactive-kill-switch.test.ts",
+    "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
     "src/services/ai-v2/__tests__/deal-selection.test.ts",
@@ -836,7 +851,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/__tests__/automation-course-reload.test.ts, src/services/ai-v2/__tests__/config-validators.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/__tests__/automation-course-reload.test.ts, src/services/__tests__/automation-proactive-kill-switch.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -1014,6 +1029,7 @@
     "src/services/distribution/__tests__/scenario-academico-ganho.test.ts",
     "src/test-setup/fake-db.ts",
     "src/test-setup/inbox-fixture.ts",
+    "src/workers/__tests__/send-queues-proactive-retry.test.ts",
     "src/workers/baileys/__tests__/lid-resolve-sender.test.ts"
    ],
    "1_existencia": {
@@ -1260,6 +1276,7 @@
    ],
    "testes": [
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
+    "src/app/api/deals/[id]/messages/route.proactive.test.ts",
     "src/app/api/me/bootstrap/v2.test.ts",
     "src/app/api/pipelines/[id]/board/route.test.ts",
     "src/app/api/public/webchat/__tests__/routes.test.ts",
@@ -1307,7 +1324,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/custom-fields/route.test.ts, src/app/api/me/bootstrap/v2.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/custom-fields/route.test.ts, src/app/api/deals/[id]/messages/route.proactive.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -1339,6 +1356,7 @@
    ],
    "testes": [
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
+    "src/app/api/deals/[id]/messages/route.proactive.test.ts",
     "src/app/api/deals/[id]/product-message/__tests__/route.test.ts",
     "src/app/api/deals/[id]/route.stage-move.test.ts",
     "src/app/api/deals/[id]/route.test.ts",
@@ -1374,7 +1392,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/custom-fields/route.test.ts, src/app/api/deals/[id]/product-message/__tests__/route.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/custom-fields/route.test.ts, src/app/api/deals/[id]/messages/route.proactive.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -1551,6 +1569,7 @@
     "src/lib/meta-webhook/__tests__/messaging-payload.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
+    "src/lib/proactive-send-coverage.test.ts",
     "src/lib/realtime-contract.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
@@ -3690,10 +3709,12 @@
    "testes": [
     "src/app/api/distribution/leads/participants/[userId]/eligibility/route.test.ts",
     "src/lib/__tests__/automation-condition-channel-number.test.ts",
+    "src/lib/proactive-send-coverage.test.ts",
     "src/lib/webchat/__tests__/automation-conditions.test.ts",
     "src/lib/webchat/__tests__/v2-config.test.ts",
     "src/lib/webchat/s2s/__tests__/ingress.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
+    "src/services/__tests__/email-rules-proactive-kill-switch.test.ts",
     "src/services/ai-v2/__tests__/claim-check.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
@@ -3782,10 +3803,12 @@
    ],
    "testes": [
     "src/app/api/distribution/leads/participants/[userId]/eligibility/route.test.ts",
+    "src/lib/proactive-send-coverage.test.ts",
     "src/lib/webchat/__tests__/automation-conditions.test.ts",
     "src/lib/webchat/__tests__/v2-config.test.ts",
     "src/lib/webchat/s2s/__tests__/ingress.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
+    "src/services/__tests__/email-rules-proactive-kill-switch.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -3815,7 +3838,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/distribution/leads/participants/[userId]/eligibility/route.test.ts, src/lib/webchat/__tests__/automation-conditions.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/distribution/leads/participants/[userId]/eligibility/route.test.ts, src/lib/proactive-send-coverage.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -3862,6 +3885,7 @@
    ],
    "testes": [
     "src/lib/__tests__/automation-condition-channel-number.test.ts",
+    "src/lib/proactive-send-coverage.test.ts",
     "src/lib/webchat/__tests__/automation-conditions.test.ts",
     "src/lib/webchat/s2s/__tests__/ingress.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
@@ -3895,7 +3919,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/__tests__/automation-condition-channel-number.test.ts, src/lib/webchat/__tests__/automation-conditions.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/__tests__/automation-condition-channel-number.test.ts, src/lib/proactive-send-coverage.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -4213,6 +4237,7 @@
     "prompt"
    ],
    "testes": [
+    "src/lib/proactive-send-coverage.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
@@ -4232,7 +4257,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-policy.test.ts, src/services/ai-v2/__tests__/config-validators.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/proactive-send-coverage.test.ts, src/services/ai-v2/__tests__/config-policy.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -4272,6 +4297,7 @@
     "src/app/api/conversations/[id]/actions/route.assign-events.test.ts",
     "src/app/api/product-messages/__tests__/buttons.test.ts",
     "src/lib/ai-v2/liveness/liveness.test.ts",
+    "src/lib/proactive-send-coverage.test.ts",
     "src/services/__tests__/conversation-visibility.test.ts",
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/product-message-buttons.test.ts",
@@ -4336,6 +4362,7 @@
    "testes": [
     "src/app/api/channels/[id]/webchat-secrets/__tests__/route.test.ts",
     "src/app/api/product-messages/__tests__/buttons.test.ts",
+    "src/lib/proactive-send-coverage.test.ts",
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/product-message-buttons.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
@@ -6309,8 +6336,10 @@
     "src/lib/meta-media-access.test.ts",
     "src/lib/meta-referral.test.ts",
     "src/lib/meta-whatsapp/__tests__/client-interactive-header.test.ts",
+    "src/lib/meta-whatsapp/client-proactive-guard.test.ts",
     "src/lib/meta-whatsapp/template-header-media-original.test.ts",
     "src/lib/meta-whatsapp/template-header-media.test.ts",
+    "src/lib/proactive-send-coverage.test.ts",
     "src/lib/public-media-url.test.ts",
     "src/lib/safe-fetch.test.ts",
     "src/lib/storage-object-access.test.ts",
@@ -6550,6 +6579,7 @@
     "src/app/api/storage/[...path]/route.test.ts",
     "src/lib/meta-referral.test.ts",
     "src/lib/meta-whatsapp/__tests__/client-interactive-header.test.ts",
+    "src/lib/meta-whatsapp/client-proactive-guard.test.ts",
     "src/lib/meta-whatsapp/template-header-media-original.test.ts",
     "src/lib/meta-whatsapp/template-header-media.test.ts",
     "src/lib/storage/local.reuse.test.ts",
@@ -8990,6 +9020,7 @@
    ],
    "testes": [
     "src/lib/audio-convert.test.ts",
+    "src/lib/proactive-send-coverage.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/publish-guard-static.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
@@ -9000,7 +9031,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/audio-convert.test.ts, src/services/ai-v2/__tests__/llm.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/audio-convert.test.ts, src/lib/proactive-send-coverage.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -10019,6 +10050,7 @@
     "src/lib/mcp/tools-conversations.test.ts",
     "src/lib/meta-webhook/__tests__/messaging-payload.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
+    "src/lib/proactive-send-queue.redis.test.ts",
     "src/lib/realtime-contract.test.ts",
     "src/lib/webchat/__tests__/ai-context.test.ts",
     "src/lib/webchat/__tests__/automation-conditions.test.ts",
@@ -10038,7 +10070,9 @@
     "src/services/__tests__/conversation-transfer-board.test.ts",
     "src/services/__tests__/deals-move-board.test.ts",
     "src/services/__tests__/deals-terminal-stage-backfill.test.ts",
+    "src/services/__tests__/email-webchat-proactive-guard.test.ts",
     "src/services/__tests__/intentional-duplicate.test.ts",
+    "src/services/__tests__/missed-call-offer-proactive-kill-switch.test.ts",
     "src/services/__tests__/outbound-interactive-image-header.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/__tests__/painel-funnel-flows.test.ts",
@@ -10056,6 +10090,7 @@
     "src/services/ai-v2/__tests__/reset-total.test.ts",
     "src/services/ai/__tests__/send-agent-message-webchat.test.ts",
     "src/services/ai/__tests__/stuck-inbound-sweep.test.ts",
+    "src/workers/__tests__/send-queues-proactive-retry.test.ts",
     "src/workers/baileys/baileys-session.test.ts",
     "src/workers/baileys/contact-typing.test.ts"
    ],
@@ -10415,6 +10450,7 @@
     "src/app/api/scheduled-messages/route.test.ts",
     "src/app/api/server-timing-routes.test.ts",
     "src/app/api/settings/api-tokens/route.test.ts",
+    "src/app/api/settings/proactive-sends/route.test.ts",
     "src/app/api/sse/messages/route.test.ts",
     "src/app/api/startup-cache-routes.test.ts",
     "src/app/api/team-chat/rooms/[id]/attachments/route.test.ts",
@@ -10437,6 +10473,7 @@
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
+    "src/lib/meta-whatsapp/client-proactive-guard.test.ts",
     "src/lib/realtime-contract.test.ts",
     "src/lib/safe-fetch.test.ts",
     "src/lib/scheduled-baileys-dedup.test.ts",
@@ -10458,10 +10495,12 @@
     "src/services/__tests__/dashboard-layout-transfer.test.ts",
     "src/services/__tests__/deal-panel-conversation.test.ts",
     "src/services/__tests__/merge-contacts-webchat.test.ts",
+    "src/services/__tests__/missed-call-offer-proactive-kill-switch.test.ts",
     "src/services/__tests__/outbound-interactive-image-header.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/product-message-buttons.test.ts",
+    "src/services/__tests__/scheduled-messages-proactive-kill-switch.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
@@ -10512,6 +10551,7 @@
     "src/services/privacy/retention-backlog.test.ts",
     "src/test-setup/fake-db.ts",
     "src/test-setup/inbox-fixture.ts",
+    "src/workers/__tests__/send-queues-proactive-retry.test.ts",
     "src/workers/baileys/__tests__/group-media.test.ts",
     "src/workers/baileys/baileys-session.test.ts"
    ],
@@ -10547,16 +10587,19 @@
     "src/app/api/presence/heartbeat/route.test.ts",
     "src/app/api/presence/join/route.test.ts",
     "src/app/api/profile/route.test.ts",
+    "src/app/api/settings/proactive-sends/route.test.ts",
     "src/app/api/users/[id]/sessions/revoke/route.test.ts",
     "src/app/api/webhooks/stripe/__tests__/route.effects-matrix.integration.test.ts",
     "src/app/api/webhooks/stripe/__tests__/route.integration.test.ts",
     "src/lib/auth/session-renewal.test.ts",
+    "src/lib/proactive-send-queue.test.ts",
     "src/services/__tests__/activity-alerts.test.ts",
     "src/services/__tests__/activity-comments.test.ts",
     "src/services/__tests__/activity-outbox-closed.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/cross-org.integration.test.ts",
+    "src/services/__tests__/email-rules-proactive-kill-switch.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
@@ -10895,6 +10938,7 @@
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
+    "src/lib/meta-whatsapp/client-proactive-guard.test.ts",
     "src/lib/org-rate-limit.test.ts",
     "src/lib/realtime-contract.test.ts",
     "src/lib/sse-connection-limit.test.ts",
@@ -10909,6 +10953,7 @@
     "src/services/__tests__/cross-org.integration.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/__tests__/product-button-click.test.ts",
+    "src/services/__tests__/scheduled-messages-proactive-kill-switch.test.ts",
     "src/services/__tests__/stale-outbound-sweeper.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
@@ -10935,6 +10980,7 @@
     "src/services/meta-ad-resolver-cache.test.ts",
     "src/services/privacy/contact-deletion.integration.test.ts",
     "src/services/privacy/retention-backlog.test.ts",
+    "src/workers/__tests__/send-queues-proactive-retry.test.ts",
     "src/workers/baileys/baileys-session.test.ts"
    ],
    "1_existencia": {
@@ -11035,6 +11081,7 @@
     "src/lib/cache/local-versioned.test.ts",
     "src/lib/cache/tab-counts-fingerprint.test.ts",
     "src/lib/mcp/mcp.integration.test.ts",
+    "src/lib/proactive-send-guard.test.ts",
     "src/lib/rate-limit-auth-hard.test.ts",
     "src/lib/rate-limit-reject-log.test.ts",
     "src/services/__tests__/channels-instagram-oauth.test.ts",
@@ -12170,6 +12217,9 @@
     "decisao"
    ],
    "testes": [
+    "src/lib/proactive-send-coverage.test.ts",
+    "src/lib/proactive-send-guard.test.ts",
+    "src/services/__tests__/email-webchat-proactive-guard.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
@@ -12185,7 +12235,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/proactive-send-coverage.test.ts, src/lib/proactive-send-guard.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -15967,6 +16017,7 @@
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/conversations-list-status.test.ts",
     "src/services/__tests__/cross-org.integration.test.ts",
+    "src/services/__tests__/email-webchat-proactive-guard.test.ts",
     "src/services/__tests__/outbound-interactive-image-header.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/__tests__/product-button-click.test.ts",
@@ -16111,9 +16162,11 @@
     "src/app/api/conversations/query-count.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
+    "src/lib/proactive-send-coverage.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-template-url-button.test.ts",
+    "src/services/__tests__/missed-call-offer-proactive-kill-switch.test.ts",
     "src/services/__tests__/outbound-interactive-image-header.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/__tests__/painel-volume-partition.test.ts",
@@ -16156,6 +16209,7 @@
     "src/jobs/whatsapp/__tests__/meta-attach-media-id.test.ts",
     "src/lib/api-cost-limit.test.ts",
     "src/lib/overload-guard.test.ts",
+    "src/lib/proactive-send-coverage.test.ts",
     "src/lib/storage-object-access.test.ts",
     "src/lib/storage/local.reuse.test.ts",
     "src/lib/storage/repair-template-media.test.ts",
@@ -16204,6 +16258,7 @@
    ],
    "testes": [
     "src/lib/audio-convert.test.ts",
+    "src/lib/proactive-send-coverage.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/publish-guard-static.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
@@ -16214,7 +16269,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/audio-convert.test.ts, src/services/ai-v2/__tests__/llm.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/audio-convert.test.ts, src/lib/proactive-send-coverage.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16603,6 +16658,7 @@
     "src/app/api/presence/beat/route.test.ts",
     "src/app/api/profile/route.test.ts",
     "src/app/api/public/webchat/__tests__/tracking-routes.test.ts",
+    "src/app/api/settings/proactive-sends/route.test.ts",
     "src/app/api/sse/messages/route.limit.test.ts",
     "src/app/api/sse/messages/route.test.ts",
     "src/app/api/users/[id]/sessions/revoke/route.test.ts",
@@ -16614,7 +16670,11 @@
     "src/lib/auth/session-revocation.test.ts",
     "src/lib/background-mode.test.ts",
     "src/lib/cache/message-versions.test.ts",
+    "src/lib/meta-whatsapp/client-proactive-guard.test.ts",
     "src/lib/phone.test.ts",
+    "src/lib/proactive-send-guard.test.ts",
+    "src/lib/proactive-send-queue.redis.test.ts",
+    "src/lib/proactive-send-queue.test.ts",
     "src/lib/realtime-contract.test.ts",
     "src/lib/safe-fetch.test.ts",
     "src/lib/sse-connection-limit.test.ts",
@@ -16680,6 +16740,7 @@
     "src/services/inventory.test.ts",
     "src/services/privacy/sweeper-backlog.test.ts",
     "src/services/quota.test.ts",
+    "src/workers/__tests__/campaign-proactive-kill-switch.test.ts",
     "src/workers/baileys/baileys-session.test.ts",
     "src/workers/baileys/reconnect-policy.test.ts"
    ],
@@ -16717,6 +16778,7 @@
     "src/app/api/conversations/[id]/actions/route.assign-events.test.ts",
     "src/app/api/product-messages/__tests__/buttons.test.ts",
     "src/lib/ai-v2/liveness/liveness.test.ts",
+    "src/lib/proactive-send-coverage.test.ts",
     "src/services/__tests__/conversation-visibility.test.ts",
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/product-message-buttons.test.ts",

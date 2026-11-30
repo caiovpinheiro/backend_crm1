@@ -17,6 +17,7 @@ import {
 } from "@/lib/meta-whatsapp/client";
 import { decryptSecret, isEncryptedSecret } from "@/lib/crypto/secrets";
 import { getLogger } from "@/lib/logger";
+import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
 
 const log = getLogger("meta-messaging.client");
 
@@ -64,6 +65,8 @@ export class MetaMessagingClient {
   }
 
   private async graphPost<T>(path: string, body: unknown): Promise<T> {
+    // Kill switch de envio proativo (E0.1). Fora de escopo proativo: nada.
+    await assertProactiveScopeAllowed("messenger");
     const url = `${this.baseUrl()}/${path.startsWith("/") ? path.slice(1) : path}`;
     let res: Response;
     try {

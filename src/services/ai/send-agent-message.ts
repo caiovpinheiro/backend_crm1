@@ -36,6 +36,7 @@ import { createConversationEvent } from "@/services/conversation-events";
 import { rewriteMismatchedDaypartWish } from "@/lib/daypart-wish";
 import { cache } from "@/lib/cache";
 import { getLogger } from "@/lib/logger";
+import { isProactiveSendHeldError } from "@/lib/proactive-send-guard";
 
 /**
  * Confirma que a conversa ainda está com um agente IA ativo e que
@@ -437,6 +438,8 @@ export async function sendAgentMessage(args: {
         externalId = send.messages?.[0]?.id ?? null;
         sentInteractive = true;
       } catch (err) {
+        // Kill switch (E0.1): retido não vira texto nem rascunho.
+        if (isProactiveSendHeldError(err)) throw err;
         // Recusado (janela, formato): as opções seguem numeradas no texto.
         log.warn(
           { conv: args.conversationId, err },
@@ -455,6 +458,8 @@ export async function sendAgentMessage(args: {
         );
         externalId = send.messages?.[0]?.id ?? null;
       } catch (err) {
+        // Kill switch (E0.1): retido não vira rascunho; a origem retém.
+        if (isProactiveSendHeldError(err)) throw err;
         log.error(
           { conv: args.conversationId, err },
           "[ai-send] envio autônomo falhou. Gravando rascunho.",

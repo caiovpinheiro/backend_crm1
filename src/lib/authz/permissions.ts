@@ -345,6 +345,13 @@ export const PERMISSION_CATALOG: ResourceDef[] = [
       { action: "groups", label: "Grupos e filas (Fase 3)" },
       { action: "security", label: "Segurança / RBAC avançado" },
       { action: "email", label: "E-mail / relay SMTP (smarthost)" },
+      {
+        action: "proactive_sends",
+        label: "Parar envios proativos (kill switch)",
+        description:
+          "Para e retoma todo envio proativo da organização (agenda, inatividade, automação, campanha, agendadas, API). Fica na trilha de auditoria.",
+        destructive: true,
+      },
     ],
   },
   {

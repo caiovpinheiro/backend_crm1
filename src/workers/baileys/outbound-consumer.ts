@@ -14,6 +14,7 @@ import { parseStoragePath, readStoredFile } from "@/lib/storage/local";
 import { logMessageFailed } from "@/services/activity-log";
 import { publishMessageStatus } from "@/lib/realtime-events";
 import { withSystemContext } from "@/lib/webhook-context";
+import { PROACTIVE_HOLD_EXPIRED_MESSAGE, runProactiveAwareJob } from "@/lib/proactive-send-queue";
 import type { BaileysManager } from "./baileys-manager";
 import { noteContactActivity } from "./contact-typing";
 import type { AnyMessageContent, WAMessage } from "@whiskeysockets/baileys";
@@ -31,247 +32,7 @@ export function startOutboundConsumer(
 
   const worker = new Worker<BaileysOutboundPayload>(
     BAILEYS_OUTBOUND_QUEUE_NAME,
-    async (job: Job<BaileysOutboundPayload>) => {
-      const {
-        channelId,
-        to,
-        content,
-        mediaUrl,
-        replyTo,
-        messageType,
-        messageId,
-        mime: payloadMime,
-        originalName,
-        groupMessageId,
-        quoted,
-        reaction,
-      } = job.data;
-
-      const session = manager.getSession(channelId);
-      if (!session?.socket) {
-        if (messageId) await markFailed(messageId, "Sessão Baileys não está conectada");
-        throw new Error(`Sessão ${channelId} não conectada`);
-      }
-
-      const jid = to.includes("@") ? to : to.replace(/\D/g, "") + "@s.whatsapp.net";
-
-      // Reação em grupo: não é mensagem nova, só o emoji na mensagem citada.
-      if (messageType === "reaction" && reaction) {
-        await withTimeout(
-          session.sendMessage(jid, {
-            react: { text: reaction.emoji, key: waKeyFor(jid, reaction.key) },
-          }),
-          15_000,
-          "WhatsApp não confirmou a reação",
-        );
-        log.info({ jid: maskPhone(jid) }, "[baileys-outbound] reação enviada");
-        return;
-      }
-
-      let waContent: AnyMessageContent;
-
-      if (mediaUrl && messageType !== "text") {
-        // PR 1.3: storage tenant-scoped passou a usar `/api/storage/...`.
-        // Mantemos compatibilidade com `/uploads/...` legacy enquanto
-        // mídias antigas existirem no FS.
-        let buffer: Buffer | undefined;
-
-        const parsed = parseStoragePath(mediaUrl);
-        if (parsed) {
-          const stored = await readStoredFile(parsed.orgId, parsed.bucket, parsed.fileName);
-          if (stored) buffer = stored.buffer;
-        } else if (mediaUrl.startsWith("/uploads/")) {
-          const localPath = path.join(process.cwd(), "public", mediaUrl);
-          try {
-            buffer = await fs.readFile(localPath);
-          } catch {
-            /* file not found — fallback to URL */
-          }
-        }
-
-        const mediaPayload = buffer
-          ? buffer
-          : { url: mediaUrl };
-
-        const ext = mediaUrl.split(".").pop()?.toLowerCase() ?? "";
-        const mimeFromExt: Record<string, string> = {
-          jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp",
-          mp4: "video/mp4", mov: "video/quicktime", "3gp": "video/3gpp",
-          ogg: "audio/ogg; codecs=opus", mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav",
-          pdf: "application/pdf", doc: "application/msword",
-          docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-          xls: "application/vnd.ms-excel",
-          xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        };
-        const detectedMime = mimeFromExt[ext] ?? "application/octet-stream";
-
-        switch (messageType) {
-          case "image":
-            waContent = { image: mediaPayload, caption: content || undefined };
-            break;
-          case "video":
-            waContent = { video: mediaPayload, caption: content || undefined };
-            break;
-          case "audio":
-          case "ptt": {
-            let audioBuffer = buffer;
-            let audioMime = detectedMime.startsWith("audio/")
-              ? detectedMime
-              : "audio/mpeg";
-            let isPtt = messageType === "ptt";
-            let sendAsDocument = false;
-            let documentMime = detectedMime;
-
-            if (buffer?.length) {
-              const inputMime = payloadMime || detectedMime;
-              const prepared = await prepareWhatsAppAudio(
-                buffer,
-                guessInputExt(inputMime),
-                originalName || mediaUrl.split("/").pop() || "audio.webm",
-              );
-              if (!prepared.ok) {
-                if (messageId) await markFailed(messageId, prepared.reason);
-                throw new Error(prepared.reason);
-              }
-              audioBuffer = prepared.payload.buffer;
-              audioMime = prepared.payload.mime;
-              isPtt = prepared.payload.voice;
-              sendAsDocument = prepared.payload.delivery === "document";
-              documentMime = prepared.payload.mime;
-              const nextType = sendAsDocument
-                ? "document"
-                : isPtt
-                  ? "ptt"
-                  : "audio";
-              if (nextType !== messageType && messageId) {
-                const retyped = await prismaBase.message
-                  .update({
-                    where: { id: messageId },
-                    data: { messageType: nextType },
-                  })
-                  .catch(() => null);
-                void noteMessageRowChange(retyped, "upd");
-              }
-              log.info(
-                {
-                  delivery: prepared.payload.delivery,
-                  inputBytes: buffer.length,
-                  outputBytes: audioBuffer.length,
-                },
-                "[baileys-outbound] áudio preparado",
-              );
-            }
-
-            if (sendAsDocument && audioBuffer) {
-              waContent = {
-                document: audioBuffer,
-                mimetype: documentMime,
-                fileName: originalName || mediaUrl.split("/").pop() || "audio.bin",
-              };
-            } else {
-              waContent = {
-                audio: audioBuffer ?? mediaPayload,
-                mimetype: isPtt ? "audio/ogg; codecs=opus" : audioMime,
-                ptt: isPtt,
-              };
-            }
-            break;
-          }
-          case "sticker":
-            waContent = { sticker: mediaPayload };
-            break;
-          case "document":
-            waContent = {
-              document: mediaPayload,
-              mimetype: detectedMime,
-              fileName: content || mediaUrl.split("/").pop() || "file",
-            };
-            break;
-          default:
-            waContent = { text: content || "[media]" };
-        }
-      } else {
-        waContent = { text: content };
-      }
-
-      if (replyTo) {
-        (waContent as Record<string, unknown>).quoted = {
-          key: { remoteJid: jid, id: replyTo },
-        };
-      }
-
-      // Grupo: o `quoted` vai como 3º argumento com a mensagem original
-      // (sem `message` o WhatsApp não desenha o quadro da citação).
-      const sendOpts = quoted
-        ? {
-            quoted: {
-              key: waKeyFor(jid, quoted),
-              message: { conversation: quoted.text || " " },
-            } as WAMessage,
-          }
-        : undefined;
-
-      const sent = await withTimeout(
-        session.sendMessage(jid, waContent, sendOpts),
-        15_000,
-        "WhatsApp não confirmou o envio",
-      );
-      // Mensagem de grupo do CRM: guarda o id do WhatsApp para reagir/responder depois.
-      if (groupMessageId && sent?.key?.id) {
-        await prismaBase.whatsAppGroupMessage
-          .update({ where: { id: groupMessageId }, data: { waMessageId: sent.key.id }, select: { id: true } })
-          .catch((err) => log.warn({ groupMessageId, err }, "[baileys-outbound] id do WhatsApp não gravado no grupo"));
-      }
-      if (sent?.key?.id) {
-        log.info({ messageId: sent.key.id, jid: maskPhone(jid) }, "[baileys-outbound] enviado");
-      } else {
-        log.warn({ jid: maskPhone(jid) }, "[baileys-outbound] send sem id de mensagem");
-      }
-
-      if (!messageId) return;
-
-      // Prisma scoped exige RequestContext. Sem withSystemContext o
-      // externalId nunca era gravado (.catch engolia) → ACKs de
-      // delivered/read do Baileys não achavam a mensagem por wamid.
-      const meta = await prismaBase.message.findUnique({
-        where: { id: messageId },
-        select: {
-          organizationId: true,
-          conversationId: true,
-          conversation: {
-            select: { contactId: true, status: true, lastInboundAt: true },
-          },
-        },
-      });
-      // "digitando…" do contato: resposta do CRM numa conversa aberta em
-      // que o contato JÁ escreveu renova/assina a presença do JID. Envio
-      // frio (sem inbound neste ticket) não assina — ver `contact-typing.ts`.
-      if (meta?.organizationId && meta.conversation?.contactId) {
-        noteContactActivity(channelId, {
-          jid,
-          organizationId: meta.organizationId,
-          conversationId: meta.conversationId,
-          contactId: meta.conversation.contactId,
-          conversationStatus: meta.conversation.status,
-          contactHasWritten: meta.conversation.lastInboundAt != null,
-        });
-      }
-      if (meta?.organizationId && sent?.key?.id) {
-        await withSystemContext(meta.organizationId, async () => {
-          const sentRow = await prisma.message.update({
-            where: { id: messageId },
-            data: { externalId: sent.key!.id!, sendStatus: "sent" },
-          });
-          void noteMessageRowChange(sentRow, "upd");
-          publishMessageStatus({
-            organizationId: meta.organizationId,
-            conversationId: meta.conversationId,
-            messageId,
-            status: "sent",
-          });
-        });
-      }
-    },
+    baileysOutboundProcessor(manager),
     { connection },
   );
 
@@ -356,4 +117,283 @@ export function waKeyFor(
   };
   if (!ref.fromMe && ref.participant && jid.endsWith("@g.us")) key.participant = ref.participant;
   return key;
+}
+
+/**
+ * Processador da fila `baileys-outbound` (exportado para os testes). Cada
+ * tentativa do BullMQ (inclusive a retentativa) relê a chave e a validade da
+ * org DONA DO CANAL antes do WhatsApp; `session.sendMessage` relê de novo
+ * dentro do escopo. Retido → volta para a fila sem gastar tentativa.
+ */
+export function baileysOutboundProcessor(manager: BaileysManager) {
+  return (job: Job<BaileysOutboundPayload>, token?: string) =>
+    runProactiveAwareJob(
+      job,
+      token,
+      {
+        queue: "baileys-outbound",
+        payload: job.data,
+        resolveOrganizationId: () => channelOrganizationId(job.data.channelId),
+        // Retido além da validade: a bolha fica como não enviada, com o motivo.
+        onExpired: async () => {
+          if (job.data.messageId) await markFailed(job.data.messageId, PROACTIVE_HOLD_EXPIRED_MESSAGE);
+        },
+      },
+      () => processBaileysOutbound(manager, job),
+    );
+}
+
+/** Um job de envio Baileys (corpo do consumidor). */
+async function processBaileysOutbound(
+  manager: BaileysManager,
+  job: Job<BaileysOutboundPayload>,
+): Promise<void> {
+  const {
+    channelId,
+    to,
+    content,
+    mediaUrl,
+    replyTo,
+    messageType,
+    messageId,
+    mime: payloadMime,
+    originalName,
+    groupMessageId,
+    quoted,
+    reaction,
+  } = job.data;
+
+  const session = manager.getSession(channelId);
+  if (!session?.socket) {
+    if (messageId) await markFailed(messageId, "Sessão Baileys não está conectada");
+    throw new Error(`Sessão ${channelId} não conectada`);
+  }
+
+  const jid = to.includes("@") ? to : to.replace(/\D/g, "") + "@s.whatsapp.net";
+
+  // Reação em grupo: não é mensagem nova, só o emoji na mensagem citada.
+  if (messageType === "reaction" && reaction) {
+    await withTimeout(
+      session.sendMessage(jid, {
+        react: { text: reaction.emoji, key: waKeyFor(jid, reaction.key) },
+      }),
+      15_000,
+      "WhatsApp não confirmou a reação",
+    );
+    log.info({ jid: maskPhone(jid) }, "[baileys-outbound] reação enviada");
+    return;
+  }
+
+  let waContent: AnyMessageContent;
+
+  if (mediaUrl && messageType !== "text") {
+    // PR 1.3: storage tenant-scoped passou a usar `/api/storage/...`.
+    // Mantemos compatibilidade com `/uploads/...` legacy enquanto
+    // mídias antigas existirem no FS.
+    let buffer: Buffer | undefined;
+
+    const parsed = parseStoragePath(mediaUrl);
+    if (parsed) {
+      const stored = await readStoredFile(parsed.orgId, parsed.bucket, parsed.fileName);
+      if (stored) buffer = stored.buffer;
+    } else if (mediaUrl.startsWith("/uploads/")) {
+      const localPath = path.join(process.cwd(), "public", mediaUrl);
+      try {
+        buffer = await fs.readFile(localPath);
+      } catch {
+        /* file not found — fallback to URL */
+      }
+    }
+
+    const mediaPayload = buffer
+      ? buffer
+      : { url: mediaUrl };
+
+    const ext = mediaUrl.split(".").pop()?.toLowerCase() ?? "";
+    const mimeFromExt: Record<string, string> = {
+      jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp",
+      mp4: "video/mp4", mov: "video/quicktime", "3gp": "video/3gpp",
+      ogg: "audio/ogg; codecs=opus", mp3: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav",
+      pdf: "application/pdf", doc: "application/msword",
+      docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      xls: "application/vnd.ms-excel",
+      xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    };
+    const detectedMime = mimeFromExt[ext] ?? "application/octet-stream";
+
+    switch (messageType) {
+      case "image":
+        waContent = { image: mediaPayload, caption: content || undefined };
+        break;
+      case "video":
+        waContent = { video: mediaPayload, caption: content || undefined };
+        break;
+      case "audio":
+      case "ptt": {
+        let audioBuffer = buffer;
+        let audioMime = detectedMime.startsWith("audio/")
+          ? detectedMime
+          : "audio/mpeg";
+        let isPtt = messageType === "ptt";
+        let sendAsDocument = false;
+        let documentMime = detectedMime;
+
+        if (buffer?.length) {
+          const inputMime = payloadMime || detectedMime;
+          const prepared = await prepareWhatsAppAudio(
+            buffer,
+            guessInputExt(inputMime),
+            originalName || mediaUrl.split("/").pop() || "audio.webm",
+          );
+          if (!prepared.ok) {
+            if (messageId) await markFailed(messageId, prepared.reason);
+            throw new Error(prepared.reason);
+          }
+          audioBuffer = prepared.payload.buffer;
+          audioMime = prepared.payload.mime;
+          isPtt = prepared.payload.voice;
+          sendAsDocument = prepared.payload.delivery === "document";
+          documentMime = prepared.payload.mime;
+          const nextType = sendAsDocument
+            ? "document"
+            : isPtt
+              ? "ptt"
+              : "audio";
+          if (nextType !== messageType && messageId) {
+            const retyped = await prismaBase.message
+              .update({
+                where: { id: messageId },
+                data: { messageType: nextType },
+              })
+              .catch(() => null);
+            void noteMessageRowChange(retyped, "upd");
+          }
+          log.info(
+            {
+              delivery: prepared.payload.delivery,
+              inputBytes: buffer.length,
+              outputBytes: audioBuffer.length,
+            },
+            "[baileys-outbound] áudio preparado",
+          );
+        }
+
+        if (sendAsDocument && audioBuffer) {
+          waContent = {
+            document: audioBuffer,
+            mimetype: documentMime,
+            fileName: originalName || mediaUrl.split("/").pop() || "audio.bin",
+          };
+        } else {
+          waContent = {
+            audio: audioBuffer ?? mediaPayload,
+            mimetype: isPtt ? "audio/ogg; codecs=opus" : audioMime,
+            ptt: isPtt,
+          };
+        }
+        break;
+      }
+      case "sticker":
+        waContent = { sticker: mediaPayload };
+        break;
+      case "document":
+        waContent = {
+          document: mediaPayload,
+          mimetype: detectedMime,
+          fileName: content || mediaUrl.split("/").pop() || "file",
+        };
+        break;
+      default:
+        waContent = { text: content || "[media]" };
+    }
+  } else {
+    waContent = { text: content };
+  }
+
+  if (replyTo) {
+    (waContent as Record<string, unknown>).quoted = {
+      key: { remoteJid: jid, id: replyTo },
+    };
+  }
+
+  // Grupo: o `quoted` vai como 3º argumento com a mensagem original
+  // (sem `message` o WhatsApp não desenha o quadro da citação).
+  const sendOpts = quoted
+    ? {
+        quoted: {
+          key: waKeyFor(jid, quoted),
+          message: { conversation: quoted.text || " " },
+        } as WAMessage,
+      }
+    : undefined;
+
+  const sent = await withTimeout(
+    session.sendMessage(jid, waContent, sendOpts),
+    15_000,
+    "WhatsApp não confirmou o envio",
+  );
+  // Mensagem de grupo do CRM: guarda o id do WhatsApp para reagir/responder depois.
+  if (groupMessageId && sent?.key?.id) {
+    await prismaBase.whatsAppGroupMessage
+      .update({ where: { id: groupMessageId }, data: { waMessageId: sent.key.id }, select: { id: true } })
+      .catch((err) => log.warn({ groupMessageId, err }, "[baileys-outbound] id do WhatsApp não gravado no grupo"));
+  }
+  if (sent?.key?.id) {
+    log.info({ messageId: sent.key.id, jid: maskPhone(jid) }, "[baileys-outbound] enviado");
+  } else {
+    log.warn({ jid: maskPhone(jid) }, "[baileys-outbound] send sem id de mensagem");
+  }
+
+  if (!messageId) return;
+
+  // Prisma scoped exige RequestContext. Sem withSystemContext o
+  // externalId nunca era gravado (.catch engolia) → ACKs de
+  // delivered/read do Baileys não achavam a mensagem por wamid.
+  const meta = await prismaBase.message.findUnique({
+    where: { id: messageId },
+    select: {
+      organizationId: true,
+      conversationId: true,
+      conversation: {
+        select: { contactId: true, status: true, lastInboundAt: true },
+      },
+    },
+  });
+  // "digitando…" do contato: resposta do CRM numa conversa aberta em
+  // que o contato JÁ escreveu renova/assina a presença do JID. Envio
+  // frio (sem inbound neste ticket) não assina — ver `contact-typing.ts`.
+  if (meta?.organizationId && meta.conversation?.contactId) {
+    noteContactActivity(channelId, {
+      jid,
+      organizationId: meta.organizationId,
+      conversationId: meta.conversationId,
+      contactId: meta.conversation.contactId,
+      conversationStatus: meta.conversation.status,
+      contactHasWritten: meta.conversation.lastInboundAt != null,
+    });
+  }
+  if (meta?.organizationId && sent?.key?.id) {
+    await withSystemContext(meta.organizationId, async () => {
+      const sentRow = await prisma.message.update({
+        where: { id: messageId },
+        data: { externalId: sent.key!.id!, sendStatus: "sent" },
+      });
+      void noteMessageRowChange(sentRow, "upd");
+      publishMessageStatus({
+        organizationId: meta.organizationId,
+        conversationId: meta.conversationId,
+        messageId,
+        status: "sent",
+      });
+    });
+  }
+}
+
+/** Org dona do canal (registro persistido), para a guarda do kill switch. */
+async function channelOrganizationId(channelId: string): Promise<string | null> {
+  const ch = await prismaBase.channel.findUnique({
+    where: { id: channelId },
+    select: { organizationId: true },
+  });
+  return ch?.organizationId ?? null;
 }
