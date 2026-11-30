@@ -732,6 +732,8 @@ async function handleNoTemplate(row: AgendaRow, config: V2AgentConfig, label: st
         destination: config.handoff.defaultDestination,
         leads: leadsHandoffOption(config),
         moveToStageId: config.handoff?.moveToStageId,
+        departmentDistribution: config.handoff?.departmentDistribution,
+        ownershipScope: config.handoff?.ownershipScope,
       });
       await upsertV2ConversationState({ organizationId: row.organizationId, conversationId: row.conversationId, agentId: row.agentId, owner: "pessoa" });
     }
@@ -782,6 +784,8 @@ async function runEndAction(
         destination,
         leads: leadsHandoffOption(config),
         moveToStageId: config.handoff?.moveToStageId,
+        departmentDistribution: config.handoff?.departmentDistribution,
+        ownershipScope: config.handoff?.ownershipScope,
       });
       await upsertV2ConversationState({ organizationId: row.organizationId, conversationId: row.conversationId, agentId: row.agentId, owner: "pessoa" });
       executed.push({ action: { type: "handoff", destination }, ok: true });

@@ -549,3 +549,31 @@ describe("vocabulário do negócio", () => {
     expect(find(d2, "palavra_ignorada_composta").map((f) => f.evidence)).toEqual(["segunda via"]);
   });
 });
+
+describe("distribuição do repasse (departmentDistribution / ownershipScope)", () => {
+  const withHandoff = (h: Record<string, unknown>) =>
+    data({ agents: [agent("a", { config: { handoff: { defaultDestination: { type: "department", id: DEPT }, ...h } } })] });
+
+  it("padrão e valor desconhecido não geram achado nem mudam a config", () => {
+    expect(codes(withHandoff({}))).toEqual([]);
+    expect(codes(withHandoff({ departmentDistribution: "org", ownershipScope: "follow_department" }))).toEqual([]);
+    expect(cfg({ handoff: { defaultDestination: { type: "department", id: DEPT }, departmentDistribution: "xyz" } }).handoff.departmentDistribution).toBeUndefined();
+  });
+
+  it("department + conversation_only é uma combinação válida, sem achado", () => {
+    expect(codes(withHandoff({ departmentDistribution: "department", ownershipScope: "conversation_only" }))).toEqual([]);
+  });
+
+  it("tag_only com só a conversa avisa que não tem efeito", () => {
+    expect(codes(withHandoff({ departmentDistribution: "tag_only", ownershipScope: "conversation_only" }))).toContain("distribuicao_repasse_so_marca");
+  });
+
+  it("repasse por leads ligado avisa que as opções não são usadas", () => {
+    expect(codes(withHandoff({ departmentDistribution: "department", leads: { enabled: true } }))).toContain("distribuicao_repasse_ignorada_por_leads");
+  });
+
+  it("destino que não é departamento avisa", () => {
+    const d = data({ agents: [agent("a", { config: { handoff: { defaultDestination: { type: "user", id: "u-1" }, departmentDistribution: "department" } } })] });
+    expect(codes(d)).toContain("distribuicao_repasse_sem_departamento");
+  });
+});

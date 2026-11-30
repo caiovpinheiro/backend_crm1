@@ -6,7 +6,7 @@
 import { prisma } from "@/lib/prisma";
 import { executeDistribution } from "@/services/distribution";
 import { isAgentAvailable } from "@/services/lead-distribution";
-import type { V2AgentConfig, V2Destination } from "@/lib/ai-v2/types";
+import type { V2AgentConfig, V2DepartmentDistribution, V2Destination, V2HandoffOwnershipScope } from "@/lib/ai-v2/types";
 import { traceStep } from "./trace";
 import { getLogger } from "@/lib/logger";
 
@@ -26,6 +26,10 @@ type HandoffArgs = {
   leads?: { enabled: true; roleIds: string[]; userIds: string[] };
   /** Etapa escolhida em Chamar a equipe. Vazio = não move o negócio. */
   moveToStageId?: string;
+  /** Como o destino departamento distribui. Ausente = "org" (comportamento de sempre). */
+  departmentDistribution?: V2DepartmentDistribution;
+  /** O que muda de dono. Ausente = "follow_department" (vale a opção do departamento). */
+  ownershipScope?: V2HandoffOwnershipScope;
 };
 
 /** Opção da config. Desligada ou ausente = este agente não muda o repasse. */
@@ -117,19 +121,37 @@ async function routeHandoff(args: HandoffArgs): Promise<void> {
   const destination = args.destination;
 
   if (destination.type === "department") {
+    const departmentId = destination.id ?? null;
+    // O departamento fica gravado em todo handoff, qualquer que seja o modo e
+    // mesmo que a distribuição falhe ou esteja desligada: sem isso a conversa
+    // sumia da fila do time (sem responsável e sem departamento).
+    await markConversationDepartment(args.conversationId, departmentId);
     if (args.leads?.enabled) {
-      await routeLeadsDepartment(args, destination.id ?? null);
+      await routeLeadsDepartment(args, departmentId);
       return;
     }
-    await executeDistribution({
+    const mode = args.departmentDistribution ?? "org";
+    if (mode === "tag_only") {
+      traceStep("transferência", `Só marcou o departamento ${departmentId ?? "(sem id)"}: não distribui, a conversa fica na fila dele`);
+      return;
+    }
+    const result = await executeDistribution({
       conversationId: args.conversationId,
       contactId: args.contactId ?? null,
       dealId: args.dealId ?? null,
       triggerSource: "AI_AGENT",
-      departmentId: destination.id ?? null,
+      departmentId,
       reassign: true,
       allowOrgWideFallback: false,
+      // Distribui no departamento mesmo com a distribuição da organização
+      // desligada, como o bloco "Executar distribuição".
+      ...(mode === "department" ? { explicitStepMode: true } : {}),
+      // "Só a conversa": o negócio e o contato ficam com o dono humano.
+      ...(args.ownershipScope === "conversation_only" ? { keepDealOwner: true } : {}),
     });
+    if (mode === "department" && result && typeof result === "object" && "success" in result && !result.success) {
+      traceStep("transferência", `Distribuição no departamento sem responsável (${(result as { reason?: string }).reason ?? "sem motivo"}) → conversa na fila do departamento`);
+    }
     return;
   }
 
@@ -200,25 +222,6 @@ async function routeLeadsDepartment(args: HandoffArgs, departmentId: string | nu
     roleIds: args.leads?.roleIds ?? [],
     userIds: args.leads?.userIds ?? [],
   };
-  const before = await prisma.conversation.findUnique({
-    where: { id: args.conversationId },
-    select: { departmentId: true, assignedToId: true, contactId: true, externalId: true },
-  });
-  await prisma.conversation.update({
-    where: { id: args.conversationId },
-    data: { departmentId },
-  });
-  if (before) {
-    const { logConversationDepartmentChange } = await import("@/services/conversation-department-event");
-    await logConversationDepartmentChange({
-      conversationId: args.conversationId,
-      contactId: before.contactId,
-      externalId: before.externalId,
-      fromDepartmentId: before.departmentId,
-      toDepartmentId: departmentId,
-      fromAssigneeId: before.assignedToId,
-    });
-  }
   const { eligibleUserIdsForScope } = await import("./leads-handoff");
   const { executeLeadsDistribution } = await import("@/services/distribution/leads/engine");
   const onlyUserIds = await eligibleUserIdsForScope(scope);
@@ -239,6 +242,36 @@ async function routeLeadsDepartment(args: HandoffArgs, departmentId: string | nu
     "transferência",
     `Por leads: ninguém com peso no recorte (${result.reason}). O card fica sem responsável. Não entra em fila.`,
   );
+}
+
+/**
+ * Grava o departamento do destino na conversa e registra a mudança. Falha aqui
+ * não cancela a transferência.
+ */
+async function markConversationDepartment(conversationId: string, departmentId: string | null): Promise<void> {
+  if (!departmentId) return;
+  try {
+    const before = await prisma.conversation.findUnique({
+      where: { id: conversationId },
+      select: { departmentId: true, assignedToId: true, contactId: true, externalId: true },
+    });
+    if (before?.departmentId === departmentId) return;
+    await prisma.conversation.update({ where: { id: conversationId }, data: { departmentId } });
+    if (before) {
+      const { logConversationDepartmentChange } = await import("@/services/conversation-department-event");
+      await logConversationDepartmentChange({
+        conversationId,
+        contactId: before.contactId,
+        externalId: before.externalId,
+        fromDepartmentId: before.departmentId,
+        toDepartmentId: departmentId,
+        fromAssigneeId: before.assignedToId,
+      });
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    log.warn({ err: msg, conversationId, departmentId }, "[ai-v2] não gravou o departamento da conversa");
+  }
 }
 
 async function assignConversation(conversationId: string, userId: string): Promise<void> {

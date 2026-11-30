@@ -546,6 +546,21 @@ export interface V2HandoffConfig {
    */
   moveToStageId?: string;
   /**
+   * Como o destino departamento distribui. "org" (padrão): segue a
+   * distribuição da organização — com ela desligada, a conversa só leva o
+   * departamento e fica na fila do time. "department": distribui no
+   * departamento mesmo com a distribuição da organização desligada, com a fila
+   * de espera dele. "tag_only": só marca o departamento, sem distribuir.
+   * Não vale com o modo por leads ligado neste agente.
+   */
+  departmentDistribution?: V2DepartmentDistribution;
+  /**
+   * O que muda de dono na transferência. "follow_department" (padrão): vale a
+   * opção de dono do negócio do departamento. "conversation_only": troca só o
+   * responsável da conversa; o negócio e o contato ficam com o dono humano.
+   */
+  ownershipScope?: V2HandoffOwnershipScope;
+  /**
    * Repasse no modo por leads, só deste agente. Desligado (padrão): o destino
    * departamento segue a distribuição inteligente. Ligado: sorteio pelo peso
    * do modo por leads, restrito ao departamento do destino, aos papéis e às
@@ -561,6 +576,12 @@ export interface V2HandoffConfig {
     userIds?: string[];
   };
 }
+
+/** Como o handoff para departamento distribui (`handoff.departmentDistribution`). */
+export type V2DepartmentDistribution = "org" | "department" | "tag_only";
+
+/** O que muda de dono na transferência (`handoff.ownershipScope`). */
+export type V2HandoffOwnershipScope = "follow_department" | "conversation_only";
 
 export type V2PostCloseCaseBehavior =
   | "no_reply"

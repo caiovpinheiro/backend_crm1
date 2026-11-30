@@ -1629,6 +1629,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       turnId: input.turnId,
       leads: leadsHandoffOption(config),
       moveToStageId: config.handoff?.moveToStageId,
+      departmentDistribution: config.handoff?.departmentDistribution,
+      ownershipScope: config.handoff?.ownershipScope,
     });
     await upsertV2ConversationState({
       organizationId: orgId,
@@ -3518,6 +3520,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       turnId: input.turnId,
       leads: leadsHandoffOption(config),
       moveToStageId: config.handoff?.moveToStageId,
+      departmentDistribution: config.handoff?.departmentDistribution,
+      ownershipScope: config.handoff?.ownershipScope,
     });
     traceStep("transferência", `Transferido para ${destination.type}${destination.id ? ` (${destination.id})` : ""}`);
     return sent;
@@ -3764,6 +3768,8 @@ async function handoffAndReply(
     turnId: input.turnId,
     leads: leadsHandoffOption(config),
     moveToStageId: config.handoff?.moveToStageId,
+    departmentDistribution: config.handoff?.departmentDistribution,
+    ownershipScope: config.handoff?.ownershipScope,
   });
   await upsertV2ConversationState({
     organizationId: orgId,

@@ -66,8 +66,9 @@ export function summaryEnabled(config: Pick<V2AgentConfig, "closure">): V2Summar
 }
 
 /** "Resultado" a partir do motivo do encerramento ou do destino da transferência. */
-export function outcomeLabel(moment: V2SummaryMoment, reason: string): string {
+export function outcomeLabel(moment: V2SummaryMoment, reason: string, departmentTagOnly = false): string {
   if (moment === "transfer") {
+    if (reason === "department" && departmentTagOnly) return "Encaminhado ao departamento, sem responsável (fila do departamento)";
     switch (reason) {
       case "ai_agent":
         return "Transferido para outro agente de IA";
@@ -289,7 +290,11 @@ export async function writeV2Summary(args: {
   try {
     const transcript = await loadTranscript(args.conversationId);
     if (transcript.length === 0) return null;
-    const outcome = outcomeLabel(args.moment, args.reason);
+    const outcome = outcomeLabel(
+      args.moment,
+      args.reason,
+      args.config.handoff?.departmentDistribution === "tag_only" && !args.config.handoff?.leads?.enabled,
+    );
     const { items, source } = await generateSummaryItems({
       agentId: args.agentId,
       config: args.config,

@@ -887,6 +887,44 @@ function validateAutomations(data: ConfigValidationData, add: (f: Omit<Validatio
   }
 }
 
+// ─── Distribuição do repasse ─────────────────────────────────────────────
+
+type AddFinding = (f: Omit<ValidationFinding, "agentId">) => void;
+
+/** As duas opções de "Chamar a equipe" só valem para destino departamento. */
+export function validateHandoffDistribution(c: V2AgentConfig, add: AddFinding): void {
+  const h = c.handoff;
+  if (!h) return;
+  const mode = h.departmentDistribution ?? "org";
+  const scope = h.ownershipScope ?? "follow_department";
+  if (mode === "org" && scope === "follow_department") return;
+  if (h.leads?.enabled) {
+    add({
+      code: "distribuicao_repasse_ignorada_por_leads",
+      severity: "avisa",
+      path: "handoff.departmentDistribution",
+      message: "O repasse por leads está ligado neste agente: as opções de distribuição no departamento e de “só a conversa” não são usadas.",
+    });
+    return;
+  }
+  if (h.defaultDestination?.type !== "department") {
+    add({
+      code: "distribuicao_repasse_sem_departamento",
+      severity: "avisa",
+      path: "handoff.departmentDistribution",
+      message: "As opções de distribuição e de “o que transferir” só valem quando o destino padrão é um departamento.",
+    });
+  }
+  if (mode === "tag_only" && scope === "conversation_only") {
+    add({
+      code: "distribuicao_repasse_so_marca",
+      severity: "avisa",
+      path: "handoff.ownershipScope",
+      message: "Com “só marcar o departamento” nada é distribuído: a opção “só a conversa” não tem efeito.",
+    });
+  }
+}
+
 // ─── Entrada ─────────────────────────────────────────────────────────────
 
 const SEVERITY_ORDER: Record<ValidationSeverity, number> = { bloqueia: 0, avisa: 1 };
@@ -898,6 +936,7 @@ export function validateAgentConfig(agentId: string, data: ConfigValidationData)
   const findings: ValidationFinding[] = [];
   const add = (f: Omit<ValidationFinding, "agentId">) => findings.push({ ...f, agentId });
   validateRouting(agent, data, add);
+  validateHandoffDistribution(agent.config, add);
   validateThemes(agent.config, add);
   validateCalendar(agent.config, data.now ?? new Date(), add);
   validateNotices(agent.config, data.now ?? new Date(), add);

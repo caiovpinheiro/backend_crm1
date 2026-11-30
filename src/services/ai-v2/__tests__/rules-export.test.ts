@@ -177,3 +177,24 @@ describe("exportação das regras — ficha", () => {
     expect(c.media.audio.action).toBe("handoff");
   });
 });
+
+describe("exportação: distribuição do repasse", () => {
+  const md = (h: Record<string, unknown>) =>
+    buildAgentRulesMarkdown({ config: cfg({ handoff: { defaultDestination: { type: "department", id: "dep-1" }, message: "Vou transferir.", ...h } }), names, agentName: "Agente" } as Parameters<typeof buildAgentRulesMarkdown>[0]);
+
+  it("padrão descreve o comportamento de sempre", () => {
+    const out = md({});
+    expect(out).toContain("Distribuição no departamento de destino: segue a distribuição da organização");
+    expect(out).toContain("O que transferir: segue a opção de dono do negócio do departamento");
+  });
+
+  it("department e conversation_only aparecem no texto", () => {
+    const out = md({ departmentDistribution: "department", ownershipScope: "conversation_only" });
+    expect(out).toContain("mesmo com a distribuição da organização desligada");
+    expect(out).toContain("só a conversa");
+  });
+
+  it("tag_only aparece no texto", () => {
+    expect(md({ departmentDistribution: "tag_only" })).toContain("só marca o departamento");
+  });
+});

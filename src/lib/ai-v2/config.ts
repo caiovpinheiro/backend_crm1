@@ -531,6 +531,9 @@ export const v2AgentConfigSchema = z.object({
       (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
       z.string().optional(),
     ),
+    /** Padrão "org" (comportamento de sempre): valor desconhecido também cai nele. */
+    departmentDistribution: z.enum(["org", "department", "tag_only"]).optional().catch(undefined),
+    ownershipScope: z.enum(["follow_department", "conversation_only"]).optional().catch(undefined),
     leads: z.object({
       enabled: z.boolean().optional(),
       roleIds: z.array(z.string()).optional(),
