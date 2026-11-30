@@ -165,6 +165,7 @@ export async function crossOrgReferenceFindings(
   const sql = CROSS_ORG_TABLES.map(
     (t) => `SELECT id, '${t.table}' AS tbl FROM "${t.table}" WHERE id = ANY($1::text[]) AND "organizationId" IS DISTINCT FROM $2`,
   ).join(" UNION ALL ");
+  // raw-sql-revisado: a consulta é feita justamente para achar linha de OUTRA organização ("organizationId" IS DISTINCT FROM $2); só devolve id e tabela.
   const rows = await db.$queryRawUnsafe<Array<{ id: string; tbl: string }>>(sql, ids, organizationId);
   if (!rows?.length) return [];
   const labelOf = new Map(CROSS_ORG_TABLES.map((t) => [t.table, t.label]));

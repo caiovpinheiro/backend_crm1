@@ -534,6 +534,7 @@ export async function loadV2AgentPublishSnapshot(
   id: string,
   organizationId: string,
 ): Promise<{ raw: unknown; draftVersion: number } | null> {
+  // raw-sql-revisado: filtra a linha do agente por id e "organizationId" (parâmetros $1 e $2).
   const rows: Array<{ draftConfig: unknown; simpleConfig: unknown; draftVersion: number | null }> = await (prisma as any).$queryRawUnsafe(
     `SELECT "draftConfig", "simpleConfig", "draftVersion" FROM "ai_agent_configs"
       WHERE id = $1 AND "organizationId" = $2 AND engine = 'simple'`,
@@ -590,6 +591,7 @@ export async function publishV2AgentVersion(
   return await (prisma as any).$transaction(async (tx: any) => {
     // Trava a linha do agente: publicações simultâneas viram fila, o número
     // da versão não colide e a autorização de quebra de vidro é usada uma vez.
+    // raw-sql-revisado: trava a linha do agente filtrando por id e "organizationId" (parâmetros $1 e $2).
     const locked: Array<{ draftConfig: unknown; simpleConfig: unknown; draftVersion: number | null }> = await tx.$queryRawUnsafe(
       `SELECT "draftConfig", "simpleConfig", "draftVersion" FROM "ai_agent_configs"
         WHERE id = $1 AND "organizationId" = $2 AND engine = 'simple' FOR UPDATE`,
