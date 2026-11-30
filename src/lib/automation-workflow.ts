@@ -1118,6 +1118,11 @@ export function defaultStepConfig(stepType: string): Record<string, unknown> {
         // conversation.assignedToId, que é o que `maybeReplyAsAIAgent`
         // olha pra decidir se assume a conversa.
         target: "deal",
+        // "" = `target` acima; "conversation_only" = só o responsável da
+        // conversa (contato e negócio ficam como estão).
+        ownership: "",
+        // true = o agente responde já as mensagens do cliente sem resposta.
+        replyNow: false,
       };
     case "execute_distribution":
       // distributionType opcional; departmentIds = pool opcional de departamentos.
