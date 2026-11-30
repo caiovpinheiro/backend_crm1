@@ -11,6 +11,8 @@ const h = vi.hoisted(() => {
   process.env.CRM_SKIP_BACKGROUND_SERVERS = "1";
   return {
     killSwitch: null as string | null,
+    recipientCreatedAt: new Date(),
+    expiredRows: [] as Array<{ campaignId: string }>,
     sendText: vi.fn(async (..._a: unknown[]): Promise<unknown> => ({ messages: [{ id: "wamid.c" }] })),
     recipientUpdate: vi.fn(async (_a: unknown) => ({})),
     recipientUpdateMany: vi.fn(async (_a: unknown) => ({ count: 1 })),
@@ -35,7 +37,11 @@ vi.mock("ioredis", () => ({ default: class Redis { async eval() { return 0; } du
 vi.mock("@/lib/prisma-base", () => ({
   prismaBase: {
     organizationSetting: { findFirst: vi.fn(async () => (h.killSwitch === null ? null : { value: h.killSwitch })) },
-    campaignRecipient: { updateMany: h.recipientUpdateMany },
+    campaignRecipient: {
+      updateMany: h.recipientUpdateMany,
+      findUnique: vi.fn(async () => ({ createdAt: h.recipientCreatedAt })),
+    },
+    $queryRaw: vi.fn(async (..._a: unknown[]) => h.expiredRows),
   },
 }));
 vi.mock("@/lib/prisma", () => ({
@@ -61,7 +67,7 @@ vi.mock("@/lib/campaign-counters", () => ({
 vi.mock("@/services/whatsapp-conversation", () => ({ ensureWhatsAppConversationForContact: vi.fn(async () => null) }));
 vi.mock("@/lib/sse-bus", () => ({ sseBus: { publish: vi.fn() } }));
 
-import { handleSend, processRecipient } from "@/workers/campaigns-worker";
+import { expireHeldCampaignRecipients, handleSend, processRecipient } from "@/workers/campaigns-worker";
 import { currentProactiveSendScope, ProactiveSendHeldError } from "@/lib/proactive-send-guard";
 import { runWithContext } from "@/lib/request-context";
 
@@ -85,6 +91,8 @@ const releasedToPending = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   h.killSwitch = null;
+  h.recipientCreatedAt = new Date();
+  h.expiredRows = [];
   h.sendText.mockImplementation(async () => ({ messages: [{ id: "wamid.c" }] }));
 });
 
@@ -105,7 +113,7 @@ describe("campanha — kill switch de envio proativo", () => {
       return { messages: [{ id: "wamid.c" }] };
     });
     expect(await inOrg(() => processRecipient(payload, attempt))).toBe("sent");
-    expect(seen).toEqual({ origin: "campaign" });
+    expect(seen).toEqual({ origin: "campaign", organizationId: "org-1" });
     expect(sentUpdates()).toHaveLength(1);
   });
 
@@ -131,5 +139,42 @@ describe("campanha — kill switch de envio proativo", () => {
     const err = await inOrg(() => handleSend(payload, job as never, "tok")).catch((e) => e);
     expect(err).toBeInstanceOf(DelayedError);
     expect(job.moveToDelayed).toHaveBeenCalledWith(expect.any(Number), "tok");
+  });
+});
+
+describe("campanha — validade da retenção (E0.1, ajuste do dono)", () => {
+  const HOUR = 3_600_000;
+
+  it("destinatário retido criado há mais de 24 h: FAILED com motivo, nada enviado", async () => {
+    h.killSwitch = "true";
+    h.recipientCreatedAt = new Date(Date.now() - 25 * HOUR);
+    expect(await inOrg(() => processRecipient(payload, attempt))).toBe("failed");
+    expect(h.sendText).not.toHaveBeenCalled();
+    expect(failedUpdates()).toHaveLength(1);
+    expect((failedUpdates()[0][0] as { data: { errorMessage: string } }).data.errorMessage).toContain("além da validade");
+  });
+
+  it("destinatário recente: só retém", async () => {
+    h.killSwitch = "true";
+    h.recipientCreatedAt = new Date(Date.now() - 2 * HOUR);
+    expect(await inOrg(() => processRecipient(payload, attempt))).toBe("held");
+    expect(failedUpdates()).toHaveLength(0);
+  });
+
+  it("varredura da org parada marca como FAILED os PENDING vencidos e conta por campanha", async () => {
+    const { prismaBase } = await import("@/lib/prisma-base");
+    h.expiredRows = [{ campaignId: "camp-1" }, { campaignId: "camp-1" }];
+    const n = await expireHeldCampaignRecipients("org-1", { allowed: false, reason: "stopped", stoppedAt: new Date(Date.now() - 30 * HOUR), maxHoldMs: 24 * HOUR });
+    expect(n).toBe(2);
+    const { incrementCampaignCounter } = await import("@/lib/campaign-counters");
+    expect(incrementCampaignCounter).toHaveBeenCalledTimes(2);
+    expect((prismaBase.$queryRaw as ReturnType<typeof vi.fn>)).toHaveBeenCalledTimes(1);
+  });
+
+  it("chave acionada há menos que a validade: varredura nem consulta (nada pode ter vencido)", async () => {
+    const { prismaBase } = await import("@/lib/prisma-base");
+    const n = await expireHeldCampaignRecipients("org-1", { allowed: false, reason: "stopped", stoppedAt: new Date(Date.now() - 2 * HOUR), maxHoldMs: 24 * HOUR });
+    expect(n).toBe(0);
+    expect((prismaBase.$queryRaw as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled();
   });
 });

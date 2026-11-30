@@ -21,28 +21,105 @@ import { getLogger } from "@/lib/logger";
 import {
   checkProactiveSend,
   isProactiveSendHeldError,
+  noteProactiveHoldExpired,
+  proactiveHoldExpired,
+  readProactiveHoldMaxMs,
   withProactiveSendScope,
+  type ProactiveHoldReason,
+  type ProactiveOrigin,
   type ProactivePayloadMark,
+  type ProactiveSendDecision,
 } from "@/lib/proactive-send-guard";
 
 const log = getLogger("proactive-send-queue");
+
+/** Motivo gravado na mensagem descartada por validade. */
+export const PROACTIVE_HOLD_EXPIRED_MESSAGE =
+  "Não enviada: ficou retida pelo kill switch de envio proativo além da validade.";
 
 /** Intervalo da nova leitura de um job retido. */
 export const PROACTIVE_HOLD_REQUEUE_MS = 5 * 60_000;
 
 export type ProactiveQueueName = "meta-outbound" | "meta-attach" | "baileys-outbound";
 
-type HoldableJob = Pick<Job, "id" | "moveToDelayed">;
+type HoldableJob = Pick<Job, "id" | "moveToDelayed"> & {
+  timestamp?: number;
+  updateData?: (data: never) => Promise<void>;
+  data?: unknown;
+};
 
 export type QueueGuardInput = {
   queue: ProactiveQueueName;
-  payload: { proactive?: ProactivePayloadMark | null; guardVersion?: number } | null | undefined;
+  payload:
+    | { proactive?: ProactivePayloadMark | null; guardVersion?: number; proactiveHeldSince?: number }
+    | null
+    | undefined;
   /**
    * Org dona do recurso, lida do registro persistido (conversa ou canal),
    * nunca de parâmetro externo. `null` = não resolvida (retém se precisar ler).
    */
   resolveOrganizationId: () => Promise<string | null>;
+  /**
+   * Item retido além da validade: o consumidor registra o descarte (marca a
+   * mensagem como não enviada). O job conclui sem chamar o provedor.
+   */
+  onExpired?: (info: { origin: ProactiveOrigin; reason: ProactiveHoldReason }) => Promise<void>;
 };
+
+/** Resultado da guarda: segue (com ou sem escopo) ou foi descartado por validade. */
+export type QueueGuardResult =
+  | { action: "proceed"; mark: ProactivePayloadMark | null }
+  | { action: "discard" };
+
+/** Job retido venceu? Conta do enfileiramento (`job.timestamp`). */
+async function expireOrHold(
+  job: HoldableJob,
+  token: string | undefined,
+  input: QueueGuardInput,
+  origin: ProactiveOrigin,
+  organizationId: string | null,
+  d: Extract<ProactiveSendDecision, { allowed: false }>,
+  now: () => number,
+): Promise<QueueGuardResult> {
+  const since = input.payload?.proactiveHeldSince ?? job.timestamp ?? null;
+  if (proactiveHoldExpired(d, since, now())) {
+    noteProactiveHoldExpired(origin, d.reason, organizationId);
+    log.warn({ jobId: job.id, queue: input.queue, origin, reason: d.reason }, "[proactive-guard] job retido venceu: descartado");
+    await input.onExpired?.({ origin, reason: d.reason }).catch((err) =>
+      log.warn({ jobId: job.id, err: err instanceof Error ? err.message : err }, "[proactive-guard] registro do descarte falhou"),
+    );
+    return { action: "discard" };
+  }
+  // 1ª retenção: grava no job quando começou, para a validade valer também
+  // na primeira leitura depois da retirada da chave.
+  if (input.payload && input.payload.proactiveHeldSince === undefined && job.updateData && job.data && typeof job.data === "object") {
+    await job
+      .updateData({ ...(job.data as Record<string, unknown>), proactiveHeldSince: now() } as never)
+      .catch(() => undefined);
+  }
+  return hold(job, token, now);
+}
+
+/**
+ * Job retido antes e liberado agora: se a retenção passou da validade da
+ * org, descarta em vez de enviar atrasado (sem lote de vencidas).
+ */
+async function expiredAfterRelease(
+  job: HoldableJob,
+  input: QueueGuardInput,
+  origin: ProactiveOrigin,
+  organizationId: string | null,
+  now: () => number,
+): Promise<boolean> {
+  const since = input.payload?.proactiveHeldSince;
+  if (since === undefined) return false;
+  const maxHold = await readProactiveHoldMaxMs(organizationId);
+  if (now() - since <= maxHold) return false;
+  noteProactiveHoldExpired(origin, "stopped", organizationId);
+  log.warn({ jobId: job.id, queue: input.queue, origin }, "[proactive-guard] liberado depois da validade: descartado");
+  await input.onExpired?.({ origin, reason: "stopped" }).catch(() => undefined);
+  return true;
+}
 
 async function hold(job: HoldableJob, token: string | undefined, now: () => number): Promise<never> {
   await job.moveToDelayed(now() + PROACTIVE_HOLD_REQUEUE_MS, token);
@@ -61,16 +138,17 @@ export function isLegacyUnstampedJob(payload: QueueGuardInput["payload"]): boole
 }
 
 /**
- * Decide o job antes do provedor. Devolve o carimbo proativo (com a org
- * canônica) para o chamador abrir o escopo, ou `null` se não é proativo.
+ * Decide o job antes do provedor. `proceed` devolve o carimbo proativo (com a
+ * org canônica) para o chamador abrir o escopo, ou `null` se não é proativo.
  * Retido: `moveToDelayed` + `DelayedError` (o BullMQ não conta tentativa).
+ * Retido além da validade (24 h padrão; 1 h sem organização): `discard`.
  */
 export async function guardQueueJob(
   job: HoldableJob,
   token: string | undefined,
   input: QueueGuardInput,
   now: () => number = Date.now,
-): Promise<ProactivePayloadMark | null> {
+): Promise<QueueGuardResult> {
   const payload = input.payload;
   const mark = payload?.proactive ?? null;
 
@@ -87,7 +165,9 @@ export async function guardQueueJob(
         "[proactive-guard] org do carimbo diverge da dona do recurso: job retido",
       );
       countMetric("proactive.held.org_mismatch", input.queue);
-      return hold(job, token, now);
+      const d = await checkProactiveSend({ organizationId: null, origin: mark.origin });
+      if (d.allowed) return hold(job, token, now);
+      return expireOrHold(job, token, input, mark.origin, null, d, now);
     }
     const organizationId = canonical ?? mark.organizationId;
     const d = await checkProactiveSend({ organizationId, origin: mark.origin });
@@ -96,9 +176,10 @@ export async function guardQueueJob(
         { jobId: job.id, queue: input.queue, origin: mark.origin, org: organizationId, reason: d.reason },
         "[proactive-guard] job proativo retido na fila",
       );
-      return hold(job, token, now);
+      return expireOrHold(job, token, input, mark.origin, organizationId, d, now);
     }
-    return { origin: mark.origin, organizationId };
+    if (await expiredAfterRelease(job, input, mark.origin, organizationId, now)) return { action: "discard" };
+    return { action: "proceed", mark: { origin: mark.origin, organizationId } };
   }
 
   if (isLegacyUnstampedJob(payload)) {
@@ -115,12 +196,13 @@ export async function guardQueueJob(
         { jobId: job.id, queue: input.queue, org: organizationId, reason: d.reason },
         "[proactive-guard] job sem carimbo (anterior ao deploy) de org parada: retido",
       );
-      return hold(job, token, now);
+      return expireOrHold(job, token, input, "legacy_queue_job", organizationId, d, now);
     }
-    return null;
+    if (await expiredAfterRelease(job, input, "legacy_queue_job", organizationId, now)) return { action: "discard" };
+    return { action: "proceed", mark: null };
   }
 
-  return null;
+  return { action: "proceed", mark: null };
 }
 
 /**
@@ -135,8 +217,10 @@ export async function runProactiveAwareJob<T>(
   input: QueueGuardInput,
   fn: () => Promise<T>,
   now: () => number = Date.now,
-): Promise<T> {
-  const mark = await guardQueueJob(job, token, input, now);
+): Promise<T | undefined> {
+  const g = await guardQueueJob(job, token, input, now);
+  if (g.action === "discard") return undefined;
+  const mark = g.mark;
   if (!mark) return fn();
   try {
     return await withProactiveSendScope(mark.origin, fn, mark.organizationId);

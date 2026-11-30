@@ -474,7 +474,7 @@ describe("template e flow do agente — kill switch de envio proativo (E0.1)", (
     });
     readyTemplate(sendTemplate);
     expect(await run({ type: "send_whatsapp_template", templateName: "boas_vindas" })).toMatchObject({ ok: true });
-    expect(seen).toEqual({ origin: "agent_template" });
+    expect(seen).toEqual({ origin: "agent_template", organizationId: "org-1" });
   });
 
   it("A2 fluxo emitido pelo agente: acionado, não grava bolha nem chama a Meta", async () => {
@@ -497,7 +497,7 @@ describe("template e flow do agente — kill switch de envio proativo (E0.1)", (
     readyFlow(sendInteractiveFlow);
     const r = await run({ type: "send_whatsapp_flow", flowId: "f-1" }, ctx({ config: config({ allowedFlowIds: ["f-1"] }) }));
     expect(r).toMatchObject({ ok: true });
-    expect(seen).toEqual({ origin: "agent_flow" });
+    expect(seen).toEqual({ origin: "agent_flow", organizationId: "org-1" });
   });
 
   it("A1 resposta em texto do agente é reativa: acionado, continua saindo e sem escopo proativo", async () => {

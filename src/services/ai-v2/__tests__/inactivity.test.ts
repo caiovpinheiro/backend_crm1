@@ -554,6 +554,30 @@ describe("passada de inatividade — kill switch de envio proativo (E0.1)", () =
     });
     mocks.queryRaw.mockResolvedValue([row()]);
     expect(await processIdleV2(NOW)).toEqual({ nudged: 1, closed: 0 });
-    expect(seen).toEqual({ origin: "inactivity" });
+    expect(seen).toEqual({ origin: "inactivity", organizationId: "org-1" });
+  });
+});
+
+describe("passada de inatividade — validade do lembrete (E0.1, ajuste do dono)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.killSwitch = null;
+    mocks.send.mockResolvedValue({ sent: true });
+  });
+
+  it("lembrete cujo horário passou da validade da org (2 h) não sai atrasado", async () => {
+    mocks.settingFindFirst.mockImplementation(async (a: Record<string, unknown>) =>
+      (a as { where: { key: string } }).where.key === "proactive.holdMaxHours" ? { value: "2" } : null,
+    );
+    // Âncora há 5 h, lembrete aos 30 min: venceu há 4 h 30.
+    mocks.queryRaw.mockResolvedValue([row({ last_out_at: minutesAgo(300), last_inbound_at: minutesAgo(310) })]);
+    expect(await processIdleV2(NOW)).toEqual({ nudged: 0, closed: 0 });
+    expect(mocks.send).not.toHaveBeenCalled();
+    mocks.settingFindFirst.mockImplementation(async () => null);
+  });
+
+  it("dentro da validade padrão (24 h): sai", async () => {
+    mocks.queryRaw.mockResolvedValue([row({ last_out_at: minutesAgo(300), last_inbound_at: minutesAgo(310) })]);
+    expect(await processIdleV2(NOW)).toEqual({ nudged: 1, closed: 0 });
   });
 });

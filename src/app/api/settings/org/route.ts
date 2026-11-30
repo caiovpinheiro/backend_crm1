@@ -28,7 +28,7 @@ import { getLogger } from "@/lib/logger";
 import { ServerTiming } from "@/lib/server-timing";
 import { timedJson } from "@/lib/server-timing-response";
 import { orgSettingSpec } from "@/services/startup-cache";
-import { PROACTIVE_SENDS_STOPPED_KEY } from "@/lib/proactive-send-guard";
+import { PROACTIVE_HOLD_MAX_HOURS_KEY, PROACTIVE_SENDS_STOPPED_KEY } from "@/lib/proactive-send-guard";
 
 const log = getLogger("api/settings/org");
 
@@ -53,7 +53,7 @@ const MEMBER_READABLE_PREFIXES = ["conversation."] as const;
  * Escrita genérica aqui retiraria o acionamento sem autor nem motivo.
  */
 function guardedKeyResponse(key: string): NextResponse | null {
-  if (key !== PROACTIVE_SENDS_STOPPED_KEY) return null;
+  if (key !== PROACTIVE_SENDS_STOPPED_KEY && key !== PROACTIVE_HOLD_MAX_HOURS_KEY) return null;
   return NextResponse.json(
     {
       message: "Use /api/settings/proactive-sends para parar ou retomar envios proativos.",

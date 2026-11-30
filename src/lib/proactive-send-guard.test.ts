@@ -57,23 +57,23 @@ describe("checkProactiveSend", () => {
     expect(await checkProactiveSend({ organizationId: "org-1", origin: "campaign" })).toEqual({ allowed: true });
     expect(mocks.findFirst).toHaveBeenCalledWith({
       where: { organizationId: "org-1", key: PROACTIVE_SENDS_STOPPED_KEY },
-      select: { value: true },
+      select: { value: true, updatedAt: true },
     });
   });
 
   it("acionado → retido com motivo stopped", async () => {
     mocks.value = "true";
-    expect(await checkProactiveSend({ organizationId: "org-1", origin: "agenda" })).toEqual({ allowed: false, reason: "stopped" });
+    expect(await checkProactiveSend({ organizationId: "org-1", origin: "agenda" })).toMatchObject({ allowed: false, reason: "stopped", maxHoldMs: 24 * 3_600_000 });
   });
 
   it("erro de leitura → retido (falha fechada)", async () => {
     mocks.findFirst.mockRejectedValueOnce(new Error("timeout"));
-    expect(await checkProactiveSend({ organizationId: "org-1", origin: "agenda" })).toEqual({ allowed: false, reason: "read_failed" });
+    expect(await checkProactiveSend({ organizationId: "org-1", origin: "agenda" })).toMatchObject({ allowed: false, reason: "read_failed", maxHoldMs: 24 * 3_600_000 });
   });
 
   it("sem organização → retido sem ler o banco", async () => {
-    expect(await checkProactiveSend({ organizationId: null, origin: "agenda" })).toEqual({ allowed: false, reason: "no_org" });
-    expect(await checkProactiveSend({ organizationId: "  ", origin: "agenda" })).toEqual({ allowed: false, reason: "no_org" });
+    expect(await checkProactiveSend({ organizationId: null, origin: "agenda" })).toMatchObject({ allowed: false, reason: "no_org", maxHoldMs: 3_600_000 });
+    expect(await checkProactiveSend({ organizationId: "  ", origin: "agenda" })).toMatchObject({ allowed: false, reason: "no_org" });
     expect(mocks.findFirst).not.toHaveBeenCalled();
   });
 
@@ -83,7 +83,8 @@ describe("checkProactiveSend", () => {
     expect((await checkProactiveSend({ organizationId: "org-1", origin: "campaign" })).allowed).toBe(false);
     mocks.value = "false";
     expect((await checkProactiveSend({ organizationId: "org-1", origin: "campaign" })).allowed).toBe(true);
-    expect(mocks.findFirst).toHaveBeenCalledTimes(3);
+    // 3 decisões; a acionada lê também a validade (2ª consulta). Nenhum cache.
+    expect(mocks.findFirst).toHaveBeenCalledTimes(4);
   });
 
   it("assertProactiveSendAllowed lança ProactiveSendHeldError com origem e motivo", async () => {
@@ -221,5 +222,35 @@ describe("detecção de bypass e efetividade (revisão)", () => {
     const err = await withProactiveSendScope("automation", () => assertProactiveScopeAllowed("baileys"), "org-9").catch((e) => e);
     expect(err).toMatchObject({ reason: "stopped" });
     expect(mocks.findFirst.mock.calls[0][0]).toMatchObject({ where: { organizationId: "org-9" } });
+  });
+});
+
+describe("validade (E0.1, ajuste do dono)", () => {
+  const HOUR = 3_600_000;
+  const NOWT = Date.UTC(2026, 10, 30, 12);
+  it("parseProactiveHoldMaxMs: horas inteiras em [1, 72]; resto = 24 h", async () => {
+    const { parseProactiveHoldMaxMs } = await import("./proactive-send-guard");
+    expect(parseProactiveHoldMaxMs("6")).toBe(6 * HOUR);
+    expect(parseProactiveHoldMaxMs("72")).toBe(72 * HOUR);
+    for (const v of [null, "", "0", "73", "1.5", "-2", "abc", "999"]) expect(parseProactiveHoldMaxMs(v)).toBe(24 * HOUR);
+  });
+
+  it("proactiveHoldExpired conta do mais tardio entre o item e o acionamento", async () => {
+    const { proactiveHoldExpired } = await import("./proactive-send-guard");
+    const stopped = (stoppedAgoH: number) => ({ allowed: false as const, reason: "stopped" as const, stoppedAt: new Date(NOWT - stoppedAgoH * HOUR), maxHoldMs: 24 * HOUR });
+    expect(proactiveHoldExpired(stopped(30), NOWT - 40 * HOUR, NOWT)).toBe(true);
+    expect(proactiveHoldExpired(stopped(2), NOWT - 40 * HOUR, NOWT)).toBe(false); // item velho, acionamento recente
+    expect(proactiveHoldExpired(stopped(30), NOWT - 2 * HOUR, NOWT)).toBe(false); // item novo, acionamento velho
+    expect(proactiveHoldExpired({ allowed: true }, NOWT - 99 * HOUR, NOWT)).toBe(false);
+    expect(proactiveHoldExpired({ allowed: false, reason: "no_org", stoppedAt: null, maxHoldMs: HOUR }, NOWT - 2 * HOUR, NOWT)).toBe(true);
+  });
+
+  it("acionado: decisão traz quando foi acionado (updatedAt) e a validade da org", async () => {
+    const at = new Date(NOWT - 5 * HOUR);
+    mocks.findFirst.mockReset();
+    mocks.findFirst.mockImplementation(async (a: { where: { key: string } }) =>
+      a.where.key === "proactive.sendsStopped" ? { value: "true", updatedAt: at } : { value: "6" },
+    );
+    expect(await checkProactiveSend({ organizationId: "org-1", origin: "agenda" })).toEqual({ allowed: false, reason: "stopped", stoppedAt: at, maxHoldMs: 6 * HOUR });
   });
 });

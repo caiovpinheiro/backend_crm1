@@ -14,7 +14,13 @@ import { prismaBase } from "@/lib/prisma-base";
 import { publishAutomationState } from "@/lib/realtime-events";
 import { withSystemContext } from "@/lib/webhook-context";
 import { WHATSAPP_SESSION_WINDOW_MS } from "@/services/whatsapp-session-expiry";
-import { withProactiveSendScope } from "@/lib/proactive-send-guard";
+import {
+  checkProactiveSend,
+  noteProactiveHoldExpired,
+  proactiveHoldExpired,
+  readProactiveHoldMaxMs,
+  withProactiveSendScope,
+} from "@/lib/proactive-send-guard";
 
 const log = getLogger("automation-context");
 
@@ -257,6 +263,15 @@ const PAUSED_TTL_VAR = "__pausedTtlStepId";
  * nesse meio não é resposta a um envio que não saiu.
  */
 export const PROACTIVE_HOLD_VAR = "__proactiveHoldStepId";
+
+/** Quando a retenção do passo começou (ISO). Fica até o passo sair ou vencer. */
+export const PROACTIVE_HOLD_SINCE_VAR = "__proactiveHoldSince";
+
+export function parseHoldSince(value: unknown): Date | null {
+  if (typeof value !== "string" || !value) return null;
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
 
 export function proactiveHeldStepId(
   variables: Record<string, unknown> | null | undefined,
@@ -2408,6 +2423,20 @@ export async function processTimeout(contextId: string) {
     const resumeVars = { ...((ctx.variables as Record<string, unknown>) ?? {}) };
     delete resumeVars[PROACTIVE_HOLD_VAR];
     delete resumeVars[PAUSED_TTL_VAR];
+    // Validade (E0.1): retido além do prazo encerra o fluxo com registro e
+    // não é executado — nem logo depois da retirada da chave.
+    const since = parseHoldSince(resumeVars[PROACTIVE_HOLD_SINCE_VAR]);
+    const decision = await checkProactiveSend({ organizationId: ctx.organizationId, origin: "automation" });
+    const expired = decision.allowed
+      ? since !== null && Date.now() - since.getTime() > (await readProactiveHoldMaxMs(ctx.organizationId))
+      : proactiveHoldExpired(decision, since);
+    if (expired) {
+      noteProactiveHoldExpired("automation", decision.allowed ? "stopped" : decision.reason, ctx.organizationId);
+      delete resumeVars[PROACTIVE_HOLD_SINCE_VAR];
+      log.warn(`passo retido venceu (kill switch) — fluxo encerrado sem envio auto=${ctx.automation.name} step=${step.id}`);
+      await advanceContext(ctx.id, null, resumeVars);
+      return;
+    }
     log.info(`passo retido pelo kill switch — nova tentativa auto=${ctx.automation.name} step=${step.id} (${step.type})`);
     await dispatchToNextStep(
       { id: ctx.id, automationId: ctx.automationId, contactId: ctx.contactId, automation: ctx.automation },
@@ -2881,7 +2910,7 @@ export async function sweepExpiredTimeouts(): Promise<number> {
       // Retomada por tempo (fim de espera, "sem resposta", passo retido) é
       // envio proativo: não responde a uma mensagem do cliente agora (E0.1).
       await withSystemContext(ctx.organizationId, () =>
-        withProactiveSendScope("automation", () => processTimeout(ctx.id)),
+        withProactiveSendScope("automation", () => processTimeout(ctx.id), ctx.organizationId),
       );
       processed++;
     } catch (err) {

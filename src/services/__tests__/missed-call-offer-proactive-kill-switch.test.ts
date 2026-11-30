@@ -64,6 +64,6 @@ describe("oferta após chamada perdida — kill switch de envio proativo", () =>
     });
     await inOrg(() => maybeSendMissedCallScheduleTemplate(params));
     expect(h.sendTemplate).toHaveBeenCalledTimes(1);
-    expect(seen).toEqual({ origin: "missed_call_offer" });
+    expect(seen).toEqual({ origin: "missed_call_offer", organizationId: "org-1" });
   });
 });

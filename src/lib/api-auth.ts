@@ -130,7 +130,7 @@ export async function authenticateApiRequest(
       });
       // Envio por API externa (token Bearer) é proativo (matriz E0.1, F3):
       // tudo o que esta requisição mandar ao contato passa pelo kill switch.
-      enterProactiveSendScope("api_external");
+      enterProactiveSendScope("api_external", result.organizationId);
 
       return {
         ok: true,
@@ -313,7 +313,7 @@ export async function withApiAuthContext<T>(
   try {
     const out = (await runWithContext(ctx, () =>
       r.viaToken
-        ? withProactiveSendScope("api_external", () => handler(r.user))
+        ? withProactiveSendScope("api_external", () => handler(r.user), r.user.organizationId)
         : handler(r.user),
     )) as T;
     const durationMs = Date.now() - t0;
@@ -363,7 +363,7 @@ export function runWithApiUserContext<T>(
   // por API externa é proativo (matriz E0.1, F3).
   const inner =
     user.actor?.type === "INTEGRATION"
-      ? () => withProactiveSendScope("api_external", fn)
+      ? () => withProactiveSendScope("api_external", fn, user.organizationId)
       : fn;
   return runWithContext(
     {

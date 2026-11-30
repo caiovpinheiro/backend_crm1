@@ -373,6 +373,7 @@ async function applyAction(email: Email, account: EmailAccount, rule: EmailRule)
     if (!gate.allowed) return email;
     const ok = await withProactiveSendScope("email_rule_forward", () =>
       recordOutgoing(account, { to, subject, bodyText: body }),
+      account.organizationId,
     ).catch((err) => {
       if (isProactiveSendHeldError(err)) return false;
       throw err;

@@ -82,6 +82,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.killSwitch = null;
   h.readFails = false;
+  h.getActiveContext.mockResolvedValue(null);
 });
 
 describe("automação — kill switch de envio proativo", () => {
@@ -99,7 +100,7 @@ describe("automação — kill switch de envio proativo", () => {
 
   it("contexto existente é reaproveitado (advance), não duplicado", async () => {
     h.killSwitch = "true";
-    h.getActiveContext.mockResolvedValueOnce({ id: "ctx-1", variables: { conversationId: "conv-1" } });
+    h.getActiveContext.mockResolvedValue({ id: "ctx-1", currentStepId: "step-0", variables: { conversationId: "conv-1" } });
     await guard("deal_created", "send_whatsapp_template");
     expect(h.createContext).not.toHaveBeenCalled();
     expect(h.advanceContext).toHaveBeenCalledWith("ctx-1", "step-1", expect.objectContaining({ conversationId: "conv-1", __proactiveHoldStepId: "step-1" }), AUTOMATION_PROACTIVE_HOLD_MS);
@@ -157,7 +158,7 @@ describe("automação — kill switch de envio proativo", () => {
         seen.push(currentProactiveSendScope());
         return {};
       }));
-      expect(seen.at(-1)).toEqual({ origin });
+      expect(seen.at(-1)).toEqual({ origin, organizationId: "org-1" });
     }
     expect(h.createContext).not.toHaveBeenCalled();
   });
@@ -189,5 +190,46 @@ describe("automação — kill switch de envio proativo", () => {
     const run = vi.fn(async () => ({}));
     await guard("stage_changed", "move_stage", run);
     expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("automação — validade da retenção (E0.1, ajuste do dono)", () => {
+  const HOUR = 3_600_000;
+
+  it("1ª retenção grava o início; a seguinte do MESMO passo mantém o início", async () => {
+    h.killSwitch = "true";
+    await guard("stage_changed", "send_whatsapp_message");
+    const vars1 = (h.createContext.mock.calls[0] as unknown as unknown[])[4] as Record<string, unknown>;
+    expect(typeof vars1.__proactiveHoldSince).toBe("string");
+
+    const since = new Date(Date.now() - 3 * HOUR).toISOString();
+    h.getActiveContext.mockResolvedValue({ id: "ctx-1", currentStepId: "step-1", variables: { __proactiveHoldStepId: "step-1", __proactiveHoldSince: since } });
+    await guard("stage_changed", "send_whatsapp_message");
+    expect((h.advanceContext.mock.calls.at(-1) as unknown as unknown[] | undefined)?.[2]).toMatchObject({ __proactiveHoldSince: since });
+  });
+
+  it("retido há mais de 24 h: fluxo encerrado sem envio, marcado como descarte", async () => {
+    h.killSwitch = "true";
+    h.getActiveContext.mockResolvedValue({
+      id: "ctx-1",
+      currentStepId: "step-1",
+      variables: { conversationId: "c", __proactiveHoldStepId: "step-1", __proactiveHoldSince: new Date(Date.now() - 25 * HOUR).toISOString() },
+    });
+    const run = vi.fn(async () => ({}));
+    const r = await guard("stage_changed", "send_whatsapp_message", run);
+    expect(run).not.toHaveBeenCalled();
+    expect(r).toMatchObject({ proactiveHeld: true, proactiveExpired: true });
+    expect(h.advanceContext).toHaveBeenCalledWith("ctx-1", null, { conversationId: "c" });
+  });
+
+  it("início antigo de OUTRO passo não conta: retenção nova", async () => {
+    h.killSwitch = "true";
+    h.getActiveContext.mockResolvedValue({
+      id: "ctx-1",
+      currentStepId: "step-0",
+      variables: { __proactiveHoldSince: new Date(Date.now() - 25 * HOUR).toISOString() },
+    });
+    const r = await guard("stage_changed", "send_whatsapp_message");
+    expect(r.proactiveExpired).toBeUndefined();
   });
 });

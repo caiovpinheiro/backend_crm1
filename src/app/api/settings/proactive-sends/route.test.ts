@@ -68,7 +68,7 @@ describe("/api/settings/proactive-sends", () => {
 
   it("acionar: grava \"true\" e a trilha (quem, antes/depois, motivo)", async () => {
     const res = await put({ stopped: true, reason: "campanha errada saindo" });
-    expect(await res.json()).toEqual({ stopped: true, previous: false });
+    expect(await res.json()).toEqual({ stopped: true, previous: false, holdMaxHours: 24 });
     expect(h.upsert).toHaveBeenCalledWith(expect.objectContaining({ update: { value: "true" } }));
     expect(h.logAudit).toHaveBeenCalledWith(expect.objectContaining({
       entity: "settings",
@@ -76,8 +76,8 @@ describe("/api/settings/proactive-sends", () => {
       action: "proactive_sends_stop",
       organizationId: "org-1",
       actorId: "u-admin",
-      before: { stopped: false },
-      after: { stopped: true },
+      before: { stopped: false, holdMaxHours: 24 },
+      after: { stopped: true, holdMaxHours: 24 },
       metadata: { reason: "campanha errada saindo" },
     }));
   });
@@ -86,7 +86,7 @@ describe("/api/settings/proactive-sends", () => {
     h.value = "true";
     await put({ stopped: false });
     expect(h.upsert).toHaveBeenCalledWith(expect.objectContaining({ update: { value: "false" } }));
-    expect(h.logAudit).toHaveBeenCalledWith(expect.objectContaining({ action: "proactive_sends_release", before: { stopped: true }, after: { stopped: false } }));
+    expect(h.logAudit).toHaveBeenCalledWith(expect.objectContaining({ action: "proactive_sends_release", before: { stopped: true, holdMaxHours: 24 }, after: { stopped: false, holdMaxHours: 24 } }));
   });
 
   it("corpo inválido: 400", async () => {
@@ -109,5 +109,33 @@ describe("/api/settings/org não escreve a chave do kill switch", () => {
     const r = await ORG_PUT(new Request("http://x/api/settings/org", { method: "PUT", body: JSON.stringify({ key: "deals.x", value: "1" }) }));
     expect(r.status).toBe(200);
     expect(h.setOrgSetting).toHaveBeenCalledWith("deals.x", "1");
+  });
+});
+
+describe("/api/settings/proactive-sends — validade e relógio do acionamento", () => {
+  it("acionar de novo com a chave já acionada não regrava (não reinicia a validade dos retidos)", async () => {
+    h.value = "true";
+    await put({ stopped: true });
+    expect(h.upsert).not.toHaveBeenCalled();
+    expect(h.logAudit).toHaveBeenCalledTimes(1);
+  });
+
+  it("holdMaxHours dentro do teto grava a chave de validade, com trilha", async () => {
+    await put({ stopped: true, holdMaxHours: 6 });
+    expect(h.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { organizationId_key: { organizationId: "org-1", key: "proactive.holdMaxHours" } },
+      update: { value: "6" },
+    }));
+    expect(h.logAudit).toHaveBeenCalledWith(expect.objectContaining({ after: { stopped: true, holdMaxHours: 6 } }));
+  });
+
+  it("holdMaxHours fora do teto (0 ou 73): 400", async () => {
+    expect((await put({ stopped: true, holdMaxHours: 73 })).status).toBe(400);
+    expect((await put({ stopped: true, holdMaxHours: 0 })).status).toBe(400);
+  });
+
+  it("a rota genérica também recusa a chave de validade", async () => {
+    const r = await ORG_PUT(new Request("http://x/api/settings/org", { method: "PUT", body: JSON.stringify({ key: "proactive.holdMaxHours", value: "72" }) }));
+    expect(r.status).toBe(409);
   });
 });

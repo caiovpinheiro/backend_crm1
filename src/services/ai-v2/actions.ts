@@ -37,6 +37,7 @@ import {
   checkProactiveSend,
   isProactiveSendHeldError,
   PROACTIVE_SENDS_STOPPED_CODE,
+  resolveConversationOrganizationId,
   withProactiveSendScope,
   type ProactiveOrigin,
 } from "@/lib/proactive-send-guard";
@@ -628,9 +629,10 @@ async function executeSendWhatsappFlow(action: V2Action, ctx: V2ActionContext): 
   if (!allowed.includes(flowId)) return { action, ok: false, error: "Flow não liberado para este agente." };
   // Flow é proativo no efeito (matriz E0.1, A2): kill switch antes de gravar a
   // bolha e de novo no Graph (escopo).
-  const gate = await checkProactiveSend({ organizationId: getOrgIdOrNull(), origin: "agent_flow" });
+  const organizationId = getOrgIdOrNull() ?? (await resolveConversationOrganizationId(ctx.conversationId));
+  const gate = await checkProactiveSend({ organizationId, origin: "agent_flow" });
   if (!gate.allowed) return { action, ok: false, error: PROACTIVE_SENDS_STOPPED_CODE, flowId };
-  return withProactiveSendScope("agent_flow", () => executeSendWhatsappFlowScoped(action, ctx, flowId));
+  return withProactiveSendScope("agent_flow", () => executeSendWhatsappFlowScoped(action, ctx, flowId), organizationId);
 }
 
 async function executeSendWhatsappFlowScoped(action: V2Action, ctx: V2ActionContext, flowId: string): Promise<V2ActionResult> {
@@ -862,9 +864,10 @@ export async function sendV2WhatsappTemplate(args: {
   // Modelo é sempre proativo no efeito (matriz E0.1, A3/A7): kill switch lido
   // antes de montar o envio e de novo no Graph (escopo).
   const origin: ProactiveOrigin = args.proactiveOrigin ?? "agent_template";
-  const gate = await checkProactiveSend({ organizationId: getOrgIdOrNull(), origin });
+  const organizationId = getOrgIdOrNull() ?? (await resolveConversationOrganizationId(ctx.conversationId));
+  const gate = await checkProactiveSend({ organizationId, origin });
   if (!gate.allowed) return { ok: false, error: PROACTIVE_SENDS_STOPPED_CODE };
-  return withProactiveSendScope(origin, () => sendV2WhatsappTemplateScoped(args, ctx, templateName, languageCode, bodyVariables));
+  return withProactiveSendScope(origin, () => sendV2WhatsappTemplateScoped(args, ctx, templateName, languageCode, bodyVariables), organizationId);
 }
 
 async function sendV2WhatsappTemplateScoped(

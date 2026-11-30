@@ -51,8 +51,9 @@ vi.mock("@/lib/webhook-context", () => ({
 import { tickOnce } from "@/services/scheduled-messages-worker";
 import { currentProactiveSendScope, ProactiveSendHeldError } from "@/lib/proactive-send-guard";
 
-const item = (id: string, org = "org-1") => ({
+const item = (id: string, org = "org-1", scheduledAt = new Date()) => ({
   id,
+  scheduledAt,
   organizationId: org,
   conversationId: `conv-${id}`,
   content: "Lembrete da aula",
@@ -108,7 +109,7 @@ describe("mensagem agendada — kill switch de envio proativo", () => {
     });
     await tickOnce();
     expect(claims()).toHaveLength(1);
-    expect(seen).toEqual({ origin: "scheduled_message" });
+    expect(seen).toEqual({ origin: "scheduled_message", organizationId: "org-1" });
     expect(h.markAsSent).toHaveBeenCalledTimes(1);
   });
 
@@ -131,5 +132,38 @@ describe("mensagem agendada — kill switch de envio proativo", () => {
     await tickOnce();
     expect(claims()).toHaveLength(1);
     expect((claims()[0][0] as { where: { id: string } }).where.id).toBe("s2");
+  });
+});
+
+describe("mensagem agendada — validade da retenção (E0.1, ajuste do dono)", () => {
+  const HOUR = 3_600_000;
+  const expiredWrites = () =>
+    h.updateMany.mock.calls.filter((c) => (c[0] as { data: { status?: string } }).data.status === "FAILED");
+
+  it("retida e vencida há mais de 24 h: FAILED com motivo, não enviada", async () => {
+    h.killSwitch = "true";
+    h.due = [item("s1", "org-1", new Date(Date.now() - 25 * HOUR))];
+    await tickOnce();
+    expect(h.sendWhatsAppText).not.toHaveBeenCalled();
+    expect(expiredWrites()).toHaveLength(1);
+    expect((expiredWrites()[0][0] as { data: { failureReason: string } }).data.failureReason).toContain("além da validade");
+  });
+
+  it("retida dentro da validade: continua PENDING", async () => {
+    h.killSwitch = "true";
+    h.due = [item("s1", "org-1", new Date(Date.now() - 2 * HOUR))];
+    await tickOnce();
+    expect(expiredWrites()).toHaveLength(0);
+    expect(claims()).toHaveLength(0);
+  });
+
+  it("acionada há pouco: horário antigo conta a partir do acionamento (não vence de imediato)", async () => {
+    const { prismaBase } = await import("@/lib/prisma-base");
+    (prismaBase.organizationSetting.findFirst as ReturnType<typeof vi.fn>).mockImplementation(async (a: { where: { key: string } }) =>
+      a.where.key === "proactive.sendsStopped" ? { value: "true", updatedAt: new Date(Date.now() - HOUR) } : null,
+    );
+    h.due = [item("s1", "org-1", new Date(Date.now() - 30 * HOUR))];
+    await tickOnce();
+    expect(expiredWrites()).toHaveLength(0);
   });
 });

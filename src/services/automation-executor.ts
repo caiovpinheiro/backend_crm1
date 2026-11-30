@@ -134,12 +134,19 @@ import {
   readStepRef,
   sessionFlowWindowOpen,
   PROACTIVE_HOLD_VAR,
+  PROACTIVE_HOLD_SINCE_VAR,
+  parseHoldSince,
 } from "@/services/automation-context";
 import {
   checkProactiveSend,
   currentProactiveSendScope,
   isProactiveSendHeldError,
+  noteProactiveHoldExpired,
+  PROACTIVE_HOLD_DEFAULT_MS,
+  proactiveHoldExpired,
   withProactiveSendScope,
+  type ProactiveOrigin,
+  type ProactiveSendDecision,
 } from "@/lib/proactive-send-guard";
 import { automationStepProactiveOrigin } from "@/lib/proactive-send-classify";
 import { getPublishedFlowForSend } from "@/services/whatsapp-flow-definitions";
@@ -2503,6 +2510,8 @@ type StepResult = {
   note?: string;
   /** Passo retido pelo kill switch de envio proativo (E0.1): nada saiu. */
   proactiveHeld?: boolean;
+  /** Retido além da validade (ou sem contato para reter): descartado. */
+  proactiveExpired?: boolean;
 };
 
 /** Nova leitura de um passo retido pelo kill switch de envio proativo. */
@@ -2529,34 +2538,81 @@ export async function runStepWithProactiveGuard(args: {
     inProactiveScope: currentProactiveSendScope() !== undefined,
   });
   if (!origin) return args.run();
-  const gate = await checkProactiveSend({ organizationId: getOrgIdOrNull(), origin });
-  if (!gate.allowed) return holdAutomationStep(args.rt, args.step, args.flowVariables);
+  // Org explícita no escopo: contexto da execução ou, sem ele, a do
+  // contato/negócio/automação (todas NOT NULL). Nunca depende só do ALS.
+  const organizationId = await resolveAutomationGuardOrgId(args.rt);
+  const gate = await checkProactiveSend({ organizationId, origin });
+  if (!gate.allowed) return holdAutomationStep(args, gate, origin, organizationId);
   try {
-    return await withProactiveSendScope(origin, args.run);
+    return await withProactiveSendScope(origin, args.run, organizationId);
   } catch (err) {
     if (!isProactiveSendHeldError(err)) throw err;
-    return holdAutomationStep(args.rt, args.step, args.flowVariables);
+    // O provedor recusou: retém. Se a chave já foi retirada nesse meio, a
+    // próxima tentativa (5 min) sai; a validade conta da 1ª retenção.
+    const again = await checkProactiveSend({ organizationId, origin });
+    const decision = again.allowed
+      ? { allowed: false as const, reason: "stopped" as const, stoppedAt: null, maxHoldMs: PROACTIVE_HOLD_DEFAULT_MS }
+      : again;
+    return holdAutomationStep(args, decision, origin, organizationId);
+  }
+}
+
+async function resolveAutomationGuardOrgId(rt: RuntimeContext): Promise<string | null> {
+  const fromCtx = getOrgIdOrNull();
+  if (fromCtx) return fromCtx;
+  try {
+    return await resolveRuntimeOrgId(rt);
+  } catch {
+    return null;
   }
 }
 
 async function holdAutomationStep(
-  rt: RuntimeContext,
-  step: { id: string; type: string },
-  flowVariables: Record<string, unknown>,
+  args: { step: { id: string; type: string }; rt: RuntimeContext; flowVariables: Record<string, unknown> },
+  decision: Extract<ProactiveSendDecision, { allowed: false }>,
+  origin: ProactiveOrigin,
+  organizationId: string | null,
 ): Promise<StepResult> {
-  // Sem contato não há contexto para reter: o passo não sai e fica no log.
-  if (rt.contactId) {
-    await persistPausedContext(rt, step.id, AUTOMATION_PROACTIVE_HOLD_MS, {
-      ...flowVariables,
-      [PROACTIVE_HOLD_VAR]: step.id,
-    });
+  const { rt, step, flowVariables } = args;
+  // Sem contato não há contexto para reter: o passo não sai, fica no log e conta como descarte.
+  if (!rt.contactId) {
+    noteProactiveHoldExpired(origin, decision.reason, organizationId);
+    return {
+      skipRemaining: true,
+      proactiveHeld: true,
+      proactiveExpired: true,
+      note: "não enviado: envios proativos parados (kill switch); sem contato para reter",
+    };
   }
+  const existing = await getActiveContext(rt.automationId, rt.contactId);
+  const vars = (existing?.variables as Record<string, unknown> | null) ?? {};
+  // Início da retenção do MESMO passo (sobrevive às novas tentativas).
+  const prior = existing?.currentStepId === step.id ? parseHoldSince(vars[PROACTIVE_HOLD_SINCE_VAR]) : null;
+  const since = prior ?? new Date();
+  if (proactiveHoldExpired(decision, since)) {
+    noteProactiveHoldExpired(origin, decision.reason, organizationId);
+    if (existing) {
+      const cleaned = { ...vars };
+      delete cleaned[PROACTIVE_HOLD_VAR];
+      delete cleaned[PROACTIVE_HOLD_SINCE_VAR];
+      await advanceContext(existing.id, null, cleaned);
+    }
+    return {
+      skipRemaining: true,
+      proactiveHeld: true,
+      proactiveExpired: true,
+      note: "não enviado: retido pelo kill switch além da validade; fluxo encerrado",
+    };
+  }
+  await persistPausedContext(rt, step.id, AUTOMATION_PROACTIVE_HOLD_MS, {
+    ...flowVariables,
+    [PROACTIVE_HOLD_VAR]: step.id,
+    [PROACTIVE_HOLD_SINCE_VAR]: since.toISOString(),
+  });
   return {
     skipRemaining: true,
     proactiveHeld: true,
-    note: rt.contactId
-      ? "retido: envios proativos parados (kill switch); nova tentativa automática"
-      : "não enviado: envios proativos parados (kill switch); sem contato para reter",
+    note: "retido: envios proativos parados (kill switch); nova tentativa automática",
   };
 }
 
@@ -6242,7 +6298,7 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
           dealId: rt.dealId,
           stepId: step.id,
           stepType: step.type,
-          status: "HELD",
+          status: result.proactiveExpired ? "HELD_EXPIRED" : "HELD",
           message: `${stepLabel} — ${result.note ?? "retido pelo kill switch"}`,
           payload: cleanConfig,
         });
@@ -6697,7 +6753,7 @@ export async function continueFromStep(
           dealId: rt.dealId,
           stepId: step.id,
           stepType: step.type,
-          status: "HELD",
+          status: result.proactiveExpired ? "HELD_EXPIRED" : "HELD",
           message: `${stepLabel} — ${result.note ?? "retido pelo kill switch"}`,
         });
         break;

@@ -20,7 +20,9 @@ import { prisma } from "@/lib/prisma";
 import {
   checkProactiveSend,
   parseProactiveSendsStopped,
+  PROACTIVE_HOLD_MAX_HOURS_KEY,
   PROACTIVE_SENDS_STOPPED_KEY,
+  readProactiveHoldMaxMs,
 } from "@/lib/proactive-send-guard";
 
 const log = getLogger("api/settings/proactive-sends");
@@ -30,6 +32,8 @@ const PERMISSION = "settings:proactive_sends";
 const BodySchema = z.object({
   stopped: z.boolean(),
   reason: z.string().trim().max(500).optional(),
+  /** Validade de um item retido, em horas inteiras dentro do teto (1–72). */
+  holdMaxHours: z.number().int().min(1).max(72).optional(),
 });
 
 export async function GET() {
@@ -53,6 +57,7 @@ export async function GET() {
     // false = leitura falhou: os envios proativos estão retidos (falha fechada).
     readable: decision.allowed || decision.reason === "stopped",
     updatedAt: row?.updatedAt ?? null,
+    holdMaxHours: Math.round((await readProactiveHoldMaxMs(r.session.user.organizationId)) / 3_600_000),
   });
 }
 
@@ -84,11 +89,24 @@ export async function PUT(request: Request) {
     });
     const wasStopped = parseProactiveSendsStopped(before?.value ?? null);
     const value = parsed.stopped ? "true" : "false";
-    await prisma.organizationSetting.upsert({
-      where: { organizationId_key: { organizationId: orgId, key: PROACTIVE_SENDS_STOPPED_KEY } },
-      update: { value },
-      create: { organizationId: orgId, key: PROACTIVE_SENDS_STOPPED_KEY, value },
-    });
+    // Só grava se o estado muda: `updatedAt` marca o acionamento e conta a
+    // validade dos retidos; reenviar "true" não pode reiniciar esse relógio.
+    if (wasStopped !== parsed.stopped || before?.value !== value) {
+      await prisma.organizationSetting.upsert({
+        where: { organizationId_key: { organizationId: orgId, key: PROACTIVE_SENDS_STOPPED_KEY } },
+        update: { value },
+        create: { organizationId: orgId, key: PROACTIVE_SENDS_STOPPED_KEY, value },
+      });
+    }
+    const holdBefore = Math.round((await readProactiveHoldMaxMs(orgId)) / 3_600_000);
+    if (parsed.holdMaxHours !== undefined && parsed.holdMaxHours !== holdBefore) {
+      await prisma.organizationSetting.upsert({
+        where: { organizationId_key: { organizationId: orgId, key: PROACTIVE_HOLD_MAX_HOURS_KEY } },
+        update: { value: String(parsed.holdMaxHours) },
+        create: { organizationId: orgId, key: PROACTIVE_HOLD_MAX_HOURS_KEY, value: String(parsed.holdMaxHours) },
+      });
+    }
+    const holdAfter = parsed.holdMaxHours ?? holdBefore;
     // A guarda não usa cache; isto só mantém leitores genéricos coerentes.
     await bumpCacheVersion(cacheVersionName("org_settings", orgId)).catch(() => undefined);
 
@@ -99,8 +117,8 @@ export async function PUT(request: Request) {
       organizationId: orgId,
       actorId: r.session.user.id,
       actorEmail: r.session.user.email ?? null,
-      before: { stopped: wasStopped },
-      after: { stopped: parsed.stopped },
+      before: { stopped: wasStopped, holdMaxHours: holdBefore },
+      after: { stopped: parsed.stopped, holdMaxHours: holdAfter },
       metadata: parsed.reason ? { reason: parsed.reason } : undefined,
       ip: request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || null,
       userAgent: request.headers.get("user-agent"),
@@ -109,7 +127,7 @@ export async function PUT(request: Request) {
       { org: orgId, actor: r.session.user.id, stopped: parsed.stopped, wasStopped },
       "[proactive-sends] kill switch alterado",
     );
-    return NextResponse.json({ stopped: parsed.stopped, previous: wasStopped });
+    return NextResponse.json({ stopped: parsed.stopped, previous: wasStopped, holdMaxHours: holdAfter });
   } catch (err) {
     log.error({ err, org: orgId }, "[proactive-sends] PUT falhou");
     return NextResponse.json({ message: "Erro ao alterar o kill switch." }, { status: 500 });

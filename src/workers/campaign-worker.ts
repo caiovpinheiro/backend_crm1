@@ -7,7 +7,7 @@ import { Worker, type Job } from "bullmq";
 import IORedis from "ioredis";
 
 import { prisma } from "@/lib/prisma";
-import { runProactiveAwareJob } from "@/lib/proactive-send-queue";
+import { PROACTIVE_HOLD_EXPIRED_MESSAGE, runProactiveAwareJob } from "@/lib/proactive-send-queue";
 import { withSystemContext } from "@/lib/webhook-context";
 import {
   META_ATTACH_QUEUE_NAME,
@@ -103,6 +103,14 @@ export function startCampaignWorkers() {
             queue: "meta-attach",
             payload: job.data,
             resolveOrganizationId: () => conversationOrganizationId(job.data.conversationId),
+            // Retido além da validade: a bolha fica como não enviada, com o motivo.
+            onExpired: () =>
+              markInboxJobFailed({
+                organizationId: job.data.organizationId,
+                conversationId: job.data.conversationId,
+                messageId: job.data.messageId,
+                error: PROACTIVE_HOLD_EXPIRED_MESSAGE,
+              }),
           },
           () => processMetaAttach(job.data),
         ),
@@ -150,6 +158,14 @@ export function startCampaignWorkers() {
             queue: "meta-outbound",
             payload: job.data,
             resolveOrganizationId: () => conversationOrganizationId(job.data.conversationId),
+            // Retido além da validade: a bolha fica como não enviada, com o motivo.
+            onExpired: () =>
+              markInboxJobFailed({
+                organizationId: job.data.organizationId,
+                conversationId: job.data.conversationId,
+                messageId: job.data.messageId,
+                error: PROACTIVE_HOLD_EXPIRED_MESSAGE,
+              }),
           },
           () => processMetaOutbound(job.data),
         ),

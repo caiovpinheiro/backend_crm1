@@ -114,7 +114,7 @@ describe("runWithApiUserContext — escopo da API externa", () => {
   });
 
   it("token (ator INTEGRATION) roda no escopo \"api_external\"; sessão humana, sem escopo", async () => {
-    expect(await runWithApiUserContext(user("INTEGRATION"), async () => currentProactiveSendScope())).toEqual({ origin: "api_external" });
+    expect(await runWithApiUserContext(user("INTEGRATION"), async () => currentProactiveSendScope())).toEqual({ origin: "api_external", organizationId: "org-1" });
     expect(await runWithApiUserContext(user("HUMAN"), async () => currentProactiveSendScope())).toBeUndefined();
   });
 });

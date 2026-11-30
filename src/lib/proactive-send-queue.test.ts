@@ -59,7 +59,7 @@ describe("guardQueueJob", () => {
     mocks.stopped.add("org-1");
     const j = job();
     const inp = input({ guardVersion: 1 });
-    expect(await guardQueueJob(j, "tok", inp, () => NOW)).toBeNull();
+    expect(await guardQueueJob(j, "tok", inp, () => NOW)).toEqual({ action: "proceed", mark: null });
     expect(j.moveToDelayed).not.toHaveBeenCalled();
     expect(inp.resolveOrganizationId).not.toHaveBeenCalled();
     expect(mocks.reads).toEqual([]);
@@ -95,7 +95,7 @@ describe("guardQueueJob", () => {
     const j = job();
     await guardQueueJob(j, "tok", input({ guardVersion: 1, proactive: mark }), () => NOW).catch(() => undefined);
     mocks.stopped.clear();
-    expect(await guardQueueJob(j, "tok", input({ guardVersion: 1, proactive: mark }), () => NOW)).toEqual(mark);
+    expect(await guardQueueJob(j, "tok", input({ guardVersion: 1, proactive: mark }), () => NOW)).toEqual({ action: "proceed", mark });
     expect(j.moveToDelayed).toHaveBeenCalledTimes(1);
   });
 
@@ -108,7 +108,7 @@ describe("guardQueueJob", () => {
     });
 
     it("org liberada: segue sem escopo", async () => {
-      expect(await guardQueueJob(job(), "tok", input({}), () => NOW)).toBeNull();
+      expect(await guardQueueJob(job(), "tok", input({}), () => NOW)).toEqual({ action: "proceed", mark: null });
     });
 
     it("org dona não resolvida: retém (falha fechada)", async () => {
@@ -170,5 +170,75 @@ describe("runProactiveAwareJob", () => {
       seen = currentProactiveSendScope();
     });
     expect(seen).toBeUndefined();
+  });
+});
+
+describe("validade da retenção na fila (E0.1, ajuste do dono)", () => {
+  const HOUR = 3_600_000;
+  const oldJob = (ageMs: number, data: Record<string, unknown> = {}) => ({
+    id: "job-old",
+    timestamp: NOW - ageMs,
+    data,
+    moveToDelayed: vi.fn(async (_ts: number, _token?: string) => undefined),
+    updateData: vi.fn(async (_d: never) => undefined),
+  });
+
+  it("proativo retido há mais de 24 h: descartado (onExpired), sem voltar para a fila", async () => {
+    mocks.stopped.add("org-1");
+    const j = oldJob(25 * HOUR);
+    const inp = { ...input({ guardVersion: 1, proactive: mark }), onExpired: vi.fn(async () => undefined) };
+    expect(await guardQueueJob(j, "tok", inp, () => NOW)).toEqual({ action: "discard" });
+    expect(inp.onExpired).toHaveBeenCalledWith({ origin: "automation", reason: "stopped" });
+    expect(j.moveToDelayed).not.toHaveBeenCalled();
+  });
+
+  it("1ª retenção grava proactiveHeldSince no job", async () => {
+    mocks.stopped.add("org-1");
+    const j = oldJob(10_000, { guardVersion: 1, proactive: mark });
+    await guardQueueJob(j, "tok", input({ guardVersion: 1, proactive: mark }), () => NOW).catch(() => undefined);
+    expect(j.updateData).toHaveBeenCalledWith(expect.objectContaining({ proactiveHeldSince: NOW }));
+  });
+
+  it("liberado, mas retido antes há mais da validade: descartado, não enviado (sem lote de vencidas)", async () => {
+    const inp = { ...input({ guardVersion: 1, proactive: mark, proactiveHeldSince: NOW - 25 * HOUR }), onExpired: vi.fn(async () => undefined) };
+    expect(await guardQueueJob(oldJob(25 * HOUR), "tok", inp, () => NOW)).toEqual({ action: "discard" });
+    expect(inp.onExpired).toHaveBeenCalledTimes(1);
+  });
+
+  it("liberado e retido dentro da validade: segue", async () => {
+    const inp = input({ guardVersion: 1, proactive: mark, proactiveHeldSince: NOW - 2 * HOUR });
+    expect(await guardQueueJob(oldJob(2 * HOUR), "tok", inp, () => NOW)).toEqual({ action: "proceed", mark });
+  });
+
+  it("job legado de org parada, antigo: descartado", async () => {
+    mocks.stopped.add("org-1");
+    expect(await guardQueueJob(oldJob(25 * HOUR), "tok", input({}), () => NOW)).toEqual({ action: "discard" });
+  });
+
+  it("runProactiveAwareJob: descartado não chama o provedor e conclui o job", async () => {
+    mocks.stopped.add("org-1");
+    const fn = vi.fn(async () => "sent");
+    expect(await runProactiveAwareJob(oldJob(25 * HOUR), "tok", input({ guardVersion: 1, proactive: mark }), fn, () => NOW)).toBeUndefined();
+    expect(fn).not.toHaveBeenCalled();
+  });
+});
+
+describe("retenção sem organização tem limite (E0.1, ajuste do dono)", () => {
+  const HOUR = 3_600_000;
+  const j = (ageMs: number) => ({ id: "j", timestamp: NOW - ageMs, moveToDelayed: vi.fn(async () => undefined) });
+
+  it("no_org há menos de 1 h: retém", async () => {
+    await expect(guardQueueJob(j(30 * 60_000), "tok", input({}, null), () => NOW)).rejects.toBeInstanceOf(DelayedError);
+  });
+
+  it("no_org há mais de 1 h: descartado com registro, para de girar", async () => {
+    const inp = { ...input({ guardVersion: 1, proactive: { origin: "campaign" as const, organizationId: null } }, null), onExpired: vi.fn(async () => undefined) };
+    expect(await guardQueueJob(j(2 * HOUR), "tok", inp, () => NOW)).toEqual({ action: "discard" });
+    expect(inp.onExpired).toHaveBeenCalledWith({ origin: "campaign", reason: "no_org" });
+  });
+
+  it("org do carimbo divergente da dona conta como sem organização: limite de 1 h", async () => {
+    const inp = input({ guardVersion: 1, proactive: mark }, "org-2");
+    expect(await guardQueueJob(j(2 * HOUR), "tok", inp, () => NOW)).toEqual({ action: "discard" });
   });
 });

@@ -67,9 +67,13 @@ import { noteMessageChange } from "@/lib/cache/message-versions";
 import {
   checkProactiveSend,
   isProactiveSendHeldError,
+  noteProactiveHoldExpired,
+  proactiveHoldExpired,
   withProactiveSendScope,
+  type ProactiveHoldReason,
+  type ProactiveSendDecision,
 } from "@/lib/proactive-send-guard";
-import { PROACTIVE_HOLD_REQUEUE_MS } from "@/lib/proactive-send-queue";
+import { PROACTIVE_HOLD_EXPIRED_MESSAGE, PROACTIVE_HOLD_REQUEUE_MS } from "@/lib/proactive-send-queue";
 
 const log = getLogger("worker.campaigns");
 
@@ -767,6 +771,20 @@ export async function processRecipient(
   // cache da campanha. Retido não muda nada além de devolver a PENDING.
   const gate = await checkProactiveSend({ organizationId: campaign.organizationId, origin: "campaign" });
   if (!gate.allowed) {
+    // Validade (E0.1): conta do mais tardio entre a criação do destinatário
+    // e o acionamento. Vencido = FAILED com motivo, nunca enviado atrasado.
+    let createdAt: Date | null = null;
+    try {
+      createdAt =
+        (await prismaBase.campaignRecipient.findUnique({ where: { id: recipientId }, select: { createdAt: true } }))
+          ?.createdAt ?? null;
+    } catch {
+      createdAt = null;
+    }
+    if (proactiveHoldExpired(gate, createdAt)) {
+      await expireHeldRecipient(recipientId, campaignId, gate.reason, campaign.organizationId);
+      return "failed";
+    }
     await releaseHeldRecipient(recipientId);
     return "held";
   }
@@ -841,6 +859,7 @@ export async function processRecipient(
           sendChannel!.id,
           prefetchedLastInboundAt,
         ),
+        campaign.organizationId,
       );
     } else if (provider === "BAILEYS_MD") {
       await sendViaBaileys(campaign, contactPhone, contactId, recipientId, campaignId);
@@ -937,6 +956,23 @@ export async function handleSend(
     await job.moveToDelayed(Date.now() + PROACTIVE_HOLD_REQUEUE_MS, token);
     throw new DelayedError();
   }
+}
+
+/** Retido além da validade: FAILED com motivo, contado como falha da campanha. */
+async function expireHeldRecipient(
+  recipientId: string,
+  campaignId: string,
+  reason: ProactiveHoldReason,
+  organizationId: string,
+): Promise<void> {
+  const r = await prismaBase.campaignRecipient
+    .updateMany({
+      where: { id: recipientId, status: { in: ["SENDING", "PENDING"] } },
+      data: { status: "FAILED", errorMessage: PROACTIVE_HOLD_EXPIRED_MESSAGE },
+    })
+    .catch(() => ({ count: 0 }));
+  if (r.count > 0) incrementCampaignCounter(campaignId, "failedCount");
+  noteProactiveHoldExpired("campaign", reason, organizationId);
 }
 
 /** Recipient retido pelo kill switch: SENDING → PENDING (nada foi enviado). */
@@ -1338,6 +1374,34 @@ type ClaimedRecipient = {
   organizationId: string;
 };
 
+/**
+ * Validade (E0.1) dos destinatários PENDING de uma org parada: vence quem
+ * está retido há mais de `maxHoldMs`, contando do mais tardio entre a criação
+ * do destinatário e o acionamento da chave. Exportado para os testes.
+ */
+export async function expireHeldCampaignRecipients(
+  organizationId: string,
+  decision: Extract<ProactiveSendDecision, { allowed: false }>,
+  now: Date = new Date(),
+): Promise<number> {
+  const cutoff = new Date(now.getTime() - decision.maxHoldMs);
+  // Acionada depois do corte: nada pode ter vencido ainda.
+  if (decision.reason === "stopped" && decision.stoppedAt && decision.stoppedAt > cutoff) return 0;
+  const rows = await prismaBase.$queryRaw<{ campaignId: string }[]>`
+    UPDATE campaign_recipients r
+       SET status = 'FAILED', "errorMessage" = ${PROACTIVE_HOLD_EXPIRED_MESSAGE}, "updatedAt" = now()
+      FROM campaigns c
+     WHERE c.id = r."campaignId"
+       AND r."organizationId" = ${organizationId}
+       AND r.status = 'PENDING'
+       AND c.status IN ('SENDING', 'PROCESSING')
+       AND r."createdAt" < ${cutoff}
+    RETURNING r."campaignId"`;
+  for (const r of rows) incrementCampaignCounter(r.campaignId, "failedCount");
+  if (rows.length > 0) noteProactiveHoldExpired("campaign", decision.reason, organizationId);
+  return rows.length;
+}
+
 function startRoundRobinSender(opts: {
   sendConcurrency: number;
   rateLimitMax: number;
@@ -1376,6 +1440,7 @@ function startRoundRobinSender(opts: {
   function markOrgHeld(org: string) {
     heldOrgs.set(org, Date.now());
   }
+  const lastExpirySweep = new Map<string, number>();
   async function orgProactiveHeld(org: string): Promise<boolean> {
     const at = heldOrgs.get(org);
     if (at !== undefined && Date.now() - at < HELD_ORG_CACHE_MS) return true;
@@ -1385,6 +1450,16 @@ function startRoundRobinSender(opts: {
       return false;
     }
     markOrgHeld(org);
+    // A org parada não é reivindicada, então a validade dos destinatários
+    // retidos é aplicada aqui, a cada 5 min: o que venceu vira FAILED antes
+    // da retirada da chave (que não pode soltar um lote de vencidas).
+    const last = lastExpirySweep.get(org) ?? 0;
+    if (Date.now() - last >= PROACTIVE_HOLD_REQUEUE_MS) {
+      lastExpirySweep.set(org, Date.now());
+      await expireHeldCampaignRecipients(org, d).catch((err) =>
+        log.warn({ org, err: err instanceof Error ? err.message : err }, "[campaign-rr] validade dos retidos falhou"),
+      );
+    }
     return true;
   }
 

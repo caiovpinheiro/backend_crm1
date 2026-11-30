@@ -64,9 +64,29 @@ export type ProactiveOrigin =
 
 export type ProactiveHoldReason = "stopped" | "read_failed" | "no_org";
 
+/**
+ * Validade máxima de um item retido (E0.1, ajuste do dono). Passado o prazo,
+ * o item é descartado e registrado, nunca enviado atrasado. Configurável por
+ * organização em `proactive.holdMaxHours`, dentro de [1 h, 72 h]; ausente ou
+ * inválido = 24 h. Não desliga a guarda: só encurta ou alonga a espera.
+ */
+export const PROACTIVE_HOLD_MAX_HOURS_KEY = "proactive.holdMaxHours";
+export const PROACTIVE_HOLD_DEFAULT_MS = 24 * 3_600_000;
+export const PROACTIVE_HOLD_MIN_MS = 1 * 3_600_000;
+export const PROACTIVE_HOLD_CEILING_MS = 72 * 3_600_000;
+/** Sem organização resolvível o item não gira para sempre: 1 h e descarta. */
+export const PROACTIVE_NO_ORG_MAX_HOLD_MS = 1 * 3_600_000;
+
 export type ProactiveSendDecision =
   | { allowed: true }
-  | { allowed: false; reason: ProactiveHoldReason };
+  | {
+      allowed: false;
+      reason: ProactiveHoldReason;
+      /** Quando a chave foi acionada (`updatedAt` da linha); null se desconhecido. */
+      stoppedAt: Date | null;
+      /** Validade máxima de um item retido nesta organização. */
+      maxHoldMs: number;
+    };
 
 /** Envio proativo retido pelo kill switch. Nunca é falha de envio: é retenção. */
 export class ProactiveSendHeldError extends Error {
@@ -104,18 +124,45 @@ export function parseProactiveSendsStopped(value: string | null | undefined): bo
   return true;
 }
 
+/** Horas inteiras em [1, 72]; qualquer outra coisa = 24 h. */
+export function parseProactiveHoldMaxMs(value: string | null | undefined): number {
+  if (value === null || value === undefined) return PROACTIVE_HOLD_DEFAULT_MS;
+  const v = String(value).trim();
+  if (!/^\d{1,3}$/.test(v)) return PROACTIVE_HOLD_DEFAULT_MS;
+  const ms = Number(v) * 3_600_000;
+  if (ms < PROACTIVE_HOLD_MIN_MS || ms > PROACTIVE_HOLD_CEILING_MS) return PROACTIVE_HOLD_DEFAULT_MS;
+  return ms;
+}
+
 /**
  * Leitura direta no banco. `prismaBase` com `organizationId` explícito: o
  * escopo do `prisma` faria AND com a org do contexto, e um contexto
  * divergente devolveria "sem linha" = liberado (falha aberta). Leitura de
  * uma chave, só da org pedida.
  */
-async function readStopped(organizationId: string): Promise<boolean> {
+async function readStopped(organizationId: string): Promise<{ stopped: boolean; stoppedAt: Date | null }> {
   const row = await prismaBase.organizationSetting.findFirst({
     where: { organizationId, key: PROACTIVE_SENDS_STOPPED_KEY },
-    select: { value: true },
+    select: { value: true, updatedAt: true },
   });
-  return parseProactiveSendsStopped(row?.value ?? null);
+  const stopped = parseProactiveSendsStopped(row?.value ?? null);
+  const at = (row as { updatedAt?: unknown } | null)?.updatedAt;
+  return { stopped, stoppedAt: stopped && at instanceof Date ? at : null };
+}
+
+/** Validade máxima de retenção da org. Erro de leitura = padrão (24 h). */
+export async function readProactiveHoldMaxMs(organizationId: string | null | undefined): Promise<number> {
+  const orgId = organizationId?.trim();
+  if (!orgId) return PROACTIVE_NO_ORG_MAX_HOLD_MS;
+  try {
+    const row = await prismaBase.organizationSetting.findFirst({
+      where: { organizationId: orgId, key: PROACTIVE_HOLD_MAX_HOURS_KEY },
+      select: { value: true },
+    });
+    return parseProactiveHoldMaxMs(row?.value ?? null);
+  } catch {
+    return PROACTIVE_HOLD_DEFAULT_MS;
+  }
 }
 
 /** Decide um envio proativo da `organizationId`. Nunca lança. */
@@ -126,24 +173,48 @@ export async function checkProactiveSend(args: {
   const orgId = args.organizationId?.trim();
   if (!orgId) {
     noteHeld(args.origin, "no_org", null);
-    return { allowed: false, reason: "no_org" };
+    return { allowed: false, reason: "no_org", stoppedAt: null, maxHoldMs: PROACTIVE_NO_ORG_MAX_HOLD_MS };
   }
-  let stopped: boolean;
+  let state: { stopped: boolean; stoppedAt: Date | null };
   try {
-    stopped = await readStopped(orgId);
+    state = await readStopped(orgId);
   } catch (err) {
     log.warn(
       { org: orgId, origin: args.origin, err: err instanceof Error ? err.message : err },
       "[proactive-guard] leitura do kill switch falhou: envio proativo retido",
     );
     noteHeld(args.origin, "read_failed", orgId);
-    return { allowed: false, reason: "read_failed" };
+    return { allowed: false, reason: "read_failed", stoppedAt: null, maxHoldMs: PROACTIVE_HOLD_DEFAULT_MS };
   }
-  if (stopped) {
+  if (state.stopped) {
     noteHeld(args.origin, "stopped", orgId);
-    return { allowed: false, reason: "stopped" };
+    return { allowed: false, reason: "stopped", stoppedAt: state.stoppedAt, maxHoldMs: await readProactiveHoldMaxMs(orgId) };
   }
   return { allowed: true };
+}
+
+/**
+ * O item retido venceu? Conta a retenção a partir do mais tardio entre o
+ * momento do item (vencimento, enfileiramento ou 1ª retenção) e o
+ * acionamento da chave. Sem organização ou com leitura falha, conta só do
+ * item. Liberado nunca vence.
+ */
+export function proactiveHoldExpired(
+  decision: ProactiveSendDecision,
+  itemSince: Date | number | null | undefined,
+  now: number = Date.now(),
+): boolean {
+  if (decision.allowed) return false;
+  const item = itemSince == null ? now : itemSince instanceof Date ? itemSince.getTime() : itemSince;
+  const stopped = decision.reason === "stopped" && decision.stoppedAt ? decision.stoppedAt.getTime() : 0;
+  const heldSince = Math.max(item, stopped);
+  return now - heldSince > decision.maxHoldMs;
+}
+
+/** Item retido descartado por validade: log + métrica de alerta. */
+export function noteProactiveHoldExpired(origin: ProactiveOrigin, reason: ProactiveHoldReason, orgId: string | null): void {
+  log.warn({ org: orgId, origin, reason }, "[proactive-guard] item retido venceu: descartado, não enviado");
+  countMetric(`proactive.expired.${origin}`, reason);
 }
 
 /** Igual a `checkProactiveSend`, mas lança `ProactiveSendHeldError`. */
@@ -189,9 +260,26 @@ export function withProactiveSendScope<T>(
 }
 
 /** Abre o escopo no resto da continuação atual (porta de entrada Bearer). */
-export function enterProactiveSendScope(origin: ProactiveOrigin): void {
+export function enterProactiveSendScope(origin: ProactiveOrigin, organizationId?: string | null): void {
   if (scopeStorage.getStore()) return;
-  scopeStorage.enterWith({ origin });
+  scopeStorage.enterWith(organizationId ? { origin, organizationId } : { origin });
+}
+
+/**
+ * Org dona da conversa (registro persistido, `organizationId NOT NULL`), para
+ * origem que não tem contexto de requisição. Erro ou conversa ausente = null.
+ */
+export async function resolveConversationOrganizationId(conversationId: string | null | undefined): Promise<string | null> {
+  if (!conversationId) return null;
+  try {
+    const conv = await prismaBase.conversation.findUnique({
+      where: { id: conversationId },
+      select: { organizationId: true },
+    });
+    return conv?.organizationId ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export function currentProactiveSendScope(): ProactiveSendScope | undefined {

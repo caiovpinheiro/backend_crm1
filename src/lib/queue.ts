@@ -134,6 +134,8 @@ export type BaileysOutboundPayload = {
    * consumidor só conta, para medir a drenagem da transição.
    */
   guardVersion?: number;
+  /** Quando o job foi retido pela 1ª vez pelo kill switch (epoch ms). */
+  proactiveHeldSince?: number;
 };
 
 /** Mensagem do WhatsApp a citar/reagir: id + quem mandou (grupo exige participant). */
@@ -217,6 +219,8 @@ export type MetaAttachPayload = {
    * consumidor só conta, para medir a drenagem da transição.
    */
   guardVersion?: number;
+  /** Quando o job foi retido pela 1ª vez pelo kill switch (epoch ms). */
+  proactiveHeldSince?: number;
 };
 
 /** Campos extras quando o job envia template Meta (mesma fila `meta-outbound`). */
@@ -259,6 +263,8 @@ export type MetaOutboundPayload = {
    * consumidor só conta, para medir a drenagem da transição.
    */
   guardVersion?: number;
+  /** Quando o job foi retido pela 1ª vez pelo kill switch (epoch ms). */
+  proactiveHeldSince?: number;
 };
 
 export function isMetaOutboundTemplate(

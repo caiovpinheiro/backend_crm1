@@ -14,7 +14,7 @@ import { parseStoragePath, readStoredFile } from "@/lib/storage/local";
 import { logMessageFailed } from "@/services/activity-log";
 import { publishMessageStatus } from "@/lib/realtime-events";
 import { withSystemContext } from "@/lib/webhook-context";
-import { runProactiveAwareJob } from "@/lib/proactive-send-queue";
+import { PROACTIVE_HOLD_EXPIRED_MESSAGE, runProactiveAwareJob } from "@/lib/proactive-send-queue";
 import type { BaileysManager } from "./baileys-manager";
 import { noteContactActivity } from "./contact-typing";
 import type { AnyMessageContent, WAMessage } from "@whiskeysockets/baileys";
@@ -44,6 +44,10 @@ export function startOutboundConsumer(
           queue: "baileys-outbound",
           payload: job.data,
           resolveOrganizationId: () => channelOrganizationId(job.data.channelId),
+          // Retido além da validade: a bolha fica como não enviada, com o motivo.
+          onExpired: async () => {
+            if (job.data.messageId) await markFailed(job.data.messageId, PROACTIVE_HOLD_EXPIRED_MESSAGE);
+          },
         },
         () => processBaileysOutbound(manager, job),
       ),

@@ -39,6 +39,9 @@ type Data = {
   flipBeforeSend?: boolean;
   /** Provedor falha com erro comum. */
   providerError?: boolean;
+  /** Dono do recurso não resolvido (conversa/canal apagado). */
+  noOwner?: boolean;
+  proactiveHeldSince?: number;
 };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -50,12 +53,20 @@ describe.skipIf(!REDIS_URL)("fila real (Redis + BullMQ, 2 workers × concorrênc
   let events: QueueEvents;
   const workers: Worker<Data>[] = [];
   const providerCalls: string[] = [];
+  const expired: string[] = [];
 
   async function processor(job: Job<Data>, token?: string) {
     return runProactiveAwareJob(
       job,
       token,
-      { queue: "baileys-outbound", payload: job.data, resolveOrganizationId: async () => job.data.org },
+      {
+        queue: "baileys-outbound",
+        payload: job.data,
+        resolveOrganizationId: async () => (job.data.noOwner ? null : job.data.org),
+        onExpired: async ({ reason }) => {
+          expired.push(`${job.data.id}:${reason}`);
+        },
+      },
       async () => {
         if (job.data.flipBeforeSend) h.stopped.add(job.data.org);
         await sleep(5);
@@ -154,6 +165,38 @@ describe.skipIf(!REDIS_URL)("fila real (Redis + BullMQ, 2 workers × concorrênc
     await waitFor(async () => (await stateOf("mid-1")) === "delayed");
     expect(providerCalls).not.toContain("mid-1");
     expect((await queue.getJob("mid-1"))!.attemptsMade).toBe(0);
+  });
+
+  it("validade: job retido criado há mais de 24 h é descartado e registrado, sem provedor", async () => {
+    h.stopped.add("org-6");
+    await queue.add("send", { id: "old-1", org: "org-6", guardVersion: 1, proactive: { origin: "campaign", organizationId: "org-6" } }, { jobId: "old-1", attempts: 3, timestamp: Date.now() - 25 * 3_600_000 });
+    await waitFor(async () => (await stateOf("old-1")) === "completed");
+    expect(providerCalls).not.toContain("old-1");
+    expect(expired).toContain("old-1:stopped");
+  });
+
+  it("liberada a chave, job retido além da validade não sai (sem lote de vencidas)", async () => {
+    h.stopped.add("org-7");
+    await queue.add("send", { id: "rel-1", org: "org-7", guardVersion: 1, proactive: { origin: "automation", organizationId: "org-7" } }, { jobId: "rel-1", attempts: 3 });
+    await waitFor(async () => (await stateOf("rel-1")) === "delayed");
+    const held = await queue.getJob("rel-1");
+    expect(held!.data.proactiveHeldSince).toBeGreaterThan(0);
+    // Simula 25 h de retenção: recua o início gravado no próprio job.
+    await held!.updateData({ ...held!.data, proactiveHeldSince: Date.now() - 25 * 3_600_000 });
+    h.stopped.delete("org-7");
+    await held!.promote();
+    await waitFor(async () => (await stateOf("rel-1")) === "completed");
+    expect(providerCalls).not.toContain("rel-1");
+    expect(expired).toContain("rel-1:stopped");
+  });
+
+  it("sem organização: retém até 1 h e depois descarta com registro (não gira para sempre)", async () => {
+    await queue.add("send", { id: "noorg-new", org: "org-8", guardVersion: 1, proactive: { origin: "campaign", organizationId: null as never }, noOwner: true }, { jobId: "noorg-new", attempts: 3 });
+    await queue.add("send", { id: "noorg-old", org: "org-8", guardVersion: 1, proactive: { origin: "campaign", organizationId: null as never }, noOwner: true }, { jobId: "noorg-old", attempts: 3, timestamp: Date.now() - 2 * 3_600_000 });
+    await waitFor(async () => (await stateOf("noorg-new")) === "delayed" && (await stateOf("noorg-old")) === "completed");
+    expect(expired).toContain("noorg-old:no_org");
+    expect(providerCalls).not.toContain("noorg-old");
+    expect(providerCalls).not.toContain("noorg-new");
   });
 
   it("erro comum do provedor continua gastando tentativa até falhar", async () => {

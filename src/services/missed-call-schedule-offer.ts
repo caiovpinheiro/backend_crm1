@@ -10,7 +10,7 @@ import { buildOutboundTemplateMessageContent } from "@/lib/whatsapp-outbound-tem
 import { fireTrigger, buildMessageTriggerData } from "@/services/automation-triggers";
 import { getLogger } from "@/lib/logger";
 import { noteMessageChange } from "@/lib/cache/message-versions";
-import { checkProactiveSend, withProactiveSendScope } from "@/lib/proactive-send-guard";
+import { checkProactiveSend, resolveConversationOrganizationId, withProactiveSendScope } from "@/lib/proactive-send-guard";
 
 const log = getLogger("missed-call-schedule-offer");
 
@@ -48,12 +48,14 @@ export async function maybeSendMissedCallScheduleTemplate(params: MissedCallOffe
   if (!templateName()) return;
   // Oferta após chamada perdida é proativa (matriz E0.1, D2). Retida, não sai
   // e não é reenviada depois: a ligação perdida não fica na fila.
-  const gate = await checkProactiveSend({ organizationId: getOrgIdOrNull(), origin: "missed_call_offer" });
+  // Org da conversa (NOT NULL) quando o webhook não trouxe contexto.
+  const organizationId = getOrgIdOrNull() ?? (await resolveConversationOrganizationId(params.conversationId));
+  const gate = await checkProactiveSend({ organizationId, origin: "missed_call_offer" });
   if (!gate.allowed) {
     log.info({ conv: params.conversationId, reason: gate.reason }, "[missed-call-schedule] retido pelo kill switch de envio proativo");
     return;
   }
-  await withProactiveSendScope("missed_call_offer", () => sendMissedCallScheduleTemplate(params));
+  await withProactiveSendScope("missed_call_offer", () => sendMissedCallScheduleTemplate(params), organizationId);
 }
 
 async function sendMissedCallScheduleTemplate(params: MissedCallOfferParams): Promise<void> {
