@@ -5,7 +5,9 @@
  * em seu próprio try/catch: falha de uma não impede as seguintes.
  */
 
-import { getOrgIdOrNull } from "@/lib/request-context";
+import { getOrgIdOrNull, getRequestContext } from "@/lib/request-context";
+import { botOutboundReplyMark } from "@/lib/conversation-reply-marking";
+import { userIdForFk } from "@/services/activity-log";
 import { prisma } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
 import { getLogger } from "@/lib/logger";
@@ -17,7 +19,6 @@ import { noteMessageChange } from "@/lib/cache/message-versions";
 import { publishOutboundNewMessage } from "@/lib/realtime-events";
 import {
   createInternalNoteOnConversation,
-  sendTextToConversation,
   type OutboundActor,
 } from "@/services/outbound-messaging";
 import { getConversationLite } from "@/services/conversations";
@@ -35,9 +36,19 @@ const log = getLogger("product-button-click");
 
 export const GRADE_UNAVAILABLE_TEXT = "No momento a grade deste curso não está disponível.";
 
-function systemActor(organizationId: string): OutboundActor {
-  // role ADMIN: o envio automático não deve esbarrar em escopo de canal por usuário.
-  return { id: "system", name: "Sistema", role: "ADMIN", organizationId, isSuperAdmin: false };
+/** Ator "Sistema" com id de usuário real (Note.userId é FK), como as automações. */
+async function systemActor(organizationId: string): Promise<OutboundActor> {
+  const userId =
+    userIdForFk(getRequestContext()?.userId) ??
+    (
+      await prisma.user.findFirst({
+        where: { organizationId },
+        orderBy: { createdAt: "asc" },
+        select: { id: true },
+      })
+    )?.id;
+  if (!userId) throw new Error("nenhum usuário disponível na organização");
+  return { id: userId, name: "Sistema", organizationId };
 }
 
 function errMsg(e: unknown): string {
@@ -46,16 +57,65 @@ function errMsg(e: unknown): string {
 
 type ConvLite = NonNullable<Awaited<ReturnType<typeof getConversationLite>>>;
 
+/** Persiste saída do sistema (bot): sem marca de resposta humana. */
+async function persistBotOutbound(args: {
+  conv: ConvLite;
+  content: string;
+  messageType: "text" | "document";
+  externalId: string | null;
+  mediaUrl?: string;
+}): Promise<void> {
+  const { conv } = args;
+  const saved = await prisma.message.create({
+    data: withOrgFromCtx({
+      conversationId: conv.id,
+      content: args.content,
+      direction: "out",
+      messageType: args.messageType,
+      senderName: "Sistema",
+      authorType: "bot",
+      externalId: args.externalId,
+      ...(args.mediaUrl ? { mediaUrl: args.mediaUrl } : {}),
+      ...(conv.channelId ? { channelId: conv.channelId } : {}),
+    }),
+  });
+  void noteMessageChange(saved.organizationId, saved.conversationId, "new", saved.id, saved.externalId);
+  await prisma.conversation
+    .update({
+      where: { id: conv.id },
+      data: { updatedAt: new Date(), ...(await botOutboundReplyMark()) },
+    })
+    .catch(() => {});
+  await touchChatLastMessageAt({ conversationId: conv.id, message: saved }).catch(() => {});
+  publishOutboundNewMessage(conv, args.content, saved.createdAt);
+}
+
+async function metaTarget(conv: ConvLite) {
+  const client = metaClientFromConfig(conv.channelRef?.config as Record<string, unknown> | null | undefined);
+  if (!client.configured) throw new Error("canal Meta não configurado");
+  const target = await getContactWhatsAppTargets(conv.contactId ?? "");
+  if (!target) throw new Error("contato sem telefone nem BSUID WhatsApp");
+  return { client, target };
+}
+
+async function sendBotText(conv: ConvLite, text: string): Promise<void> {
+  const { client, target } = await metaTarget(conv);
+  const res = await client.sendText(target.to, text, target.recipient);
+  await persistBotOutbound({
+    conv,
+    content: text,
+    messageType: "text",
+    externalId: res.messages?.[0]?.id ?? null,
+  });
+}
+
 async function sendGradeDocument(args: {
   conv: ConvLite;
   gradeUrl: string;
   fileName: string | null;
 }): Promise<void> {
   const { conv, gradeUrl } = args;
-  const client = metaClientFromConfig(conv.channelRef?.config as Record<string, unknown> | null | undefined);
-  if (!client.configured) throw new Error("canal Meta não configurado para enviar a grade");
-  const target = await getContactWhatsAppTargets(conv.contactId ?? "");
-  if (!target) throw new Error("contato sem telefone nem BSUID WhatsApp");
+  const { client, target } = await metaTarget(conv);
 
   let externalId: string | null;
   let fileName = args.fileName?.trim() || "grade-curricular.pdf";
@@ -70,23 +130,7 @@ async function sendGradeDocument(args: {
     const res = await client.sendDocument(target.to, gradeUrl, fileName, undefined, target.recipient);
     externalId = res.messages?.[0]?.id ?? null;
   }
-
-  const saved = await prisma.message.create({
-    data: withOrgFromCtx({
-      conversationId: conv.id,
-      content: fileName,
-      direction: "out",
-      messageType: "document",
-      senderName: "Sistema",
-      authorType: "bot",
-      externalId,
-      mediaUrl: gradeUrl,
-      ...(conv.channelId ? { channelId: conv.channelId } : {}),
-    }),
-  });
-  void noteMessageChange(saved.organizationId, saved.conversationId, "new", saved.id, saved.externalId);
-  await touchChatLastMessageAt({ conversationId: conv.id, message: saved }).catch(() => {});
-  publishOutboundNewMessage(conv, fileName, saved.createdAt);
+  await persistBotOutbound({ conv, content: fileName, messageType: "document", externalId, mediaUrl: gradeUrl });
 }
 
 export async function handleProductButtonClick(args: {
@@ -102,7 +146,6 @@ export async function handleProductButtonClick(args: {
   const actionsRun: string[] = [];
   const errors: string[] = [];
   const { organizationId, conversationId, contactId } = args;
-  const actor = systemActor(organizationId);
 
   // Template que contém o botão.
   let button: ProductMessageButton | null = null;
@@ -119,12 +162,10 @@ export async function handleProductButtonClick(args: {
     log.error({ err: e }, "product-button-click: falha ao buscar template");
     errors.push(`template: ${errMsg(e)}`);
   }
-  if (!button) return { handled: true, actionsRun, errors };
-
   // Negócio: o do id; senão o aberto mais recente do contato; senão nenhum.
   let dealId: string | null = null;
   try {
-    const byId = await prisma.deal.findFirst({ where: { id: parsed.dealId }, select: { id: true } });
+    const byId = await prisma.deal.findFirst({ where: { id: parsed.dealId, contactId }, select: { id: true } });
     if (byId) {
       dealId = byId.id;
     } else {
@@ -164,23 +205,19 @@ export async function handleProductButtonClick(args: {
     }
   };
 
-  if (button.kind === "grade") {
+  if (!button) {
+    // botão removido depois do envio: só registra o clique
+  } else if (button.kind === "grade") {
     await runAction("grade", async () => {
       const gradeUrl = product?.courseConfig?.gradeUrl?.trim() || null;
       const usable =
         gradeUrl && (!isOrgOwnedStorageUrl(gradeUrl) || isStorageUrlOfOrg(gradeUrl, organizationId));
-      if (!gradeUrl || !usable) {
-        const r = await sendTextToConversation({
-          conversationId,
-          actor,
-          content: GRADE_UNAVAILABLE_TEXT,
-          stopAutomations: false,
-        });
-        if (!r.ok) throw new Error(r.message);
-        return;
-      }
       const conv = await getConversationLite(conversationId);
       if (!conv) throw new Error("conversa não encontrada");
+      if (!gradeUrl || !usable) {
+        await sendBotText(conv, GRADE_UNAVAILABLE_TEXT);
+        return;
+      }
       await sendGradeDocument({
         conv,
         gradeUrl,
@@ -189,7 +226,7 @@ export async function handleProductButtonClick(args: {
     });
   } else {
     for (const action of button.actions) {
-      await runAction(action.type, () => runCustomAction(action, { conversationId, contactId, dealId, actor }));
+      await runAction(action.type, () => runCustomAction(action, { organizationId, conversationId, contactId, dealId }));
     }
   }
 
@@ -199,7 +236,7 @@ export async function handleProductButtonClick(args: {
         dealId,
         null,
         "PRODUCT_BUTTON_CLICKED",
-        { buttonLabel: button.label, productName, actions: actionsRun },
+        { buttonLabel: button?.label ?? args.buttonTitle ?? "", productName, actions: actionsRun },
         { type: "SYSTEM", label: "Sistema" },
       );
     } catch (e) {
@@ -213,9 +250,9 @@ export async function handleProductButtonClick(args: {
 
 async function runCustomAction(
   action: ProductButtonAction,
-  ctx: { conversationId: string; contactId: string; dealId: string | null; actor: OutboundActor },
+  ctx: { organizationId: string; conversationId: string; contactId: string; dealId: string | null },
 ): Promise<void> {
-  const { conversationId, contactId, dealId, actor } = ctx;
+  const { organizationId, conversationId, contactId, dealId } = ctx;
   switch (action.type) {
     case "move_queue": {
       const before = await prisma.conversation.findUnique({
@@ -281,7 +318,7 @@ async function runCustomAction(
     case "add_note": {
       const r = await createInternalNoteOnConversation({
         conversationId,
-        actor,
+        actor: await systemActor(organizationId),
         content: action.text,
         dealId,
       });
