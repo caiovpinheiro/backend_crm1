@@ -107,6 +107,7 @@ async function openTwin(contactId: string, agentUserId: string, title: string): 
 async function withAgentTaskLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return prismaBase.$transaction(
     async (tx) => {
+      // raw-sql-revisado: só pg_advisory_xact_lock(hashtext($1)); não lê nem grava tabela de nenhuma organização.
       await tx.$queryRawUnsafe(`SELECT pg_advisory_xact_lock(hashtext($1))::text`, key);
       return fn();
     },
