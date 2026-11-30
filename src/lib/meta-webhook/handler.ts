@@ -92,6 +92,8 @@ import { processIncomingMessage as processSalesbotMessage, contactHasPausedAutom
 import { logEvent, logMessageFailed, logMessageRead } from "@/services/activity-log";
 import { metaErrorReason, isMetaNonConversationErrorCode } from "@/lib/meta-whatsapp/error-catalog";
 import { notifyInboundMessage } from "@/lib/web-push";
+import { parseButtonReplyId } from "@/services/product-message-buttons";
+import { handleProductButtonClick } from "@/services/product-button-click";
 import {
   handleMessagingWebhookPost,
   processMessagingWebhookPayload,
@@ -3639,6 +3641,24 @@ export async function processMetaWebhookPayload(
             }).catch((err) =>
               log.debug("Falha ao enviar push (não-fatal):", err),
             );
+
+            // Clique em botão da mensagem de produto (`pm:<botão>:<produto>:<negócio>`):
+            // a mensagem já foi gravada, contada como não lida, publicada e
+            // notificada acima. A ação do botão responde ao cliente; IA,
+            // salesbot/automação pausada, `message_received` e o agente de IA
+            // não devem tratar o clique como mensagem nova.
+            if (!isSystemMessage && parseButtonReplyId(parsed.interactiveButtonId)) {
+              await handleProductButtonClick({
+                organizationId: conversation.organizationId,
+                conversationId: conversation.id,
+                contactId: contact.id,
+                replyId: parsed.interactiveButtonId as string,
+                buttonTitle: parsed.interactiveButtonTitle ?? null,
+              }).catch((err) =>
+                log.error("Falha ao tratar clique em botão de produto:", err),
+              );
+              continue;
+            }
 
             if (
               !("suppressInboundAutomations" in conversation && conversation.suppressInboundAutomations) &&
