@@ -146,6 +146,16 @@ describe("validateButtonsInput", () => {
     expect(r.ok && r.buttons[0].id).toBe("keep1");
   });
 
+  it("regenera id informado com mais de 64 caracteres", async () => {
+    const long = "x".repeat(65);
+    const r = await validateButtonsInput([{ ...custom("a"), id: long }, { ...custom("b"), id: "y".repeat(64) }]);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.buttons[0].id).not.toBe(long);
+    expect(r.buttons[0].id.length).toBeLessThanOrEqual(64);
+    expect(r.buttons[1].id).toBe("y".repeat(64));
+  });
+
   it("lista vazia é válida; não-array é inválido", async () => {
     expect(await validateButtonsInput([])).toEqual({ ok: true, buttons: [] });
     expect((await validateButtonsInput("x")).ok).toBe(false);
