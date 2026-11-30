@@ -107,6 +107,7 @@ import { loadIntentionalStageClusterIds } from "@/services/intentional-stage-clu
 import { updateContactScore } from "@/services/lead-scoring";
 import { executeDistribution } from "@/services/distribution";
 import { executeLeadsDistribution } from "@/services/distribution/leads/engine";
+import { assignConversationOnly } from "@/services/distribution/deal-owner-scope";
 import { ASSIGN_OWNER_VIA, getOrgDistributionMode } from "@/services/distribution/mode";
 import { logEvent, userIdForFk } from "@/services/activity-log";
 import { sendEmail } from "@/services/emails";
@@ -1505,6 +1506,22 @@ function interpolateContextVariables(
       return value;
     },
   );
+}
+
+/**
+ * Conversa alvo do `transfer_to_ai_agent`: a do evento ou, sem ela, a
+ * aberta mais recente do contato.
+ */
+async function resolveTransferConversationId(rt: RuntimeContext): Promise<string | null> {
+  const fromEvent = rt.conversation?.id;
+  if (fromEvent) return fromEvent;
+  if (!rt.contactId) return null;
+  const conv = await prisma.conversation.findFirst({
+    where: { contactId: rt.contactId, status: { not: "RESOLVED" } },
+    orderBy: { updatedAt: "desc" },
+    select: { id: true },
+  });
+  return conv?.id ?? null;
 }
 
 /**
@@ -3301,8 +3318,13 @@ export async function executeStep(
       // Passo dedicado de handoff: transfere a conversa/contato/deal para
       // um agente de IA. Debaixo do capô é um assign_owner apontando pra
       // User.type=AI, mas a UI do passo mostra só agentes IA ativos e
-      // explica a mecânica. O runner `maybeReplyAsAIAgent` assume na
-      // próxima mensagem inbound.
+      // explica a mecânica. Sem `replyNow`, o agente assume na próxima
+      // mensagem inbound.
+      //
+      // `ownership`: "conversation_only" troca só o responsável da conversa
+      // (contato e negócio ficam como estão); ausente = `target` como antes.
+      // `replyNow` (padrão false): depois de atribuir, o agente responde já
+      // as mensagens do cliente que ficaram sem resposta na conversa.
       const agentUserId = readString(cfg, "agentUserId");
       if (!agentUserId) {
         throw new Error("transfer_to_ai_agent: agentUserId obrigatório");
@@ -3338,25 +3360,72 @@ export async function executeStep(
         return {};
       }
 
-      const target = readString(cfg, "target") ?? (rt.dealId ? "deal" : "contact");
-      if (target === "deal") {
-        const targetDealId = rt.dealId ?? readString(cfg, "dealId");
-        if (!targetDealId) {
-          throw new Error("transfer_to_ai_agent: dealId ausente");
+      const conversationOnly = readString(cfg, "ownership") === "conversation_only";
+      const replyNow = readBoolean(cfg, "replyNow") === true;
+      // Conversa do passo: a do evento ou, sem ela, a aberta mais recente do
+      // contato. Só é buscada quando uma das opções novas precisa dela.
+      const stepConversationId =
+        conversationOnly || replyNow ? await resolveTransferConversationId(rt) : null;
+
+      if (conversationOnly) {
+        if (!stepConversationId) {
+          throw new Error("transfer_to_ai_agent: conversa ausente para trocar só a conversa");
         }
-        await assignDealOwner(targetDealId, agentUserId);
+        await assignConversationOnly({ conversationId: stepConversationId, userId: agentUserId });
       } else {
-        const targetContactId = rt.contactId ?? readString(cfg, "contactId");
-        if (!targetContactId) {
-          throw new Error("transfer_to_ai_agent: contactId ausente");
+        const target = readString(cfg, "target") ?? (rt.dealId ? "deal" : "contact");
+        if (target === "deal") {
+          const targetDealId = rt.dealId ?? readString(cfg, "dealId");
+          if (!targetDealId) {
+            throw new Error("transfer_to_ai_agent: dealId ausente");
+          }
+          await assignDealOwner(targetDealId, agentUserId);
+        } else {
+          const targetContactId = rt.contactId ?? readString(cfg, "contactId");
+          if (!targetContactId) {
+            throw new Error("transfer_to_ai_agent: contactId ausente");
+          }
+          await prisma.$transaction((tx) =>
+            propagateOwnerToContactAndChat(tx, targetContactId, agentUserId),
+          );
         }
-        await prisma.$transaction((tx) =>
-          propagateOwnerToContactAndChat(tx, targetContactId, agentUserId),
-        );
       }
-      // O agente fala na próxima mensagem do cliente, com as boas-vindas da
-      // própria configuração; a saudação proativa era do motor antigo.
-      return {};
+
+      if (!replyNow) {
+        // O agente fala na próxima mensagem do cliente, com as boas-vindas da
+        // própria configuração; a saudação proativa era do motor antigo.
+        return {};
+      }
+
+      // Responder agora. O turno entra pelo mesmo caminho do inbound e roda
+      // depois da janela de espera do turno (`appendToOpenTurn`), quando o
+      // fluxo que transferiu já seguiu (normalmente "Finalizar fluxo"). O
+      // contexto do fluxo não bloqueia esse turno: o motor não consulta
+      // contexto de automação para responder; quem pula conversa com fluxo
+      // esperando é o 1º atendimento, e ele sai antes porque a conversa já
+      // está com a IA. Por isso não encerramos o contexto aqui: o fluxo
+      // continua dono do próprio fim.
+      if (!stepConversationId) {
+        log.warn("transfer_to_ai_agent: replyNow sem conversa — agente responde na próxima mensagem");
+        return {};
+      }
+      const assigned = await prisma.conversation.findUnique({
+        where: { id: stepConversationId },
+        select: { assignedToId: true },
+      });
+      if (assigned?.assignedToId !== agentUserId) {
+        log.warn(
+          `transfer_to_ai_agent: replyNow — conversa ${stepConversationId} não ficou com o agente ${agentUserId}; sem turno agora`,
+        );
+        return {};
+      }
+      const { enqueueTurnForUnansweredInbound } = await import("@/services/ai/turn-manager");
+      const turnId = await enqueueTurnForUnansweredInbound(stepConversationId);
+      return {
+        note: turnId
+          ? "Agente vai responder agora a última mensagem do cliente."
+          : "Nenhuma mensagem do cliente sem resposta: o agente fala na próxima.",
+      };
     }
     case "add_tag": {
       const targetContactId = rt.contactId ?? readString(cfg, "contactId");

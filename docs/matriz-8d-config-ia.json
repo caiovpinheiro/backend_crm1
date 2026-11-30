@@ -199,6 +199,7 @@
     "src/services/__tests__/automation-keep-running-on-agent-reply.test.ts",
     "src/services/__tests__/automation-move-stage-realtime.test.ts",
     "src/services/__tests__/automation-template-url-button.test.ts",
+    "src/services/__tests__/automation-transfer-ai-agent.test.ts",
     "src/services/__tests__/automation-trigger-fastpath.test.ts",
     "src/services/__tests__/automation-webchat-no-whatsapp.test.ts",
     "src/services/__tests__/board-column-pages.test.ts",
@@ -8663,6 +8664,7 @@
     "prompt"
    ],
    "testes": [
+    "src/services/__tests__/automation-transfer-ai-agent.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -8678,7 +8680,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/__tests__/automation-transfer-ai-agent.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -10543,6 +10545,7 @@
     "src/services/ai/__tests__/send-agent-media.test.ts",
     "src/services/ai/__tests__/send-agent-message-webchat.test.ts",
     "src/services/ai/__tests__/turn-manager.test.ts",
+    "src/services/ai/__tests__/turn-unanswered-inbound.test.ts",
     "src/services/api4com/client.test.ts",
     "src/services/calls.webhook.test.ts",
     "src/services/campaign-audience-guard.test.ts",
@@ -11084,6 +11087,7 @@
     "src/lib/proactive-send-guard.test.ts",
     "src/lib/rate-limit-auth-hard.test.ts",
     "src/lib/rate-limit-reject-log.test.ts",
+    "src/services/__tests__/automation-transfer-ai-agent.test.ts",
     "src/services/__tests__/channels-instagram-oauth.test.ts",
     "src/services/__tests__/conversation-transfer-board.test.ts",
     "src/services/__tests__/conversation-visibility.test.ts",
