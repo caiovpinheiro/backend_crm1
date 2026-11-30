@@ -57,7 +57,8 @@ import { applyBoldPolicy } from "./reply-format";
 import { MESSAGE_MODEL_MIN_COVERAGE, MESSAGE_MODEL_REPEATED, announcesSending, introBeforeMaterial, lastV2ResetAt, mediaResendPlan, messageModelCoverage, pickPromisedModelId, recentMediaDeliveries, recentlySentMessageModels, resendWindowStart, saysNotReceived, recentlyAppliedRuleIds, RULE_REPLY_ACTION_TYPES } from "./sent-materials";
 import { attachmentsBlockedByResend } from "./material-attachments";
 import { buildV2Interactive, matchPendingOption, type V2InteractivePayload } from "./interactive";
-import { leadsHandoffOption, simpleHandoff } from "./handoff";
+import { simpleHandoff } from "./handoff";
+import { handoffRoutingOptions, handoffSummaryReason } from "./handoff-options";
 import { loadWebchatAiContextBlock } from "@/lib/webchat/ai-context";
 import { formatCampaignDispatchBlock, hydrateOutboundTemplateContent, loadLastCampaignDispatchContext } from "@/services/ai/campaign-context";
 import { pickQueueNotice, queuedMessageFor } from "./queue-notice";
@@ -925,7 +926,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       agentId: resolved!.agentConfigId,
       config,
       moment: "transfer",
-      reason: destination.type,
+      reason: handoffSummaryReason(destination as V2Destination, config),
       tabulation,
     });
 
@@ -1627,7 +1628,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       dealId: loadedContext.dealId,
       destination: mediaDestination,
       turnId: input.turnId,
-      leads: leadsHandoffOption(config),
+      ...handoffRoutingOptions(config),
       moveToStageId: config.handoff?.moveToStageId,
     });
     await upsertV2ConversationState({
@@ -3516,7 +3517,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       dealId: loadedContext.dealId,
       destination,
       turnId: input.turnId,
-      leads: leadsHandoffOption(config),
+      ...handoffRoutingOptions(config),
       moveToStageId: config.handoff?.moveToStageId,
     });
     traceStep("transferência", `Transferido para ${destination.type}${destination.id ? ` (${destination.id})` : ""}`);
@@ -3755,14 +3756,14 @@ async function handoffAndReply(
   }
   traceStep("transferência", `Transferido para ${fallbackDestination.type}${fallbackDestination.id ? ` (${fallbackDestination.id})` : ""}`);
   const tabulation = await applyV2Tabulation({ config, theme: getV2ThemeById(config, themeId), moment: "transfer", organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved!.agentConfigId, destinationType: fallbackDestination.type });
-  await writeV2Summary({ organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved.agentConfigId, config, moment: "transfer", reason: fallbackDestination.type, tabulation });
+  await writeV2Summary({ organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved.agentConfigId, config, moment: "transfer", reason: handoffSummaryReason(fallbackDestination, config), tabulation });
   await simpleHandoff({
     conversationId: input.conversationId,
     contactId,
     dealId: loadedContext.dealId,
     destination: fallbackDestination,
     turnId: input.turnId,
-    leads: leadsHandoffOption(config),
+    ...handoffRoutingOptions(config),
     moveToStageId: config.handoff?.moveToStageId,
   });
   await upsertV2ConversationState({

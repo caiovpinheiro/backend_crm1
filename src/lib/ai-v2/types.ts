@@ -560,7 +560,27 @@ export interface V2HandoffConfig {
     /** Pessoas do departamento. Vazio = todas as que passam no papel. */
     userIds?: string[];
   };
+  /**
+   * Destino departamento: como a conversa é distribuída.
+   * - "org" (padrão): vale a distribuição da organização, como sempre foi.
+   * - "department": distribui entre as pessoas do departamento mesmo com a
+   *   distribuição da organização desligada (igual ao passo "Executar
+   *   distribuição" da automação). Sem ninguém elegível, espera na fila do
+   *   departamento.
+   * - "tag_only": só marca o departamento na conversa; não distribui.
+   * Com "Distribuição por leads" ligada, vale o por leads (esta opção não entra).
+   */
+  departmentDistribution?: V2DepartmentDistribution;
+  /**
+   * O que a transferência leva. "follow_department" (padrão): vale o
+   * "manter dono do negócio" do departamento. "conversation_only": troca só o
+   * responsável da conversa; negócio e contato ficam com o dono humano atual.
+   */
+  transferScope?: V2TransferScope;
 }
+
+export type V2DepartmentDistribution = "org" | "department" | "tag_only";
+export type V2TransferScope = "follow_department" | "conversation_only";
 
 export type V2PostCloseCaseBehavior =
   | "no_reply"
