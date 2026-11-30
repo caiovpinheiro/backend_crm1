@@ -713,15 +713,21 @@ type TraceFn = (step: string, detail: string) => void;
 async function handleNoTemplate(row: AgendaRow, config: V2AgentConfig, label: string, purpose: string, turnLog: TurnLogFn, traceStep: TraceFn): Promise<DispatchResult> {
   const mode = config.autoSend?.noTemplate ?? "task";
   traceStep("agenda", `${label}: fora da janela de 24 h e sem modelo da Meta → ${mode === "task" ? "tarefa para a equipe" : mode === "handoff" ? "transferência" : "só registro"}`);
+  // A falha da ação não muda o destino da linha (nada foi enviado), mas fica
+  // registrada: na linha (`lastError`), no log do turno (`ok: false`) e no log.
+  let actionError: string | null = null;
   try {
     if (mode === "task") {
-      const { createActivity } = await import("@/services/activities");
-      await createActivity({
-        type: "TASK",
+      const { createAgentTask } = await import("./agent-task");
+      await createAgentTask({
         contactId: row.contactId,
-        ...(row.dealId ? { dealId: row.dealId } : {}),
+        dealId: row.dealId,
+        agentUserId: row.agentUserId,
+        destination: config.handoff?.defaultDestination,
+        type: "TASK",
+        title: `${label} não enviada: fora da janela de 24 h e sem modelo`,
         content: `${label} não enviada pelo agente: fora da janela de 24 h do WhatsApp e sem modelo aprovado.${purpose ? ` Motivo: ${purpose}` : ""}`,
-      } as never);
+      });
     } else if (mode === "handoff") {
       const { simpleHandoff, leadsHandoffOption } = await import("./handoff");
       const { upsertV2ConversationState } = await import("./state");
@@ -736,12 +742,20 @@ async function handleNoTemplate(row: AgendaRow, config: V2AgentConfig, label: st
       await upsertV2ConversationState({ organizationId: row.organizationId, conversationId: row.conversationId, agentId: row.agentId, owner: "pessoa" });
     }
   } catch (err) {
-    log.warn({ id: row.id, err: err instanceof Error ? err.message : err }, "[ai-v2 agenda] sem modelo: ação falhou");
+    actionError = err instanceof Error ? err.message : String(err);
+    log.error({ id: row.id, organizationId: row.organizationId, mode, err: actionError }, "[ai-v2 agenda] sem modelo: ação falhou");
   }
-  await finish(row.id, "SKIPPED", { outcome: "no_template" });
-  await turnLog(undefined, [{ action: { type: mode === "task" ? "create_activity" : mode === "handoff" ? "handoff" : "no_reply", agenda: row.kind }, ok: true }], mode === "handoff" ? { handoff: true, owner: "pessoa" } : {});
+  await finish(row.id, "SKIPPED", {
+    outcome: "no_template",
+    lastError: actionError ? `${mode === "task" ? "tarefa não criada" : "transferência falhou"}: ${actionError}` : null,
+  });
+  const handedOff = mode === "handoff" && !actionError;
+  await turnLog(undefined, [{ action: { type: mode === "task" ? "create_activity" : mode === "handoff" ? "handoff" : "no_reply", agenda: row.kind, ...(actionError ? { error: actionError } : {}) }, ok: !actionError }], handedOff ? { handoff: true, owner: "pessoa" } : {});
   return "skipped";
 }
+
+/** Só para teste de integração: a saída "sem modelo" isolada do resto do despacho. */
+export const handleNoTemplateForTest = handleNoTemplate;
 
 /** O que acontece depois do último passo sem resposta. */
 async function runEndAction(

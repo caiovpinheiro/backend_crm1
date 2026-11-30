@@ -16,7 +16,7 @@ import { adaptMessageModelText } from "./message-adapt";
 import { MESSAGE_MODEL_REPEATED, lastV2ResetAt } from "./sent-materials";
 import { applyExistingTagToContact } from "@/services/tags";
 import { createDeal, updateDeal } from "@/services/deals";
-import { createActivity } from "@/services/activities";
+import { createAgentTask } from "./agent-task";
 import { randomUUID } from "node:crypto";
 
 import { metaClientFromConfig } from "@/lib/meta-whatsapp/client";
@@ -265,15 +265,18 @@ async function executeMoveStage(action: V2Action, ctx: V2ActionContext): Promise
 async function executeCreateActivity(action: V2Action, ctx: V2ActionContext): Promise<V2ActionResult> {
   if (!ctx.contactId) return { action, ok: false, error: "No contact" };
   const content = typeof action.content === "string" ? action.content : "";
-  const type = typeof action.activityType === "string" ? action.activityType : "NOTE";
+  if (!content.trim()) return { action, ok: false, error: "Missing content" };
   try {
-    const act = await createActivity({
-      content,
+    const act = await createAgentTask({
       contactId: ctx.contactId,
       dealId: ctx.dealId,
-      type: type as any,
-    } as any);
-    return { action, ok: true, activityId: (act as { id: string }).id };
+      agentUserId: ctx.agentUserId,
+      destination: ctx.config.handoff?.defaultDestination,
+      type: action.activityType,
+      defaultType: "NOTE",
+      content,
+    });
+    return { action, ok: true, activityId: act.id };
   } catch (err) {
     return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
   }

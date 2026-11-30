@@ -75,7 +75,7 @@ vi.mock("@/services/ai/phone-allowlist", () => ({
   normalizePhoneDigits: (p: string) => p.replace(/\D/g, ""),
   phoneMatchesAllowlist: (phone: string, set: Set<string>) => set.has(phone.replace(/\D/g, "")),
 }));
-vi.mock("@/services/activities", () => ({ createActivity: mocks.createActivity }));
+vi.mock("../agent-task", () => ({ createAgentTask: mocks.createActivity }));
 vi.mock("../actions", () => ({
   sendV2TextMessage: mocks.sendText,
   sendV2WhatsappTemplate: mocks.sendTemplate,
@@ -138,7 +138,7 @@ function setDb(over: Partial<Db> = {}) {
 const finishCalls = () => mocks.exec.filter((e) => e.sql.includes(`WHERE "id" = $1 AND "status" = 'SENDING'`) && e.sql.includes(`"outcome" = $3`));
 const lastFinish = () => {
   const f = finishCalls().at(-1);
-  return f ? { status: f.params[1], outcome: f.params[2], sentVia: f.params[3], templateName: f.params[4], sentMessageId: f.params[5] } : null;
+  return f ? { status: f.params[1], outcome: f.params[2], sentVia: f.params[3], templateName: f.params[4], sentMessageId: f.params[5], lastError: f.params[6] } : null;
 };
 
 describe("worker da agenda", () => {
@@ -172,8 +172,27 @@ describe("worker da agenda", () => {
     await processAgendaV2(NOW);
     expect(mocks.sendText).not.toHaveBeenCalled();
     expect(mocks.sendTemplate).not.toHaveBeenCalled();
-    expect(mocks.createActivity).toHaveBeenCalledWith(expect.objectContaining({ type: "TASK", contactId: "ct-1", dealId: "deal-1" }));
-    expect(lastFinish()).toMatchObject({ status: "SKIPPED", outcome: "no_template" });
+    expect(mocks.createActivity).toHaveBeenCalledWith(expect.objectContaining({
+      type: "TASK",
+      contactId: "ct-1",
+      dealId: "deal-1",
+      agentUserId: "ai-1",
+      title: expect.stringContaining("Retomada agendada não enviada"),
+      content: expect.stringContaining("cliente pediu para falar amanhã"),
+    }));
+    expect(lastFinish()).toMatchObject({ status: "SKIPPED", outcome: "no_template", lastError: null });
+    expect(mocks.logTurn).toHaveBeenCalledWith(expect.objectContaining({ executedActions: [expect.objectContaining({ ok: true })] }));
+  });
+
+  it("fora das 24 h sem modelo e a tarefa falha: a falha fica na linha e no log do turno, não vira sucesso", async () => {
+    setDb({ config: { ...CONFIG, autoSend: {} }, conv: { ...mocks.db.conv!, last_inbound_at: ago(30 * HOUR) }, templates: [] });
+    mocks.createActivity.mockRejectedValueOnce(new Error("MISSING_ASSIGNEE"));
+    await processAgendaV2(NOW);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(lastFinish()).toMatchObject({ status: "SKIPPED", outcome: "no_template", lastError: "tarefa não criada: MISSING_ASSIGNEE" });
+    expect(mocks.logTurn).toHaveBeenCalledWith(expect.objectContaining({
+      executedActions: [{ action: expect.objectContaining({ type: "create_activity", error: "MISSING_ASSIGNEE" }), ok: false }],
+    }));
   });
 
   it("sem modelo configurado, escolhe entre os liberados para agente sem variável", async () => {
