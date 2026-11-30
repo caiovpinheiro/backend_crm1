@@ -1,0 +1,59 @@
+{
+  "id": "recepcao-004-sem-cadastro-cria-negocio",
+  "layer": 1,
+  "operation": "recepcao",
+  "agent": "Recepção Exemplo",
+  "title": "Sem negócio e configuração manda criar",
+  "covers": [
+    "entrada:create_deal"
+  ],
+  "agentConfig": {
+    "tone": "Simpático",
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "create_deal",
+      "openingEnabled": true,
+      "openingMessage": "Olá! Sou a assistente virtual da Empresa Exemplo.",
+      "confirmationMessage": "Estou falando com {{contact.name}}?",
+      "identificationMessage": "Não encontrei seu cadastro. Pode me informar o código do contrato?"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "department",
+        "id": "depto-recepcao"
+      },
+      "message": "Vou chamar alguém da equipe.",
+      "humanRequestKeywords": [
+        "atendente"
+      ]
+    },
+    "groundingCheck": "rules"
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": []
+  },
+  "state": null,
+  "history": [],
+  "turns": [
+    {
+      "message": "Oi, quero informações",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Claro! Sobre o que você quer saber?",
+              "reason": "novo"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "stage": "active"
+      }
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "id": "sac-231-pre-busca-na-base-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Agente com materiais liberados: o motor busca na base antes de chamar o modelo (Postgres real)",
+  "replays": "sac-031-pre-busca-na-base",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

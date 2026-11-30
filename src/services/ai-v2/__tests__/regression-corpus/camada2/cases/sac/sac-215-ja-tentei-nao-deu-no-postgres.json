@@ -1,0 +1,12 @@
+{
+  "id": "sac-215-ja-tentei-nao-deu-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Cliente já tentou a orientação e não deu certo (Postgres real)",
+  "replays": "sac-015-ja-tentei-nao-deu",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

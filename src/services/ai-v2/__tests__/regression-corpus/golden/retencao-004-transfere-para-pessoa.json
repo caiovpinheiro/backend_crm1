@@ -1,0 +1,94 @@
+[
+  {
+    "outcome": "handoff",
+    "sentMessages": 2,
+    "handoff": {
+      "cause": "model",
+      "destination": {
+        "type": "user",
+        "id": "usuario-retencao"
+      }
+    },
+    "closed": false,
+    "error": null,
+    "executedActions": [],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [],
+      "discarded": []
+    },
+    "tools": [],
+    "offeredTools": [
+      "list_message_models"
+    ],
+    "lookups": [],
+    "guards": [
+      "verificação: Checagem por modelo desligada na configuração — só as regras fixas conferiram a resposta"
+    ],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "regra",
+      "assunto",
+      "base",
+      "verificação",
+      "llm",
+      "resposta",
+      "transferência"
+    ],
+    "stage": "active",
+    "owner": "pessoa",
+    "profile": "support",
+    "promptSections": [
+      "# Tom de voz",
+      "# Escopo",
+      "# Pedido de atendente",
+      "# Fontes",
+      "# Como escrever",
+      "# Procedimentos e listas",
+      "# Tamanho das respostas",
+      "# Emojis",
+      "# Data de hoje",
+      "# Dados do cliente para consulta interna",
+      "# Dados que você pode citar na resposta",
+      "# Assunto ativo: Cancelamento",
+      "# Ferramentas de consulta",
+      "# Ações que você pode fazer",
+      "# Saída"
+    ],
+    "collectedKeys": [],
+    "onboarding": null,
+    "appliedRuleId": null,
+    "themeId": "assunto-cancelamento",
+    "modelCalls": [
+      "principal"
+    ],
+    "defaultedCalls": [],
+    "facts": {
+      "handoffCause": "model",
+      "source": "production",
+      "theme": {
+        "method": "trigger",
+        "themeId": "assunto-cancelamento"
+      },
+      "prefetch": {
+        "searchable": true,
+        "searched": false,
+        "reason": "no_docs",
+        "docCount": 0,
+        "found": 0
+      }
+    },
+    "effects": {
+      "handoffCalls": 1,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.update"
+      ]
+    },
+    "unscriptedCalls": []
+  }
+]

@@ -1,0 +1,12 @@
+{
+  "id": "triagem-209-assunto-pelo-modelo-no-postgres",
+  "layer": 2,
+  "operation": "triagem",
+  "title": "Modelo indica o assunto quando nenhuma palavra casa (Postgres real)",
+  "replays": "triagem-009-assunto-pelo-modelo",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

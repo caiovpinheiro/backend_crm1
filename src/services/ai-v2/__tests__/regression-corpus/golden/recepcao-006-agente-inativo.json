@@ -1,0 +1,45 @@
+[
+  {
+    "outcome": "error",
+    "sentMessages": 0,
+    "handoff": null,
+    "closed": false,
+    "error": "No v2 agent assigned",
+    "executedActions": [],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [],
+      "discarded": []
+    },
+    "tools": [],
+    "offeredTools": null,
+    "lookups": [],
+    "guards": [
+      "parada: Turno encerrado sem resposta: No v# agent assigned"
+    ],
+    "steps": [
+      "entrada",
+      "parada"
+    ],
+    "stage": null,
+    "owner": null,
+    "profile": "support",
+    "promptSections": null,
+    "collectedKeys": [],
+    "onboarding": null,
+    "appliedRuleId": null,
+    "themeId": null,
+    "modelCalls": [],
+    "defaultedCalls": [],
+    "facts": {},
+    "effects": {
+      "handoffCalls": 0,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "conversation.updateMany"
+      ]
+    },
+    "unscriptedCalls": []
+  }
+]
