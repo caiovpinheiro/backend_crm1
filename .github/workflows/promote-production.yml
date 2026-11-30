@@ -126,9 +126,11 @@ jobs:
             DEV_NOW="não: o DEV hoje roda outro commit"
             echo "::warning title=DEV roda outro commit::O DEV (:main) não está neste SHA agora. A evidência é o run verde do DEV para este SHA."
           fi
-          echo "dev_now=$DEV_NOW" >> "$GITHUB_OUTPUT"
-          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
-          echo "previous=${PREVIOUS:-desconhecido}" >> "$GITHUB_OUTPUT"
+          {
+            echo "dev_now=$DEV_NOW"
+            echo "digest=$DIGEST"
+            echo "previous=${PREVIOUS:-desconhecido}"
+          } >> "$GITHUB_OUTPUT"
           echo "Imagem $IMG:$SHA -> $DIGEST (latest atual: ${PREVIOUS:-desconhecido})"
 
       - name: Resolver webhooks de produção
