@@ -1,100 +1,89 @@
-# CI/CD — GitHub Actions + GHCR + Easypanel
+# CI/CD — GitHub Actions + GHCR + EasyPanel (pipeline simples)
 
-Este repo builda a imagem Docker no GitHub Actions (com cache persistente),
-publica em `ghcr.io/mikyxx1234/backend_crm1` e dispara um webhook do
-Easypanel para redeploy. Deploy fim-a-fim: **~30-60 segundos** (vs
-5-10 min do build direto no Easypanel).
-
-Vantagem extra para o backend: envs sensíveis (`META_APP_SECRET`,
-`DATABASE_URL`, `BACKEND_PUBLIC_URL`, etc.) continuam sendo lidas em
-runtime pelo próprio container Easypanel — nada disso vaza no bundle
-Docker.
-
-## Como funciona
+Decisão do dono (30/11/2026): **merge no `main` vai só para o DEV**. A
+produção só muda quando o dono manda ("sobe o #N") e ele mesmo dispara a
+promoção.
 
 ```
-git push main / DEV_BRANCH
-   |
-   v
-GitHub Actions
-   1. Checkout
-   2. docker buildx build (com cache-from/to: type=gha)
-   3. docker push ghcr.io/mikyxx1234/backend_crm1:<tag>
-   4. curl POST <EASYPANEL_WEBHOOK>
-   |
-   v
-Easypanel
-   docker pull ghcr.io/mikyxx1234/backend_crm1:<tag>
-   docker restart <container>
+PR -> checks.yml (lint + testes + catraca de tipos)
+        |
+   merge no main
+        |
+        v
+build-and-deploy.yml   checks -> imagem :<sha> + :main + :dev -> redeploy do DEV
+        |
+   dono testa no DEV e manda "sobe o #N"
+        |
+        v
+promote-production.yml (manual, só o dono)
+        confere SHA no main + imagem :<sha>
+        -> :latest e :digitalocean apontam para o MESMO digest (sem rebuild)
+        -> webhooks de produção (DigitalOcean)
 ```
 
-Tags:
-- **push main** → `:latest` + `:<sha>`
-- **push DEV_BRANCH** → `:dev` + `:<sha>`
+## Workflows
 
-## Setup inicial (fazer 1x)
+| Arquivo | Quando roda | O que faz |
+|---|---|---|
+| `checks.yml` | push em qualquer branch e PR | lint, testes, catraca de tipos. Não publica nada. |
+| `build-and-deploy.yml` | push no `main` | checks, imagem `:<sha>`, `:main` e `:dev`, redeploy **só do DEV**. Não usa nenhum secret de produção. |
+| `promote-production.yml` | manual (`workflow_dispatch`, entrada `sha`) | promove um commit do `main` para produção. **Só o dono dispara.** |
+| `mirror-base-image.yml` | semanal / manual | espelha a imagem base do Node no GHCR. |
 
-### 1) GitHub — Secrets
+## Tags da imagem `ghcr.io/caiovpinheiro/backend_crm1`
 
-**Repository secrets** (Settings → Secrets and variables → Actions → Secrets):
+| Tag | Quem escreve | Quem usa |
+|---|---|---|
+| `:<sha>` | build do `main` (imutável) | entrada da promoção; rollback |
+| `:main` | build do `main` | DEV (recomendado) |
+| `:dev` | build do `main` (alias de `:main`) | DEV (serviços configurados antes desta mudança) |
+| `:latest`, `:digitalocean` | **só** `promote-production.yml` | PRODUÇÃO (DigitalOcean) |
 
-| Name                     | Valor                                                    |
-| ------------------------ | -------------------------------------------------------- |
-| `EASYPANEL_WEBHOOK_PROD` | URL do webhook do serviço backend em prod (ver abaixo)   |
-| `EASYPANEL_WEBHOOK_DEV`  | URL do webhook do serviço backend em dev (ver abaixo)    |
+A `DEV_BRANCH` e a ref `digitalocean` não fazem mais deploy pelo arquivo do
+`main`. Atenção: um push numa branch roda o workflow **daquela branch**; por
+isso a cópia do workflow dentro da `DEV_BRANCH` precisa da mesma mudança, e a
+branch `digitalocean` (que ainda tem o arquivo antigo) deve ficar protegida
+ou ser apagada pelo dono.
 
-Não precisa de variables (o backend lê tudo em runtime).
+## Como promover para produção (dono)
 
-### 2) GHCR — visibility
+1. Confira no DEV que o PR aprovado está funcionando.
+2. Abra o PR mergeado e copie o SHA do merge (aparece em "merged commit …").
+3. GitHub → **Actions** → **Promote to Production** → **Run workflow**.
+4. Branch: `main`. Campo `sha`: cole o SHA. **Run workflow**.
+5. Ao terminar, abra o run e leia o resumo: SHA, digest, digest anterior e
+   serviços sem webhook (reinicie esses no painel, se existirem).
+6. Vermelho = algo não completou; o resumo diz o quê. "Re-run failed jobs"
+   repete com segurança (reapontar a mesma tag para o mesmo digest não muda
+   nada).
 
-Depois do primeiro push, `https://github.com/Mikyxx1234?tab=packages`
-mostra `backend_crm1`. Recomendado deixar **Private** (contém código do
-backend). No Easypanel, adicione um GitHub PAT com `read:packages` em
-**Registries** e associe ao serviço.
+**Voltar atrás:** rode o mesmo workflow com o SHA anterior.
 
-### 3) Easypanel — mudar source pra Docker Image
+## Deploy parcial não fica verde
 
-Em cada ambiente (prod e dev), no serviço `backend`:
+Se algum webhook do EasyPanel não aceitar o redeploy (depois de 6 rodadas de
+tentativa), o job falha e o resumo lista os serviços que ficaram com a imagem
+anterior. Serviço sem secret cadastrado é pulado e listado à parte.
 
-1. **App** → **General** → **Source**: mudar de `Git` para **Docker Image**.
-2. **Image**:
-   - Prod: `ghcr.io/mikyxx1234/backend_crm1:latest`
-   - Dev:  `ghcr.io/mikyxx1234/backend_crm1:dev`
-3. **Registry**: selecionar a credencial GHCR (privado).
-4. Salvar.
+## Secrets
 
-### 4) Easypanel — Deploy Hook
+Os nomes dos secrets por serviço estão no cabeçalho de cada workflow:
+DEV em `build-and-deploy.yml` (`EASYPANEL_WEBHOOK_DEV*`), produção em
+`promote-production.yml` (`EASYPANEL_WEBHOOK_DO_*`, `EASYPANEL_WEBHOOK_PROD_BAILEYS`,
+`WEBHOOK_DEPLOY_MCP`). Os demais `EASYPANEL_WEBHOOK_PROD*` apontam para o
+servidor antigo e não são chamados.
 
-**Deployments** → **Deploy Hook** → **Enable** → copie a URL para
-`EASYPANEL_WEBHOOK_PROD` (ou `_DEV`).
+Envs de runtime (`DATABASE_URL`, `REDIS_URL`, `META_APP_SECRET`,
+`NEXTAUTH_SECRET` etc.) ficam no EasyPanel, não no build. O
+`docker-entrypoint.sh` roda `prisma migrate deploy` no boot.
 
-### 5) Envs em runtime (não mudam)
+## Scripts (`.github/scripts/`)
 
-As envs `DATABASE_URL`, `REDIS_URL`, `META_APP_SECRET`,
-`META_WEBHOOK_VERIFY_TOKEN`, `BACKEND_PUBLIC_URL`, `NEXTAUTH_SECRET` etc.
-continuam configuradas em **App → Environment** dentro do Easypanel.
-Trocar de Git pra Docker Image **não afeta essas envs**.
-
-Em produção DigitalOcean, `DATABASE_URL` / `REDIS_URL` (e replica, se
-houver) devem usar o hostname **`private-*`** (VPC) com TLS
-(`sslmode=require` / `rediss://`). Hostname sem `private-` ou IP público
-sai pela internet — só para acesso externo ocasional, nunca a partir dos
-droplets. Exemplo (placeholders):
-`private-crm1-pg-nyc3-do-user-XXXX.b.db.ondigitalocean.com:25060`,
-`private-crm1-valkey-nyc3-do-user-XXXX.b.db.ondigitalocean.com:25061`.
-
-### 6) Prisma migrate
-
-Se o `docker-entrypoint.sh` já roda `prisma migrate deploy` no start
-(ver `backend_crm1/docker-entrypoint.sh`), migrations ainda são aplicadas
-a cada deploy — nada muda.
-
-## Rollback rápido
-
-1. GitHub → **Packages** → `backend_crm1` → **Versions**.
-2. Copiar SHA da versão anterior.
-3. Easypanel → Image → `ghcr.io/mikyxx1234/backend_crm1:<sha>` → **Deploy**.
-
-## Deploy manual
-
-Actions → **Build & Deploy** → **Run workflow** → escolhe branch.
+- `deploy-target.sh`: push no `main` → `dev`; qualquer outra coisa → `none`.
+  Não existe saída "produção".
+- `collect-webhooks.sh`: monta a lista `serviço|url` a partir dos secrets e
+  lista os serviços sem secret.
+- `easypanel-redeploy.sh`: chama os webhooks com retry em rodadas e falha se
+  algum não receber.
+- `verify-sha-on-main.sh`: valida o SHA da promoção (formato, existência, no
+  `main`).
