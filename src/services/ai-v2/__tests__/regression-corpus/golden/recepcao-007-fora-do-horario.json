@@ -1,0 +1,46 @@
+[
+  {
+    "outcome": "reply",
+    "sentMessages": 1,
+    "handoff": null,
+    "closed": false,
+    "error": null,
+    "executedActions": [
+      "send_message"
+    ],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [
+        "send_message()"
+      ],
+      "discarded": []
+    },
+    "tools": [],
+    "guards": [],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "regra"
+    ],
+    "stage": "active",
+    "owner": "agente",
+    "appliedRuleId": "regra-fora-horario",
+    "themeId": null,
+    "modelCalls": [],
+    "defaultedCalls": [],
+    "facts": {
+      "source": "production"
+    },
+    "effects": {
+      "handoffCalls": 0,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.update"
+      ]
+    },
+    "unscriptedCalls": []
+  }
+]

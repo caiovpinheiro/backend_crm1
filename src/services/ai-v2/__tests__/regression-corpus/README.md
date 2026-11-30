@@ -1,0 +1,297 @@
+# Corpus de regressão determinística do motor de agentes (E1.0)
+
+Conjunto versionado de atendimentos sintéticos que roda o turno real do motor
+(`processV2Turn`) com o modelo de linguagem simulado e compara só decisões
+determinísticas. Serve para um PR do motor provar que não mudou o que os
+agentes atuais decidem, principalmente SAC e triagem, que concentram quase todo
+o tráfego. É a base da paridade entre motor e gaveta de teste (E2.3) e do gate
+de publicação (E2.4).
+
+Não vai para produção. Não altera o motor: a troca das bordas acontece só pelos
+`vi.mock` de `corpus.test.ts`. Nenhum gancho de teste foi acrescentado ao código
+de produção.
+
+## Como rodar
+
+Use os comandos a partir da raiz do repositório.
+
+```bash
+npx vitest run src/services/ai-v2/__tests__/regression-corpus
+```
+
+| Variável | Efeito |
+|---|---|
+| `CORPUS_REPORT=<arquivo>` | Grava o relatório de diferenças (por operação e por agente) no arquivo indicado. |
+| `CORPUS_DEBUG=<trecho do id>` | Imprime o registro e o rastro completo dos casos cujo id contém o trecho. |
+| `CORPUS_UPDATE=1` | Regrava `golden/` e esvazia `expected-diffs.json` (veja "Como usar num PR"). |
+
+Tempo: cerca de 1 s para os 60 casos. O relatório imprime o tempo medido.
+
+## Arquivos
+
+| Arquivo | O que é |
+|---|---|
+| `cases/<operação>/<id>.json` | Os casos (dados sintéticos). |
+| `golden/<id>.json` | Registro de decisão de referência, um por turno. |
+| `expected-diffs.json` | Diferenças que o PR em curso declara como intencionais, cada uma com motivo. |
+| `producao-30d.json` | Agregados de produção (só contagens) que servem de denominador da cobertura. |
+| `contract.ts` | Schema do caso e tipo do registro de decisão. |
+| `harness.ts` | Executor: semeia o banco em memória, roda os turnos e monta o registro. |
+| `scripted-llm.ts` | LLM simulado e embeddings determinísticos. |
+| `fake-db.ts` | Banco em memória que entra no lugar do Prisma. |
+| `compare.ts` | Comparação com a referência, classificação e relatório. |
+| `coverage.ts` | Cobertura sobre os tipos de decisão observados em produção. |
+| `corpus.test.ts` | Roda o corpus. |
+| `corpus-support.test.ts` | Privacidade, cobertura mínima e testes das peças do executor. |
+
+## Contrato de um caso
+
+Um caso é um atendimento sintético com estes campos:
+
+- **Identificação:**
+  - `id`, estável, com o prefixo da operação; vira o nome do arquivo de referência;
+  - `operation`: `sac`, `triagem`, `recepcao`, `retencao` ou `comercial`;
+  - `agent`: nome fictício do agente, que agrupa o relatório;
+  - `title`;
+  - `covers`: os tipos de decisão que o caso exercita.
+- **Cenário:**
+  - `now`: instante do caso; o padrão é uma quarta-feira às 14h, em Brasília;
+  - `agentConfig`: configuração parcial do agente, normalizada pelo próprio motor;
+  - `agentActive` e `aiAttendanceEnabled`;
+  - `crm`: cadastro fictício, com contato, negócios e negócio selecionado;
+  - `conversation`: canal, telefone com o prefixo fictício 5500 e status;
+  - `state`: etapa, dono, assunto, contadores e janela pós-encerramento; ausente, o caso é o primeiro contato;
+  - `history`: quem falou, o texto e há quantos minutos;
+  - `fixtures`: o que as buscas devolvem.
+- **Turnos:** cada turno traz a mensagem do cliente e o roteiro do LLM por tipo de chamada. Pode simular um envio barrado com um motivo (`sendFailure`) e ações que falham no executor (`failingActions`). Termina com as asserções declaradas (`expect`).
+- **Defeito conhecido** (`knownDefect`): registra um defeito que o corpus mostra mas não corrige. A referência guarda o comportamento atual. Quando o defeito for corrigido, a diferença aparece e o campo sai junto com a correção.
+
+O schema é estrito: campo desconhecido, id fora do padrão ou turno sem `outcome` reprovam a carga do corpus.
+
+### Asserções declaradas
+
+`outcome` é obrigatório em todo turno: `reply`, `handoff`, `close`, `silent` ou `error`. As demais são opcionais:
+
+- `handoff`: um booleano, ou a causa e o destino;
+- `closed`;
+- `executedActions` e `discardedActions`: listas ordenadas de tipos;
+- `tools`;
+- `guards` e `steps`: listas do que deve e do que não deve aparecer;
+- `stage` e `owner`;
+- `appliedRuleId` e `themeId`;
+- `modelCalls`: a sequência exata de chamadas ao modelo.
+
+As asserções são o contrato explícito do caso. O que não está declarado continua protegido pela referência.
+
+### LLM simulado
+
+O LLM simulado entra no lugar de `generateWithTools` e `embedTexts` do provedor. Todo o resto roda de verdade: montagem do prompt, leitura do JSON, verificações, reescritas, filtros de ação, transferência e envio.
+
+Cada chamada é classificada pela instrução de sistema. Os tipos são:
+
+- `principal`: a resposta do turno;
+- `resposta_final`: pedido da resposta depois de o modelo parar nas consultas;
+- `revisao`: reescrita pedida por uma verificação;
+- `normalizacao`: conversão de texto livre em JSON;
+- `checagem`: conferência de afirmações contra as fontes;
+- `consultas`: reformulação da pergunta em consultas de busca;
+- `outra`: qualquer chamada que o classificador não conhece.
+
+Regras do roteiro:
+
+- `checagem` e `consultas` têm resposta neutra padrão (nada a apontar, nenhuma consulta extra). Cada uso do padrão fica em `defaultedCalls` no registro.
+- Qualquer outro tipo sem roteiro faz a chamada falhar e **reprova o caso**.
+- Resposta roteirizada que sobra também reprova o caso.
+
+Assim, uma chamada nova ao modelo nunca passa calada.
+
+Os embeddings são um vetor por hash das palavras: semelhança lexical, reproduzível em qualquer máquina. A rede fica bloqueada: `fetch` falha e um teste exige zero chamadas.
+
+### Banco em memória e bordas
+
+O Prisma é substituído por um banco em memória (`fake-db.ts`). Ele avalia `where` com igualdade, `in`, `not`, comparações, `contains`, `AND`, `OR` e `NOT`, além de `orderBy` e `take`. Grava quais escritas o motor fez, sem os valores.
+
+O banco é semeado com a conversa, o contato, o agente, o histórico, o estado e um funil padrão.
+
+O estado da conversa (`state.ts`) e o histórico rodam de verdade sobre esse banco. Viram gravadores:
+
+- o envio ao canal e o executor de ações, que só despacha por tipo, como o real;
+- a transferência;
+- a distribuição;
+- a criação de negócio;
+- o resumo, que chama o modelo;
+- o log do turno.
+
+### Registro de decisão
+
+O registro tem um item por turno, e é isso que se compara:
+
+- `outcome` e `sentMessages` (contagem de envios, nunca o texto);
+- `handoff`: causa e destino;
+- `closed` e `error`;
+- `executedActions` e `discardedActions`;
+- `actionDetails`: tipo e parâmetros vindos da configuração (ids, etapa, etiqueta, campo, destino, número de opções), nunca valores livres;
+- `tools`;
+- `guards`: cada passo de guarda como "categoria: assinatura", sem trechos entre aspas e sem números;
+- `steps`: categorias do rastro, em ordem;
+- `stage` e `owner`, como persistidos;
+- `appliedRuleId` e `themeId`;
+- `modelCalls` e `defaultedCalls`;
+- `facts`: fatos estruturados normalizados (causa, método de assunto, envio, verificação em contagens e booleanos, pré-busca);
+- `effects`: transferências, negócios criados, distribuições e escritas únicas no banco.
+
+**O texto da resposta nunca é comparado.**
+
+## Como usar num PR do motor
+
+1. Rode o corpus. Diferenças contra `golden/` que não estejam declaradas são **inesperadas** e reprovam a execução. O relatório lista cada uma, por operação e por agente.
+2. Para cada diferença intencional, acrescente uma entrada em `expected-diffs.json`: `{ "case": "<id>", "path": "<campo>", "reason": "<por quê>" }`.
+   - O caminho é o campo do registro, como `handoff.cause`, ou um prefixo dele. `"*"` não vale.
+   - Rode de novo: a diferença sai como **esperada**.
+   - Entrada que não cobre nenhuma diferença reprova, para o arquivo não acumular justificativas velhas.
+3. Se a diferença toca um campo com asserção declarada no caso, o caso também precisa mudar. Contrato declarado só muda com edição explícita do caso.
+4. Ponha o relatório na descrição do PR.
+5. Antes do merge, rode `CORPUS_UPDATE=1`. A referência só é regravada se as asserções declaradas passarem, e `expected-diffs.json` volta a ficar vazio. O diff de `golden/` fica no PR para revisão.
+
+Para acrescentar um caso, crie o JSON em `cases/<operação>/` e rode com `CORPUS_UPDATE=1`. Confira o registro com `CORPUS_DEBUG=<id>` antes de versionar: a referência deve refletir o comportamento correto, não só o atual.
+
+## Cobertura
+
+A métrica do plano é: decisões cobertas pelo corpus sobre tipos de decisão observados em produção.
+
+- **Denominador:** `producao-30d.json`, com agregados do log de turno (`ai_simple_turn_logs`) de 31/10 a 30/11/2026: 96.939 turnos, 21.648 transferências, 7 agentes ativos.
+- **Numerador:** o que os registros de `golden/` realmente exercitam.
+
+| Dimensão | Tipos cobertos | Volume coberto | Tipos sem caso (contagem em 30 dias) |
+|---|---|---|---|
+| handoffCause | 12/13 | 100,0% | no_source (3) |
+| executedAction | 14/14 | 100,0% | — |
+| discardedAction | 3/3 | 100,0% | — |
+| themeMethod | 6/6 | 100,0% | — |
+| stage | 5/5 | 100,0% | — |
+| sendBlocked | 4/4 | 100,0% | — |
+| verification | 2/2 | 100,0% | — |
+| tool | 4/6 | 100,0% | x (2), none (1): nomes de ferramenta inventados pelo modelo |
+| outcome | 4/4 | 100,0% | — |
+| appliedRule | 2/2 | 100,0% | — |
+| **Total** | **56/59 (94,9%)** | | |
+
+`corpus-support.test.ts` falha quando:
+
+- uma causa de transferência com 50 ou mais ocorrências fica sem caso;
+- um resultado, etapa, método de assunto ou estado de regra aplicada fica sem caso;
+- alguma dimensão cai abaixo de 99% do volume.
+
+Mapeamentos que não são um para um:
+
+- **Ação executada `handoff`:** em produção é a transferência gravada como ação; no corpus, é a transferência por regra ou pelo modelo.
+- **Causa "(sem causa)":** transferência sem o fato de causa.
+- **Método de assunto "(sem fato)":** turno que termina antes da escolha de assunto.
+
+Para atualizar os agregados, rode as mesmas consultas (contagens por dimensão no log de turno) com `psql "service=crm_leitura"`, só com agregados.
+
+### Caminhos críticos com caso, independentemente do volume
+
+| Caminho | Caso |
+|---|---|
+| Atendimento por IA desligado na organização | `recepcao-005` |
+| Agente inativo | `recepcao-006` |
+| Envio barrado: pessoa assumiu | `sac-011` |
+| Envio barrado: conversa sem responsável | `sac-027` |
+| Envio barrado: repetição | `sac-020` |
+| Envio barrado: mensagem nova do cliente | `sac-021` |
+| Ação fora da política | `sac-010`, `sac-023`, `triagem-006`, `comercial-002`, `comercial-003` |
+| Mensagem pronta fora da lista | `retencao-003` |
+| Falha do provedor do modelo | `sac-009` |
+| Texto livre no lugar de JSON | `sac-008` |
+| Afirmação sem fonte (regras) | `sac-016`, `sac-017` |
+| Afirmação sem fonte (checagem por modelo) | `sac-028`, `sac-029`, `sac-030` |
+| Encerramento barrado quando há pedido | `sac-018` |
+| Pedido de atendente | `sac-002`, `triagem-008`, `comercial-006` |
+| Fora do horário | `recepcao-007` |
+| Limites (loop e sem sentido) | `sac-012`, `sac-019` |
+
+Consentimento, opt-out e kill switch do envio **proativo** não passam pelo turno reativo do motor. São de E0.1 e E0.3, e têm testes próprios nessas entregas.
+
+## Defeito conhecido registrado
+
+`sac-024` (E1.0-D1): a transferência pós-encerramento com pedido novo e comportamento "handoff" não grava a causa. Isso explica as 73 transferências sem causa em 30 dias de produção. O corpus registra o comportamento atual e não corrige o motor.
+
+## Limitações
+
+- **Banco simulado.** O banco em memória não reproduz transação, constraint, unicidade, cascata, collation, nem a camada de isolamento por organização do Prisma. Regressão que só aparece na semântica real do banco não é pega aqui. O isolamento entre organizações é de E2.2b.
+- **Sem concorrência.** O corpus roda um turno de cada vez. Concorrência, retentativa do mesmo turno e idempotência de envio ficam fora: E0.6 e E0.8 tratam idempotência.
+- **Executor e transferência simulados.** O executor de ações e a distribuição são gravadores. O que eles fazem depois do despacho tem testes próprios (`actions-executors.test.ts`, `handoff.test.ts`).
+- **Ferramentas roteirizadas.** O resultado das ferramentas de consulta vem do roteiro. O corpus testa a reação do motor ao resultado, não a busca. Os argumentos das ferramentas são entrada do roteiro e por isso não são comparados.
+- **Classificação acoplada ao prompt.** A classificação das chamadas ao modelo depende de marcas da instrução de sistema ("# REVISÃO", "# Saída"…). Mudar essas marcas exige ajustar `classifyModelCall`. Uma chamada que não casa vira `outra` e reprova o caso.
+- **Assinaturas de guarda textuais.** As assinaturas vêm do texto do rastro: mudar a redação do rastro gera diferença, que se classifica como esperada. Um código estável por guarda exigiria mudar o motor, o que esta entrega não faz; o contrato principal são os campos estruturados.
+- **Sem avaliação de texto.** O corpus não avalia tom, promessa indevida ou qualidade da resposta. Isso é de uma suíte por propriedades (E2.4), não do corpus determinístico.
+- **Similaridade lexical.** Os embeddings são lexicais, então a escolha de assunto por sentido é reproduzível, mas não semântica.
+- **Resumo desligado.** O resumo, que chama o modelo, é desligado, e `writeV2Summary` é só contado.
+- **Origem dos casos.** Os casos de comercial e retenção foram desenhados a partir das regras do motor, porque essas operações quase não têm tráfego. SAC e triagem seguem os tipos de decisão mais frequentes em produção.
+- **Sinal necessário, não suficiente.** Para o gate de E2.4, o corpus entra junto com versão publicada, aprovação humana e checagens de segurança.
+
+## Catálogo
+
+| Caso | O que decide | Cobre |
+|---|---|---|
+| `comercial-001-consulta-produtos` | Consulta ao catálogo antes de responder | ferramenta:search_products |
+| `comercial-002-cartao-de-produto` | Envia cartão de produto liberado e descarta o não liberado | acao:send_product, acao:descartada |
+| `comercial-003-formulario` | Envia o formulário liberado e descarta o não liberado | acao:send_whatsapp_flow, acao:descartada |
+| `comercial-004-campo-e-etapa` | Registra campo do contato e move o negócio | acao:update_field, acao:move_stage |
+| `comercial-005-retomada-agendada` | Cliente pede contato amanhã: agenda a retomada | acao:schedule_message |
+| `comercial-006-pede-vendedor` | Cliente pede vendedor: transfere para a regra de distribuição | transferencia:human_request, destino:distribution_rule |
+| `recepcao-001-confirmacao-de-identidade` | Primeiro contato pede confirmação; cliente confirma e é atendido | entrada:confirmacao, etapa:confirming, etapa:active |
+| `recepcao-002-sem-cadastro-pede-identificacao` | Sem negócio encontrado: pede identificação | entrada:identificacao, etapa:identifying |
+| `recepcao-003-sem-cadastro-transfere` | Sem negócio e configuração manda transferir | transferencia:identification |
+| `recepcao-004-sem-cadastro-cria-negocio` | Sem negócio e configuração manda criar | entrada:create_deal |
+| `recepcao-005-ia-desligada-na-organizacao` | Atendimento por IA desligado na organização | entrada:kill-switch-ia |
+| `recepcao-006-agente-inativo` | Agente desligado não responde | entrada:agente-inativo |
+| `recepcao-007-fora-do-horario` | Regra de fora do horário num domingo | regra:out_of_hours |
+| `recepcao-008-nega-identidade` | Cliente nega ser o titular do cadastro | entrada:confirmacao-negada, etapa:identifying |
+| `retencao-001-motivo-registrado` | Pedido de cancelamento: entende o motivo e registra no negócio | assunto:trigger, acao:update_field |
+| `retencao-002-mensagem-pronta-liberada` | Modelo envia a mensagem pronta liberada | acao:send_message_model |
+| `retencao-003-mensagem-pronta-nao-liberada` | Modelo pede mensagem pronta fora da lista liberada | transferencia:message_model_not_allowed |
+| `retencao-004-transfere-para-pessoa` | Cliente insiste; modelo transfere para a pessoa do assunto | transferencia:model, destino:user |
+| `retencao-005-encerra-por-acao` | Modelo encerra a conversa pela ação | acao:close_conversation, encerramento:acao |
+| `retencao-006-lista-mensagens-prontas` | Modelo consulta as mensagens prontas antes de responder | ferramenta:list_message_models |
+| `sac-001-resposta-simples` | Pergunta respondida pelo modelo, sem transferência | resposta:modelo, etapa:active |
+| `sac-002-pedido-de-atendente` | Cliente pede atendente: o modelo transfere e a causa vira pedido de atendente | transferencia:human_request |
+| `sac-003-modelo-transfere` | Modelo decide transferir (handoff=true) | transferencia:model |
+| `sac-004-consulta-base` | Resposta apoiada em consulta à base de conhecimento | ferramenta:knowledge_search |
+| `sac-005-regra-resposta-fixa` | Regra por palavra-chave responde com mensagem fixa | regra:send_message, acao:send_message |
+| `sac-006-regra-transfere` | Regra por palavra-chave transfere para destino próprio | transferencia:rule |
+| `sac-007-modelo-encerra` | Modelo marca o atendimento como concluído | encerramento:concluded, etapa:closed |
+| `sac-008-texto-livre-normalizado` | Modelo responde em texto livre; o motor normaliza para JSON | llm:normalizacao |
+| `sac-009-falha-do-modelo` | Chamada ao modelo falha (duas tentativas) | llm:erro, transferencia:error |
+| `sac-010-acoes-descartadas` | Ações fora da política do agente são descartadas | acao:descartada |
+| `sac-011-envio-barrado-pessoa-assumiu` | Envio barrado porque uma pessoa assumiu a conversa | envio:assignee_changed |
+| `sac-012-limite-sem-sentido` | Limite de mensagens sem sentido transfere | transferencia:limit, guarda:limites |
+| `sac-013-sentimento-transfere` | Cliente irritado com a ação de sentimento em transferir | transferencia:sentiment |
+| `sac-014-pos-encerramento-cortesia` | Agradecimento depois do encerramento | pos-encerramento:cortesia, etapa:closed |
+| `sac-015-ja-tentei-nao-deu` | Cliente já tentou a orientação e não deu certo | transferencia:tried_and_failed |
+| `sac-016-valor-sem-fonte-reescrito` | Resposta com valor sem fonte é reescrita | guarda:verificacao, llm:revisao |
+| `sac-017-consulta-vazia-transfere` | Consulta sem resultado e valor sem fonte: a reescrita insiste e o motor transfere | guarda:verificacao, transferencia:verificacao, llm:revisao |
+| `sac-018-encerramento-segura-pedido` | Modelo quer encerrar, mas a mensagem traz um pedido: segue aberto | guarda:encerramento-com-pedido |
+| `sac-019-limite-zera-ao-voltar-ao-assunto` | Contador de mensagens sem sentido zera quando o cliente volta ao assunto | guarda:limites, limite:reavaliado |
+| `sac-020-envio-repetido-barrado` | Resposta e mensagem de saída barradas por repetição: transfere pela saída do assunto | envio:near_duplicate, transferencia:limit |
+| `sac-021-envio-superado` | Envio descartado porque chegou mensagem nova do cliente | envio:superseded |
+| `sac-022-regra-sem-resposta` | Regra manda não responder | regra:no_reply, acao:no_reply |
+| `sac-023-opcoes-nao-liberadas` | Botões pedidos pelo modelo sem a ação liberada são descartados | acao:descartada |
+| `sac-024-pos-encerramento-nova-demanda` | Pedido novo depois do encerramento com a opção de transferir (defeito E1.0-D1) | pos-encerramento:nova-demanda, transferencia:sem-causa |
+| `sac-025-consulta-cadastro` | Cliente com mais de um negócio: consulta ao cadastro | ferramenta:search_crm_records |
+| `sac-026-promete-confirmar-vira-nota` | Resposta promete confirmar sem transferir: vira nota para a equipe | acao:add_note |
+| `sac-027-envio-barrado-sem-responsavel` | Envio barrado porque a conversa ficou sem responsável | envio:unassigned |
+| `sac-028-checagem-por-modelo-aprova` | Checagem por modelo (padrão do motor) não aponta nada: a resposta sai | guarda:checagem-por-modelo, llm:checagem |
+| `sac-029-checagem-segunda-leitura-descarta` | A checagem aponta, a segunda leitura não confirma: a resposta sai | guarda:segunda-leitura, llm:checagem |
+| `sac-030-checagem-confirmada-reescreve` | As duas leituras apontam a mesma afirmação: pede reescrita | guarda:checagem-por-modelo, llm:revisao |
+| `triagem-001-assunto-por-gatilho` | Palavra do assunto escolhe o assunto | assunto:trigger |
+| `triagem-002-assunto-direto` | Assunto de transferência direta vai ao destino sem resposta do modelo | transferencia:direct_theme |
+| `triagem-003-assunto-direto-agente-ia` | Assunto direto para outro agente de IA | transferencia:direct_theme, destino:ai_agent |
+| `triagem-004-pergunta-com-opcoes` | Modelo pergunta com botões | acao:ask_with_options |
+| `triagem-005-assunto-mantido` | Assunto escolhido continua no turno seguinte | assunto:trigger, assunto:kept |
+| `triagem-006-etapa-e-etiqueta` | Move etapa e etiqueta permitidas; etiqueta fora da lista é descartada | acao:move_stage, acao:add_tag, acao:descartada |
+| `triagem-007-assunto-por-sentido` | Assunto escolhido por semelhança com os exemplos | assunto:semantic |
+| `triagem-008-atendente-com-pergunta` | Pede atendente e faz pergunta na mesma mensagem | transferencia:human_request |
+| `triagem-009-assunto-pelo-modelo` | Modelo indica o assunto quando nenhuma palavra casa | assunto:model |
+| `triagem-010-variavel-coletada` | Modelo grava variável da conversa | acao:set_variable |

@@ -1,0 +1,38 @@
+[
+  {
+    "outcome": "error",
+    "sentMessages": 0,
+    "handoff": null,
+    "closed": false,
+    "error": "Agent inactive",
+    "executedActions": [],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [],
+      "discarded": []
+    },
+    "tools": [],
+    "guards": [
+      "parada: Turno encerrado sem resposta: Agent inactive"
+    ],
+    "steps": [
+      "entrada",
+      "agente",
+      "parada"
+    ],
+    "stage": null,
+    "owner": null,
+    "appliedRuleId": null,
+    "themeId": null,
+    "modelCalls": [],
+    "defaultedCalls": [],
+    "facts": {},
+    "effects": {
+      "handoffCalls": 0,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": []
+    },
+    "unscriptedCalls": []
+  }
+]

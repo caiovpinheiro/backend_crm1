@@ -1,0 +1,68 @@
+[
+  {
+    "outcome": "handoff",
+    "sentMessages": 2,
+    "handoff": {
+      "cause": "sentiment",
+      "destination": {
+        "type": "department",
+        "id": "depto-atendimento"
+      }
+    },
+    "closed": false,
+    "error": null,
+    "executedActions": [],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [],
+      "discarded": []
+    },
+    "tools": [],
+    "guards": [],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "regra",
+      "assunto",
+      "base",
+      "llm",
+      "sentimento",
+      "resposta",
+      "transferência"
+    ],
+    "stage": "active",
+    "owner": "pessoa",
+    "appliedRuleId": null,
+    "themeId": null,
+    "modelCalls": [
+      "principal"
+    ],
+    "defaultedCalls": [],
+    "facts": {
+      "handoffCause": "sentiment",
+      "source": "production",
+      "theme": {
+        "method": "none",
+        "themeId": null
+      },
+      "prefetch": {
+        "searchable": true,
+        "searched": false,
+        "reason": "no_docs",
+        "docCount": 0,
+        "found": 0
+      }
+    },
+    "effects": {
+      "handoffCalls": 1,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.update"
+      ]
+    },
+    "unscriptedCalls": []
+  }
+]

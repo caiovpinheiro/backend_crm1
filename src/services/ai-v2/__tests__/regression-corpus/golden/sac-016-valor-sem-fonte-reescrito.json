@@ -1,0 +1,73 @@
+[
+  {
+    "outcome": "reply",
+    "sentMessages": 1,
+    "handoff": null,
+    "closed": false,
+    "error": null,
+    "executedActions": [],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [],
+      "discarded": []
+    },
+    "tools": [],
+    "guards": [
+      "verificação: Resposta cita R$ #, que não está no material nem na conversa — pedindo reescrita",
+      "verificação: Checagem por modelo desligada na configuração — só as regras fixas conferiram a resposta",
+      "verificação: Reescrita só com o material"
+    ],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "regra",
+      "assunto",
+      "base",
+      "verificação",
+      "llm"
+    ],
+    "stage": "active",
+    "owner": "agente",
+    "appliedRuleId": null,
+    "themeId": null,
+    "modelCalls": [
+      "principal",
+      "revisao"
+    ],
+    "defaultedCalls": [],
+    "facts": {
+      "source": "production",
+      "theme": {
+        "method": "none",
+        "themeId": null
+      },
+      "send": {
+        "sent": true,
+        "reason": null
+      },
+      "verification": {
+        "unsupported": 1,
+        "rewritten": true,
+        "forcedHandoff": false
+      },
+      "prefetch": {
+        "searchable": true,
+        "searched": false,
+        "reason": "no_docs",
+        "docCount": 0,
+        "found": 0
+      }
+    },
+    "effects": {
+      "handoffCalls": 0,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.update"
+      ]
+    },
+    "unscriptedCalls": []
+  }
+]

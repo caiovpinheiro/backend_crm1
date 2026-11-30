@@ -1,0 +1,192 @@
+{
+  "id": "triagem-010-variavel-coletada",
+  "operation": "triagem",
+  "agent": "Triagem Exemplo",
+  "title": "Modelo grava variável da conversa",
+  "covers": [
+    "acao:set_variable"
+  ],
+  "agentConfig": {
+    "tone": "Acolhedor",
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "ask_identification"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "department",
+        "id": "depto-geral"
+      },
+      "message": "Vou te encaminhar para a equipe certa.",
+      "humanRequestKeywords": [
+        "atendente",
+        "humano"
+      ]
+    },
+    "groundingCheck": "rules",
+    "enabledTools": [
+      "ask_with_options",
+      "move_stage",
+      "add_tag"
+    ],
+    "actionOptions": {
+      "tags": [
+        "triado"
+      ],
+      "stageIds": [
+        "etapa-triagem"
+      ]
+    },
+    "themes": [
+      {
+        "examples": [],
+        "instructions": "Ajude com dúvidas de pagamento.",
+        "allowedTools": [],
+        "allowedKnowledgeDocIds": [],
+        "allowedMessageModelIds": [],
+        "productPolicy": {
+          "enabled": false,
+          "maxItems": 3,
+          "showPrice": false,
+          "showConditions": false,
+          "showImage": false,
+          "showLink": false,
+          "citableFields": [],
+          "allowedProductIds": []
+        },
+        "when": [
+          "boleto",
+          "fatura",
+          "pagamento"
+        ],
+        "id": "assunto-financeiro",
+        "name": "Financeiro",
+        "handoffDestination": {
+          "type": "department",
+          "id": "depto-financeiro"
+        }
+      },
+      {
+        "examples": [],
+        "instructions": "",
+        "allowedTools": [],
+        "allowedKnowledgeDocIds": [],
+        "allowedMessageModelIds": [],
+        "productPolicy": {
+          "enabled": false,
+          "maxItems": 3,
+          "showPrice": false,
+          "showConditions": false,
+          "showImage": false,
+          "showLink": false,
+          "citableFields": [],
+          "allowedProductIds": []
+        },
+        "when": [
+          "travou",
+          "não abre"
+        ],
+        "id": "assunto-suporte",
+        "name": "Suporte técnico",
+        "directHandoff": true,
+        "handoffDestination": {
+          "type": "department",
+          "id": "depto-suporte"
+        }
+      },
+      {
+        "examples": [],
+        "instructions": "",
+        "allowedTools": [],
+        "allowedKnowledgeDocIds": [],
+        "allowedMessageModelIds": [],
+        "productPolicy": {
+          "enabled": false,
+          "maxItems": 3,
+          "showPrice": false,
+          "showConditions": false,
+          "showImage": false,
+          "showLink": false,
+          "citableFields": [],
+          "allowedProductIds": []
+        },
+        "when": [
+          "contratar"
+        ],
+        "id": "assunto-vendas",
+        "name": "Novas contratações",
+        "directHandoff": true,
+        "handoffDestination": {
+          "type": "ai_agent",
+          "id": "agente-comercial-corpus"
+        }
+      },
+      {
+        "examples": [
+          "onde está o meu pedido que ainda não chegou",
+          "quero rastrear a entrega do meu pedido"
+        ],
+        "instructions": "Explique como acompanhar a entrega.",
+        "allowedTools": [],
+        "allowedKnowledgeDocIds": [],
+        "allowedMessageModelIds": [],
+        "productPolicy": {
+          "enabled": false,
+          "maxItems": 3,
+          "showPrice": false,
+          "showConditions": false,
+          "showImage": false,
+          "showLink": false,
+          "citableFields": [],
+          "allowedProductIds": []
+        },
+        "when": [],
+        "id": "assunto-entrega",
+        "name": "Entrega"
+      }
+    ]
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Contrato Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [],
+  "turns": [
+    {
+      "message": "Meu pedido é o número 12345",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Obrigado! Vou verificar o pedido.",
+              "actions": [
+                {
+                  "type": "set_variable",
+                  "key": "numero_pedido",
+                  "value": "12345"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "executedActions": [
+          "set_variable"
+        ]
+      }
+    }
+  ]
+}

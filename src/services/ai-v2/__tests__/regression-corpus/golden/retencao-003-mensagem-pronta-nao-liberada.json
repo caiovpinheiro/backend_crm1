@@ -1,0 +1,74 @@
+[
+  {
+    "outcome": "handoff",
+    "sentMessages": 1,
+    "handoff": {
+      "cause": "message_model_not_allowed",
+      "destination": {
+        "type": "department",
+        "id": "depto-retencao"
+      }
+    },
+    "closed": false,
+    "error": null,
+    "executedActions": [],
+    "discardedActions": [
+      "send_message_model"
+    ],
+    "actionDetails": {
+      "executed": [],
+      "discarded": [
+        "send_message_model(modelId=modelo-nao-liberado)"
+      ]
+    },
+    "tools": [],
+    "guards": [
+      "verificação: Checagem por modelo desligada na configuração — só as regras fixas conferiram a resposta"
+    ],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "regra",
+      "assunto",
+      "base",
+      "verificação",
+      "llm",
+      "ações",
+      "transferência"
+    ],
+    "stage": "active",
+    "owner": "pessoa",
+    "appliedRuleId": null,
+    "themeId": null,
+    "modelCalls": [
+      "principal"
+    ],
+    "defaultedCalls": [],
+    "facts": {
+      "handoffCause": "message_model_not_allowed",
+      "source": "production",
+      "theme": {
+        "method": "none",
+        "themeId": null
+      },
+      "prefetch": {
+        "searchable": true,
+        "searched": false,
+        "reason": "no_docs",
+        "docCount": 0,
+        "found": 0
+      }
+    },
+    "effects": {
+      "handoffCalls": 1,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.update"
+      ]
+    },
+    "unscriptedCalls": []
+  }
+]

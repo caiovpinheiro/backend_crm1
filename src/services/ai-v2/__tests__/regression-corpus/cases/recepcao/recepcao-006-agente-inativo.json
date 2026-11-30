@@ -1,0 +1,53 @@
+{
+  "id": "recepcao-006-agente-inativo",
+  "operation": "recepcao",
+  "agent": "Recepção Exemplo",
+  "title": "Agente desligado não responde",
+  "covers": [
+    "entrada:agente-inativo"
+  ],
+  "agentActive": false,
+  "agentConfig": {
+    "tone": "Simpático",
+    "entry": {
+      "confirmContact": true,
+      "onDealNotFound": "ask_identification",
+      "openingEnabled": true,
+      "openingMessage": "Olá! Sou a assistente virtual da Empresa Exemplo.",
+      "confirmationMessage": "Estou falando com {{contact.name}}?",
+      "identificationMessage": "Não encontrei seu cadastro. Pode me informar o código do contrato?"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "department",
+        "id": "depto-recepcao"
+      },
+      "message": "Vou chamar alguém da equipe.",
+      "humanRequestKeywords": [
+        "atendente"
+      ]
+    },
+    "groundingCheck": "rules"
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Contrato Exemplo"
+      }
+    ]
+  },
+  "state": null,
+  "history": [],
+  "turns": [
+    {
+      "message": "Oi",
+      "expect": {
+        "outcome": "error"
+      }
+    }
+  ]
+}

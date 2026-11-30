@@ -1,0 +1,51 @@
+[
+  {
+    "outcome": "handoff",
+    "sentMessages": 1,
+    "handoff": {
+      "cause": "identification",
+      "destination": {
+        "type": "department",
+        "id": "depto-recepcao"
+      }
+    },
+    "closed": false,
+    "error": null,
+    "executedActions": [],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [],
+      "discarded": []
+    },
+    "tools": [],
+    "guards": [],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "regra",
+      "entrada",
+      "transferência"
+    ],
+    "stage": "idle",
+    "owner": "pessoa",
+    "appliedRuleId": null,
+    "themeId": null,
+    "modelCalls": [],
+    "defaultedCalls": [],
+    "facts": {
+      "handoffCause": "identification",
+      "source": "production"
+    },
+    "effects": {
+      "handoffCalls": 1,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.create"
+      ]
+    },
+    "unscriptedCalls": []
+  }
+]

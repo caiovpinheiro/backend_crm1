@@ -1,0 +1,65 @@
+[
+  {
+    "outcome": "reply",
+    "sentMessages": 1,
+    "handoff": null,
+    "closed": false,
+    "error": null,
+    "executedActions": [],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [],
+      "discarded": []
+    },
+    "tools": [
+      "list_message_models"
+    ],
+    "guards": [],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "regra",
+      "assunto",
+      "base",
+      "ferramenta",
+      "llm"
+    ],
+    "stage": "active",
+    "owner": "agente",
+    "appliedRuleId": null,
+    "themeId": "assunto-cancelamento",
+    "modelCalls": [
+      "principal"
+    ],
+    "defaultedCalls": [],
+    "facts": {
+      "source": "production",
+      "theme": {
+        "method": "semantic",
+        "themeId": "assunto-cancelamento"
+      },
+      "send": {
+        "sent": true,
+        "reason": null
+      },
+      "prefetch": {
+        "searchable": true,
+        "searched": false,
+        "reason": "no_docs",
+        "docCount": 0,
+        "found": 0
+      }
+    },
+    "effects": {
+      "handoffCalls": 0,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.update"
+      ]
+    },
+    "unscriptedCalls": []
+  }
+]

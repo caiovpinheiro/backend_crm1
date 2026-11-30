@@ -1,0 +1,114 @@
+{
+  "id": "sac-017-consulta-vazia-transfere",
+  "operation": "sac",
+  "agent": "SAC Exemplo",
+  "title": "Consulta sem resultado e valor sem fonte: reescrita insiste e o motor transfere",
+  "covers": [
+    "guarda:verificacao",
+    "transferencia:verificacao",
+    "llm:revisao"
+  ],
+  "agentConfig": {
+    "tone": "Cordial e direto",
+    "globalRules": [
+      "Responda só com o que estiver nas fontes."
+    ],
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "ask_identification"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "department",
+        "id": "depto-atendimento"
+      },
+      "message": "Vou chamar alguém da equipe.",
+      "humanRequestKeywords": [
+        "atendente"
+      ]
+    },
+    "groundingCheck": "rules",
+    "enabledTools": [
+      "knowledge_search"
+    ]
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Plano Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [
+    {
+      "from": "cliente",
+      "text": "Oi, bom dia",
+      "minutesAgo": 6
+    },
+    {
+      "from": "agente",
+      "text": "Bom dia! Como posso ajudar?",
+      "minutesAgo": 5
+    }
+  ],
+  "turns": [
+    {
+      "message": "Em quanto tempo sai o reembolso?",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "O reembolso é feito em até 10 dias úteis.",
+              "reason": "base"
+            },
+            "toolCalls": [
+              {
+                "toolName": "knowledge_search",
+                "args": {
+                  "query": "prazo de reembolso"
+                },
+                "result": {
+                  "chunks": []
+                }
+              }
+            ]
+          }
+        ],
+        "revisao": [
+          {
+            "output": {
+              "reply": "O reembolso sai em até 10 dias úteis.",
+              "reason": "base"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "handoff",
+        "tools": [
+          "knowledge_search"
+        ],
+        "guards": {
+          "includes": [
+            "verificação"
+          ]
+        },
+        "handoff": {
+          "cause": "verification"
+        },
+        "modelCalls": [
+          "principal",
+          "revisao"
+        ]
+      }
+    }
+  ]
+}

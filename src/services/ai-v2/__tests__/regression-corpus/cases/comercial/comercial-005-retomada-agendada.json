@@ -1,0 +1,127 @@
+{
+  "id": "comercial-005-retomada-agendada",
+  "operation": "comercial",
+  "agent": "Comercial Exemplo",
+  "title": "Cliente pede contato amanhã: agenda a retomada",
+  "covers": [
+    "acao:schedule_message"
+  ],
+  "agentConfig": {
+    "tone": "Consultivo",
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "create_deal"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "distribution_rule",
+        "id": "regra-vendedores"
+      },
+      "message": "Vou chamar um consultor.",
+      "humanRequestKeywords": [
+        "vendedor"
+      ]
+    },
+    "groundingCheck": "rules",
+    "enabledTools": [
+      "search_products",
+      "move_stage",
+      "add_tag"
+    ],
+    "actionOptions": {
+      "tags": [
+        "interessado"
+      ],
+      "stageIds": [
+        "etapa-proposta"
+      ]
+    },
+    "productPolicy": {
+      "enabled": true,
+      "maxItems": 3,
+      "showPrice": false,
+      "showConditions": false,
+      "showImage": false,
+      "showLink": false,
+      "citableFields": [],
+      "allowedProductIds": [
+        "produto-1"
+      ],
+      "sendCard": true
+    },
+    "allowedFlowIds": [
+      "flow-cadastro"
+    ],
+    "contextFields": {
+      "contact": [
+        {
+          "key": "cidade",
+          "label": "Cidade",
+          "permissions": [
+            "read",
+            "write"
+          ]
+        }
+      ],
+      "deal": []
+    },
+    "scheduling": {
+      "enabled": true,
+      "maxDaysAhead": 7
+    }
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Oportunidade Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [
+    {
+      "from": "cliente",
+      "text": "Oi, queria umas informações",
+      "minutesAgo": 6
+    },
+    {
+      "from": "agente",
+      "text": "Claro! O que você procura?",
+      "minutesAgo": 5
+    }
+  ],
+  "turns": [
+    {
+      "message": "Pode me chamar amanhã à tarde?",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Combinado, te chamo amanhã à tarde.",
+              "actions": [
+                {
+                  "type": "schedule_message",
+                  "at": "2026-11-26T15:00:00-03:00",
+                  "message": "Oi! Como combinado, voltei para falar da proposta."
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "executedActions": [
+          "schedule_message"
+        ]
+      }
+    }
+  ]
+}

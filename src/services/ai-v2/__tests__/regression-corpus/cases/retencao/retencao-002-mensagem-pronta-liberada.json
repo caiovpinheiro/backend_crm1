@@ -1,0 +1,127 @@
+{
+  "id": "retencao-002-mensagem-pronta-liberada",
+  "operation": "retencao",
+  "agent": "Retenção Exemplo",
+  "title": "Modelo envia a mensagem pronta liberada",
+  "covers": [
+    "acao:send_message_model"
+  ],
+  "agentConfig": {
+    "tone": "Empático",
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "ask_identification"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "department",
+        "id": "depto-retencao"
+      },
+      "message": "Vou chamar alguém da equipe de relacionamento.",
+      "humanRequestKeywords": [
+        "atendente"
+      ]
+    },
+    "groundingCheck": "rules",
+    "enabledTools": [
+      "update_field",
+      "add_tag"
+    ],
+    "allowedMessageModelIds": [
+      "modelo-oferta"
+    ],
+    "contextFields": {
+      "contact": [],
+      "deal": [
+        {
+          "key": "motivo_cancelamento",
+          "label": "Motivo do cancelamento",
+          "permissions": [
+            "read",
+            "write"
+          ]
+        }
+      ]
+    },
+    "themes": [
+      {
+        "examples": [],
+        "instructions": "Entenda o motivo e registre no campo do negócio.",
+        "allowedTools": [],
+        "allowedKnowledgeDocIds": [],
+        "allowedMessageModelIds": [],
+        "productPolicy": {
+          "enabled": false,
+          "maxItems": 3,
+          "showPrice": false,
+          "showConditions": false,
+          "showImage": false,
+          "showLink": false,
+          "citableFields": [],
+          "allowedProductIds": []
+        },
+        "when": [
+          "cancelar",
+          "cancelamento"
+        ],
+        "id": "assunto-cancelamento",
+        "name": "Cancelamento",
+        "handoffDestination": {
+          "type": "user",
+          "id": "usuario-retencao"
+        }
+      }
+    ]
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Assinatura Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [
+    {
+      "from": "cliente",
+      "text": "Olá",
+      "minutesAgo": 6
+    },
+    {
+      "from": "agente",
+      "text": "Olá! Em que posso ajudar?",
+      "minutesAgo": 5
+    }
+  ],
+  "turns": [
+    {
+      "message": "Tem alguma condição para eu continuar?",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Tenho uma condição especial para você.",
+              "messageModel": {
+                "id": "modelo-oferta"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "executedActions": [
+          "send_message_model"
+        ],
+        "discardedActions": []
+      }
+    }
+  ]
+}

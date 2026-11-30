@@ -1,0 +1,464 @@
+/**
+ * Executor do corpus de regressão determinística (E1.0).
+ *
+ * Roda `processV2Turn` de verdade, turno a turno, com:
+ * - o modelo substituído pelo LLM roteirizado (`scripted-llm.ts`);
+ * - o banco substituído pelo banco em memória (`fake-db.ts`), semeado com o
+ *   caso (conversa, agente, histórico, estado);
+ * - os efeitos externos substituídos por gravadores: envio ao canal,
+ *   executor de ações, transferência, distribuição, criação de negócio,
+ *   resumo, log do turno.
+ *
+ * O motor não sabe que está no corpus: nenhum gancho de produção foi
+ * acrescentado. A troca acontece só pelos `vi.mock` do arquivo de teste,
+ * que pedem as implementações daqui.
+ *
+ * Saída: um `DecisionRecord` por turno, só com decisões determinísticas.
+ */
+
+import { vi } from "vitest";
+
+import type { CorpusCase, CorpusTurn, DecisionRecord } from "./contract";
+import { createFakeDb } from "./fake-db";
+import { createScriptedLlm, deterministicEmbedding } from "./scripted-llm";
+
+export const IDS = {
+  org: "org-corpus",
+  conversation: "conv-corpus",
+  contact: "contato-corpus",
+  agent: "agente-corpus",
+  agentUser: "usuario-agente-corpus",
+} as const;
+
+/** Quarta-feira, 14h no horário de Brasília: dentro do horário comercial padrão. */
+export const DEFAULT_NOW = "2026-11-25T14:00:00-03:00";
+
+/**
+ * Ações que o executor real entrega ao cliente (mensagem fixa, mensagem
+ * pronta, modelo do WhatsApp, formulário, cartão, anexo): contam como envio.
+ */
+export const OUTBOUND_ACTION_TYPES = new Set(["send_message", "send_message_model", "send_whatsapp_template", "send_whatsapp_flow", "send_product", "send_material_attachment"]);
+
+/** Categorias do rastro que são guardas (bloqueiam, cortam, reescrevem ou param). */
+export const GUARD_CATEGORIES = new Set(["verificação", "guarda", "limites", "parada", "dados sensíveis"]);
+
+type TraceEntry = { step: string; detail: string };
+
+/** Parâmetros de ação que vêm da configuração (ids e nomes): entram no registro. Valores livres (texto, valor de campo) não. */
+const SAFE_ACTION_KEYS = ["entity", "field", "key", "stageId", "tag", "modelId", "flowId", "productId", "themeId"] as const;
+
+/** "move_stage(stageId=etapa-x)": tipo com os parâmetros seguros, em ordem fixa. */
+export function actionDetail(action: Record<string, unknown>): string {
+  const parts: string[] = [];
+  for (const k of SAFE_ACTION_KEYS) {
+    const v = action[k];
+    if (typeof v === "string" || typeof v === "number") parts.push(`${k}=${v}`);
+  }
+  if (Array.isArray(action.options)) parts.push(`options=${action.options.length}`);
+  const dest = action.destination as { type?: string; id?: string } | undefined;
+  if (dest && typeof dest.type === "string") parts.push(`destination=${dest.type}${dest.id ? `:${dest.id}` : ""}`);
+  return `${String(action.type ?? "?")}(${parts.join(",")})`;
+}
+
+type Capture = {
+  sentTexts: number;
+  /** Envios feitos pelo executor de ações (tipos de `OUTBOUND_ACTION_TYPES` com sucesso). */
+  sentByActions: number;
+  executorActions: string[];
+  executorDetails: string[];
+  handoffs: Array<{ type: string; id: string | null }>;
+  dealsCreated: number;
+  distributions: number;
+  logs: Array<Record<string, unknown>>;
+  trace: TraceEntry[];
+  facts: Record<string, unknown>;
+};
+
+function emptyCapture(): Capture {
+  return { sentTexts: 0, sentByActions: 0, executorActions: [], executorDetails: [], handoffs: [], dealsCreated: 0, distributions: 0, logs: [], trace: [], facts: {} };
+}
+
+export const session = {
+  current: null as CorpusCase | null,
+  turn: null as CorpusTurn | null,
+  db: createFakeDb(),
+  llm: createScriptedLlm(),
+  cap: emptyCapture(),
+  /** Relógio do caso (ms). Avança 1 s a cada envio e 2 min a cada turno. */
+  clock: 0,
+};
+
+// ---------------------------------------------------------------------------
+// Implementações que os vi.mock do teste entregam no lugar dos módulos reais.
+// ---------------------------------------------------------------------------
+
+/** `@/services/ai/provider` */
+export const providerMock = {
+  generateWithTools: vi.fn(async (args: { system: string }) => session.llm.generate(args)),
+  embedTexts: vi.fn(async (texts: string[]) => ({ embeddings: texts.map(deterministicEmbedding), tokens: 0 })),
+  transcribeWithOpenAI: vi.fn(async () => {
+    throw new Error("corpus: transcrição não simulada");
+  }),
+  clearEmbedCache: vi.fn(),
+  resetAIProviderCache: vi.fn(),
+};
+
+/** Grava o passo e chama o rastro real (que alimenta o log do turno). */
+export function captureTrace(step: string, detail: string): void {
+  session.cap.trace.push({ step, detail });
+}
+
+export function captureFact(key: string, value: unknown, opts?: { keepFirst?: boolean }): void {
+  if (opts?.keepFirst && session.cap.facts[key] !== undefined) return;
+  session.cap.facts[key] = value;
+}
+
+/** `../actions` (envio e executor). O executor real só despacha por tipo; aqui o despacho é gravado. */
+export const actionsMock = {
+  sendV2TextMessage: vi.fn(async (args: { text: string; conversationId: string }) => {
+    if (!args.text?.trim()) return { sent: false, reason: "empty" };
+    const failure = session.turn?.sendFailure;
+    if (failure) return { sent: false, reason: failure };
+    session.cap.sentTexts += 1;
+    session.clock += 1000;
+    const rows = session.db.tables.get("message") ?? [];
+    rows.push(messageRow({ id: `msg-saida-${rows.length + 1}`, direction: "out", authorType: "bot", content: args.text, createdAt: new Date(session.clock) }));
+    session.db.tables.set("message", rows);
+    return { sent: true };
+  }),
+  executeV2Actions: vi.fn(async (actions: Array<{ type: string; themeId?: string; options?: unknown[] }>) => {
+    const failing = new Set(session.turn?.failingActions ?? []);
+    const results = actions.map((action) => {
+      session.cap.executorActions.push(action.type);
+      session.cap.executorDetails.push(actionDetail(action as Record<string, unknown>));
+      if (failing.has(action.type)) return { action, ok: false, error: "corpus: falha simulada" };
+      if (OUTBOUND_ACTION_TYPES.has(action.type)) session.cap.sentByActions += 1;
+      if (action.type === "set_theme") return { action, ok: true, themeId: action.themeId };
+      if (action.type === "ask_with_options") return { action, ok: true, options: action.options ?? [] };
+      return { action, ok: true };
+    });
+    const okOf = (t: string) => results.find((r) => r.action.type === t && r.ok);
+    return {
+      results,
+      // Mesma regra do despacho real: o tipo decide, o resultado não.
+      anyHandoff: actions.some((a) => a.type === "handoff"),
+      anyClose: actions.some((a) => a.type === "close_conversation"),
+      themeId: (okOf("set_theme") as { themeId?: string } | undefined)?.themeId,
+      askOptions: (okOf("ask_with_options") as { options?: unknown[] } | undefined)?.options,
+    };
+  }),
+  applyV2ClosureFieldUpdates: vi.fn(async () => []),
+};
+
+/** `../handoff` (só `simpleHandoff`; `leadsHandoffOption` é o real). */
+export const handoffMock = {
+  simpleHandoff: vi.fn(async (args: { destination: { type: string; id?: string } }) => {
+    session.cap.handoffs.push({ type: args.destination.type, id: args.destination.id ?? null });
+  }),
+};
+
+/** `../context`: o cadastro vem do caso, já com o recorte de campos da config. */
+export const contextMock = {
+  loadV2Context: vi.fn(async (args: { config: { contextFields?: unknown }; selectedDealId?: string }) => {
+    const crm = session.current!.crm;
+    const deals = crm.deals ?? [];
+    const selectedId = args.selectedDealId ?? crm.selectedDealId ?? (deals.length === 1 ? (deals[0].id as string) : undefined);
+    const selectedDeal = (deals.find((d) => d.id === selectedId) as Record<string, unknown> | undefined) ?? null;
+    return {
+      contact: crm.contact,
+      deals,
+      selectedDeal,
+      dealId: selectedDeal ? (selectedDeal.id as string) : undefined,
+      contactId: IDS.contact,
+      fields: args.config.contextFields ?? { contact: [], deal: [] },
+      exposure: { contact: [], deal: [] },
+      dealSelectionReason: selectedDeal ? "corpus" : "sem negócio",
+    };
+  }),
+};
+
+/** `../agent-resolver`: a conversa já está com o agente do caso. */
+export const resolverMock = {
+  resolveV2AgentForConversation: vi.fn(async () => ({ userId: IDS.agentUser, agentConfigId: IDS.agent, wasAssigned: false })),
+  isSimpleEngineConversation: vi.fn(() => true),
+};
+
+/** `../summary`: o resumo chama o modelo; no corpus ele é desligado e só contado. */
+export const summaryMock = {
+  writeV2Summary: vi.fn(async () => null),
+  loadPriorV2Summary: vi.fn(async () => null),
+  updateRunningSummary: vi.fn(async () => null),
+};
+
+/** `../log`: guarda os argumentos (stage, owner, ações descartadas, ferramentas). */
+export const logMock = {
+  logV2Turn: vi.fn(async (args: Record<string, unknown>) => {
+    session.cap.logs.push(args);
+  }),
+};
+
+export const dealsMock = {
+  createDeal: vi.fn(async () => {
+    session.cap.dealsCreated += 1;
+    return { id: `negocio-criado-${session.cap.dealsCreated}` };
+  }),
+  updateDeal: vi.fn(async () => ({})),
+};
+
+export const distributionMock = {
+  maybeDistributeNewInboundTicket: vi.fn(async () => {
+    session.cap.distributions += 1;
+  }),
+  executeDistribution: vi.fn(async () => {
+    session.cap.distributions += 1;
+  }),
+};
+
+export const conversationsMock = {
+  resolveConversationsInline: vi.fn(async () => ({ updated: 1, missing: 0 })),
+};
+
+export const attendanceMock = {
+  isAiAttendanceEnabled: vi.fn(async () => session.current?.aiAttendanceEnabled !== false),
+};
+
+/** `../tools`: buscas devolvem os fixtures do caso. */
+export const toolsMock = {
+  findV2ProductsNamedIn: vi.fn(async () => []),
+  searchV2Products: vi.fn(async () => ({ items: session.current?.fixtures?.products ?? [], total: (session.current?.fixtures?.products ?? []).length })),
+  searchV2CrmRecords: vi.fn(async () => ({ items: [], total: 0 })),
+  searchV2Knowledge: vi.fn(async () => session.current?.fixtures?.knowledge ?? []),
+  listV2MessageModels: vi.fn(async () => []),
+  describeV2MessageModels: vi.fn(async () => []),
+  knowledgeChunksContaining: vi.fn(async () => []),
+};
+
+// ---------------------------------------------------------------------------
+// Semente do banco
+// ---------------------------------------------------------------------------
+
+function messageRow(partial: Record<string, unknown>): Record<string, unknown> {
+  return {
+    conversationId: IDS.conversation,
+    organizationId: IDS.org,
+    messageType: "text",
+    isPrivate: false,
+    templateConfigId: null,
+    senderName: null,
+    status: "SENT",
+    ...partial,
+  };
+}
+
+function seed(c: CorpusCase, now: number): void {
+  const config = { name: c.agent, ...c.agentConfig };
+  const phone = c.conversation?.phone ?? "5500000000000";
+  const history = c.history.map((h, i) =>
+    messageRow({
+      id: `msg-historico-${i + 1}`,
+      direction: h.from === "cliente" ? "in" : "out",
+      authorType: h.from === "cliente" ? "contact" : h.from === "agente" ? "bot" : "user",
+      content: h.text,
+      messageType: h.type ?? "text",
+      createdAt: new Date(now - h.minutesAgo * 60_000),
+    }),
+  );
+  const state = c.state
+    ? [{
+        id: "estado-corpus",
+        organizationId: IDS.org,
+        conversationId: IDS.conversation,
+        agentId: IDS.agent,
+        stage: c.state.stage,
+        owner: c.state.owner,
+        mode: null,
+        themeId: c.state.themeId ?? null,
+        humanActive: false,
+        originStageId: null,
+        postCloseWindowEndAt: typeof c.state.postCloseMinutesLeft === "number" ? new Date(now + c.state.postCloseMinutesLeft * 60_000) : null,
+        closeReason: c.state.closeReason ?? null,
+        versionId: IDS.agent,
+        selectedDealId: c.crm.selectedDealId ?? null,
+        entryConfirmationPending: c.state.entryConfirmationPending ?? false,
+        identificationAttempts: 0,
+        counters: c.state.counters ?? {},
+        collectedVariables: {},
+        updatedAt: new Date(now - 60_000),
+      }]
+    : [];
+  session.db.reset({
+    conversation: [{
+      id: IDS.conversation,
+      organizationId: IDS.org,
+      contactId: IDS.contact,
+      assignedToId: IDS.agentUser,
+      status: c.conversation?.status ?? "OPEN",
+      channel: c.conversation?.channel ?? "meta",
+      departmentId: null,
+      closedAt: null,
+      createdAt: new Date(now - 24 * 3600_000),
+      updatedAt: new Date(now - 60_000),
+      contact: { id: IDS.contact, phone },
+    }],
+    contact: [{ id: IDS.contact, organizationId: IDS.org, phone, ...(c.crm.contact ?? {}) }],
+    aIAgentConfig: [{ id: IDS.agent, organizationId: IDS.org, userId: IDS.agentUser, engine: "simple", active: c.agentActive ?? true, simpleConfig: config }],
+    message: history,
+    aISimpleConversationState: state,
+    // Funil padrão: o motor cria o negócio inicial na primeira etapa dele.
+    pipeline: [{ id: "funil-corpus", organizationId: IDS.org, isDefault: true, createdAt: new Date(now - 365 * 24 * 3600_000) }],
+    stage: [{ id: "etapa-inicial-corpus", organizationId: IDS.org, pipelineId: "funil-corpus", position: 0 }],
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Registro de decisão
+// ---------------------------------------------------------------------------
+
+/** Assinatura curta de um passo: sem trechos entre aspas e sem números. */
+export function guardSignature(detail: string): string {
+  return detail
+    .replace(/"[^"]*"|“[^”]*”|«[^»]*»|'[^']*'/g, "…")
+    .replace(/\d+([.,]\d+)?/g, "#")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 120);
+}
+
+function compactSteps(trace: TraceEntry[]): string[] {
+  const out: string[] = [];
+  for (const t of trace) if (out[out.length - 1] !== t.step) out.push(t.step);
+  return out;
+}
+
+/** Fatos sem texto livre: só formato, contagens e ids da configuração. */
+function normalizeFacts(raw: Record<string, unknown>, handoff: boolean): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (handoff && raw.handoffCause !== undefined) out.handoffCause = raw.handoffCause;
+  if (raw.source !== undefined) out.source = raw.source;
+  const theme = raw.theme as { method?: string; themeId?: string | null } | undefined;
+  if (theme) out.theme = { method: theme.method ?? null, themeId: theme.themeId ?? null };
+  const send = raw.send as { sent?: boolean; reason?: string | null } | undefined;
+  if (send) out.send = { sent: send.sent ?? null, reason: send.reason ?? null };
+  const v = raw.verification as Record<string, unknown> | undefined;
+  if (v) {
+    out.verification = {
+      unsupported: Array.isArray(v.unsupported) ? v.unsupported.length : 0,
+      rewritten: v.rewritten === true,
+      forcedHandoff: v.forcedHandoff === true,
+      ...(v.replyCleared ? { replyCleared: true } : {}),
+      ...(v.prescribed ? { prescribed: true } : {}),
+      ...(v.onlyFallback ? { onlyFallback: true } : {}),
+    };
+  }
+  const p = raw.prefetch as Record<string, unknown> | undefined;
+  if (p) {
+    out.prefetch = {
+      searchable: p.searchable ?? null,
+      searched: p.searched ?? null,
+      reason: p.reason ?? null,
+      docCount: p.docCount ?? null,
+      found: p.found ?? null,
+    };
+  }
+  const tab = raw.tabulation as { name?: string; by?: string } | undefined;
+  if (tab) out.tabulation = { name: tab.name ?? null, by: tab.by ?? null };
+  if (raw.answerWhileQueued) out.answerWhileQueued = true;
+  return out;
+}
+
+function buildRecord(result: { handoff: boolean; closed: boolean; error?: string }): DecisionRecord {
+  const cap = session.cap;
+  const lastLog = cap.logs[cap.logs.length - 1] ?? {};
+  const stateRow = (session.db.tables.get("aISimpleConversationState") ?? [])[0];
+  const handoff = result.handoff === true;
+  const lastHandoff = cap.handoffs[cap.handoffs.length - 1] ?? null;
+  const types = (list: unknown) => (Array.isArray(list) ? list.map((a) => (a as { type?: string; action?: { type?: string } }).type ?? (a as { action?: { type?: string } }).action?.type ?? "?") : []);
+  const outcome: DecisionRecord["outcome"] = result.error
+    ? "error"
+    : handoff
+      ? "handoff"
+      : result.closed
+        ? "close"
+        : cap.sentTexts + cap.sentByActions > 0
+          ? "reply"
+          : "silent";
+  return {
+    outcome,
+    sentMessages: cap.sentTexts + cap.sentByActions,
+    handoff: handoff ? { cause: (cap.facts.handoffCause as string | undefined) ?? null, destination: lastHandoff } : null,
+    closed: result.closed === true,
+    error: result.error ?? null,
+    executedActions: [...cap.executorActions],
+    discardedActions: types(lastLog.discardedActions),
+    actionDetails: {
+      executed: [...cap.executorDetails],
+      discarded: Array.isArray(lastLog.discardedActions) ? (lastLog.discardedActions as Array<Record<string, unknown>>).map(actionDetail) : [],
+    },
+    tools: Array.isArray(lastLog.toolCalls) ? (lastLog.toolCalls as Array<{ toolName: string }>).map((t) => t.toolName) : [],
+    guards: cap.trace.filter((t) => GUARD_CATEGORIES.has(t.step)).map((t) => `${t.step}: ${guardSignature(t.detail)}`),
+    steps: compactSteps(cap.trace),
+    stage: (stateRow?.stage as string | undefined) ?? (lastLog.stage as string | undefined) ?? null,
+    owner: (stateRow?.owner as string | undefined) ?? (lastLog.owner as string | undefined) ?? null,
+    appliedRuleId: (lastLog.appliedRuleId as string | undefined) ?? null,
+    themeId: (lastLog.themeId as string | undefined) ?? null,
+    modelCalls: [...session.llm.calls],
+    defaultedCalls: [...session.llm.defaulted],
+    facts: normalizeFacts(cap.facts, handoff),
+    effects: {
+      handoffCalls: cap.handoffs.length,
+      dealsCreated: cap.dealsCreated,
+      distributions: cap.distributions,
+      dbWrites: [...new Set(session.db.writes)].sort(),
+    },
+    unscriptedCalls: [...session.llm.unscripted],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Execução
+// ---------------------------------------------------------------------------
+
+/** `trace` é só para depuração (CORPUS_DEBUG): não entra na referência. */
+export type TurnRun = { record: DecisionRecord; leftovers: string[]; trace: TraceEntry[] };
+
+/**
+ * Roda os turnos do caso em sequência (o estado de um turno passa ao
+ * seguinte pelo banco em memória). `processV2Turn` é recebido de fora para
+ * que o import do motor aconteça depois dos mocks.
+ */
+export async function runCase(
+  c: CorpusCase,
+  processV2Turn: (input: { conversationId: string; channel: string; userMessage: string; messageType?: string; messageIds?: string[]; turnId?: string }) => Promise<{ handoff: boolean; closed: boolean; error?: string }>,
+): Promise<TurnRun[]> {
+  const start = new Date(c.now ?? DEFAULT_NOW).getTime();
+  session.current = c;
+  session.clock = start;
+  vi.setSystemTime(start);
+  seed(c, start);
+  const runs: TurnRun[] = [];
+  for (let i = 0; i < c.turns.length; i++) {
+    const turn = c.turns[i];
+    session.turn = turn;
+    session.cap = emptyCapture();
+    session.db.writes.length = 0;
+    session.llm.load(turn.llm);
+    session.clock = start + i * 120_000;
+    vi.setSystemTime(session.clock);
+    const inboundId = `msg-entrada-${i + 1}`;
+    const rows = session.db.tables.get("message") ?? [];
+    rows.push(messageRow({ id: inboundId, direction: "in", authorType: "contact", content: turn.message, messageType: turn.messageType ?? "text", createdAt: new Date(session.clock) }));
+    session.db.tables.set("message", rows);
+    const result = await processV2Turn({
+      conversationId: IDS.conversation,
+      channel: c.conversation?.channel ?? "meta",
+      userMessage: turn.message,
+      messageType: turn.messageType,
+      messageIds: [inboundId],
+      turnId: `turno-${i + 1}`,
+    });
+    runs.push({ record: buildRecord(result), leftovers: session.llm.leftovers(), trace: [...session.cap.trace] });
+  }
+  session.current = null;
+  session.turn = null;
+  return runs;
+}

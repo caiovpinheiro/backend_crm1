@@ -1,0 +1,92 @@
+{
+  "id": "recepcao-001-confirmacao-de-identidade",
+  "operation": "recepcao",
+  "agent": "Recepção Exemplo",
+  "title": "Primeiro contato pede confirmação; cliente confirma e é atendido",
+  "covers": [
+    "entrada:confirmacao",
+    "etapa:confirming",
+    "etapa:active"
+  ],
+  "agentConfig": {
+    "tone": "Simpático",
+    "entry": {
+      "confirmContact": true,
+      "onDealNotFound": "ask_identification",
+      "openingEnabled": true,
+      "openingMessage": "Olá! Sou a assistente virtual da Empresa Exemplo.",
+      "confirmationMessage": "Estou falando com {{contact.name}}?",
+      "identificationMessage": "Não encontrei seu cadastro. Pode me informar o código do contrato?"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "department",
+        "id": "depto-recepcao"
+      },
+      "message": "Vou chamar alguém da equipe.",
+      "humanRequestKeywords": [
+        "atendente"
+      ]
+    },
+    "groundingCheck": "rules"
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Contrato Exemplo"
+      }
+    ]
+  },
+  "state": null,
+  "history": [],
+  "turns": [
+    {
+      "message": "Oi",
+      "expect": {
+        "outcome": "reply",
+        "stage": "confirming",
+        "handoff": false,
+        "modelCalls": []
+      }
+    },
+    {
+      "message": "Sim, sou eu",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Obrigada! Como posso ajudar?",
+              "confirmed": true,
+              "reason": "confirmou"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "stage": "active"
+      }
+    },
+    {
+      "message": "Quero saber o horário de atendimento",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Atendemos de segunda a sexta.",
+              "reason": "horário"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "stage": "active"
+      }
+    }
+  ]
+}

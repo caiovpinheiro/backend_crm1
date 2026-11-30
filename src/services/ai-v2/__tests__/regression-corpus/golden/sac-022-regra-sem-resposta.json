@@ -1,0 +1,46 @@
+[
+  {
+    "outcome": "silent",
+    "sentMessages": 0,
+    "handoff": null,
+    "closed": false,
+    "error": null,
+    "executedActions": [
+      "no_reply"
+    ],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [
+        "no_reply()"
+      ],
+      "discarded": []
+    },
+    "tools": [],
+    "guards": [],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "regra"
+    ],
+    "stage": "active",
+    "owner": "agente",
+    "appliedRuleId": "regra-silencio",
+    "themeId": null,
+    "modelCalls": [],
+    "defaultedCalls": [],
+    "facts": {
+      "source": "production"
+    },
+    "effects": {
+      "handoffCalls": 0,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.update"
+      ]
+    },
+    "unscriptedCalls": []
+  }
+]

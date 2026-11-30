@@ -1,0 +1,110 @@
+{
+  "id": "recepcao-007-fora-do-horario",
+  "operation": "recepcao",
+  "agent": "Recepção Exemplo",
+  "title": "Regra de fora do horário num domingo",
+  "covers": [
+    "regra:out_of_hours"
+  ],
+  "now": "2026-11-29T15:00:00-03:00",
+  "agentConfig": {
+    "tone": "Simpático",
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "ask_identification",
+      "openingEnabled": true,
+      "openingMessage": "Olá! Sou a assistente virtual da Empresa Exemplo.",
+      "confirmationMessage": "Estou falando com {{contact.name}}?",
+      "identificationMessage": "Não encontrei seu cadastro. Pode me informar o código do contrato?"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "department",
+        "id": "depto-recepcao"
+      },
+      "message": "Vou chamar alguém da equipe.",
+      "humanRequestKeywords": [
+        "atendente"
+      ]
+    },
+    "groundingCheck": "rules",
+    "businessHours": {
+      "enabled": true,
+      "timezone": "America/Sao_Paulo",
+      "weekdays": [
+        {
+          "day": 1,
+          "start": "09:00",
+          "end": "18:00"
+        },
+        {
+          "day": 2,
+          "start": "09:00",
+          "end": "18:00"
+        },
+        {
+          "day": 3,
+          "start": "09:00",
+          "end": "18:00"
+        },
+        {
+          "day": 4,
+          "start": "09:00",
+          "end": "18:00"
+        },
+        {
+          "day": 5,
+          "start": "09:00",
+          "end": "18:00"
+        }
+      ]
+    },
+    "rules": [
+      {
+        "id": "regra-fora-horario",
+        "name": "Fora do horário",
+        "order": 1,
+        "conditions": [
+          {
+            "type": "out_of_hours"
+          }
+        ],
+        "actions": [
+          {
+            "type": "send_message",
+            "message": "Nosso horário é de segunda a sexta, das 9h às 18h."
+          }
+        ]
+      }
+    ]
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Contrato Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [],
+  "turns": [
+    {
+      "message": "Preciso de ajuda com meu contrato",
+      "expect": {
+        "appliedRuleId": "regra-fora-horario",
+        "outcome": "reply",
+        "executedActions": [
+          "send_message"
+        ],
+        "modelCalls": []
+      }
+    }
+  ]
+}

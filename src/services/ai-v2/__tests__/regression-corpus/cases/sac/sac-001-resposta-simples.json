@@ -1,0 +1,85 @@
+{
+  "id": "sac-001-resposta-simples",
+  "operation": "sac",
+  "agent": "SAC Exemplo",
+  "title": "Pergunta respondida pelo modelo, sem transferência",
+  "covers": [
+    "resposta:modelo",
+    "etapa:active"
+  ],
+  "agentConfig": {
+    "tone": "Cordial e direto",
+    "globalRules": [
+      "Responda só com o que estiver nas fontes."
+    ],
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "ask_identification"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "department",
+        "id": "depto-atendimento"
+      },
+      "message": "Vou chamar alguém da equipe.",
+      "humanRequestKeywords": [
+        "atendente"
+      ]
+    },
+    "groundingCheck": "rules",
+    "enabledTools": [
+      "knowledge_search"
+    ]
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Plano Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [
+    {
+      "from": "cliente",
+      "text": "Oi, bom dia",
+      "minutesAgo": 6
+    },
+    {
+      "from": "agente",
+      "text": "Bom dia! Como posso ajudar?",
+      "minutesAgo": 5
+    }
+  ],
+  "turns": [
+    {
+      "message": "Vocês funcionam no sábado?",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Atendemos de segunda a sexta.",
+              "reason": "horário"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "handoff": false,
+        "stage": "active",
+        "owner": "agente",
+        "modelCalls": [
+          "principal"
+        ]
+      }
+    }
+  ]
+}

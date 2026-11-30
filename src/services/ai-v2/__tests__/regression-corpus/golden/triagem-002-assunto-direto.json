@@ -1,0 +1,56 @@
+[
+  {
+    "outcome": "handoff",
+    "sentMessages": 1,
+    "handoff": {
+      "cause": "direct_theme",
+      "destination": {
+        "type": "department",
+        "id": "depto-suporte"
+      }
+    },
+    "closed": false,
+    "error": null,
+    "executedActions": [],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [],
+      "discarded": []
+    },
+    "tools": [],
+    "guards": [],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "regra",
+      "assunto",
+      "llm",
+      "transferência"
+    ],
+    "stage": "active",
+    "owner": "pessoa",
+    "appliedRuleId": null,
+    "themeId": "assunto-suporte",
+    "modelCalls": [],
+    "defaultedCalls": [],
+    "facts": {
+      "handoffCause": "direct_theme",
+      "source": "production",
+      "theme": {
+        "method": "trigger",
+        "themeId": "assunto-suporte"
+      }
+    },
+    "effects": {
+      "handoffCalls": 1,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.update"
+      ]
+    },
+    "unscriptedCalls": []
+  }
+]
