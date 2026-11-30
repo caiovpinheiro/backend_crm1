@@ -1485,6 +1485,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/first-attendance.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts"
    ],
    "1_existencia": {
@@ -1493,7 +1494,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/llm.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/first-attendance.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
