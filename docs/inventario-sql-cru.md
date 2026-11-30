@@ -8,24 +8,24 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 497 | 89 |
-| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 247 | 23 |
+| `src/` inteiro | 500 | 90 |
+| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 250 | 24 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
-| org_no_texto | 273 | 108 |
+| org_no_texto | 276 | 111 |
 | sem_org_no_texto | 119 | 76 |
 | catalogo_ou_ddl | 105 | 63 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 497 |
+| cru | 500 |
 
 | Método | Chamadas |
 |---|---|
 | $queryRaw | 173 |
 | $executeRawUnsafe | 147 |
-| $queryRawUnsafe | 138 |
+| $queryRawUnsafe | 141 |
 | $executeRaw | 39 |
 
 ### Fonte dos identificadores (consultas sem org no texto)
@@ -61,6 +61,9 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 |---|---|---|---|---|
 | `src/services/ai-v2/agenda-worker.ts` | `holdAgendaRow` | cru | `ai_v2_scheduled_sends` | worker de sistema sem contexto de org; atualiza por id a própria linha já lida em listDue (mesmo padrão de reschedule), sem dado pessoal |
 | `src/services/ai-v2/agent-task.ts` | `withAgentTaskLock` | cru | — | só pg_advisory_xact_lock(hashtext($1)); não lê nem grava tabela de nenhuma organização. |
+| `src/services/ai-v2/agents.ts` | `loadV2AgentPublishSnapshot` | cru | `ai_agent_configs` | filtra a linha do agente por id e "organizationId" (parâmetros $1 e $2). |
+| `src/services/ai-v2/agents.ts` | `publishV2AgentVersion` | cru | `ai_agent_configs` | trava a linha do agente filtrando por id e "organizationId" (parâmetros $1 e $2). |
+| `src/services/ai-v2/publish-guard.ts` | `crossOrgReferenceFindings` | cru | — | a consulta é feita justamente para achar linha de OUTRA organização ("organizationId" IS DISTINCT FROM $2); só devolve id e tabela. |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | SET TRANSACTION READ ONLY, sem dado de cliente |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | catálogo (to_regclass), nome de tabela constante do registro |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | só count(*) por id do titular, sem devolver linha; uso real só com autorização do dono (E0.5c) |
@@ -108,7 +111,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai-v2/actions-report.ts` | 3 | 3 | 0 | 0 | sim |
 | `src/services/ai-v2/agenda-worker.ts` | 22 | 9 | 12 | 1 | sim |
 | `src/services/ai-v2/agent-task.ts` | 1 | 0 | 0 | 1 | sim |
-| `src/services/ai-v2/agents.ts` | 2 | 1 | 1 | 0 | sim |
+| `src/services/ai-v2/agents.ts` | 4 | 3 | 1 | 0 | sim |
 | `src/services/ai-v2/audit.ts` | 5 | 2 | 3 | 0 | sim |
 | `src/services/ai-v2/config-review.ts` | 14 | 8 | 4 | 2 | sim |
 | `src/services/ai-v2/ensure-schema.ts` | 18 | 0 | 0 | 18 | sim |
@@ -119,6 +122,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai-v2/material-attachments.ts` | 13 | 6 | 3 | 4 | sim |
 | `src/services/ai-v2/media-understanding.ts` | 3 | 2 | 0 | 1 | sim |
 | `src/services/ai-v2/model-catalog.ts` | 20 | 13 | 1 | 6 | sim |
+| `src/services/ai-v2/publish-guard.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/ai-v2/replay.ts` | 23 | 10 | 6 | 7 | sim |
 | `src/services/ai-v2/reply-quality.ts` | 18 | 8 | 7 | 3 | sim |
 | `src/services/ai-v2/rules-export-names.ts` | 1 | 1 | 0 | 0 | sim |

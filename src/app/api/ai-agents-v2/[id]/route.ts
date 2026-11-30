@@ -2,8 +2,10 @@ import { NextResponse } from "next/server";
 
 import { requireAuth, requirePermission, runInSessionContext } from "@/lib/auth-helpers";
 import { reindexFailedKnowledgeDocs } from "@/services/ai/knowledge-docs";
-import { ActivationNeedsChannelError, getV2Agent, updateV2Agent, deleteV2Agent } from "@/services/ai-v2/agents";
+import { prisma } from "@/lib/prisma";
+import { ActivationNeedsChannelError, ActivationNeedsPublishedVersionError, ConfigViaPutRefusedError, getV2Agent, updateV2Agent, deleteV2Agent } from "@/services/ai-v2/agents";
 import { ensureV2AgentSchema } from "@/services/ai-v2/ensure-schema";
+import { AUDIT_EVENTS, writeConfigAuditSafe } from "@/services/ai-v2/publish-guard";
 import { getLogger } from "@/lib/logger";
 
 const log = getLogger("api/ai-agents-v2/[id]");
@@ -52,7 +54,22 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       voiceApiKey?: string | null;
       confirmAnyChannel?: boolean;
     };
-    const agent = await updateV2Agent(id, r.session.user.organizationId!, body);
+    const orgId = r.session.user.organizationId!;
+    // A configuração publicada só muda por rascunho → publicação (versão,
+    // validadores e trilha). O PUT aceita nome, estado e chaves.
+    if (body && typeof body === "object" && "config" in body) {
+      const err = new ConfigViaPutRefusedError();
+      log.warn({ id, orgId, userId: r.session.user.id, code: err.code }, "[PUT /api/ai-agents-v2/[id]] config recusada");
+      await writeConfigAuditSafe(prisma, {
+        organizationId: orgId,
+        agentId: id,
+        userId: r.session.user.id,
+        event: AUDIT_EVENTS.putRefused,
+        diff: [{ field: "reason", after: err.code }],
+      });
+      return NextResponse.json({ message: err.message, code: err.code }, { status: 400 });
+    }
+    const agent = await updateV2Agent(id, orgId, body, r.session.user.id);
     // Chave nova: os materiais que falharam por falta dela voltam a indexar.
     const savedKey = [body.openaiApiKey, body.anthropicApiKey].some((k) => typeof k === "string" && k.trim() !== "");
     if (savedKey) {
@@ -63,8 +80,11 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     return NextResponse.json(agent);
   } catch (err) {
     // Ligar sem número escolhido: a tela pede a confirmação e reenvia.
-    if (err instanceof ActivationNeedsChannelError) {
+    if (err instanceof ActivationNeedsChannelError || err instanceof ActivationNeedsPublishedVersionError) {
       return NextResponse.json({ message: err.message, code: err.code }, { status: 409 });
+    }
+    if (err instanceof ConfigViaPutRefusedError) {
+      return NextResponse.json({ message: err.message, code: err.code }, { status: 400 });
     }
     log.error({ err }, "[PUT /api/ai-agents-v2/[id]] falhou");
     return NextResponse.json(

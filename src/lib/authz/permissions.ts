@@ -151,6 +151,13 @@ export const PERMISSION_CATALOG: ResourceDef[] = [
       { action: "create", label: "Criar agente IA" },
       { action: "edit", label: "Editar prompt / ferramentas / conhecimento" },
       { action: "delete", label: "Excluir agente IA", destructive: true },
+      {
+        action: "publish_break_glass",
+        label: "Quebra de vidro na publicação de agente IA",
+        description:
+          "Publicar com problemas de configuração que bloqueiam, por motivo registrado e prazo curto. Não contorna problema crítico (outra organização, formato inválido).",
+        destructive: true,
+      },
     ],
   },
   {
