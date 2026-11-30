@@ -377,10 +377,13 @@ export async function PUT(request: Request, context: RouteContext) {
 
     const course = asRecord(body.course);
     if (course) {
+      // Sem padrão de modalidade. Ausente no corpo = mantém a atual;
+      // valor fora da lista ou null = limpa.
+      const modeProvided = "mode" in course;
       const mode =
         typeof course.mode === "string" && COURSE_MODES.has(course.mode.toUpperCase())
           ? course.mode.toUpperCase()
-          : "EAD";
+          : null;
       const levelRaw =
         typeof course.level === "string" ? course.level.trim().toUpperCase() : "";
       const level = COURSE_LEVELS.has(levelRaw) ? levelRaw : null;
@@ -510,7 +513,7 @@ export async function PUT(request: Request, context: RouteContext) {
           pricingOptions,
         }),
         update: {
-          mode: mode as never,
+          ...(modeProvided ? { mode: mode as never } : {}),
           level: level as never,
           grau,
           semester: semesterResolved,

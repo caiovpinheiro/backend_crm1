@@ -51,15 +51,15 @@ export function formatCourseMode(mode: string | null | undefined): string {
 }
 
 const BASE_VARIABLES: MessageVariable[] = [
-  { key: "nome", label: "Nome", sample: "Administração" },
-  { key: "descricao", label: "Descrição", sample: "Curso na modalidade EAD." },
-  { key: "sku", label: "SKU / código", sample: "ADM-EAD" },
+  { key: "nome", label: "Nome", sample: "Plano Essencial" },
+  { key: "descricao", label: "Descrição", sample: "Plano mensal com suporte incluso." },
+  { key: "sku", label: "SKU / código", sample: "PLN-001" },
   { key: "preco", label: "Preço", sample: "164,70" },
   { key: "preco_promocional", label: "Preço com desconto", sample: "115,29" },
   { key: "desconto", label: "Desconto (%)", sample: "30" },
   { key: "quantidade", label: "Quantidade", sample: "1" },
   { key: "unidade", label: "Unidade", sample: "un" },
-  { key: "tipo", label: "Tipo", sample: "Curso" },
+  { key: "tipo", label: "Tipo", sample: "Serviço" },
 ];
 
 const COURSE_VARIABLES: MessageVariable[] = [

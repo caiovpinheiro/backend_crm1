@@ -260,10 +260,11 @@ export async function POST(request: Request) {
   // CourseConfig (kind=COURSE)
   const courseModeRaw =
     typeof body.courseMode === "string" ? body.courseMode.toUpperCase() : "";
-  const courseMode: "EAD" | "IN_PERSON" | "HYBRID" =
-    courseModeRaw === "IN_PERSON" || courseModeRaw === "HYBRID"
-      ? (courseModeRaw as "IN_PERSON" | "HYBRID")
-      : "EAD";
+  // Sem padrão de modalidade: só grava o que a org escolheu.
+  const courseMode: "EAD" | "IN_PERSON" | "HYBRID" | null =
+    courseModeRaw === "EAD" || courseModeRaw === "IN_PERSON" || courseModeRaw === "HYBRID"
+      ? (courseModeRaw as "EAD" | "IN_PERSON" | "HYBRID")
+      : null;
 
   // catalogId opcional — valida pertença à org antes de vincular.
   let catalogId: string | null = null;
@@ -288,11 +289,9 @@ export async function POST(request: Request) {
         unit:
           kind === "SERVICE"
             ? "serviço"
-            : kind === "COURSE"
-              ? "matrícula"
-              : typeof body.unit === "string" && body.unit.trim()
-                ? body.unit.trim()
-                : "un",
+            : typeof body.unit === "string" && body.unit.trim()
+              ? body.unit.trim()
+              : "un",
         type,
         kind,
         catalogId,

@@ -20,8 +20,10 @@
  *         conversa nova sozinho.
  *       - false: ninguém é atribuído.
  *   - `autoOnInbound`:
- *       - gravado ainda, mas não sorteia inbound. Conversa nova sem o
- *         bloco ou a ferramenta não entra na fila.
+ *       - true: o inbound sem responsável entra na fila sozinho.
+ *       - false: só distribui quando automação / IA / operador pedir.
+ *       - Sem valor salvo vale true (orgs antigas). Org nova nasce com
+ *         false gravado no signup (`services/distribution/auto-on-inbound.ts`).
  *
  * PUT aceita atualização PARCIAL (só grava as chaves presentes no corpo).
  * Gateado por `smart_distribution` + `distribution:execute`.
@@ -39,6 +41,10 @@ import {
   setOrgSettingBool,
 } from "@/lib/org-settings";
 import { prisma } from "@/lib/prisma";
+import {
+  AUTO_ON_INBOUND_KEY,
+  LEGACY_AUTO_ON_INBOUND_DEFAULT,
+} from "@/services/distribution/auto-on-inbound";
 import { DISTRIBUTION_ENABLED_KEY } from "@/services/distribution/enabled";
 import { LEADS_DISTRIBUTION_ENABLED_KEY } from "@/services/distribution/leads/enabled";
 import {
@@ -52,7 +58,6 @@ import {
 } from "@/services/organization-widgets";
 
 const RESPECT_DEPT_KEY = "distribution.respectDepartment";
-const AUTO_ON_INBOUND_KEY = "distribution.autoOnInbound";
 const FALLBACK_DEPT_KEY = "distribution.fallbackDepartmentId";
 const ENABLED_KEY = DISTRIBUTION_ENABLED_KEY;
 
@@ -91,7 +96,7 @@ async function readSettings() {
   const [respectDepartment, autoOnInbound, enabled, fallbackDepartmentId, modeRaw] =
     await Promise.all([
       getOrgSettingBool(RESPECT_DEPT_KEY, false),
-      getOrgSettingBool(AUTO_ON_INBOUND_KEY, true),
+      getOrgSettingBool(AUTO_ON_INBOUND_KEY, LEGACY_AUTO_ON_INBOUND_DEFAULT),
       getOrgSettingBool(ENABLED_KEY, true),
       getOrgSetting(FALLBACK_DEPT_KEY),
       getOrgSetting(DISTRIBUTION_MODE_KEY),

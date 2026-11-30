@@ -12,6 +12,10 @@ import { nextUserNumber } from "@/lib/public-id";
 import { logAudit } from "@/lib/audit/log";
 import { invalidateOrganizationSummary } from "@/services/organization-summary";
 import {
+  AUTO_ON_INBOUND_KEY,
+  NEW_ORG_AUTO_ON_INBOUND,
+} from "@/services/distribution/auto-on-inbound";
+import {
   invalidatePipelinesMeta,
   nextPipelineNumber,
   TERMINAL_STAGES,
@@ -414,6 +418,16 @@ export async function signupOrganizationWithAdmin(input: {
       await tx.organization.update({
         where: { id: org.id },
         data: { createdById: user.id },
+      });
+
+      // Padrões neutros da org nova, gravados para não herdar o legado das
+      // orgs antigas (que leem "sem valor" como ligado).
+      await tx.organizationSetting.create({
+        data: {
+          organizationId: org.id,
+          key: AUTO_ON_INBOUND_KEY,
+          value: NEW_ORG_AUTO_ON_INBOUND ? "true" : "false",
+        },
       });
 
       // RBAC: presets + assignment do admin — sem isso `can()` barra tudo.

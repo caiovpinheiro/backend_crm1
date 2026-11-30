@@ -51,6 +51,7 @@ import { humanWasAssignedInThisConversation } from "@/services/distribution/huma
 import { keepHumanAfterAutomationClose } from "@/services/distribution/return-after-close";
 
 import { executeDistribution } from "./engine";
+import { AUTO_ON_INBOUND_KEY, LEGACY_AUTO_ON_INBOUND_DEFAULT } from "./auto-on-inbound";
 import { isDistributionEnabled } from "./enabled";
 import { evaluateCapacityReleasedDrain } from "./capacity-released-gate";
 import {
@@ -119,15 +120,19 @@ export const ABERTA_SEM_RESPONSAVEL: Prisma.ConversationWhereInput = {
   NOT: { department: { distributionMode: "leads" } },
 };
 
-/** Default true: inbound sem dono entra na fila (legado acadêmico). */
-const AUTO_ON_INBOUND_KEY = "distribution.autoOnInbound";
-
+/**
+ * Sem a chave salva vale `LEGACY_AUTO_ON_INBOUND_DEFAULT` (ligado), para não
+ * mudar as orgs que já existiam. Org nova nasce com a chave gravada
+ * desligada (ver `auto-on-inbound.ts`).
+ */
 export async function isDistributionAutoOnInbound(): Promise<boolean> {
   try {
-    return (await getOrgSettingBoolFresh(AUTO_ON_INBOUND_KEY, true)) !== false;
+    return (
+      (await getOrgSettingBoolFresh(AUTO_ON_INBOUND_KEY, LEGACY_AUTO_ON_INBOUND_DEFAULT)) !== false
+    );
   } catch (e) {
     log.error({ err: e }, "[distribution] leitura de distribution.autoOnInbound falhou");
-    return true;
+    return LEGACY_AUTO_ON_INBOUND_DEFAULT;
   }
 }
 
