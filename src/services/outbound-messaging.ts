@@ -573,7 +573,10 @@ export async function sendInteractiveButtonsToConversation(args: {
   const headerImageUrl = args.headerImageUrl?.trim() || null;
   if (headerImageUrl) {
     try {
-      const { readStoredMediaForSend } = await import("@/lib/storage/read-for-send");
+      const { readStoredMediaForSend, isStorageUrlOfOrg } = await import("@/lib/storage/read-for-send");
+      if (!isStorageUrlOfOrg(headerImageUrl, conv.organizationId)) {
+        throw new Error("imagem não pertence à organização da conversa");
+      }
       const stored = await readStoredMediaForSend(headerImageUrl);
       if (!stored) throw new Error("arquivo não encontrado no storage");
       headerImageMediaId = await metaClient.uploadMedia(stored.buffer, stored.mimeType, stored.fileName);

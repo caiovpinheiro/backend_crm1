@@ -66,7 +66,10 @@ vi.mock("@/lib/meta-whatsapp/client", () => ({
     sendInteractiveButtons: h.sendInteractiveButtons,
   }),
 }));
-vi.mock("@/lib/storage/read-for-send", () => ({ readStoredMediaForSend: h.readStored }));
+vi.mock("@/lib/storage/read-for-send", async (orig) => ({
+  ...(await orig<typeof import("@/lib/storage/read-for-send")>()),
+  readStoredMediaForSend: h.readStored,
+}));
 vi.mock("@/lib/queue", () => ({ enqueueMetaOutbound: h.enqueueMetaOutbound }));
 vi.mock("@/lib/outbound-channel", () => ({ resolveOutboundChannel: h.resolveOutboundChannel }));
 vi.mock("@/lib/send-whatsapp", () => ({
@@ -203,5 +206,15 @@ describe("sendInteractiveButtonsToConversation — imagem no cabeçalho", () => 
     expect(h.uploadMedia).not.toHaveBeenCalled();
     expect(h.sendInteractiveButtons.mock.calls[0]![3]).toBeUndefined();
     expect(createdMessageData()).not.toHaveProperty("mediaUrl");
+  });
+
+  it("imagem de outra org: não lê nem sobe, envia sem cabeçalho e retorna ok", async () => {
+    const out = await withOrg(ORG, () =>
+      sendInteractiveButtonsToConversation({ ...base, headerImageUrl: "/api/storage/org-b/attachments/a.jpg" }),
+    );
+    expect(out.ok).toBe(true);
+    expect(h.readStored).not.toHaveBeenCalled();
+    expect(h.uploadMedia).not.toHaveBeenCalled();
+    expect(h.sendInteractiveButtons.mock.calls[0]![3]).toBeUndefined();
   });
 });
