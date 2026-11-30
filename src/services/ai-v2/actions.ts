@@ -276,7 +276,7 @@ async function executeCreateActivity(action: V2Action, ctx: V2ActionContext): Pr
       defaultType: "NOTE",
       content,
     });
-    return { action, ok: true, activityId: act.id };
+    return { action, ok: true, activityId: act.id, ...(act.deduped ? { deduped: true } : {}) };
   } catch (err) {
     return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
   }

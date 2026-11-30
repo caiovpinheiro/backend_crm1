@@ -10,9 +10,15 @@
  *     no próximo; pessoa de outra org não entra);
  *  2. o dono do negócio;
  *  3. o usuário do próprio agente — a tarefa nunca se perde por falta de dono.
+ *
+ * Sem repetição: se o mesmo agente já deixou para o mesmo contato uma tarefa
+ * com o mesmo título e ela ainda está aberta, não cria outra — devolve a que
+ * existe (`deduped`). A checagem e a criação rodam sob uma trava consultiva
+ * por contato+agente, então duas passadas concorrentes não duplicam.
  */
 
 import { prisma } from "@/lib/prisma";
+import { prismaBase } from "@/lib/prisma-base";
 import { getOrgIdOrNull } from "@/lib/request-context";
 import type { V2Destination } from "@/lib/ai-v2/types";
 import { createActivity, isValidActivityType } from "@/services/activities";
@@ -83,8 +89,33 @@ async function assertTargetsInOrg(input: AgentTaskInput): Promise<void> {
   }
 }
 
+/** Tarefa aberta igual (mesmo agente, contato e título), se houver. */
+async function openTwin(contactId: string, agentUserId: string, title: string): Promise<{ id: string } | null> {
+  return prisma.activity.findFirst({
+    where: { contactId, createdById: agentUserId, title, completed: false },
+    select: { id: true },
+    orderBy: { createdAt: "desc" },
+  });
+}
+
+/**
+ * Roda `fn` com a trava consultiva da chave. `prismaBase` só para a trava:
+ * `pg_advisory_xact_lock` não lê nem grava tabela. A leitura e a criação de
+ * `fn` vão por outras conexões e confirmam antes de a transação da trava
+ * terminar — quem chega depois espera e já enxerga a tarefa criada.
+ */
+async function withAgentTaskLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  return prismaBase.$transaction(
+    async (tx) => {
+      await tx.$queryRawUnsafe(`SELECT pg_advisory_xact_lock(hashtext($1))::text`, key);
+      return fn();
+    },
+    { timeout: 15_000, maxWait: 5_000 },
+  );
+}
+
 /** Cria a tarefa. Erro do serviço sobe para quem chamou registrar. */
-export async function createAgentTask(input: AgentTaskInput): Promise<{ id: string }> {
+export async function createAgentTask(input: AgentTaskInput): Promise<{ id: string; deduped?: true }> {
   await assertTargetsInOrg(input);
   const content = input.content.trim();
   const title = agentTaskTitle(input.title?.trim() ? input.title : content);
@@ -98,12 +129,17 @@ export async function createAgentTask(input: AgentTaskInput): Promise<{ id: stri
     dealId: input.dealId ?? null,
     createdById: input.agentUserId,
   };
-  const assignee = await resolveAssignee(input);
-  try {
-    return await createActivity({ ...base, ...assignee });
-  } catch (err) {
-    // Departamento apagado ou de outra org no destino padrão: não perde a tarefa.
-    if (!(err instanceof Error) || err.message !== "INVALID_DEPARTMENT") throw err;
-    return createActivity({ ...base, ...(await fallbackAssignee(input)) });
-  }
+  const orgId = getOrgIdOrNull() ?? "";
+  return withAgentTaskLock(`agent-task:${orgId}:${input.contactId}:${input.agentUserId}`, async () => {
+    const twin = await openTwin(input.contactId, input.agentUserId, title);
+    if (twin) return { id: twin.id, deduped: true as const };
+    const assignee = await resolveAssignee(input);
+    try {
+      return await createActivity({ ...base, ...assignee });
+    } catch (err) {
+      // Departamento apagado ou de outra org no destino padrão: não perde a tarefa.
+      if (!(err instanceof Error) || err.message !== "INVALID_DEPARTMENT") throw err;
+      return createActivity({ ...base, ...(await fallbackAssignee(input)) });
+    }
+  });
 }

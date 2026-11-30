@@ -13,15 +13,24 @@ const mocks = vi.hoisted(() => ({
   dealFindFirst: vi.fn(async (_a: unknown): Promise<{ ownerId: string | null } | null> => ({ ownerId: "owner-1" })),
   userFindFirst: vi.fn(async (_a: unknown): Promise<{ id: string } | null> => ({ id: "user-dest" })),
   contactFindFirst: vi.fn(async (_a: unknown): Promise<{ id: string } | null> => ({ id: "ct-1" })),
+  activityFindFirst: vi.fn(async (_a: unknown): Promise<{ id: string } | null> => null),
+  lockKeys: [] as string[],
 }));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    activity: { create: mocks.activityCreate },
+    activity: { create: mocks.activityCreate, findFirst: mocks.activityFindFirst },
     department: { findFirst: mocks.departmentFindFirst },
     deal: { findFirst: mocks.dealFindFirst },
     user: { findFirst: mocks.userFindFirst },
     contact: { findFirst: mocks.contactFindFirst },
+  },
+}));
+
+vi.mock("@/lib/prisma-base", () => ({
+  prismaBase: {
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>) =>
+      fn({ $queryRawUnsafe: async (_sql: string, key: string) => { mocks.lockKeys.push(key); return [{}]; } }),
   },
 }));
 
@@ -55,6 +64,20 @@ describe("createAgentTask", () => {
     mocks.dealFindFirst.mockResolvedValue({ ownerId: "owner-1" });
     mocks.userFindFirst.mockResolvedValue({ id: "user-dest" });
     mocks.contactFindFirst.mockResolvedValue({ id: "ct-1" });
+    mocks.activityFindFirst.mockResolvedValue(null);
+    mocks.lockKeys.length = 0;
+  });
+
+  it("tarefa aberta igual (mesmo agente, contato e título): devolve a existente, não cria outra", async () => {
+    mocks.activityFindFirst.mockResolvedValueOnce({ id: "act-aberta" });
+    const r = await inOrg(() => createAgentTask(base));
+    expect(r).toEqual({ id: "act-aberta", deduped: true });
+    expect(mocks.activityCreate).not.toHaveBeenCalled();
+    expect(mocks.activityFindFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { contactId: "ct-1", createdById: "ai-1", title: "Ligar para o cliente amanhã", completed: false },
+    }));
+    // A checagem roda sob a trava da chave org+contato+agente.
+    expect(mocks.lockKeys).toEqual(["agent-task:org-1:ct-1:ai-1"]);
   });
 
   it("contato ou negócio fora da org da sessão: não cria (nada de vínculo cruzado)", async () => {

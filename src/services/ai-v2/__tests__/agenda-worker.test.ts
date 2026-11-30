@@ -177,11 +177,21 @@ describe("worker da agenda", () => {
       contactId: "ct-1",
       dealId: "deal-1",
       agentUserId: "ai-1",
-      title: expect.stringContaining("Retomada agendada não enviada"),
-      content: expect.stringContaining("cliente pediu para falar amanhã"),
+      title: "Retomada não enviada: fora da janela de 24 h e sem modelo",
+      content: expect.stringMatching(/^Retomada agendada não enviada pelo agente.*cliente pediu para falar amanhã/),
     }));
     expect(lastFinish()).toMatchObject({ status: "SKIPPED", outcome: "no_template", lastError: null });
     expect(mocks.logTurn).toHaveBeenCalledWith(expect.objectContaining({ executedActions: [expect.objectContaining({ ok: true })] }));
+  });
+
+  it("fora das 24 h sem modelo e já há tarefa aberta: reaproveita, registra deduped e não é erro", async () => {
+    setDb({ config: { ...CONFIG, autoSend: {} }, conv: { ...mocks.db.conv!, last_inbound_at: ago(30 * HOUR) }, templates: [] });
+    mocks.createActivity.mockResolvedValueOnce({ id: "act-aberta", deduped: true } as never);
+    await processAgendaV2(NOW);
+    expect(lastFinish()).toMatchObject({ status: "SKIPPED", outcome: "no_template", lastError: null });
+    expect(mocks.logTurn).toHaveBeenCalledWith(expect.objectContaining({
+      executedActions: [{ action: expect.objectContaining({ type: "create_activity", deduped: true }), ok: true }],
+    }));
   });
 
   it("fora das 24 h sem modelo e a tarefa falha: a falha fica na linha e no log do turno, não vira sucesso", async () => {

@@ -104,7 +104,7 @@ describe.skipIf(!LOCAL)("E0.7a tarefa do agente (Postgres local)", () => {
       const { withSystemContext } = await import("@/lib/webhook-context");
       const { createAgentTask } = await import("../agent-task");
       return withSystemContext(A.org, () =>
-        createAgentTask({ contactId: A.contact, dealId: A.deal, agentUserId: A.agentUser, content: "Isolamento", ...over } as never),
+        createAgentTask({ contactId: A.contact, dealId: A.deal, agentUserId: A.agentUser, content: `Isolamento ${randomBytes(3).toString("hex")}`, ...over } as never),
       );
     };
     const load = async (id: string) => (await import("@/lib/prisma-base")).prismaBase.activity.findUnique({ where: { id } });
@@ -169,8 +169,8 @@ describe.skipIf(!LOCAL)("E0.7a tarefa do agente (Postgres local)", () => {
     const acts = await prismaBase.activity.findMany({ where: { organizationId: A.org, departmentId: A.dept } });
     expect(acts).toHaveLength(1);
     expect(acts[0]).toMatchObject({ type: "TASK", contactId: A.contact, dealId: A.deal, createdById: A.agentUser, userId: null });
-    expect(acts[0].title).toContain("Retomada agendada não enviada");
-    expect(acts[0].description).toContain("Motivo: retomar a conversa");
+    expect(acts[0].title).toBe("Retomada não enviada: fora da janela de 24 h e sem modelo");
+    expect(acts[0].description).toMatch(/^Retomada agendada não enviada pelo agente.*Motivo: retomar a conversa/);
 
     const after = await prismaBase.aIV2ScheduledSend.findUnique({ where: { id: row.id } });
     expect(after).toMatchObject({ status: "SKIPPED", outcome: "no_template", lastError: null });
@@ -197,6 +197,7 @@ describe.skipIf(!LOCAL)("E0.7a tarefa do agente (Postgres local)", () => {
   describe("despacho inteiro (processAgendaV2): uma linha, no máximo uma tarefa", () => {
     let agentCfgId = "";
     let convId = "";
+    let contactId = "";
     const now = new Date();
 
     it("prepara agente com agendamento ligado e conversa de WhatsApp fora das 24 h, sem modelo aprovado", async () => {
@@ -213,20 +214,21 @@ describe.skipIf(!LOCAL)("E0.7a tarefa do agente (Postgres local)", () => {
         select: { id: true },
       });
       agentCfgId = cfg.id;
+      contactId = (await prismaBase.contact.create({ data: { name: "Contato Agenda", organizationId: A.org, number: 9001 } as never, select: { id: true } })).id;
       const conv = await prismaBase.conversation.create({
-        data: { organizationId: A.org, contactId: A.contact, channel: "whatsapp", status: "OPEN", lastInboundAt: new Date(now.getTime() - 30 * HOUR), assignedToId: A.agentUser } as never,
+        data: { organizationId: A.org, contactId, channel: "whatsapp", status: "OPEN", lastInboundAt: new Date(now.getTime() - 30 * HOUR), assignedToId: A.agentUser } as never,
         select: { id: true },
       });
       convId = conv.id;
     });
 
-    const pendingRow = async () => {
+    const pendingRow = async (over: Record<string, unknown> = {}) => {
       const { prismaBase } = await import("@/lib/prisma-base");
       return prismaBase.aIV2ScheduledSend.create({
         data: {
           organizationId: A.org,
           conversationId: convId,
-          contactId: A.contact,
+          contactId,
           agentId: agentCfgId,
           agentUserId: A.agentUser,
           kind: "scheduled",
@@ -236,12 +238,13 @@ describe.skipIf(!LOCAL)("E0.7a tarefa do agente (Postgres local)", () => {
           status: "PENDING",
           idempotencyKey: `e07a-${randomBytes(4).toString("hex")}`,
           createdAt: new Date(now.getTime() - 20 * HOUR),
+          ...over,
         },
       });
     };
     const agendaTasks = async () =>
       (await import("@/lib/prisma-base")).prismaBase.activity.count({
-        where: { organizationId: A.org, contactId: A.contact, createdById: A.agentUser, title: { startsWith: "Retomada agendada não enviada" } },
+        where: { organizationId: A.org, contactId, createdById: A.agentUser, title: "Retomada não enviada: fora da janela de 24 h e sem modelo" },
       });
 
     it("duas passadas concorrentes e uma terceira depois: uma tarefa só, linha SKIPPED/no_template sem erro", async () => {
@@ -254,11 +257,11 @@ describe.skipIf(!LOCAL)("E0.7a tarefa do agente (Postgres local)", () => {
       await Promise.all([processAgendaV2(now), processAgendaV2(now)]);
       await processAgendaV2(now);
 
-      expect((await agendaTasks()) - before).toBe(1);
       const after = await prismaBase.aIV2ScheduledSend.findUnique({ where: { id: row.id } });
       expect(after).toMatchObject({ status: "SKIPPED", outcome: "no_template", lastError: null });
+      expect((await agendaTasks()) - before).toBe(1);
       const task = await prismaBase.activity.findFirst({
-        where: { organizationId: A.org, createdById: A.agentUser, title: { startsWith: "Retomada agendada não enviada" } },
+        where: { organizationId: A.org, contactId, createdById: A.agentUser, title: "Retomada não enviada: fora da janela de 24 h e sem modelo" },
         orderBy: { createdAt: "desc" },
       });
       expect(task).toMatchObject({ departmentId: A.dept, dealId: A.deal, type: "TASK" });
@@ -288,6 +291,47 @@ describe.skipIf(!LOCAL)("E0.7a tarefa do agente (Postgres local)", () => {
       const after = await prismaBase.aIV2ScheduledSend.findUnique({ where: { id: row.id } });
       expect(after).toMatchObject({ status: "FAILED", outcome: "interrupted" });
       expect(await agendaTasks()).toBe(before);
+    });
+
+    it("outra linha do mesmo contato com a tarefa ainda aberta (passo seguinte): reaproveita, não empilha", async () => {
+      const { processAgendaV2 } = await import("../agenda-worker");
+      const { prismaBase } = await import("@/lib/prisma-base");
+      expect(await agendaTasks()).toBe(1); // a do primeiro cenário, ainda aberta
+      const row = await pendingRow({ kind: "scheduled", idempotencyKey: `e07a-next-${suffix}` });
+      await processAgendaV2(now);
+      expect(await agendaTasks()).toBe(1);
+      const after = await prismaBase.aIV2ScheduledSend.findUnique({ where: { id: row.id } });
+      expect(after).toMatchObject({ status: "SKIPPED", outcome: "no_template", lastError: null });
+      const logs = await prismaBase.$queryRawUnsafe<Array<{ n: number }>>(
+        `SELECT COUNT(*)::int AS n FROM "ai_simple_turn_logs" t, jsonb_array_elements(t."executedActions") e
+          WHERE t."conversationId" = $1 AND (e->'action'->>'deduped')::boolean`,
+        convId,
+      );
+      expect(logs[0].n).toBe(1);
+    });
+
+    it("equipe concluiu a tarefa: a próxima linha sem modelo abre uma nova", async () => {
+      const { processAgendaV2 } = await import("../agenda-worker");
+      const { prismaBase } = await import("@/lib/prisma-base");
+      await prismaBase.activity.updateMany({ where: { organizationId: A.org, contactId }, data: { completed: true, completedAt: new Date() } });
+      await pendingRow({ idempotencyKey: `e07a-after-${suffix}` });
+      await processAgendaV2(now);
+      expect(await prismaBase.activity.count({ where: { organizationId: A.org, contactId, completed: false } })).toBe(1);
+      expect(await agendaTasks()).toBe(2);
+    });
+
+    it("duas linhas diferentes do mesmo contato despachadas ao mesmo tempo: uma tarefa só (trava por contato+agente)", async () => {
+      const { withSystemContext } = await import("@/lib/webhook-context");
+      const { handleNoTemplateForTest } = await import("../agenda-worker");
+      const { normalizeV2Config } = await import("@/lib/ai-v2/config");
+      const { prismaBase } = await import("@/lib/prisma-base");
+      await prismaBase.activity.updateMany({ where: { organizationId: A.org, contactId }, data: { completed: true, completedAt: new Date() } });
+      const config = normalizeV2Config({ name: "Agente", tone: "Objetivo" });
+      const rows = await Promise.all([1, 2, 3].map((i) => pendingRow({ status: "SENDING", idempotencyKey: `e07a-par-${i}-${suffix}` })));
+      await Promise.all(rows.map((r) =>
+        withSystemContext(A.org, () => handleNoTemplateForTest({ ...r, kind: "scheduled" } as never, config, "Retomada agendada", "", vi.fn(async () => undefined), () => undefined)),
+      ));
+      expect(await prismaBase.activity.count({ where: { organizationId: A.org, contactId, completed: false } })).toBe(1);
     });
   });
 
