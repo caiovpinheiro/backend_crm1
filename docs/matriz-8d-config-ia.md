@@ -166,7 +166,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `rules[].conditions[].field` | vivo | Sim | Sim | Sim | automation-workflow.ts, rules.ts +1 (decisao) |
 | config | `rules[].conditions[].expected` | vivo | Sim | Parcial | Sim | rules.ts (decisao) |
 | config | `rules[].conditions[].negate` | vivo | Sim | Sim | Sim | rules.ts (decisao) |
-| config | `rules[].actions[].type` | vivo | Sim | Sim | Sim | scan.ts, actions.ts +13 (decisao/log/prompt) |
+| config | `rules[].actions[].type` | vivo | Sim | Sim | Sim | scan.ts, actions.ts +15 (decisao/log/prompt) |
 | config | `rules[].actions[].message` | vivo | Sim | Sim | Sim | actions.ts, diagnose.ts +5 (decisao/log/prompt) |
 | config | `rules[].actions[].themeId` | vivo | Sim | Sim | Sim | actions.ts, engine.ts +2 (decisao/prompt) |
 | config | `rules[].actions[].destination` | vivo | Sim | Sim | Sim | actions.ts, engine.ts +1 (decisao) |
