@@ -1,5 +1,6 @@
 {
   "id": "retencao-002-mensagem-pronta-liberada",
+  "layer": 1,
   "operation": "retencao",
   "agent": "Retenção Exemplo",
   "title": "Modelo envia a mensagem pronta liberada",

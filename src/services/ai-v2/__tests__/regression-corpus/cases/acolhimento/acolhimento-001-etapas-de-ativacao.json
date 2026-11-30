@@ -1,5 +1,6 @@
 {
   "id": "acolhimento-001-etapas-de-ativacao",
+  "layer": 1,
   "operation": "acolhimento",
   "agent": "Acolhimento Exemplo",
   "title": "Etapas de ativação concluídas em sequência; depois segue o atendimento normal",

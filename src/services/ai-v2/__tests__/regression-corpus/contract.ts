@@ -27,6 +27,35 @@ import { z } from "zod";
  */
 export const OPERATIONS = ["sac", "triagem", "recepcao", "retencao", "acolhimento", "comercial"] as const;
 export const PLAN_OPERATIONS = ["acolhimento", "recepcao", "retencao", "sac", "triagem"] as const;
+
+/**
+ * Camadas do corpus (diretriz do dono, 30/11):
+ * 1. testes determinísticos: pipeline de decisão com LLM simulado e banco em memória;
+ * 2. integração com componentes reais: banco, fila, resumo, teto de custo e
+ *    cadeia entre agentes, com dados sintéticos e Postgres/Redis temporários;
+ * 3. avaliações de inteligência e efetividade: rubricas, juízes calibrados e
+ *    resultados de piloto (contrato e pasta reservados em `camada3/`).
+ * Componente simulado nunca conta como cobertura de integração.
+ */
+export const LAYERS = [1, 2, 3] as const;
+export type CorpusLayer = (typeof LAYERS)[number];
+
+/**
+ * Componentes que a camada 2 cobre, separados pelo que roda de verdade:
+ * - banco: Postgres real (filtros, relações, tipos, chaves estrangeiras);
+ * - estado: `state.ts` gravando e lendo o estado da conversa no Postgres;
+ * - resumo-leitura: `loadPriorV2Summary` lendo o resumo anterior no Postgres;
+ * - teto-de-custo: `cost-guard.ts` somando o uso no Postgres;
+ * - cadeia-destino: resolução do destino entre agentes com o estado real;
+ * - fila: turnos pela fila (Redis/BullMQ) — pendente;
+ * - resumo-escrita: escrever e atualizar o resumo (chama o modelo) — pendente;
+ * - cadeia-continuacao: o agente de destino processar o turno — pendente.
+ */
+export const INTEGRATION_COMPONENTS = ["banco", "estado", "resumo-leitura", "teto-de-custo", "cadeia-destino", "fila", "resumo-escrita", "cadeia-continuacao"] as const;
+/** Os que o executor da camada 2 roda de verdade hoje. Caso que declare outro reprova. */
+export const REAL_COMPONENTS_TODAY: readonly IntegrationComponentName[] = ["banco", "estado", "resumo-leitura", "teto-de-custo", "cadeia-destino"];
+type IntegrationComponentName = (typeof INTEGRATION_COMPONENTS)[number];
+export type IntegrationComponent = (typeof INTEGRATION_COMPONENTS)[number];
 export type CorpusOperation = (typeof OPERATIONS)[number];
 
 /**
@@ -180,6 +209,8 @@ export const corpusCaseSchema = z
   .object({
     /** Identificador estável; prefixo = operação. Vira o nome do arquivo de referência. */
     id: z.string().regex(/^[a-z]+-\d{3}-[a-z0-9-]+$/),
+    /** Camada do caso. Os casos de `cases/` são da camada 1 (determinísticos, banco em memória). */
+    layer: z.literal(1),
     operation: z.enum(OPERATIONS),
     /** Nome fictício do agente: agrupa o relatório de diferenças. */
     agent: z.string().min(1),
@@ -301,3 +332,28 @@ export type DecisionRecord = {
   /** Chamadas ao modelo sem roteiro (o caso falha quando houver). */
   unscriptedCalls: string[];
 };
+
+/**
+ * Caso da camada 2: repete um caso da camada 1 com componentes reais
+ * (Postgres local temporário, módulos reais de estado, resumo, teto de custo
+ * e cadeia entre agentes) e exige o mesmo registro de decisão da referência.
+ * O modelo continua roteirizado: a camada 2 mede integração, não o modelo.
+ */
+export const layer2CaseSchema = z
+  .object({
+    id: z.string().regex(/^[a-z]+-\d{3}-[a-z0-9-]+$/),
+    layer: z.literal(2),
+    operation: z.enum(OPERATIONS),
+    title: z.string().min(1),
+    /** Id do caso da camada 1 repetido (mesmo roteiro, mesma referência). */
+    replays: z.string().min(1),
+    /** Componentes reais que o caso exercita. Só o que roda de verdade entra aqui. */
+    components: z.array(z.enum(INTEGRATION_COMPONENTS)).min(1),
+    /**
+     * Campos do registro que podem diferir entre o banco real e o em memória,
+     * com o motivo. `effects.dbWrites` já é ignorado (o Postgres não grava a lista).
+     */
+    allowedDifferences: z.array(z.object({ path: z.string().min(1), reason: z.string().min(1) }).strict()).default([]),
+  })
+  .strict();
+export type Layer2Case = z.infer<typeof layer2CaseSchema>;

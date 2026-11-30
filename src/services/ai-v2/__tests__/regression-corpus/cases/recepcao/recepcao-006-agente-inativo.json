@@ -1,8 +1,9 @@
 {
   "id": "recepcao-006-agente-inativo",
+  "layer": 1,
   "operation": "recepcao",
   "agent": "Recepção Exemplo",
-  "title": "Agente desligado não responde",
+  "title": "Agente desligado: a conversa é solta do agente e nenhum agente responde",
   "covers": [
     "entrada:agente-inativo"
   ],

@@ -1,0 +1,12 @@
+{
+  "id": "recepcao-202-sem-cadastro-pede-identificacao-no-postgres",
+  "layer": 2,
+  "operation": "recepcao",
+  "title": "Sem negócio encontrado: pede identificação (Postgres real)",
+  "replays": "recepcao-002-sem-cadastro-pede-identificacao",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

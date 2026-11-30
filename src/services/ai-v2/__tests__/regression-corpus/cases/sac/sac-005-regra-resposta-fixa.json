@@ -1,5 +1,6 @@
 {
   "id": "sac-005-regra-resposta-fixa",
+  "layer": 1,
   "operation": "sac",
   "agent": "SAC Exemplo",
   "title": "Regra por palavra-chave responde com mensagem fixa",

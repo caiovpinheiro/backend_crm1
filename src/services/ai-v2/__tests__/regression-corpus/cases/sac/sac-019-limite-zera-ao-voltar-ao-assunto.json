@@ -1,5 +1,6 @@
 {
   "id": "sac-019-limite-zera-ao-voltar-ao-assunto",
+  "layer": 1,
   "operation": "sac",
   "agent": "SAC Exemplo",
   "title": "Contador de mensagens sem sentido zera quando o cliente volta ao assunto",

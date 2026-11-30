@@ -1,5 +1,6 @@
 {
   "id": "sac-004-consulta-base",
+  "layer": 1,
   "operation": "sac",
   "agent": "SAC Exemplo",
   "title": "Resposta apoiada em consulta à base de conhecimento",

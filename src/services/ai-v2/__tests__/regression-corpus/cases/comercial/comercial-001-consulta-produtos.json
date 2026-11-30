@@ -1,5 +1,6 @@
 {
   "id": "comercial-001-consulta-produtos",
+  "layer": 1,
   "operation": "comercial",
   "agent": "Comercial Exemplo",
   "title": "Consulta ao catálogo antes de responder",

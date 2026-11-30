@@ -4,7 +4,7 @@
     "sentMessages": 0,
     "handoff": null,
     "closed": false,
-    "error": "Agent inactive",
+    "error": "No v2 agent assigned",
     "executedActions": [],
     "discardedActions": [],
     "actionDetails": {
@@ -15,11 +15,10 @@
     "offeredTools": null,
     "lookups": [],
     "guards": [
-      "parada: Turno encerrado sem resposta: Agent inactive"
+      "parada: Turno encerrado sem resposta: No v# agent assigned"
     ],
     "steps": [
       "entrada",
-      "agente",
       "parada"
     ],
     "stage": null,
@@ -37,7 +36,9 @@
       "handoffCalls": 0,
       "dealsCreated": 0,
       "distributions": 0,
-      "dbWrites": []
+      "dbWrites": [
+        "conversation.updateMany"
+      ]
     },
     "unscriptedCalls": []
   }

@@ -24,13 +24,71 @@ import type { CorpusCase, CorpusTurn, DecisionRecord } from "./contract";
 import { createFakeDb } from "./fake-db";
 import { classifyModelCall, createScriptedLlm, deterministicEmbedding } from "./scripted-llm";
 
-export const IDS = {
+/** Ids internos de um caso. Não aparecem no registro de decisão. */
+export type CorpusIds = {
+  org: string;
+  conversation: string;
+  previousConversation: string;
+  contact: string;
+  agent: string;
+  agentUser: string;
+  pipeline: string;
+  stage: string;
+  state: string;
+};
+
+/** Ids fixos do banco em memória (camada 1). O Postgres (camada 2) usa ids únicos por execução. */
+export const IDS: CorpusIds = {
   org: "org-corpus",
   conversation: "conv-corpus",
+  previousConversation: "conv-anterior-corpus",
   contact: "contato-corpus",
   agent: "agente-corpus",
   agentUser: "usuario-agente-corpus",
-} as const;
+  pipeline: "funil-corpus",
+  stage: "etapa-inicial-corpus",
+  state: "estado-corpus",
+};
+
+type Row = Record<string, unknown>;
+/** Linhas a semear, por modelo do Prisma (nomes de modelo como no client). */
+export type SeedSpec = Record<string, Row[]>;
+
+/**
+ * Onde o caso roda. A camada 1 usa o banco em memória; a camada 2 usa um
+ * Postgres local temporário (`pg-backend.ts`). O motor e o registro de
+ * decisão são os mesmos nos dois.
+ */
+export interface CorpusBackend {
+  readonly kind: "memoria" | "postgres";
+  /** Ids do próximo caso (o Postgres gera ids únicos por execução). */
+  newIds(caseId: string): CorpusIds;
+  load(spec: SeedSpec): Promise<void>;
+  addMessage(row: Row): Promise<void>;
+  stateRow(): Promise<Row | undefined>;
+  /** Escritas feitas pelo motor no turno ("modelo.operação"); o Postgres não grava e devolve null. */
+  takeWrites(): string[] | null;
+}
+
+export function memoryBackend(db = createFakeDb()): CorpusBackend & { db: ReturnType<typeof createFakeDb> } {
+  return {
+    kind: "memoria",
+    db,
+    newIds: () => IDS,
+    load: async (spec) => db.reset(spec),
+    addMessage: async (row) => {
+      const rows = db.tables.get("message") ?? [];
+      rows.push(row);
+      db.tables.set("message", rows);
+    },
+    stateRow: async () => (db.tables.get("aISimpleConversationState") ?? [])[0],
+    takeWrites: () => {
+      const out = [...new Set(db.writes)].sort();
+      db.writes.length = 0;
+      return out;
+    },
+  };
+}
 
 /** Quarta-feira, 14h no horário de Brasília: dentro do horário comercial padrão. */
 export const DEFAULT_NOW = "2026-11-25T14:00:00-03:00";
@@ -86,10 +144,17 @@ function emptyCapture(): Capture {
   return { sentTexts: 0, sentByActions: 0, executorActions: [], executorDetails: [], handoffs: [], offeredTools: null, lookups: [], promptSections: null, dealsCreated: 0, distributions: 0, logs: [], trace: [], facts: {} };
 }
 
+const defaultBackend = memoryBackend();
+
 export const session = {
   current: null as CorpusCase | null,
   turn: null as CorpusTurn | null,
-  db: createFakeDb(),
+  /** Banco em memória da camada 1 (também é o `prisma` dos mocks da camada 1). */
+  db: defaultBackend.db,
+  backend: defaultBackend as CorpusBackend,
+  ids: IDS,
+  /** Mensagens enviadas no caso (para ids sequenciais). */
+  outCount: 0,
   llm: createScriptedLlm(),
   cap: emptyCapture(),
   /** Relógio do caso (ms). Avança 1 s a cada envio e 2 min a cada turno. */
@@ -139,9 +204,8 @@ export const actionsMock = {
     if (failure) return { sent: false, reason: failure };
     session.cap.sentTexts += 1;
     session.clock += 1000;
-    const rows = session.db.tables.get("message") ?? [];
-    rows.push(messageRow({ id: `msg-saida-${rows.length + 1}`, direction: "out", authorType: "bot", content: args.text, createdAt: new Date(session.clock) }));
-    session.db.tables.set("message", rows);
+    session.outCount += 1;
+    await session.backend.addMessage(messageRow({ id: `${session.ids.conversation}-saida-${session.outCount}`, direction: "out", authorType: "bot", content: args.text, createdAt: new Date(session.clock) }));
     return { sent: true };
   }),
   executeV2Actions: vi.fn(async (actions: Array<{ type: string; themeId?: string; options?: unknown[] }>) => {
@@ -187,18 +251,12 @@ export const contextMock = {
       deals,
       selectedDeal,
       dealId: selectedDeal ? (selectedDeal.id as string) : undefined,
-      contactId: IDS.contact,
+      contactId: session.ids.contact,
       fields: args.config.contextFields ?? { contact: [], deal: [] },
       exposure: { contact: [], deal: [] },
       dealSelectionReason: selectedDeal ? "corpus" : "sem negócio",
     };
   }),
-};
-
-/** `../agent-resolver`: a conversa já está com o agente do caso. */
-export const resolverMock = {
-  resolveV2AgentForConversation: vi.fn(async () => ({ userId: IDS.agentUser, agentConfigId: IDS.agent, wasAssigned: false })),
-  isSimpleEngineConversation: vi.fn(() => true),
 };
 
 /**
@@ -282,8 +340,8 @@ export const toolsMock = {
 
 function messageRow(partial: Record<string, unknown>): Record<string, unknown> {
   return {
-    conversationId: IDS.conversation,
-    organizationId: IDS.org,
+    conversationId: session.ids.conversation,
+    organizationId: session.ids.org,
     messageType: "text",
     isPrivate: false,
     templateConfigId: null,
@@ -293,14 +351,16 @@ function messageRow(partial: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
-function seed(c: CorpusCase, now: number): void {
+function buildSeed(c: CorpusCase, now: number): SeedSpec {
+  const IDS = session.ids;
   const config = { name: c.agent, ...c.agentConfig };
   const phone = c.conversation?.phone ?? "5500000000000";
   const history = c.history.map((h, i) =>
     messageRow({
-      id: `msg-historico-${i + 1}`,
+      id: `${session.ids.conversation}-historico-${i + 1}`,
       direction: h.from === "cliente" ? "in" : "out",
-      authorType: h.from === "cliente" ? "contact" : h.from === "agente" ? "bot" : "user",
+      // Valores do enum real (MessageAuthorType): human, bot, system.
+      authorType: h.from === "agente" ? "bot" : "human",
       content: h.text,
       messageType: h.type ?? "text",
       createdAt: new Date(now - h.minutesAgo * 60_000),
@@ -308,7 +368,7 @@ function seed(c: CorpusCase, now: number): void {
   );
   const state = c.state
     ? [{
-        id: "estado-corpus",
+        id: IDS.state,
         organizationId: IDS.org,
         conversationId: IDS.conversation,
         agentId: c.state.fromAgentId ?? IDS.agent,
@@ -332,15 +392,16 @@ function seed(c: CorpusCase, now: number): void {
   // Atendimento anterior do mesmo contato, encerrado, com o resumo gravado.
   const previous = c.priorSummary
     ? {
-        id: "conv-anterior-corpus",
+        id: IDS.previousConversation,
         createdAt: new Date(now - (c.priorSummary.hoursAgo + 1) * 3600_000),
         closedAt: new Date(now - c.priorSummary.hoursAgo * 3600_000),
       }
     : null;
-  session.db.reset({
+  return {
     aISimpleTurnLog: (c.priorUsage ?? []).map((u, i) => ({
-      id: `log-anterior-${i + 1}`,
+      id: `${IDS.agent}-log-anterior-${i + 1}`,
       organizationId: IDS.org,
+      conversationId: IDS.conversation,
       agentId: IDS.agent,
       createdAt: new Date(now - u.minutesAgo * 60_000),
       inputTokens: u.inputTokens,
@@ -349,7 +410,7 @@ function seed(c: CorpusCase, now: number): void {
     conversation: [...(previous ? [{
       id: previous.id,
       organizationId: IDS.org,
-      contactId: IDS.contact,
+      contactId: session.ids.contact,
       assignedToId: null,
       status: "RESOLVED",
       channel: c.conversation?.channel ?? "meta",
@@ -359,7 +420,7 @@ function seed(c: CorpusCase, now: number): void {
     }] : []), {
       id: IDS.conversation,
       organizationId: IDS.org,
-      contactId: IDS.contact,
+      contactId: session.ids.contact,
       assignedToId: IDS.agentUser,
       status: c.conversation?.status ?? "OPEN",
       channel: c.conversation?.channel ?? "meta",
@@ -368,13 +429,17 @@ function seed(c: CorpusCase, now: number): void {
       createdAt: new Date(now - 24 * 3600_000),
       updatedAt: new Date(now - 60_000),
       contact: { id: IDS.contact, phone },
+      // Relação embutida: o resolvedor de agente e o log do turno sem resposta
+      // leem `conversation.assignedTo.aiAgentConfig`. Sem ela o banco em
+      // memória pulava caminhos que o Postgres percorre (achado da camada 2).
+      assignedTo: { id: IDS.agentUser, aiAgentConfig: { id: IDS.agent, engine: "simple", active: c.agentActive ?? true } },
     }],
     contact: [{ id: IDS.contact, organizationId: IDS.org, phone, ...(c.crm.contact ?? {}) }],
     aIAgentConfig: [{ id: IDS.agent, organizationId: IDS.org, userId: IDS.agentUser, engine: "simple", active: c.agentActive ?? true, simpleConfig: config }],
     message: [
       ...history,
       ...(previous && c.priorSummary ? [messageRow({
-        id: "msg-resumo-anterior",
+        id: `${IDS.previousConversation}-resumo`,
         conversationId: previous.id,
         direction: "out",
         authorType: "bot",
@@ -389,9 +454,9 @@ function seed(c: CorpusCase, now: number): void {
     ],
     aISimpleConversationState: state,
     // Funil padrão: o motor cria o negócio inicial na primeira etapa dele.
-    pipeline: [{ id: "funil-corpus", organizationId: IDS.org, isDefault: true, createdAt: new Date(now - 365 * 24 * 3600_000) }],
-    stage: [{ id: "etapa-inicial-corpus", organizationId: IDS.org, pipelineId: "funil-corpus", position: 0 }],
-  });
+    pipeline: [{ id: IDS.pipeline, organizationId: IDS.org, isDefault: true, createdAt: new Date(now - 365 * 24 * 3600_000) }],
+    stage: [{ id: IDS.stage, organizationId: IDS.org, pipelineId: IDS.pipeline, position: 0 }],
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -459,10 +524,10 @@ function onboardingOf(vars: unknown): DecisionRecord["onboarding"] {
   };
 }
 
-function buildRecord(result: { handoff: boolean; closed: boolean; error?: string }): DecisionRecord {
+async function buildRecord(result: { handoff: boolean; closed: boolean; error?: string }): Promise<DecisionRecord> {
   const cap = session.cap;
   const lastLog = cap.logs[cap.logs.length - 1] ?? {};
-  const stateRow = (session.db.tables.get("aISimpleConversationState") ?? [])[0];
+  const stateRow = await session.backend.stateRow();
   const handoff = result.handoff === true;
   const lastHandoff = cap.handoffs[cap.handoffs.length - 1] ?? null;
   const types = (list: unknown) => (Array.isArray(list) ? list.map((a) => (a as { type?: string; action?: { type?: string } }).type ?? (a as { action?: { type?: string } }).action?.type ?? "?") : []);
@@ -507,7 +572,7 @@ function buildRecord(result: { handoff: boolean; closed: boolean; error?: string
       handoffCalls: cap.handoffs.length,
       dealsCreated: cap.dealsCreated,
       distributions: cap.distributions,
-      dbWrites: [...new Set(session.db.writes)].sort(),
+      dbWrites: session.backend.takeWrites() ?? [],
     },
     unscriptedCalls: [...session.llm.unscripted],
   };
@@ -528,34 +593,42 @@ export type TurnRun = { record: DecisionRecord; leftovers: string[]; trace: Trac
 export async function runCase(
   c: CorpusCase,
   processV2Turn: (input: { conversationId: string; channel: string; userMessage: string; messageType?: string; messageIds?: string[]; turnId?: string }) => Promise<{ handoff: boolean; closed: boolean; error?: string }>,
+  opts: {
+    backend?: CorpusBackend;
+    /** Envolve o turno (a camada 2 roda dentro de `withSystemContext`, como o worker). */
+    wrapTurn?: <T>(organizationId: string, fn: () => Promise<T>) => Promise<T>;
+  } = {},
 ): Promise<TurnRun[]> {
   const start = new Date(c.now ?? DEFAULT_NOW).getTime();
+  session.backend = opts.backend ?? defaultBackend;
+  session.ids = session.backend.newIds(c.id);
+  session.outCount = 0;
   session.current = c;
   session.clock = start;
   vi.setSystemTime(start);
-  seed(c, start);
+  await session.backend.load(buildSeed(c, start));
+  session.backend.takeWrites();
+  const wrap = opts.wrapTurn ?? (<T,>(_org: string, fn: () => Promise<T>) => fn());
   const runs: TurnRun[] = [];
   for (let i = 0; i < c.turns.length; i++) {
     const turn = c.turns[i];
     session.turn = turn;
     session.cap = emptyCapture();
-    session.db.writes.length = 0;
     session.llm.load(turn.llm);
     session.clock = start + i * 120_000;
     vi.setSystemTime(session.clock);
-    const inboundId = `msg-entrada-${i + 1}`;
-    const rows = session.db.tables.get("message") ?? [];
-    rows.push(messageRow({ id: inboundId, direction: "in", authorType: "contact", content: turn.message, messageType: turn.messageType ?? "text", createdAt: new Date(session.clock) }));
-    session.db.tables.set("message", rows);
-    const result = await processV2Turn({
-      conversationId: IDS.conversation,
+    const inboundId = `${session.ids.conversation}-entrada-${i + 1}`;
+    await session.backend.addMessage(messageRow({ id: inboundId, direction: "in", authorType: "human", content: turn.message, messageType: turn.messageType ?? "text", createdAt: new Date(session.clock) }));
+    session.backend.takeWrites();
+    const result = await wrap(session.ids.org, () => processV2Turn({
+      conversationId: session.ids.conversation,
       channel: c.conversation?.channel ?? "meta",
       userMessage: turn.message,
       messageType: turn.messageType,
       messageIds: [inboundId],
       turnId: `turno-${i + 1}`,
-    });
-    runs.push({ record: buildRecord(result), leftovers: session.llm.leftovers(), trace: [...session.cap.trace] });
+    }));
+    runs.push({ record: await buildRecord(result), leftovers: session.llm.leftovers(), trace: [...session.cap.trace] });
   }
   session.current = null;
   session.turn = null;

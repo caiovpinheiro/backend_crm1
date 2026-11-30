@@ -1,5 +1,6 @@
 {
   "id": "sac-013-sentimento-transfere",
+  "layer": 1,
   "operation": "sac",
   "agent": "SAC Exemplo",
   "title": "Cliente irritado com a ação de sentimento em transferir",

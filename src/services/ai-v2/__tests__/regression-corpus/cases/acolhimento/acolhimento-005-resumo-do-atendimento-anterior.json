@@ -1,5 +1,6 @@
 {
   "id": "acolhimento-005-resumo-do-atendimento-anterior",
+  "layer": 1,
   "operation": "acolhimento",
   "agent": "Acolhimento Exemplo",
   "title": "Resumo do atendimento anterior entra no contexto do turno",

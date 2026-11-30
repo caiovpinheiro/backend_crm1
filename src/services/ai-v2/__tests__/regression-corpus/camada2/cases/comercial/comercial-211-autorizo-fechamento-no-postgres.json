@@ -1,0 +1,12 @@
+{
+  "id": "comercial-211-autorizo-fechamento-no-postgres",
+  "layer": 2,
+  "operation": "comercial",
+  "title": "Cliente autoriza a matrícula: move o negócio e chama o consultor para fechar (Postgres real)",
+  "replays": "comercial-011-autorizo-fechamento",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

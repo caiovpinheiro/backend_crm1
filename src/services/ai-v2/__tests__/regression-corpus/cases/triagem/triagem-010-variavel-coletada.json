@@ -1,5 +1,6 @@
 {
   "id": "triagem-010-variavel-coletada",
+  "layer": 1,
   "operation": "triagem",
   "agent": "Triagem Exemplo",
   "title": "Modelo grava variável da conversa",

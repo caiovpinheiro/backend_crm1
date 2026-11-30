@@ -1,0 +1,12 @@
+{
+  "id": "sac-201-resposta-simples-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Pergunta respondida pelo modelo, sem transferência (Postgres real)",
+  "replays": "sac-001-resposta-simples",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

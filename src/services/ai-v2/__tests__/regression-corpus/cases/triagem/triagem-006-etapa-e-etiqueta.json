@@ -1,5 +1,6 @@
 {
   "id": "triagem-006-etapa-e-etiqueta",
+  "layer": 1,
   "operation": "triagem",
   "agent": "Triagem Exemplo",
   "title": "Move etapa e etiqueta permitidas; etiqueta fora da lista é descartada",

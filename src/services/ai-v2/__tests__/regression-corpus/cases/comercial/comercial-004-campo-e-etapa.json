@@ -1,5 +1,6 @@
 {
   "id": "comercial-004-campo-e-etapa",
+  "layer": 1,
   "operation": "comercial",
   "agent": "Comercial Exemplo",
   "title": "Registra campo do contato e move o negócio",

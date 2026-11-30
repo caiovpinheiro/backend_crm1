@@ -1,5 +1,6 @@
 {
   "id": "sac-024-pos-encerramento-nova-demanda",
+  "layer": 1,
   "operation": "sac",
   "agent": "SAC Exemplo",
   "title": "Pedido novo depois do encerramento com a opção de transferir",

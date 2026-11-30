@@ -4,15 +4,16 @@
  * banco em memória, classificador de chamadas ao modelo).
  */
 
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
 import { classifyCaseDiffs, diffValues, formatReport } from "./compare";
-import { corpusCaseSchema, type DecisionRecord } from "./contract";
-import { computeCoverage, formatCoverage, type ProductionAggregates } from "./coverage";
+import { layer3CaseSchema } from "./camada3/contract";
+import { corpusCaseSchema, layer2CaseSchema, type CorpusCase, type DecisionRecord } from "./contract";
+import { computeCoverage, formatComponentCoverage, formatCoverage, formatLayerCoverage, layerCoverage, type LayerCaseView, type ProductionAggregates } from "./coverage";
 import { createFakeDb, matchesWhere } from "./fake-db";
 import { classifyModelCall, deterministicEmbedding } from "./scripted-llm";
 
@@ -20,6 +21,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 
 function jsonFiles(dir: string): string[] {
   // Pasta da operação nova pode não ter caso ainda; o teste de cobertura acusa.
+  if (!existsSync(join(HERE, dir))) return [];
   return readdirSync(join(HERE, dir), { recursive: true })
     .map(String)
     .filter((f) => f.endsWith(".json"))
@@ -42,7 +44,7 @@ describe("privacidade dos casos", () => {
     ["token JWT", /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/],
   ];
 
-  const scanned = [...jsonFiles("cases"), ...jsonFiles("golden"), join(HERE, "producao-30d.json"), join(HERE, "expected-diffs.json")];
+  const scanned = [...jsonFiles("cases"), ...jsonFiles("golden"), ...jsonFiles("camada2/cases"), ...jsonFiles("camada3/cases"), join(HERE, "producao-30d.json"), join(HERE, "expected-diffs.json")];
   for (const file of scanned) {
     it(`sem dado pessoal: ${file.split("/regression-corpus/")[1]}`, () => {
       const text = readFileSync(file, "utf8");
@@ -69,6 +71,47 @@ describe("pareamento caso ↔ referência", () => {
       const g = JSON.parse(readFileSync(join(HERE, "golden", `${c.id}.json`), "utf8")) as unknown[];
       expect(g.length, c.id).toBe(c.turns.length);
     }
+  });
+});
+
+describe("cobertura por camada e por operação", () => {
+  const layer1 = jsonFiles("cases").map((f) => corpusCaseSchema.parse(JSON.parse(readFileSync(f, "utf8"))));
+  const byId = new Map<string, CorpusCase>(layer1.map((c) => [c.id, c]));
+  const layer2 = jsonFiles("camada2/cases").map((f) => layer2CaseSchema.parse(JSON.parse(readFileSync(f, "utf8"))));
+  const layer3 = jsonFiles("camada3/cases").map((f) => layer3CaseSchema.parse(JSON.parse(readFileSync(f, "utf8"))));
+  const view = (c: CorpusCase): LayerCaseView => ({ operation: c.operation, covers: c.covers, turns: c.turns.length });
+  // Camada 2: o caso cobre o que o caso repetido cobre, porque roda o mesmo
+  // turno com os componentes reais declarados.
+  const layer2Views = layer2.map((c) => view(byId.get(c.replays)!));
+  const rows = [
+    ...layerCoverage(1, layer1.map(view)),
+    ...layerCoverage(2, layer2Views),
+    ...layerCoverage(3, layer3.map((c) => ({ operation: c.operation, covers: [], turns: 0 }))),
+  ];
+
+  it("imprime a cobertura por camada, por operação e por componente", () => {
+    process.stdout.write(`\nCobertura por camada e operação:\n${formatLayerCoverage(rows)}\n\nComponentes da camada 2:\n${formatComponentCoverage(layer2)}\n\n`);
+    expect(rows.length).toBe(18);
+  });
+
+  it("camada 1: as seis operações cobertas, com todos os cenários representativos", () => {
+    const l1 = rows.filter((r) => r.layer === 1);
+    expect(l1.filter((r) => r.status !== "coberta").map((r) => `${r.operation}: faltam ${r.missing.join(", ")}`)).toEqual([]);
+  });
+
+  it("camada 2: toda operação tem ao menos um caso com componentes reais", () => {
+    const l2 = rows.filter((r) => r.layer === 2);
+    expect(l2.filter((r) => r.cases === 0).map((r) => r.operation)).toEqual([]);
+  });
+
+  it("camada 3: reservada, sem caso; o contrato aceita os três tipos de avaliação", () => {
+    expect(layer3).toEqual([]);
+    const base = { layer: 3, operation: "comercial", trilha: "B", title: "Exemplo", dependsOn: ["E1.4"] };
+    const rubric = [{ criterion: "Acolhe a objeção antes de responder", scale: { min: 1, max: 3 }, anchors: { "1": "ignora", "3": "acolhe e responde" } }];
+    expect(layer3CaseSchema.safeParse({ ...base, id: "comercial-301-rubrica-objecao", kind: "rubrica", rubric }).success).toBe(true);
+    expect(layer3CaseSchema.safeParse({ ...base, id: "comercial-302-juiz", kind: "juiz-calibrado", rubric, judge: { model: "modelo-juiz", calibrationSetId: "calibracao-1", agreementMetric: "kappa", minAgreement: 0.7 } }).success).toBe(true);
+    expect(layer3CaseSchema.safeParse({ ...base, id: "comercial-303-piloto", kind: "piloto", pilot: { primaryMetric: "conversão incremental", control: "holdout", windowDays: 30, population: "contatos do funil comercial", denominator: "contatos por braço", guardrails: ["reclamação"] } }).success).toBe(true);
+    expect(layer3CaseSchema.safeParse({ ...base, id: "comercial-304-piloto-incompleto", kind: "piloto" }).success).toBe(false);
   });
 });
 
@@ -141,6 +184,7 @@ describe("comparador", () => {
 describe("contrato do caso: o que ele recusa", () => {
   const valid = {
     id: "sac-999-exemplo",
+    layer: 1,
     operation: "sac",
     agent: "SAC Exemplo",
     title: "Exemplo",

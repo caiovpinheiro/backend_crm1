@@ -18,7 +18,8 @@
  * - themeMethod "(sem fato)": turno que termina antes da escolha de assunto.
  */
 
-import type { DecisionRecord } from "./contract";
+import { INTEGRATION_COMPONENTS, OPERATIONS, REAL_COMPONENTS_TODAY, type CorpusLayer, type CorpusOperation, type DecisionRecord } from "./contract";
+import { REPRESENTATIVE, caseTags, hasTag } from "./representativos";
 
 export type ProductionAggregates = {
   turnos: number;
@@ -113,5 +114,61 @@ export function formatCoverage(rows: DimensionCoverage[]): string {
   const types = rows.reduce((s, r) => s + r.observedTypes, 0);
   const covered = rows.reduce((s, r) => s + r.coveredTypes, 0);
   lines.push(`| **Total de tipos** | | **${covered}/${types}** | | **${pct(covered, types)} dos tipos** | |`);
+  return lines.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// Cobertura por camada e por operação (diretriz do dono, 30/11)
+// ---------------------------------------------------------------------------
+
+/** Um caso visto pela cobertura: operação, marcas e turnos. */
+export type LayerCaseView = { operation: CorpusOperation; covers: string[]; turns: number };
+
+export type LayerOperationCoverage = {
+  layer: CorpusLayer;
+  operation: CorpusOperation;
+  cases: number;
+  turns: number;
+  present: number;
+  total: number;
+  missing: string[];
+  status: "coberta" | "parcial" | "vazia";
+};
+
+export function layerCoverage(layer: CorpusLayer, cases: LayerCaseView[]): LayerOperationCoverage[] {
+  return OPERATIONS.map((operation) => {
+    const mine = cases.filter((c) => c.operation === operation);
+    const tags = mine.flatMap((c) => caseTags(c.covers, c.turns));
+    const reps = REPRESENTATIVE[operation];
+    const missing = reps.filter((r) => !hasTag(tags, r.tag)).map((r) => r.tag);
+    const present = reps.length - missing.length;
+    return {
+      layer,
+      operation,
+      cases: mine.length,
+      turns: mine.reduce((s, c) => s + c.turns, 0),
+      present,
+      total: reps.length,
+      missing,
+      status: mine.length === 0 ? "vazia" : missing.length === 0 ? "coberta" : "parcial",
+    };
+  });
+}
+
+export function formatLayerCoverage(rows: LayerOperationCoverage[]): string {
+  const lines = ["| Camada | Operação | Casos | Turnos | Cenários representativos | Situação | Faltam |", "|---|---|---|---|---|---|---|"];
+  for (const r of rows) {
+    lines.push(`| ${r.layer} | ${r.operation} | ${r.cases} | ${r.turns} | ${r.present}/${r.total} | ${r.status} | ${r.missing.join(", ") || "—"} |`);
+  }
+  return lines.join("\n");
+}
+
+/** Componentes da camada 2: quais têm caso e se rodam de verdade hoje. */
+export function formatComponentCoverage(layer2: Array<{ components: string[] }>): string {
+  const lines = ["| Componente | Roda de verdade na camada 2 | Casos |", "|---|---|---|"];
+  for (const comp of INTEGRATION_COMPONENTS) {
+    const n = layer2.filter((c) => c.components.includes(comp)).length;
+    lines.push(`| ${comp} | ${REAL_COMPONENTS_TODAY.includes(comp) ? "sim" : "não (pendente)"} | ${n} |`);
+  }
   return lines.join("\n");
 }

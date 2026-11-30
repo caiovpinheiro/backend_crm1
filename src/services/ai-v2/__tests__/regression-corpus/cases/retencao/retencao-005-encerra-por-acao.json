@@ -1,5 +1,6 @@
 {
   "id": "retencao-005-encerra-por-acao",
+  "layer": 1,
   "operation": "retencao",
   "agent": "Retenção Exemplo",
   "title": "Modelo encerra a conversa pela ação",

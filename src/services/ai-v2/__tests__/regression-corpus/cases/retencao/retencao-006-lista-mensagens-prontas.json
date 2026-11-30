@@ -1,5 +1,6 @@
 {
   "id": "retencao-006-lista-mensagens-prontas",
+  "layer": 1,
   "operation": "retencao",
   "agent": "Retenção Exemplo",
   "title": "Modelo consulta as mensagens prontas antes de responder",

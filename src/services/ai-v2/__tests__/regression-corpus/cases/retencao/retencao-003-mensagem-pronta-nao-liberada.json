@@ -1,5 +1,6 @@
 {
   "id": "retencao-003-mensagem-pronta-nao-liberada",
+  "layer": 1,
   "operation": "retencao",
   "agent": "Retenção Exemplo",
   "title": "Modelo pede mensagem pronta fora da lista liberada",

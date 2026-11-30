@@ -1,5 +1,6 @@
 {
   "id": "comercial-002-cartao-de-produto",
+  "layer": 1,
   "operation": "comercial",
   "agent": "Comercial Exemplo",
   "title": "Envia cartão de produto liberado e descarta o não liberado",

@@ -1,5 +1,6 @@
 {
   "id": "sac-014-pos-encerramento-cortesia",
+  "layer": 1,
   "operation": "sac",
   "agent": "SAC Exemplo",
   "title": "Agradecimento depois do encerramento",

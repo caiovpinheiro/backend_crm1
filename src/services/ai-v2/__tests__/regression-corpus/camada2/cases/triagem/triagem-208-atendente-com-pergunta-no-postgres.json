@@ -1,0 +1,12 @@
+{
+  "id": "triagem-208-atendente-com-pergunta-no-postgres",
+  "layer": 2,
+  "operation": "triagem",
+  "title": "Pede atendente e faz pergunta na mesma mensagem (Postgres real)",
+  "replays": "triagem-008-atendente-com-pergunta",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

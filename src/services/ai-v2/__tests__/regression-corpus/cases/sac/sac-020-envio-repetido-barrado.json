@@ -1,5 +1,6 @@
 {
   "id": "sac-020-envio-repetido-barrado",
+  "layer": 1,
   "operation": "sac",
   "agent": "SAC Exemplo",
   "title": "Resposta e mensagem de saída barradas por repetição: transfere pela saída do assunto",

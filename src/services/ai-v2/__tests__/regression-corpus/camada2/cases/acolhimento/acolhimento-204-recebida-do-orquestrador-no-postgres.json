@@ -1,0 +1,13 @@
+{
+  "id": "acolhimento-204-recebida-do-orquestrador-no-postgres",
+  "layer": 2,
+  "operation": "acolhimento",
+  "title": "Conversa recebida de outro agente: responde direto, sem boas-vindas (Postgres real)",
+  "replays": "acolhimento-004-recebida-do-orquestrador",
+  "components": [
+    "banco",
+    "estado",
+    "cadeia-destino"
+  ],
+  "allowedDifferences": []
+}

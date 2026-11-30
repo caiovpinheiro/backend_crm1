@@ -1,5 +1,6 @@
 {
   "id": "sac-028-checagem-por-modelo-aprova",
+  "layer": 1,
   "operation": "sac",
   "agent": "SAC Exemplo",
   "title": "Checagem por modelo (padrão do motor) não aponta nada: resposta sai",

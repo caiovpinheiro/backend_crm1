@@ -1,5 +1,6 @@
 {
   "id": "sac-002-pedido-de-atendente",
+  "layer": 1,
   "operation": "sac",
   "agent": "SAC Exemplo",
   "title": "Cliente pede atendente: o modelo transfere e a causa vira pedido de atendente",

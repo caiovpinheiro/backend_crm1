@@ -1,5 +1,6 @@
 {
   "id": "sac-010-acoes-descartadas",
+  "layer": 1,
   "operation": "sac",
   "agent": "SAC Exemplo",
   "title": "Ações fora da política do agente são descartadas",

@@ -1,5 +1,6 @@
 {
   "id": "sac-018-encerramento-segura-pedido",
+  "layer": 1,
   "operation": "sac",
   "agent": "SAC Exemplo",
   "title": "Modelo quer encerrar, mas a mensagem traz um pedido: segue aberto",

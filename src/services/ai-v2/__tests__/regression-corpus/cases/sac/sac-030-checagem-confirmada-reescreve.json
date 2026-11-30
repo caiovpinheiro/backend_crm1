@@ -1,5 +1,6 @@
 {
   "id": "sac-030-checagem-confirmada-reescreve",
+  "layer": 1,
   "operation": "sac",
   "agent": "SAC Exemplo",
   "title": "As duas leituras da checagem apontam a mesma afirmação: pede reescrita",

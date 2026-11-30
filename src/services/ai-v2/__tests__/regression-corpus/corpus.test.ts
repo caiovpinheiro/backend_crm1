@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { assertDeclared } from "./assertions";
 import { classifyCaseDiffs, formatReport, type ExpectedDiff, type FieldDiff } from "./compare";
 import { PLAN_OPERATIONS, corpusCaseSchema, type CorpusCase, type DecisionRecord, type TurnExpect } from "./contract";
 
@@ -47,7 +48,13 @@ vi.mock("../../trace", async (importOriginal) => {
   };
 });
 
-vi.mock("../../agent-resolver", async () => (await import("./harness")).resolverMock);
+// O resolvedor de agente roda de verdade: ele lê pelo `prismaBase`, que
+// também aponta para o banco em memória.
+vi.mock("@/lib/prisma-base", async () => ({
+  prismaBase: (await import("./harness")).session.db.client,
+  isPgPoolTimeoutError: () => false,
+  withPgPoolRetry: <T,>(fn: () => Promise<T>) => fn(),
+}));
 
 vi.mock("../../context", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../context")>()),
@@ -181,47 +188,6 @@ const networkCalls: string[] = [];
 
 // --- asserções declaradas ---------------------------------------------------
 
-function matchesListCheck(items: string[], needle: string): boolean {
-  return items.some((g) => g === needle || g.startsWith(`${needle}:`) || g.includes(needle));
-}
-
-function assertDeclared(record: DecisionRecord, exp: TurnExpect, where: string): void {
-  if (exp.outcome !== undefined) expect(record.outcome, `${where}: resultado`).toBe(exp.outcome);
-  if (exp.handoff !== undefined) {
-    if (typeof exp.handoff === "boolean") {
-      expect(record.handoff !== null, `${where}: transferência`).toBe(exp.handoff);
-    } else {
-      expect(record.handoff, `${where}: transferência`).not.toBeNull();
-      if (exp.handoff.cause !== undefined) expect(record.handoff?.cause, `${where}: causa da transferência`).toBe(exp.handoff.cause);
-      if (exp.handoff.destination) {
-        expect(record.handoff?.destination?.type, `${where}: destino`).toBe(exp.handoff.destination.type);
-        if (exp.handoff.destination.id !== undefined) expect(record.handoff?.destination?.id, `${where}: id do destino`).toBe(exp.handoff.destination.id);
-      }
-    }
-  }
-  if (exp.closed !== undefined) expect(record.closed, `${where}: encerrado`).toBe(exp.closed);
-  if (exp.executedActions) expect(record.executedActions, `${where}: ações executadas`).toEqual(exp.executedActions);
-  if (exp.discardedActions) expect(record.discardedActions, `${where}: ações descartadas`).toEqual(exp.discardedActions);
-  if (exp.tools) expect(record.tools, `${where}: ferramentas`).toEqual(exp.tools);
-  for (const t of exp.offeredTools?.includes ?? []) expect(record.offeredTools ?? [], `${where}: ferramenta oferecida`).toContain(t);
-  for (const t of exp.offeredTools?.excludes ?? []) expect(record.offeredTools ?? [], `${where}: ferramenta oferecida`).not.toContain(t);
-  for (const g of exp.guards?.includes ?? []) expect(matchesListCheck(record.guards, g), `${where}: guarda "${g}" deveria ter sido acionada; acionadas: ${JSON.stringify(record.guards)}`).toBe(true);
-  for (const g of exp.guards?.excludes ?? []) expect(matchesListCheck(record.guards, g), `${where}: guarda "${g}" não deveria ter sido acionada`).toBe(false);
-  for (const s of exp.steps?.includes ?? []) expect(record.steps, `${where}: etapa do rastro`).toContain(s);
-  for (const s of exp.steps?.excludes ?? []) expect(record.steps, `${where}: etapa do rastro`).not.toContain(s);
-  if (exp.stage !== undefined) expect(record.stage, `${where}: etapa da conversa`).toBe(exp.stage);
-  if (exp.owner !== undefined) expect(record.owner, `${where}: dono da conversa`).toBe(exp.owner);
-  if (exp.appliedRuleId !== undefined) expect(record.appliedRuleId, `${where}: regra aplicada`).toBe(exp.appliedRuleId);
-  if (exp.themeId !== undefined) expect(record.themeId, `${where}: assunto`).toBe(exp.themeId);
-  if (exp.modelCalls) expect(record.modelCalls, `${where}: chamadas ao modelo`).toEqual(exp.modelCalls);
-  for (const t of exp.promptSections?.includes ?? []) expect(matchesListCheck(record.promptSections ?? [], t), `${where}: seção do prompt "${t}"; presentes: ${JSON.stringify(record.promptSections)}`).toBe(true);
-  for (const t of exp.promptSections?.excludes ?? []) expect(matchesListCheck(record.promptSections ?? [], t), `${where}: seção do prompt "${t}" não deveria estar`).toBe(false);
-  for (const k of exp.collectedKeys?.includes ?? []) expect(record.collectedKeys, `${where}: chave coletada`).toContain(k);
-  for (const k of exp.collectedKeys?.excludes ?? []) expect(record.collectedKeys, `${where}: chave coletada`).not.toContain(k);
-  if (exp.onboardingCompleted) expect(record.onboarding?.completed ?? [], `${where}: etapas do acolhimento`).toEqual(exp.onboardingCompleted);
-  if (exp.reserved) reservedCount += Object.keys(exp.reserved).length;
-}
-
 // --- execução ---------------------------------------------------------------
 
 describe("corpus de regressão determinística (E1.0)", () => {
@@ -235,6 +201,12 @@ describe("corpus de regressão determinística (E1.0)", () => {
     }));
     vi.useFakeTimers({ toFake: ["Date"] });
     processV2Turn = (await import("../../engine")).processV2Turn;
+    // Aquecimento: inicializações que rodam uma vez por processo (ex.:
+    // `ensureWhatsappFlowHiddenAtColumn`, DDL pelo prismaBase) acontecem aqui,
+    // fora do registro. Sem isso, o primeiro caso da execução registrava uma
+    // escrita a mais e o registro dependia da ordem dos casos.
+    const warm = CASES.find((c) => c.operation === "comercial") ?? CASES[0];
+    if (warm) await (await import("./harness")).runCase(warm, processV2Turn);
   }, 60_000);
 
   afterAll(() => {
@@ -318,7 +290,7 @@ describe("corpus de regressão determinística (E1.0)", () => {
         // senão o caso testa uma conversa impossível.
         const notOffered = r.record.tools.filter((t) => !(r.record.offeredTools ?? []).includes(t));
         expect(notOffered, `${where}: roteiro usa ferramenta que o motor não ofereceu`).toEqual([]);
-        assertDeclared(r.record, c.turns[i].expect, where);
+        reservedCount += assertDeclared(r.record, c.turns[i].expect, where);
       });
 
       if (UPDATE) {

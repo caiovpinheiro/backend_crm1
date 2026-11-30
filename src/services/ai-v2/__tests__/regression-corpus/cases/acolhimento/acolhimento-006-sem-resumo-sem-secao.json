@@ -1,5 +1,6 @@
 {
   "id": "acolhimento-006-sem-resumo-sem-secao",
+  "layer": 1,
   "operation": "acolhimento",
   "agent": "Acolhimento Exemplo",
   "title": "Sem atendimento anterior: a seção de resumo não entra",

@@ -1,5 +1,6 @@
 {
   "id": "sac-008-texto-livre-normalizado",
+  "layer": 1,
   "operation": "sac",
   "agent": "SAC Exemplo",
   "title": "Modelo responde em texto livre; o motor normaliza para JSON",

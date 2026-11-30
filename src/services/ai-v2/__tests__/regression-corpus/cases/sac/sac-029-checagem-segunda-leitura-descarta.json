@@ -1,5 +1,6 @@
 {
   "id": "sac-029-checagem-segunda-leitura-descarta",
+  "layer": 1,
   "operation": "sac",
   "agent": "SAC Exemplo",
   "title": "Checagem por modelo aponta, a segunda leitura não confirma: resposta sai",

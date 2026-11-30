@@ -1,5 +1,6 @@
 {
   "id": "triagem-007-assunto-por-sentido",
+  "layer": 1,
   "operation": "triagem",
   "agent": "Triagem Exemplo",
   "title": "Assunto escolhido por semelhança com os exemplos",

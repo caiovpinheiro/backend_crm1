@@ -1,5 +1,6 @@
 {
   "id": "comercial-007-objecao-de-preco",
+  "layer": 1,
   "operation": "comercial",
   "agent": "Comercial Exemplo",
   "title": "Pergunta o preço, acha caro: objeção registrada na memória, sem desconto inventado",

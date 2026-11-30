@@ -1,5 +1,6 @@
 {
   "id": "retencao-001-motivo-registrado",
+  "layer": 1,
   "operation": "retencao",
   "agent": "Retenção Exemplo",
   "title": "Pedido de cancelamento: entende o motivo e registra no negócio",

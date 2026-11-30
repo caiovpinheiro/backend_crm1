@@ -1,5 +1,6 @@
 {
   "id": "comercial-011-autorizo-fechamento",
+  "layer": 1,
   "operation": "comercial",
   "agent": "Comercial Exemplo",
   "title": "Cliente autoriza a matrícula: move o negócio e chama o consultor para fechar",

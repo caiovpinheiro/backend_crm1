@@ -1,5 +1,6 @@
 {
   "id": "acolhimento-002-etapa-travada-transfere",
+  "layer": 1,
   "operation": "acolhimento",
   "agent": "Acolhimento Exemplo",
   "title": "Etapa sem concluir depois do teto de tentativas: transfere para a equipe da etapa",

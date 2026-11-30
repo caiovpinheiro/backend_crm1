@@ -6,12 +6,24 @@ determinísticas. Serve para um PR do motor provar que não mudou o que os
 agentes decidem. É a base da paridade entre motor e gaveta de teste (E2.3) e do
 gate de publicação (E2.4).
 
+## Três camadas (diretriz do dono, 30/11)
+
+Cada caso declara a camada a que pertence (`layer`). **Componente simulado não conta como cobertura de integração.**
+
+| Camada | O que roda de verdade | O que é simulado | Onde roda | Situação |
+|---|---|---|---|---|
+| **1. Determinística** (`cases/`, 80 casos) | O motor inteiro sobre um banco em memória: decisão, guardas, política de ações, assunto, regras, limites, estado, resolvedor de agente, teto de custo e leitura do resumo anterior | O modelo (roteirizado), o banco (em memória), o envio ao canal, o executor de ações, a transferência, a distribuição, a escrita do resumo e o cadastro (`loadV2Context`) | Todo `npm test`, inclusive no CI | Ativa |
+| **2. Integração** (`camada2/cases/`, 80 casos) | O mesmo motor sobre um **Postgres local temporário**, com o Prisma real, escopo por organização, `withSystemContext` (como o worker), estado, resolvedor, teto de custo, leitura do resumo e resolução de destino entre agentes | O modelo, o envio, o executor, a distribuição, a escrita do resumo, a continuação do turno no agente de destino, a fila (Redis/BullMQ) e o cadastro | Só com `CORPUS_PG_URL` apontando para localhost. **O CI não tem Postgres**: lá a camada 2 aparece como pulada | Ativa localmente; pendente no CI |
+| **3. Inteligência e efetividade** (`camada3/`) | — | — | Fora do `npm test` (juiz chama modelo; piloto é produção) | Reservada: contrato e pasta prontos, sem caso. Ver `camada3/README.md` |
+
+Cada caso da camada 2 repete um caso da camada 1 e precisa produzir **o mesmo registro de decisão** da referência. Isso testa os componentes reais e, de quebra, prova que o banco em memória da camada 1 se comporta como o Postgres nos caminhos exercitados. Divergência é falha: foi assim que a camada 2 achou dois erros de fidelidade da camada 1, ambos corrigidos (ver "Achados da camada 2").
+
 ## Trilhas A e B (diretriz do dono, 30/11)
 
 | | Trilha A: resolução | Trilha B: objetivo comercial |
 |---|---|---|
 | Operações | As cinco do plano: SAC, triagem, recepção, retenção e acolhimento | Comercial |
-| Casos | 65 casos, 71 turnos | 13 casos, 16 turnos, 5 deles com mais de um turno |
+| Casos (camada 1; a camada 2 repete todos) | 67 casos, 77 turnos | 13 casos, 16 turnos, 5 deles com mais de um turno |
 | O que as asserções provam hoje | Causa e destino da transferência, regra, assunto, guardas, ações, etapa, dono, etapas do acolhimento, resumo anterior no contexto, teto de custo, cadeia entre agentes | Perfil de venda ativo (seções do prompt), memória da pessoa (chaves de motivo, momento, objeção e preferência), ações de avanço (etapa, formulário, mensagem pronta, retomada), transferência para fechamento, conferência de condição sem fonte |
 | O que fica reservado | — | Estratégia, objeção classificada, prontidão e próximo passo (`reserved`): o contrato já recebe o valor, e o executor só conta, até a E1.4 gravar esses campos no turno |
 | O que esta entrega habilita | Gate de regressão do motor para o tráfego atual (E2.4), paridade motor × gaveta (E2.3) | Gate estrutural do comercial antes de existir tráfego; as asserções reservadas viram bloqueantes quando a E1.4 entrar |
@@ -28,13 +40,29 @@ Use os comandos a partir da raiz do repositório.
 npx vitest run src/services/ai-v2/__tests__/regression-corpus
 ```
 
+Camada 2: cria um banco local temporário, aplica o schema e roda contra ele. Só localhost é aceito.
+
+```bash
+createdb crm_e10_corpus_test
+```
+
+```bash
+DATABASE_URL=postgresql://localhost:5432/crm_e10_corpus_test npx prisma db push --skip-generate
+```
+
+```bash
+CORPUS_PG_URL=postgresql://localhost:5432/crm_e10_corpus_test npx vitest run src/services/ai-v2/__tests__/regression-corpus/corpus-camada2.integration.test.ts
+```
+
+Cada caso cria uma organização própria, com ids únicos, e apaga o que criou no fim. Com `CORPUS_PG_KEEP=1`, os dados ficam no banco para inspeção.
+
 | Variável | Efeito |
 |---|---|
 | `CORPUS_REPORT=<arquivo>` | Grava o relatório de diferenças (por operação e por agente) no arquivo indicado. |
 | `CORPUS_DEBUG=<trecho do id>` | Imprime o registro e o rastro completo dos casos cujo id contém o trecho. |
 | `CORPUS_UPDATE=1` | Regrava `golden/` e esvazia `expected-diffs.json` (veja "Como usar num PR"). |
 
-Tempo: cerca de 1 s para os 78 casos. O relatório imprime o tempo medido.
+Tempo: cerca de 1 s para os 80 casos da camada 1 e 3 s para os 80 da camada 2. O relatório imprime o tempo medido.
 
 ## Arquivos
 
@@ -50,8 +78,14 @@ Tempo: cerca de 1 s para os 78 casos. O relatório imprime o tempo medido.
 | `fake-db.ts` | Banco em memória que entra no lugar do Prisma. |
 | `compare.ts` | Comparação com a referência, classificação e relatório. |
 | `coverage.ts` | Cobertura sobre os tipos de decisão observados em produção. |
-| `corpus.test.ts` | Roda o corpus. |
-| `corpus-support.test.ts` | Privacidade, cobertura mínima e testes das peças do executor. |
+| `corpus.test.ts` | Roda a camada 1. |
+| `corpus-camada2.integration.test.ts` | Roda a camada 2 no Postgres local. |
+| `pg-backend.ts` | Banco Postgres da camada 2: semeia as mesmas linhas com as colunas reais. |
+| `camada2/cases/<operação>/<id>.json` | Casos da camada 2: caso repetido e componentes reais exercitados. |
+| `camada3/` | Contrato e pasta reservados da camada 3. |
+| `representativos.ts` | Cenários representativos de cada operação. |
+| `assertions.ts` | Asserções declaradas, comuns às camadas 1 e 2. |
+| `corpus-support.test.ts` | Privacidade, cobertura por produção e por camada, e testes das peças do executor. |
 
 ## Contrato de um caso
 
@@ -180,6 +214,20 @@ Para acrescentar um caso, crie o JSON em `cases/<operação>/` e rode com `CORPU
 
 ## Cobertura
 
+### Por camada e por operação
+
+Uma operação só conta como **coberta** numa camada se todos os cenários representativos dela estão presentes nos casos dessa camada. A lista de cada operação, com o motivo de cada cenário, está em `representativos.ts`; "multi-turno" é calculado (caso com mais de um turno). Na camada 2, o caso cobre o que o caso repetido cobre, porque roda o mesmo turno com os componentes reais declarados.
+
+| Camada | sac | triagem | recepcao | retencao | acolhimento | comercial |
+|---|---|---|---|---|---|---|
+| 1 | coberta (12/12) | coberta (10/10) | coberta (8/8) | coberta (7/7) | coberta (6/6) | coberta (9/9) |
+| 2 | coberta (12/12) | coberta (10/10) | coberta (8/8) | coberta (7/7) | coberta (6/6) | coberta (9/9) |
+| 3 | vazia (reservada) | vazia | vazia | vazia | vazia | vazia |
+
+A camada 2 está coberta localmente. No CI ela é pulada, porque não há Postgres lá. A tabela completa, com casos, turnos e cenários faltantes, sai em `corpus-support.test.ts` ("imprime a cobertura por camada…").
+
+### Sobre a produção (30 dias)
+
 A métrica do plano é: decisões cobertas pelo corpus sobre tipos de decisão observados em produção.
 
 - **Denominador:** `producao-30d.json`, com agregados do log de turno (`ai_simple_turn_logs`) de 31/10 a 30/11/2026: 96.939 turnos, 21.648 transferências, 7 agentes ativos.
@@ -254,16 +302,36 @@ O corpus registra o comportamento atual e não corrige o motor. Cada defeito tem
 | E1.0-D2 | `comercial-013` | A conferência por regras trata número citado pelo cliente como sustentado. O cliente pergunta "desconto de 50% à vista?", o modelo confirma, e a resposta sai sem revisão: o agente promete condição inexistente. O mesmo pedido com o valor inventado pelo modelo (`comercial-012`) é barrado. |
 | E1.0-D3 | `acolhimento-007` | O teto de custo só é verificado no caminho normal do modelo (`engine.ts:2240`). Enquanto há etapa de acolhimento pendente, o turno chama o modelo (`engine.ts:2208`) sem passar pelo teto. |
 
-## Partes do motor que o corpus ainda não enxerga
+## Achados da camada 2 (fidelidade da camada 1)
+
+Rodar os 80 casos no Postgres real achou duas diferenças entre o banco em memória e o real. As duas foram corrigidas na camada 1, e a referência foi regravada:
+
+1. **Relação ausente.** A conversa semeada em memória não trazia `assignedTo`. Por isso o log do turno sem resposta, que lê `conversation.assignedTo.aiAgentConfig`, não era gravado, e o resolvedor de agente não podia rodar de verdade. Agora a relação vem embutida, a camada 1 usa o resolvedor real e o caso `recepcao-005` registra etapa e dono do log.
+2. **Relação que não acompanhava a chave.** Quando o resolvedor solta a conversa de um agente desligado (`assignedToId: null`), a relação embutida continuava apontando para ele. Agora o banco em memória limpa a relação junto com a chave.
+
+Com isso, o caso `recepcao-006` mostra o comportamento real: o resolvedor solta a conversa do agente desligado, e o turno termina em "No v2 agent assigned", não em "Agent inactive". A referência antiga registrava um caminho que não acontece em produção.
+
+## Componentes da camada 2 e o que cada entrega precisa acrescentar
+
+| Componente | Real na camada 2 | Casos | O que falta |
+|---|---|---|---|
+| banco | sim | 80 | — |
+| estado | sim | 80 | — |
+| resumo-leitura | sim | 1 (`acolhimento-205`) | — |
+| teto-de-custo | sim | 3 (`sac-232`, `sac-233`, `acolhimento-207`) | — |
+| cadeia-destino | sim | 2 (`triagem-211`, `acolhimento-204`) | — |
+| fila | não | 0 | Turno pelo BullMQ com Redis temporário |
+| resumo-escrita | não | 0 | Escrever e atualizar o resumo com o modelo roteirizado (tipo de chamada novo) |
+| cadeia-continuacao | não | 0 | O agente de destino processar o turno copiado |
 
 Cada entrega abaixo é gate de merge pelo corpus (seção 6 do plano) e precisa ampliar o executor e os casos no próprio PR. Sem isso, "corpus sem diferença" não prova nada sobre ela.
 
 | Entrega | O que o corpus já exercita | O que falta e entra com a entrega |
 |---|---|---|
-| E0.9: degradação antes da fila humana | Teto de custo real: estoura e transfere (`sac-032`), uso de ontem não conta (`sac-033`), defeito D3 (`acolhimento-007`) | A degradação em si ainda não existe. Casos: cliente em fila sem atendente, mensagem de espera, degradação depois do teto |
-| E0.10: memória entre agentes | Resumo anterior carregado de verdade e presente no prompt (`acolhimento-005`) e ausente sem atendimento anterior (`acolhimento-006`) | Escrever o resumo e atualizá-lo a cada turno (chamam o modelo) seguem desligados. Casos: resumo recebido de outro agente por par, restrição de finalidade quando decidida |
-| E0.7b: teto de transferências entre agentes | Resolução de destino na cadeia: não devolve a quem passou (`triagem-011`), recebida de outro agente sem boas-vindas (`acolhimento-004`) | O agente de destino não roda: a cadeia acaba no gravador. Casos: cadeia A → B → C na mesma mensagem, teto em sombra, executor que continua o turno no agente de destino |
-| E2.7: relatórios de sombra | Causa da transferência e destino por turno | Turno de origem gravado e reprocessamento depois da transferência: dependem do executor multiagente da E0.7b |
+| E0.9: degradação antes da fila humana | Teto de custo real nas camadas 1 e 2: estoura e transfere (`sac-032`), uso de ontem não conta (`sac-033`), defeito D3 (`acolhimento-007`) | A degradação em si ainda não existe. Casos: cliente em fila sem atendente, mensagem de espera, degradação depois do teto |
+| E0.10: memória entre agentes | Leitura do resumo anterior, real nas camadas 1 e 2 (`acolhimento-005` e `-006`) | Escrita e atualização do resumo (`resumo-escrita`). Casos: resumo recebido de outro agente por par, restrição de finalidade quando decidida |
+| E0.7b: teto de transferências entre agentes | Resolução de destino na cadeia, real nas camadas 1 e 2 (`triagem-011`, `acolhimento-004`) | Continuação no agente de destino (`cadeia-continuacao`). Casos: cadeia A → B → C na mesma mensagem, teto em sombra |
+| E2.7: relatórios de sombra | Causa da transferência e destino por turno | Turno de origem gravado e reprocessamento depois da transferência: dependem da continuação da E0.7b |
 
 ## O que este corpus prova e o que não prova
 
@@ -278,7 +346,7 @@ Cada entrega abaixo é gate de merge pelo corpus (seção 6 do plano) e precisa 
 
 ## Limitações
 
-- **Banco simulado.** O banco em memória não reproduz transação, constraint, unicidade, cascata, collation, nem a camada de isolamento por organização do Prisma. Regressão que só aparece na semântica real do banco não é pega aqui. O isolamento entre organizações é de E2.2b.
+- **Banco simulado na camada 1.** O banco em memória não reproduz transação, constraint, unicidade, cascata, collation nem o escopo por organização do Prisma. A camada 2 cobre isso nos caminhos exercitados, rodando os mesmos casos no Postgres real com o Prisma de produção, mas só localmente. O teste cruzado entre organizações é da E2.2b.
 - **Sem concorrência.** O corpus roda um turno de cada vez. Concorrência, retentativa do mesmo turno e idempotência de envio ficam fora: E0.6 e E0.8 tratam idempotência.
 - **Executor e transferência simulados.** O executor de ações e a distribuição são gravadores. O que eles fazem depois do despacho tem testes próprios (`actions-executors.test.ts`, `handoff.test.ts`).
 - **Ferramentas: o que é comparado e o que não é.**
@@ -289,12 +357,15 @@ Cada entrega abaixo é gate de merge pelo corpus (seção 6 do plano) e precisa 
 - **Assinaturas de guarda textuais.** As assinaturas vêm do texto do rastro: mudar a redação do rastro gera diferença, que se classifica como esperada. Um código estável por guarda exigiria mudar o motor, o que esta entrega não faz; o contrato principal são os campos estruturados.
 - **Sem avaliação de texto.** O corpus não avalia tom, promessa indevida ou qualidade da resposta. Isso é de uma suíte por propriedades (E2.4), não do corpus determinístico.
 - **Similaridade lexical.** Os embeddings são lexicais, então a escolha de assunto por sentido é reproduzível, mas não semântica.
-- **Resumo desligado.** O resumo, que chama o modelo, é desligado, e `writeV2Summary` é só contado.
+- **Escrita do resumo desligada.** Escrever e atualizar o resumo chamam o modelo e ficam desligados nas duas camadas. A leitura do resumo anterior roda de verdade.
+- **Aquecimento.** Antes da camada 1, um caso roda uma vez e é descartado. Inicializações que acontecem uma vez por processo (ex.: `ensureWhatsappFlowHiddenAtColumn`, DDL pelo `prismaBase`) ficam fora do registro, que assim não depende da ordem dos casos.
 - **Origem dos casos.** Os casos de comercial e retenção foram desenhados a partir das regras do motor, porque essas operações quase não têm tráfego. SAC e triagem seguem os tipos de decisão mais frequentes em produção.
 - **Privacidade.** Os casos são escritos do zero, nunca copiados de atendimento. A checagem automática barra e-mail, CPF, CNPJ, CEP, telefone, URL, chave de API, token JWT e segredo longo (hex/base64), e exige nome de contato fictício. Isso é controle, não prova absoluta: não há scanner de segredo instalado no projeto, e a amostragem humana dos JSONs fica com o revisor do PR.
 - **Sinal necessário, não suficiente.** Para o gate de E2.4, o corpus entra junto com versão publicada, aprovação humana e checagens de segurança.
 
-## Catálogo
+## Catálogo da camada 1
+
+Cada caso da camada 1 tem o par na camada 2: mesmo nome, número + 200 e sufixo `-no-postgres` (ex.: `sac-001-resposta-simples` → `sac-201-resposta-simples-no-postgres`).
 
 | Caso | O que decide | Cobre |
 |---|---|---|
@@ -323,7 +394,7 @@ Cada entrega abaixo é gate de merge pelo corpus (seção 6 do plano) e precisa 
 | `recepcao-003-sem-cadastro-transfere` | Sem negócio e configuração manda transferir | transferencia:identification |
 | `recepcao-004-sem-cadastro-cria-negocio` | Sem negócio e configuração manda criar | entrada:create_deal |
 | `recepcao-005-ia-desligada-na-organizacao` | Atendimento por IA desligado na organização | entrada:kill-switch-ia |
-| `recepcao-006-agente-inativo` | Agente desligado não responde | entrada:agente-inativo |
+| `recepcao-006-agente-inativo` | Agente desligado: a conversa é solta do agente e nenhum agente responde | entrada:agente-inativo |
 | `recepcao-007-fora-do-horario` | Regra de fora do horário num domingo | regra:out_of_hours |
 | `recepcao-008-nega-identidade` | Cliente nega ser o titular do cadastro | entrada:confirmacao-negada, etapa:identifying |
 | `retencao-001-motivo-registrado` | Pedido de cancelamento: entende o motivo e registra no negócio | assunto:trigger, acao:update_field |
@@ -332,6 +403,7 @@ Cada entrega abaixo é gate de merge pelo corpus (seção 6 do plano) e precisa 
 | `retencao-004-transfere-para-pessoa` | Cliente insiste; modelo transfere para a pessoa do assunto | transferencia:model, destino:user |
 | `retencao-005-encerra-por-acao` | Modelo encerra a conversa pela ação | acao:close_conversation, encerramento:acao |
 | `retencao-006-lista-mensagens-prontas` | Modelo consulta as mensagens prontas antes de responder | ferramenta:list_message_models |
+| `retencao-007-motivo-oferta-e-permanencia` | Pede cancelamento, recebe a oferta liberada e decide ficar: encerra | assunto:trigger, acao:update_field, acao:send_message_model, acao:close_conversation |
 | `sac-001-resposta-simples` | Pergunta respondida pelo modelo, sem transferência | resposta:modelo, etapa:active |
 | `sac-002-pedido-de-atendente` | Cliente pede atendente: o modelo transfere e a causa vira pedido de atendente | transferencia:human_request |
 | `sac-003-modelo-transfere` | Modelo decide transferir (handoff=true) | transferencia:model |
@@ -365,6 +437,7 @@ Cada entrega abaixo é gate de merge pelo corpus (seção 6 do plano) e precisa 
 | `sac-031-pre-busca-na-base` | Agente com materiais liberados: o motor busca na base antes de chamar o modelo | base:pre-busca, ferramenta:oferecida |
 | `sac-032-teto-de-tokens-transfere` | Teto diário de tokens já estourado: transfere sem chamar o modelo | transferencia:cost_cap, custo:teto-diario |
 | `sac-033-teto-de-tokens-ontem-nao-conta` | Uso de ontem não conta no teto diário: responde normalmente | custo:janela-do-dia |
+| `sac-034-duvida-continuacao-e-encerramento` | Dúvida, pergunta de continuação e encerramento na mesma conversa | resposta:modelo, encerramento:concluded, etapa:closed |
 | `triagem-001-assunto-por-gatilho` | Palavra do assunto escolhe o assunto | assunto:trigger |
 | `triagem-002-assunto-direto` | Assunto de transferência direta vai ao destino sem resposta do modelo | transferencia:direct_theme |
 | `triagem-003-assunto-direto-agente-ia` | Assunto direto para outro agente de IA | transferencia:direct_theme, destino:ai_agent |

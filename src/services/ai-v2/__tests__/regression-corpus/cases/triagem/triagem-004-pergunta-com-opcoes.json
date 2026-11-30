@@ -1,5 +1,6 @@
 {
   "id": "triagem-004-pergunta-com-opcoes",
+  "layer": 1,
   "operation": "triagem",
   "agent": "Triagem Exemplo",
   "title": "Modelo pergunta com botões",

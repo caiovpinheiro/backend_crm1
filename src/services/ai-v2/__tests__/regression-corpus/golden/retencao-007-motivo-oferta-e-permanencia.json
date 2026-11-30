@@ -1,0 +1,272 @@
+[
+  {
+    "outcome": "reply",
+    "sentMessages": 1,
+    "handoff": null,
+    "closed": false,
+    "error": null,
+    "executedActions": [
+      "update_field"
+    ],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [
+        "update_field(entity=deal,field=motivo_cancelamento)"
+      ],
+      "discarded": []
+    },
+    "tools": [],
+    "offeredTools": [
+      "list_message_models"
+    ],
+    "lookups": [],
+    "guards": [
+      "verificação: Checagem por modelo desligada na configuração — só as regras fixas conferiram a resposta"
+    ],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "regra",
+      "assunto",
+      "base",
+      "verificação",
+      "llm",
+      "ações"
+    ],
+    "stage": "active",
+    "owner": "agente",
+    "profile": "support",
+    "promptSections": [
+      "# Tom de voz",
+      "# Escopo",
+      "# Pedido de atendente",
+      "# Fontes",
+      "# Como escrever",
+      "# Procedimentos e listas",
+      "# Tamanho das respostas",
+      "# Emojis",
+      "# Data de hoje",
+      "# Dados do cliente para consulta interna",
+      "# Dados que você pode citar na resposta",
+      "# Assunto ativo: Cancelamento",
+      "# Ferramentas de consulta",
+      "# Ações que você pode fazer",
+      "# Saída"
+    ],
+    "collectedKeys": [],
+    "onboarding": null,
+    "appliedRuleId": null,
+    "themeId": "assunto-cancelamento",
+    "modelCalls": [
+      "principal"
+    ],
+    "defaultedCalls": [],
+    "facts": {
+      "source": "production",
+      "theme": {
+        "method": "trigger",
+        "themeId": "assunto-cancelamento"
+      },
+      "send": {
+        "sent": true,
+        "reason": null
+      },
+      "prefetch": {
+        "searchable": true,
+        "searched": false,
+        "reason": "no_docs",
+        "docCount": 0,
+        "found": 0
+      }
+    },
+    "effects": {
+      "handoffCalls": 0,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.update"
+      ]
+    },
+    "unscriptedCalls": []
+  },
+  {
+    "outcome": "reply",
+    "sentMessages": 2,
+    "handoff": null,
+    "closed": false,
+    "error": null,
+    "executedActions": [
+      "send_message_model"
+    ],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [
+        "send_message_model(modelId=modelo-oferta)"
+      ],
+      "discarded": []
+    },
+    "tools": [],
+    "offeredTools": [
+      "list_message_models"
+    ],
+    "lookups": [],
+    "guards": [],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "regra",
+      "assunto",
+      "base",
+      "llm",
+      "ações"
+    ],
+    "stage": "active",
+    "owner": "agente",
+    "profile": "support",
+    "promptSections": [
+      "# Tom de voz",
+      "# Escopo",
+      "# Pedido de atendente",
+      "# Fontes",
+      "# Como escrever",
+      "# Procedimentos e listas",
+      "# Tamanho das respostas",
+      "# Emojis",
+      "# Data de hoje",
+      "# Dados do cliente para consulta interna",
+      "# Dados que você pode citar na resposta",
+      "# Assunto ativo: Cancelamento",
+      "# Ferramentas de consulta",
+      "# Ações que você pode fazer",
+      "# Saída"
+    ],
+    "collectedKeys": [],
+    "onboarding": null,
+    "appliedRuleId": null,
+    "themeId": "assunto-cancelamento",
+    "modelCalls": [
+      "principal"
+    ],
+    "defaultedCalls": [],
+    "facts": {
+      "source": "production",
+      "theme": {
+        "method": "kept",
+        "themeId": "assunto-cancelamento"
+      },
+      "send": {
+        "sent": true,
+        "reason": null
+      },
+      "prefetch": {
+        "searchable": true,
+        "searched": false,
+        "reason": "no_docs",
+        "docCount": 0,
+        "found": 0
+      }
+    },
+    "effects": {
+      "handoffCalls": 0,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.update"
+      ]
+    },
+    "unscriptedCalls": []
+  },
+  {
+    "outcome": "close",
+    "sentMessages": 1,
+    "handoff": null,
+    "closed": true,
+    "error": null,
+    "executedActions": [
+      "close_conversation"
+    ],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [
+        "close_conversation()"
+      ],
+      "discarded": []
+    },
+    "tools": [],
+    "offeredTools": [
+      "list_message_models"
+    ],
+    "lookups": [],
+    "guards": [
+      "verificação: Checagem por modelo desligada na configuração — só as regras fixas conferiram a resposta"
+    ],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "regra",
+      "assunto",
+      "base",
+      "verificação",
+      "llm",
+      "ações",
+      "encerramento"
+    ],
+    "stage": "closed",
+    "owner": "ninguem",
+    "profile": "support",
+    "promptSections": [
+      "# Tom de voz",
+      "# Escopo",
+      "# Pedido de atendente",
+      "# Fontes",
+      "# Como escrever",
+      "# Procedimentos e listas",
+      "# Tamanho das respostas",
+      "# Emojis",
+      "# Data de hoje",
+      "# Dados do cliente para consulta interna",
+      "# Dados que você pode citar na resposta",
+      "# Assunto ativo: Cancelamento",
+      "# Ferramentas de consulta",
+      "# Ações que você pode fazer",
+      "# Saída"
+    ],
+    "collectedKeys": [],
+    "onboarding": null,
+    "appliedRuleId": null,
+    "themeId": "assunto-cancelamento",
+    "modelCalls": [
+      "principal"
+    ],
+    "defaultedCalls": [],
+    "facts": {
+      "source": "production",
+      "theme": {
+        "method": "kept",
+        "themeId": "assunto-cancelamento"
+      },
+      "prefetch": {
+        "searchable": true,
+        "searched": false,
+        "reason": "no_docs",
+        "docCount": 0,
+        "found": 0
+      }
+    },
+    "effects": {
+      "handoffCalls": 0,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.update"
+      ]
+    },
+    "unscriptedCalls": []
+  }
+]

@@ -1,5 +1,6 @@
 {
   "id": "acolhimento-004-recebida-do-orquestrador",
+  "layer": 1,
   "operation": "acolhimento",
   "agent": "Acolhimento Exemplo",
   "title": "Conversa recebida de outro agente: responde direto, sem boas-vindas",

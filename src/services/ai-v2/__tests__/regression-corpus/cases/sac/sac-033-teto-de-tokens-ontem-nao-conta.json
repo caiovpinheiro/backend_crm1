@@ -1,5 +1,6 @@
 {
   "id": "sac-033-teto-de-tokens-ontem-nao-conta",
+  "layer": 1,
   "operation": "sac",
   "agent": "SAC Exemplo",
   "title": "Uso de ontem não conta no teto diário: responde normalmente",

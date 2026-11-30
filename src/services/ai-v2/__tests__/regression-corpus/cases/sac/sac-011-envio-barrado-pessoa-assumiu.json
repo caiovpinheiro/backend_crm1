@@ -1,5 +1,6 @@
 {
   "id": "sac-011-envio-barrado-pessoa-assumiu",
+  "layer": 1,
   "operation": "sac",
   "agent": "SAC Exemplo",
   "title": "Envio barrado porque uma pessoa assumiu a conversa",

@@ -1,5 +1,6 @@
 {
   "id": "sac-027-envio-barrado-sem-responsavel",
+  "layer": 1,
   "operation": "sac",
   "agent": "SAC Exemplo",
   "title": "Envio barrado porque a conversa ficou sem responsável",

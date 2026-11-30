@@ -1,5 +1,6 @@
 {
   "id": "sac-023-opcoes-nao-liberadas",
+  "layer": 1,
   "operation": "sac",
   "agent": "SAC Exemplo",
   "title": "Botões pedidos pelo modelo sem a ação liberada são descartados",

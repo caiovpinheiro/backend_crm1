@@ -1,5 +1,6 @@
 {
   "id": "sac-026-promete-confirmar-vira-nota",
+  "layer": 1,
   "operation": "sac",
   "agent": "SAC Exemplo",
   "title": "Resposta promete confirmar sem transferir: vira nota para a equipe",

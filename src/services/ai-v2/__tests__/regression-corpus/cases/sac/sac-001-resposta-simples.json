@@ -1,5 +1,6 @@
 {
   "id": "sac-001-resposta-simples",
+  "layer": 1,
   "operation": "sac",
   "agent": "SAC Exemplo",
   "title": "Pergunta respondida pelo modelo, sem transferência",

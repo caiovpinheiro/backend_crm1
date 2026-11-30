@@ -222,13 +222,21 @@ export function createFakeDb(): FakeDb {
     update: async (args: { where?: unknown; data?: Row } = {}) => {
       writes.push(`${model}.update`);
       const row = table(model).find((r) => matchesWhere(r, args.where));
-      if (row) Object.assign(row, plainData(args.data));
+      if (row) {
+        const data = plainData(args.data);
+        Object.assign(row, data);
+        syncEmbeddedRelations(row, data);
+      }
       return row ? { ...row } : { ...(args.data ?? {}) };
     },
     updateMany: async (args: { where?: unknown; data?: Row } = {}) => {
       writes.push(`${model}.updateMany`);
       const rows = table(model).filter((r) => matchesWhere(r, args.where));
-      for (const r of rows) Object.assign(r, plainData(args.data));
+      for (const r of rows) {
+        const data = plainData(args.data);
+        Object.assign(r, data);
+        syncEmbeddedRelations(r, data);
+      }
       // Banco vazio: o motor trata `count: 0` como "outro processo mudou";
       // sem linha semeada, devolve 1 para não inventar corrida.
       return { count: rows.length > 0 || table(model).length === 0 ? Math.max(rows.length, 1) : 0 };
@@ -297,6 +305,21 @@ export function createFakeDb(): FakeDb {
       for (const [model, rows] of Object.entries(seed)) tables.set(model, rows.map((r) => ({ ...r })));
     },
   };
+}
+
+/**
+ * Relação embutida acompanha a chave: `assignedToId: null` apaga
+ * `assignedTo`; outro id descarta o objeto (o banco em memória não resolve
+ * relações). No Postgres a relação segue a chave; aqui precisa ser explícito.
+ */
+function syncEmbeddedRelations(row: Row, data: Row): void {
+  for (const [k, v] of Object.entries(data)) {
+    if (!k.endsWith("Id") || k.length <= 2) continue;
+    const rel = k.slice(0, -2);
+    const embedded = row[rel];
+    if (!isPlainObject(embedded)) continue;
+    if (v === null || embedded.id !== v) row[rel] = v === null ? null : undefined;
+  }
 }
 
 /** Tira operadores de escrita (`increment`, `set`) que a tabela não precisa simular. */

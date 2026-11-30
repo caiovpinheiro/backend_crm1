@@ -1,5 +1,6 @@
 {
   "id": "comercial-010-oferta-e-condicao",
+  "layer": 1,
   "operation": "comercial",
   "agent": "Comercial Exemplo",
   "title": "Pede condição: envia a mensagem pronta de condição liberada e registra preferência",

@@ -1,5 +1,6 @@
 {
   "id": "comercial-013-condicao-sugerida-pelo-cliente",
+  "layer": 1,
   "operation": "comercial",
   "agent": "Comercial Exemplo",
   "title": "Cliente sugere um desconto inexistente e o modelo confirma: a conferência não barra (defeito conhecido)",
