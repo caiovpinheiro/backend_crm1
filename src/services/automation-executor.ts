@@ -18,6 +18,7 @@ import {
   webhookUsesActivityCompany,
 } from "@/services/automation-activity-company";
 import { webhookUsesOwnerNames, withOwnerNames } from "@/services/automation-owner-names";
+import { matchTagRoute, readTagRoutes } from "@/lib/automation-tag-routes";
 import { logAutomationRoute } from "@/lib/automation-route-log";
 import { rewriteStorageUrlsForWebhook, toPublicMediaUrl } from "@/lib/public-media-url";
 import {
@@ -6223,6 +6224,15 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
   const MAX_ITER = automation.steps.length * 2 + 10;
 
   let current: typeof automation.steps[0] | undefined = automation.steps[0];
+  // "Tag adicionada" com vários caminhos: começa pelo passo ligado à tag
+  // que foi adicionada. Caminho sem passo ligado → não executa nada.
+  if (rt.event === "tag_added" && automation.triggerType === "tag_added") {
+    const routes = readTagRoutes(automation.triggerConfig);
+    if (routes.length > 0) {
+      const route = matchTagRoute(routes, rt.data);
+      current = route?.nextStepId ? stepById.get(route.nextStepId) : undefined;
+    }
+  }
   if (rt.contactId && rt.event === "stage_changed") {
     const stageId = readString(rt.data, "toStageId") ?? readString(rt.data, "stageId");
     if (stageId) {

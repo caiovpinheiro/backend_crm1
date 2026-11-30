@@ -15,6 +15,7 @@
  * auditoria, pelo copilot (via tool `run_audit`) e pelos testes.
  */
 
+import { readTagRoutes } from "@/lib/automation-tag-routes";
 import {
   normalizeConditionConfig,
   type ConditionConfig,
@@ -232,13 +233,15 @@ export function getStepOutgoing(step: StepLike): StepOutgoing {
  * (que é o ponto de entrada após o trigger). Usado pra flaggear
  * steps "ilha".
  */
-function collectReachable(steps: StepLike[]): Set<string> {
+function collectReachable(steps: StepLike[], entryIds: string[] = []): Set<string> {
   const reachable = new Set<string>();
   if (steps.length === 0) return reachable;
 
   const byId = new Map(steps.map((s) => [s.id, s]));
-  const queue: string[] = [steps[0].id];
-  reachable.add(steps[0].id);
+  // Entradas: o 1º passo e, no "Tag adicionada" com vários caminhos, o
+  // passo de cada tag.
+  const queue: string[] = [steps[0].id, ...entryIds.filter((id) => byId.has(id))];
+  for (const id of queue) reachable.add(id);
 
   while (queue.length > 0) {
     const id = queue.shift()!;
@@ -567,7 +570,14 @@ export function auditAutomation(automation: AutomationLike): AuditReport {
   }
 
   // Steps inalcançáveis (ilhas)
-  const reachable = collectReachable(steps);
+  const reachable = collectReachable(
+    steps,
+    automation.triggerType === "tag_added"
+      ? readTagRoutes(automation.triggerConfig)
+          .map((r) => r.nextStepId)
+          .filter((id): id is string => Boolean(id))
+      : [],
+  );
   for (const step of steps) {
     if (!reachable.has(step.id)) {
       issues.push({
