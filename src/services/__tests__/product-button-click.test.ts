@@ -23,6 +23,10 @@ const m = vi.hoisted(() => ({
   readStored: vi.fn(),
   isOrgOwned: vi.fn(),
   isOfOrg: vi.fn(),
+  sendTextMeta: vi.fn(),
+  userFindFirst: vi.fn(),
+  convUpdateMark: vi.fn(),
+  botMark: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -36,10 +40,13 @@ vi.mock("@/lib/prisma", () => ({
     tagOnContact: { upsert: m.tagOnContactUpsert },
     tagOnDeal: { upsert: m.tagOnDealUpsert },
     message: { create: m.messageCreate },
+    user: { findFirst: m.userFindFirst },
   },
 }));
 vi.mock("@/lib/prisma-helpers", () => ({ withOrgFromCtx: (d: unknown) => d }));
-vi.mock("@/lib/request-context", () => ({ getOrgIdOrNull: () => "org1" }));
+vi.mock("@/lib/request-context", () => ({ getOrgIdOrNull: () => "org1", getRequestContext: () => null }));
+vi.mock("@/services/activity-log", () => ({ userIdForFk: () => null }));
+vi.mock("@/lib/conversation-reply-marking", () => ({ botOutboundReplyMark: m.botMark }));
 vi.mock("@/lib/logger", () => ({
   getLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }),
 }));
@@ -49,6 +56,7 @@ vi.mock("@/lib/meta-whatsapp/client", () => ({
     uploadMedia: m.uploadMedia,
     sendMediaById: m.sendMediaById,
     sendDocument: m.sendDocument,
+    sendText: m.sendTextMeta,
   }),
 }));
 vi.mock("@/lib/contact-whatsapp-target", () => ({
@@ -89,8 +97,8 @@ function setButtons(buttons: unknown[]) {
 describe("handleProductButtonClick", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    m.dealFindFirst.mockImplementation(async ({ where }: { where: { id?: string } }) =>
-      where.id === "deal1" ? { id: "deal1" } : null,
+    m.dealFindFirst.mockImplementation(async ({ where }: { where: { id?: string; contactId?: string } }) =>
+      where.id === "deal1" && where.contactId === "contact1" ? { id: "deal1" } : null,
     );
     m.productFindFirst.mockResolvedValue({ name: "Curso X", courseConfig: null });
     m.convFindUnique.mockResolvedValue({
@@ -100,6 +108,10 @@ describe("handleProductButtonClick", () => {
       externalId: null,
     });
     m.sendText.mockResolvedValue({ ok: true });
+    m.convUpdate.mockResolvedValue({});
+    m.sendTextMeta.mockResolvedValue({ messages: [{ id: "wamid-t" }] });
+    m.userFindFirst.mockResolvedValue({ id: "realUser" });
+    m.botMark.mockResolvedValue({ lastMessageDirection: "out", hasAgentReply: true });
     m.note.mockResolvedValue({ ok: true });
     m.tagFindFirst.mockResolvedValue({ id: "tag1" });
     m.getConv.mockResolvedValue({
@@ -144,13 +156,18 @@ describe("handleProductButtonClick", () => {
     expect(r.errors).toEqual([]);
   });
 
-  it("grade sem grade: texto de indisponível", async () => {
+  it("grade sem grade: texto de indisponível como bot, sem marca humana", async () => {
     setButtons([{ id: "b1", label: "Ver grade curricular", kind: "grade" }]);
     const r = await handleProductButtonClick({ ...base, replyId: "pm:b1:prod1:deal1" });
-    expect(m.sendText).toHaveBeenCalledWith(
-      expect.objectContaining({ content: "No momento a grade deste curso não está disponível." }),
+    expect(m.sendTextMeta).toHaveBeenCalledWith("5511999999999", "No momento a grade deste curso não está disponível.", undefined);
+    expect(m.messageCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ authorType: "bot", content: GRADE_UNAVAILABLE_TEXT, messageType: "text" }),
+      }),
     );
-    expect(GRADE_UNAVAILABLE_TEXT).toBe("No momento a grade deste curso não está disponível.");
+    const upd = m.convUpdate.mock.calls.map((c) => c[0].data);
+    expect(upd.some((d) => d.hasHumanReply)).toBe(false);
+    expect(m.sendText).not.toHaveBeenCalled();
     expect(m.sendMediaById).not.toHaveBeenCalled();
     expect(r.errors).toEqual([]);
   });
@@ -164,7 +181,7 @@ describe("handleProductButtonClick", () => {
     m.isOfOrg.mockReturnValue(false);
     await handleProductButtonClick({ ...base, replyId: "pm:b1:prod1:deal1" });
     expect(m.readStored).not.toHaveBeenCalled();
-    expect(m.sendText).toHaveBeenCalled();
+    expect(m.sendTextMeta).toHaveBeenCalled();
   });
 
   it("custom [move_queue, add_tag, add_note]: roda as três em ordem + evento", async () => {
@@ -186,7 +203,13 @@ describe("handleProductButtonClick", () => {
     expect(m.logDept).toHaveBeenCalledWith(expect.objectContaining({ toDepartmentId: "dep1", fromDepartmentId: "old" }));
     expect(m.tagOnContactUpsert).toHaveBeenCalled();
     expect(m.tagOnDealUpsert).toHaveBeenCalled();
-    expect(m.note).toHaveBeenCalledWith(expect.objectContaining({ content: "nota", dealId: "deal1" }));
+    expect(m.note).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: "nota",
+        dealId: "deal1",
+        actor: expect.objectContaining({ id: "realUser", name: "Sistema" }),
+      }),
+    );
     expect(m.dealEvent).toHaveBeenCalledWith(
       "deal1",
       null,
@@ -216,11 +239,29 @@ describe("handleProductButtonClick", () => {
     expect(m.note).toHaveBeenCalled();
   });
 
-  it("botão inexistente: handled true, nenhuma ação", async () => {
+  it("botão inexistente: handled true, sem ações, mas registra o clique no negócio", async () => {
     setButtons([{ id: "outro", label: "X", kind: "grade" }]);
-    const r = await handleProductButtonClick({ ...base, replyId: "pm:b9:prod1:deal1" });
+    const r = await handleProductButtonClick({ ...base, buttonTitle: "Falar", replyId: "pm:b9:prod1:deal1" });
     expect(r).toEqual({ handled: true, actionsRun: [], errors: [] });
-    expect(m.dealEvent).not.toHaveBeenCalled();
+    expect(m.dealEvent).toHaveBeenCalledWith(
+      "deal1",
+      null,
+      "PRODUCT_BUTTON_CLICKED",
+      { buttonLabel: "Falar", productName: "Curso X", actions: [] },
+      { type: "SYSTEM", label: "Sistema" },
+    );
+  });
+
+  it("dealId de outro contato: cai no aberto mais recente do contato", async () => {
+    setButtons([{ id: "b2", label: "T", kind: "custom", actions: [{ type: "add_tag", tagId: "tag1" }] }]);
+    m.dealFindFirst.mockImplementation(async ({ where }: { where: { id?: string; contactId?: string; status?: string } }) =>
+      where.id ? (where.contactId === "contact1" ? null : { id: "deal1" }) : { id: "dealOpen" },
+    );
+    await handleProductButtonClick({ ...base, replyId: "pm:b2:prod1:deal1" });
+    expect(m.dealFindFirst.mock.calls[0][0].where).toEqual(expect.objectContaining({ id: "deal1", contactId: "contact1" }));
+    expect(m.tagOnDealUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({ create: { dealId: "dealOpen", tagId: "tag1" } }),
+    );
   });
 
   it("dealId inexistente: usa o aberto mais recente", async () => {
