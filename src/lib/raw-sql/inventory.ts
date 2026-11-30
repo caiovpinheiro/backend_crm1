@@ -31,13 +31,31 @@ export const RAW_METHODS = [
   "$queryRawUnsafe",
   "$executeRaw",
   "$executeRawUnsafe",
+  "$queryRawTyped",
 ] as const;
 export type RawMethod = (typeof RAW_METHODS)[number];
+
+/** Funções do invólucro (`org-scoped.ts`): o SQL é o 3º argumento. */
+export const WRAPPER_FNS = ["queryRawForOrg", "executeRawForOrg"] as const;
+export type WrapperFn = (typeof WRAPPER_FNS)[number];
+
+/**
+ * Método da chamada. `uso_indireto` = o nome de um método cru aparece fora
+ * de uma chamada direta (desestruturação, `client["$queryRaw"]`, `.bind`,
+ * referência passada adiante): o SQL não é visível ao scanner.
+ */
+export type CallMethod = RawMethod | WrapperFn | "uso_indireto";
+
+/** Como a consulta chega ao banco. */
+export type CallVia = "cru" | "involucro" | "indireto";
 
 /** Anotação revisada que libera uma consulta crua fora do invólucro. */
 export const ANNOTATION_TAG = "raw-sql-revisado:";
 /** Motivo mínimo da anotação, para não virar carimbo vazio. */
 export const ANNOTATION_MIN_REASON = 15;
+
+/** O próprio scanner cita os nomes dos métodos. */
+export const SCANNER_FILE = "src/lib/raw-sql/inventory.ts";
 
 /** Arquivo do invólucro: as chamadas cruas dele são o próprio invólucro. */
 export const WRAPPER_FILE = "src/lib/raw-sql/org-scoped.ts";
@@ -107,7 +125,8 @@ export type RawSqlCall = {
   /** Caminho relativo à raiz do repo, com `/`. */
   file: string;
   line: number;
-  method: RawMethod;
+  method: CallMethod;
+  via: CallVia;
   /** Texto do cliente antes do método (`prismaBase`, `tx`, `db`…). */
   receiver: string;
   /** Função (ou método) que contém a chamada; `<módulo>` no topo do arquivo. */
@@ -463,13 +482,54 @@ function methodOf(expr: ts.LeftHandSideExpression): { method: RawMethod; receive
   return null;
 }
 
+function wrapperOf(expr: ts.LeftHandSideExpression): WrapperFn | null {
+  const name = ts.isIdentifier(expr) ? expr.text : ts.isPropertyAccessExpression(expr) ? expr.name.text : null;
+  return name && (WRAPPER_FNS as readonly string[]).includes(name) ? (name as WrapperFn) : null;
+}
+
+/** Identificador, nome de propriedade ou string igual a um método cru. */
+function isRawNameNode(node: ts.Node): boolean {
+  const text =
+    ts.isIdentifier(node) || ts.isPrivateIdentifier(node)
+      ? node.text
+      : ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)
+        ? node.text
+        : null;
+  return text !== null && (RAW_METHODS as readonly string[]).includes(text);
+}
+
+/** `!db.$executeRawUnsafe` / `typeof db.$queryRaw`: só testa se o método existe. */
+function isExistenceCheck(node: ts.Node): boolean {
+  const pa = node.parent;
+  if (!pa || !ts.isPropertyAccessExpression(pa) || pa.name !== node) return false;
+  const up = pa.parent;
+  return (
+    (ts.isPrefixUnaryExpression(up) && up.operator === ts.SyntaxKind.ExclamationToken) || ts.isTypeOfExpression(up)
+  );
+}
+
+/** Posição de tipo (`Pick<X, "$queryRaw">`) não executa nada. */
+function insideType(node: ts.Node): boolean {
+  for (let cur = node.parent; cur; cur = cur.parent) {
+    if (ts.isTypeNode(cur) || ts.isInterfaceDeclaration(cur) || ts.isTypeAliasDeclaration(cur)) return true;
+    if (ts.isStatement(cur) || ts.isSourceFile(cur)) return false;
+  }
+  return false;
+}
+
 /** Varre um arquivo. `file` é o caminho relativo usado no relatório. */
 export function scanSource(file: string, text: string): RawSqlCall[] {
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const consts = collectFileConsts(sf);
   const calls: Omit<RawSqlCall, "fingerprint" | "slot">[] = [];
 
-  const record = (node: ts.Node, method: RawMethod, receiver: ts.Expression, parts: SqlParts, extraArgs: readonly ts.Expression[]) => {
+  const record = (
+    node: ts.Node,
+    method: CallMethod,
+    receiver: ts.Expression | null,
+    parts: SqlParts,
+    extraArgs: readonly ts.Expression[],
+  ) => {
     const { name, fn } = enclosingFunction(node, sf);
     const scope = scopeInfo(fn);
     const sql = normalizeSql(parts.sql);
@@ -488,7 +548,8 @@ export function scanSource(file: string, text: string): RawSqlCall[] {
       file,
       line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1,
       method,
-      receiver: receiver.getText(sf).replace(/\s+/g, ""),
+      via: method === "uso_indireto" ? "indireto" : (WRAPPER_FNS as readonly string[]).includes(method) ? "involucro" : "cru",
+      receiver: receiver ? receiver.getText(sf).replace(/\s+/g, "") : "",
       enclosing: name,
       sql: sql.length > 400 ? `${sql.slice(0, 400)}…` : sql,
       dynamicSql: parts.dynamic,
@@ -505,17 +566,33 @@ export function scanSource(file: string, text: string): RawSqlCall[] {
     });
   };
 
+  /** Nós de nome de método já consumidos por uma chamada direta. */
+  const consumed = new Set<ts.Node>();
+
   const visit = (node: ts.Node) => {
     if (ts.isTaggedTemplateExpression(node)) {
       const m = methodOf(node.tag);
-      if (m) record(node, m.method, m.receiver, sqlFromNode(node.template, sf, consts), []);
+      if (m) {
+        consumed.add((node.tag as ts.PropertyAccessExpression).name);
+        record(node, m.method, m.receiver, sqlFromNode(node.template, sf, consts), []);
+      }
     } else if (ts.isCallExpression(node)) {
       const m = methodOf(node.expression);
       if (m) {
+        consumed.add((node.expression as ts.PropertyAccessExpression).name);
         const [first, ...rest] = node.arguments;
         const parts = first ? sqlFromNode(first, sf, consts) : { sql: "", exprs: [], dynamic: true };
         record(node, m.method, m.receiver, parts, rest);
       }
+      const w = wrapperOf(node.expression);
+      if (w) {
+        // queryRawForOrg(client, organizationId, Prisma.sql`...`)
+        const [client, org, query, ...rest] = node.arguments;
+        const parts = query ? sqlFromNode(query, sf, consts) : { sql: "", exprs: [], dynamic: true };
+        record(node, w, client ?? null, parts, [org, ...rest].filter(Boolean) as ts.Expression[]);
+      }
+    } else if (isRawNameNode(node) && !consumed.has(node) && !insideType(node) && !isExistenceCheck(node) && file !== SCANNER_FILE) {
+      record(node, "uso_indireto", null, { sql: `<uso indireto: ${node.getText(sf).slice(0, 60)}>`, exprs: [], dynamic: true }, []);
     }
     ts.forEachChild(node, visit);
   };
@@ -550,7 +627,7 @@ export type RawSqlException = {
   file: string;
   /** Linha no momento da geração (informativa; a chave é o fingerprint). */
   line: number;
-  method: RawMethod;
+  method: CallMethod;
   enclosing: string;
   classe: RawSqlClass;
   tables: string[];
@@ -558,13 +635,18 @@ export type RawSqlException = {
   personalData: boolean;
   motor: boolean;
   grupo: PrazoGrupo;
-  /** AAAA-MM-DD. Vencido, a catraca falha até a consulta sair da lista. */
+  /** AAAA-MM-DD. Vencido, aparece em `expired`; só bloqueia com `prazoBloqueante`. */
   prazo: string;
 };
 
 export type RawSqlExceptionsFile = {
   descricao: string;
   geradoEm: string;
+  /**
+   * `false` (padrão até decisão do dono): prazo vencido é listado, não
+   * quebra o CI. `true`: prazo vencido quebra o CI.
+   */
+  prazoBloqueante: boolean;
   total: number;
   entries: RawSqlException[];
 };
@@ -610,31 +692,61 @@ export function toException(c: RawSqlCall): RawSqlException {
   };
 }
 
+/**
+ * Exceção atualizada depois de edição revisada do SQL: novo fingerprint e
+ * classificação; o grupo e o prazo ficam os MAIS RESTRITIVOS entre o antigo
+ * e o novo (editar não ganha prazo).
+ */
+export function acceptEdit(previous: RawSqlException, call: RawSqlCall): RawSqlException {
+  const next = toException(call);
+  const grupo = previous.grupo < next.grupo ? previous.grupo : next.grupo;
+  const prazo = previous.prazo < next.prazo ? previous.prazo : next.prazo;
+  return { ...next, grupo, prazo };
+}
+
+/**
+ * Consulta pelo invólucro que precisa de anotação revisada mesmo assim:
+ * lê dado pessoal ou conversa, ou o SQL não é visível ao scanner. O
+ * invólucro só prova que a organização é parâmetro, não que ela filtra
+ * (isolamento: E2.2b).
+ */
+export function wrapperNeedsReview(c: RawSqlCall): boolean {
+  return c.via === "involucro" && (c.personalData || c.dynamicSql);
+}
+
 export type GateResult = {
-  /** Consulta crua nova: sem invólucro, sem anotação válida, fora da lista. */
+  /** Consulta crua nova (ou uso indireto) sem anotação válida e fora da lista. */
   violations: RawSqlCall[];
+  /** Invólucro em dado pessoal/SQL dinâmico sem anotação revisada. */
+  wrapperUnreviewed: RawSqlCall[];
   /** Anotação presente mas com motivo curto demais. */
   weakAnnotations: RawSqlCall[];
   /** Exceção cuja consulta sumiu: precisa sair da lista (a lista só diminui). */
   stale: RawSqlException[];
   /** Exceção com prazo vencido em `today`. */
   expired: RawSqlException[];
-  /** SQL editado numa função já listada: aceito, a lista precisa ser regenerada. */
+  /**
+   * SQL editado numa função já listada: FALHA até a exceção ser atualizada
+   * com `--accept-edits` (o diff do JSON mostra a mudança para revisão).
+   */
   edited: Array<{ call: RawSqlCall; previous: RawSqlException }>;
+  /** Chamadas aceitas por anotação revisada (para o relatório). */
+  annotated: RawSqlCall[];
 };
 
 /**
- * Catraca. Uma chamada passa se: (a) está no invólucro, (b) tem anotação
- * `raw-sql-revisado:` com motivo, ou (c) está na lista de exceções. Uma
- * chamada com o mesmo arquivo+função+método de uma exceção que sumiu é
- * tratada como edição (passa), para que corrigir uma consulta antiga não
- * exija reclassificá-la; a contagem por função não pode crescer.
+ * Catraca. Uma chamada passa se: (a) está no invólucro sem dado pessoal e
+ * com SQL visível, (b) tem anotação `raw-sql-revisado:` com motivo, ou
+ * (c) está na lista de exceções com o MESMO SQL (fingerprint). Mudança só
+ * de linha não quebra; mudança do SQL exige atualizar a exceção.
  */
 export function evaluateGate(calls: RawSqlCall[], exceptions: RawSqlException[], today: string): GateResult {
   const byFp = new Map(exceptions.map((e) => [e.fingerprint, e]));
   const matched = new Set<string>();
   const pending: RawSqlCall[] = [];
   const weakAnnotations: RawSqlCall[] = [];
+  const wrapperUnreviewed: RawSqlCall[] = [];
+  const annotated: RawSqlCall[] = [];
 
   for (const c of calls) {
     if (c.viaWrapper) continue;
@@ -643,8 +755,12 @@ export function evaluateGate(calls: RawSqlCall[], exceptions: RawSqlException[],
       continue;
     }
     if (c.annotation !== null) {
-      if (c.annotation.length >= ANNOTATION_MIN_REASON) continue;
-      weakAnnotations.push(c);
+      if (c.annotation.length >= ANNOTATION_MIN_REASON) annotated.push(c);
+      else weakAnnotations.push(c);
+      continue;
+    }
+    if (c.via === "involucro") {
+      if (wrapperNeedsReview(c)) wrapperUnreviewed.push(c);
       continue;
     }
     pending.push(c);
@@ -664,5 +780,5 @@ export function evaluateGate(calls: RawSqlCall[], exceptions: RawSqlException[],
   }
 
   const expired = exceptions.filter((e) => e.prazo < today && (matched.has(e.fingerprint) || edited.some((x) => x.previous === e)));
-  return { violations, weakAnnotations, stale: leftovers, expired, edited };
+  return { violations, wrapperUnreviewed, weakAnnotations, stale: leftovers, expired, edited, annotated };
 }

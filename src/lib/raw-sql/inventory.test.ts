@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  acceptEdit,
   evaluateGate,
   extractTables,
   scanSource,
@@ -117,12 +118,21 @@ describe("evaluateGate", () => {
     expect(evaluateGate(novo, list, "2026-12-01").violations.map((c) => c.enclosing)).toEqual(["b"]);
   });
 
-  it("SQL editado na mesma função passa como edição", () => {
+  it("SQL editado na mesma função é acusado como edição (o teste da catraca falha até --accept-edits)", () => {
     const editado = scanSource("src/services/ai-v2/exemplo.ts", SRC.replace(`"status"='x'`, `"status"='y'`));
     const r = evaluateGate(editado, list, "2026-12-01");
     expect(r.violations).toEqual([]);
     expect(r.edited).toHaveLength(1);
     expect(r.stale).toEqual([]);
+    // Depois de aceita, a lista casa de novo e nada fica pendente.
+    const aceita = list.map((e) => (e.fingerprint === r.edited[0].previous.fingerprint ? acceptEdit(e, r.edited[0].call) : e));
+    expect(evaluateGate(editado, aceita, "2026-12-01").edited).toEqual([]);
+  });
+
+  it("edição aceita nunca ganha prazo: fica o grupo mais restritivo", () => {
+    const antes = { ...toException(base[0]), grupo: "G1" as const, prazo: "2027-01-31" };
+    const depois = acceptEdit(antes, base[1]); // base[1] tem org no texto → G4
+    expect([depois.grupo, depois.prazo]).toEqual(["G1", "2027-01-31"]);
   });
 
   it("consulta removida deixa exceção obsoleta", () => {
@@ -138,6 +148,62 @@ describe("evaluateGate", () => {
   it("prazo vencido aparece", () => {
     const r = evaluateGate(base, list, "2099-01-01");
     expect(r.expired).toHaveLength(list.length);
+  });
+});
+
+/**
+ * Matriz de falsos negativos do detector. Cada caso diz o que o scanner vê.
+ * Fora de escopo, declarado: arquivos .js/.mjs (não há em `src/`), SQL via
+ * outra biblioteca (`pg` direto: não há em `src/`; os Pool só alimentam o
+ * adaptador do Prisma) e SQL montado em outro arquivo (vira `<dinâmico>`).
+ */
+describe("matriz de detecção", () => {
+  const scan = (body: string) => scanSource("src/services/x.ts", `export async function f(db, tx, orgId, id) {\n${body}\n}`);
+  const via = (body: string) => scan(body).map((c) => c.via);
+
+  it.each([
+    ["template marcado", "await db.$queryRaw`SELECT 1 FROM \"messages\" WHERE id = ${id}`;", ["cru"]],
+    ["chamada Unsafe", "await db.$queryRawUnsafe(`SELECT * FROM \"messages\"`);", ["cru"]],
+    ["$executeRaw com Prisma.sql", "await tx.$executeRaw(Prisma.sql`DELETE FROM \"notes\" WHERE id = ${id}`);", ["cru"]],
+    ["cliente com outro nome", "const banco = db; await banco.$executeRawUnsafe(`DELETE FROM \"notes\"`);", ["cru"]],
+    ["dentro de $transaction", "await db.$transaction(async (t) => t.$queryRawUnsafe(`SELECT 1 FROM \"contacts\"`));", ["cru"]],
+    ["$queryRawTyped", "await db.$queryRawTyped(q);", ["cru"]],
+    ["desestruturação", "const { $queryRawUnsafe } = db; await $queryRawUnsafe(`SELECT 1`);", ["indireto", "indireto"]],
+    ["acesso por colchete", "await db[\"$queryRawUnsafe\"](`SELECT 1`);", ["indireto"]],
+    ["bind / referência passada", "const q = db.$queryRawUnsafe.bind(db); await q(`SELECT 1`);", ["indireto"]],
+    ["invólucro", "await queryRawForOrg(db, orgId, Prisma.sql`SELECT 1 FROM \"deals\" WHERE \"organizationId\" = ${orgId}`);", ["involucro"]],
+    ["só checa se existe", "if (!db.$executeRawUnsafe) return; if (typeof db.$queryRaw !== 'function') return;", []],
+    ["posição de tipo", "type C = Pick<typeof db, \"$queryRaw\">;", []],
+  ])("%s", (_nome, body, esperado) => {
+    expect(via(body as string)).toEqual(esperado);
+  });
+
+  it("SQL em helper do mesmo arquivo é resolvido; de outro arquivo vira dinâmico", () => {
+    const local = scanSource(
+      "src/services/x.ts",
+      "const Q = Prisma.sql`SELECT * FROM \"contacts\"`;\nexport const f = (db) => db.$queryRaw(Q);",
+    );
+    expect(local[0].tables).toEqual(["contacts"]);
+    const fora = scan("await db.$queryRaw(buildSql(orgId));");
+    expect(fora[0].dynamicSql).toBe(true);
+  });
+
+  it("uso indireto, sem anotação nem exceção, é violação", () => {
+    const calls = scan("const { $queryRawUnsafe: q } = db; await q(`SELECT 1`);");
+    expect(evaluateGate(calls, [], "2026-12-01").violations).toHaveLength(1);
+  });
+
+  it("invólucro: tabela sem dado pessoal passa; dado pessoal ou SQL dinâmico exige anotação", () => {
+    const semPii = scan("await queryRawForOrg(db, orgId, Prisma.sql`SELECT 1 FROM \"pipelines\" WHERE \"organizationId\" = ${orgId}`);");
+    expect(evaluateGate(semPii, [], "2026-12-01")).toMatchObject({ violations: [], wrapperUnreviewed: [] });
+    const pii = scan("await queryRawForOrg(db, orgId, Prisma.sql`SELECT * FROM \"messages\" WHERE \"organizationId\" = ${orgId} OR true`);");
+    expect(evaluateGate(pii, [], "2026-12-01").wrapperUnreviewed).toHaveLength(1);
+    const dinamico = scan("await executeRawForOrg(db, orgId, sqlDeFora);");
+    expect(evaluateGate(dinamico, [], "2026-12-01").wrapperUnreviewed).toHaveLength(1);
+    const anotado = scan(
+      "// raw-sql-revisado: filtro por organizationId no WHERE, revisado no PR\nawait queryRawForOrg(db, orgId, Prisma.sql`SELECT * FROM \"messages\" WHERE \"organizationId\" = ${orgId}`);",
+    );
+    expect(evaluateGate(anotado, [], "2026-12-01").wrapperUnreviewed).toEqual([]);
   });
 });
 

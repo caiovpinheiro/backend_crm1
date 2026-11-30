@@ -1,6 +1,7 @@
 {
   "descricao": "Consultas cruas existentes, toleradas até o prazo (E2.2a). A lista só diminui. Consulta nova: queryRawForOrg/executeRawForOrg ou anotação `raw-sql-revisado:`. Prazos provisórios, a decidir pelo dono.",
   "geradoEm": "2026-11-30",
+  "prazoBloqueante": false,
   "total": 487,
   "entries": [
     {"fingerprint":"src/app/api/admin/db-stats/route.ts|GET|$queryRawUnsafe|e77fce2e1b86","file":"src/app/api/admin/db-stats/route.ts","line":65,"method":"$queryRawUnsafe","enclosing":"GET","classe":"catalogo_ou_ddl","tables":["pg_index","pg_stat_user_indexes"],"idSources":[],"personalData":false,"motor":false,"grupo":"G4","prazo":"2027-06-30"},
