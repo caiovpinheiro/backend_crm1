@@ -457,6 +457,8 @@ export async function sendInteractiveButtonsToConversation(args: {
   body: string;
   buttons: OutboundButton[];
   header?: string | null;
+  /** Imagem (URL de storage) como cabeçalho; falha ao ler/subir → envia sem cabeçalho. */
+  headerImageUrl?: string | null;
   footer?: string | null;
   channelId?: string | null;
   stopAutomations?: boolean;
@@ -566,6 +568,37 @@ export async function sendInteractiveButtonsToConversation(args: {
   // `recipientFields` (BSUID tem prioridade quando ambos existem).
   const { to, recipient } = target;
 
+  // Imagem de cabeçalho. Storage da org: lê e sobe na Meta (media id). Link https
+  // externo que passa no filtro SSRF: vai como `image.link`. Storage de outra org
+  // ou qualquer outra coisa: sem cabeçalho. Qualquer falha → sem cabeçalho.
+  let headerImage: { imageMediaId: string } | { imageLink: string } | null = null;
+  const headerImageUrl = args.headerImageUrl?.trim() || null;
+  if (headerImageUrl) {
+    try {
+      const { readStoredMediaForSend, isStorageUrlOfOrg, isOrgOwnedStorageUrl } = await import(
+        "@/lib/storage/read-for-send"
+      );
+      if (isOrgOwnedStorageUrl(headerImageUrl)) {
+        if (!isStorageUrlOfOrg(headerImageUrl, conv.organizationId)) {
+          throw new Error("imagem não pertence à organização da conversa");
+        }
+        const stored = await readStoredMediaForSend(headerImageUrl);
+        if (!stored) throw new Error("arquivo não encontrado no storage");
+        const mediaId = await metaClient.uploadMedia(stored.buffer, stored.mimeType, stored.fileName);
+        headerImage = { imageMediaId: mediaId };
+      } else if (/^https:\/\//i.test(headerImageUrl)) {
+        const { assertSafeOutboundUrl } = await import("@/lib/safe-outbound-url");
+        await assertSafeOutboundUrl(headerImageUrl);
+        headerImage = { imageLink: headerImageUrl };
+      } else {
+        throw new Error("imagem do cabeçalho não é do storage da org nem link https");
+      }
+    } catch (e: unknown) {
+      headerImage = null;
+      log.warn({ err: e, headerImageUrl }, "[meta-send-interactive] imagem do cabeçalho indisponível; enviando sem cabeçalho");
+    }
+  }
+
   const senderName = actorName(args.actor);
   const btnLabels = buttons.map((b) => b.title).join(", ");
   const displayContent = `${body}\n[Botões: ${btnLabels}]`;
@@ -581,6 +614,7 @@ export async function sendInteractiveButtonsToConversation(args: {
       direction: "out",
       messageType: "interactive",
       senderName,
+      ...(headerImage && headerImageUrl ? { mediaUrl: headerImageUrl } : {}),
     }),
   });
   void noteMessageChange(saved.organizationId, saved.conversationId, "new", saved.id, saved.externalId);
@@ -592,7 +626,7 @@ export async function sendInteractiveButtonsToConversation(args: {
       to,
       body,
       buttons,
-      header ?? undefined,
+      headerImage ?? header ?? undefined,
       footer ?? undefined,
       recipient,
     );

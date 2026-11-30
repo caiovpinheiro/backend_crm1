@@ -3,6 +3,11 @@
  * O modelo é da org (tipo + nível de curso). O texto usa {{variavel}}.
  */
 import { prisma } from "@/lib/prisma";
+import {
+  buttonsForProduct,
+  parseStoredButtons,
+  type ProductMessageButton,
+} from "@/services/product-message-buttons";
 
 export const PRODUCT_KINDS = ["PHYSICAL", "SERVICE", "COURSE", "JOB_OPENING"] as const;
 export const COURSE_LEVELS = ["GRADUATION", "POSTGRADUATE"] as const;
@@ -67,7 +72,6 @@ const COURSE_VARIABLES: MessageVariable[] = [
   { key: "grau", label: "Grau", sample: "Bacharelado" },
   { key: "modalidade", label: "Modalidade", sample: "EAD" },
   { key: "duracao", label: "Duração", sample: "8 semestres" },
-  { key: "grade", label: "Grade curricular", sample: "https://exemplo.com/grade.pdf" },
   { key: "parcelas", label: "Parcelas", sample: "12" },
 ];
 
@@ -221,6 +225,10 @@ export async function renderProductMessageForProduct(args: {
   gradeUrl: string | null;
   gradeFileName: string | null;
   gradeMime: string | null;
+  buttons: ProductMessageButton[];
+  imageUrl: string | null;
+  imageMime: string | null;
+  imageName: string | null;
 }> {
   const product = await prisma.product.findUnique({
     where: { id: args.productId },
@@ -232,6 +240,9 @@ export async function renderProductMessageForProduct(args: {
       price: true,
       unit: true,
       kind: true,
+      imageUrl: true,
+      imageMime: true,
+      imageName: true,
       courseConfig: {
         select: {
           level: true,
@@ -255,8 +266,13 @@ export async function renderProductMessageForProduct(args: {
   const gradeUrl = product?.courseConfig?.gradeUrl?.trim() || null;
   const gradeFileName = product?.courseConfig?.gradeFileName?.trim() || null;
   const gradeMime = product?.courseConfig?.gradeMime?.trim() || null;
+  const image = {
+    imageUrl: product?.imageUrl?.trim() || null,
+    imageMime: product?.imageMime?.trim() || null,
+    imageName: product?.imageName?.trim() || null,
+  };
   if (!product || !isProductKind(product.kind)) {
-    return { templateId: null, templateName: null, text: null, gradeUrl, gradeFileName, gradeMime };
+    return { templateId: null, templateName: null, text: null, gradeUrl, gradeFileName, gradeMime, buttons: [], ...image };
   }
 
   const level =
@@ -265,7 +281,7 @@ export async function renderProductMessageForProduct(args: {
       : null;
   const template = await resolveProductMessageTemplate({ kind: product.kind, courseLevel: level });
   if (!template) {
-    return { templateId: null, templateName: null, text: null, gradeUrl, gradeFileName, gradeMime };
+    return { templateId: null, templateName: null, text: null, gradeUrl, gradeFileName, gradeMime, buttons: [], ...image };
   }
 
   // Sem preço/desconto pedidos (prévia da tela do produto): a opção
@@ -306,7 +322,7 @@ export async function renderProductMessageForProduct(args: {
     grau: product.courseConfig?.grau?.trim() ?? "",
     modalidade: product.courseConfig?.mode ? MODE_LABEL[product.courseConfig.mode] ?? product.courseConfig.mode : "",
     duracao: duration,
-    grade: gradeUrl ?? "",
+    grade: "",
     parcelas: matched?.installments != null ? String(matched.installments) : "",
   };
 
@@ -322,5 +338,7 @@ export async function renderProductMessageForProduct(args: {
     gradeUrl,
     gradeFileName,
     gradeMime,
+    buttons: buttonsForProduct(parseStoredButtons(template.buttons), Boolean(gradeUrl)),
+    ...image,
   };
 }

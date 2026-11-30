@@ -69,6 +69,8 @@ vi.mock("@/lib/campaign-counters", mocks.empty);
 vi.mock("@/lib/status-write-buffer", mocks.empty);
 vi.mock("@/lib/meta-whatsapp/parse-flow-response", mocks.empty);
 vi.mock("@/services/whatsapp-flow-response", mocks.empty);
+vi.mock("@/services/product-message-buttons", mocks.empty);
+vi.mock("@/services/product-button-click", mocks.empty);
 
 import { campaignTicketMatchesInbound, processStoredMetaWebhookEvent } from "@/lib/meta-webhook/handler";
 

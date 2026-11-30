@@ -65,6 +65,7 @@ const MATRIX: Record<string, Entry> = {
   "src/services/ai-v2/reset.ts": { klass: "reativa", calls: 1, origem: "confirmação do comando #reset" },
   "src/services/ai-v2/voice.ts": { klass: "reativa", calls: 1, origem: "A4 nota de voz da resposta" },
   "src/services/whatsapp-inbound-call-routing.ts": { klass: "reativa", calls: 1, origem: "D3 resposta a chamada recebida" },
+  "src/services/product-button-click.ts": { klass: "reativa", calls: 3, origem: "resposta ao clique do cliente no botão do produto (webhook)" },
 
   // ── Humanas (isentas; com token Bearer entram no escopo api_external) ──
   "src/app/api/conversations/[id]/messages/route.ts": { klass: "humana", calls: 3, origem: "F1 atendente (Bearer: escopo api_external)" },
@@ -73,6 +74,7 @@ const MATRIX: Record<string, Entry> = {
   "src/app/api/conversations/[id]/flow/route.ts": { klass: "humana", calls: 1, origem: "F2 fluxo pelo atendente" },
   "src/app/api/conversations/[id]/forward/route.ts": { klass: "humana", calls: 1, origem: "F2 encaminhar" },
   "src/app/api/conversations/[id]/products/route.ts": { klass: "humana", calls: 1, origem: "F2 produto (Bearer: escopo api_external)" },
+  "src/app/api/deals/[id]/product-message/route.ts": { klass: "humana", calls: 1, origem: "F2 mensagem do produto com botões (Bearer: escopo api_external)" },
   "src/app/api/conversations/[id]/template/route.ts": { klass: "humana", calls: 1, origem: "F2 modelo pelo atendente" },
   "src/app/api/conversations/create/route.ts": { klass: "humana", calls: 2, origem: "F2 nova conversa" },
   "src/app/api/ai-agents/drafts/[messageId]/approve/route.ts": { klass: "humana", calls: 1, origem: "F2 aprovação de rascunho" },
