@@ -67,7 +67,6 @@ const COURSE_VARIABLES: MessageVariable[] = [
   { key: "grau", label: "Grau", sample: "Bacharelado" },
   { key: "modalidade", label: "Modalidade", sample: "EAD" },
   { key: "duracao", label: "Duração", sample: "8 semestres" },
-  { key: "grade", label: "Grade curricular", sample: "https://exemplo.com/grade.pdf" },
   { key: "parcelas", label: "Parcelas", sample: "12" },
 ];
 
@@ -306,7 +305,7 @@ export async function renderProductMessageForProduct(args: {
     grau: product.courseConfig?.grau?.trim() ?? "",
     modalidade: product.courseConfig?.mode ? MODE_LABEL[product.courseConfig.mode] ?? product.courseConfig.mode : "",
     duracao: duration,
-    grade: gradeUrl ?? "",
+    grade: "",
     parcelas: matched?.installments != null ? String(matched.installments) : "",
   };
 
