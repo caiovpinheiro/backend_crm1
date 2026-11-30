@@ -1,0 +1,12 @@
+{
+  "id": "sac-230-checagem-confirmada-reescreve-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "As duas leituras da checagem apontam a mesma afirmação: pede reescrita (Postgres real)",
+  "replays": "sac-030-checagem-confirmada-reescreve",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

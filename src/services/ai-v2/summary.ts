@@ -77,6 +77,8 @@ export function outcomeLabel(moment: V2SummaryMoment, reason: string): string {
       case "department":
       case "distribution_rule":
         return "Transferido para a equipe";
+      case "department_tag_only":
+        return "Encaminhado ao departamento (sem distribuição: espera a equipe dele)";
       default:
         return `Transferido (${reason})`;
     }

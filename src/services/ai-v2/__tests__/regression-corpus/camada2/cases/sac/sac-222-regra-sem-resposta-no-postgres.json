@@ -1,0 +1,12 @@
+{
+  "id": "sac-222-regra-sem-resposta-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Regra manda não responder (Postgres real)",
+  "replays": "sac-022-regra-sem-resposta",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

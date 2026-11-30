@@ -1,0 +1,12 @@
+{
+  "id": "sac-204-consulta-base-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Resposta apoiada em consulta à base de conhecimento (Postgres real)",
+  "replays": "sac-004-consulta-base",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

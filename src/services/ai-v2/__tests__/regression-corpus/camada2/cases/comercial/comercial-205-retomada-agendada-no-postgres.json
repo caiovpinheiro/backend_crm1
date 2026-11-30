@@ -1,0 +1,12 @@
+{
+  "id": "comercial-205-retomada-agendada-no-postgres",
+  "layer": 2,
+  "operation": "comercial",
+  "title": "Cliente pede contato amanhã: agenda a retomada (Postgres real)",
+  "replays": "comercial-005-retomada-agendada",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

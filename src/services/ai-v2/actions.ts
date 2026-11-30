@@ -29,7 +29,8 @@ import {
 import { renderMessage, defaultFormatter } from "@/lib/ai-v2/message-render";
 import { recordV2KnowledgeGap } from "./onboarding";
 import { buildSurveyMessage, recordSurveyResponse } from "./survey";
-import { leadsHandoffOption, simpleHandoff } from "./handoff";
+import { simpleHandoff } from "./handoff";
+import { handoffRoutingOptions } from "./handoff-options";
 import type { V2LoadedContext } from "./context";
 import { traceStep } from "./trace";
 import { noteMessageChange } from "@/lib/cache/message-versions";
@@ -70,7 +71,7 @@ async function executeHandoff(action: V2Action, ctx: V2ActionContext): Promise<V
       contactId: ctx.contactId,
       dealId: ctx.dealId,
       destination,
-      leads: leadsHandoffOption(ctx.config),
+      ...handoffRoutingOptions(ctx.config),
       moveToStageId: ctx.config.handoff?.moveToStageId,
     });
     return { action, ok: true };

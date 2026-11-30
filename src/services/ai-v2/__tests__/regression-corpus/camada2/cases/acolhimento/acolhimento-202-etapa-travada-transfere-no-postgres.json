@@ -1,0 +1,12 @@
+{
+  "id": "acolhimento-202-etapa-travada-transfere-no-postgres",
+  "layer": 2,
+  "operation": "acolhimento",
+  "title": "Etapa sem concluir depois do teto de tentativas: transfere para a equipe da etapa (Postgres real)",
+  "replays": "acolhimento-002-etapa-travada-transfere",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

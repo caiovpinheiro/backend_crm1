@@ -1,0 +1,12 @@
+{
+  "id": "sac-234-duvida-continuacao-e-encerramento-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Dúvida, pergunta de continuação e encerramento na mesma conversa (Postgres real)",
+  "replays": "sac-034-duvida-continuacao-e-encerramento",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

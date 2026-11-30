@@ -1,0 +1,12 @@
+{
+  "id": "comercial-202-cartao-de-produto-no-postgres",
+  "layer": 2,
+  "operation": "comercial",
+  "title": "Envia cartão de produto liberado e descarta o não liberado (Postgres real)",
+  "replays": "comercial-002-cartao-de-produto",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

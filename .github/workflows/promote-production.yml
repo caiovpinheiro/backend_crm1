@@ -1,0 +1,237 @@
+name: Promote to Production
+
+# ÚNICO caminho para mudar a PRODUÇÃO do backend.
+#
+# QUEM DISPARA: só o dono, depois de dar a ordem "sobe o #N" para aquele PR.
+# Agentes (Claude, GPT, automações) NUNCA disparam este workflow.
+#
+# O que faz, sem rebuild:
+#   1. confere que o SHA informado está no `main`;
+#   2. exige EVIDÊNCIA DE DEV: um run verde do build-and-deploy.yml (push no
+#      main) para esse SHA exato — checks, imagem e redeploy do DEV aceito — e
+#      registra se o DEV ainda roda esse digest (`:main` == `:<sha>`);
+#   3. confere que a imagem `:<sha>` existe (publicada pelo build-and-deploy
+#      do main, que só publica depois dos checks) e lê o digest;
+#   4. reaponta `:latest` e `:digitalocean` para ESSE digest
+#      (`docker buildx imagetools create`, que com uma única origem copia o
+#      manifesto byte a byte) e confere que as duas tags ficaram no digest;
+#   5. chama os webhooks de produção; serviço sem webhook vai para a lista de
+#      reinício manual no resumo;
+#   6. escreve no resumo: SHA, digest, digest anterior do `:latest` (para
+#      voltar atrás) e quem disparou.
+#
+# Rollback de PRODUÇÃO = rodar este workflow com o SHA anterior (o resumo de
+# cada promoção mostra o digest anterior). Rollback do PIPELINE (reverter o PR
+# que criou este fluxo) NÃO é recomendado: volta o deploy automático em
+# produção a cada merge. A contingência do pipeline é corrigir para frente.
+#
+# Secrets de produção (EasyPanel da DigitalOcean), um por serviço:
+#   EASYPANEL_WEBHOOK_DO_API                  api
+#   EASYPANEL_WEBHOOK_DO_API_PUBLIC           api-public
+#   EASYPANEL_WEBHOOK_DO_WORKER_WHATSAPP      worker-whatsapp
+#   EASYPANEL_WEBHOOK_DO_WORKER_LEADS         worker-leads
+#   EASYPANEL_WEBHOOK_DO_WORKER_CAMPAIGNS     worker-campaigns
+#   EASYPANEL_WEBHOOK_DO_WORKER_DISTRIBUTION  worker-distribution
+#   EASYPANEL_WEBHOOK_DO_WORKER_ETL           worker-etl
+#   EASYPANEL_WEBHOOK_DO_WORKER_AUTOMATIONS   worker-automations
+#   EASYPANEL_WEBHOOK_DO_WORKER_META_WEBHOOK  worker-meta-webhook
+#   EASYPANEL_WEBHOOK_PROD_BAILEYS            worker-baileys
+#   WEBHOOK_DEPLOY_MCP                        crm-mcp
+# Os EASYPANEL_WEBHOOK_PROD* restantes apontam para o servidor ANTIGO e não
+# são chamados.
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "SHA do commit do main a colocar em produção (o do merge do PR aprovado)"
+        required: true
+        type: string
+
+# Uma promoção por vez; uma segunda espera a primeira terminar.
+concurrency:
+  group: promote-production
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: caiovpinheiro/backend_crm1
+
+jobs:
+  promote:
+    # Só a cópia do workflow que está no main pode promover.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout (main)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Conferir que o SHA está no main
+        id: sha
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: bash .github/scripts/verify-sha-on-main.sh
+
+      - name: Evidência de DEV (run verde para este SHA)
+        id: devrun
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ steps.sha.outputs.sha }}
+        run: bash .github/scripts/verify-dev-run.sh
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Conferir a imagem e ler o digest
+        id: image
+        env:
+          IMG: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          SHA: ${{ steps.sha.outputs.sha }}
+        run: |
+          digest_of() {
+            docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' 2>/dev/null \
+              | jq -r '.digest // empty' 2>/dev/null || true
+          }
+          DIGEST=$(digest_of "$IMG:$SHA")
+          if ! [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error title=Imagem não encontrada::$IMG:$SHA não existe. O build do main para esse commit terminou com sucesso?"
+            exit 1
+          fi
+          PREVIOUS=$(digest_of "$IMG:latest")
+          # O DEV ainda roda este commit? (`:main` é o que o DEV puxa.) Não
+          # bloqueia: promover um SHA mais antigo que o DEV é legítimo (rollback
+          # ou merge seguinte já no DEV), mas fica registrado no resumo.
+          DEV_DIGEST=$(digest_of "$IMG:$SHA")
+          MAIN_DIGEST=$(digest_of "$IMG:main")
+          if [ -n "$DEV_DIGEST" ] && [ "$DEV_DIGEST" = "$MAIN_DIGEST" ]; then
+            DEV_NOW="sim (:main = <sha>)"
+          else
+            DEV_NOW="não: o DEV hoje roda outro commit"
+            echo "::warning title=DEV roda outro commit::O DEV (:main) não está neste SHA agora. A evidência é o run verde do DEV para este SHA."
+          fi
+          {
+            echo "dev_now=$DEV_NOW"
+            echo "digest=$DIGEST"
+            echo "previous=${PREVIOUS:-desconhecido}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Imagem $IMG:$SHA -> $DIGEST (latest atual: ${PREVIOUS:-desconhecido})"
+
+      - name: Resolver webhooks de produção
+        id: hooks
+        env:
+          SERVICE_VARS: >-
+            api:WH_API
+            api-public:WH_API_PUBLIC
+            worker-whatsapp:WH_WORKER_WHATSAPP
+            worker-leads:WH_WORKER_LEADS
+            worker-campaigns:WH_WORKER_CAMPAIGNS
+            worker-distribution:WH_WORKER_DISTRIBUTION
+            worker-etl:WH_WORKER_ETL
+            worker-automations:WH_WORKER_AUTOMATIONS
+            worker-meta-webhook:WH_WORKER_META_WEBHOOK
+            worker-baileys:WH_WORKER_BAILEYS
+            crm-mcp:WH_CRM_MCP
+          WH_API: ${{ secrets.EASYPANEL_WEBHOOK_DO_API }}
+          WH_API_PUBLIC: ${{ secrets.EASYPANEL_WEBHOOK_DO_API_PUBLIC }}
+          WH_WORKER_WHATSAPP: ${{ secrets.EASYPANEL_WEBHOOK_DO_WORKER_WHATSAPP }}
+          WH_WORKER_LEADS: ${{ secrets.EASYPANEL_WEBHOOK_DO_WORKER_LEADS }}
+          WH_WORKER_CAMPAIGNS: ${{ secrets.EASYPANEL_WEBHOOK_DO_WORKER_CAMPAIGNS }}
+          WH_WORKER_DISTRIBUTION: ${{ secrets.EASYPANEL_WEBHOOK_DO_WORKER_DISTRIBUTION }}
+          WH_WORKER_ETL: ${{ secrets.EASYPANEL_WEBHOOK_DO_WORKER_ETL }}
+          WH_WORKER_AUTOMATIONS: ${{ secrets.EASYPANEL_WEBHOOK_DO_WORKER_AUTOMATIONS }}
+          WH_WORKER_META_WEBHOOK: ${{ secrets.EASYPANEL_WEBHOOK_DO_WORKER_META_WEBHOOK }}
+          WH_WORKER_BAILEYS: ${{ secrets.EASYPANEL_WEBHOOK_PROD_BAILEYS }}
+          WH_CRM_MCP: ${{ secrets.WEBHOOK_DEPLOY_MCP }}
+        run: bash .github/scripts/collect-webhooks.sh
+
+      - name: Reapontar latest e digitalocean para o digest (sem rebuild)
+        id: retag
+        env:
+          IMG: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          docker buildx imagetools create \
+            --tag "$IMG:latest" \
+            --tag "$IMG:digitalocean" \
+            "$IMG@$DIGEST"
+          for TAG in latest digitalocean; do
+            GOT=$(docker buildx imagetools inspect "$IMG:$TAG" --format '{{json .Manifest}}' | jq -r '.digest')
+            if [ "$GOT" != "$DIGEST" ]; then
+              echo "::error title=Tag divergente::$IMG:$TAG ficou em $GOT, esperado $DIGEST. Não chamei os webhooks; confira as tags antes de reiniciar qualquer serviço."
+              exit 1
+            fi
+            echo "$IMG:$TAG -> $GOT"
+          done
+
+      # Sem `continue-on-error`: deploy parcial deixa o run VERMELHO.
+      - name: Trigger Easypanel redeploy (PRODUÇÃO)
+        id: redeploy
+        if: steps.hooks.outputs.webhooks != ''
+        timeout-minutes: 15
+        env:
+          SERVICES: ${{ steps.hooks.outputs.webhooks }}
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.image.outputs.digest }}
+          ENV_LABEL: PRODUÇÃO
+          USER_AGENT: github-actions/backend_crm1-promote
+        run: bash .github/scripts/easypanel-redeploy.sh
+
+      - name: Resumo da promoção
+        if: always()
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+          SHA: ${{ steps.sha.outputs.sha }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+          PREVIOUS: ${{ steps.image.outputs.previous }}
+          DEV_RUN: ${{ steps.devrun.outputs.run_url }}
+          DEV_RUN_DATE: ${{ steps.devrun.outputs.run_date }}
+          DEV_NOW: ${{ steps.image.outputs.dev_now }}
+          SKIPPED: ${{ steps.hooks.outputs.skipped }}
+          RETAG: ${{ steps.retag.outcome }}
+          REDEPLOY: ${{ steps.redeploy.outcome }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          INPUT_SHA=$(printf '%s' "$INPUT_SHA" | tr -cd '0-9a-fA-F' | cut -c1-40)
+          {
+            echo "## Promoção para produção — backend"
+            echo ""
+            echo "| Campo | Valor |"
+            echo "|---|---|"
+            echo "| SHA pedido | \`${INPUT_SHA}\` |"
+            echo "| SHA confirmado no main | \`${SHA:-não confirmado}\` |"
+            echo "| Evidência de DEV (run verde do build-and-deploy para este SHA) | ${DEV_RUN:-não encontrada} ${DEV_RUN_DATE} |"
+            echo "| O DEV roda este commit agora? | ${DEV_NOW:-—} |"
+            echo "| Digest promovido | \`${DIGEST:-—}\` |"
+            echo "| Digest anterior do \`:latest\` (para voltar atrás) | \`${PREVIOUS:-—}\` |"
+            echo "| Tags \`:latest\` e \`:digitalocean\` | ${RETAG:-não executado} |"
+            echo "| Webhooks de produção | ${REDEPLOY:-não executado} |"
+            echo "| Disparado por | \`${TRIGGERING_ACTOR:-$ACTOR}\` (actor: \`$ACTOR\`) |"
+            echo "| Run | $RUN_URL |"
+            echo ""
+            if [ -n "$SKIPPED" ]; then
+              echo "**Sem webhook (reinício manual no painel, se o serviço existir):** $SKIPPED"
+              echo ""
+            fi
+            echo "Rollback de produção: rode este workflow de novo com o SHA anterior."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$SKIPPED" ] && [ "$RETAG" = "success" ]; then
+            echo "::warning title=Reinício manual::Serviços de produção sem webhook (reinicie no painel se existirem): $SKIPPED"
+          fi
