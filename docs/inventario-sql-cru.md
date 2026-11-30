@@ -8,24 +8,24 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 487 | 86 |
+| `src/` inteiro | 494 | 88 |
 | Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 245 | 22 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
 | org_no_texto | 272 | 108 |
-| sem_org_no_texto | 116 | 75 |
-| catalogo_ou_ddl | 99 | 62 |
+| sem_org_no_texto | 118 | 75 |
+| catalogo_ou_ddl | 104 | 62 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 487 |
+| cru | 494 |
 
 | Método | Chamadas |
 |---|---|
 | $queryRaw | 172 |
-| $executeRawUnsafe | 143 |
-| $queryRawUnsafe | 133 |
+| $executeRawUnsafe | 146 |
+| $queryRawUnsafe | 137 |
 | $executeRaw | 39 |
 
 ### Fonte dos identificadores (consultas sem org no texto)
@@ -35,7 +35,7 @@ Uma consulta pode ter mais de uma fonte, então a soma passa do total. `outro` =
 | Fonte (heurística) | `src/` | Motor |
 |---|---|---|
 | parametro | 62 | 48 |
-| outro | 59 | 34 |
+| outro | 61 | 34 |
 | constante | 18 | 14 |
 | contexto | 13 | 11 |
 | derivado_de_consulta | 13 | 11 |
@@ -57,7 +57,15 @@ Uma consulta pode ter mais de uma fonte, então a soma passa do total. `outro` =
 
 Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são o que o revisor do PR precisa ler.
 
-Nenhuma.
+| Arquivo | Função | Via | Tabelas | Motivo |
+|---|---|---|---|---|
+| `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | SET TRANSACTION READ ONLY, sem dado de cliente |
+| `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | catálogo (to_regclass), nome de tabela constante do registro |
+| `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | só count(*) por id do titular, sem devolver linha; uso real só com autorização do dono (E0.5c) |
+| `src/services/privacy/retention-backlog.ts` | `result` | cru | — | SET TRANSACTION READ ONLY, sem dado de cliente |
+| `src/services/privacy/retention-backlog.ts` | `result` | cru | `pg_class`, `pg_stat_user_tables` | catálogo, sem dado de cliente; nome da tabela é constante do registro |
+| `src/services/privacy/retention-backlog.ts` | `result` | cru | — | SET LOCAL do teto de tempo, só nesta transação |
+| `src/services/privacy/retention-backlog.ts` | `result` | cru | — | contagem agregada entre organizações, sem dado de cliente; identificadores constantes do registro |
 
 ## Por arquivo
 
@@ -141,6 +149,8 @@ Nenhuma.
 | `src/services/painel-service.ts` | 15 | 15 | 0 | 0 |  |
 | `src/services/painel-snapshots.ts` | 3 | 3 | 0 | 0 |  |
 | `src/services/painel-team.ts` | 6 | 6 | 0 | 0 |  |
+| `src/services/privacy/post-deletion-check.ts` | 3 | 0 | 1 | 2 |  |
+| `src/services/privacy/retention-backlog.ts` | 4 | 0 | 1 | 3 |  |
 | `src/services/quota.ts` | 3 | 3 | 0 | 0 |  |
 | `src/services/system-activity.ts` | 2 | 1 | 1 | 0 |  |
 | `src/services/system-presence.ts` | 3 | 3 | 0 | 0 |  |
@@ -268,6 +278,8 @@ Motor primeiro (G1 e G2), depois o resto. A linha atual está em `raw-sql-except
 | `src/services/deal-duplicates.ts` | `runFrozenPairsSql` | WITH | (SQL dinâmico) |  | derivado_de_consulta, outro, parametro |
 | `src/services/demands.ts` | `ensureDemandTables` | OTHER | (SQL dinâmico) |  | outro |
 | `src/services/mcp/retention.ts` | `deleteInBatches` | OTHER | (SQL dinâmico) |  | parametro |
+| `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | OTHER | (SQL dinâmico) |  | outro |
+| `src/services/privacy/retention-backlog.ts` | `result` | OTHER | (SQL dinâmico) |  | outro |
 | `src/services/system-activity.ts` | `sweepInactiveActivitySessions` | WITH | `system_activity_sessions` |  | outro |
 | `src/services/tabulation-analytics.ts` | `getTabulationAnalytics` | WITH | `activity_events` |  | outro |
 | `src/services/tabulation-analytics.ts` | `getTabulationAnalytics` | WITH | `activity_events` |  | constante, outro |
