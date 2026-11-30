@@ -4,6 +4,10 @@
  * Quando não dá para mandar com botões (nenhum botão sobrou, ou o canal não é
  * Meta Cloud API) responde 200 `sent:false` com o texto/imagem para o frontend
  * cair no composer. Sessão de 24h fechada → 409 SESSION_CLOSED.
+ *
+ * `preview: true` só devolve texto/imagem/botões (janela de revisão do card).
+ * `text` é o texto revisado pelo consultor (1–1024 caracteres); os botões são
+ * sempre os do template — o corpo da requisição não consegue alterá-los.
  */
 
 import { NextResponse } from "next/server";
@@ -95,11 +99,43 @@ export async function POST(request: Request, ctx: Ctx) {
       title: b.label,
     }));
 
+    // Prévia para a janela de revisão: o mesmo texto/imagem/botões que sairiam,
+    // sem enviar nem abrir conversa.
+    if (body.preview === true) {
+      return NextResponse.json({
+        preview: true,
+        ...fallback,
+        buttons: (rendered?.buttons ?? []).map((b) => ({ label: b.label })),
+      });
+    }
+
     if (!rendered?.text || buttons.length === 0) {
       return NextResponse.json({ sent: false, reason: "NO_BUTTONS", ...fallback });
     }
-    // Corpo acima do limite da Meta: não tenta enviar (falharia); o frontend cai no composer.
-    if (rendered.text.length > MAX_INTERACTIVE_BODY) {
+
+    // Texto revisado pelo consultor. Os botões NUNCA vêm do corpo da requisição:
+    // são sempre os do template, montados acima.
+    let messageText = rendered.text;
+    if (typeof body.text === "string") {
+      const edited = body.text.trim();
+      if (!edited) {
+        return NextResponse.json(
+          { message: "Escreva o texto da mensagem antes de enviar." },
+          { status: 400 },
+        );
+      }
+      if (edited.length > MAX_INTERACTIVE_BODY) {
+        return NextResponse.json(
+          {
+            message: `A mensagem passa de ${MAX_INTERACTIVE_BODY} caracteres, o limite do WhatsApp para mensagem com botões.`,
+            code: "BODY_TOO_LONG",
+          },
+          { status: 400 },
+        );
+      }
+      messageText = edited;
+    } else if (messageText.length > MAX_INTERACTIVE_BODY) {
+      // Corpo acima do limite da Meta: não tenta enviar (falharia); o frontend cai no composer.
       return NextResponse.json({ sent: false, reason: "BODY_TOO_LONG", ...fallback });
     }
 
@@ -178,7 +214,7 @@ export async function POST(request: Request, ctx: Ctx) {
     const result = await sendInteractiveButtonsToConversation({
       conversationId,
       actor,
-      body: rendered.text,
+      body: messageText,
       buttons,
       headerImageUrl: rendered.imageUrl ?? null,
       channelId: requestedChannelId,

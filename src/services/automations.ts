@@ -7,6 +7,7 @@ export type { AutomationJobContext } from "@/lib/queue";
 import { prisma } from "@/lib/prisma";
 import { getOrgIdOrThrow } from "@/lib/request-context";
 import { normalizeActivityScheduleConfig } from "@/lib/activity-schedule-trigger";
+import { matchTagRoute, readTagRoutes } from "@/lib/automation-tag-routes";
 import { normalizeHoursBeforeExpiry } from "@/services/whatsapp-session-expiry";
 import {
   findFirstMessageStepIndex,
@@ -218,6 +219,9 @@ export function evaluateTrigger(
       return true;
     }
     case "tag_added": {
+      // Vários caminhos: dispara se a tag adicionada é uma das da lista.
+      const routes = readTagRoutes(cfg);
+      if (routes.length > 0) return matchTagRoute(routes, data) !== null;
       const tagId = readString(cfg, "tagId");
       const tagName = readString(cfg, "tagName");
       const dataTagId = readString(data, "tagId");
