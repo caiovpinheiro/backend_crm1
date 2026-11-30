@@ -292,17 +292,72 @@ describe("webhook Meta — clique em botão de produto (pm:)", () => {
     expect(mocks.onInboundMessageForAi).not.toHaveBeenCalled();
   });
 
-  it("automação pausada aguardando resposta NÃO é retomada pelo clique", async () => {
+  it("automação pausada em outro canal: não é retomada nem reaberta; clique vai ao ticket do canal que recebeu", async () => {
     mocks.contactHasPausedAutomation.mockResolvedValue(true);
-    mocks.pausedAutomationConversationId.mockResolvedValue("conv-1");
+    mocks.pausedAutomationConversationId.mockResolvedValue("conv-paused");
+    mocks.prisma.conversation.findFirst.mockImplementation(
+      async (args: { where?: { id?: string } }) =>
+        args?.where?.id === "conv-paused"
+          ? { ...CONVERSATION, id: "conv-paused", channelId: "ch-other", status: "RESOLVED" }
+          : CONVERSATION,
+    );
 
     await processMetaWebhookPayload(interactiveBody("pm:b1:p1:d1"), { metaWebhookEventId: null });
 
     expect(mocks.handleProductButtonClick).toHaveBeenCalledTimes(1);
+    expect(mocks.handleProductButtonClick.mock.calls[0][0]).toMatchObject({
+      conversationId: "conv-1",
+    });
+    expect(
+      mocks.prisma.conversation.update.mock.calls.some(
+        (c) => (c[0] as { where?: { id?: string } }).where?.id === "conv-paused",
+      ),
+    ).toBe(false);
     expect(mocks.processSalesbotMessage).not.toHaveBeenCalled();
     expect(mocks.ensureInboundAiAttendance).not.toHaveBeenCalled();
     expect(mocks.fireTrigger).not.toHaveBeenCalledWith("message_received", expect.anything());
     expect(mocks.onInboundMessageForAi).not.toHaveBeenCalled();
+  });
+
+  it("distribuição adiada roda depois do clique", async () => {
+    mocks.contactHasPausedAutomation.mockResolvedValue(true);
+    const order: string[] = [];
+    mocks.handleProductButtonClick.mockImplementation(async () => {
+      order.push("click");
+      return { handled: true, actionsRun: [], errors: [] };
+    });
+    mocks.maybeDistribute.mockImplementation(async () => {
+      order.push("distribute");
+    });
+
+    await processMetaWebhookPayload(interactiveBody("pm:b1:p1:d1"), { metaWebhookEventId: null });
+
+    expect(order).toEqual(["click", "distribute"]);
+    expect(mocks.maybeDistribute).toHaveBeenCalledWith({
+      conversationId: "conv-1",
+      contactId: "contact-1",
+      assignedToId: null,
+    });
+  });
+
+  it("quick-reply de template (type button) com payload pm: não é interceptado", async () => {
+    const body = interactiveBody("x");
+    const msg = body.entry[0].changes[0].value.messages[0] as Record<string, unknown>;
+    msg.type = "button";
+    delete msg.interactive;
+    msg.button = { payload: "pm:a:b:c", text: "Ver" };
+
+    await processMetaWebhookPayload(body, { metaWebhookEventId: null });
+
+    expect(mocks.handleProductButtonClick).not.toHaveBeenCalled();
+    expect(mocks.processSalesbotMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("list_reply com id pm: não é interceptado", async () => {
+    await processMetaWebhookPayload(interactiveBody("pm:a:b:c", "list_reply"), {
+      metaWebhookEventId: null,
+    });
+    expect(mocks.handleProductButtonClick).not.toHaveBeenCalled();
   });
 
   it("falha em handleProductButtonClick não derruba o processamento do webhook", async () => {
