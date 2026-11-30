@@ -4355,6 +4355,8 @@ describe("registro de decisão (E1.4)", () => {
     expect(d.modelInfluenced).toBe(false);
     expect(d.propensity).toEqual({ kind: "deterministic", value: 1 });
     expect(d.observations).toContainEqual({ key: "sentiment", origin: "inference", source: "keywords", independentOfReply: true, ref: "angry" });
+    // A resposta que o modelo propôs foi trocada pela transferência: fica como descarte de estratégia.
+    expect(d.discarded).toContainEqual({ kind: "strategy", type: "reply", reason: "sentiment_handoff", layer: "engine_policy" });
   });
 
   it("detecção de sentimento desligada não grava observação de sentimento", async () => {
