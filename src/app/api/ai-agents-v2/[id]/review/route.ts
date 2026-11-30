@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { requireAuth, requirePermission, runInSessionContext } from "@/lib/auth-helpers";
-import { currentReviewConfigHash, listConfigReviews, startConfigReview } from "@/services/ai-v2/config-review";
+import { currentReviewConfig, currentReviewConfigHash, listConfigReviews, markProtectedSuggestions, startConfigReview } from "@/services/ai-v2/config-review";
 import { getLogger } from "@/lib/logger";
 
 const log = getLogger("api/ai-agents-v2/[id]/review");
@@ -18,8 +18,9 @@ export async function GET(_request: Request, { params }: Params) {
   return runInSessionContext(r.session, async () => {
     try {
       const orgId = r.session.user.organizationId!;
-      const [runs, currentConfigHash] = await Promise.all([listConfigReviews(orgId, id), currentReviewConfigHash(orgId, id)]);
-      return NextResponse.json({ runs, currentConfigHash });
+      const [runs, currentConfigHash, config] = await Promise.all([listConfigReviews(orgId, id), currentReviewConfigHash(orgId, id), currentReviewConfig(orgId, id)]);
+      // Campos protegidos que cada sugestão tocaria, pela configuração de hoje (E0.7d).
+      return NextResponse.json({ runs: runs.map((run) => markProtectedSuggestions(run, config)), currentConfigHash });
     } catch (err) {
       log.error({ err }, "[GET /api/ai-agents-v2/[id]/review]");
       return NextResponse.json({ message: err instanceof Error ? err.message : "Erro ao listar as revisões." }, { status: 500 });

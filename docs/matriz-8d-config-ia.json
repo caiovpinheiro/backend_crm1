@@ -68,6 +68,7 @@
     "src/app/api/activities/[id]/comments/route.test.ts",
     "src/app/api/activities/alerts/[activityId]/route.test.ts",
     "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
+    "src/app/api/ai-agents-v2/[id]/review/[runId]/route.test.ts",
     "src/app/api/ai-agents-v2/[id]/route.test.ts",
     "src/app/api/ai-agents-v2/catalogs/route.test.ts",
     "src/app/api/ai-agents-v2/route.test.ts",
@@ -245,6 +246,7 @@
     "src/services/ai-v2/__tests__/agents-publish.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-publish.test.ts",
     "src/services/ai-v2/__tests__/calendar-config.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
@@ -367,6 +369,7 @@
     "src/services/__tests__/painel-volume-partition.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/scheduled-messages-worker.claim.test.ts"
@@ -403,6 +406,7 @@
     "src/services/ai-v2/__tests__/agent-resolver.test.ts",
     "src/services/ai-v2/__tests__/agents-list.test.ts",
     "src/services/ai-v2/__tests__/agents-publish.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/publish-guard.test.ts"
    ],
@@ -472,6 +476,8 @@
     "src/services/ai-v2/__tests__/calendar-import.test.ts",
     "src/services/ai-v2/__tests__/checker-round3.test.ts",
     "src/services/ai-v2/__tests__/claim-check.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
     "src/services/ai-v2/__tests__/cost-guard.test.ts",
@@ -580,6 +586,7 @@
    ],
    "testes": [
     "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
+    "src/app/api/ai-agents-v2/[id]/review/[runId]/route.test.ts",
     "src/app/api/ai-agents-v2/[id]/route.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
@@ -590,6 +597,7 @@
     "src/services/ai-v2/__tests__/agents-publish.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-publish.test.ts",
     "src/services/ai-v2/__tests__/calendar-config.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
@@ -629,7 +637,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/publish/route.test.ts, src/app/api/ai-agents-v2/[id]/route.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/publish/route.test.ts, src/app/api/ai-agents-v2/[id]/review/[runId]/route.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -1965,6 +1973,7 @@
    "testes": [
     "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
@@ -2042,6 +2051,7 @@
    "testes": [
     "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
@@ -2114,6 +2124,7 @@
    "testes": [
     "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
@@ -2173,6 +2184,7 @@
     "log"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
@@ -2199,7 +2211,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-patch.test.ts, src/services/ai-v2/__tests__/config-policy.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -2223,6 +2235,7 @@
     "log"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/engine-support.test.ts",
@@ -2243,7 +2256,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-policy.test.ts, src/services/ai-v2/__tests__/config-review.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/config-policy.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -2270,6 +2283,8 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/actions-report.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
@@ -2295,7 +2310,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-report.test.ts, src/services/ai-v2/__tests__/config-policy.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-report.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -2316,7 +2331,10 @@
     "log"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
@@ -2329,7 +2347,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-policy.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -2481,7 +2499,10 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
@@ -2493,7 +2514,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-policy.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -2515,7 +2536,10 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
@@ -2527,7 +2551,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions.test.ts, src/services/ai-v2/__tests__/config-policy.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -2542,6 +2566,8 @@
    "leitores": [],
    "papeis": [],
    "testes": [
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts"
@@ -2567,6 +2593,8 @@
    "leitores": [],
    "papeis": [],
    "testes": [
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts"
@@ -2752,6 +2780,7 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts"
    ],
@@ -2761,7 +2790,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/llm.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -3528,6 +3557,7 @@
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/handoff-department.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -3683,8 +3713,10 @@
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/email-rules-proactive-kill-switch.test.ts",
     "src/services/ai-v2/__tests__/claim-check.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
     "src/services/ai-v2/__tests__/deal-selection.test.ts",
@@ -3774,8 +3806,10 @@
     "src/lib/webchat/s2s/__tests__/ingress.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/email-rules-proactive-kill-switch.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
     "src/services/ai-v2/__tests__/deal-selection.test.ts",
@@ -3852,8 +3886,10 @@
     "src/lib/webchat/__tests__/automation-conditions.test.ts",
     "src/lib/webchat/s2s/__tests__/ingress.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
     "src/services/ai-v2/__tests__/deal-selection.test.ts",
@@ -3944,7 +3980,10 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/grounding-sources.test.ts",
@@ -3967,7 +4006,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-policy.test.ts, src/services/ai-v2/__tests__/config-validators.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -4606,6 +4645,7 @@
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-publish.integration.test.ts",
     "src/services/ai-v2/__tests__/audit.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
@@ -4681,6 +4721,7 @@
    "testes": [
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-publish.integration.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
@@ -4739,6 +4780,7 @@
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
@@ -5234,6 +5276,7 @@
    ],
    "testes": [
     "src/lib/mcp/mcp.integration.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/summary-state-io.test.ts"
@@ -5244,7 +5287,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/mcp/mcp.integration.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/mcp/mcp.integration.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -6279,6 +6322,7 @@
     "prompt"
    ],
    "testes": [
+    "src/app/api/ai-agents-v2/[id]/review/[runId]/route.test.ts",
     "src/app/api/conversations/[id]/attachments/route.test.ts",
     "src/app/api/storage/[...path]/route.test.ts",
     "src/app/api/whatsapp-groups/[id]/media/__tests__/route.test.ts",
@@ -6311,6 +6355,7 @@
     "src/services/__tests__/whatsapp-group-media.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
@@ -6342,7 +6387,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/[id]/attachments/route.test.ts, src/app/api/storage/[...path]/route.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/review/[runId]/route.test.ts, src/app/api/conversations/[id]/attachments/route.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -6913,7 +6958,10 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
@@ -6925,7 +6973,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions.test.ts, src/services/ai-v2/__tests__/config-policy.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -6947,7 +6995,10 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
@@ -6959,7 +7010,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions.test.ts, src/services/ai-v2/__tests__/config-policy.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -6974,6 +7025,8 @@
    "leitores": [],
    "papeis": [],
    "testes": [
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts"
@@ -6999,6 +7052,8 @@
    "leitores": [],
    "papeis": [],
    "testes": [
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts"
@@ -7166,6 +7221,7 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts"
    ],
@@ -7175,7 +7231,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/llm.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -7642,6 +7698,7 @@
    ],
    "testes": [
     "src/lib/cache/version-invalidation.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/assertions.ts",
     "src/services/ai-v2/__tests__/regression-corpus/contract.ts",
@@ -7654,7 +7711,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/cache/version-invalidation.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/cache/version-invalidation.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -7673,6 +7730,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/assertions.ts",
     "src/services/ai-v2/__tests__/regression-corpus/contract.ts",
@@ -7684,7 +7742,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/regression-corpus/assertions.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-patch.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -7731,6 +7789,7 @@
     "src/services/__tests__/automation-trigger-fastpath.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -7776,6 +7835,7 @@
     "src/services/__tests__/automation-trigger-fastpath.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -8024,6 +8084,7 @@
    "leitores": [],
    "papeis": [],
    "testes": [
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts"
    ],
@@ -8273,6 +8334,10 @@
     "prompt"
    ],
    "testes": [
+    "src/app/api/ai-agents-v2/[id]/review/[runId]/route.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
     "src/services/ai-v2/__tests__/deal-selection.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
@@ -8291,7 +8356,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/context.test.ts, src/services/ai-v2/__tests__/deal-selection.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/review/[runId]/route.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -8320,6 +8385,7 @@
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-list.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
     "src/services/ai-v2/__tests__/deal-selection.test.ts",
@@ -8448,6 +8514,9 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/cost-guard.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts"
    ],
@@ -8457,7 +8526,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/cost-guard.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -8476,6 +8545,9 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/cost-guard.test.ts"
    ],
    "1_existencia": {
@@ -8484,7 +8556,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/cost-guard.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -8503,6 +8575,8 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/cost-guard.test.ts"
    ],
    "1_existencia": {
@@ -8511,7 +8585,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/cost-guard.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/config-review.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -8553,6 +8627,8 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts"
    ],
    "1_existencia": {
@@ -8561,7 +8637,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-patch.test.ts, src/services/ai-v2/__tests__/config-review.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -8584,7 +8660,10 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
@@ -8596,7 +8675,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-policy.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -8617,7 +8696,10 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts"
    ],
@@ -8627,7 +8709,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-policy.test.ts, src/services/ai-v2/__tests__/llm.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -8648,6 +8730,7 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts"
@@ -8658,7 +8741,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-policy.test.ts, src/services/ai-v2/__tests__/llm.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/config-policy.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -8679,7 +8762,10 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts"
    ],
@@ -8689,7 +8775,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-policy.test.ts, src/services/ai-v2/__tests__/llm.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -8708,6 +8794,8 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts"
    ],
    "1_existencia": {
@@ -8716,7 +8804,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/llm.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-patch.test.ts, src/services/ai-v2/__tests__/config-review.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Parcial",
@@ -8735,6 +8823,8 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts"
    ],
    "1_existencia": {
@@ -8743,7 +8833,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/llm.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-patch.test.ts, src/services/ai-v2/__tests__/config-review.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Parcial",
@@ -8856,7 +8946,9 @@
     "decisao"
    ],
    "testes": [
-    "src/services/ai-v2/__tests__/actions-executors.test.ts"
+    "src/services/ai-v2/__tests__/actions-executors.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -8864,7 +8956,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-executors.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-executors.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -8891,6 +8983,7 @@
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-resolver.test.ts",
     "src/services/ai-v2/__tests__/agents-list.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/reset-total.test.ts",
@@ -10408,7 +10501,9 @@
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
     "src/services/ai-v2/__tests__/deal-selection.test.ts",
@@ -10859,7 +10954,9 @@
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/grounding-sources.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -11385,6 +11482,7 @@
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/handoff-department.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -11551,6 +11649,9 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts"
    ],
@@ -11560,7 +11661,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-validators.test.ts, src/services/ai-v2/__tests__/llm.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Parcial",
@@ -11579,6 +11680,8 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/grounding.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts"
    ],
@@ -11588,7 +11691,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/grounding.test.ts, src/services/ai-v2/__tests__/llm.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-patch.test.ts, src/services/ai-v2/__tests__/config-review.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -13423,6 +13526,7 @@
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
+    "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -16062,6 +16166,7 @@
     "src/services/__tests__/painel-volume-partition.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/scheduled-messages-worker.claim.test.ts"
@@ -16247,6 +16352,7 @@
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-publish.integration.test.ts",
     "src/services/ai-v2/__tests__/audit.test.ts",
+    "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
