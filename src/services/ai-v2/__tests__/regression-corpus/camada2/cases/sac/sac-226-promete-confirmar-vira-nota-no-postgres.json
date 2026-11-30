@@ -1,0 +1,12 @@
+{
+  "id": "sac-226-promete-confirmar-vira-nota-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Resposta promete confirmar sem transferir: vira nota para a equipe (Postgres real)",
+  "replays": "sac-026-promete-confirmar-vira-nota",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

@@ -1,0 +1,12 @@
+{
+  "id": "comercial-201-consulta-produtos-no-postgres",
+  "layer": 2,
+  "operation": "comercial",
+  "title": "Consulta ao catálogo antes de responder (Postgres real)",
+  "replays": "comercial-001-consulta-produtos",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

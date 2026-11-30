@@ -1,0 +1,49 @@
+[
+  {
+    "outcome": "reply",
+    "sentMessages": 1,
+    "handoff": null,
+    "closed": false,
+    "error": null,
+    "executedActions": [],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [],
+      "discarded": []
+    },
+    "tools": [],
+    "offeredTools": null,
+    "lookups": [],
+    "guards": [],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "regra",
+      "entrada"
+    ],
+    "stage": "identifying",
+    "owner": "agente",
+    "profile": "support",
+    "promptSections": null,
+    "collectedKeys": [],
+    "onboarding": null,
+    "appliedRuleId": null,
+    "themeId": null,
+    "modelCalls": [],
+    "defaultedCalls": [],
+    "facts": {
+      "source": "production"
+    },
+    "effects": {
+      "handoffCalls": 0,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.create"
+      ]
+    },
+    "unscriptedCalls": []
+  }
+]

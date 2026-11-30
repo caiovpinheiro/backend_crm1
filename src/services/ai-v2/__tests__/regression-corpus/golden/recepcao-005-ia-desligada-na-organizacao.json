@@ -1,0 +1,44 @@
+[
+  {
+    "outcome": "error",
+    "sentMessages": 0,
+    "handoff": null,
+    "closed": false,
+    "error": "AI attendance disabled",
+    "executedActions": [],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [],
+      "discarded": []
+    },
+    "tools": [],
+    "offeredTools": null,
+    "lookups": [],
+    "guards": [
+      "parada: Turno encerrado sem resposta: AI attendance disabled"
+    ],
+    "steps": [
+      "entrada",
+      "agente",
+      "parada"
+    ],
+    "stage": "idle",
+    "owner": "agente",
+    "profile": "support",
+    "promptSections": null,
+    "collectedKeys": [],
+    "onboarding": null,
+    "appliedRuleId": null,
+    "themeId": null,
+    "modelCalls": [],
+    "defaultedCalls": [],
+    "facts": {},
+    "effects": {
+      "handoffCalls": 0,
+      "dealsCreated": 0,
+      "distributions": 1,
+      "dbWrites": []
+    },
+    "unscriptedCalls": []
+  }
+]

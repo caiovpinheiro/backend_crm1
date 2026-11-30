@@ -1,0 +1,12 @@
+{
+  "id": "sac-214-pos-encerramento-cortesia-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Agradecimento depois do encerramento (Postgres real)",
+  "replays": "sac-014-pos-encerramento-cortesia",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

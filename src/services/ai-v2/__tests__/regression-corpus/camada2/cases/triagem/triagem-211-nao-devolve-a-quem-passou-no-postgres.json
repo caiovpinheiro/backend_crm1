@@ -1,0 +1,13 @@
+{
+  "id": "triagem-211-nao-devolve-a-quem-passou-no-postgres",
+  "layer": 2,
+  "operation": "triagem",
+  "title": "Recebida do comercial, o assunto mandaria de volta: vai para o destino padrão (Postgres real)",
+  "replays": "triagem-011-nao-devolve-a-quem-passou",
+  "components": [
+    "banco",
+    "estado",
+    "cadeia-destino"
+  ],
+  "allowedDifferences": []
+}

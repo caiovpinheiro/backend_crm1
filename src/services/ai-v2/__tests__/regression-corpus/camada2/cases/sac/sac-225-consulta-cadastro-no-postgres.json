@@ -1,0 +1,12 @@
+{
+  "id": "sac-225-consulta-cadastro-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Cliente com mais de um negócio: consulta ao cadastro (Postgres real)",
+  "replays": "sac-025-consulta-cadastro",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

@@ -1,0 +1,13 @@
+{
+  "id": "sac-232-teto-de-tokens-transfere-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Teto diário de tokens já estourado: transfere sem chamar o modelo (Postgres real)",
+  "replays": "sac-032-teto-de-tokens-transfere",
+  "components": [
+    "banco",
+    "estado",
+    "teto-de-custo"
+  ],
+  "allowedDifferences": []
+}

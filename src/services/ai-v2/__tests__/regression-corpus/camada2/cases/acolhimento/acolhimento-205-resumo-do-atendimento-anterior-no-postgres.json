@@ -1,0 +1,13 @@
+{
+  "id": "acolhimento-205-resumo-do-atendimento-anterior-no-postgres",
+  "layer": 2,
+  "operation": "acolhimento",
+  "title": "Resumo do atendimento anterior entra no contexto do turno (Postgres real)",
+  "replays": "acolhimento-005-resumo-do-atendimento-anterior",
+  "components": [
+    "banco",
+    "estado",
+    "resumo-leitura"
+  ],
+  "allowedDifferences": []
+}
