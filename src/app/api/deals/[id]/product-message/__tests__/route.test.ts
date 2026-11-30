@@ -5,12 +5,16 @@ const m = vi.hoisted(() => ({
     deal: { findUnique: vi.fn() },
     dealProduct: { findFirst: vi.fn() },
     conversation: { findMany: vi.fn() },
+    channel: { findFirst: vi.fn() },
   },
   render: vi.fn(),
   send: vi.fn(),
   ensure: vi.fn(),
   getConversationLite: vi.fn(),
   getConversationSession: vi.fn(),
+  getContactChannelSession: vi.fn(),
+  pick: vi.fn(),
+  resolveDefault: vi.fn(),
 }));
 
 vi.mock("@/lib/api-auth", () => ({
@@ -26,15 +30,16 @@ vi.mock("@/lib/rate-limit", () => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: m.prisma }));
 vi.mock("@/lib/deal-send-conversation", () => ({
-  pickDealSendConversation: () => ({ action: "reuse", conversationId: "c1" }),
+  pickDealSendConversation: m.pick,
 }));
 vi.mock("@/services/whatsapp-conversation", () => ({
   ensureWhatsAppConversationForContact: m.ensure,
+  resolveDefaultWhatsAppChannel: m.resolveDefault,
 }));
 vi.mock("@/services/conversations", () => ({ getConversationLite: m.getConversationLite }));
 vi.mock("@/lib/channel-session", () => ({
   getConversationSession: m.getConversationSession,
-  getContactChannelSession: vi.fn(),
+  getContactChannelSession: m.getContactChannelSession,
 }));
 vi.mock("@/services/product-messages", () => ({ renderProductMessageForProduct: m.render }));
 vi.mock("@/services/outbound-messaging", () => ({
@@ -69,11 +74,16 @@ beforeEach(() => {
   m.prisma.deal.findUnique.mockResolvedValue({ id: "d1", contactId: "ct1" });
   m.prisma.dealProduct.findFirst.mockResolvedValue({ id: "dp1" });
   m.prisma.conversation.findMany.mockResolvedValue([]);
+  m.prisma.channel.findFirst.mockImplementation(async (a: { where: { id: string } }) => ({ id: a.where.id }));
   m.getConversationLite.mockResolvedValue({
     id: "c1",
     channelRef: { provider: "META_CLOUD_API" },
   });
   m.getConversationSession.mockResolvedValue({ active: true });
+  m.getContactChannelSession.mockResolvedValue({ active: true });
+  m.pick.mockReturnValue({ action: "reuse", conversationId: "c1" });
+  m.resolveDefault.mockResolvedValue({ id: "ch-default", name: "Default" });
+  m.ensure.mockResolvedValue({ status: "created", conversationId: "c1" });
   m.render.mockResolvedValue(rendered());
   m.send.mockResolvedValue({ ok: true, conversationId: "c1", message: { id: "msg1" } });
 });
@@ -119,6 +129,43 @@ describe("POST /api/deals/:id/product-message", () => {
     const res = await POST(req({ productId: "p1" }), ctx);
     expect(await res.json()).toMatchObject({ sent: false, reason: "CHANNEL_UNSUPPORTED", text: "Texto do curso" });
     expect(m.send).not.toHaveBeenCalled();
+  });
+
+  it("sem conversa aberta e sessão fechada: 409 antes de abrir ticket", async () => {
+    m.pick.mockReturnValue({ action: "ensure", channelId: null });
+    m.getContactChannelSession.mockResolvedValue({ active: false });
+    const res = await POST(req({ productId: "p1" }), ctx);
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("SESSION_CLOSED");
+    expect(m.getContactChannelSession).toHaveBeenCalledWith("ct1", "ch-default");
+    expect(m.ensure).not.toHaveBeenCalled();
+    expect(m.send).not.toHaveBeenCalled();
+  });
+
+  it("sem conversa aberta, canal pedido e sessão aberta: abre ticket e envia", async () => {
+    m.pick.mockReturnValue({ action: "ensure", channelId: "ch9" });
+    const res = await POST(req({ productId: "p1", channelId: "ch9" }), ctx);
+    expect(res.status).toBe(200);
+    expect(m.getContactChannelSession).toHaveBeenCalledWith("ct1", "ch9");
+    expect(m.ensure).toHaveBeenCalledWith("ct1", { channelId: "ch9" });
+    expect(m.send).toHaveBeenCalled();
+  });
+
+  it("corpo renderizado com mais de 1024 caracteres: sent:false BODY_TOO_LONG, nada enviado", async () => {
+    const long = "a".repeat(1025);
+    m.render.mockResolvedValue(rendered({ text: long }));
+    const res = await POST(req({ productId: "p1" }), ctx);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      sent: false,
+      reason: "BODY_TOO_LONG",
+      text: long,
+      imageUrl: "https://img/p.png",
+      imageMime: "image/png",
+      imageName: "p.png",
+    });
+    expect(m.send).not.toHaveBeenCalled();
+    expect(m.ensure).not.toHaveBeenCalled();
   });
 
   it("produto fora do negócio: 404", async () => {

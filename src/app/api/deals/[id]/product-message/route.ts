@@ -9,7 +9,7 @@
 import { NextResponse } from "next/server";
 
 import { authenticateApiRequest, runWithApiUserContext } from "@/lib/api-auth";
-import { getConversationSession } from "@/lib/channel-session";
+import { getContactChannelSession, getConversationSession } from "@/lib/channel-session";
 import { pickDealSendConversation } from "@/lib/deal-send-conversation";
 import { prisma } from "@/lib/prisma";
 import { withRateLimit } from "@/lib/rate-limit";
@@ -20,9 +20,20 @@ import {
 } from "@/services/outbound-messaging";
 import { buildButtonReplyId } from "@/services/product-message-buttons";
 import { renderProductMessageForProduct } from "@/services/product-messages";
-import { ensureWhatsAppConversationForContact } from "@/services/whatsapp-conversation";
+import {
+  ensureWhatsAppConversationForContact,
+  resolveDefaultWhatsAppChannel,
+} from "@/services/whatsapp-conversation";
 
 type Ctx = { params: Promise<{ id: string }> };
+
+/** Limite do corpo de mensagem interativa da Meta. */
+const MAX_INTERACTIVE_BODY = 1024;
+
+const SESSION_CLOSED_BODY = {
+  message: "Sessão de 24h encerrada neste canal. Envie um template.",
+  code: "SESSION_CLOSED",
+} as const;
 
 const num = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isFinite(v) ? v : undefined;
@@ -87,6 +98,10 @@ export async function POST(request: Request, ctx: Ctx) {
     if (!rendered?.text || buttons.length === 0) {
       return NextResponse.json({ sent: false, reason: "NO_BUTTONS", ...fallback });
     }
+    // Corpo acima do limite da Meta: não tenta enviar (falharia); o frontend cai no composer.
+    if (rendered.text.length > MAX_INTERACTIVE_BODY) {
+      return NextResponse.json({ sent: false, reason: "BODY_TOO_LONG", ...fallback });
+    }
 
     const requestedChannelId =
       typeof body.channelId === "string" && body.channelId.trim() ? body.channelId.trim() : null;
@@ -104,6 +119,25 @@ export async function POST(request: Request, ctx: Ctx) {
           take: 5,
         });
     const choice = pickDealSendConversation({ channelId: requestedChannelId, active });
+    // Sem ticket reaproveitável: confere a janela de 24h ANTES de abrir um ticket,
+    // senão um 409 deixaria um ticket OPEN vazio e sem responsável.
+    if (choice.action !== "reuse" && !authResult.viaToken) {
+      // Mesmo canal que `ensureWhatsAppConversationForContact` vai usar: o pedido,
+      // se for Meta Cloud API; senão o padrão da org.
+      const preferred = choice.channelId
+        ? await prisma.channel.findFirst({
+            where: { id: choice.channelId, type: "WHATSAPP", provider: "META_CLOUD_API" },
+            select: { id: true },
+          })
+        : null;
+      const targetChannelId = preferred?.id ?? (await resolveDefaultWhatsAppChannel())?.id ?? null;
+      if (targetChannelId) {
+        const session = await getContactChannelSession(deal.contactId, targetChannelId);
+        if (!session.active) {
+          return NextResponse.json(SESSION_CLOSED_BODY, { status: 409 });
+        }
+      }
+    }
     const ensured =
       choice.action === "reuse"
         ? { status: "already_ok" as const, conversationId: choice.conversationId }
@@ -129,13 +163,7 @@ export async function POST(request: Request, ctx: Ctx) {
     if (!authResult.viaToken) {
       const session = await getConversationSession(conv);
       if (!session.active) {
-        return NextResponse.json(
-          {
-            message: "Sessão de 24h encerrada neste canal. Envie um template.",
-            code: "SESSION_CLOSED",
-          },
-          { status: 409 },
-        );
+        return NextResponse.json(SESSION_CLOSED_BODY, { status: 409 });
       }
     }
 
