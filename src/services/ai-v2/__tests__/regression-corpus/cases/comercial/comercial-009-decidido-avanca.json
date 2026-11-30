@@ -1,0 +1,151 @@
+{
+  "id": "comercial-009-decidido-avanca",
+  "layer": 1,
+  "operation": "comercial",
+  "agent": "Comercial Exemplo",
+  "title": "Decidido: avança o negócio e envia o formulário de cadastro",
+  "covers": [
+    "venda:decidido",
+    "acao:move_stage",
+    "acao:send_whatsapp_flow"
+  ],
+  "agentConfig": {
+    "tone": "Consultivo",
+    "conversationProfile": "sales",
+    "allowedMessageModelIds": [
+      "modelo-condicao"
+    ],
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "create_deal"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "distribution_rule",
+        "id": "regra-vendedores"
+      },
+      "message": "Vou chamar um consultor.",
+      "humanRequestKeywords": [
+        "vendedor"
+      ]
+    },
+    "groundingCheck": "rules",
+    "enabledTools": [
+      "search_products",
+      "move_stage",
+      "add_tag"
+    ],
+    "actionOptions": {
+      "tags": [
+        "interessado"
+      ],
+      "stageIds": [
+        "etapa-proposta"
+      ]
+    },
+    "productPolicy": {
+      "enabled": true,
+      "maxItems": 3,
+      "showPrice": false,
+      "showConditions": false,
+      "showImage": false,
+      "showLink": false,
+      "citableFields": [],
+      "allowedProductIds": [
+        "produto-1"
+      ],
+      "sendCard": true
+    },
+    "allowedFlowIds": [
+      "flow-cadastro"
+    ],
+    "contextFields": {
+      "contact": [
+        {
+          "key": "cidade",
+          "label": "Cidade",
+          "permissions": [
+            "read",
+            "write"
+          ]
+        }
+      ],
+      "deal": []
+    },
+    "scheduling": {
+      "enabled": true,
+      "maxDaysAhead": 7
+    }
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Oportunidade Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [
+    {
+      "from": "cliente",
+      "text": "Oi, queria umas informações",
+      "minutesAgo": 6
+    },
+    {
+      "from": "agente",
+      "text": "Claro! O que você procura?",
+      "minutesAgo": 5
+    }
+  ],
+  "turns": [
+    {
+      "message": "Quero contratar o Plano Exemplo, como faço?",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Ótima escolha! Preencha o formulário para seguirmos.",
+              "collected": {
+                "motivo": "contratar"
+              },
+              "actions": [
+                {
+                  "type": "move_stage",
+                  "stageId": "etapa-proposta"
+                },
+                {
+                  "type": "send_whatsapp_flow",
+                  "flowId": "flow-cadastro"
+                }
+              ],
+              "reason": "decidido"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "executedActions": [
+          "move_stage",
+          "send_whatsapp_flow"
+        ],
+        "collectedKeys": {
+          "includes": [
+            "motivo"
+          ]
+        },
+        "reserved": {
+          "readiness": "alta",
+          "nextStep": "cadastro"
+        }
+      }
+    }
+  ]
+}

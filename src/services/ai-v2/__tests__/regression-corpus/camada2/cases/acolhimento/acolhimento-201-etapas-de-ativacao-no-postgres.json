@@ -1,0 +1,12 @@
+{
+  "id": "acolhimento-201-etapas-de-ativacao-no-postgres",
+  "layer": 2,
+  "operation": "acolhimento",
+  "title": "Etapas de ativação concluídas em sequência; depois segue o atendimento normal (Postgres real)",
+  "replays": "acolhimento-001-etapas-de-ativacao",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

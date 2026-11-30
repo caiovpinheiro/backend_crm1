@@ -1,0 +1,12 @@
+{
+  "id": "comercial-208-indeciso-vai-pensar-no-postgres",
+  "layer": 2,
+  "operation": "comercial",
+  "title": "Indeciso diz que vai pensar: sem pressão, retomada agendada (Postgres real)",
+  "replays": "comercial-008-indeciso-vai-pensar",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

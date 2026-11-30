@@ -1,0 +1,12 @@
+{
+  "id": "sac-212-limite-sem-sentido-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Limite de mensagens sem sentido transfere (Postgres real)",
+  "replays": "sac-012-limite-sem-sentido",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

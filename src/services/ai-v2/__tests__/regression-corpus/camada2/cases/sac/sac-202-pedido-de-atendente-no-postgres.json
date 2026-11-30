@@ -1,0 +1,12 @@
+{
+  "id": "sac-202-pedido-de-atendente-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Cliente pede atendente: o modelo transfere e a causa vira pedido de atendente (Postgres real)",
+  "replays": "sac-002-pedido-de-atendente",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}
