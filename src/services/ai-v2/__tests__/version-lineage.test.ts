@@ -95,9 +95,10 @@ describe("completeLineageFacts (gravação do log)", () => {
   it("o que o motor anotou no turno vale e não é consultado de novo", async () => {
     const db = fakeDb({});
     const loadedVersion = { schemaVersion: 1, agentId: "a1", versionId: "v2", versionNumber: 2, match: "exact", latestVersionNumber: 2, basis: "loaded_in_turn" };
-    const facts: Record<string, unknown> = { source: "production", loadedVersion };
+    const decisionOperation = { key: "support", basis: "missing_profile_defaulted" };
+    const facts: Record<string, unknown> = { source: "production", loadedVersion, decisionOperation };
     await completeLineageFacts(facts, "a1", "org-1", db);
-    expect(facts).toEqual({ source: "production", sourceBasis: "turn", loadedVersion });
+    expect(facts).toEqual({ source: "production", sourceBasis: "turn", loadedVersion, decisionOperation });
     expect(db.aIAgentConfig.findFirst).not.toHaveBeenCalled();
   });
 
@@ -109,6 +110,7 @@ describe("completeLineageFacts (gravação do log)", () => {
     expect(facts.source).toBe("test");
     expect(facts.sourceBasis).toBe("agent_config_at_log");
     expect(facts.loadedVersion).toMatchObject({ agentId: "a1", versionId: "v9", match: "exact", basis: "resolved_at_log" });
+    expect(facts.decisionOperation).toEqual({ key: "support", basis: "missing_profile_defaulted" });
   });
 
   it("sem conseguir ler a configuração: rótulo teste (nunca entra como produção) e versão lookup_failed", async () => {
@@ -118,6 +120,7 @@ describe("completeLineageFacts (gravação do log)", () => {
     expect(facts.source).toBe("test");
     expect(facts.sourceBasis).toBe("fallback_unresolved");
     expect(facts.loadedVersion).toMatchObject({ match: "lookup_failed", basis: "resolved_at_log", versionId: null });
+    expect(facts.decisionOperation).toEqual({ key: "unresolved", basis: "unresolved" });
   });
 
   it("agente de outra organização não é lido", async () => {
