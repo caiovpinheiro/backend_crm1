@@ -18,6 +18,7 @@ import {
 import { anthropicKeyFields, openaiKeyFields } from "@/services/ai-v2/agent-key";
 import { getLogger } from "@/lib/logger";
 import { agentVoiceKeyHint, saveAgentVoiceKey, voiceKeyFields } from "./voice";
+import { AUDIT_EVENTS, findActiveBreakGlass, writeConfigAudit, writeConfigAuditSafe, type AuditDiffEntry } from "./publish-guard";
 
 const log = getLogger("ai-v2.agents");
 
@@ -224,7 +225,7 @@ export class DraftConflictError extends Error {
 }
 
 /** Versão atual do rascunho (0 quando a coluna ainda não existe). */
-async function currentDraftVersion(id: string): Promise<number> {
+export async function currentDraftVersion(id: string): Promise<number> {
   try {
     const rows = await (prisma as any).$queryRawUnsafe(`SELECT "draftVersion" FROM "ai_agent_configs" WHERE id = $1`, id);
     return Number(rows?.[0]?.draftVersion ?? 0) || 0;
@@ -373,34 +374,64 @@ export class ActivationNeedsChannelError extends Error {
   }
 }
 
-export async function updateV2Agent(id: string, organizationId: string, input: { name?: string; active?: boolean; config?: unknown; openaiApiKey?: string | null; anthropicApiKey?: string | null; voiceApiKey?: string | null; confirmAnyChannel?: boolean }): Promise<{ id: string; config: V2AgentConfig }> {
-  let config: V2AgentConfig | undefined;
-  if (input.config !== undefined) {
-    const validated = validateV2Config(input.config);
-    if (!validated.ok) throw new Error(formatZodIssues(validated.errors));
-    config = validated.data;
+/**
+ * `PUT` do agente com `config`: a configuração publicada só muda por
+ * rascunho → publicação, que cria versão, roda os validadores e grava a
+ * trilha. Antes, o `PUT` gravava `simpleConfig` direto, sem nada disso.
+ */
+export class ConfigViaPutRefusedError extends Error {
+  readonly code = "CONFIG_VIA_PUT_REFUSED";
+  constructor() {
+    super("A configuração do agente não é alterada por aqui. Salve o rascunho (PUT /api/ai-agents-v2/:id/draft) e publique (POST /api/ai-agents-v2/:id/publish).");
+    this.name = "ConfigViaPutRefusedError";
   }
+}
+
+/**
+ * Ligar um agente que nunca foi publicado: a configuração que passaria a
+ * atender não tem versão nem passou pelos validadores (a criação grava o
+ * modelo inicial direto). Ligar exige ao menos uma versão publicada.
+ */
+export class ActivationNeedsPublishedVersionError extends Error {
+  readonly code = "ACTIVATION_NEEDS_VERSION";
+  constructor() {
+    super("Este agente ainda não foi publicado. Publique uma versão antes de ligar.");
+    this.name = "ActivationNeedsPublishedVersionError";
+  }
+}
+
+export async function updateV2Agent(
+  id: string,
+  organizationId: string,
+  input: { name?: string; active?: boolean; config?: unknown; openaiApiKey?: string | null; anthropicApiKey?: string | null; voiceApiKey?: string | null; confirmAnyChannel?: boolean },
+  userId?: string | null,
+): Promise<{ id: string; config: V2AgentConfig }> {
+  // Defesa em profundidade: a rota já recusa com 400 antes de chegar aqui.
+  if (input.config !== undefined) throw new ConfigViaPutRefusedError();
 
   const agent = await (prisma as any).aIAgentConfig.findFirst({
     where: { id, organizationId, engine: "simple" },
-    select: { userId: true, simpleConfig: true, active: true },
+    select: { userId: true, simpleConfig: true, active: true, openaiApiKeyEnc: true, anthropicApiKeyEnc: true, user: { select: { name: true } } },
   });
   if (!agent) throw new Error("Agente não encontrado.");
 
   // Só na passagem de desligado para ligado: quem já está ligado segue como está.
+  if (input.active === true && agent.active === false) {
+    const published = await (prisma as any).aIAgentConfigVersion.findFirst({
+      where: { agentId: id, organizationId },
+      select: { versionNumber: true },
+    });
+    if (!published) throw new ActivationNeedsPublishedVersionError();
+  }
   if (input.active === true && agent.active === false && input.confirmAnyChannel !== true) {
-    const effective = (config ?? agent.simpleConfig) as { channelIds?: unknown } | null;
+    const effective = agent.simpleConfig as { channelIds?: unknown } | null;
     const channels = Array.isArray(effective?.channelIds) ? effective.channelIds.filter((c) => typeof c === "string" && c.length > 0) : [];
     if (channels.length === 0) throw new ActivationNeedsChannelError();
   }
 
   const data: Record<string, unknown> = {};
   if (input.active !== undefined) data.active = input.active;
-  if (config) {
-    const cfgWithName = input.name !== undefined ? { ...config, name: input.name } : config;
-    data.simpleConfig = cfgWithName as unknown as Record<string, unknown>;
-    data.autonomyMode = mapV2AutonomyToPrisma(config.autonomyMode);
-  } else if (input.name !== undefined) {
+  if (input.name !== undefined) {
     data.simpleConfig = { ...agent.simpleConfig, name: input.name };
   }
   const keyUpdate = openaiKeyFields(input.openaiApiKey);
@@ -417,19 +448,40 @@ export async function updateV2Agent(id: string, organizationId: string, input: {
   // Chave do provedor de voz: validada antes de gravar qualquer coisa.
   const voiceUpdate = voiceKeyFields(input.voiceApiKey);
 
+  // Trilha só do que mudou de fato (a tela reenvia nome e estado a cada
+  // salvamento). Chave nunca entra: só o fato de ter sido trocada.
+  const diff: AuditDiffEntry[] = [];
+  const previousName = (agent.simpleConfig as { name?: unknown } | null)?.name ?? agent.user?.name ?? null;
+  if (input.name !== undefined && input.name !== previousName) diff.push({ field: "name", before: previousName, after: input.name });
+  if (input.active !== undefined && input.active !== agent.active) {
+    diff.push({ field: "active", before: agent.active, after: input.active });
+    if (input.active && input.confirmAnyChannel === true) diff.push({ field: "confirmAnyChannel", after: true });
+  }
+  if (keyUpdate && (keyUpdate.openaiApiKeyEnc || agent.openaiApiKeyEnc)) {
+    diff.push({ field: "openaiApiKey", after: keyUpdate.openaiApiKeyEnc ? "trocada" : "removida" });
+  }
+  if (anthropicUpdate && (anthropicUpdate.anthropicApiKeyEnc || agent.anthropicApiKeyEnc)) {
+    diff.push({ field: "anthropicApiKey", after: anthropicUpdate.anthropicApiKeyEnc ? "trocada" : "removida" });
+  }
+  if (voiceUpdate) diff.push({ field: "voiceApiKey", after: voiceUpdate.voiceApiKeyEnc ? "trocada" : "removida" });
+
   const row = await (prisma as any).$transaction(async (tx: any) => {
     if (input.name !== undefined && agent.userId) {
       await tx.user.update({ where: { id: agent.userId }, data: { name: input.name } });
     }
-    return await tx.aIAgentConfig.update({
+    const updated = await tx.aIAgentConfig.update({
       where: { id, organizationId },
       data,
     });
+    if (diff.length > 0) {
+      await writeConfigAudit(tx, { organizationId, agentId: id, userId, event: AUDIT_EVENTS.put, diff });
+    }
+    return updated;
   });
   if (voiceUpdate) await saveAgentVoiceKey(id, organizationId, voiceUpdate);
   return {
     id: row.id,
-    config: config ?? normalizeV2Config(row.simpleConfig),
+    config: normalizeV2Config(row.simpleConfig),
   };
 }
 
@@ -472,23 +524,96 @@ export async function saveV2AgentDraft(
   };
 }
 
+/**
+ * O que a publicação vai conferir: a configuração crua do rascunho (ou da
+ * publicada, sem rascunho) e o contador do rascunho, lidos juntos. O
+ * contador fixa a versão: se mudar até a gravação, a publicação é recusada.
+ */
+export async function loadV2AgentPublishSnapshot(
+  id: string,
+  organizationId: string,
+): Promise<{ raw: unknown; draftVersion: number } | null> {
+  const rows: Array<{ draftConfig: unknown; simpleConfig: unknown; draftVersion: number | null }> = await (prisma as any).$queryRawUnsafe(
+    `SELECT "draftConfig", "simpleConfig", "draftVersion" FROM "ai_agent_configs"
+      WHERE id = $1 AND "organizationId" = $2 AND engine = 'simple'`,
+    id,
+    organizationId,
+  );
+  const row = rows?.[0];
+  if (!row) return null;
+  return { raw: row.draftConfig ?? row.simpleConfig ?? null, draftVersion: Number(row.draftVersion ?? 0) || 0 };
+}
+
+/** O rascunho mudou entre a validação e a gravação: o que seria publicado não foi o validado. */
+export class DraftChangedSinceValidationError extends Error {
+  readonly code = "DRAFT_CHANGED";
+  constructor(readonly draftVersion: number) {
+    super("O rascunho mudou enquanto a publicação era conferida. Confira de novo e publique.");
+    this.name = "DraftChangedSinceValidationError";
+  }
+}
+
+/** A publicação pedia quebra de vidro e não há autorização vigente deste usuário para este agente. */
+export class BreakGlassRequiredError extends Error {
+  readonly code = "BREAK_GLASS_REQUIRED";
+  constructor() {
+    super("Publicar com problemas que bloqueiam exige quebra de vidro vigente: abra uma, com o motivo, e publique de novo dentro da validade.");
+    this.name = "BreakGlassRequiredError";
+  }
+}
+
+export type PublishOptions = {
+  comment?: string;
+  /**
+   * `draftVersion` lido antes da validação. Com ele, a publicação só grava se
+   * o rascunho ainda é o validado (a linha fica travada até o fim).
+   */
+  expectedDraftVersion?: number;
+  /**
+   * Publicação por quebra de vidro: consome, na mesma transação, a
+   * autorização vigente do usuário para o agente e grava o uso na trilha.
+   * `flexibleCodes` são os achados contornados.
+   */
+  breakGlass?: { flexibleCodes: string[] };
+};
+
 export async function publishV2AgentVersion(
   id: string,
   organizationId: string,
   userId: string | undefined,
-  comment?: string,
-): Promise<{ id: string; versionNumber: number; config: V2AgentConfig }> {
-  const agent = await (prisma as any).aIAgentConfig.findFirst({
-    where: { id, organizationId, engine: "simple" },
-    select: { simpleConfig: true, draftConfig: true },
-  });
-  if (!agent) throw new Error("Agente não encontrado.");
-
-  const source = agent.draftConfig ?? agent.simpleConfig;
-  if (!source) throw new Error("Nenhuma configuração para publicar.");
-  const config = normalizeV2Config(source);
+  commentOrOptions?: string | PublishOptions,
+): Promise<{ id: string; versionNumber: number; config: V2AgentConfig; breakGlassGrantId?: string }> {
+  const opts: PublishOptions = typeof commentOrOptions === "string" ? { comment: commentOrOptions } : (commentOrOptions ?? {});
+  const comment = opts.comment;
 
   return await (prisma as any).$transaction(async (tx: any) => {
+    // Trava a linha do agente: publicações simultâneas viram fila, o número
+    // da versão não colide e a autorização de quebra de vidro é usada uma vez.
+    const locked: Array<{ draftConfig: unknown; simpleConfig: unknown; draftVersion: number | null }> = await tx.$queryRawUnsafe(
+      `SELECT "draftConfig", "simpleConfig", "draftVersion" FROM "ai_agent_configs"
+        WHERE id = $1 AND "organizationId" = $2 AND engine = 'simple' FOR UPDATE`,
+      id,
+      organizationId,
+    );
+    const agent = locked?.[0];
+    if (!agent) throw new Error("Agente não encontrado.");
+    if (opts.expectedDraftVersion !== undefined) {
+      const current = Number(agent.draftVersion ?? 0) || 0;
+      if (current !== opts.expectedDraftVersion) throw new DraftChangedSinceValidationError(current);
+    }
+
+    const source = agent.draftConfig ?? agent.simpleConfig;
+    if (!source) throw new Error("Nenhuma configuração para publicar.");
+    const config = normalizeV2Config(source);
+
+    let breakGlassGrantId: string | undefined;
+    if (opts.breakGlass) {
+      if (!userId) throw new BreakGlassRequiredError();
+      const grant = await findActiveBreakGlass(tx, { organizationId, agentId: id, userId });
+      if (!grant) throw new BreakGlassRequiredError();
+      breakGlassGrantId = grant.id;
+    }
+
     const lastVersion = await tx.aIAgentConfigVersion.findFirst({
       where: { agentId: id },
       orderBy: { versionNumber: "desc" },
@@ -518,7 +643,32 @@ export async function publishV2AgentVersion(
       },
     });
 
-    return { id, versionNumber: nextVersion, config };
+    if (breakGlassGrantId) {
+      await writeConfigAudit(tx, {
+        organizationId,
+        agentId: id,
+        userId,
+        event: AUDIT_EVENTS.breakGlassUsed,
+        diff: [
+          { field: "grantId", after: breakGlassGrantId },
+          { field: "versionNumber", after: nextVersion },
+          { field: "flexibleCodes", after: opts.breakGlass?.flexibleCodes ?? [] },
+        ],
+      });
+    }
+    await writeConfigAudit(tx, {
+      organizationId,
+      agentId: id,
+      userId,
+      event: AUDIT_EVENTS.publish,
+      diff: [
+        { field: "versionNumber", before: lastVersion?.versionNumber ?? 0, after: nextVersion },
+        { field: "draftVersion", after: Number(agent.draftVersion ?? 0) || 0 },
+        ...(breakGlassGrantId ? [{ field: "breakGlassGrantId", after: breakGlassGrantId }] : []),
+      ],
+    });
+
+    return { id, versionNumber: nextVersion, config, ...(breakGlassGrantId ? { breakGlassGrantId } : {}) };
   });
 }
 
@@ -549,13 +699,26 @@ export async function restoreV2AgentVersionToDraft(
   id: string,
   organizationId: string,
   versionNumber: number,
+  userId?: string | null,
 ): Promise<{ id: string; config: V2AgentConfig }> {
   const version = await (prisma as any).aIAgentConfigVersion.findFirst({
     where: { agentId: id, organizationId, versionNumber },
     select: { config: true },
   });
   if (!version) throw new Error("Versão não encontrada.");
-  return saveV2AgentDraft(id, organizationId, { config: version.config });
+  const result = await saveV2AgentDraft(id, organizationId, { config: version.config });
+  // Restaurar só muda o rascunho; a publicação seguinte grava a própria linha.
+  await writeConfigAuditSafe(prisma, {
+    organizationId,
+    agentId: id,
+    userId,
+    event: AUDIT_EVENTS.restore,
+    diff: [
+      { field: "restoredVersion", after: versionNumber },
+      { field: "draftVersion", after: result.draftVersion },
+    ],
+  });
+  return result;
 }
 
 export async function deleteV2Agent(id: string, organizationId: string): Promise<void> {
