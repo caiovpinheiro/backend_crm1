@@ -72,6 +72,20 @@ describe("POST /api/deals/:id/messages — kill switch de envio proativo", () =>
     expect(res.status).toBe(423);
     expect(await res.json()).toMatchObject({ code: "PROACTIVE_SENDS_STOPPED" });
     expect(h.dealFindUnique).not.toHaveBeenCalled();
+    // A org lida é a do TOKEN autenticado, nunca um parâmetro da requisição.
+    const { prismaBase } = await import("@/lib/prisma-base");
+    expect((prismaBase.organizationSetting.findFirst as ReturnType<typeof vi.fn>).mock.calls[0][0]).toMatchObject({
+      where: { organizationId: "org-1", key: "proactive.sendsStopped" },
+    });
+  });
+
+  it("organizationId no corpo da requisição é ignorado pela guarda", async () => {
+    h.killSwitch = "true";
+    const res = await POST(req({ kind: "text", content: "Oi", organizationId: "org-outra" }), ctx);
+    expect(res.status).toBe(423);
+    const { prismaBase } = await import("@/lib/prisma-base");
+    const orgs = (prismaBase.organizationSetting.findFirst as ReturnType<typeof vi.fn>).mock.calls.map((c) => (c[0] as { where: { organizationId: string } }).where.organizationId);
+    expect(orgs).not.toContain("org-outra");
   });
 
   it("token Bearer, liberado: segue (aqui 404 do negócio simulado)", async () => {

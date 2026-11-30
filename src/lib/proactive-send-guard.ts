@@ -35,7 +35,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 import { getLogger } from "@/lib/logger";
 import { prismaBase } from "@/lib/prisma-base";
-import { getOrgIdOrNull } from "@/lib/request-context";
+import { getActorContext, getOrgIdOrNull } from "@/lib/request-context";
 
 const log = getLogger("proactive-send-guard");
 
@@ -59,7 +59,8 @@ export type ProactiveOrigin =
   | "scheduled_message" // D1
   | "missed_call_offer" // D2
   | "api_external" // F3
-  | "email_rule_forward"; // regra de caixa de e-mail que encaminha a terceiro (fora das 21)
+  | "email_rule_forward" // regra de caixa de e-mail que encaminha a terceiro (fora das 21)
+  | "legacy_queue_job"; // job de fila sem carimbo (anterior ao deploy): origem desconhecida
 
 export type ProactiveHoldReason = "stopped" | "read_failed" | "no_org";
 
@@ -163,7 +164,11 @@ function noteHeld(origin: ProactiveOrigin, reason: ProactiveHoldReason, orgId: s
 
 // ───────────────────────── escopo da origem ─────────────────────────
 
-export type ProactiveSendScope = { origin: ProactiveOrigin };
+export type ProactiveSendScope = {
+  origin: ProactiveOrigin;
+  /** Org canônica (consumidor de fila sem contexto de requisição). */
+  organizationId?: string;
+};
 
 const globalForScope = globalThis as unknown as {
   __proactiveSendScope?: AsyncLocalStorage<ProactiveSendScope>;
@@ -177,8 +182,10 @@ globalForScope.__proactiveSendScope = scopeStorage;
 export function withProactiveSendScope<T>(
   origin: ProactiveOrigin,
   fn: () => T | Promise<T>,
+  organizationId?: string | null,
 ): Promise<T> {
-  return scopeStorage.run({ origin }, async () => fn());
+  const scope: ProactiveSendScope = organizationId ? { origin, organizationId } : { origin };
+  return scopeStorage.run(scope, async () => fn());
 }
 
 /** Abre o escopo no resto da continuação atual (porta de entrada Bearer). */
@@ -200,12 +207,35 @@ export type ProactiveChokePoint = "meta" | "baileys" | "meta_queue" | "email" | 
  */
 export async function assertProactiveScopeAllowed(point: ProactiveChokePoint): Promise<void> {
   const scope = scopeStorage.getStore();
-  if (!scope) return;
-  const d = await checkProactiveSend({ organizationId: getOrgIdOrNull(), origin: scope.origin });
+  if (!scope) {
+    // Sem leitura de banco: só conta, por tipo de ator, o envio que chegou
+    // ao provedor sem escopo. Ator AUTOMATION/SYSTEM aqui é o sinal de uma
+    // origem proativa que esqueceu o escopo (bypass dinâmico).
+    let actor = "none";
+    try {
+      actor = getActorContext()?.type ?? "none";
+    } catch {
+      /* métrica nunca derruba um envio */
+    }
+    countMetric("proactive.unscoped_send", `${point}:${actor}`);
+    return;
+  }
+  // Org do escopo (consumidor de fila) vence a do contexto; sem nenhuma, retém.
+  const organizationId = scope.organizationId ?? getOrgIdOrNull();
+  const d = await checkProactiveSend({ organizationId, origin: scope.origin });
   if (!d.allowed) {
     log.info({ origin: scope.origin, point, reason: d.reason }, "[proactive-guard] bloqueado no ponto de estrangulamento");
     throw new ProactiveSendHeldError(scope.origin, d.reason);
   }
+  // Envio proativo que passou: base da métrica de efetividade (deve ser
+  // zero depois do acionamento, por origem).
+  countMetric("proactive.provider_call", `${point}:${scope.origin}`);
+}
+
+function countMetric(scope: string, kind: string): void {
+  void import("@/lib/metrics")
+    .then(({ metrics }) => metrics.errors.inc({ scope, kind }))
+    .catch(() => undefined);
 }
 
 /** Versão do enfileiramento com kill switch, carimbada em todo job novo. */
@@ -218,5 +248,5 @@ export type ProactivePayloadMark = { origin: ProactiveOrigin; organizationId: st
 export function proactivePayloadMark(organizationId?: string | null): ProactivePayloadMark | undefined {
   const scope = scopeStorage.getStore();
   if (!scope) return undefined;
-  return { origin: scope.origin, organizationId: organizationId ?? getOrgIdOrNull() };
+  return { origin: scope.origin, organizationId: organizationId ?? scope.organizationId ?? getOrgIdOrNull() };
 }

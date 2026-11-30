@@ -3,16 +3,22 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * Kill switch de envio proativo (E0.1) na saída das filas: mensagem já
- * enfileirada, retentativa e acionamento no meio do envio.
+ * enfileirada, job legado sem carimbo (transição do deploy), org do carimbo
+ * divergente, retentativa e acionamento no meio do envio.
  */
-const mocks = vi.hoisted(() => ({ value: null as string | null, fail: false }));
+const mocks = vi.hoisted(() => ({
+  stopped: new Set<string>(),
+  fail: false,
+  reads: [] as string[],
+}));
 
 vi.mock("@/lib/prisma-base", () => ({
   prismaBase: {
     organizationSetting: {
-      findFirst: vi.fn(async () => {
+      findFirst: vi.fn(async (a: { where: { organizationId: string } }) => {
         if (mocks.fail) throw new Error("db down");
-        return mocks.value === null ? null : { value: mocks.value };
+        mocks.reads.push(a.where.organizationId);
+        return mocks.stopped.has(a.where.organizationId) ? { value: "true" } : null;
       }),
     },
   },
@@ -20,74 +26,122 @@ vi.mock("@/lib/prisma-base", () => ({
 vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 
 import {
+  assertProactiveScopeAllowed,
   currentProactiveSendScope,
   ProactiveSendHeldError,
   type ProactivePayloadMark,
 } from "./proactive-send-guard";
-import { holdProactiveJobIfStopped, noteLegacyJobIfUnstamped, PROACTIVE_HOLD_REQUEUE_MS, runProactiveAwareJob } from "./proactive-send-queue";
+import {
+  guardQueueJob,
+  isLegacyUnstampedJob,
+  PROACTIVE_HOLD_REQUEUE_MS,
+  runProactiveAwareJob,
+  type QueueGuardInput,
+} from "./proactive-send-queue";
 
 const NOW = 1_800_000_000_000;
 const mark: ProactivePayloadMark = { origin: "automation", organizationId: "org-1" };
 const job = () => ({ id: "job-1", moveToDelayed: vi.fn(async (_ts: number, _token?: string) => undefined) });
+const input = (payload: QueueGuardInput["payload"], owner: string | null = "org-1"): QueueGuardInput => ({
+  queue: "baileys-outbound",
+  payload,
+  resolveOrganizationId: vi.fn(async () => owner),
+});
 
-describe("holdProactiveJobIfStopped", () => {
-  beforeEach(() => {
-    mocks.value = null;
-    mocks.fail = false;
-  });
+beforeEach(() => {
+  mocks.stopped.clear();
+  mocks.fail = false;
+  mocks.reads.length = 0;
+});
 
-  it("job sem carimbo (reativo/humano ou anterior ao campo): segue, sem ler a chave", async () => {
+describe("guardQueueJob", () => {
+  it("job novo não proativo (humano/reativo): segue sem ler a chave nem a org", async () => {
+    mocks.stopped.add("org-1");
     const j = job();
-    await holdProactiveJobIfStopped(j, "tok", undefined, () => NOW);
+    const inp = input({ guardVersion: 1 });
+    expect(await guardQueueJob(j, "tok", inp, () => NOW)).toBeNull();
     expect(j.moveToDelayed).not.toHaveBeenCalled();
+    expect(inp.resolveOrganizationId).not.toHaveBeenCalled();
+    expect(mocks.reads).toEqual([]);
   });
 
-  it("mensagem já enfileirada e kill switch acionado depois: volta para a fila com atraso, sem gastar tentativa", async () => {
-    mocks.value = "true";
+  it("mensagem proativa já enfileirada e kill switch acionado depois: delayed +5 min, sem gastar tentativa", async () => {
+    mocks.stopped.add("org-1");
     const j = job();
-    const err = await holdProactiveJobIfStopped(j, "tok", mark, () => NOW).catch((e) => e);
+    const err = await guardQueueJob(j, "tok", input({ guardVersion: 1, proactive: mark }), () => NOW).catch((e) => e);
     expect(err).toBeInstanceOf(DelayedError);
     expect(j.moveToDelayed).toHaveBeenCalledWith(NOW + PROACTIVE_HOLD_REQUEUE_MS, "tok");
   });
 
-  it("leitura falha: retém", async () => {
-    mocks.fail = true;
-    const j = job();
-    await expect(holdProactiveJobIfStopped(j, "tok", mark, () => NOW)).rejects.toBeInstanceOf(DelayedError);
+  it("lê a chave da org DONA do recurso (canônica), não só a do carimbo", async () => {
+    await guardQueueJob(job(), "tok", input({ guardVersion: 1, proactive: mark }), () => NOW);
+    expect(mocks.reads).toEqual(["org-1"]);
   });
 
-  it("retentativa depois da retirada: segue", async () => {
-    mocks.value = "true";
+  it("org do carimbo diverge da dona do canal/conversa: retém (falha fechada)", async () => {
     const j = job();
-    await holdProactiveJobIfStopped(j, "tok", mark, () => NOW).catch(() => undefined);
-    mocks.value = "false";
-    await holdProactiveJobIfStopped(j, "tok", mark, () => NOW);
+    const err = await guardQueueJob(j, "tok", input({ guardVersion: 1, proactive: mark }, "org-2"), () => NOW).catch((e) => e);
+    expect(err).toBeInstanceOf(DelayedError);
+    expect(mocks.reads).toEqual([]);
+  });
+
+  it("leitura falha: retém", async () => {
+    mocks.fail = true;
+    await expect(guardQueueJob(job(), "tok", input({ guardVersion: 1, proactive: mark }), () => NOW)).rejects.toBeInstanceOf(DelayedError);
+  });
+
+  it("retentativa depois da retirada: segue, devolvendo o carimbo com a org canônica", async () => {
+    mocks.stopped.add("org-1");
+    const j = job();
+    await guardQueueJob(j, "tok", input({ guardVersion: 1, proactive: mark }), () => NOW).catch(() => undefined);
+    mocks.stopped.clear();
+    expect(await guardQueueJob(j, "tok", input({ guardVersion: 1, proactive: mark }), () => NOW)).toEqual(mark);
     expect(j.moveToDelayed).toHaveBeenCalledTimes(1);
+  });
+
+  describe("transição do deploy: job legado sem carimbo (P0 da revisão)", () => {
+    it("org parada: retém o job legado, mesmo sem saber se é proativo", async () => {
+      mocks.stopped.add("org-1");
+      const j = job();
+      await expect(guardQueueJob(j, "tok", input({}), () => NOW)).rejects.toBeInstanceOf(DelayedError);
+      expect(j.moveToDelayed).toHaveBeenCalledTimes(1);
+    });
+
+    it("org liberada: segue sem escopo", async () => {
+      expect(await guardQueueJob(job(), "tok", input({}), () => NOW)).toBeNull();
+    });
+
+    it("org dona não resolvida: retém (falha fechada)", async () => {
+      await expect(guardQueueJob(job(), "tok", input({}, null), () => NOW)).rejects.toBeInstanceOf(DelayedError);
+    });
+
+    it("isLegacyUnstampedJob: sem guardVersion e sem carimbo", () => {
+      expect(isLegacyUnstampedJob({})).toBe(true);
+      expect(isLegacyUnstampedJob({ guardVersion: 1 })).toBe(false);
+      expect(isLegacyUnstampedJob({ proactive: mark })).toBe(false);
+      expect(isLegacyUnstampedJob(null)).toBe(false);
+    });
   });
 });
 
 describe("runProactiveAwareJob", () => {
-  beforeEach(() => {
-    mocks.value = null;
-    mocks.fail = false;
-  });
-
   it("acionado antes: o processamento (provedor) nem roda", async () => {
-    mocks.value = "true";
+    mocks.stopped.add("org-1");
     const fn = vi.fn(async () => "sent");
-    const j = job();
-    await expect(runProactiveAwareJob(j, "tok", mark, fn, () => NOW)).rejects.toBeInstanceOf(DelayedError);
+    await expect(runProactiveAwareJob(job(), "tok", input({ guardVersion: 1, proactive: mark }), fn, () => NOW)).rejects.toBeInstanceOf(DelayedError);
     expect(fn).not.toHaveBeenCalled();
   });
 
-  it("liberado: roda no escopo da origem carimbada (o provedor relê a chave)", async () => {
+  it("liberado: roda no escopo da origem com a org canônica; o ponto de estrangulamento lê essa org sem contexto de requisição", async () => {
     let seen: unknown = null;
-    const out = await runProactiveAwareJob(job(), "tok", mark, async () => {
+    const out = await runProactiveAwareJob(job(), "tok", input({ guardVersion: 1, proactive: mark }), async () => {
       seen = currentProactiveSendScope();
+      await assertProactiveScopeAllowed("baileys");
       return "sent";
     });
     expect(out).toBe("sent");
-    expect(seen).toEqual({ origin: "automation" });
+    expect(seen).toEqual({ origin: "automation", organizationId: "org-1" });
+    expect(mocks.reads).toEqual(["org-1", "org-1"]);
   });
 
   it("acionado no meio do envio: o provedor recusa e o job é retido, não falha", async () => {
@@ -95,7 +149,7 @@ describe("runProactiveAwareJob", () => {
     const err = await runProactiveAwareJob(
       j,
       "tok",
-      mark,
+      input({ guardVersion: 1, proactive: mark }),
       async () => {
         throw new ProactiveSendHeldError("automation", "stopped");
       },
@@ -107,23 +161,14 @@ describe("runProactiveAwareJob", () => {
 
   it("erro comum do provedor continua sendo falha (retentativa normal do BullMQ)", async () => {
     const boom = new Error("131047");
-    await expect(runProactiveAwareJob(job(), "tok", mark, async () => { throw boom; })).rejects.toBe(boom);
+    await expect(runProactiveAwareJob(job(), "tok", input({ guardVersion: 1, proactive: mark }), async () => { throw boom; })).rejects.toBe(boom);
   });
 
-  it("sem carimbo: roda sem escopo", async () => {
+  it("job novo humano: roda sem escopo", async () => {
     let seen: unknown = "unset";
-    await runProactiveAwareJob(job(), "tok", undefined, async () => {
+    await runProactiveAwareJob(job(), "tok", input({ guardVersion: 1 }), async () => {
       seen = currentProactiveSendScope();
     });
     expect(seen).toBeUndefined();
-  });
-});
-
-describe("noteLegacyJobIfUnstamped (transição do deploy)", () => {
-  it("só conta job sem guardVersion e sem carimbo proativo", () => {
-    expect(noteLegacyJobIfUnstamped("baileys-outbound", {})).toBe(true);
-    expect(noteLegacyJobIfUnstamped("meta-outbound", { guardVersion: 1 })).toBe(false);
-    expect(noteLegacyJobIfUnstamped("meta-attach", { proactive: mark })).toBe(false);
-    expect(noteLegacyJobIfUnstamped("meta-attach", null)).toBe(false);
   });
 });

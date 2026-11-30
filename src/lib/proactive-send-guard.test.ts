@@ -13,6 +13,8 @@ vi.mock("@/lib/prisma-base", () => ({
   prismaBase: { organizationSetting: { findFirst: mocks.findFirst } },
 }));
 vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
+const metricInc = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/metrics", () => ({ metrics: { errors: { inc: metricInc } } }));
 
 import {
   assertProactiveScopeAllowed,
@@ -186,5 +188,38 @@ describe("fronteiras do escopo assíncrono (revisão independente)", () => {
     });
     await finished;
     expect(seen).toEqual({ origin: "agenda" });
+  });
+});
+
+describe("detecção de bypass e efetividade (revisão)", () => {
+  beforeEach(() => {
+    metricInc.mockClear();
+    mocks.value = null;
+    mocks.findFirst.mockReset();
+    mocks.findFirst.mockImplementation(async () => (mocks.value === null ? null : { value: mocks.value }));
+  });
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it("envio que chega ao provedor sem escopo é contado por ator (AUTOMATION sem escopo = bypass suspeito), sem ler o banco", async () => {
+    await runWithContext(
+      { organizationId: "org-1", userId: "system", isSuperAdmin: false, actor: { type: "AUTOMATION" } },
+      () => assertProactiveScopeAllowed("meta"),
+    );
+    await flush();
+    expect(metricInc).toHaveBeenCalledWith({ scope: "proactive.unscoped_send", kind: "meta:AUTOMATION" });
+    expect(mocks.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("envio proativo liberado conta chamada ao provedor por origem (base do \"zero após acionar\")", async () => {
+    await inOrg("org-1", () => withProactiveSendScope("campaign", () => assertProactiveScopeAllowed("meta")));
+    await flush();
+    expect(metricInc).toHaveBeenCalledWith({ scope: "proactive.provider_call", kind: "meta:campaign" });
+  });
+
+  it("escopo com org canônica (consumidor de fila) lê essa org mesmo sem contexto de requisição", async () => {
+    mocks.value = "true";
+    const err = await withProactiveSendScope("automation", () => assertProactiveScopeAllowed("baileys"), "org-9").catch((e) => e);
+    expect(err).toMatchObject({ reason: "stopped" });
+    expect(mocks.findFirst.mock.calls[0][0]).toMatchObject({ where: { organizationId: "org-9" } });
   });
 });

@@ -7,7 +7,7 @@ import { Worker, type Job } from "bullmq";
 import IORedis from "ioredis";
 
 import { prisma } from "@/lib/prisma";
-import { noteLegacyJobIfUnstamped, runProactiveAwareJob } from "@/lib/proactive-send-queue";
+import { runProactiveAwareJob } from "@/lib/proactive-send-queue";
 import { withSystemContext } from "@/lib/webhook-context";
 import {
   META_ATTACH_QUEUE_NAME,
@@ -74,6 +74,18 @@ async function markInboxJobFailed(opts: {
   }
 }
 
+/**
+ * Org dona da conversa (registro persistido) para a guarda do kill switch
+ * (E0.1). Só é lida para job proativo ou legado, nunca para o humano novo.
+ */
+async function conversationOrganizationId(conversationId: string): Promise<string | null> {
+  const conv = await prismaBase.conversation.findUnique({
+    where: { id: conversationId },
+    select: { organizationId: true },
+  });
+  return conv?.organizationId ?? null;
+}
+
 export function startCampaignWorkers() {
   const redisUrl = getRedisUrl();
   const connection = new IORedis(redisUrl, { maxRetriesPerRequest: null });
@@ -84,10 +96,16 @@ export function startCampaignWorkers() {
     async (job: Job<MetaAttachPayload>, token?: string) => {
       // Kill switch de envio proativo (E0.1): relido na saída da fila.
       await withSystemContext(job.data.organizationId, () =>
-        runProactiveAwareJob(job, token, job.data.proactive, () => {
-          noteLegacyJobIfUnstamped("meta-attach", job.data);
-          return processMetaAttach(job.data);
-        }),
+        runProactiveAwareJob(
+          job,
+          token,
+          {
+            queue: "meta-attach",
+            payload: job.data,
+            resolveOrganizationId: () => conversationOrganizationId(job.data.conversationId),
+          },
+          () => processMetaAttach(job.data),
+        ),
       );
     },
     { connection, concurrency: attachConcurrency },
@@ -125,10 +143,16 @@ export function startCampaignWorkers() {
     async (job: Job<MetaOutboundPayload>, token?: string) => {
       // Kill switch de envio proativo (E0.1): relido na saída da fila.
       await withSystemContext(job.data.organizationId, () =>
-        runProactiveAwareJob(job, token, job.data.proactive, () => {
-          noteLegacyJobIfUnstamped("meta-outbound", job.data);
-          return processMetaOutbound(job.data);
-        }),
+        runProactiveAwareJob(
+          job,
+          token,
+          {
+            queue: "meta-outbound",
+            payload: job.data,
+            resolveOrganizationId: () => conversationOrganizationId(job.data.conversationId),
+          },
+          () => processMetaOutbound(job.data),
+        ),
       );
     },
     { connection: connection.duplicate(), concurrency: outboundConcurrency },

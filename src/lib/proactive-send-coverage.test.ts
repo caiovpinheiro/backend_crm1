@@ -45,6 +45,7 @@ const MATRIX: Record<string, Entry> = {
   "src/jobs/whatsapp/meta-outbound.job.ts": { klass: "ponto", calls: 2, origem: "M (fila): retenção repassada ao consumidor" },
   "src/jobs/whatsapp/meta-attach.job.ts": { klass: "ponto", calls: 1, origem: "M (fila): retenção repassada ao consumidor" },
   "src/services/email-smtp.ts": { klass: "ponto", calls: 2, origem: "E: SMTP da conta conectada" },
+  "src/workers/baileys/baileys-session.ts": { klass: "ponto", calls: 1, origem: "B: socket relê a chave dentro do escopo do consumidor" },
 
   // ── Camadas de passagem ──
   "src/lib/send-whatsapp.ts": { klass: "camada", calls: 3, origem: "texto/mídia Meta ou Baileys; fila carimbada" },
@@ -56,7 +57,7 @@ const MATRIX: Record<string, Entry> = {
   "src/services/company-group-send.ts": { klass: "camada", calls: 1, origem: "G1a: só pelo passo de automação" },
   "src/services/stakeholder-notify.ts": { klass: "camada", calls: 1, origem: "B3: só pelo passo de automação" },
   "src/lib/send-meta-messaging.ts": { klass: "camada", calls: 1, origem: "Instagram/Messenger (cliente relê com escopo)" },
-  "src/workers/baileys/baileys-session.ts": { klass: "camada", calls: 1, origem: "socket Baileys: só o consumidor da fila e rota humana" },
+
 
   // ── Reativas (isentas) ──
   "src/services/ai-v2/engine.ts": { klass: "reativa", calls: 8, origem: "A1 resposta do turno" },
@@ -91,7 +92,7 @@ const CALL_RE =
   /\.(sendText|sendTemplate|sendImage|sendDocument|sendVideo|sendAudio|sendMediaById|sendInteractive[A-Za-z]*|sendCatalog[A-Za-z]*|sendReaction|sendAttachment|sendMessage)\(|\b(enqueueMetaOutbound|enqueueMetaAttach|enqueueBaileysOutbound|sendWhatsAppText|sendWhatsAppMedia|sendSmtpMail|sendMail|deliverAgentWebchatMessage|sendMessengerOrInstagramText|sendAgentMessage|sendV2TextMessage|sendV2WhatsappTemplate|sendAgentFollowUpMedia|sendEmail|sendTextToConversation|sendInteractiveButtonsToConversation|sendInteractiveListToConversation|sendFlowToConversation|sendTemplateToConversation|sendProductsToConversation|sendToCompanyGroups|evaluateStakeholderRules|maybeSendMissedCallScheduleTemplate)\(/g;
 
 const GUARD_MARKERS = ["checkProactiveSend(", "withProactiveSendScope(", "runStepWithProactiveGuard(", "enterProactiveSendScope("];
-const POINT_MARKERS = ["assertProactiveScopeAllowed(", "holdProactiveJobIfStopped(", "runProactiveAwareJob(", "isProactiveSendHeldError("];
+const POINT_MARKERS = ["assertProactiveScopeAllowed(", "guardQueueJob(", "runProactiveAwareJob(", "isProactiveSendHeldError("];
 
 const ROOT = join(__dirname, "..", "..");
 
