@@ -135,6 +135,12 @@ function block(text: string | undefined | null): string {
   return text.trim().split("\n").map((l) => `> ${l}`).join("\n");
 }
 
+const DEPARTMENT_DISTRIBUTION_TEXT = {
+  org: "a da organização (como sempre)",
+  department: "própria do departamento: distribui entre as pessoas dele mesmo com a distribuição da organização desligada; sem ninguém elegível, espera na fila do departamento",
+  tag_only: "só marca o departamento, sem distribuir",
+} as const;
+
 function destinationText(d: V2Destination | undefined, names: V2ExportNames): string {
   if (!d?.type) return "destino padrão";
   const id = d.id ?? "";
@@ -780,6 +786,8 @@ export function buildAgentRulesMarkdown(args: {
   out.push(
     `- Destino padrão: ${destinationText(c.handoff?.defaultDestination, names)}`,
     `- Distribuição por leads neste agente: ${c.handoff?.leads?.enabled ? `ligada · papéis ${list(c.handoff.leads.roleIds ?? [])} · pessoas ${list(c.handoff.leads.userIds ?? [])}` : "desligada (vale a distribuição inteligente)"}`,
+    `- Distribuição no departamento: ${DEPARTMENT_DISTRIBUTION_TEXT[c.handoff?.departmentDistribution ?? "org"]}${c.handoff?.leads?.enabled && (c.handoff?.departmentDistribution ?? "org") !== "org" ? " (não vale: a distribuição por leads está ligada)" : ""}`,
+    `- O que a transferência leva: ${c.handoff?.transferScope === "conversation_only" ? "só a conversa (negócio e contato ficam com o dono atual)" : "segue o departamento (“manter dono do negócio”)"}`,
     `- Mensagem de transferência: ${q(c.handoff?.message)}`,
     `- Pedido de pessoa: ${list([...(c.handoff?.humanRequestKeywords ?? []), ...HUMAN_REQUEST_PHRASES].map((w) => q(w)))}`,
     `- Enquanto espera na fila: ${c.handoff?.whileQueued === "answer" ? "responde" : "só avisa"} (${qd(c.handoff?.queuedMessage, "Você já está na fila de atendimento. Em instantes alguém da equipe continua com você por aqui.")})`,

@@ -5,6 +5,11 @@ import { requirePermissionForUser } from "@/lib/authz/resource-policy";
 import { prisma } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
 import {
+  defaultCourseButtons,
+  parseStoredButtons,
+  validateButtonsInput,
+} from "@/services/product-message-buttons";
+import {
   isCourseLevel,
   isProductKind,
   type CourseLevelValue,
@@ -42,7 +47,9 @@ export async function GET(request: Request) {
       where,
       orderBy: [{ kind: "asc" }, { courseLevel: "asc" }, { name: "asc" }],
     });
-    return NextResponse.json({ templates });
+    return NextResponse.json({
+      templates: templates.map((t) => ({ ...t, buttons: parseStoredButtons(t.buttons) })),
+    });
   });
 }
 
@@ -71,6 +78,15 @@ export async function POST(request: Request) {
     const scope = parseScope(body);
     if ("error" in scope) return NextResponse.json({ message: scope.error }, { status: 400 });
 
+    let buttons;
+    if ("buttons" in body) {
+      const checked = await validateButtonsInput(body.buttons);
+      if (!checked.ok) return NextResponse.json({ message: checked.message }, { status: 400 });
+      buttons = checked.buttons;
+    } else {
+      buttons = scope.kind === "COURSE" ? defaultCourseButtons() : [];
+    }
+
     const clash = await prisma.productMessageTemplate.findFirst({
       where: { kind: scope.kind, courseLevel: scope.courseLevel },
       select: { id: true },
@@ -89,8 +105,12 @@ export async function POST(request: Request) {
         courseLevel: scope.courseLevel,
         content,
         active: body.active !== false,
+        buttons,
       }),
     });
-    return NextResponse.json({ template: created }, { status: 201 });
+    return NextResponse.json(
+      { template: { ...created, buttons: parseStoredButtons(created.buttons) } },
+      { status: 201 },
+    );
   });
 }

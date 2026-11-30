@@ -642,7 +642,7 @@ export class MetaWhatsAppClient {
     to: string | undefined,
     body: string,
     buttons: { id: string; title: string }[],
-    header?: string,
+    header?: string | { imageMediaId: string } | { imageLink: string },
     footer?: string,
     recipient?: string
   ): Promise<{ messages: Array<{ id: string }> }> {
@@ -657,7 +657,14 @@ export class MetaWhatsAppClient {
         })),
       },
     };
-    if (header) interactive.header = { type: "text", text: header };
+    if (header && typeof header === "object") {
+      interactive.header =
+        "imageLink" in header
+          ? { type: "image", image: { link: header.imageLink } }
+          : { type: "image", image: { id: header.imageMediaId } };
+    } else if (header) {
+      interactive.header = { type: "text", text: header };
+    }
     if (footer) interactive.footer = { text: footer };
 
     return this.graphFetch(`${this.phoneNumberId}/messages`, {

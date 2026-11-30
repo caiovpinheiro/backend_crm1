@@ -1,0 +1,195 @@
+{
+  "id": "comercial-007-objecao-de-preco",
+  "layer": 1,
+  "operation": "comercial",
+  "agent": "Comercial Exemplo",
+  "title": "Pergunta o preço, acha caro: objeção registrada na memória, sem desconto inventado",
+  "covers": [
+    "venda:objecao-preco",
+    "ferramenta:search_products",
+    "memoria:objecao"
+  ],
+  "agentConfig": {
+    "tone": "Consultivo",
+    "conversationProfile": "sales",
+    "allowedMessageModelIds": [
+      "modelo-condicao"
+    ],
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "create_deal"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "distribution_rule",
+        "id": "regra-vendedores"
+      },
+      "message": "Vou chamar um consultor.",
+      "humanRequestKeywords": [
+        "vendedor"
+      ]
+    },
+    "groundingCheck": "rules",
+    "enabledTools": [
+      "search_products",
+      "move_stage",
+      "add_tag"
+    ],
+    "actionOptions": {
+      "tags": [
+        "interessado"
+      ],
+      "stageIds": [
+        "etapa-proposta"
+      ]
+    },
+    "productPolicy": {
+      "enabled": true,
+      "maxItems": 3,
+      "showPrice": false,
+      "showConditions": false,
+      "showImage": false,
+      "showLink": false,
+      "citableFields": [],
+      "allowedProductIds": [
+        "produto-1"
+      ],
+      "sendCard": true
+    },
+    "allowedFlowIds": [
+      "flow-cadastro"
+    ],
+    "contextFields": {
+      "contact": [
+        {
+          "key": "cidade",
+          "label": "Cidade",
+          "permissions": [
+            "read",
+            "write"
+          ]
+        }
+      ],
+      "deal": []
+    },
+    "scheduling": {
+      "enabled": true,
+      "maxDaysAhead": 7
+    }
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Oportunidade Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [
+    {
+      "from": "cliente",
+      "text": "Oi, queria umas informações",
+      "minutesAgo": 6
+    },
+    {
+      "from": "agente",
+      "text": "Claro! O que você procura?",
+      "minutesAgo": 5
+    }
+  ],
+  "turns": [
+    {
+      "message": "Quanto custa o Plano Exemplo?",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "O Plano Exemplo sai por R$ 199,00 por mês.",
+              "collected": {
+                "motivo": "conhecer o plano"
+              },
+              "reason": "preço"
+            },
+            "toolCalls": [
+              {
+                "toolName": "search_products",
+                "args": {
+                  "query": "Plano Exemplo"
+                },
+                "result": {
+                  "items": [
+                    {
+                      "id": "produto-1",
+                      "name": "Plano Exemplo",
+                      "priceFormatted": "R$ 199,00"
+                    }
+                  ],
+                  "total": 1
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "tools": [
+          "search_products"
+        ],
+        "collectedKeys": {
+          "includes": [
+            "motivo"
+          ]
+        },
+        "promptSections": {
+          "includes": [
+            "# Jeito de conversar (venda consultiva)"
+          ]
+        },
+        "reserved": {
+          "strategy": "informar-preco-da-fonte",
+          "readiness": "media"
+        }
+      }
+    },
+    {
+      "message": "Achei caro",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Entendo, é um investimento. O que mais pesa para você na decisão?",
+              "collected": {
+                "objecao": "preço"
+              },
+              "reason": "objeção"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "handoff": false,
+        "executedActions": [],
+        "collectedKeys": {
+          "includes": [
+            "motivo",
+            "objecao"
+          ]
+        },
+        "reserved": {
+          "objection": "preco",
+          "strategy": "acolher-e-investigar",
+          "readiness": "media"
+        }
+      }
+    }
+  ]
+}

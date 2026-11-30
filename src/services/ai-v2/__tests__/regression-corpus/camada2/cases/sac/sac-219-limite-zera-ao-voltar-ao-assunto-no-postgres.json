@@ -1,0 +1,12 @@
+{
+  "id": "sac-219-limite-zera-ao-voltar-ao-assunto-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Contador de mensagens sem sentido zera quando o cliente volta ao assunto (Postgres real)",
+  "replays": "sac-019-limite-zera-ao-voltar-ao-assunto",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

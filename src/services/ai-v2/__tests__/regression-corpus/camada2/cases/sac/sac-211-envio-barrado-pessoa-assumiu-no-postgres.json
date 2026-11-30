@@ -1,0 +1,12 @@
+{
+  "id": "sac-211-envio-barrado-pessoa-assumiu-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Envio barrado porque uma pessoa assumiu a conversa (Postgres real)",
+  "replays": "sac-011-envio-barrado-pessoa-assumiu",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

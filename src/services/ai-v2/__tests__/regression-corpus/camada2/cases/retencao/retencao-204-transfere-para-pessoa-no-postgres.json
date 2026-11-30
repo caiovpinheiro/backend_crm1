@@ -1,0 +1,12 @@
+{
+  "id": "retencao-204-transfere-para-pessoa-no-postgres",
+  "layer": 2,
+  "operation": "retencao",
+  "title": "Cliente insiste; modelo transfere para a pessoa do assunto (Postgres real)",
+  "replays": "retencao-004-transfere-para-pessoa",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

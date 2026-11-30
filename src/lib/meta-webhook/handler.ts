@@ -92,6 +92,8 @@ import { processIncomingMessage as processSalesbotMessage, contactHasPausedAutom
 import { logEvent, logMessageFailed, logMessageRead } from "@/services/activity-log";
 import { metaErrorReason, isMetaNonConversationErrorCode } from "@/lib/meta-whatsapp/error-catalog";
 import { notifyInboundMessage } from "@/lib/web-push";
+import { parseButtonReplyId } from "@/services/product-message-buttons";
+import { handleProductButtonClick } from "@/services/product-button-click";
 import {
   handleMessagingWebhookPost,
   processMessagingWebhookPayload,
@@ -1106,7 +1108,16 @@ async function findOrCreateConversation(
   contactId: string,
   phoneNumberId?: string,
   opening?: { content?: string | null; messageType?: string | null },
+  opts?: {
+    /**
+     * Clique em botão de mensagem de produto (`pm:`): não emite
+     * `conversation_created` (boas-vindas) nem entrega o ticket ao 1º
+     * atendimento IA; a distribuição humana fica adiada para depois do clique.
+     */
+    productButtonClick?: boolean;
+  },
 ) {
+  const productButtonClick = opts?.productButtonClick === true;
   const targetChannel = await findChannelByPhoneNumberId(phoneNumberId);
   const targetChannelId = targetChannel?.id ?? null;
 
@@ -1134,7 +1145,7 @@ async function findOrCreateConversation(
     });
 
   const existing = await findOnAccount(targetChannelId);
-  const deferDistribution = await contactHasPausedAutomation(contactId);
+  const deferDistribution = productButtonClick || (await contactHasPausedAutomation(contactId));
   if (existing) {
     if (!deferDistribution) {
       await maybeDistributeNewInboundTicket({
@@ -3183,8 +3194,17 @@ export async function processMetaWebhookPayload(
           } catch (err) {
             log.warn("Falha ao salvar referral de anúncio (não-fatal):", err);
           }
-          const pausedReply = await reopenPausedAutomationConversation(contact.id);
-          const campaignReply = pausedReply
+          // Clique em botão de produto: responde no ticket do canal que
+          // recebeu o clique. Não reabre o ticket da automação pausada nem
+          // o da campanha (podem ser de outro canal).
+          const isProductButtonClick =
+            parsed.type !== "system" &&
+            parsed.interactiveKind === "button_reply" &&
+            parseButtonReplyId(parsed.interactiveButtonId) !== null;
+          const pausedReply = isProductButtonClick
+            ? null
+            : await reopenPausedAutomationConversation(contact.id);
+          const campaignReply = pausedReply || isProductButtonClick
             ? null
             : await reopenCampaignReplyConversation(
                 contact.id,
@@ -3218,6 +3238,7 @@ export async function processMetaWebhookPayload(
                 contact.id,
                 phoneNumberId || undefined,
                 { content: parsed.text, messageType: parsed.type },
+                isProductButtonClick ? { productButtonClick: true } : undefined,
               );
 
           let mediaUrl = parsed.mediaUrl;
@@ -3639,6 +3660,53 @@ export async function processMetaWebhookPayload(
             }).catch((err) =>
               log.debug("Falha ao enviar push (não-fatal):", err),
             );
+
+            // Clique em botão da mensagem de produto (`pm:<botão>:<produto>:<negócio>`):
+            // a mensagem já foi gravada, contada como não lida, publicada e
+            // notificada acima. A ação do botão responde ao cliente; IA,
+            // salesbot/automação pausada, `message_received` e o agente de IA
+            // não devem tratar o clique como mensagem nova.
+            if (isProductButtonClick) {
+              const click = await handleProductButtonClick({
+                organizationId: conversation.organizationId,
+                conversationId: conversation.id,
+                contactId: contact.id,
+                replyId: parsed.interactiveButtonId as string,
+                buttonTitle: parsed.interactiveButtonTitle ?? null,
+              }).catch((err) => {
+                log.error("Falha ao tratar clique em botão de produto:", err);
+                return null;
+              });
+              // Distribuição adiada (sempre, para clique `pm:`): roda depois do
+              // clique, com o departamento que o botão possa ter gravado, e
+              // nunca entrega ao 1º atendimento IA. "Mover fila" já distribuiu
+              // no departamento novo: não distribui de novo.
+              const movedQueue = Boolean(click?.actionsRun?.includes("move_queue"));
+              if (
+                !movedQueue &&
+                "deferDistribution" in conversation &&
+                conversation.deferDistribution &&
+                !("suppressInboundAutomations" in conversation && conversation.suppressInboundAutomations)
+              ) {
+                await maybeDistributeNewInboundTicket({
+                  conversationId: conversation.id,
+                  contactId: contact.id,
+                  assignedToId: conversation.assignedToId ?? null,
+                  skipAiFirstAttendance: true,
+                }).catch((err) => log.warn("Falha ao distribuir após clique em botão de produto:", err));
+              }
+              log.info(
+                {
+                  event: "skip_ai_inbound",
+                  conversationId: conversation.id,
+                  messageId: msgCreated.id,
+                  reason: "product_button",
+                  messageType: inboundMsgType,
+                },
+                "[ai-turn] skip_ai_inbound",
+              );
+              continue;
+            }
 
             if (
               !("suppressInboundAutomations" in conversation && conversation.suppressInboundAutomations) &&

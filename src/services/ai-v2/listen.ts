@@ -25,7 +25,7 @@ import { validateV2Config } from "@/lib/ai-v2/config";
 import { v2AuxModel } from "@/lib/ai-v2/models";
 import type { V2AgentConfig } from "@/lib/ai-v2/types";
 import { getV2Agent, saveV2AgentDraft } from "./agents";
-import { applyConfigChanges, touchesProtectedPath } from "./config-patch";
+import { ProtectedChangeError, applyUnprotectedChanges, protectedChangePaths } from "./config-patch";
 import { checkSuggestions, decidedFingerprints, suggestionFingerprint, type ReviewChange } from "./config-review";
 import { maskEvidenceText } from "./feedback-extract";
 import { unsupportedFigures, unsupportedQuotedTerms } from "./ground-reply";
@@ -213,6 +213,12 @@ export type ListenProposal = {
   statusAt: string | null;
   appliedRef: string | null;
   createdAt: string;
+  /**
+   * Campos protegidos que a proposta tocaria, pela configuração atual
+   * (E0.7d). Com algum, ela não se aplica: o campo só muda por edição
+   * manual, com publicação. Calculado na leitura, não gravado.
+   */
+  protegidos?: string[];
 };
 
 export type ListenRun = {
@@ -360,7 +366,18 @@ export async function getListenState(organizationId: string, agentId: string): P
       organizationId, agentId,
     ),
   ]);
-  return { session, runs: runs.map(toListenRun), proposals: proposals.map(toProposal) };
+  const list = proposals.map(toProposal);
+  const needsCheck = list.some((p) => p.status === "open" && (p.payload.alteracoes?.length ?? 0) > 0);
+  const agent = needsCheck ? await getV2Agent(agentId, organizationId).catch(() => null) : null;
+  const config = agent ? agent.draftConfig ?? agent.publishedConfig : null;
+  return { session, runs: runs.map(toListenRun), proposals: config ? list.map((p) => markProtectedProposal(p, config)) : list };
+}
+
+/** Marca os campos protegidos que a proposta aberta tocaria (E0.7d). */
+export function markProtectedProposal(p: ListenProposal, config: unknown): ListenProposal {
+  if (p.status !== "open" || !p.payload.alteracoes?.length) return p;
+  const protegidos = protectedChangePaths(config, p.payload.alteracoes.map(({ before: _b, ...ch }) => ch));
+  return protegidos.length > 0 ? { ...p, protegidos } : p;
 }
 
 /** Pessoas válidas: humanas, ativas e da organização. Vazio = qualquer consultor. */
@@ -1099,7 +1116,7 @@ export async function applyListenProposal(args: {
   proposalId: string;
   userId: string;
   knowledgeDocId?: string | null;
-}): Promise<{ applied: boolean; error?: string }> {
+}): Promise<{ applied: boolean; error?: string; protegidos?: string[] }> {
   const p = await getProposal(args.organizationId, args.agentId, args.proposalId);
   if (!p) throw new Error("Proposta não encontrada.");
   if (p.status !== "open") throw new Error(p.status === "stale" ? "Esta proposta foi atualizada por uma leitura mais nova." : "Esta proposta já foi decidida.");
@@ -1117,8 +1134,7 @@ export async function applyListenProposal(args: {
   if (!agent) throw new Error("Agente não encontrado.");
   const config = (agent.draftConfig ?? agent.publishedConfig) as V2AgentConfig;
   try {
-    if ((p.payload.alteracoes ?? []).some((a) => touchesProtectedPath(a.path))) throw new Error("Mexe em campo de publicação: mude à mão em Publicação.");
-    const next = applyConfigChanges(config, (p.payload.alteracoes ?? []).map(({ before: _b, ...ch }) => ch));
+    const next = applyUnprotectedChanges(config, (p.payload.alteracoes ?? []).map(({ before: _b, ...ch }) => ch));
     const valid = validateV2Config(next);
     if (!valid.ok) throw new Error(`A configuração ficaria inválida: ${valid.errors.issues[0]?.message ?? ""}`);
     await saveV2AgentDraft(args.agentId, args.organizationId, { config: valid.data });
@@ -1126,6 +1142,9 @@ export async function applyListenProposal(args: {
     return { applied: true };
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
+    // Campo protegido: a proposta fica aberta e marcada na tela (some como
+    // "stale" seria ignorar em silêncio). Quem configura recusa ou muda à mão.
+    if (e instanceof ProtectedChangeError) return { applied: false, error, protegidos: [e.path] };
     await mark("stale", null, error);
     return { applied: false, error };
   }

@@ -1,0 +1,12 @@
+{
+  "id": "comercial-204-campo-e-etapa-no-postgres",
+  "layer": 2,
+  "operation": "comercial",
+  "title": "Registra campo do contato e move o negócio (Postgres real)",
+  "replays": "comercial-004-campo-e-etapa",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

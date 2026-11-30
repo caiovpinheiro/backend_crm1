@@ -1,0 +1,12 @@
+{
+  "id": "sac-210-acoes-descartadas-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Ações fora da política do agente são descartadas (Postgres real)",
+  "replays": "sac-010-acoes-descartadas",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}
