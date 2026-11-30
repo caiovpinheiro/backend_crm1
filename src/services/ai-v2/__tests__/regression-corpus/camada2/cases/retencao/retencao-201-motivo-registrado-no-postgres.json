@@ -1,0 +1,12 @@
+{
+  "id": "retencao-201-motivo-registrado-no-postgres",
+  "layer": 2,
+  "operation": "retencao",
+  "title": "Pedido de cancelamento: entende o motivo e registra no negócio (Postgres real)",
+  "replays": "retencao-001-motivo-registrado",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

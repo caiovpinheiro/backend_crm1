@@ -1,0 +1,13 @@
+{
+  "id": "acolhimento-207-etapa-ignora-teto-de-custo-no-postgres",
+  "layer": 2,
+  "operation": "acolhimento",
+  "title": "Turno de etapa do acolhimento chama o modelo mesmo com o teto diário estourado (defeito conhecido) (Postgres real)",
+  "replays": "acolhimento-007-etapa-ignora-teto-de-custo",
+  "components": [
+    "banco",
+    "estado",
+    "teto-de-custo"
+  ],
+  "allowedDifferences": []
+}

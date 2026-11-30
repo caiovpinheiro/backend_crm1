@@ -1,0 +1,12 @@
+{
+  "id": "sac-221-envio-superado-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Envio descartado porque chegou mensagem nova do cliente (Postgres real)",
+  "replays": "sac-021-envio-superado",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

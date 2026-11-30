@@ -1,0 +1,12 @@
+{
+  "id": "recepcao-204-sem-cadastro-cria-negocio-no-postgres",
+  "layer": 2,
+  "operation": "recepcao",
+  "title": "Sem negócio e configuração manda criar (Postgres real)",
+  "replays": "recepcao-004-sem-cadastro-cria-negocio",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

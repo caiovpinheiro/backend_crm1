@@ -1,0 +1,12 @@
+{
+  "id": "recepcao-201-confirmacao-de-identidade-no-postgres",
+  "layer": 2,
+  "operation": "recepcao",
+  "title": "Primeiro contato pede confirmação; cliente confirma e é atendido (Postgres real)",
+  "replays": "recepcao-001-confirmacao-de-identidade",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

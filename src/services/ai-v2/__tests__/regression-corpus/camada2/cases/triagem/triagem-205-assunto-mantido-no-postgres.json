@@ -1,0 +1,12 @@
+{
+  "id": "triagem-205-assunto-mantido-no-postgres",
+  "layer": 2,
+  "operation": "triagem",
+  "title": "Assunto escolhido continua no turno seguinte (Postgres real)",
+  "replays": "triagem-005-assunto-mantido",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}
