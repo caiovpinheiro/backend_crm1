@@ -4,15 +4,17 @@
  */
 
 import { prisma } from "@/lib/prisma";
+import { distributionSkipNote } from "@/lib/automation-workflow";
+import { getOrgIdOrThrow } from "@/lib/request-context";
 import { executeDistribution } from "@/services/distribution";
 import { isAgentAvailable } from "@/services/lead-distribution";
-import type { V2AgentConfig, V2Destination } from "@/lib/ai-v2/types";
+import type { V2AgentConfig, V2Destination, V2DepartmentDistribution } from "@/lib/ai-v2/types";
 import { traceStep } from "./trace";
 import { getLogger } from "@/lib/logger";
 
 const log = getLogger("ai-v2.handoff");
 
-type HandoffArgs = {
+export type HandoffArgs = {
   conversationId: string;
   contactId?: string | null;
   dealId?: string | null;
@@ -26,6 +28,13 @@ type HandoffArgs = {
   leads?: { enabled: true; roleIds: string[]; userIds: string[] };
   /** Etapa escolhida em Chamar a equipe. Vazio = não move o negócio. */
   moveToStageId?: string;
+  /** Destino departamento: como distribuir. Ausente = "org" (a distribuição da organização, como sempre). */
+  departmentDistribution?: V2DepartmentDistribution;
+  /**
+   * "O que transferir". true = troca só o responsável da conversa (negócio e
+   * contato ficam com o dono humano). Ausente/null = segue o departamento.
+   */
+  keepDealOwner?: boolean | null;
 };
 
 /** Opção da config. Desligada ou ausente = este agente não muda o repasse. */
@@ -121,7 +130,18 @@ async function routeHandoff(args: HandoffArgs): Promise<void> {
       await routeLeadsDepartment(args, destination.id ?? null);
       return;
     }
-    await executeDistribution({
+    const mode = args.departmentDistribution ?? "org";
+    // O departamento fica gravado em qualquer caso. Com a distribuição
+    // desligada o motor devolve antes de marcar a conversa, e ela sumia da
+    // fila do time: sem responsável e sem departamento, na Entrada geral.
+    const stamped = await stampConversationDepartment(args, destination.id ?? null);
+    if (mode === "tag_only") {
+      traceStep("transferência", stamped
+        ? "Só marcou o departamento (sem distribuição): a conversa espera a equipe dele, sem responsável"
+        : "Só marcar o departamento, mas o destino não tem departamento válido → conversa fica sem responsável");
+      return;
+    }
+    const result = await executeDistribution({
       conversationId: args.conversationId,
       contactId: args.contactId ?? null,
       dealId: args.dealId ?? null,
@@ -129,7 +149,16 @@ async function routeHandoff(args: HandoffArgs): Promise<void> {
       departmentId: destination.id ?? null,
       reassign: true,
       allowOrgWideFallback: false,
+      // Mesma escolha do passo "Executar distribuição" da automação: o modo
+      // vale por si, sem depender do interruptor de outro modo da org.
+      ...(mode === "department" ? { explicitStepMode: true } : {}),
+      ...(args.keepDealOwner != null ? { keepDealOwner: args.keepDealOwner } : {}),
     });
+    if (mode === "department") {
+      traceStep("transferência", result.success
+        ? `Distribuição do departamento: ${result.selectedUserName ?? result.selectedUserId} assumiu`
+        : `Distribuição do departamento sem responsável: ${distributionSkipNote("smart", result.reason) ?? result.reason ?? "motivo não informado"}${result.reason === "NO_ELIGIBLE_RESPONSIBLE" ? " → entra na fila do departamento" : ""}`);
+    }
     return;
   }
 
@@ -182,6 +211,54 @@ async function routeHandoff(args: HandoffArgs): Promise<void> {
     reassign: true,
     allowOrgWideFallback: false,
   });
+}
+
+/**
+ * Grava o departamento do destino na conversa e registra a troca. Idempotente:
+ * departamento igual não mexe em nada (todo update renova `updatedAt`, que
+ * define a ordem do Inbox). Devolve false quando não há departamento válido
+ * da organização para gravar.
+ */
+async function stampConversationDepartment(args: HandoffArgs, departmentId: string | null): Promise<boolean> {
+  try {
+    return await stampConversationDepartmentOrThrow(args, departmentId);
+  } catch (err) {
+    // Marcar o departamento nunca derruba a transferência (nem muda o que o
+    // modo da org faria sem esta marcação).
+    const msg = err instanceof Error ? err.message : String(err);
+    log.warn({ err: msg, conversationId: args.conversationId }, "[ai-v2] não gravou o departamento na transferência");
+    traceStep("transferência", `Não gravou o departamento na conversa (${msg}) → segue a transferência`);
+    return false;
+  }
+}
+
+async function stampConversationDepartmentOrThrow(args: HandoffArgs, departmentId: string | null): Promise<boolean> {
+  if (!departmentId) return false;
+  const dept = await prisma.department.findFirst({
+    where: { id: departmentId, organizationId: getOrgIdOrThrow() },
+    select: { id: true },
+  });
+  if (!dept) return false;
+  const before = await prisma.conversation.findUnique({
+    where: { id: args.conversationId },
+    select: { departmentId: true, assignedToId: true, contactId: true, externalId: true },
+  });
+  if (!before || before.departmentId === departmentId) return true;
+  await prisma.conversation.update({
+    where: { id: args.conversationId },
+    data: { departmentId },
+    select: { id: true },
+  });
+  const { logConversationDepartmentChange } = await import("@/services/conversation-department-event");
+  await logConversationDepartmentChange({
+    conversationId: args.conversationId,
+    contactId: before.contactId,
+    externalId: before.externalId,
+    fromDepartmentId: before.departmentId,
+    toDepartmentId: departmentId,
+    fromAssigneeId: before.assignedToId,
+  });
+  return true;
 }
 
 /**
