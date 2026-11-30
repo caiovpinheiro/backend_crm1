@@ -26,7 +26,29 @@ type HandoffArgs = {
   leads?: { enabled: true; roleIds: string[]; userIds: string[] };
   /** Etapa escolhida em Chamar a equipe. Vazio = não move o negócio. */
   moveToStageId?: string;
+  /**
+   * Como o destino departamento distribui e o que muda de responsável. Ausente
+   * = segue a aba Distribuição e o departamento (comportamento anterior).
+   */
+  departmentRouting?: DepartmentRouting;
 };
+
+export type DepartmentRouting = {
+  mode: "org" | "department" | "tag_only";
+  /** true = troca só a conversa. Ausente = vale o departamento. */
+  keepDealOwner?: true;
+};
+
+/** Opção da config. Tudo no padrão = undefined (nada muda no repasse). */
+export function departmentRoutingOption(
+  config: Pick<V2AgentConfig, "handoff">,
+): DepartmentRouting | undefined {
+  const raw = config.handoff?.departmentDistribution;
+  const mode = raw === "department" || raw === "tag_only" ? raw : "org";
+  const conversationOnly = config.handoff?.dealOwnership === "conversation_only";
+  if (mode === "org" && !conversationOnly) return undefined;
+  return conversationOnly ? { mode, keepDealOwner: true } : { mode };
+}
 
 /** Opção da config. Desligada ou ausente = este agente não muda o repasse. */
 export function leadsHandoffOption(
@@ -121,6 +143,11 @@ async function routeHandoff(args: HandoffArgs): Promise<void> {
       await routeLeadsDepartment(args, destination.id ?? null);
       return;
     }
+    const routing = args.departmentRouting;
+    if (routing && routing.mode !== "org" && destination.id) {
+      await routeOwnDepartment(args, destination.id, routing);
+      return;
+    }
     await executeDistribution({
       conversationId: args.conversationId,
       contactId: args.contactId ?? null,
@@ -129,6 +156,7 @@ async function routeHandoff(args: HandoffArgs): Promise<void> {
       departmentId: destination.id ?? null,
       reassign: true,
       allowOrgWideFallback: false,
+      ...(routing?.keepDealOwner ? { keepDealOwner: true } : {}),
     });
     return;
   }
@@ -200,25 +228,7 @@ async function routeLeadsDepartment(args: HandoffArgs, departmentId: string | nu
     roleIds: args.leads?.roleIds ?? [],
     userIds: args.leads?.userIds ?? [],
   };
-  const before = await prisma.conversation.findUnique({
-    where: { id: args.conversationId },
-    select: { departmentId: true, assignedToId: true, contactId: true, externalId: true },
-  });
-  await prisma.conversation.update({
-    where: { id: args.conversationId },
-    data: { departmentId },
-  });
-  if (before) {
-    const { logConversationDepartmentChange } = await import("@/services/conversation-department-event");
-    await logConversationDepartmentChange({
-      conversationId: args.conversationId,
-      contactId: before.contactId,
-      externalId: before.externalId,
-      fromDepartmentId: before.departmentId,
-      toDepartmentId: departmentId,
-      fromAssigneeId: before.assignedToId,
-    });
-  }
+  await setConversationDepartment(args.conversationId, departmentId);
   const { eligibleUserIdsForScope } = await import("./leads-handoff");
   const { executeLeadsDistribution } = await import("@/services/distribution/leads/engine");
   const onlyUserIds = await eligibleUserIdsForScope(scope);
@@ -230,6 +240,7 @@ async function routeLeadsDepartment(args: HandoffArgs, departmentId: string | nu
     reassign: true,
     onlyUserIds,
     pendingScope: scope,
+    ...(args.departmentRouting?.keepDealOwner ? { keepDealOwner: true } : {}),
   });
   if (result.success) {
     traceStep("transferência", `Por leads: ${result.selectedUserName ?? result.selectedUserId} no departamento ${departmentId}`);
@@ -238,6 +249,66 @@ async function routeLeadsDepartment(args: HandoffArgs, departmentId: string | nu
   traceStep(
     "transferência",
     `Por leads: ninguém com peso no recorte (${result.reason}). O card fica sem responsável. Não entra em fila.`,
+  );
+}
+
+/** Grava o departamento na conversa e registra a troca na linha do tempo. */
+async function setConversationDepartment(conversationId: string, departmentId: string): Promise<void> {
+  const before = await prisma.conversation.findUnique({
+    where: { id: conversationId },
+    select: { departmentId: true, assignedToId: true, contactId: true, externalId: true },
+  });
+  await prisma.conversation.update({
+    where: { id: conversationId },
+    data: { departmentId },
+  });
+  if (before) {
+    const { logConversationDepartmentChange } = await import("@/services/conversation-department-event");
+    await logConversationDepartmentChange({
+      conversationId,
+      contactId: before.contactId,
+      externalId: before.externalId,
+      fromDepartmentId: before.departmentId,
+      toDepartmentId: departmentId,
+      fromAssigneeId: before.assignedToId,
+    });
+  }
+}
+
+/**
+ * Destino departamento com distribuição própria do agente. A conversa fica
+ * sempre com o departamento (o time vê na fila dele). "department" distribui
+ * como o bloco "Executar distribuição" no modo inteligente: independe da aba
+ * Distribuição e, sem ninguém elegível, espera na fila do departamento.
+ * "tag_only" para aqui; quem libera a conversa da IA é o `simpleHandoff`.
+ */
+async function routeOwnDepartment(
+  args: HandoffArgs,
+  departmentId: string,
+  routing: DepartmentRouting,
+): Promise<void> {
+  await setConversationDepartment(args.conversationId, departmentId);
+  if (routing.mode === "tag_only") {
+    traceStep("transferência", `Conversa marcada com o departamento ${departmentId}, sem distribuir: o time pega na fila`);
+    return;
+  }
+  const result = await executeDistribution({
+    conversationId: args.conversationId,
+    contactId: args.contactId ?? null,
+    dealId: args.dealId ?? null,
+    triggerSource: "AI_AGENT",
+    departmentIds: [departmentId],
+    reassign: true,
+    allowOrgWideFallback: false,
+    explicitStepMode: true,
+    ...(routing.keepDealOwner ? { keepDealOwner: true } : {}),
+  });
+  const r = result as { success?: boolean; selectedUserName?: string | null; selectedUserId?: string | null; reason?: string } | undefined;
+  traceStep(
+    "transferência",
+    r?.success
+      ? `Distribuído no departamento ${departmentId}: ${r.selectedUserName ?? r.selectedUserId ?? "atendente"}${routing.keepDealOwner ? " (só a conversa)" : ""}`
+      : `Ninguém disponível no departamento ${departmentId}${r?.reason ? ` (${r.reason})` : ""}: a conversa espera na fila dele`,
   );
 }
 

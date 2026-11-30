@@ -536,6 +536,8 @@ export const v2AgentConfigSchema = z.object({
       roleIds: z.array(z.string()).optional(),
       userIds: z.array(z.string()).optional(),
     }).optional(),
+    departmentDistribution: z.enum(["org", "department", "tag_only"]).optional(),
+    dealOwnership: z.enum(["follow_department", "conversation_only"]).optional(),
   }).optional().default({
     defaultDestination: { type: "department" } as V2Destination,
     message: "Vou transferir para um atendente.",

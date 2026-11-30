@@ -71,7 +71,7 @@ vi.mock("@/lib/meta-whatsapp/client", () => ({ metaClientFromConfig: mocks.metaC
 vi.mock("@/services/whatsapp-flow-definitions", () => ({ getPublishedFlowForSend: (id: string) => mocks.getFlow(id) }));
 vi.mock("@/lib/contact-whatsapp-target", () => ({ getContactWhatsAppTargets: (id: string) => mocks.getTargets(id) }));
 vi.mock("@/lib/meta-whatsapp/enrich-template-flow", () => ({ enrichTemplateComponentsForFlowSend: mocks.enrichTemplate }));
-vi.mock("../handoff", () => ({ simpleHandoff: vi.fn(async () => undefined), leadsHandoffOption: () => undefined }));
+vi.mock("../handoff", () => ({ simpleHandoff: vi.fn(async () => undefined), leadsHandoffOption: () => undefined, departmentRoutingOption: () => undefined }));
 vi.mock("@/services/automation-triggers", () => ({ notifyDealStageChanged: mocks.notifyStage }));
 vi.mock("../sent-materials", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../sent-materials")>()),

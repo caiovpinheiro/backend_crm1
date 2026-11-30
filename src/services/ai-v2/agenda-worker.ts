@@ -723,14 +723,14 @@ async function handleNoTemplate(row: AgendaRow, config: V2AgentConfig, label: st
         content: `${label} não enviada pelo agente: fora da janela de 24 h do WhatsApp e sem modelo aprovado.${purpose ? ` Motivo: ${purpose}` : ""}`,
       } as never);
     } else if (mode === "handoff") {
-      const { simpleHandoff, leadsHandoffOption } = await import("./handoff");
+      const { simpleHandoff, leadsHandoffOption, departmentRoutingOption } = await import("./handoff");
       const { upsertV2ConversationState } = await import("./state");
       await simpleHandoff({
         conversationId: row.conversationId,
         contactId: row.contactId,
         dealId: row.dealId ?? undefined,
         destination: config.handoff.defaultDestination,
-        leads: leadsHandoffOption(config),
+        leads: leadsHandoffOption(config), departmentRouting: departmentRoutingOption(config),
         moveToStageId: config.handoff?.moveToStageId,
       });
       await upsertV2ConversationState({ organizationId: row.organizationId, conversationId: row.conversationId, agentId: row.agentId, owner: "pessoa" });
@@ -772,7 +772,7 @@ async function runEndAction(
     } else if (end.action === "handoff") {
       if (reopen) await reopenForAgent(row);
       if (message && canText && (await sendText(message)).sent) reply = message;
-      const { simpleHandoff, leadsHandoffOption } = await import("./handoff");
+      const { simpleHandoff, leadsHandoffOption, departmentRoutingOption } = await import("./handoff");
       const { upsertV2ConversationState } = await import("./state");
       const destination = end.destination?.type ? end.destination : config.handoff.defaultDestination;
       await simpleHandoff({
@@ -780,7 +780,7 @@ async function runEndAction(
         contactId: row.contactId,
         dealId: row.dealId ?? undefined,
         destination,
-        leads: leadsHandoffOption(config),
+        leads: leadsHandoffOption(config), departmentRouting: departmentRoutingOption(config),
         moveToStageId: config.handoff?.moveToStageId,
       });
       await upsertV2ConversationState({ organizationId: row.organizationId, conversationId: row.conversationId, agentId: row.agentId, owner: "pessoa" });

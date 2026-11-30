@@ -57,7 +57,7 @@ import { applyBoldPolicy } from "./reply-format";
 import { MESSAGE_MODEL_MIN_COVERAGE, MESSAGE_MODEL_REPEATED, announcesSending, introBeforeMaterial, lastV2ResetAt, mediaResendPlan, messageModelCoverage, pickPromisedModelId, recentMediaDeliveries, recentlySentMessageModels, resendWindowStart, saysNotReceived, recentlyAppliedRuleIds, RULE_REPLY_ACTION_TYPES } from "./sent-materials";
 import { attachmentsBlockedByResend } from "./material-attachments";
 import { buildV2Interactive, matchPendingOption, type V2InteractivePayload } from "./interactive";
-import { leadsHandoffOption, simpleHandoff } from "./handoff";
+import { leadsHandoffOption, departmentRoutingOption, simpleHandoff } from "./handoff";
 import { loadWebchatAiContextBlock } from "@/lib/webchat/ai-context";
 import { formatCampaignDispatchBlock, hydrateOutboundTemplateContent, loadLastCampaignDispatchContext } from "@/services/ai/campaign-context";
 import { pickQueueNotice, queuedMessageFor } from "./queue-notice";
@@ -1627,7 +1627,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       dealId: loadedContext.dealId,
       destination: mediaDestination,
       turnId: input.turnId,
-      leads: leadsHandoffOption(config),
+      leads: leadsHandoffOption(config), departmentRouting: departmentRoutingOption(config),
       moveToStageId: config.handoff?.moveToStageId,
     });
     await upsertV2ConversationState({
@@ -3516,7 +3516,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       dealId: loadedContext.dealId,
       destination,
       turnId: input.turnId,
-      leads: leadsHandoffOption(config),
+      leads: leadsHandoffOption(config), departmentRouting: departmentRoutingOption(config),
       moveToStageId: config.handoff?.moveToStageId,
     });
     traceStep("transferência", `Transferido para ${destination.type}${destination.id ? ` (${destination.id})` : ""}`);
@@ -3762,7 +3762,7 @@ async function handoffAndReply(
     dealId: loadedContext.dealId,
     destination: fallbackDestination,
     turnId: input.turnId,
-    leads: leadsHandoffOption(config),
+    leads: leadsHandoffOption(config), departmentRouting: departmentRoutingOption(config),
     moveToStageId: config.handoff?.moveToStageId,
   });
   await upsertV2ConversationState({

@@ -780,6 +780,7 @@ export function buildAgentRulesMarkdown(args: {
   out.push(
     `- Destino padrão: ${destinationText(c.handoff?.defaultDestination, names)}`,
     `- Distribuição por leads neste agente: ${c.handoff?.leads?.enabled ? `ligada · papéis ${list(c.handoff.leads.roleIds ?? [])} · pessoas ${list(c.handoff.leads.userIds ?? [])}` : "desligada (vale a distribuição inteligente)"}`,
+    `- Destino departamento: ${c.handoff?.departmentDistribution === "department" ? "distribui no próprio departamento (independe da aba Distribuição; sem ninguém, fila do departamento)" : c.handoff?.departmentDistribution === "tag_only" ? "só marca o departamento, sem distribuir" : "segue a aba Distribuição"} · ${c.handoff?.dealOwnership === "conversation_only" ? "troca só a conversa (dono do negócio fica)" : "dono do negócio segue o departamento"}`,
     `- Mensagem de transferência: ${q(c.handoff?.message)}`,
     `- Pedido de pessoa: ${list([...(c.handoff?.humanRequestKeywords ?? []), ...HUMAN_REQUEST_PHRASES].map((w) => q(w)))}`,
     `- Enquanto espera na fila: ${c.handoff?.whileQueued === "answer" ? "responde" : "só avisa"} (${qd(c.handoff?.queuedMessage, "Você já está na fila de atendimento. Em instantes alguém da equipe continua com você por aqui.")})`,

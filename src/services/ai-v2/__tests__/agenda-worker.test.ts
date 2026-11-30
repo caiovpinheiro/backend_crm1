@@ -83,7 +83,7 @@ vi.mock("../actions", () => ({
 }));
 vi.mock("../log", () => ({ logV2Turn: mocks.logTurn }));
 vi.mock("../state", () => ({ upsertV2ConversationState: mocks.upsertState }));
-vi.mock("../handoff", () => ({ simpleHandoff: mocks.handoff, leadsHandoffOption: () => undefined }));
+vi.mock("../handoff", () => ({ simpleHandoff: mocks.handoff, leadsHandoffOption: () => undefined, departmentRoutingOption: () => undefined }));
 
 import { failStaleSending, processAgendaV2, resetAgendaTableCheckForTest } from "../agenda-worker";
 

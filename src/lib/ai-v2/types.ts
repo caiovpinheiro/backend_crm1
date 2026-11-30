@@ -560,6 +560,26 @@ export interface V2HandoffConfig {
     /** Pessoas do departamento. Vazio = todas as que passam no papel. */
     userIds?: string[];
   };
+  /**
+   * Como o destino departamento distribui, só deste agente (o modo por leads,
+   * quando ligado, vale antes).
+   * - "org" (padrão): segue a aba Distribuição. Com ela desligada, ninguém
+   *   recebe e a conversa sai da IA sem departamento.
+   * - "department": distribui no departamento do destino mesmo com a aba
+   *   desligada, como o bloco "Executar distribuição" no modo inteligente:
+   *   sem ninguém elegível, espera na fila do departamento.
+   * - "tag_only": só marca o departamento na conversa, sem distribuir; o
+   *   time pega na fila do departamento.
+   * Em "department" e "tag_only" a conversa sempre fica com o departamento.
+   */
+  departmentDistribution?: "org" | "department" | "tag_only";
+  /**
+   * O que muda de responsável ao transferir para um departamento.
+   * - "follow_department" (padrão): vale "Manter dono do negócio" do departamento.
+   * - "conversation_only": troca só o responsável da conversa; o dono do
+   *   negócio e o do contato ficam como estão.
+   */
+  dealOwnership?: "follow_department" | "conversation_only";
 }
 
 export type V2PostCloseCaseBehavior =

@@ -109,6 +109,7 @@ vi.mock("../handoff", () => ({
     if (!leads?.enabled) return undefined;
     return { enabled: true as const, roleIds: leads.roleIds ?? [], userIds: leads.userIds ?? [] };
   },
+  departmentRoutingOption: () => undefined,
 }));
 
 vi.mock("../state", () => ({

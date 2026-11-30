@@ -32,7 +32,7 @@ vi.mock("../actions", () => ({
 }));
 vi.mock("../engine", () => ({ closeState: mocks.closeState }));
 vi.mock("../log", () => ({ logV2Turn: mocks.logTurn }));
-vi.mock("../handoff", () => ({ simpleHandoff: mocks.handoff, leadsHandoffOption: () => undefined }));
+vi.mock("../handoff", () => ({ simpleHandoff: mocks.handoff, leadsHandoffOption: () => undefined, departmentRoutingOption: () => undefined }));
 vi.mock("../tabulation", () => ({ applyV2Tabulation: mocks.tabulation }));
 vi.mock("../summary", () => ({ writeV2Summary: mocks.summary }));
 vi.mock("../state", () => ({ upsertV2ConversationState: mocks.upsertState }));

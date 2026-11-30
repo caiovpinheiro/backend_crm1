@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   executeDistribution: vi.fn(async (_args: Record<string, unknown>) => undefined),
   conversationUpdateMany: vi.fn(async (_args: { where: unknown; data: { assignedToId: unknown } }) => ({ count: 1 })),
   conversationUpdate: vi.fn(async (_args: unknown) => ({})),
+  conversationFindUnique: vi.fn(async (_args: unknown): Promise<unknown> => ({ departmentId: null, assignedToId: "ai-user", contactId: "ct-1", externalId: "7" })),
+  logDepartmentChange: vi.fn(async (_args: unknown) => undefined),
   agentFindUnique: vi.fn(async (_args: unknown): Promise<unknown> => null),
   ruleFindUnique: vi.fn(async (_args: unknown): Promise<unknown> => null),
   ruleUpdate: vi.fn(async (_args: unknown) => ({})),
@@ -30,7 +32,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    conversation: { updateMany: mocks.conversationUpdateMany, update: mocks.conversationUpdate },
+    conversation: { updateMany: mocks.conversationUpdateMany, update: mocks.conversationUpdate, findUnique: mocks.conversationFindUnique },
     aIAgentConfig: { findUnique: mocks.agentFindUnique },
     distributionRule: { findUnique: mocks.ruleFindUnique, update: mocks.ruleUpdate },
     deal: { findUnique: mocks.dealFindUnique },
@@ -52,8 +54,9 @@ vi.mock("@/services/lead-distribution", () => ({ isAgentAvailable: mocks.isAgent
 vi.mock("@/services/ai/turn-manager", () => ({ requeueTurnForAssignee: mocks.requeueTurn }));
 vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("../trace", () => ({ traceStep: mocks.traceStep }));
+vi.mock("@/services/conversation-department-event", () => ({ logConversationDepartmentChange: mocks.logDepartmentChange }));
 
-import { simpleHandoff } from "../handoff";
+import { departmentRoutingOption, simpleHandoff } from "../handoff";
 
 const released = () => mocks.conversationUpdateMany.mock.calls.some((c) => c[0].data.assignedToId === null);
 
@@ -247,5 +250,101 @@ describe("rota por tipo de destino", () => {
     expect(mocks.executeDistribution).toHaveBeenCalledWith(expect.objectContaining({ conversationId: "conv-1", triggerSource: "AI_AGENT" }));
     expect(mocks.executeDistribution.mock.calls[0][0]).not.toHaveProperty("departmentId");
     expect(released()).toBe(true);
+  });
+});
+
+describe("departamento com distribuição própria do agente", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.executeDistribution.mockResolvedValue(undefined);
+  });
+
+  const stamped = () =>
+    mocks.conversationUpdate.mock.calls.some(
+      (c) => (c[0] as { data?: { departmentId?: string } }).data?.departmentId === "dep-1",
+    );
+
+  it("opção: tudo no padrão não muda nada; cada escolha vira a rota certa", () => {
+    expect(departmentRoutingOption({ handoff: {} as never })).toBeUndefined();
+    expect(departmentRoutingOption({ handoff: { departmentDistribution: "org", dealOwnership: "follow_department" } as never })).toBeUndefined();
+    expect(departmentRoutingOption({ handoff: { departmentDistribution: "department" } as never })).toEqual({ mode: "department" });
+    expect(departmentRoutingOption({ handoff: { departmentDistribution: "tag_only", dealOwnership: "conversation_only" } as never })).toEqual({ mode: "tag_only", keepDealOwner: true });
+    expect(departmentRoutingOption({ handoff: { dealOwnership: "conversation_only" } as never })).toEqual({ mode: "org", keepDealOwner: true });
+  });
+
+  it("padrão (org): mesma chamada de antes, sem gravar departamento nem forçar o modo", async () => {
+    await simpleHandoff({ conversationId: "conv-1", destination: { type: "department", id: "dep-1" } });
+    const args = mocks.executeDistribution.mock.calls[0][0];
+    expect(args).toMatchObject({ departmentId: "dep-1", reassign: true, allowOrgWideFallback: false, triggerSource: "AI_AGENT" });
+    expect(args).not.toHaveProperty("explicitStepMode");
+    expect(args).not.toHaveProperty("keepDealOwner");
+    expect(stamped()).toBe(false);
+  });
+
+  it("department: grava o departamento e distribui como o bloco da automação, independente da aba Distribuição", async () => {
+    await simpleHandoff({
+      conversationId: "conv-1",
+      destination: { type: "department", id: "dep-1" },
+      departmentRouting: { mode: "department" },
+    });
+    expect(stamped()).toBe(true);
+    expect(mocks.logDepartmentChange).toHaveBeenCalledWith(expect.objectContaining({ toDepartmentId: "dep-1", fromDepartmentId: null }));
+    const args = mocks.executeDistribution.mock.calls[0][0];
+    expect(args).toMatchObject({ departmentIds: ["dep-1"], explicitStepMode: true, reassign: true, allowOrgWideFallback: false });
+    expect(args).not.toHaveProperty("keepDealOwner");
+    expect(released()).toBe(true);
+  });
+
+  it("department + só a conversa: repassa o manter dono à distribuição", async () => {
+    await simpleHandoff({
+      conversationId: "conv-1",
+      destination: { type: "department", id: "dep-1" },
+      departmentRouting: { mode: "department", keepDealOwner: true },
+    });
+    expect(mocks.executeDistribution.mock.calls[0][0]).toMatchObject({ keepDealOwner: true, explicitStepMode: true });
+  });
+
+  it("department sem ninguém disponível: departamento continua gravado e o rastro explica a fila", async () => {
+    mocks.executeDistribution.mockResolvedValue({ success: false, reason: "NO_ELIGIBLE_RESPONSIBLE" } as never);
+    await simpleHandoff({
+      conversationId: "conv-1",
+      destination: { type: "department", id: "dep-1" },
+      departmentRouting: { mode: "department" },
+    });
+    expect(stamped()).toBe(true);
+    expect(mocks.traceStep).toHaveBeenCalledWith("transferência", expect.stringContaining("fila"));
+  });
+
+  it("tag_only: só grava o departamento, não distribui e solta a conversa da IA", async () => {
+    await simpleHandoff({
+      conversationId: "conv-1",
+      destination: { type: "department", id: "dep-1" },
+      departmentRouting: { mode: "tag_only" },
+    });
+    expect(stamped()).toBe(true);
+    expect(mocks.executeDistribution).not.toHaveBeenCalled();
+    expect(released()).toBe(true);
+  });
+
+  it("org + só a conversa: chamada de antes com o manter dono", async () => {
+    await simpleHandoff({
+      conversationId: "conv-1",
+      destination: { type: "department", id: "dep-1" },
+      departmentRouting: { mode: "org", keepDealOwner: true },
+    });
+    const args = mocks.executeDistribution.mock.calls[0][0];
+    expect(args).toMatchObject({ departmentId: "dep-1", keepDealOwner: true });
+    expect(args).not.toHaveProperty("explicitStepMode");
+    expect(stamped()).toBe(false);
+  });
+
+  it("destino departamento sem id: ignora a opção e segue o caminho de antes", async () => {
+    await simpleHandoff({
+      conversationId: "conv-1",
+      destination: { type: "department" },
+      departmentRouting: { mode: "department" },
+    });
+    expect(mocks.executeDistribution.mock.calls[0][0]).toMatchObject({ departmentId: null });
+    expect(stamped()).toBe(false);
   });
 });

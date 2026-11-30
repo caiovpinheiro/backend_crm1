@@ -557,7 +557,7 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
           } else if (theme?.idle?.onTimeout === "handoff") {
             // Fim do prazo neste assunto: transfere para o destino dele (ou o
             // padrão do agente), com a mensagem configurada, tabulação e resumo.
-            const [{ applyV2Tabulation }, { writeV2Summary }, { simpleHandoff, leadsHandoffOption }, { upsertV2ConversationState }, { outsideHoursNote }] = await Promise.all([
+            const [{ applyV2Tabulation }, { writeV2Summary }, { simpleHandoff, leadsHandoffOption, departmentRoutingOption }, { upsertV2ConversationState }, { outsideHoursNote }] = await Promise.all([
               import("./tabulation"), import("./summary"), import("./handoff"), import("./state"), import("./rules"),
             ]);
             const destination = theme.handoffDestination?.type ? theme.handoffDestination : config.handoff.defaultDestination;
@@ -581,7 +581,7 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
             });
             await simpleHandoff({
               conversationId: row.conversation_id, contactId: row.contact_id, dealId: row.deal_id ?? undefined,
-              destination, leads: leadsHandoffOption(config), moveToStageId: config.handoff?.moveToStageId,
+              destination, leads: leadsHandoffOption(config), departmentRouting: departmentRoutingOption(config), moveToStageId: config.handoff?.moveToStageId,
             });
             await upsertV2ConversationState({
               organizationId: row.organization_id, conversationId: row.conversation_id, agentId: row.agent_config_id,
