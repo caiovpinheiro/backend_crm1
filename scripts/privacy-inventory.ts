@@ -9,6 +9,10 @@
  *   psql "service=crm_leitura" -X -A -F $'\t' -P footer=off -f /tmp/cat.sql > /tmp/cat.tsv
  *   npx tsx scripts/privacy-inventory.ts --report /tmp/cat.tsv
  *
+ *   # 1b. Produção × banco de teste migrado (mesmo SQL de catálogo nos dois):
+ *   #     tabelas que só existem num lado e FK de chave de contato/conversa diferente
+ *   npx tsx scripts/privacy-inventory.ts --compare /tmp/cat-prod.tsv /tmp/cat-teste.tsv
+ *
  *   # 2. Linhas além do prazo (declarado ou provisório), por tabela
  *   npx tsx scripts/privacy-inventory.ts --backlog-sql > /tmp/backlog.sql
  *   psql "service=crm_leitura" -X -A -F $'\t' -P footer=off -f /tmp/backlog.sql
@@ -27,7 +31,44 @@ import { backlogReportSql } from "../src/services/privacy/retention-backlog";
 const [flag, file] = process.argv.slice(2);
 const out = (s: string) => process.stdout.write(`${s}\n`);
 
-if (flag === "--catalog-sql") {
+function readTsv(f: string) {
+  const lines = readFileSync(f, "utf8").split("\n").filter(Boolean);
+  const header = lines.shift()!.split("\t");
+  return lines.map((l) => {
+    const cells = l.split("\t");
+    const o = Object.fromEntries(header.map((h, i) => [h, cells[i] === "" ? null : cells[i]]));
+    return parseCatalogRow(o as unknown as CatalogSqlRow);
+  });
+}
+
+if (flag === "--compare" && file && process.argv[4]) {
+  const prod = new Map(readTsv(file).map((t) => [t.table, t]));
+  const test = new Map(readTsv(process.argv[4]).map((t) => [t.table, t]));
+  const manual = new Set(CONTACT_DATA_REGISTRY.filter((e) => e.origin === "manual_producao").map((e) => e.table));
+  const onlyProd = [...prod.keys()].filter((t) => !test.has(t)).sort();
+  const onlyTest = [...test.keys()].filter((t) => !prod.has(t)).sort();
+  const keyCols = ["contactId", "conversationId", "contact_id", "conversation_id"];
+  const fkDiff: string[] = [];
+  for (const [t, p] of prod) {
+    const q = test.get(t);
+    if (!q) continue;
+    for (const c of keyCols) {
+      const inP = p.columns.includes(c);
+      const inQ = q.columns.includes(c);
+      if (inP !== inQ || (p.fks[c] ?? "-") !== (q.fks[c] ?? "-")) {
+        fkDiff.push(`${t}.${c}: produção ${inP ? (p.fks[c] ?? "sem_fk") : "ausente"}, teste ${inQ ? (q.fks[c] ?? "sem_fk") : "ausente"}`);
+      }
+    }
+  }
+  out(`Tabelas: produção ${prod.size}, teste ${test.size}.`);
+  out(`Só em produção: ${onlyProd.length} (cópias manuais registradas: ${onlyProd.filter((t) => manual.has(t)).length})`);
+  for (const t of onlyProd) out(`  ${t}${manual.has(t) ? "  [manual_producao, esperado]" : ""}`);
+  out(`Só no teste: ${onlyTest.length}`);
+  for (const t of onlyTest) out(`  ${t}`);
+  out(`Chave de contato/conversa com FK diferente: ${fkDiff.length}`);
+  for (const d of fkDiff) out(`  ${d}`);
+  process.exitCode = fkDiff.length > 0 || onlyProd.some((t) => !manual.has(t) && (prod.get(t)!.columns.some((c) => keyCols.includes(c)))) ? 1 : 0;
+} else if (flag === "--catalog-sql") {
   out(`${CATALOG_SQL};`);
 } else if (flag === "--backlog-sql") {
   out(backlogReportSql());
