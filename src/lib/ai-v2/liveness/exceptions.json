@@ -1,0 +1,568 @@
+{
+ "descricao": "Exceções da régua de configuração morta (E2.5). Cada exceção é um campo aceito pelo schema sem leitor (morto), com efeito parcial ou só de log. A lista só pode DIMINUIR: campo ligado ou removido sai daqui (o teste falha se a exceção ficou obsoleta). Campo novo sem leitor falha o CI e não deve ser adicionado aqui sem decisão do dono. Ação recomendada é para entregas futuras: este PR não liga nem remove nada.",
+ "leituraManual": [
+  {
+   "campo": "onboarding.steps[]",
+   "escopo": "config",
+   "arquivo": "src/services/ai-v2/onboarding.ts",
+   "trecho": "for (const step of config.steps)",
+   "nota": "A lista é percorrida com outro nome de variável (config é V2OnboardingConfig)."
+  },
+  {
+   "campo": "replyEnding.procedure.enabled",
+   "escopo": "config",
+   "arquivo": "src/services/ai-v2/reply-ending.ts",
+   "trecho": "[ending.procedure, ending.info].some((r) => r?.enabled",
+   "nota": "Lido por item de lista; o apelido da variável não é rastreado pelo texto."
+  },
+  {
+   "campo": "themes[].replyEnding.procedure.enabled",
+   "escopo": "config",
+   "arquivo": "src/services/ai-v2/reply-ending.ts",
+   "trecho": "[ending.procedure, ending.info].some((r) => r?.enabled",
+   "nota": "Mesmo código do nível do agente (effectiveReplyEnding mescla assunto e agente)."
+  }
+ ],
+ "excecoes": [
+  {
+   "campo": "businessHours.outsideAction",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "A tela oferece message, handoff ou silence e o motor ignora a escolha.",
+   "evidencia": "31_cadeias_interrompidas.md 1.1 e item 5: nenhum leitor em src/. Confirmado pela régua.",
+   "acao": "ligar",
+   "justificativa": "O comportamento fora do expediente não é o configurado; é o campo mais grave da lista (P1). Ligar cumpre a promessa da tela.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "themes[].answerBy",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Roteamento do assunto para outro agente nunca acontece; o validador avisa como se funcionasse.",
+   "evidencia": "31_cadeias_interrompidas.md item 6; só config-validators.ts lê.",
+   "acao": "ligar",
+   "justificativa": "Validador e tela prometem roteamento. Ligar, ou remover junto com o aviso do validador se o dono não quiser roteamento por assunto.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "scope.onInsist",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Escolha handoff ou close ao insistir em assunto proibido é ignorada.",
+   "evidencia": "31_cadeias_interrompidas.md item 15; só types.ts cita.",
+   "acao": "ligar",
+   "justificativa": "A escolha existe na tela; o motor transfere sempre do mesmo jeito.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "scope.forbidden[].destination",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Destino por assunto proibido nunca é lido; o prompt só manda transferir.",
+   "evidencia": "llm.ts:1156 lê só f.subject; destino só em config-validators.ts.",
+   "acao": "ligar",
+   "justificativa": "O destino por assunto é o ponto do campo; sem ele a transferência vai ao destino padrão.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "fallback.unknown.message",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Mensagem do fallback de intenção desconhecida nunca é enviada.",
+   "evidencia": "Nenhum leitor de fallback.unknown em src/ fora de validador e exportação.",
+   "acao": "ligar",
+   "justificativa": "Campo da tela sem efeito (fallback.noSource, error e confusion são lidos; unknown, não).",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "fallback.unknown.action",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Ação (handoff ou silêncio) do fallback desconhecido nunca é lida.",
+   "evidencia": "Idem fallback.unknown.message.",
+   "acao": "ligar",
+   "justificativa": "Mesmo caso: precisa decidir o comportamento antes de ligar.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "fallback.unknown.retries",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Número de tentativas do fallback desconhecido nunca é lido.",
+   "evidencia": "31_cadeias_interrompidas.md 1.1.",
+   "acao": "remover",
+   "justificativa": "Sem mecanismo de tentativa no motor; só faria sentido se unknown for ligado. Remover da tela e aceitar o valor antigo sem efeito.",
+   "entregaFutura": "Entrega de configuração (trilha A), junto com o validador"
+  },
+  {
+   "campo": "fallback.humanRequest.message",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Mensagem do pedido de atendente via fallback nunca é lida.",
+   "evidencia": "Nenhum leitor de fallback.humanRequest; o pedido de humano usa handoff.* e systemMessages.",
+   "acao": "ligar",
+   "justificativa": "Ou ligar, ou remover por duplicar handoff.message e systemMessages.humanRequestAsk. Decisão de produto.",
+   "entregaFutura": "Entrega de configuração (trilha A), junto com o validador"
+  },
+  {
+   "campo": "limits.silenceMinutes",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Minutos de silêncio nunca são lidos.",
+   "evidencia": "31_cadeias_interrompidas.md 1.1; limits.ts não cita.",
+   "acao": "remover",
+   "justificativa": "Sem mecanismo correspondente; nonsenseAction cobre o caso. Remover da tela e do schema (aceitar valor antigo).",
+   "entregaFutura": "Entrega de configuração (trilha A), junto com o validador"
+  },
+  {
+   "campo": "limits.loopDetectionWindowMinutes",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "A janela de 60 min de detecção de loop não existe; o loop é contado sem janela.",
+   "evidencia": "31_cadeias_interrompidas.md 1.1 e item 14; limits.ts:131,160 usa só maxLoopCount.",
+   "acao": "ligar",
+   "justificativa": "Sem janela, conversas longas acumulam contagem e disparam falso loop.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "limits.maxAiTransfers",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Legado: o próprio comentário do schema diz que não tem efeito desde a detecção de ciclo.",
+   "evidencia": "config.ts: comentário do campo; nenhum leitor.",
+   "acao": "remover",
+   "justificativa": "Substituído por resolveHandoffDestination. Manter só a aceitação do valor antigo.",
+   "entregaFutura": "Entrega de configuração (trilha A), junto com o validador"
+  },
+  {
+   "campo": "closure.shortReplyMessage",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Legado: closure.ts diz que não vale mais.",
+   "evidencia": "closure.ts:134; só config-validators.ts lê.",
+   "acao": "remover",
+   "justificativa": "Substituído por closure.postCloseMessages. Remover da tela.",
+   "entregaFutura": "Entrega de configuração (trilha A), junto com o validador"
+  },
+  {
+   "campo": "media.maxDurationSeconds",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Limite de duração de mídia não é aplicado.",
+   "evidencia": "Nenhum leitor em src/.",
+   "acao": "ligar",
+   "justificativa": "Limite configurável sem efeito deixa o custo de transcrição sem teto.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "media.maxSizeBytes",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Limite de tamanho de mídia não é aplicado.",
+   "evidencia": "Nenhum leitor em src/.",
+   "acao": "ligar",
+   "justificativa": "Mesmo caso de maxDurationSeconds.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "sentiment.notifyUserId",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Ninguém é notificado: notify_and_continue só gera trace.",
+   "evidencia": "engine.ts:2554-2559.",
+   "acao": "ligar",
+   "justificativa": "Junto com sentiment.action; sem destinatário o aviso não existe.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "survey.type",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "A escala nps, csat ou binary não é interpretada; parseSurveyScore não tem chamador.",
+   "evidencia": "survey.ts:14; sem chamador.",
+   "acao": "ligar",
+   "justificativa": "Sem o tipo a nota gravada não tem significado. Ligar junto da leitura das respostas.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "survey.when",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Momento da pesquisa nunca é lido.",
+   "evidencia": "Nenhum leitor.",
+   "acao": "remover",
+   "justificativa": "Não há agendamento de pesquisa; remover até existir. Decisão do dono.",
+   "entregaFutura": "Entrega de configuração (trilha A), junto com o validador"
+  },
+  {
+   "campo": "survey.askReason",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Pedir o motivo da nota nunca é lido.",
+   "evidencia": "Nenhum leitor.",
+   "acao": "remover",
+   "justificativa": "Sem fluxo de segunda pergunta. Remover até existir.",
+   "entregaFutura": "Entrega de configuração (trilha A), junto com o validador"
+  },
+  {
+   "campo": "survey.maxFrequencyDays",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "A pesquisa pode repetir sem teto de frequência.",
+   "evidencia": "survey.ts sem limite; nenhum leitor.",
+   "acao": "ligar",
+   "justificativa": "Teto de frequência protege o cliente de pesquisa repetida (proteção, P2).",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "productPolicy.maxItems",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Quantidade máxima de produtos no cartão não é aplicada. (nível agente).",
+   "evidencia": "31_cadeias_interrompidas.md item 16; product-card.ts não lê a flag.",
+   "acao": "ligar",
+   "justificativa": "Opção de catálogo decorativa; ligar no cartão do produto.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "productPolicy.showPrice",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Exibir preço não é lido; o cartão sai igual. (nível agente).",
+   "evidencia": "31_cadeias_interrompidas.md item 16; product-card.ts não lê a flag.",
+   "acao": "ligar",
+   "justificativa": "Opção de catálogo decorativa; ligar no cartão do produto.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "productPolicy.showConditions",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Exibir condições não é lido. (nível agente).",
+   "evidencia": "31_cadeias_interrompidas.md item 16; product-card.ts não lê a flag.",
+   "acao": "ligar",
+   "justificativa": "Opção de catálogo decorativa; ligar no cartão do produto.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "productPolicy.showImage",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Exibir imagem não é lido. (nível agente).",
+   "evidencia": "31_cadeias_interrompidas.md item 16; product-card.ts não lê a flag.",
+   "acao": "ligar",
+   "justificativa": "Opção de catálogo decorativa; ligar no cartão do produto.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "productPolicy.showLink",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Exibir link não é lido. (nível agente).",
+   "evidencia": "31_cadeias_interrompidas.md item 16; product-card.ts não lê a flag.",
+   "acao": "ligar",
+   "justificativa": "Opção de catálogo decorativa; ligar no cartão do produto.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "productPolicy.citableFields",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Campos citáveis do produto não são lidos (nível agente).",
+   "evidencia": "31_cadeias_interrompidas.md item 16; só rules-export.ts cita.",
+   "acao": "remover",
+   "justificativa": "A citação é controlada por contextFields.permissions e grounding; este campo duplica. Remover.",
+   "entregaFutura": "Entrega de configuração (trilha A), junto com o validador"
+  },
+  {
+   "campo": "themes[].productPolicy.maxItems",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Quantidade máxima de produtos no cartão não é aplicada. (nível assunto).",
+   "evidencia": "31_cadeias_interrompidas.md item 16; product-card.ts não lê a flag.",
+   "acao": "ligar",
+   "justificativa": "Opção de catálogo decorativa; ligar no cartão do produto.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "themes[].productPolicy.showPrice",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Exibir preço não é lido; o cartão sai igual. (nível assunto).",
+   "evidencia": "31_cadeias_interrompidas.md item 16; product-card.ts não lê a flag.",
+   "acao": "ligar",
+   "justificativa": "Opção de catálogo decorativa; ligar no cartão do produto.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "themes[].productPolicy.showConditions",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Exibir condições não é lido. (nível assunto).",
+   "evidencia": "31_cadeias_interrompidas.md item 16; product-card.ts não lê a flag.",
+   "acao": "ligar",
+   "justificativa": "Opção de catálogo decorativa; ligar no cartão do produto.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "themes[].productPolicy.showImage",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Exibir imagem não é lido. (nível assunto).",
+   "evidencia": "31_cadeias_interrompidas.md item 16; product-card.ts não lê a flag.",
+   "acao": "ligar",
+   "justificativa": "Opção de catálogo decorativa; ligar no cartão do produto.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "themes[].productPolicy.showLink",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Exibir link não é lido. (nível assunto).",
+   "evidencia": "31_cadeias_interrompidas.md item 16; product-card.ts não lê a flag.",
+   "acao": "ligar",
+   "justificativa": "Opção de catálogo decorativa; ligar no cartão do produto.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "themes[].productPolicy.citableFields",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Campos citáveis do produto não são lidos (nível assunto).",
+   "evidencia": "31_cadeias_interrompidas.md item 16; só rules-export.ts cita.",
+   "acao": "remover",
+   "justificativa": "A citação é controlada por contextFields.permissions e grounding; este campo duplica. Remover.",
+   "entregaFutura": "Entrega de configuração (trilha A), junto com o validador"
+  },
+  {
+   "campo": "onboarding.onEmptyDeal",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Ação com negócio vazio nunca é lida.",
+   "evidencia": "31_cadeias_interrompidas.md item 17.",
+   "acao": "ligar",
+   "justificativa": "Fluxo onboarding incompleto; ligar ou remover junto das demais opções do bloco.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "onboarding.trackProgress",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Acompanhar progresso nunca é lido; o estado do passo é sempre gravado.",
+   "evidencia": "Nenhum leitor; onboarding.ts grava onboarding_state incondicionalmente.",
+   "acao": "manter",
+   "justificativa": "Comportamento atual é sempre ligado; manter aceitando o campo com valor verdadeiro único não muda nada. Decidir junto do fluxo onboarding.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "onboarding.finalActions",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Ações finais do onboarding não são executadas.",
+   "evidencia": "31_cadeias_interrompidas.md item 17.",
+   "acao": "ligar",
+   "justificativa": "Prometidas pela tela; sem elas o fim do fluxo não faz nada.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "onboarding.deliveryAgentId",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Agente de entrega do onboarding nunca é lido.",
+   "evidencia": "31_cadeias_interrompidas.md item 17.",
+   "acao": "remover",
+   "justificativa": "Sem handoff para agente de entrega; remover ou ligar no handoff final.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "onboarding.steps[].reminderHours",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Lembrete por passo nunca é enviado.",
+   "evidencia": "31_cadeias_interrompidas.md item 17.",
+   "acao": "ligar",
+   "justificativa": "Lembrete de onboarding depende do agendador; entregar com E2.1 ou depois.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "onboarding.steps[].openingMessage",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Mensagem de abertura do passo não é lida.",
+   "evidencia": "Achado novo da régua (E2.5): não consta nos 26 campos de 31_cadeias_interrompidas.md; só goal, completionCriteria, maxAttempts e handoffOnStuck são lidos.",
+   "acao": "ligar",
+   "justificativa": "O passo promete restringir ferramentas e conhecimento e não restringe. Ligar no prompt e nas permissões do passo.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "onboarding.steps[].collectFields",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Campos a coletar no passo não são lidos.",
+   "evidencia": "Achado novo da régua (E2.5): não consta nos 26 campos de 31_cadeias_interrompidas.md; só goal, completionCriteria, maxAttempts e handoffOnStuck são lidos.",
+   "acao": "ligar",
+   "justificativa": "O passo promete restringir ferramentas e conhecimento e não restringe. Ligar no prompt e nas permissões do passo.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "onboarding.steps[].allowedTools",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Ferramentas permitidas no passo não são lidas.",
+   "evidencia": "Achado novo da régua (E2.5): não consta nos 26 campos de 31_cadeias_interrompidas.md; só goal, completionCriteria, maxAttempts e handoffOnStuck são lidos.",
+   "acao": "ligar",
+   "justificativa": "O passo promete restringir ferramentas e conhecimento e não restringe. Ligar no prompt e nas permissões do passo.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "onboarding.steps[].knowledgeDocIds",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Documentos do passo não são lidos.",
+   "evidencia": "Achado novo da régua (E2.5): não consta nos 26 campos de 31_cadeias_interrompidas.md; só goal, completionCriteria, maxAttempts e handoffOnStuck são lidos.",
+   "acao": "ligar",
+   "justificativa": "O passo promete restringir ferramentas e conhecimento e não restringe. Ligar no prompt e nas permissões do passo.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "onboarding.steps[].messageModelIds",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Modelos de mensagem do passo não são lidos.",
+   "evidencia": "Achado novo da régua (E2.5): não consta nos 26 campos de 31_cadeias_interrompidas.md; só goal, completionCriteria, maxAttempts e handoffOnStuck são lidos.",
+   "acao": "ligar",
+   "justificativa": "O passo promete restringir ferramentas e conhecimento e não restringe. Ligar no prompt e nas permissões do passo.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "tabulation.required",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Tabulação obrigatória nunca é exigida.",
+   "evidencia": "Achado novo da régua: tabulation.ts não lê required.",
+   "acao": "ligar",
+   "justificativa": "Se obrigatória, o encerramento sem tabulação deveria ser bloqueado ou registrado.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "tabulation.mode",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Modo suggest ou require nunca é lido.",
+   "evidencia": "Achado novo da régua: tabulation.ts não lê mode.",
+   "acao": "ligar",
+   "justificativa": "Mesma família de tabulation.required.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "rules[].actions[].variable.key",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "A ação set_variable de regra grava action.key/value, não variable.key: o valor configurado se perde.",
+   "evidencia": "actions.ts:329-331 (executeSetVariable) lê action.key e action.value; o schema guarda variable{key,value}.",
+   "acao": "ligar",
+   "justificativa": "Contrato inconsistente entre tela e executor; corrigir o executor ou o schema (a correção toca actions.ts, fora desta entrega).",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "rules[].actions[].variable.value",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Idem variable.key.",
+   "evidencia": "actions.ts:329-331.",
+   "acao": "ligar",
+   "justificativa": "Mesma inconsistência de variable.key: o valor da variável não chega ao executor.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "costCap.action",
+   "escopo": "config",
+   "tipo": "morto",
+   "motivo": "Enum de um único valor (handoff); cost-guard lê só os tetos.",
+   "evidencia": "cost-guard.ts:80-81 lê maxUsdPerDay e maxUsdPerMonth.",
+   "acao": "manter",
+   "justificativa": "Valor único igual ao comportamento atual: ler não muda nada. Manter e documentar; só ligar se surgir segunda ação.",
+   "entregaFutura": "Nenhuma (documentar na tela)"
+  },
+  {
+   "campo": "responseBehavior",
+   "escopo": "config",
+   "tipo": "parcial",
+   "motivo": "Vira temperatura, mas provider.ts zera a temperatura em modelos de raciocínio: o campo não tem efeito nesses modelos e nada avisa.",
+   "evidencia": "llm.ts:1070,1939; provider.ts:92; models.ts (temperature:false).",
+   "acao": "manter",
+   "justificativa": "manter: o campo vale nos modelos que aceitam temperatura. Falta aviso no validador.",
+   "entregaFutura": "Aviso no validador (trilha A)"
+  },
+  {
+   "campo": "sentiment.action",
+   "escopo": "config",
+   "tipo": "parcial",
+   "motivo": "Só handoff age; notify_and_continue e log_only geram só trace.",
+   "evidencia": "engine.ts:2554-2559.",
+   "acao": "ligar",
+   "justificativa": "O nome promete notificação e o código só registra trace.",
+   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
+  },
+  {
+   "campo": "conversationProfile",
+   "escopo": "config",
+   "tipo": "parcial",
+   "motivo": "Só troca trechos de texto do prompt; nenhum perfil muda rota, ferramenta ou regra.",
+   "evidencia": "conversation-profile.ts:54-135; llm.ts:1151,1343.",
+   "acao": "manter",
+   "justificativa": "manter: é decisão de desenho (perfil como texto). Declarar na tela que é prompt, não regra.",
+   "entregaFutura": "Documentar na tela"
+  },
+  {
+   "campo": "personMemory[]",
+   "escopo": "config",
+   "tipo": "parcial",
+   "motivo": "Memória conversacional: devolve ao prompt o que o modelo coletou; sem agregação nem aprendizado.",
+   "evidencia": "conversation-profile.ts:79-105; llm.ts:1424.",
+   "acao": "manter",
+   "justificativa": "manter: é o desenho atual. Aprendizado entre contatos é E5, com decisão de retenção do dono.",
+   "entregaFutura": "E5 (fora da primeira onda)"
+  },
+  {
+   "campo": "emojis",
+   "escopo": "config",
+   "tipo": "parcial",
+   "motivo": "Só texto de prompt.",
+   "evidencia": "llm.ts:1349-1351.",
+   "acao": "manter",
+   "justificativa": "manter: preferência de estilo, sem decisão a tomar.",
+   "entregaFutura": "Nenhuma necessária"
+  },
+  {
+   "campo": "sentiment",
+   "escopo": "llm",
+   "tipo": "morto",
+   "motivo": "Campo do LLM nunca consumido; o prompt não o pede e o valor fica sempre neutral.",
+   "evidencia": "31 item 1: engine.ts:2551 usa o regex de sentiment.ts, não este campo; 98.181 de 98.181 respostas neutral (METODOLOGIA_AVALIACAO_8D.md).",
+   "acao": "remover",
+   "justificativa": "Capacidade declarada que não diferencia nada. Remover do contrato (ou passar a pedir no prompt e consumir, decisão do dono). Mantida a leitura antiga do log.",
+   "entregaFutura": "Entrega de motor sobre llm.ts (trilha D)"
+  },
+  {
+   "campo": "tabulationId",
+   "escopo": "llm",
+   "tipo": "morto",
+   "motivo": "Campo do LLM nunca consumido; a tabulação sai de tabulation.ts (outra chamada ao modelo) e o prompt não pede o campo.",
+   "evidencia": "31 item 18.",
+   "acao": "remover",
+   "justificativa": "Duplicidade com a tabulação por IA. Remover do contrato.",
+   "entregaFutura": "Entrega de motor sobre llm.ts (trilha D)"
+  },
+  {
+   "campo": "reason",
+   "escopo": "llm",
+   "tipo": "so_log",
+   "motivo": "Só registro: trace e diagnóstico; não muda decisão.",
+   "evidencia": "31 item 19: engine.ts:2405-2422 (trace), diagnose.ts:167, test-logs.ts:226, feedback-extract.ts:192.",
+   "acao": "manter",
+   "justificativa": "manter: serve ao diagnóstico do gestor. Não deve ser promovido a sinal de decisão sem validação.",
+   "entregaFutura": "Nenhuma necessária"
+  }
+ ]
+}
