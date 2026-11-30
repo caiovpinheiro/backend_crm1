@@ -252,8 +252,17 @@ export function voiceKeyFields(raw: string | null | undefined): { voiceApiKeyEnc
   return { voiceApiKeyEnc: encryptSecret(key), voiceApiKeyHint: key.slice(-4) };
 }
 
-export async function saveAgentVoiceKey(agentId: string, organizationId: string, fields: { voiceApiKeyEnc: string | null; voiceApiKeyHint: string | null }): Promise<void> {
-  await db.$executeRawUnsafe(
+/**
+ * Grava a chave de voz. `executor` permite gravar dentro da transação de quem
+ * chama (o PUT do agente grava a chave e a trilha juntos).
+ */
+export async function saveAgentVoiceKey(
+  agentId: string,
+  organizationId: string,
+  fields: { voiceApiKeyEnc: string | null; voiceApiKeyHint: string | null },
+  executor: { $executeRawUnsafe: (q: string, ...v: unknown[]) => Promise<number> } = db,
+): Promise<void> {
+  await executor.$executeRawUnsafe(
     `UPDATE "ai_agent_configs" SET "voiceApiKeyEnc" = $1, "voiceApiKeyHint" = $2, "updatedAt" = NOW() WHERE id = $3 AND "organizationId" = $4`,
     fields.voiceApiKeyEnc, fields.voiceApiKeyHint, agentId, organizationId,
   );

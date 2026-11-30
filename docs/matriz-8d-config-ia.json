@@ -67,7 +67,10 @@
    "testes": [
     "src/app/api/activities/[id]/comments/route.test.ts",
     "src/app/api/activities/alerts/[activityId]/route.test.ts",
+    "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
+    "src/app/api/ai-agents-v2/[id]/route.test.ts",
     "src/app/api/ai-agents-v2/catalogs/route.test.ts",
+    "src/app/api/ai-agents-v2/route.test.ts",
     "src/app/api/auth/tenant-lookup/route.test.ts",
     "src/app/api/channels/embedded-signup/route.test.ts",
     "src/app/api/companies/__tests__/route.test.ts",
@@ -79,6 +82,8 @@
     "src/app/api/dashboard/layout/import/route.test.ts",
     "src/app/api/dashboard/layout/route.test.ts",
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
+    "src/app/api/deals/[id]/product-message/__tests__/route.test.ts",
+    "src/app/api/deals/[id]/products/__tests__/route-grade.test.ts",
     "src/app/api/deals/[id]/route.stage-move.test.ts",
     "src/app/api/deals/[id]/route.test.ts",
     "src/app/api/deals/[id]/tags/route.test.ts",
@@ -100,6 +105,7 @@
     "src/app/api/presence/beat/route.test.ts",
     "src/app/api/presence/heartbeat/route.test.ts",
     "src/app/api/presence/join/route.test.ts",
+    "src/app/api/product-messages/__tests__/buttons.test.ts",
     "src/app/api/products/route.test.ts",
     "src/app/api/profile/route.test.ts",
     "src/app/api/public/webchat/__tests__/routes.test.ts",
@@ -155,6 +161,7 @@
     "src/lib/mcp/mcp-tracking.integration.test.ts",
     "src/lib/mcp/mcp.integration.test.ts",
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
+    "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
     "src/lib/meta-whatsapp/template-header-media-original.test.ts",
     "src/lib/prisma-tenant-helpers.test.ts",
@@ -203,6 +210,7 @@
     "src/services/__tests__/deal-search-sql.test.ts",
     "src/services/__tests__/deals-move-board.test.ts",
     "src/services/__tests__/deals-terminal-stage-backfill.test.ts",
+    "src/services/__tests__/outbound-interactive-image-header.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/__tests__/painel-agents.test.ts",
     "src/services/__tests__/painel-funnel-flows.test.ts",
@@ -211,6 +219,9 @@
     "src/services/__tests__/painel-funnel-novos.test.ts",
     "src/services/__tests__/painel-sql-day-key.test.ts",
     "src/services/__tests__/painel-team.test.ts",
+    "src/services/__tests__/product-button-click.test.ts",
+    "src/services/__tests__/product-messages-buttons.test.ts",
+    "src/services/__tests__/product-messages-grade-variable.test.ts",
     "src/services/__tests__/product-messages-main-option.test.ts",
     "src/services/__tests__/small-table-caches.query-count.test.ts",
     "src/services/__tests__/tabulation-actor.test.ts",
@@ -225,6 +236,7 @@
     "src/services/ai-v2/__tests__/agents-create.test.ts",
     "src/services/ai-v2/__tests__/agents-draft-conflict.test.ts",
     "src/services/ai-v2/__tests__/agents-list.test.ts",
+    "src/services/ai-v2/__tests__/agents-publish.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-publish.test.ts",
     "src/services/ai-v2/__tests__/calendar-config.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
@@ -253,6 +265,8 @@
     "src/services/ai-v2/__tests__/notices.test.ts",
     "src/services/ai-v2/__tests__/output-guard.test.ts",
     "src/services/ai-v2/__tests__/owner-survey-bridge.test.ts",
+    "src/services/ai-v2/__tests__/publish-guard-static.test.ts",
+    "src/services/ai-v2/__tests__/publish-guard.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/corpus-support.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/harness.ts",
     "src/services/ai-v2/__tests__/regression-corpus/pg-backend.ts",
@@ -333,10 +347,12 @@
    ],
    "testes": [
     "src/app/api/conversations/query-count.test.ts",
+    "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-template-url-button.test.ts",
+    "src/services/__tests__/outbound-interactive-image-header.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/__tests__/painel-volume-partition.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
@@ -351,7 +367,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/query-count.test.ts, src/lib/meta-webhook/__tests__/stored-event-routing.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/query-count.test.ts, src/lib/meta-webhook/__tests__/product-button-click.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -377,7 +393,8 @@
     "src/services/ai-v2/__tests__/agent-resolver.test.ts",
     "src/services/ai-v2/__tests__/agents-list.test.ts",
     "src/services/ai-v2/__tests__/agents-publish.test.ts",
-    "src/services/ai-v2/__tests__/config-validators.test.ts"
+    "src/services/ai-v2/__tests__/config-validators.test.ts",
+    "src/services/ai-v2/__tests__/publish-guard.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -552,12 +569,15 @@
     "prompt"
    ],
    "testes": [
+    "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
+    "src/app/api/ai-agents-v2/[id]/route.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-draft-conflict.test.ts",
     "src/services/ai-v2/__tests__/agents-list.test.ts",
+    "src/services/ai-v2/__tests__/agents-publish.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-publish.test.ts",
     "src/services/ai-v2/__tests__/calendar-config.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -578,6 +598,7 @@
     "src/services/ai-v2/__tests__/message-model-mode.test.ts",
     "src/services/ai-v2/__tests__/notices.test.ts",
     "src/services/ai-v2/__tests__/owner-survey-bridge.test.ts",
+    "src/services/ai-v2/__tests__/publish-guard.test.ts",
     "src/services/ai-v2/__tests__/reply-quality.test.ts",
     "src/services/ai-v2/__tests__/rules-deal-stage.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
@@ -598,7 +619,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-executors.test.ts, src/services/ai-v2/__tests__/actions-report.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/publish/route.test.ts, src/app/api/ai-agents-v2/[id]/route.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -1034,7 +1055,9 @@
     "src/services/__tests__/automation-move-stage-realtime.test.ts",
     "src/services/__tests__/deal-search-bench.test.ts",
     "src/services/__tests__/deals-move-board.test.ts",
+    "src/services/__tests__/outbound-interactive-image-header.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
+    "src/services/__tests__/product-button-click.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
@@ -1132,6 +1155,7 @@
    ],
    "testes": [
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
+    "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/services/__tests__/whatsapp-session-expiry-sweeper.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts"
    ],
@@ -1141,7 +1165,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/__tests__/field-mask.test.ts, src/services/__tests__/whatsapp-session-expiry-sweeper.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/__tests__/field-mask.test.ts, src/lib/meta-webhook/__tests__/product-button-click.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -1304,6 +1328,7 @@
    ],
    "testes": [
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
+    "src/app/api/deals/[id]/product-message/__tests__/route.test.ts",
     "src/app/api/deals/[id]/route.stage-move.test.ts",
     "src/app/api/deals/[id]/route.test.ts",
     "src/app/api/pipelines/[id]/board/route.test.ts",
@@ -1315,6 +1340,7 @@
     "src/services/__tests__/automation-move-stage-realtime.test.ts",
     "src/services/__tests__/deal-search-bench.test.ts",
     "src/services/__tests__/deals-move-board.test.ts",
+    "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/small-table-caches.query-count.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
@@ -1337,7 +1363,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/custom-fields/route.test.ts, src/app/api/deals/[id]/route.stage-move.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/custom-fields/route.test.ts, src/app/api/deals/[id]/product-message/__tests__/route.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -1413,6 +1439,7 @@
    ],
    "testes": [
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
+    "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts"
    ],
    "1_existencia": {
@@ -1421,7 +1448,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/__tests__/field-mask.test.ts, src/services/ai-v2/__tests__/context.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/__tests__/field-mask.test.ts, src/lib/meta-webhook/__tests__/product-button-click.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -1511,6 +1538,7 @@
     "src/lib/cache/version-invalidation.test.ts",
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
     "src/lib/meta-webhook/__tests__/messaging-payload.test.ts",
+    "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
     "src/lib/realtime-contract.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -1916,6 +1944,7 @@
     "prompt"
    ],
    "testes": [
+    "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -1935,6 +1964,7 @@
     "src/services/ai-v2/__tests__/lost-deal-context.test.ts",
     "src/services/ai-v2/__tests__/message-model-mode.test.ts",
     "src/services/ai-v2/__tests__/notices.test.ts",
+    "src/services/ai-v2/__tests__/publish-guard.test.ts",
     "src/services/ai-v2/__tests__/replay-configured.test.ts",
     "src/services/ai-v2/__tests__/reply-quality.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
@@ -1950,7 +1980,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-report.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/publish/route.test.ts, src/services/ai-v2/__tests__/actions-report.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -1991,6 +2021,7 @@
     "prompt"
    ],
    "testes": [
+    "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -2010,6 +2041,7 @@
     "src/services/ai-v2/__tests__/lost-deal-context.test.ts",
     "src/services/ai-v2/__tests__/message-model-mode.test.ts",
     "src/services/ai-v2/__tests__/notices.test.ts",
+    "src/services/ai-v2/__tests__/publish-guard.test.ts",
     "src/services/ai-v2/__tests__/replay-configured.test.ts",
     "src/services/ai-v2/__tests__/reply-quality.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
@@ -2025,7 +2057,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-report.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/publish/route.test.ts, src/services/ai-v2/__tests__/actions-report.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -2061,6 +2093,7 @@
     "prompt"
    ],
    "testes": [
+    "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -2080,6 +2113,7 @@
     "src/services/ai-v2/__tests__/lost-deal-context.test.ts",
     "src/services/ai-v2/__tests__/message-model-mode.test.ts",
     "src/services/ai-v2/__tests__/notices.test.ts",
+    "src/services/ai-v2/__tests__/publish-guard.test.ts",
     "src/services/ai-v2/__tests__/replay-configured.test.ts",
     "src/services/ai-v2/__tests__/reply-quality.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
@@ -2095,7 +2129,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-report.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/publish/route.test.ts, src/services/ai-v2/__tests__/actions-report.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -3554,7 +3588,9 @@
     "decisao"
    ],
    "testes": [
+    "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
+    "src/services/__tests__/product-button-click.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/interactive.test.ts",
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts"
@@ -3565,7 +3601,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/__tests__/automation-context-wait-timeout.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/meta-webhook/__tests__/stored-event-routing.test.ts, src/services/__tests__/automation-context-wait-timeout.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -3636,6 +3672,7 @@
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/lost-deal-context.test.ts",
+    "src/services/ai-v2/__tests__/publish-guard.test.ts",
     "src/services/ai-v2/__tests__/reply-quality.test.ts",
     "src/services/ai-v2/__tests__/reply-trim-span.test.ts",
     "src/services/ai-v2/__tests__/round3.test.ts",
@@ -3724,6 +3761,7 @@
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/lost-deal-context.test.ts",
+    "src/services/ai-v2/__tests__/publish-guard.test.ts",
     "src/services/ai-v2/__tests__/reply-quality.test.ts",
     "src/services/ai-v2/__tests__/rules-deal-stage.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
@@ -3800,6 +3838,7 @@
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/lost-deal-context.test.ts",
+    "src/services/ai-v2/__tests__/publish-guard.test.ts",
     "src/services/ai-v2/__tests__/reply-quality.test.ts",
     "src/services/ai-v2/__tests__/rules-deal-stage.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
@@ -4178,6 +4217,8 @@
     "src/services/ai-v2/rules.ts",
     "src/services/ai-v2/sent-materials.ts",
     "src/services/ai-v2/test-turn.ts",
+    "src/services/product-button-click.ts",
+    "src/services/product-message-buttons.ts",
     "src/lib/ai-v2/config.ts#funcoes-auxiliares"
    ],
    "papeis": [
@@ -4187,8 +4228,12 @@
    ],
    "testes": [
     "src/app/api/conversations/[id]/actions/route.assign-events.test.ts",
+    "src/app/api/product-messages/__tests__/buttons.test.ts",
     "src/lib/ai-v2/liveness/liveness.test.ts",
     "src/services/__tests__/conversation-visibility.test.ts",
+    "src/services/__tests__/product-button-click.test.ts",
+    "src/services/__tests__/product-message-buttons.test.ts",
+    "src/services/__tests__/product-messages-buttons.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
@@ -4220,7 +4265,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/[id]/actions/route.assign-events.test.ts, src/lib/ai-v2/liveness/liveness.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/[id]/actions/route.assign-events.test.ts, src/app/api/product-messages/__tests__/buttons.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -4248,6 +4293,9 @@
    ],
    "testes": [
     "src/app/api/channels/[id]/webchat-secrets/__tests__/route.test.ts",
+    "src/app/api/product-messages/__tests__/buttons.test.ts",
+    "src/services/__tests__/product-button-click.test.ts",
+    "src/services/__tests__/product-message-buttons.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
@@ -4274,7 +4322,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/channels/[id]/webchat-secrets/__tests__/route.test.ts, src/services/ai-v2/__tests__/actions-executors.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/channels/[id]/webchat-secrets/__tests__/route.test.ts, src/app/api/product-messages/__tests__/buttons.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -4368,6 +4416,8 @@
     "decisao"
    ],
    "testes": [
+    "src/services/__tests__/product-button-click.test.ts",
+    "src/services/__tests__/product-message-buttons.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
@@ -4384,7 +4434,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-executors.test.ts, src/services/ai-v2/__tests__/actions-report.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/__tests__/product-button-click.test.ts, src/services/__tests__/product-message-buttons.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -4527,6 +4577,7 @@
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-resolver.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
+    "src/services/ai-v2/__tests__/agents-publish.integration.test.ts",
     "src/services/ai-v2/__tests__/audit.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -4548,6 +4599,7 @@
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/lost-deal-context.test.ts",
     "src/services/ai-v2/__tests__/media-turn.test.ts",
+    "src/services/ai-v2/__tests__/publish-guard.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/assertions.ts",
     "src/services/ai-v2/__tests__/regression-corpus/contract.ts",
     "src/services/ai-v2/__tests__/regression-corpus/corpus-camada2.integration.test.ts",
@@ -4601,6 +4653,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
+    "src/services/ai-v2/__tests__/agents-publish.integration.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
@@ -4615,6 +4668,7 @@
     "src/services/ai-v2/__tests__/listen.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/lost-deal-context.test.ts",
+    "src/services/ai-v2/__tests__/publish-guard.test.ts",
     "src/services/ai-v2/__tests__/rules-deal-stage.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
     "src/services/ai-v2/__tests__/rules.test.ts",
@@ -4628,7 +4682,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agent-task.integration.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agent-task.integration.test.ts, src/services/ai-v2/__tests__/agents-publish.integration.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -4673,6 +4727,7 @@
     "src/services/ai-v2/__tests__/listen.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/lost-deal-context.test.ts",
+    "src/services/ai-v2/__tests__/publish-guard.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/contract.ts",
     "src/services/ai-v2/__tests__/regression-corpus/corpus-support.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/corpus.test.ts",
@@ -6206,6 +6261,7 @@
     "src/lib/media-byte-limits.test.ts",
     "src/lib/meta-media-access.test.ts",
     "src/lib/meta-referral.test.ts",
+    "src/lib/meta-whatsapp/__tests__/client-interactive-header.test.ts",
     "src/lib/meta-whatsapp/template-header-media-original.test.ts",
     "src/lib/meta-whatsapp/template-header-media.test.ts",
     "src/lib/public-media-url.test.ts",
@@ -6221,6 +6277,8 @@
     "src/services/__tests__/automation-template-url-button.test.ts",
     "src/services/__tests__/company-group-send.test.ts",
     "src/services/__tests__/cross-org.integration.test.ts",
+    "src/services/__tests__/product-button-click.test.ts",
+    "src/services/__tests__/product-messages-grade-variable.test.ts",
     "src/services/__tests__/whatsapp-group-media.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
@@ -6443,6 +6501,7 @@
     "src/app/api/conversations/[id]/attachments/route.test.ts",
     "src/app/api/storage/[...path]/route.test.ts",
     "src/lib/meta-referral.test.ts",
+    "src/lib/meta-whatsapp/__tests__/client-interactive-header.test.ts",
     "src/lib/meta-whatsapp/template-header-media-original.test.ts",
     "src/lib/meta-whatsapp/template-header-media.test.ts",
     "src/lib/storage/local.reuse.test.ts",
@@ -6485,6 +6544,7 @@
     "decisao"
    ],
    "testes": [
+    "src/app/api/deals/[id]/product-message/__tests__/route.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
@@ -6497,7 +6557,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/__tests__/automation-branch-routing.test.ts, src/services/ai-v2/__tests__/actions.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/product-message/__tests__/route.test.ts, src/services/__tests__/automation-branch-routing.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -6608,6 +6668,7 @@
     "src/services/__tests__/automation-branch-routing.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/company-group-send.test.ts",
+    "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/whatsapp-group-media.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/media-turn.test.ts",
@@ -8834,6 +8895,7 @@
    "testes": [
     "src/lib/audio-convert.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
+    "src/services/ai-v2/__tests__/publish-guard-static.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
    ],
    "1_existencia": {
@@ -8922,6 +8984,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/publish-guard-static.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
    ],
    "1_existencia": {
@@ -8930,7 +8993,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/publish-guard-static.test.ts, src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -8984,6 +9047,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/publish-guard-static.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
    ],
    "1_existencia": {
@@ -8992,7 +9056,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/publish-guard-static.test.ts, src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -9858,6 +9922,7 @@
     "src/lib/mcp/mcp-conversations.integration.test.ts",
     "src/lib/mcp/tools-conversations.test.ts",
     "src/lib/meta-webhook/__tests__/messaging-payload.test.ts",
+    "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/realtime-contract.test.ts",
     "src/lib/webchat/__tests__/ai-context.test.ts",
     "src/lib/webchat/__tests__/automation-conditions.test.ts",
@@ -9878,10 +9943,12 @@
     "src/services/__tests__/deals-move-board.test.ts",
     "src/services/__tests__/deals-terminal-stage-backfill.test.ts",
     "src/services/__tests__/intentional-duplicate.test.ts",
+    "src/services/__tests__/outbound-interactive-image-header.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/__tests__/painel-funnel-flows.test.ts",
     "src/services/__tests__/painel-funnel-lost-stage.test.ts",
     "src/services/__tests__/painel-funnel-novos.test.ts",
+    "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/system-presence-ping-throttle.test.ts",
     "src/services/__tests__/tabulation-actor.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
@@ -9990,11 +10057,13 @@
    "testes": [
     "src/app/api/public/webchat/__tests__/routes.test.ts",
     "src/lib/mcp/mcp-conversations.integration.test.ts",
+    "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/realtime-contract.test.ts",
     "src/lib/webchat/__tests__/identify.test.ts",
     "src/services/__tests__/conversation-transfer-board.test.ts",
     "src/services/__tests__/deals-move-board.test.ts",
     "src/services/__tests__/intentional-duplicate.test.ts",
+    "src/services/__tests__/outbound-interactive-image-header.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/calendar-config.test.ts",
     "src/services/ai-v2/__tests__/calendar-import.test.ts",
@@ -10212,6 +10281,8 @@
    "testes": [
     "src/app/api/activities/[id]/comments/route.test.ts",
     "src/app/api/agents/me/ping/route.test.ts",
+    "src/app/api/ai-agents-v2/[id]/break-glass/route.test.ts",
+    "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/app/api/auth/tenant-lookup/route.test.ts",
     "src/app/api/channels/[id]/webchat-secrets/__tests__/route.test.ts",
     "src/app/api/channels/embedded-signup/route.test.ts",
@@ -10225,6 +10296,7 @@
     "src/app/api/dashboard/layout/import/route.test.ts",
     "src/app/api/deals/[id]/companies/__tests__/route.test.ts",
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
+    "src/app/api/deals/[id]/product-message/__tests__/route.test.ts",
     "src/app/api/deals/[id]/route.stage-move.test.ts",
     "src/app/api/deals/[id]/route.test.ts",
     "src/app/api/distribution/leads/participants/[userId]/eligibility/route.test.ts",
@@ -10241,6 +10313,7 @@
     "src/app/api/pipelines/[id]/board/route.etag.test.ts",
     "src/app/api/pipelines/[id]/board/route.test.ts",
     "src/app/api/presence/beat/route.test.ts",
+    "src/app/api/product-messages/__tests__/buttons.test.ts",
     "src/app/api/public/webchat/__tests__/routes.test.ts",
     "src/app/api/scheduled-messages/route.cache.test.ts",
     "src/app/api/scheduled-messages/route.test.ts",
@@ -10266,6 +10339,7 @@
     "src/lib/mcp/mcp.integration.test.ts",
     "src/lib/meta-messaging/__tests__/client.test.ts",
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
+    "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
     "src/lib/realtime-contract.test.ts",
     "src/lib/safe-fetch.test.ts",
@@ -10288,7 +10362,10 @@
     "src/services/__tests__/dashboard-layout-transfer.test.ts",
     "src/services/__tests__/deal-panel-conversation.test.ts",
     "src/services/__tests__/merge-contacts-webchat.test.ts",
+    "src/services/__tests__/outbound-interactive-image-header.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
+    "src/services/__tests__/product-button-click.test.ts",
+    "src/services/__tests__/product-message-buttons.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
@@ -10305,6 +10382,7 @@
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/lost-deal-context.test.ts",
     "src/services/ai-v2/__tests__/notices.test.ts",
+    "src/services/ai-v2/__tests__/publish-guard.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/contract.ts",
     "src/services/ai-v2/__tests__/regression-corpus/corpus-support.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/corpus.test.ts",
@@ -10361,8 +10439,11 @@
    "papeis": [],
    "testes": [
     "src/app/api/activities/alerts/[activityId]/route.test.ts",
+    "src/app/api/ai-agents-v2/[id]/break-glass/route.test.ts",
+    "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/app/api/channels/[id]/webchat-secrets/__tests__/route.test.ts",
     "src/app/api/conversations/[id]/actions/route.assign-events.test.ts",
+    "src/app/api/deals/[id]/product-message/__tests__/route.test.ts",
     "src/app/api/deals/bulk/route.move-board.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/app/api/presence/heartbeat/route.test.ts",
@@ -10683,6 +10764,8 @@
     "prompt"
    ],
    "testes": [
+    "src/app/api/ai-agents-v2/[id]/break-glass/route.test.ts",
+    "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/app/api/auth/tenant-lookup/route.test.ts",
     "src/app/api/channels/embedded-signup/route.test.ts",
     "src/app/api/conversations/[id]/attachments/route.test.ts",
@@ -10710,6 +10793,7 @@
     "src/lib/mcp/mcp.integration.test.ts",
     "src/lib/meta-messaging/__tests__/client.test.ts",
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
+    "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
     "src/lib/org-rate-limit.test.ts",
     "src/lib/realtime-contract.test.ts",
@@ -10724,6 +10808,7 @@
     "src/services/__tests__/channels-meta-provision.test.ts",
     "src/services/__tests__/cross-org.integration.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
+    "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/stale-outbound-sweeper.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
@@ -10756,7 +10841,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/auth/tenant-lookup/route.test.ts, src/app/api/channels/embedded-signup/route.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/break-glass/route.test.ts, src/app/api/ai-agents-v2/[id]/publish/route.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -11332,7 +11417,9 @@
     "decisao"
    ],
    "testes": [
+    "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
+    "src/services/__tests__/product-button-click.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/interactive.test.ts",
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts"
@@ -11343,7 +11430,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/__tests__/automation-context-wait-timeout.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/meta-webhook/__tests__/stored-event-routing.test.ts, src/services/__tests__/automation-context-wait-timeout.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -12641,7 +12728,9 @@
    "testes": [
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/app/api/meta/whatsapp/call-permission-templates/route.test.ts",
+    "src/app/api/product-messages/__tests__/buttons.test.ts",
     "src/lib/cache/version-invalidation.test.ts",
+    "src/services/__tests__/product-button-click.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts"
    ],
@@ -13356,7 +13445,9 @@
    "testes": [
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/app/api/meta/whatsapp/call-permission-templates/route.test.ts",
+    "src/app/api/product-messages/__tests__/buttons.test.ts",
     "src/lib/cache/version-invalidation.test.ts",
+    "src/services/__tests__/product-button-click.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts"
    ],
@@ -13700,6 +13791,7 @@
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
+    "src/services/ai-v2/__tests__/publish-guard.test.ts",
     "src/services/ai-v2/__tests__/queue-notice.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/harness.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
@@ -13876,6 +13968,7 @@
    "testes": [
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/publish-guard.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
     "src/services/ai-v2/__tests__/tabulation.test.ts"
    ],
@@ -15760,10 +15853,14 @@
     "src/lib/__tests__/conversation-reply-marking.test.ts",
     "src/lib/ai-v2/liveness/liveness.test.ts",
     "src/lib/conversation-access.test.ts",
+    "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/conversations-list-status.test.ts",
     "src/services/__tests__/cross-org.integration.test.ts",
+    "src/services/__tests__/outbound-interactive-image-header.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
+    "src/services/__tests__/product-button-click.test.ts",
+    "src/services/__tests__/product-message-buttons.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/audit.test.ts",
@@ -15902,10 +15999,12 @@
    ],
    "testes": [
     "src/app/api/conversations/query-count.test.ts",
+    "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-template-url-button.test.ts",
+    "src/services/__tests__/outbound-interactive-image-header.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/__tests__/painel-volume-partition.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
@@ -15920,7 +16019,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/query-count.test.ts, src/lib/meta-webhook/__tests__/stored-event-routing.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/query-count.test.ts, src/lib/meta-webhook/__tests__/product-button-click.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Parcial",
@@ -15952,6 +16051,7 @@
     "src/lib/storage/s3.stat.test.ts",
     "src/lib/webchat/__tests__/no-whatsapp.test.ts",
     "src/services/__tests__/company-group-send.test.ts",
+    "src/services/__tests__/outbound-interactive-image-header.test.ts",
     "src/services/__tests__/whatsapp-groups-media.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
@@ -15994,6 +16094,7 @@
    "testes": [
     "src/lib/audio-convert.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
+    "src/services/ai-v2/__tests__/publish-guard-static.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
    ],
    "1_existencia": {
@@ -16089,6 +16190,7 @@
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-resolver.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
+    "src/services/ai-v2/__tests__/agents-publish.integration.test.ts",
     "src/services/ai-v2/__tests__/audit.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -16110,6 +16212,7 @@
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/lost-deal-context.test.ts",
     "src/services/ai-v2/__tests__/media-turn.test.ts",
+    "src/services/ai-v2/__tests__/publish-guard.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/assertions.ts",
     "src/services/ai-v2/__tests__/regression-corpus/contract.ts",
     "src/services/ai-v2/__tests__/regression-corpus/corpus-camada2.integration.test.ts",
@@ -16304,6 +16407,7 @@
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
+    "src/services/ai-v2/__tests__/publish-guard-static.test.ts",
     "src/services/ai-v2/__tests__/tabulation.test.ts",
     "src/services/ai/__tests__/tabulation-classify.test.ts"
    ],
@@ -16379,7 +16483,9 @@
    ],
    "testes": [
     "src/app/api/agents/me/ping/route.test.ts",
+    "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/app/api/conversations/[id]/actions/route.assign-events.test.ts",
+    "src/app/api/deals/[id]/product-message/__tests__/route.test.ts",
     "src/app/api/me/sessions/revoke-all/route.test.ts",
     "src/app/api/painel/server-timing.test.ts",
     "src/app/api/presence/beat/route.test.ts",
@@ -16410,10 +16516,13 @@
     "src/services/__tests__/painel-loss-reasons.test.ts",
     "src/services/__tests__/painel-service-primary-fallback.test.ts",
     "src/services/__tests__/painel-service-sections.test.ts",
+    "src/services/__tests__/product-button-click.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
+    "src/services/ai-v2/__tests__/agents-publish.integration.test.ts",
+    "src/services/ai-v2/__tests__/agents-publish.test.ts",
     "src/services/ai-v2/__tests__/audit.test.ts",
     "src/services/ai-v2/__tests__/cost-guard.test.ts",
     "src/services/ai-v2/__tests__/engine-support.test.ts",
@@ -16493,8 +16602,12 @@
    "testes": [
     "src/app/api/channels/[id]/webchat-secrets/__tests__/route.test.ts",
     "src/app/api/conversations/[id]/actions/route.assign-events.test.ts",
+    "src/app/api/product-messages/__tests__/buttons.test.ts",
     "src/lib/ai-v2/liveness/liveness.test.ts",
     "src/services/__tests__/conversation-visibility.test.ts",
+    "src/services/__tests__/product-button-click.test.ts",
+    "src/services/__tests__/product-message-buttons.test.ts",
+    "src/services/__tests__/product-messages-buttons.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
