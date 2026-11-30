@@ -97,6 +97,30 @@ describe("MetaWhatsAppClient — kill switch de envio proativo", () => {
   });
 });
 
+describe("MetaWhatsAppClient — sem organização no último passo", () => {
+  const fetchMock = vi.fn(async () => okResponse());
+  beforeEach(() => {
+    mocks.reads = 0;
+    mocks.value = null;
+    fetchMock.mockClear();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("escopo proativo sem org (nem no escopo nem no contexto): retido como no_org, sem chamar a Meta", async () => {
+    const client = new MetaWhatsAppClient("token", "phone-1", "waba-1");
+    const err = await withProactiveSendScope("automation", () => client.sendText("5511999999999", "oi")).catch((e) => e);
+    expect(err).toMatchObject({ code: "PROACTIVE_SENDS_STOPPED", reason: "no_org" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("org explícita no escopo vale sem contexto de requisição (consumidor de fila)", async () => {
+    const client = new MetaWhatsAppClient("token", "phone-1", "waba-1");
+    await withProactiveSendScope("campaign", () => client.sendText("5511999999999", "oi"), "org-1");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("isGraphMessageSend", () => {
   it("POST em /messages com conteúdo; GET, outra rota ou status=read não", () => {
     expect(isGraphMessageSend("p1/messages", { method: "POST", body: '{"type":"text"}' })).toBe(true);

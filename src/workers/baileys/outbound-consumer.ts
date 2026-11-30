@@ -32,25 +32,7 @@ export function startOutboundConsumer(
 
   const worker = new Worker<BaileysOutboundPayload>(
     BAILEYS_OUTBOUND_QUEUE_NAME,
-    async (job: Job<BaileysOutboundPayload>, token?: string) =>
-      // Kill switch de envio proativo (E0.1): job carimbado (ou legado, sem
-      // carimbo, de org parada) relê a chave da org DONA DO CANAL antes do
-      // WhatsApp; `session.sendMessage` relê de novo dentro do escopo.
-      // Retido → volta para a fila sem gastar tentativa.
-      runProactiveAwareJob(
-        job,
-        token,
-        {
-          queue: "baileys-outbound",
-          payload: job.data,
-          resolveOrganizationId: () => channelOrganizationId(job.data.channelId),
-          // Retido além da validade: a bolha fica como não enviada, com o motivo.
-          onExpired: async () => {
-            if (job.data.messageId) await markFailed(job.data.messageId, PROACTIVE_HOLD_EXPIRED_MESSAGE);
-          },
-        },
-        () => processBaileysOutbound(manager, job),
-      ),
+    baileysOutboundProcessor(manager),
     { connection },
   );
 
@@ -135,6 +117,30 @@ export function waKeyFor(
   };
   if (!ref.fromMe && ref.participant && jid.endsWith("@g.us")) key.participant = ref.participant;
   return key;
+}
+
+/**
+ * Processador da fila `baileys-outbound` (exportado para os testes). Cada
+ * tentativa do BullMQ (inclusive a retentativa) relê a chave e a validade da
+ * org DONA DO CANAL antes do WhatsApp; `session.sendMessage` relê de novo
+ * dentro do escopo. Retido → volta para a fila sem gastar tentativa.
+ */
+export function baileysOutboundProcessor(manager: BaileysManager) {
+  return (job: Job<BaileysOutboundPayload>, token?: string) =>
+    runProactiveAwareJob(
+      job,
+      token,
+      {
+        queue: "baileys-outbound",
+        payload: job.data,
+        resolveOrganizationId: () => channelOrganizationId(job.data.channelId),
+        // Retido além da validade: a bolha fica como não enviada, com o motivo.
+        onExpired: async () => {
+          if (job.data.messageId) await markFailed(job.data.messageId, PROACTIVE_HOLD_EXPIRED_MESSAGE);
+        },
+      },
+      () => processBaileysOutbound(manager, job),
+    );
 }
 
 /** Um job de envio Baileys (corpo do consumidor). */
