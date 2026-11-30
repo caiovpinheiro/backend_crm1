@@ -71,10 +71,16 @@ name: Build & Deploy
 # BACKEND_PUBLIC_URL, DATABASE_URL, META_APP_SECRET etc. sao configurados
 # como envs runtime no Easypanel, nao no build.
 
+# DEV_BRANCH NÃO faz mais deploy (decisão do dono, 30/11/2026): o DEV passa a
+# rodar o `main`. Um push numa branch roda o workflow DAQUELA branch, por isso
+# esta cópia também perde o gatilho da DEV_BRANCH e o `workflow_dispatch`.
+# Push no main usa o arquivo do main (pipeline simples: main -> DEV, produção
+# só pelo promote-production.yml). NÃO faça merge desta branch no main sem
+# manter o build-and-deploy.yml do main: esta cópia ainda mapeia main ->
+# produção.
 on:
   push:
-    branches: [main, DEV_BRANCH]
-  workflow_dispatch:
+    branches: [main]
 
 # Cancela runs anteriores da mesma branch quando um push novo chega.
 concurrency:
