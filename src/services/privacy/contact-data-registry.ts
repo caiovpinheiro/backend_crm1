@@ -123,8 +123,8 @@ export const CONTACT_DATA_REGISTRY: readonly RegistryEntry[] = [
   ...(
     [
       ["activity_events", { contactId: "cascade", conversationId: "cascade" }, "operacional", "Particionada; FK no pai."],
-      ["ai_simple_conversation_states", { conversationId: "cascade" }, "conteudo", "FK só na migração (E0.11 declara no schema)."],
-      ["ai_simple_turn_logs", { conversationId: "cascade" }, "conteudo", "FK só na migração (E0.11 declara no schema)."],
+      ["ai_simple_conversation_states", { conversationId: "cascade" }, "conteudo", "FK declarada no schema (E0.11) e na migração."],
+      ["ai_simple_turn_logs", { conversationId: "cascade" }, "conteudo", "FK declarada no schema (E0.11) e na migração."],
       ["automation_contexts", { contactId: "cascade" }, "operacional"],
       ["campaign_recipients", { contactId: "cascade" }, "operacional"],
       ["contact_custom_field_values", { contactId: "cascade" }, "identificacao"],

@@ -35,7 +35,9 @@ type SchemaModel = {
 };
 
 /** FK que existe só na migração; a E0.11 declara a relação no schema. */
-const FK_ONLY_IN_MIGRATION = new Set(["ai_simple_turn_logs", "ai_simple_conversation_states"]);
+// E0.11 declarou no schema as FKs de ai_simple_turn_logs e ai_simple_conversation_states:
+// nenhuma tabela fica mais só com FK na migração. Se surgir outra, liste aqui.
+const FK_ONLY_IN_MIGRATION = new Set<string>();
 
 function parseSchema(): SchemaModel[] {
   const text = readFileSync(path.resolve(__dirname, "../../../prisma/schema.prisma"), "utf8");
@@ -113,9 +115,9 @@ describe("(a) validação do schema Prisma: registro × schema.prisma (E0.5a)", 
     expect(diverge).toEqual([]);
   });
 
-  it("FK só na migração continua declarada como cascata no registro (até a E0.11)", () => {
-    for (const t of FK_ONLY_IN_MIGRATION) {
-      expect(models.find((m) => m.table === t)?.keys.conversationId).toBe("sem_fk");
+  it("as FKs de ai_simple_* declaradas pela E0.11 batem com o registro", () => {
+    for (const t of ["ai_simple_turn_logs", "ai_simple_conversation_states"]) {
+      expect(models.find((m) => m.table === t)?.keys.conversationId).toBe("cascade");
       expect(registry.get(t)?.keys.conversationId).toBe("cascade");
     }
   });
