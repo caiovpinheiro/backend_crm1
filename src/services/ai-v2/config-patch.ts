@@ -21,7 +21,10 @@ export type V2ConfigChange = { path: string; op: "set" | "add" | "remove"; value
  *  - domínios de link permitidos;
  *  - política de produto (o que o agente pode mostrar do catálogo);
  *  - teto de custo (dinheiro, tokens e chamadas de ferramenta por turno);
- *  - listas de ação: ferramentas e formulários que o agente pode acionar.
+ *  - listas de ação: ferramentas e formulários que o agente pode acionar, e
+ *    as etiquetas/etapas que essas ações podem usar (`actionOptions`: lista
+ *    vazia não restringe, então tirar o último item libera todas; mover etapa
+ *    dispara automação de etapa).
  */
 export const PUBLICATION_CONFIG_PATHS = ["allowedPhoneNumbers", "channelIds", "model", "autonomyMode"];
 export const GUARD_CONFIG_PATHS = [
@@ -29,7 +32,7 @@ export const GUARD_CONFIG_PATHS = [
   "allowedDomains",
   "productPolicy",
   "costCap", "dailyTokenCap", "toolGovernor",
-  "enabledTools", "allowedFlowIds",
+  "enabledTools", "allowedFlowIds", "actionOptions",
 ];
 export const PROTECTED_CONFIG_PATHS = [...PUBLICATION_CONFIG_PATHS, ...GUARD_CONFIG_PATHS];
 
@@ -110,6 +113,30 @@ export function findProtectedChange(config: unknown, changes: V2ConfigChange[]):
     return null;
   }
   return changedNestedGuards(config, next)[0] ?? null;
+}
+
+/** A sugestão toca um campo protegido: não é aplicada. */
+export class ProtectedChangeError extends Error {
+  constructor(readonly path: string) {
+    super(protectedChangeMessage(path));
+    this.name = "ProtectedChangeError";
+  }
+}
+
+/**
+ * Única porta para aplicar sugestão automática: confere os campos protegidos
+ * e aplica, numa função só (quem aplica não tem como pular a checagem).
+ * Falha fechada: caminho inválido, seletor que não acha o item ou operação
+ * desconhecida lançam e nada é aplicado; campo protegido lança
+ * `ProtectedChangeError`. Não grava nada: devolve a configuração nova.
+ */
+export function applyUnprotectedChanges<T>(config: T, changes: V2ConfigChange[]): T {
+  const byPath = changes.find((c) => touchesProtectedPath(c.path));
+  if (byPath) throw new ProtectedChangeError(byPath.path);
+  const next = applyConfigChanges(config, changes); // lança em caminho/operação inválidos
+  const nested = changedNestedGuards(config, next)[0];
+  if (nested) throw new ProtectedChangeError(nested);
+  return next;
 }
 
 /** Mensagem para o operador quando a sugestão toca um campo protegido. */

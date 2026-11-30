@@ -18,7 +18,7 @@ import { v2ModelCaps, v2ModelProvider } from "@/lib/ai-v2/models";
 import { estimateCostForOrg, isModelAvailableForOrg } from "./model-catalog";
 import type { V2AgentConfig } from "@/lib/ai-v2/types";
 import { getV2Agent, saveV2AgentDraft } from "./agents";
-import { GUARD_CONFIG_PATHS, PROTECTED_NESTED_KEYS, applyConfigChanges, findProtectedChange, getAtPath, protectedChangeMessage, type V2ConfigChange } from "./config-patch";
+import { GUARD_CONFIG_PATHS, PROTECTED_NESTED_KEYS, applyConfigChanges, applyUnprotectedChanges, findProtectedChange, getAtPath, protectedChangeMessage, type V2ConfigChange } from "./config-patch";
 import { buildAgentRulesMarkdown, detectConfigGaps } from "./rules-export";
 import { loadExportNames } from "./rules-export-names";
 import { maskSensitive } from "./sensitive";
@@ -551,10 +551,7 @@ export async function applyReviewSuggestions(args: {
     if (s.aplicada) { failed.push({ id, erro: "Já aplicada." }); continue; }
     if (s.recusada) { failed.push({ id, erro: "Recusada — desfaça a recusa para aplicar." }); continue; }
     try {
-      const changes = s.alteracoes.map(({ before: _b, ...ch }) => ch);
-      const protectedPath = findProtectedChange(config, changes);
-      if (protectedPath) throw new Error(protectedChangeMessage(protectedPath));
-      const next = applyConfigChanges(config, changes);
+      const next = applyUnprotectedChanges(config, s.alteracoes.map(({ before: _b, ...ch }) => ch));
       const valid = validateV2Config(next);
       if (!valid.ok) throw new Error(`A configuração ficaria inválida: ${valid.errors.issues[0]?.message ?? ""}`);
       config = valid.data;

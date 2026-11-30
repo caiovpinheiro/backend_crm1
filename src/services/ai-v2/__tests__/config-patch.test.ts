@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   PROTECTED_CONFIG_PATHS,
+  ProtectedChangeError,
   applyConfigChanges,
+  applyUnprotectedChanges,
   changedNestedGuards,
   findProtectedChange,
   getAtPath,
@@ -78,7 +80,7 @@ describe("campos protegidos contra sugestão automática (E0.7d)", () => {
     for (const p of [
       "allowedPhoneNumbers", "channelIds", "model", "autonomyMode",
       "groundingCheck", "groundingFallback", "allowedDomains", "productPolicy",
-      "costCap", "dailyTokenCap", "toolGovernor", "enabledTools", "allowedFlowIds",
+      "costCap", "dailyTokenCap", "toolGovernor", "enabledTools", "allowedFlowIds", "actionOptions",
     ]) expect(PROTECTED_CONFIG_PATHS).toContain(p);
   });
 
@@ -94,6 +96,7 @@ describe("campos protegidos contra sugestão automática (E0.7d)", () => {
       "themes[id=t1].allowedTools",
       "themes[0].productPolicy.enabled",
       "onboarding.steps[id=s1].allowedTools",
+      "actionOptions.stageIds",
     ]) expect(touchesProtectedPath(p)).toBe(true);
   });
 
@@ -132,5 +135,24 @@ describe("campos protegidos contra sugestão automática (E0.7d)", () => {
 
   it("alteração que nem aplica não é marcada aqui (o erro vem da aplicação)", () => {
     expect(findProtectedChange(guarded, [{ path: "themes[id=zz].when", op: "add", value: "x" }])).toBeNull();
+  });
+
+  it("applyUnprotectedChanges: checa e aplica numa função só, e falha fechada", () => {
+    const ok = applyUnprotectedChanges(guarded, [{ path: "themes[id=t1].when", op: "add", value: "entrega" }]);
+    expect(ok.themes[0].when).toEqual(["prazo", "entrega"]);
+    expect(guarded.themes[0].when).toEqual(["prazo"]); // não muta a original
+
+    expect(() => applyUnprotectedChanges(guarded, [{ path: "actionOptions.stageIds", op: "remove", value: "st-1" }])).toThrow(ProtectedChangeError);
+    expect(() => applyUnprotectedChanges(guarded, [{ path: "themes[id=t1]", op: "remove" }])).toThrow(/themes\[id=t1\]\.allowedTools/);
+    // Caminho inválido, item inexistente, operação desconhecida, protótipo: lança, nada aplicado.
+    expect(() => applyUnprotectedChanges(guarded, [{ path: "themes..when", op: "add", value: "x" }])).toThrow(/Caminho inválido/);
+    expect(() => applyUnprotectedChanges(guarded, [{ path: "themes[id=zz].when", op: "add", value: "x" }])).toThrow(/Item não encontrado/);
+    expect(() => applyUnprotectedChanges(guarded, [{ path: "themes[id=t1].when", op: "trocar" as never, value: "x" }])).toThrow(/Operação inválida/);
+    expect(() => applyUnprotectedChanges(guarded, [{ path: "__proto__.x", op: "set", value: 1 }])).toThrow(/inválid/);
+    // Lote misto: uma protegida barra o lote inteiro.
+    expect(() => applyUnprotectedChanges(guarded, [
+      { path: "themes[id=t1].when", op: "add", value: "entrega" },
+      { path: "groundingCheck", op: "set", value: "rules" },
+    ])).toThrow(ProtectedChangeError);
   });
 });

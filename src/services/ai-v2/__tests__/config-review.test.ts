@@ -89,6 +89,7 @@ describe("revisão da configuração com IA", () => {
       ["teto de ferramentas", { path: "toolGovernor.maxCallsPerTurn", op: "set", value: 50 }],
       ["ações do agente", { path: "enabledTools", op: "add", value: "move_stage" }],
       ["formulários", { path: "allowedFlowIds", op: "add", value: "flow-1" }],
+      ["etapas e etiquetas das ações", { path: "actionOptions.stageIds", op: "add", value: "st-9" }],
       ["ações do assunto", { path: "themes[id=t1].allowedTools", op: "add", value: "create_deal" }],
       ["ações do assunto pelo pai", { path: "themes[id=t1]", op: "set", value: { ...config.themes[0], allowedTools: ["create_deal"] } }],
     ];
@@ -101,7 +102,7 @@ describe("revisão da configuração com IA", () => {
   });
 
   it("E0.7d: o prompt da revisão lista os guardas", () => {
-    for (const k of ["groundingCheck", "allowedDomains", "productPolicy", "costCap", "enabledTools", "allowedTools"]) expect(REVIEW_SYSTEM).toContain(k);
+    for (const k of ["groundingCheck", "allowedDomains", "productPolicy", "costCap", "enabledTools", "actionOptions", "allowedTools"]) expect(REVIEW_SYSTEM).toContain(k);
   });
 });
 
