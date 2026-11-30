@@ -10,6 +10,8 @@ import type { V2ActionResult } from "./actions";
 import { dropLoneSurrogates, takeV2Facts, takeV2TraceForLog } from "./trace";
 import { ensureV2AgentSchema } from "./ensure-schema";
 import { maskSensitive, maskSensitiveDeep } from "./sensitive";
+import { normalizeV2Config } from "@/lib/ai-v2/config";
+import { LINEAGE_SCHEMA_VERSION, isLoadedVersion, resolveLoadedVersion, turnSourceOf, type V2LoadedVersion, type V2TurnSourceBasis } from "./version-lineage";
 export async function logV2Turn(args: {
   organizationId: string;
   conversationId: string;
@@ -40,6 +42,9 @@ export async function logV2Turn(args: {
   const facts = takeV2Facts() ?? {};
   // Causa de transferência só vale no turno que transferiu.
   if (!args.handoff) delete facts.handoffCause;
+  // Linhagem (E1.1): todo registro sai com rótulo e versão, inclusive os que
+  // não passam pela carga do motor (inatividade, agenda, limpeza).
+  await completeLineageFacts(facts, args.agentId, args.organizationId);
   const model = typeof facts.model === "string" && facts.model ? facts.model : "gpt-4o-mini";
   const maskIdentity = contactIdentityMasker(args.crmContext);
   // DEV não aplica migrations: a coluna `feedback` pode ainda não existir e
@@ -89,6 +94,69 @@ export async function logV2Turn(args: {
     } as Record<string, unknown>, dropLoneSurrogates),
     select: { id: true },
   });
+}
+
+/**
+ * Garante `facts.source` (produção ou teste), `facts.sourceBasis` e
+ * `facts.loadedVersion`. O que o motor anotou no turno vale; o que falta é
+ * resolvido aqui pela configuração vigente do agente do registro, com a
+ * origem declarada (`agent_config_at_log`, `resolved_at_log`). Nunca lança.
+ */
+export async function completeLineageFacts(
+  facts: Record<string, unknown>,
+  agentId: string,
+  organizationId: string,
+  db: unknown = prisma,
+): Promise<void> {
+  const hasSource = facts.source === "production" || facts.source === "test";
+  const hasVersion = isLoadedVersion(facts.loadedVersion);
+  if (hasSource) facts.sourceBasis = "turn" satisfies V2TurnSourceBasis;
+  if (hasSource && hasVersion) return;
+
+  let rawConfig: unknown;
+  let loaded = false;
+  try {
+    const row = await (db as {
+      aIAgentConfig: {
+        findFirst: (a: { where: { id: string; organizationId: string }; select: { simpleConfig: true } }) => Promise<{ simpleConfig: unknown } | null>;
+      };
+    }).aIAgentConfig.findFirst({ where: { id: agentId, organizationId }, select: { simpleConfig: true } });
+    if (row?.simpleConfig) {
+      rawConfig = row.simpleConfig;
+      loaded = true;
+    }
+  } catch {
+    loaded = false;
+  }
+
+  if (!hasSource) {
+    let source: "production" | "test" = "test";
+    let basis: V2TurnSourceBasis = "fallback_unresolved";
+    if (loaded) {
+      try {
+        source = turnSourceOf(normalizeV2Config(rawConfig));
+        basis = "agent_config_at_log";
+      } catch {
+        source = "test";
+        basis = "fallback_unresolved";
+      }
+    }
+    facts.source = source;
+    facts.sourceBasis = basis;
+  }
+  if (!hasVersion) {
+    facts.loadedVersion = loaded
+      ? await resolveLoadedVersion({ agentId, organizationId, rawConfig, basis: "resolved_at_log", db })
+      : {
+          schemaVersion: LINEAGE_SCHEMA_VERSION,
+          agentId,
+          versionId: null,
+          versionNumber: null,
+          match: "lookup_failed",
+          latestVersionNumber: null,
+          basis: "resolved_at_log",
+        } satisfies V2LoadedVersion;
+  }
 }
 
 /**
