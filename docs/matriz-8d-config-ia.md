@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 386 | 336 | 46 | 4 | 0 |
+| Configuração (`normalizeV2Config`) | 388 | 338 | 46 | 4 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -181,9 +181,11 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `handoff.whileQueued` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
 | config | `handoff.queuedMessage` | vivo | Sim | Sim | Sim | engine.ts, replay.ts +1 (decisao/log) |
 | config | `handoff.moveToStageId` | vivo | Sim | Sim | Sim | actions.ts, agenda-worker.ts +3 (decisao) |
-| config | `handoff.leads.enabled` | vivo | Sim | Sim | Sim | handoff.ts, enabled.ts (decisao) |
+| config | `handoff.leads.enabled` | vivo | Sim | Sim | Sim | handoff-options.ts, handoff.ts +1 (decisao) |
 | config | `handoff.leads.roleIds` | vivo | Sim | Sim | Sim | handoff.ts (decisao) |
 | config | `handoff.leads.userIds` | vivo | Sim | Sim | Sim | route.ts, tools-conversations.ts +3 (decisao/log) |
+| config | `handoff.departmentDistribution` | vivo | Sim | Sim | Sim | handoff-options.ts, handoff.ts (decisao) |
+| config | `handoff.transferScope` | vivo | Sim | Sim | Sim | handoff-options.ts (decisao) |
 | config | `closure.summary.enabled` | vivo | Sim | Sim | Sim | summary.ts (decisao) |
 | config | `closure.summary.verbosity` | vivo | Sim | Sim | Sim | summary.ts (decisao) |
 | config | `closure.summary.everyTurn` | vivo | Sim | Sim | Sim | engine.ts, summary.ts (decisao) |
@@ -253,7 +255,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `survey.question` | vivo | Sim | Sim | Sim | actions.ts, survey.ts (decisao) |
 | config | `survey.askReason` | morto | Sim | Não | Não | nenhum |
 | config | `survey.maxFrequencyDays` | morto | Sim | Não | Não | nenhum |
-| config | `onboarding.steps[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +18 (decisao) |
+| config | `onboarding.steps[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +19 (decisao) |
 | config | `onboarding.steps[].name` | vivo | Sim | Sim | Sim | automation-templates.ts, graceful-shutdown.ts (decisao) |
 | config | `onboarding.steps[].goal` | vivo | Sim | Sim | Sim | route.ts, route.ts +7 (decisao) |
 | config | `onboarding.steps[].openingMessage` | morto | Sim | Não | Não | nenhum |
