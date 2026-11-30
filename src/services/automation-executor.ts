@@ -17,6 +17,7 @@ import {
   loadActivityCompanyForWebhook,
   webhookUsesActivityCompany,
 } from "@/services/automation-activity-company";
+import { webhookUsesOwnerNames, withOwnerNames } from "@/services/automation-owner-names";
 import { logAutomationRoute } from "@/lib/automation-route-log";
 import { rewriteStorageUrlsForWebhook, toPublicMediaUrl } from "@/lib/public-media-url";
 import {
@@ -1609,9 +1610,14 @@ async function interpolateMessageVariables(
 ): Promise<string> {
   const wantsAssignee = ASSIGNEE_TOKEN_RE.test(template);
   const wantsCompany = COMPANY_TOKEN_RE.test(template);
-  if (!wantsAssignee && !wantsCompany) {
+  // {{deal.ownerName}} / {{contact.assignedToName}} (mesmo catálogo do Webhook).
+  const wantsOwnerNames = webhookUsesOwnerNames({ template });
+  if (!wantsAssignee && !wantsCompany && !wantsOwnerNames) {
     return interpolateContextVariables(template, rt, flowVars);
   }
+  const ownerNameVars = wantsOwnerNames
+    ? await withOwnerNames(buildWebhookRoot(rt)).catch(() => ({}))
+    : {};
   const assigneeVars = wantsAssignee ? await resolveLeadAssigneeVars(rt) : {};
   // Empresa principal do negócio: {{empresa.nome}}, {{empresa.endereco}}…
   const companyVars = wantsCompany
@@ -1627,6 +1633,7 @@ async function interpolateMessageVariables(
     ...(flowVars ?? {}),
     ...assigneeVars,
     ...companyVars,
+    ...ownerNameVars,
   });
 }
 
@@ -4958,6 +4965,7 @@ export async function executeStep(
         ...(webhookUsesDealProducts(cfg) ? await loadDealProductsForWebhook(rt.dealId) : {}),
         ...(webhookUsesActivityCompany(cfg) ? await loadActivityCompanyForWebhook(rt.data) : {}),
       };
+      if (webhookUsesOwnerNames(cfg)) Object.assign(root, await withOwnerNames(root));
 
       const h = new Headers({ "Content-Type": "application/json" });
       for (const [k, v] of headerEntries) {
