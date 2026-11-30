@@ -13,6 +13,7 @@ import {
   collectIdCandidates,
   crossOrgReferenceFindings,
   findActiveBreakGlass,
+  looksLikePersonalData,
   openPublishBreakGlass,
   parseBreakGlassInput,
   schemaFindings,
@@ -87,17 +88,32 @@ describe("referência a outra organização", () => {
 });
 
 describe("pedido de quebra de vidro", () => {
-  it("motivo é obrigatório e tem tamanho mínimo", () => {
+  it("categoria é obrigatória e fechada", () => {
     expect(() => parseBreakGlassInput({})).toThrow(BreakGlassInputError);
-    expect(() => parseBreakGlassInput({ reason: "urgente" })).toThrow(BreakGlassInputError);
-    expect(() => parseBreakGlassInput({ reason: "x".repeat(501) })).toThrow(BreakGlassInputError);
+    expect(() => parseBreakGlassInput({ category: "qualquer" })).toThrow(BreakGlassInputError);
+    expect(parseBreakGlassInput({ category: "destino_removido" })).toEqual({ category: "destino_removido", note: "", minutes: 30 });
+  });
+  it("\"outro\" exige complemento; complemento tem teto", () => {
+    expect(() => parseBreakGlassInput({ category: "outro" })).toThrow(BreakGlassInputError);
+    expect(() => parseBreakGlassInput({ category: "outro", note: "urgente" })).toThrow(BreakGlassInputError);
+    expect(parseBreakGlassInput({ category: "outro", note: "  fila parada,   corrijo amanhã  " }).note).toBe("fila parada, corrijo amanhã");
+    expect(() => parseBreakGlassInput({ category: "falso_positivo", note: "x".repeat(201) })).toThrow(BreakGlassInputError);
+  });
+  it("complemento com dado pessoal é recusado", () => {
+    for (const note of ["cliente fulano@exemplo.com reclamou", "ligar 11 98765-4321", "CPF 123.456.789-09", "(11)3333-4444 parado"]) {
+      expect(() => parseBreakGlassInput({ category: "correcao_urgente", note }), note).toThrow(/dado pessoal/);
+    }
+  });
+  it("detector de dado pessoal não pega texto comum nem números curtos", () => {
+    expect(looksLikePersonalData("versão 12 do agente, destino 3 apagado")).toBe(false);
+    expect(looksLikePersonalData("vence às 14:30 de 30/11")).toBe(false);
   });
   it("validade padrão de 30 min e teto de 60", () => {
-    expect(parseBreakGlassInput({ reason: "  destino apagado,   cliente parado  " })).toEqual({ reason: "destino apagado, cliente parado", minutes: 30 });
-    expect(parseBreakGlassInput({ reason: "destino apagado, cliente parado", minutes: 60 }).minutes).toBe(60);
-    expect(() => parseBreakGlassInput({ reason: "destino apagado, cliente parado", minutes: 61 })).toThrow(BreakGlassInputError);
-    expect(() => parseBreakGlassInput({ reason: "destino apagado, cliente parado", minutes: 0 })).toThrow(BreakGlassInputError);
-    expect(() => parseBreakGlassInput({ reason: "destino apagado, cliente parado", minutes: "10" })).toThrow(BreakGlassInputError);
+    const base = { category: "destino_removido" };
+    expect(parseBreakGlassInput({ ...base, minutes: 60 }).minutes).toBe(60);
+    expect(() => parseBreakGlassInput({ ...base, minutes: 61 })).toThrow(BreakGlassInputError);
+    expect(() => parseBreakGlassInput({ ...base, minutes: 0 })).toThrow(BreakGlassInputError);
+    expect(() => parseBreakGlassInput({ ...base, minutes: "10" })).toThrow(BreakGlassInputError);
   });
 });
 
@@ -108,14 +124,14 @@ describe("autorização vigente", () => {
     userId,
     source: "break_glass_open",
     changedAt: new Date(now.getTime() - minutesAgo * 60_000),
-    diff: [{ field: "expiresAt", after: new Date(now.getTime() + expiresInMin * 60_000).toISOString() }, { field: "reason", after: "motivo registrado" }],
+    diff: [{ field: "expiresAt", after: new Date(now.getTime() + expiresInMin * 60_000).toISOString() }, { field: "category", after: "destino_removido" }],
   });
   const dbWith = (rows: unknown[]) => ({ aIAgentConfigAudit: { findMany: vi.fn().mockResolvedValue(rows) } });
 
   it("devolve a autorização do usuário, não usada e não vencida", async () => {
     const db = dbWith([open("g1", "u", 5, 10)]);
     const g = await findActiveBreakGlass(db, { organizationId: "org", agentId: "ag", userId: "u", now });
-    expect(g).toMatchObject({ id: "g1", userId: "u", reason: "motivo registrado" });
+    expect(g).toMatchObject({ id: "g1", userId: "u", category: "destino_removido" });
     expect(db.aIAgentConfigAudit.findMany.mock.calls[0][0].where).toMatchObject({ organizationId: "org", agentId: "ag" });
   });
 
@@ -142,15 +158,16 @@ describe("abrir a quebra de vidro", () => {
     const create = vi.fn().mockResolvedValue({ id: "g1" });
     const db = { aIAgentConfig: { findFirst: vi.fn().mockResolvedValue({ id: "ag" }) }, aIAgentConfigAudit: { create, findMany: vi.fn() } };
     const now = new Date("2026-11-30T12:00:00Z");
-    const r = await openPublishBreakGlass({ organizationId: "org", agentId: "ag", userId: "u", reason: "motivo registrado", minutes: 20, now, db });
+    const r = await openPublishBreakGlass({ organizationId: "org", agentId: "ag", userId: "u", category: "outro", note: "fila parada, corrijo amanhã", minutes: 20, now, db });
     expect(r).toEqual({ grantId: "g1", expiresAt: new Date("2026-11-30T12:20:00Z") });
     expect(create.mock.calls[0][0].data).toMatchObject({ organizationId: "org", agentId: "ag", userId: "u", source: "break_glass_open" });
+    expect(create.mock.calls[0][0].data.diff).toEqual(expect.arrayContaining([{ field: "category", after: "outro" }, { field: "note", after: "fila parada, corrijo amanhã" }]));
     expect(db.aIAgentConfig.findFirst.mock.calls[0][0].where).toMatchObject({ id: "ag", organizationId: "org" });
   });
 
   it("agente que não é da organização não abre", async () => {
     const db = { aIAgentConfig: { findFirst: vi.fn().mockResolvedValue(null) }, aIAgentConfigAudit: { create: vi.fn(), findMany: vi.fn() } };
-    await expect(openPublishBreakGlass({ organizationId: "org", agentId: "ag", userId: "u", reason: "motivo registrado", minutes: 20, db })).rejects.toThrow("Agente não encontrado.");
+    await expect(openPublishBreakGlass({ organizationId: "org", agentId: "ag", userId: "u", category: "destino_removido", note: "", minutes: 20, db })).rejects.toThrow("Agente não encontrado.");
     expect(db.aIAgentConfigAudit.create).not.toHaveBeenCalled();
   });
 });

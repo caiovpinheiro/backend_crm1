@@ -120,7 +120,9 @@ export function collectIdCandidates(value: unknown, path = "", out: Array<{ id: 
 /**
  * Tabelas cujos ids a configuração do agente pode referenciar. Todas têm
  * `organizationId`; `users.organizationId` é nulo só para super-admin, que
- * também não é destino válido.
+ * também não é destino válido. Registro governado: o teste
+ * `publish-guard-static.test.ts` falha quando um campo de id novo aparece no
+ * schema da configuração sem ser classificado aqui (ou como não-referência).
  */
 export const CROSS_ORG_TABLES: ReadonlyArray<{ table: string; label: string }> = [
   { table: "ai_agent_configs", label: "agente de IA" },
@@ -135,6 +137,10 @@ export const CROSS_ORG_TABLES: ReadonlyArray<{ table: string; label: string }> =
   { table: "stages", label: "etapa" },
   { table: "loss_reasons", label: "motivo de perda" },
   { table: "message_templates", label: "modelo de mensagem" },
+  { table: "ai_agent_knowledge_docs", label: "material" },
+  { table: "products", label: "produto" },
+  { table: "roles", label: "papel" },
+  { table: "automation_steps", label: "passo de automação" },
 ];
 
 type RawDb = { $queryRawUnsafe: <T = unknown>(sql: string, ...values: unknown[]) => Promise<T> };
@@ -180,8 +186,21 @@ export async function crossOrgReferenceFindings(
 export const BREAK_GLASS_PERMISSION = "ai_agent:publish_break_glass";
 export const BREAK_GLASS_DEFAULT_MINUTES = 30;
 export const BREAK_GLASS_MAX_MINUTES = 60;
-export const BREAK_GLASS_REASON_MIN = 15;
-export const BREAK_GLASS_REASON_MAX = 500;
+/**
+ * Motivo da quebra de vidro: categoria fechada + complemento curto. Texto
+ * livre longo atrai dado pessoal por descuido; a categoria basta para a
+ * métrica e o complemento, para o contexto.
+ */
+export const BREAK_GLASS_CATEGORIES = {
+  destino_removido: "Destino apagado ou desligado, conversas sem resposta",
+  falso_positivo: "O validador acusou um problema que não existe",
+  correcao_urgente: "Correção urgente que não espera o ajuste do problema",
+  outro: "Outro motivo (descreva)",
+} as const;
+export type BreakGlassCategory = keyof typeof BREAK_GLASS_CATEGORIES;
+export const BREAK_GLASS_NOTE_MAX = 200;
+/** Com categoria "outro", o complemento é obrigatório e tem este mínimo. */
+export const BREAK_GLASS_NOTE_MIN_OTHER = 15;
 const CLOCK_SKEW_MS = 2 * 60_000;
 
 /** Eventos da trilha `ai_agent_config_audits` (coluna `source`). */
@@ -245,14 +264,31 @@ export class BreakGlassInputError extends Error {
 }
 
 /** Valida motivo e validade pedidos. Validade é limitada a `BREAK_GLASS_MAX_MINUTES`. */
-export function parseBreakGlassInput(body: unknown): { reason: string; minutes: number } {
-  const b = (body && typeof body === "object" ? body : {}) as { reason?: unknown; minutes?: unknown };
-  const reason = typeof b.reason === "string" ? b.reason.replace(/\s+/g, " ").trim() : "";
-  if (reason.length < BREAK_GLASS_REASON_MIN) {
-    throw new BreakGlassInputError(`Explique o motivo em pelo menos ${BREAK_GLASS_REASON_MIN} caracteres.`);
+/**
+ * Texto com cara de dado pessoal: e-mail, ou sequência de 8+ dígitos
+ * (telefone, CPF, CNPJ), mesmo com espaço, ponto, traço ou barra no meio.
+ * É barreira mínima contra descuido, não detector completo.
+ */
+export function looksLikePersonalData(text: string): boolean {
+  if (/[^\s@]+@[^\s@]+\.[^\s@]+/.test(text)) return true;
+  return /\d(?:[\s.\-/()]*\d){7,}/.test(text);
+}
+
+export function parseBreakGlassInput(body: unknown): { category: BreakGlassCategory; note: string; minutes: number } {
+  const b = (body && typeof body === "object" ? body : {}) as { category?: unknown; note?: unknown; minutes?: unknown };
+  const category = typeof b.category === "string" && b.category in BREAK_GLASS_CATEGORIES ? (b.category as BreakGlassCategory) : null;
+  if (!category) {
+    throw new BreakGlassInputError("Escolha o motivo da quebra de vidro.");
   }
-  if (reason.length > BREAK_GLASS_REASON_MAX) {
-    throw new BreakGlassInputError(`O motivo tem no máximo ${BREAK_GLASS_REASON_MAX} caracteres.`);
+  const note = typeof b.note === "string" ? b.note.replace(/\s+/g, " ").trim() : "";
+  if (note.length > BREAK_GLASS_NOTE_MAX) {
+    throw new BreakGlassInputError(`O complemento tem no máximo ${BREAK_GLASS_NOTE_MAX} caracteres.`);
+  }
+  if (category === "outro" && note.length < BREAK_GLASS_NOTE_MIN_OTHER) {
+    throw new BreakGlassInputError(`Com "Outro motivo", descreva em pelo menos ${BREAK_GLASS_NOTE_MIN_OTHER} caracteres.`);
+  }
+  if (looksLikePersonalData(note)) {
+    throw new BreakGlassInputError("Não escreva dado pessoal (telefone, e-mail, CPF) no complemento: ele fica na trilha do agente.");
   }
   let minutes = BREAK_GLASS_DEFAULT_MINUTES;
   if (b.minutes !== undefined) {
@@ -262,10 +298,10 @@ export function parseBreakGlassInput(body: unknown): { reason: string; minutes: 
     }
     minutes = n;
   }
-  return { reason, minutes };
+  return { category, note, minutes };
 }
 
-export type BreakGlassGrant = { id: string; userId: string; expiresAt: Date; reason: string };
+export type BreakGlassGrant = { id: string; userId: string; expiresAt: Date; category: string };
 
 function diffValue(diff: unknown, field: string): unknown {
   if (!Array.isArray(diff)) return undefined;
@@ -305,7 +341,7 @@ export async function findActiveBreakGlass(
     // Nunca vale mais que o teto, mesmo que a linha diga outra coisa
     // (folga de 2 min para diferença de relógio entre a API e o banco).
     if (expiresAt.getTime() - new Date(r.changedAt).getTime() > BREAK_GLASS_MAX_MINUTES * 60_000 + CLOCK_SKEW_MS) continue;
-    return { id: r.id, userId: r.userId, expiresAt, reason: String(diffValue(r.diff, "reason") ?? "") };
+    return { id: r.id, userId: r.userId, expiresAt, category: String(diffValue(r.diff, "category") ?? "") };
   }
   return null;
 }
@@ -319,7 +355,8 @@ export async function openPublishBreakGlass(input: {
   organizationId: string;
   agentId: string;
   userId: string;
-  reason: string;
+  category: BreakGlassCategory;
+  note: string;
   minutes: number;
   now?: Date;
   db?: unknown;
@@ -339,7 +376,8 @@ export async function openPublishBreakGlass(input: {
     userId: input.userId,
     event: AUDIT_EVENTS.breakGlassOpen,
     diff: [
-      { field: "reason", after: input.reason },
+      { field: "category", after: input.category },
+      ...(input.note ? [{ field: "note", after: input.note }] : []),
       { field: "minutes", after: minutes },
       { field: "expiresAt", after: expiresAt.toISOString() },
     ],

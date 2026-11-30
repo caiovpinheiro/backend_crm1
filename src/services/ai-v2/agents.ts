@@ -473,12 +473,13 @@ export async function updateV2Agent(
       where: { id, organizationId },
       data,
     });
+    // Chave de voz na mesma transação: a trilha nunca diz "trocada" sem a troca.
+    if (voiceUpdate) await saveAgentVoiceKey(id, organizationId, voiceUpdate, tx);
     if (diff.length > 0) {
       await writeConfigAudit(tx, { organizationId, agentId: id, userId, event: AUDIT_EVENTS.put, diff });
     }
     return updated;
   });
-  if (voiceUpdate) await saveAgentVoiceKey(id, organizationId, voiceUpdate);
   return {
     id: row.id,
     config: normalizeV2Config(row.simpleConfig),
