@@ -32,6 +32,8 @@ export type TableOrigin =
   | "prisma"
   /** Criada por `CREATE TABLE IF NOT EXISTS` em tempo de execução. */
   | "ddl_em_execucao"
+  /** Criada por `migration.sql`, sem model no `schema.prisma`. */
+  | "migracao"
   /** Existe só em produção, criada à mão (cópia, restauração, backup). */
   | "manual_producao";
 
@@ -232,13 +234,13 @@ export const CONTACT_DATA_REGISTRY: readonly RegistryEntry[] = [
   },
   {
     table: "contracts",
-    origin: "manual_producao",
+    origin: "migracao",
     category: "com_fk",
     keys: { contact_id: "set_null" },
     dataClass: "identificacao",
     deletion: "anula_referencia",
     retention: null,
-    note: "Sem model no schema.prisma.",
+    note: "Sem model no schema.prisma; criada por 20260607134036_add_catalog_module.",
   },
 
   // ── Sem FK: a exclusão não alcança (exceto automation_logs) ──────────
@@ -425,7 +427,8 @@ export const CONTACT_DATA_REGISTRY: readonly RegistryEntry[] = [
   ).map(
     ([table, keys, dataClass, note]): RegistryEntry => ({
       table,
-      origin: "manual_producao",
+      // Única cópia criada por migração (20261008130000_deals_terminal_stage_status).
+      origin: table === "_bkp_deals_terminal_20261010" ? "migracao" : "manual_producao",
       category: "backup",
       keys: { ...keys },
       dataClass,

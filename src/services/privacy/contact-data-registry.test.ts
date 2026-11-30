@@ -12,7 +12,7 @@
  * A checagem contra o banco real (FK de migração, tabelas criadas em tempo
  * de execução, backups) é do teste de integração e do script de produção.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -86,7 +86,7 @@ function parseSchema(): SchemaModel[] {
 const models = parseSchema();
 const registry = new Map(CONTACT_DATA_REGISTRY.map((e) => [e.table, e]));
 
-describe("registro de dado de contato × schema.prisma (E0.5a)", () => {
+describe("(a) validação do schema Prisma: registro × schema.prisma (E0.5a)", () => {
   it("o parser achou os models", () => {
     expect(models.length).toBeGreaterThan(150);
     expect(models.find((m) => m.table === "messages")?.keys).toEqual({ conversationId: "cascade" });
@@ -130,7 +130,7 @@ describe("registro de dado de contato × schema.prisma (E0.5a)", () => {
   });
 });
 
-describe("coerência interna do registro", () => {
+describe("(a) coerência interna do registro", () => {
   it("sem tabela repetida nem tabela registrada e revisada ao mesmo tempo", () => {
     const names = CONTACT_DATA_REGISTRY.map((e) => e.table);
     expect(names.length).toBe(new Set(names).size);
@@ -162,6 +162,20 @@ describe("coerência interna do registro", () => {
     expect(semFk).toHaveLength(15);
     expect(by("pii_sem_chave")).toHaveLength(14);
     expect(by("backup")).toHaveLength(10);
+  });
+
+  it("origem `migracao` é criada por uma migration.sql; `manual_producao` não é criada por nenhuma", () => {
+    const dir = path.resolve(__dirname, "../../../prisma/migrations");
+    const sql = readdirSync(dir)
+      .map((m) => path.join(dir, m, "migration.sql"))
+      .filter((f) => existsSync(f))
+      .map((f) => readFileSync(f, "utf8"))
+      .join("\n");
+    const creates = (t: string) => new RegExp(`CREATE TABLE (IF NOT EXISTS )?"?${t}"?[\\s(]`, "i").test(sql);
+    const wrong = CONTACT_DATA_REGISTRY.filter(
+      (e) => (e.origin === "migracao" && !creates(e.table)) || (e.origin === "manual_producao" && creates(e.table)),
+    ).map((e) => `${e.table} (${e.origin})`);
+    expect(wrong).toEqual([]);
   });
 
   it("toda tabela com dado sem chave diz em que colunas o dado do contato fica", () => {

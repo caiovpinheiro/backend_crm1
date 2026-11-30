@@ -10,11 +10,21 @@
  * Sem isso, skip — e skip não é validação. No CI roda no workflow
  * `privacy-integration.yml`, com Postgres efêmero.
  *
- * Preparação do banco (uma vez):
- *   createdb -h localhost crm_e05a_test
- *   DATABASE_URL=postgresql://<user>@localhost:5432/crm_e05a_test npx prisma db push --skip-generate
+ * Preparação do banco (uma vez), com as MIGRAÇÕES aplicadas:
+ *   createdb -h localhost crm_e05a_mig_test
+ *   DATABASE_URL=postgresql://<user>@localhost:5432/crm_e05a_mig_test scripts/ci/migrate-test-db.sh
+ *     (sem pgvector na máquina: MIGRATE_TEST_EXTRA_SKIP=20260424000000_add_ai_agents)
  *   DATABASE_URL=... PRIVACY_SYNTHETIC_DB=1 [PRIVACY_SYNTHETIC_REPORT=/caminho/relatorio.md] \
  *     npx vitest run src/services/privacy/contact-deletion.integration.test.ts
+ *
+ * As cinco coisas que a E0.5a separa:
+ *   (a) validação do schema Prisma ........ contact-data-registry.test.ts (CI, sem banco)
+ *   (b) validação do catálogo PostgreSQL .. este arquivo, no banco migrado (CI: privacy-integration.yml);
+ *                                           em produção, só leitura de catálogo, com autorização do dono
+ *                                           (scripts/privacy-inventory.ts)
+ *   (c) teste sintético .................... este arquivo (contato sintético, deleteContact atual)
+ *   (d) dry-run ............................ NÃO implementado: é a E0.5b (assinada)
+ *   (e) verificação pós-exclusão ........... post-deletion-check.ts, exercitada aqui no contato sintético
  *
  * O que faz:
  *  1. Completa o schema do `db push` com o que só existe fora do Prisma: FK
@@ -212,6 +222,8 @@ async function insertSynthetic(
   for (const c of info.columns) {
     let v: unknown;
     if (c.name in overrides) v = overrides[c.name];
+    // `id` sempre preenchido: cópia sem PK (ex.: _bkp_deals_terminal_20261010) precisa de identificação.
+    else if (c.name === "id" && !c.hasDefault) v = syntheticValue(c);
     else if (!c.notNull || c.hasDefault) continue;
     else if (fkOf.has(c.name)) {
       const fk = fkOf.get(c.name)!;
@@ -224,7 +236,9 @@ async function insertSynthetic(
     casts.push(`$${vals.length}::${c.type}`);
   }
   const rows = await db.$queryRawUnsafe<Row[]>(
-    `INSERT INTO "${table}" (${cols.join(", ")}) VALUES (${casts.join(", ")}) RETURNING *`,
+    cols.length === 0
+      ? `INSERT INTO "${table}" DEFAULT VALUES RETURNING *`
+      : `INSERT INTO "${table}" (${cols.join(", ")}) VALUES (${casts.join(", ")}) RETURNING *`,
     ...vals,
   );
   return rows[0];
@@ -257,12 +271,13 @@ const SEM_FK = CONTACT_DATA_REGISTRY.filter(
 ).map((e) => e.table);
 const PII_SEM_CHAVE = CONTACT_DATA_REGISTRY.filter((e) => e.category === "pii_sem_chave").map((e) => e.table);
 
-describe.skipIf(!ENABLED)("exclusão de contato sintético (E0.5a, Postgres local)", () => {
+describe.skipIf(!ENABLED)("(b) catálogo PostgreSQL, (c) teste sintético e (e) verificação pós-exclusão — Postgres de teste (E0.5a)", () => {
   let db: Db;
   const base = new Map<string, Row>();
   const seeded: Seeded[] = [];
   let contactId = "";
   let conversationId = "";
+  let conversationIdsBefore: string[] = [];
 
   beforeAll(async () => {
     const { prismaBase } = await import("@/lib/prisma-base");
@@ -270,7 +285,7 @@ describe.skipIf(!ENABLED)("exclusão de contato sintético (E0.5a, Postgres loca
     await completeSchema(db);
   }, 60_000);
 
-  it("catálogo do banco de teste bate com o registro (sem divergência)", async () => {
+  it("(b) validação do catálogo PostgreSQL: o catálogo do banco migrado bate com o registro", async () => {
     const rows = await db.$queryRawUnsafe<CatalogSqlRow[]>(CATALOG_SQL);
     const report = checkCatalog(rows.map(parseCatalogRow));
     expect(report.findings).toEqual([]);
@@ -278,7 +293,7 @@ describe.skipIf(!ENABLED)("exclusão de contato sintético (E0.5a, Postgres loca
     expect(report.absent.filter((e) => e.origin !== "manual_producao").map((e) => e.table)).toEqual([]);
   });
 
-  it("semeia contato, conversa e uma linha sintética por tabela do registro", async () => {
+  it("(c) teste sintético: semeia contato, conversa e uma linha sintética por tabela do registro", async () => {
     const org = await insertSynthetic(db, "organizations", {}, base);
     base.set("organizations", org);
     base.set("users", await insertSynthetic(db, "users", orgOverride(base), base));
@@ -334,7 +349,7 @@ describe.skipIf(!ENABLED)("exclusão de contato sintético (E0.5a, Postgres loca
     expect(failed).toEqual([]);
   }, 60_000);
 
-  it("roda a exclusão atual e confere, tabela por tabela, o caminho registrado", async () => {
+  it("(c) teste sintético: roda a exclusão atual e confere, tabela por tabela, o caminho registrado", async () => {
     const present = seeded.filter((s): s is Extract<Seeded, { pk: Row }> => "pk" in s);
     const state = async (s: (typeof present)[number]): Promise<{ exists: boolean; keyPoints: boolean; keyNull: boolean }> => {
       const where = Object.keys(s.pk).map((c, i) => `"${c}"::text = $${i + 1}`).join(" AND ");
@@ -356,6 +371,8 @@ describe.skipIf(!ENABLED)("exclusão de contato sintético (E0.5a, Postgres loca
 
     const { runWithContext } = await import("@/lib/request-context");
     const { deleteContact } = await import("@/services/contacts");
+    // (e) precisa das conversas lidas ANTES da exclusão.
+    conversationIdsBefore = [conversationId];
     const org = base.get("organizations")!;
     const user = base.get("users")!;
     await runWithContext(
@@ -398,12 +415,31 @@ describe.skipIf(!ENABLED)("exclusão de contato sintético (E0.5a, Postgres loca
     expect(mismatches, report).toEqual([]);
   }, 60_000);
 
-  it("as listas explícitas têm 13 tabelas sem FK e 14 com dado sem chave", () => {
+  it("(e) verificação pós-exclusão: sobra linha só onde o registro diz que a exclusão não alcança", async () => {
+    const { verifyPostDeletion } = await import("@/services/privacy/post-deletion-check");
+    const { prismaBase } = await import("@/lib/prisma-base");
+    const rows = await verifyPostDeletion(prismaBase as never, { contactId, conversationIds: conversationIdsBefore });
+    const present = rows.filter((r) => r.remaining !== null);
+    // Tabela ausente aqui só pode ser cópia manual de produção.
+    const absent = rows.filter((r) => r.remaining === null).map((r) => r.table);
+    const manual = new Set(CONTACT_DATA_REGISTRY.filter((e) => e.origin === "manual_producao").map((e) => e.table));
+    expect(absent.filter((t) => !manual.has(t))).toEqual([]);
+    const wrong = present
+      .filter((r) => (r.deletion === "nao_alcanca") !== (r.remaining! > 0))
+      .map((r) => `${r.table}.${r.column}: ${r.remaining} (registro: ${r.deletion})`);
+    expect(wrong).toEqual([]);
+    const leftover = [...new Set(present.filter((r) => r.remaining! > 0).map((r) => r.table))].sort();
+    expect(leftover).toEqual(SEM_FK.filter((t) => t !== "automation_logs").sort());
+  });
+
+  it.todo("(d) dry-run da exclusão proposta: E0.5b, em ambiente de teste, com relatório assinado pelo controlador e pelo dono");
+
+  it("(c) as listas explícitas têm 13 tabelas sem FK e 14 com dado sem chave", () => {
     expect(SEM_FK).toHaveLength(13);
     expect(PII_SEM_CHAVE).toHaveLength(14);
   });
 
-  it.each(SEM_FK)("sem FK: %s — a linha sintética fica apontando para o contato apagado (ou sai, se o registro diz que a exclusão apaga)", async (table) => {
+  it.each(SEM_FK)("(c) sem FK: %s — a linha sintética fica apontando para o contato apagado (ou sai, se o registro diz que a exclusão apaga)", async (table) => {
     const s = seeded.find((x) => x.entry.table === table);
     expect(s && "pk" in s, `${table} não foi semeada`).toBe(true);
     const seededRow = s as Extract<Seeded, { pk: Row }>;
@@ -417,7 +453,7 @@ describe.skipIf(!ENABLED)("exclusão de contato sintético (E0.5a, Postgres loca
     }
   });
 
-  it.each(PII_SEM_CHAVE)("dado sem chave: %s — o telefone do contato apagado continua na linha", async (table) => {
+  it.each(PII_SEM_CHAVE)("(c) dado sem chave: %s — o telefone do contato apagado continua na linha", async (table) => {
     const s = seeded.find((x) => x.entry.table === table);
     expect(s && "pk" in s, `${table} não foi semeada`).toBe(true);
     const seededRow = s as Extract<Seeded, { pk: Row }>;
@@ -451,7 +487,7 @@ describe.skipIf(!ENABLED)("exclusão de contato sintético (E0.5a, Postgres loca
     ).rejects.toThrow(/read-only transaction/);
   }, 60_000);
 
-  describe("teto de tempo da contagem (transação interativa do Prisma)", () => {
+  describe("contagem além do prazo: teto de tempo da transação interativa do Prisma", () => {
     const SLOW = "zz_privacy_slow_view";
     const slowTarget = [{ table: SLOW, retention: { column: "createdAt", days: 120, status: "provisorio" as const } }];
 
