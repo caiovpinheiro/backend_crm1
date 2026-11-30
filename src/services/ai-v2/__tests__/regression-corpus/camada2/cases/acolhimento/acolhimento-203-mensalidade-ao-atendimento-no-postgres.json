@@ -1,0 +1,12 @@
+{
+  "id": "acolhimento-203-mensalidade-ao-atendimento-no-postgres",
+  "layer": 2,
+  "operation": "acolhimento",
+  "title": "Assunto de mensalidade sai do acolhimento para o agente de Atendimento (Postgres real)",
+  "replays": "acolhimento-003-mensalidade-ao-atendimento",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

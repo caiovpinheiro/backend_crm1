@@ -1,0 +1,12 @@
+{
+  "id": "recepcao-207-fora-do-horario-no-postgres",
+  "layer": 2,
+  "operation": "recepcao",
+  "title": "Regra de fora do horário num domingo (Postgres real)",
+  "replays": "recepcao-007-fora-do-horario",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

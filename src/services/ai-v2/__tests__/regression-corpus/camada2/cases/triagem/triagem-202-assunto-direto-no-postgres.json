@@ -1,0 +1,12 @@
+{
+  "id": "triagem-202-assunto-direto-no-postgres",
+  "layer": 2,
+  "operation": "triagem",
+  "title": "Assunto de transferência direta vai ao destino sem resposta do modelo (Postgres real)",
+  "replays": "triagem-002-assunto-direto",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

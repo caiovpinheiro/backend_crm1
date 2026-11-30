@@ -1,0 +1,12 @@
+{
+  "id": "retencao-202-mensagem-pronta-liberada-no-postgres",
+  "layer": 2,
+  "operation": "retencao",
+  "title": "Modelo envia a mensagem pronta liberada (Postgres real)",
+  "replays": "retencao-002-mensagem-pronta-liberada",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

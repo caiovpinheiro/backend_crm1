@@ -1,0 +1,12 @@
+{
+  "id": "sac-205-regra-resposta-fixa-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Regra por palavra-chave responde com mensagem fixa (Postgres real)",
+  "replays": "sac-005-regra-resposta-fixa",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

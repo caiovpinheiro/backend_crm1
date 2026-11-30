@@ -1,0 +1,12 @@
+{
+  "id": "sac-207-modelo-encerra-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Modelo marca o atendimento como concluído (Postgres real)",
+  "replays": "sac-007-modelo-encerra",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}
