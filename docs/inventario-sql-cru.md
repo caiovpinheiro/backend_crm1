@@ -8,24 +8,24 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 494 | 88 |
-| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 245 | 22 |
+| `src/` inteiro | 495 | 89 |
+| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 246 | 23 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
 | org_no_texto | 272 | 108 |
 | sem_org_no_texto | 118 | 75 |
-| catalogo_ou_ddl | 104 | 62 |
+| catalogo_ou_ddl | 105 | 63 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 494 |
+| cru | 495 |
 
 | Método | Chamadas |
 |---|---|
 | $queryRaw | 172 |
 | $executeRawUnsafe | 146 |
-| $queryRawUnsafe | 137 |
+| $queryRawUnsafe | 138 |
 | $executeRaw | 39 |
 
 ### Fonte dos identificadores (consultas sem org no texto)
@@ -59,6 +59,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 
 | Arquivo | Função | Via | Tabelas | Motivo |
 |---|---|---|---|---|
+| `src/services/ai-v2/agent-task.ts` | `withAgentTaskLock` | cru | — | só pg_advisory_xact_lock(hashtext($1)); não lê nem grava tabela de nenhuma organização. |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | SET TRANSACTION READ ONLY, sem dado de cliente |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | catálogo (to_regclass), nome de tabela constante do registro |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | só count(*) por id do titular, sem devolver linha; uso real só com autorização do dono (E0.5c) |
@@ -104,6 +105,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/activity-outbox.ts` | 7 | 4 | 3 | 0 |  |
 | `src/services/ai-v2/actions-report.ts` | 3 | 3 | 0 | 0 | sim |
 | `src/services/ai-v2/agenda-worker.ts` | 21 | 9 | 11 | 1 | sim |
+| `src/services/ai-v2/agent-task.ts` | 1 | 0 | 0 | 1 | sim |
 | `src/services/ai-v2/agents.ts` | 2 | 1 | 1 | 0 | sim |
 | `src/services/ai-v2/audit.ts` | 5 | 2 | 3 | 0 | sim |
 | `src/services/ai-v2/config-review.ts` | 14 | 8 | 4 | 2 | sim |
