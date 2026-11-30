@@ -84,7 +84,7 @@ jobs:
             echo '```'
             echo "#### Migrações"
             echo '```'
-            cat /tmp/migrate.log 2>/dev/null | tail -40 || true
+            tail -40 /tmp/migrate.log 2>/dev/null || true
             echo '```'
             if [ -f "$RUNNER_TEMP/privacy-report.md" ]; then cat "$RUNNER_TEMP/privacy-report.md"; fi
           } >> "$GITHUB_STEP_SUMMARY"
