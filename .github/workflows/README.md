@@ -28,6 +28,7 @@ promote-production.yml (manual, só o dono)
 | `checks.yml` | push em qualquer branch e PR | lint, testes, catraca de tipos. Não publica nada. |
 | `build-and-deploy.yml` | push no `main` | checks, imagem `:<sha>`, `:main` e `:dev`, redeploy **só do DEV**. Não usa nenhum secret de produção. |
 | `promote-production.yml` | manual (`workflow_dispatch`, entrada `sha`) | promove um commit do `main` para produção. **Só o dono dispara.** |
+| `workflow-lint.yml` | PR que mexe em `.github/` | actionlint + shellcheck nos workflows. |
 | `mirror-base-image.yml` | semanal / manual | espelha a imagem base do Node no GHCR. |
 
 ## Tags da imagem `ghcr.io/caiovpinheiro/backend_crm1`
@@ -57,7 +58,15 @@ ou ser apagada pelo dono.
    repete com segurança (reapontar a mesma tag para o mesmo digest não muda
    nada).
 
-**Voltar atrás:** rode o mesmo workflow com o SHA anterior.
+O promote recusa SHA sem **evidência de DEV**: precisa existir um run verde do
+`build-and-deploy.yml` (push no `main`) para aquele SHA exato. O resumo mostra
+o link desse run e se o DEV ainda roda aquele commit.
+
+**Rollback de produção:** rode o mesmo workflow com o SHA anterior.
+
+**Rollback do pipeline** (reverter o PR que criou este fluxo): **não
+recomendado** — volta o deploy automático em produção a cada merge. A
+contingência é corrigir para frente.
 
 ## Deploy parcial não fica verde
 
@@ -87,3 +96,4 @@ Envs de runtime (`DATABASE_URL`, `REDIS_URL`, `META_APP_SECRET`,
   algum não receber.
 - `verify-sha-on-main.sh`: valida o SHA da promoção (formato, existência, no
   `main`).
+- `verify-dev-run.sh`: exige run verde do build-and-deploy para o SHA.
