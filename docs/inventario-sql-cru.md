@@ -8,25 +8,25 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 500 | 90 |
+| `src/` inteiro | 515 | 92 |
 | Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 250 | 24 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
-| org_no_texto | 276 | 111 |
+| org_no_texto | 278 | 111 |
 | sem_org_no_texto | 119 | 76 |
-| catalogo_ou_ddl | 105 | 63 |
+| catalogo_ou_ddl | 118 | 63 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 500 |
+| cru | 515 |
 
 | Método | Chamadas |
 |---|---|
 | $queryRaw | 173 |
-| $executeRawUnsafe | 147 |
-| $queryRawUnsafe | 141 |
-| $executeRaw | 39 |
+| $executeRawUnsafe | 159 |
+| $queryRawUnsafe | 143 |
+| $executeRaw | 40 |
 
 ### Fonte dos identificadores (consultas sem org no texto)
 
@@ -59,6 +59,21 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 
 | Arquivo | Função | Via | Tabelas | Motivo |
 |---|---|---|---|---|
+| `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `configure` | cru | — | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
+| `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `configure` | cru | — | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
+| `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `effects` | cru | — | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
+| `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `install` | cru | — | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
+| `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `install` | cru | `IF` | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
+| `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `install` | cru | `IF` | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
+| `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `install` | cru | `c` | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
+| `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `install` | cru | — | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
+| `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `install` | cru | `ON` | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
+| `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `uninstall` | cru | — | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
+| `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `uninstall` | cru | — | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
+| `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `uninstall` | cru | `IF` | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
+| `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `uninstall` | cru | — | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
+| `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `waitEffectInFlight` | cru | `pg_stat_activity` | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
+| `src/app/api/webhooks/stripe/route.ts` | `lockOrg` | cru | — | só pg_advisory_xact_lock por org; não lê nem grava tabela. |
 | `src/services/ai-v2/agenda-worker.ts` | `holdAgendaRow` | cru | `ai_v2_scheduled_sends` | worker de sistema sem contexto de org; atualiza por id a própria linha já lida em listDue (mesmo padrão de reschedule), sem dado pessoal |
 | `src/services/ai-v2/agent-task.ts` | `withAgentTaskLock` | cru | — | só pg_advisory_xact_lock(hashtext($1)); não lê nem grava tabela de nenhuma organização. |
 | `src/services/ai-v2/agents.ts` | `loadV2AgentPublishSnapshot` | cru | `ai_agent_configs` | filtra a linha do agente por id e "organizationId" (parâmetros $1 e $2). |
@@ -87,6 +102,8 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/app/api/settings/departments/[id]/route.ts` | 1 | 1 | 0 | 0 |  |
 | `src/app/api/tags/route.ts` | 1 | 1 | 0 | 0 |  |
 | `src/app/api/users/[id]/route.ts` | 1 | 0 | 1 | 0 |  |
+| `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | 14 | 2 | 0 | 12 |  |
+| `src/app/api/webhooks/stripe/route.ts` | 1 | 0 | 0 | 1 |  |
 | `src/lib/auth/session-activity.ts` | 1 | 1 | 0 | 0 |  |
 | `src/lib/board-invalidation.ts` | 1 | 1 | 0 | 0 |  |
 | `src/lib/conversation-inbound.ts` | 1 | 0 | 1 | 0 |  |
