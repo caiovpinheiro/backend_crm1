@@ -325,6 +325,43 @@ export async function findReguaAutomation(orgId: string, idOrNumber: string): Pr
   return prisma.automation.findFirst({ where: automationWhere(orgId, idOrNumber), select: AUTOMATION_SELECT });
 }
 
+export const MAX_REGUA_LISTA = 300;
+
+export type ReguaAutomationOption = {
+  automationId: string;
+  number: number;
+  nome: string;
+  ativa: boolean;
+  triggerType: string;
+  tagName: string | null;
+};
+
+/**
+ * Lista enxuta das automações da org, para o painel do serviço mostrar
+ * seletores pelo nome em vez de CUID. Só leitura, sem passos nem envios.
+ */
+export async function listReguaAutomationOptions(orgId: string, limite = MAX_REGUA_LISTA): Promise<ReguaAutomationOption[]> {
+  const rows = await prisma.automation.findMany({
+    where: { organizationId: orgId },
+    select: { id: true, number: true, name: true, active: true, triggerType: true, triggerConfig: true },
+    orderBy: { name: "asc" },
+    take: Math.max(1, Math.min(MAX_REGUA_LISTA, limite)),
+  });
+  return rows
+    .map((r) => {
+      const cfg = r.triggerConfig && typeof r.triggerConfig === "object" ? (r.triggerConfig as Record<string, unknown>) : {};
+      return {
+        automationId: r.id,
+        number: r.number,
+        nome: r.name,
+        ativa: r.active,
+        triggerType: r.triggerType,
+        tagName: typeof cfg.tagName === "string" ? cfg.tagName : null,
+      };
+    })
+    .sort((x, y) => x.nome.localeCompare(y.nome, "pt-BR"));
+}
+
 export type ReguaStepSummary = {
   id: string;
   tipo: string;

@@ -9,6 +9,7 @@ import {
   buildReguaSteps,
   buildReguaTriggerConfig,
   findReguaAutomation,
+  listReguaAutomationOptions,
   MAX_REGUA_IDS,
   parseReguaAutomationBody,
   REGUA_ERROR_MESSAGES,
@@ -23,6 +24,7 @@ type GetItem =
 
 /**
  * GET /api/integrations/inscricao/regua/automacoes?ids=a,b
+ * GET /api/integrations/inscricao/regua/automacoes?lista=1 → { lista: [{ automationId, number, nome, ativa, triggerType, tagName }] }
  *
  * Situação das automações da régua: nome, ativa, gatilho, passos resumidos
  * (modelo, componentes, canal) e o último envio com sucesso do passo de
@@ -31,7 +33,12 @@ type GetItem =
  */
 export async function GET(request: Request) {
   return withIntegrationsApi(request, "automation:view", async (user) => {
-    const raw = new URL(request.url).searchParams.get("ids") ?? "";
+    const params = new URL(request.url).searchParams;
+    // ?lista=1 → todas as automações da org (id, nome, ativa, gatilho), para seletores por nome
+    if (params.get("lista") === "1") {
+      return NextResponse.json({ lista: await listReguaAutomationOptions(user.organizationId) });
+    }
+    const raw = params.get("ids") ?? "";
     const ids = [...new Set(raw.split(",").map((s) => s.trim()).filter(Boolean))];
     if (ids.length === 0) {
       return NextResponse.json({ message: "Informe ids (separados por vírgula)." }, { status: 400 });

@@ -694,6 +694,18 @@ describe("GET /automacoes", () => {
     expect(automacoes[1].error.code).toBe("NOT_FOUND");
   });
 
+  it("?lista=1 devolve as automações da org pelo nome (sem as de outra org)", async () => {
+    const b = addAutomation({ name: "Webhook inscrição", number: 2, triggerType: "stage_changed", triggerConfig: { stageId: "st-1" }, active: true });
+    const a = addAutomation({ name: "Aviso de aprovado", number: 3 });
+    addAutomation({ organizationId: "org-b", name: "De outra org", number: 9 });
+    const res = await getAutomacoes(request(`${BASE}/automacoes?lista=1`, { token: TOKEN_A }));
+    expect(res.status).toBe(200);
+    const { lista } = await res.json();
+    expect(lista.map((x: Row) => x.nome)).toEqual(["Aviso de aprovado", "Webhook inscrição"]);
+    expect(lista[0]).toEqual({ automationId: a.id, number: 3, nome: "Aviso de aprovado", ativa: false, triggerType: "tag_added", tagName: "Envio de documentos" });
+    expect(lista[1]).toMatchObject({ automationId: b.id, ativa: true, triggerType: "stage_changed", tagName: null });
+  });
+
   it("400 sem ids ou com mais de 50", async () => {
     expect((await getAutomacoes(request(`${BASE}/automacoes`, { token: TOKEN_A }))).status).toBe(400);
     const many = Array.from({ length: 51 }, (_, i) => `a${i}`).join(",");
