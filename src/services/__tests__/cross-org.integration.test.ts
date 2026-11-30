@@ -110,7 +110,9 @@ describe.skipIf(!ENABLED)("E2.2b teste cruzado entre organizações (Postgres de
       ids[`org${k}`] = (await db.organization.create({ data: { name: `E22B ${k} ${sfx}`, slug: `e22b-${k.toLowerCase()}-${sfx}` }, select: { id: true } })).id;
       const o = ids[`org${k}`];
       ids[`human${k}`] = (await db.user.create({ data: { name: `H ${k}`, email: `e22b-h${k}-${sfx}@t.local`, role: "ADMIN", type: "HUMAN", organizationId: o }, select: { id: true } })).id;
-      ids[`ai${k}`] = (await db.user.create({ data: { name: `AI ${k}`, email: `e22b-ai${k}-${sfx}@t.local`, role: "MEMBER", type: "AI", organizationId: o }, select: { id: true } })).id;
+      const aiUser = await db.user.create({ data: { name: `AI ${k}`, email: `e22b-ai${k}-${sfx}@t.local`, role: "MEMBER", type: "AI", organizationId: o }, select: { id: true } });
+      // E0.11: ai_simple_* passou a ter FK para o agente (AIAgentConfig). O id do agente é o da config.
+      ids[`ai${k}`] = (await db.aIAgentConfig.create({ data: { organizationId: o, userId: aiUser.id, systemPromptTemplate: "teste cruzado" } as never, select: { id: true } })).id;
       const S = k === "A" ? SENT_A : SENT_B;
       const pipe = await db.pipeline.create({ data: { organizationId: o, name: `Funil ${S}`, slug: `f-${k}-${sfx}`, isDefault: true }, select: { id: true } });
       const st = await db.stage.create({ data: { organizationId: o, pipelineId: pipe.id, name: "Novo", slug: `n-${k}-${sfx}`, number: 1, position: 0 }, select: { id: true } });
