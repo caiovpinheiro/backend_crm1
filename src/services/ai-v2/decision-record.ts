@@ -144,6 +144,9 @@ export const DECISION_DISCARD_REASONS = [
   "confusion_rephrase",
   "conditional_handoff_wait",
   "human_request_offer",
+  // Sobreposições que trocam a resposta proposta por transferência
+  "sentiment_handoff",
+  "guard_handoff",
   // Motivos de não responder já gravados pelo motor
   "already_replied",
   "queued",

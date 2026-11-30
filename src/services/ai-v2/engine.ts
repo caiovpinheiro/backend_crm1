@@ -2582,6 +2582,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   if (shouldActOnSentiment(config, sentiment)) {
     // "Notificar e continuar" e "Apenas registrar" também transferiam.
     if (config.sentiment.action === "handoff") {
+      if (!wantsHandoff) noteDecisionDiscard({ kind: "strategy", type: "reply", reason: "sentiment_handoff", layer: "engine_policy" });
       wantsHandoff = true;
       noteV2Fact("handoffCause", "sentiment", { keepFirst: true });
       traceStep("sentimento", `Cliente classificado como "${sentiment}" → transferência`);
@@ -2653,6 +2654,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   }
   if (guard.warnings.length > 0) traceStep("guarda", guard.warnings.join("; "));
   if (guard.forceHandoff) {
+    if (!wantsHandoff) noteDecisionDiscard({ kind: "strategy", type: "reply", reason: "guard_handoff", layer: "guard" });
     wantsHandoff = true;
     noteV2Fact("handoffCause", "guard", { keepFirst: true });
   }
