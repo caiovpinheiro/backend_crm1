@@ -1,0 +1,12 @@
+{
+  "id": "comercial-206-pede-vendedor-no-postgres",
+  "layer": 2,
+  "operation": "comercial",
+  "title": "Cliente pede vendedor: transfere para a regra de distribuição (Postgres real)",
+  "replays": "comercial-006-pede-vendedor",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

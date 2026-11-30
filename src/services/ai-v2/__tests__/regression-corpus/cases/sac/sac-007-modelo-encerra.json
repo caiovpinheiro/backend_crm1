@@ -1,0 +1,83 @@
+{
+  "id": "sac-007-modelo-encerra",
+  "layer": 1,
+  "operation": "sac",
+  "agent": "SAC Exemplo",
+  "title": "Modelo marca o atendimento como concluído",
+  "covers": [
+    "encerramento:concluded",
+    "etapa:closed"
+  ],
+  "agentConfig": {
+    "tone": "Cordial e direto",
+    "globalRules": [
+      "Responda só com o que estiver nas fontes."
+    ],
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "ask_identification"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "department",
+        "id": "depto-atendimento"
+      },
+      "message": "Vou chamar alguém da equipe.",
+      "humanRequestKeywords": [
+        "atendente"
+      ]
+    },
+    "groundingCheck": "rules",
+    "enabledTools": [
+      "knowledge_search"
+    ]
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Plano Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [
+    {
+      "from": "cliente",
+      "text": "Como altero minha senha?",
+      "minutesAgo": 6
+    },
+    {
+      "from": "agente",
+      "text": "Na área do cliente, em Perfil, clique em Alterar senha.",
+      "minutesAgo": 5
+    }
+  ],
+  "turns": [
+    {
+      "message": "Resolvido, era só isso",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Que bom! Encerro por aqui.",
+              "concluded": true,
+              "reason": "resolvido"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "close",
+        "closed": true,
+        "stage": "closed"
+      }
+    }
+  ]
+}

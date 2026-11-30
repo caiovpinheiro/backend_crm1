@@ -1,4 +1,4 @@
-import { Queue, Worker, type Job } from "bullmq";
+import { DelayedError, Queue, Worker, type Job } from "bullmq";
 import IORedis from "ioredis";
 import { Prisma, type ChannelProvider } from "@prisma/client";
 
@@ -64,6 +64,16 @@ import { randomUUID } from "node:crypto";
 import { getLogger } from "@/lib/logger";
 import { installGracefulShutdown } from "@/workers/graceful-shutdown";
 import { noteMessageChange } from "@/lib/cache/message-versions";
+import {
+  checkProactiveSend,
+  isProactiveSendHeldError,
+  noteProactiveHoldExpired,
+  proactiveHoldExpired,
+  withProactiveSendScope,
+  type ProactiveHoldReason,
+  type ProactiveSendDecision,
+} from "@/lib/proactive-send-guard";
+import { PROACTIVE_HOLD_EXPIRED_MESSAGE, PROACTIVE_HOLD_REQUEUE_MS } from "@/lib/proactive-send-queue";
 
 const log = getLogger("worker.campaigns");
 
@@ -721,7 +731,10 @@ type SendOutcome =
    * recipient a PENDING para a retomada funcionar. */
   | "skipped_inactive"
   /** Já enviado (idempotência) — nada a fazer. */
-  | "skipped_duplicate";
+  | "skipped_duplicate"
+  /** Kill switch de envio proativo (E0.1): o recipient volta a PENDING e
+   * sai sozinho depois que o acionamento for retirado. */
+  | "held";
 
 type SendAttemptContext = {
   /** Tentativas já feitas (BullMQ: job.attemptsMade; rodízio: mapa em memória). */
@@ -729,7 +742,8 @@ type SendAttemptContext = {
   maxAttempts: number;
 };
 
-async function processRecipient(
+/** Exportado para os testes. */
+export async function processRecipient(
   payload: CampaignSendPayload,
   ctx: SendAttemptContext,
 ): Promise<SendOutcome> {
@@ -751,6 +765,28 @@ async function processRecipient(
       "[campaign-send] Campaign não está ativa, skipping recipient",
     );
     return "skipped_inactive";
+  }
+
+  // Kill switch de envio proativo (E0.1): leitura direta no banco, sem o
+  // cache da campanha. Retido não muda nada além de devolver a PENDING.
+  const gate = await checkProactiveSend({ organizationId: campaign.organizationId, origin: "campaign" });
+  if (!gate.allowed) {
+    // Validade (E0.1): conta do mais tardio entre a criação do destinatário
+    // e o acionamento. Vencido = FAILED com motivo, nunca enviado atrasado.
+    let createdAt: Date | null = null;
+    try {
+      createdAt =
+        (await prismaBase.campaignRecipient.findUnique({ where: { id: recipientId }, select: { createdAt: true } }))
+          ?.createdAt ?? null;
+    } catch {
+      createdAt = null;
+    }
+    if (proactiveHoldExpired(gate, createdAt)) {
+      await expireHeldRecipient(recipientId, campaignId, gate.reason, campaign.organizationId);
+      return "failed";
+    }
+    await releaseHeldRecipient(recipientId);
+    return "held";
   }
 
   // Idempotência: retry/stall do BullMQ não pode chamar a Meta de novo
@@ -810,16 +846,20 @@ async function processRecipient(
     }
 
     if (provider === "META_CLOUD_API") {
-      await sendViaMetaCloudApi(
-        campaign,
-        config,
-        contactPhone,
-        contactBsuid,
-        recipientId,
-        campaignId,
-        contactId,
-        sendChannel.id,
-        prefetchedLastInboundAt,
+      // Escopo proativo: o Graph relê o kill switch a cada tentativa.
+      await withProactiveSendScope("campaign", () =>
+        sendViaMetaCloudApi(
+          campaign,
+          config,
+          contactPhone,
+          contactBsuid,
+          recipientId,
+          campaignId,
+          contactId,
+          sendChannel!.id,
+          prefetchedLastInboundAt,
+        ),
+        campaign.organizationId,
       );
     } else if (provider === "BAILEYS_MD") {
       await sendViaBaileys(campaign, contactPhone, contactId, recipientId, campaignId);
@@ -833,6 +873,11 @@ async function processRecipient(
     });
     return "sent";
   } catch (err) {
+    if (isProactiveSendHeldError(err)) {
+      // Acionado entre a leitura e o Graph: não saiu; volta a PENDING.
+      await releaseHeldRecipient(recipientId);
+      return "held";
+    }
     const errorMsg =
       err instanceof CampaignChannelUnresolved
         ? err.message
@@ -895,14 +940,49 @@ async function processRecipient(
 /** Caminho FIFO (rollback, CAMPAIGN_SEND_ROUND_ROBIN=0): o throw de
  * CampaignSendRetryable propaga para o BullMQ re-tentar com backoff
  * conforme job.opts.attempts — comportamento histórico preservado. */
-async function handleSend(
+/** Exportado para os testes. */
+export async function handleSend(
   payload: CampaignSendPayload,
   job: Job<CampaignSendPayload>,
+  token?: string,
 ) {
-  await processRecipient(payload, {
+  const outcome = await processRecipient(payload, {
     attemptsMade: job.attemptsMade,
     maxAttempts: Math.max(1, Number(job.opts.attempts ?? 1)),
   });
+  if (outcome === "held") {
+    // Kill switch (E0.1), caminho FIFO: o job volta com atraso, sem gastar
+    // tentativa, e relê a chave na próxima vez.
+    await job.moveToDelayed(Date.now() + PROACTIVE_HOLD_REQUEUE_MS, token);
+    throw new DelayedError();
+  }
+}
+
+/** Retido além da validade: FAILED com motivo, contado como falha da campanha. */
+async function expireHeldRecipient(
+  recipientId: string,
+  campaignId: string,
+  reason: ProactiveHoldReason,
+  organizationId: string,
+): Promise<void> {
+  const r = await prismaBase.campaignRecipient
+    .updateMany({
+      where: { id: recipientId, status: { in: ["SENDING", "PENDING"] } },
+      data: { status: "FAILED", errorMessage: PROACTIVE_HOLD_EXPIRED_MESSAGE },
+    })
+    .catch(() => ({ count: 0 }));
+  if (r.count > 0) incrementCampaignCounter(campaignId, "failedCount");
+  noteProactiveHoldExpired("campaign", reason, organizationId);
+}
+
+/** Recipient retido pelo kill switch: SENDING → PENDING (nada foi enviado). */
+async function releaseHeldRecipient(recipientId: string): Promise<void> {
+  await prismaBase.campaignRecipient
+    .updateMany({
+      where: { id: recipientId, status: { in: ["SENDING", "PENDING"] } },
+      data: { status: "PENDING" },
+    })
+    .catch(() => undefined);
 }
 
 async function sendViaMetaCloudApi(
@@ -1294,6 +1374,35 @@ type ClaimedRecipient = {
   organizationId: string;
 };
 
+/**
+ * Validade (E0.1) dos destinatários PENDING de uma org parada: vence quem
+ * está retido há mais de `maxHoldMs`, contando do mais tardio entre a criação
+ * do destinatário e o acionamento da chave. Exportado para os testes.
+ */
+export async function expireHeldCampaignRecipients(
+  organizationId: string,
+  decision: Extract<ProactiveSendDecision, { allowed: false }>,
+  now: Date = new Date(),
+): Promise<number> {
+  const cutoff = new Date(now.getTime() - decision.maxHoldMs);
+  // Acionada depois do corte: nada pode ter vencido ainda.
+  if (decision.reason === "stopped" && decision.stoppedAt && decision.stoppedAt > cutoff) return 0;
+  // raw-sql-revisado: worker de sistema; organizationId explícito no WHERE, só muda status/errorMessage e devolve campaignId
+  const rows = await prismaBase.$queryRaw<{ campaignId: string }[]>`
+    UPDATE campaign_recipients r
+       SET status = 'FAILED', "errorMessage" = ${PROACTIVE_HOLD_EXPIRED_MESSAGE}, "updatedAt" = now()
+      FROM campaigns c
+     WHERE c.id = r."campaignId"
+       AND r."organizationId" = ${organizationId}
+       AND r.status = 'PENDING'
+       AND c.status IN ('SENDING', 'PROCESSING')
+       AND r."createdAt" < ${cutoff}
+    RETURNING r."campaignId"`;
+  for (const r of rows) incrementCampaignCounter(r.campaignId, "failedCount");
+  if (rows.length > 0) noteProactiveHoldExpired("campaign", decision.reason, organizationId);
+  return rows.length;
+}
+
 function startRoundRobinSender(opts: {
   sendConcurrency: number;
   rateLimitMax: number;
@@ -1323,6 +1432,37 @@ function startRoundRobinSender(opts: {
   const stats = { claimed: 0, sent: 0, failed: 0, retried: 0 };
 
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  // Kill switch de envio proativo (E0.1) no claim. Só o resultado "retido"
+  // fica em memória (alguns segundos): esse cache pode atrasar a retomada,
+  // nunca liberar envio. O envio relê a chave no banco de qualquer forma.
+  const heldOrgs = new Map<string, number>();
+  const HELD_ORG_CACHE_MS = 5_000;
+  function markOrgHeld(org: string) {
+    heldOrgs.set(org, Date.now());
+  }
+  const lastExpirySweep = new Map<string, number>();
+  async function orgProactiveHeld(org: string): Promise<boolean> {
+    const at = heldOrgs.get(org);
+    if (at !== undefined && Date.now() - at < HELD_ORG_CACHE_MS) return true;
+    const d = await checkProactiveSend({ organizationId: org, origin: "campaign" });
+    if (d.allowed) {
+      heldOrgs.delete(org);
+      return false;
+    }
+    markOrgHeld(org);
+    // A org parada não é reivindicada, então a validade dos destinatários
+    // retidos é aplicada aqui, a cada 5 min: o que venceu vira FAILED antes
+    // da retirada da chave (que não pode soltar um lote de vencidas).
+    const last = lastExpirySweep.get(org) ?? 0;
+    if (Date.now() - last >= PROACTIVE_HOLD_REQUEUE_MS) {
+      lastExpirySweep.set(org, Date.now());
+      await expireHeldCampaignRecipients(org, d).catch((err) =>
+        log.warn({ org, err: err instanceof Error ? err.message : err }, "[campaign-rr] validade dos retidos falhou"),
+      );
+    }
+    return true;
+  }
 
   /** Orgs com recipients PENDING — loose index scan (CTE recursiva) sobre
    * (organizationId, status, id): O(#orgs) por consulta, não O(#pendentes).
@@ -1446,6 +1586,8 @@ function startRoundRobinSender(opts: {
         for (const org of ordered) {
           const roomLeft = localBufferMax - localQueue.length;
           if (roomLeft <= 0) break;
+          // Kill switch (E0.1): org com envios parados não é reivindicada.
+          if (await orgProactiveHeld(org)) continue;
           const batch = await claimBatch(org, Math.min(perOrg, roomLeft));
           if (batch.length === 0) continue;
           claimed += batch.length;
@@ -1508,6 +1650,12 @@ function startRoundRobinSender(opts: {
           }),
         );
         attemptsByRecipient.delete(item.recipientId);
+        if (outcome === "held") {
+          // Kill switch (E0.1): já devolvido a PENDING. A org fica fora do
+          // claim por alguns segundos (cache só do "retido": nunca libera).
+          markOrgHeld(item.organizationId);
+          continue;
+        }
         if (outcome === "skipped_inactive") {
           // Campanha pausada/cancelada entre o claim e o envio — devolve a
           // PENDING para a retomada (resume) funcionar. O join do claim
@@ -1674,7 +1822,7 @@ export function startCampaignLoops() {
   } else {
     sendWorker = new Worker<CampaignSendPayload>(
       CAMPAIGN_SEND_QUEUE_NAME,
-      async (job: Job<CampaignSendPayload>) => {
+      async (job: Job<CampaignSendPayload>, token?: string) => {
         // orgId da campanha não muda — cache por processo evita 1 read PG por
         // job (2k destinatários = 2k reads só pra resolver tenant).
         const orgId = await resolveCampaignOrgId(job.data.campaignId);
@@ -1682,7 +1830,7 @@ export function startCampaignLoops() {
           log.warn({ campaignId: job.data.campaignId }, "[campaign-send] Campaign não encontrada");
           return;
         }
-        await withSystemContext(orgId, () => handleSend(job.data, job));
+        await withSystemContext(orgId, () => handleSend(job.data, job, token));
       },
       {
         connection: connection.duplicate(),

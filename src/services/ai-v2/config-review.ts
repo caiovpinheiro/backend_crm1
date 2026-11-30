@@ -18,7 +18,7 @@ import { v2ModelCaps, v2ModelProvider } from "@/lib/ai-v2/models";
 import { estimateCostForOrg, isModelAvailableForOrg } from "./model-catalog";
 import type { V2AgentConfig } from "@/lib/ai-v2/types";
 import { getV2Agent, saveV2AgentDraft } from "./agents";
-import { applyConfigChanges, getAtPath, touchesProtectedPath, type V2ConfigChange } from "./config-patch";
+import { GUARD_CONFIG_PATHS, PROTECTED_NESTED_KEYS, ProtectedChangeError, applyConfigChanges, applyUnprotectedChanges, getAtPath, protectedChangeMessage, protectedChangePaths, type V2ConfigChange } from "./config-patch";
 import { buildAgentRulesMarkdown, detectConfigGaps } from "./rules-export";
 import { loadExportNames } from "./rules-export-names";
 import { maskSensitive } from "./sensitive";
@@ -52,6 +52,12 @@ export type ReviewSuggestion = {
   rebaixada?: string;
   /** Identidade da sugestão entre revisões (mesma alteração = mesma sugestão). */
   fingerprint?: string;
+  /**
+   * Campos protegidos que a sugestão tocaria (E0.7d). Com algum, a sugestão
+   * não se aplica: o campo só muda por edição manual, com publicação. A tela
+   * marca esses caminhos como ignorados.
+   */
+  protegidos?: string[];
 };
 
 /**
@@ -137,7 +143,7 @@ const REVIEW_RULES = `Regras:
   - Destinos: {"type":"department"|"user"|"ai_agent"|"distribution_rule","id":"<id existente>"}.
   - Textos em português do Brasil, no tom do agente, curtos.
 - Se a correção depende de algo fora da configuração (escrever um material, dado no CRM, decisão da equipe), deixe "alteracoes" vazio e explique em "correcao".
-- Nunca proponha alterar allowedPhoneNumbers (números de teste), channelIds, model ou autonomyMode: são decisões de publicação. Se achar problema neles, descreva em "correcao" com "alteracoes" vazio.
+- Nunca proponha alterar allowedPhoneNumbers (números de teste), channelIds, model ou autonomyMode (publicação), nem os guardas ${GUARD_CONFIG_PATHS.join(", ")} e, dentro de assunto ou passo, ${PROTECTED_NESTED_KEYS.join(" e ")}: são decisões do operador. Se achar problema neles, descreva em "correcao" com "alteracoes" vazio.
 - Não desfaça escolhas deliberadas da equipe sem evidência de problema. Não repita o mesmo ajuste em duas sugestões.`;
 
 const REVIEW_OUTPUT = `Responda só com JSON: {"resumo": "2 a 4 frases", "sugestoes": [{"titulo","gravidade","area","problema","evidencia","atendimentos":["T01"],"pontos":["G-001"],"correcao","alteracoes":[{"path","op","value"}]}]}`;
@@ -250,10 +256,10 @@ export function checkSuggestions(
     const alteracoes: ReviewChange[] = s.alteracoes.map((a) => ({ ...a, before: getAtPath(config, a.path) }));
     let aplicavel = alteracoes.length > 0;
     let erro: string | undefined;
-    const protectedPath = alteracoes.find((a) => touchesProtectedPath(a.path));
-    if (protectedPath) {
+    const protegidos = protectedChangePaths(config, alteracoes.map(({ before: _b, ...ch }) => ch));
+    if (protegidos.length > 0) {
       aplicavel = false;
-      erro = `Mexe em ${protectedPath.path}, que é de publicação: mude à mão em Publicação, se fizer sentido.`;
+      erro = protectedChangeMessage(protegidos[0]);
     }
     if (aplicavel) {
       try {
@@ -296,6 +302,7 @@ export function checkSuggestions(
       fingerprint,
       ...(rebaixada ? { rebaixada } : {}),
       ...(erro ? { erro } : {}),
+      ...(protegidos.length > 0 ? { protegidos } : {}),
     });
   }
   return kept
@@ -414,6 +421,34 @@ export async function currentReviewConfigHash(organizationId: string, agentId: s
 
 /** Revisão "em andamento" há mais que isso foi interrompida (ex.: servidor reiniciado). */
 const STALE_RUN_MS = 15 * 60_000;
+
+/**
+ * Marca, com a configuração ATUAL do agente, os campos protegidos que cada
+ * sugestão ainda não aplicada tocaria. Vale também para revisões gravadas
+ * antes da lista ampliada (E0.7d): a tela mostra o que seria ignorado antes
+ * do clique, e a aplicação confere de novo de qualquer jeito.
+ */
+export function markProtectedSuggestions(run: ReviewRun, config: unknown): ReviewRun {
+  if (!config) return run;
+  return {
+    ...run,
+    suggestions: run.suggestions.map((s) => {
+      if (s.aplicada || s.alteracoes.length === 0) return s;
+      const protegidos = protectedChangePaths(config, s.alteracoes.map(({ before: _b, ...ch }) => ch));
+      if (protegidos.length === 0) {
+        const { protegidos: _p, ...rest } = s;
+        return rest;
+      }
+      return { ...s, aplicavel: false, protegidos, erro: protectedChangeMessage(protegidos[0]) };
+    }),
+  };
+}
+
+/** Configuração que a revisão confere hoje (rascunho, senão a publicada). */
+export async function currentReviewConfig(organizationId: string, agentId: string): Promise<unknown> {
+  const agent = await getV2Agent(agentId, organizationId);
+  return agent ? agent.draftConfig ?? agent.publishedConfig : null;
+}
 
 export async function listConfigReviews(organizationId: string, agentId: string): Promise<ReviewRun[]> {
   await ensureSchema();
@@ -536,7 +571,7 @@ export async function applyReviewSuggestions(args: {
   agentId: string;
   runId: string;
   suggestionIds: string[];
-}): Promise<{ applied: string[]; failed: Array<{ id: string; erro: string }> }> {
+}): Promise<{ applied: string[]; failed: Array<{ id: string; erro: string; protegidos?: string[] }> }> {
   await ensureSchema();
   const run = await getConfigReview(args.organizationId, args.agentId, args.runId);
   if (!run || run.status !== "done") throw new Error("Revisão não encontrada.");
@@ -551,14 +586,13 @@ export async function applyReviewSuggestions(args: {
     if (s.aplicada) { failed.push({ id, erro: "Já aplicada." }); continue; }
     if (s.recusada) { failed.push({ id, erro: "Recusada — desfaça a recusa para aplicar." }); continue; }
     try {
-      if (s.alteracoes.some((a) => touchesProtectedPath(a.path))) throw new Error("Mexe em campo de publicação (números de teste, canais, modelo ou autonomia): mude à mão em Publicação.");
-      const next = applyConfigChanges(config, s.alteracoes.map(({ before: _b, ...ch }) => ch));
+      const next = applyUnprotectedChanges(config, s.alteracoes.map(({ before: _b, ...ch }) => ch));
       const valid = validateV2Config(next);
       if (!valid.ok) throw new Error(`A configuração ficaria inválida: ${valid.errors.issues[0]?.message ?? ""}`);
       config = valid.data;
       applied.push(id);
     } catch (e) {
-      failed.push({ id, erro: e instanceof Error ? e.message : String(e) });
+      failed.push({ id, erro: e instanceof Error ? e.message : String(e), ...(e instanceof ProtectedChangeError ? { protegidos: [e.path] } : {}) });
     }
   }
   if (applied.length > 0) {

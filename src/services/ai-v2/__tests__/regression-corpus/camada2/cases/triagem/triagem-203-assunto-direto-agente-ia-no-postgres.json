@@ -1,0 +1,12 @@
+{
+  "id": "triagem-203-assunto-direto-agente-ia-no-postgres",
+  "layer": 2,
+  "operation": "triagem",
+  "title": "Assunto direto para outro agente de IA (Postgres real)",
+  "replays": "triagem-003-assunto-direto-agente-ia",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

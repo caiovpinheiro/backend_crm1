@@ -20,6 +20,7 @@ import {
   type ContextActor,
   type RequestContext,
 } from "@/lib/request-context";
+import { enterProactiveSendScope, withProactiveSendScope } from "@/lib/proactive-send-guard";
 
 export type ApiUser = {
   id: string;
@@ -127,6 +128,9 @@ export async function authenticateApiRequest(
         isSuperAdmin: result.user.isSuperAdmin,
         actor: tokenActor,
       });
+      // Envio por API externa (token Bearer) é proativo (matriz E0.1, F3):
+      // tudo o que esta requisição mandar ao contato passa pelo kill switch.
+      enterProactiveSendScope("api_external", result.organizationId);
 
       return {
         ok: true,
@@ -307,7 +311,11 @@ export async function withApiAuthContext<T>(
   }
   const t0 = Date.now();
   try {
-    const out = (await runWithContext(ctx, () => handler(r.user))) as T;
+    const out = (await runWithContext(ctx, () =>
+      r.viaToken
+        ? withProactiveSendScope("api_external", () => handler(r.user), r.user.organizationId)
+        : handler(r.user),
+    )) as T;
     const durationMs = Date.now() - t0;
     const status = resolveResponseStatus(out);
     observeHttpRequest({ method, path, status, durationMs });
@@ -351,6 +359,12 @@ export function runWithApiUserContext<T>(
   // HUMAN p/ sessao). Fallback HUMAN apenas se o user vier sem actor
   // (callers legados que montam ApiUser na mao). Isso preserva a ORIGEM
   // do lead no activity log — lead via n8n aparece como integracao.
+  // Token Bearer (ator INTEGRATION, só montado no caminho do token): envio
+  // por API externa é proativo (matriz E0.1, F3).
+  const inner =
+    user.actor?.type === "INTEGRATION"
+      ? () => withProactiveSendScope("api_external", fn, user.organizationId)
+      : fn;
   return runWithContext(
     {
       organizationId: user.organizationId,
@@ -361,6 +375,6 @@ export function runWithApiUserContext<T>(
         label: user.name || user.email || user.id,
       },
     },
-    fn,
+    inner,
   );
 }

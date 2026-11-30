@@ -1,0 +1,12 @@
+{
+  "id": "triagem-204-pergunta-com-opcoes-no-postgres",
+  "layer": 2,
+  "operation": "triagem",
+  "title": "Modelo pergunta com botões (Postgres real)",
+  "replays": "triagem-004-pergunta-com-opcoes",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

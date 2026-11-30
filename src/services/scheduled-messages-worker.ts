@@ -28,6 +28,15 @@ import {
   touchConversationLastMessageAt,
 } from "@/lib/conversation-last-message";
 import { bumpScheduledMessages } from "@/lib/cache/scheduled-versions";
+import {
+  checkProactiveSend,
+  isProactiveSendHeldError,
+  noteProactiveHoldExpired,
+  proactiveHoldExpired,
+  withProactiveSendScope,
+  type ProactiveHoldReason,
+  type ProactiveSendDecision,
+} from "@/lib/proactive-send-guard";
 import { metaGraphFetchWorstCaseMs } from "@/lib/meta-whatsapp/client";
 import { TEMPLATE_DEFINITION_LISTING_PAGE_CAP } from "@/lib/meta-whatsapp/enrich-template-flow";
 import { prisma } from "@/lib/prisma";
@@ -191,7 +200,28 @@ export async function tickOnce() {
   let sent = 0;
   let failed = 0;
 
+  // Kill switch de envio proativo (E0.1): org com envios parados não reserva
+  // o agendamento — ele fica PENDING e sai depois da retirada. Só o "retido"
+  // é lembrado dentro desta passada (nunca libera envio).
+  const heldOrgs = new Map<string, Extract<ProactiveSendDecision, { allowed: false }>>();
   for (const item of due) {
+    const itemOrg = item.organizationId ?? item.conversation?.organizationId ?? null;
+    let held = itemOrg ? heldOrgs.get(itemOrg) : undefined;
+    if (!held) {
+      const gate = await checkProactiveSend({ organizationId: itemOrg, origin: "scheduled_message" });
+      if (!gate.allowed) {
+        held = gate;
+        if (itemOrg) heldOrgs.set(itemOrg, gate);
+      }
+    }
+    if (held) {
+      // Validade (E0.1): conta do mais tardio entre o horário marcado e o
+      // acionamento. Vencida vira FAILED com motivo; nunca sai atrasada.
+      if (proactiveHoldExpired(held, item.scheduledAt ?? null)) {
+        await expireHeldScheduledMessage(item, held.reason, itemOrg);
+      }
+      continue;
+    }
     const claimed = await claimScheduledMessage(item.id, {
       organizationId: item.organizationId,
       conversationId: item.conversationId,
@@ -222,9 +252,21 @@ export async function tickOnce() {
       // Toda a pipeline de dispatch acessa models scoped (Message,
       // Conversation, Contact, Channel, etc.) — precisa do contexto
       // da org do item para o extension de org-scope injetar filtros.
-      await withSystemContext(orgId, () => dispatchOne(item));
+      await withSystemContext(orgId, () =>
+        withProactiveSendScope("scheduled_message", () => dispatchOne(item), orgId),
+      );
       sent++;
     } catch (err) {
+      if (isProactiveSendHeldError(err)) {
+        // Acionado durante o envio: não saiu; SENDING → PENDING.
+        await prismaBase.scheduledMessage
+          .updateMany({
+            where: { id: item.id, status: ScheduledMessageStatus.SENDING },
+            data: { status: ScheduledMessageStatus.PENDING },
+          })
+          .catch(() => {});
+        continue;
+      }
       failed++;
       const msg = err instanceof Error ? err.message : String(err);
       log.error({ id: item.id, err: msg }, "[scheduled-messages] dispatch falhou");
@@ -241,6 +283,28 @@ export async function tickOnce() {
 }
 
 type DueItem = Awaited<ReturnType<typeof listDueScheduledMessages>>[number];
+
+/** Agendada retida além da validade: PENDING → FAILED, com motivo e registro. */
+async function expireHeldScheduledMessage(
+  item: DueItem,
+  reason: ProactiveHoldReason,
+  organizationId: string | null,
+): Promise<void> {
+  const r = await prismaBase.scheduledMessage
+    .updateMany({
+      where: { id: item.id, status: ScheduledMessageStatus.PENDING },
+      data: {
+        status: ScheduledMessageStatus.FAILED,
+        failedAt: new Date(),
+        failureReason: "Não enviada: ficou retida pelo kill switch de envio proativo além da validade.",
+      },
+    })
+    .catch(() => ({ count: 0 }));
+  if (r.count > 0) {
+    await bumpScheduledMessages(item.organizationId, item.conversationId).catch(() => undefined);
+    noteProactiveHoldExpired("scheduled_message", reason, organizationId);
+  }
+}
 
 async function dispatchOne(item: DueItem) {
   const conv = item.conversation;

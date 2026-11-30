@@ -1,0 +1,12 @@
+{
+  "id": "sac-213-sentimento-transfere-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Cliente irritado com a ação de sentimento em transferir (Postgres real)",
+  "replays": "sac-013-sentimento-transfere",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

@@ -11,8 +11,20 @@ import { whatsappUploadAudioMime } from "@/lib/audio-convert";
 import { maskPhone } from "@/lib/pii-mask";
 import { getLogger } from "@/lib/logger";
 import { looksLikeWebchatChannelConfig } from "@/lib/webchat/outbound-guard";
+import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
 
 const log = getLogger("meta-whatsapp.client");
+
+/**
+ * POST em `/{phone}/messages` que entrega conteúdo ao contato. Confirmação
+ * de leitura e "digitando…" usam o mesmo endpoint, mas não são mensagem.
+ */
+export function isGraphMessageSend(path: string, init: RequestInit): boolean {
+  if ((init.method ?? "GET").toUpperCase() !== "POST") return false;
+  if (!/(^|\/)messages$/.test(path.split("?")[0] ?? "")) return false;
+  const body = typeof init.body === "string" ? init.body : "";
+  return !/"status"\s*:\s*"read"/.test(body);
+}
 
 /**
  * Emite métricas Prometheus de uma chamada à Graph API (contador + latência).
@@ -342,8 +354,12 @@ export class MetaWhatsAppClient {
     init: RequestInit & { maxAttempts?: number } = {},
   ): Promise<T> {
     const { maxAttempts = graphTransientMaxAttempts(), ...fetchInit } = init;
+    const isSend = isGraphMessageSend(path, fetchInit);
     let lastErr: unknown;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      // Kill switch de envio proativo (E0.1): último passo antes da Meta,
+      // relido a cada tentativa. Fora de escopo proativo não lê nada.
+      if (isSend) await assertProactiveScopeAllowed("meta");
       try {
         return await this.graphFetchOnce<T>(path, fetchInit);
       } catch (err) {
@@ -642,7 +658,7 @@ export class MetaWhatsAppClient {
     to: string | undefined,
     body: string,
     buttons: { id: string; title: string }[],
-    header?: string,
+    header?: string | { imageMediaId: string } | { imageLink: string },
     footer?: string,
     recipient?: string
   ): Promise<{ messages: Array<{ id: string }> }> {
@@ -657,7 +673,14 @@ export class MetaWhatsAppClient {
         })),
       },
     };
-    if (header) interactive.header = { type: "text", text: header };
+    if (header && typeof header === "object") {
+      interactive.header =
+        "imageLink" in header
+          ? { type: "image", image: { link: header.imageLink } }
+          : { type: "image", image: { id: header.imageMediaId } };
+    } else if (header) {
+      interactive.header = { type: "text", text: header };
+    }
     if (footer) interactive.footer = { text: footer };
 
     return this.graphFetch(`${this.phoneNumberId}/messages`, {

@@ -1,0 +1,12 @@
+{
+  "id": "retencao-203-mensagem-pronta-nao-liberada-no-postgres",
+  "layer": 2,
+  "operation": "retencao",
+  "title": "Modelo pede mensagem pronta fora da lista liberada (Postgres real)",
+  "replays": "retencao-003-mensagem-pronta-nao-liberada",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

@@ -1,0 +1,211 @@
+[
+  {
+    "outcome": "reply",
+    "sentMessages": 1,
+    "handoff": null,
+    "closed": false,
+    "error": null,
+    "executedActions": [],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [],
+      "discarded": []
+    },
+    "tools": [],
+    "offeredTools": null,
+    "lookups": [],
+    "guards": [],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "regra",
+      "entrada"
+    ],
+    "stage": "confirming",
+    "owner": "agente",
+    "profile": "support",
+    "promptSections": null,
+    "collectedKeys": [],
+    "onboarding": null,
+    "appliedRuleId": null,
+    "themeId": null,
+    "modelCalls": [],
+    "defaultedCalls": [],
+    "facts": {
+      "source": "production"
+    },
+    "effects": {
+      "handoffCalls": 0,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.create"
+      ]
+    },
+    "unscriptedCalls": []
+  },
+  {
+    "outcome": "reply",
+    "sentMessages": 1,
+    "handoff": null,
+    "closed": false,
+    "error": null,
+    "executedActions": [],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [],
+      "discarded": []
+    },
+    "tools": [],
+    "offeredTools": [],
+    "lookups": [],
+    "guards": [],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "regra",
+      "assunto",
+      "base",
+      "llm"
+    ],
+    "stage": "active",
+    "owner": "agente",
+    "profile": "support",
+    "promptSections": [
+      "# Tom de voz",
+      "# Escopo",
+      "# Pedido de atendente",
+      "# Fontes",
+      "# Como escrever",
+      "# Procedimentos e listas",
+      "# Tamanho das respostas",
+      "# Emojis",
+      "# Data de hoje",
+      "# Confirmação de identidade",
+      "# Dados do cliente para consulta interna",
+      "# Dados que você pode citar na resposta",
+      "# Saída"
+    ],
+    "collectedKeys": [],
+    "onboarding": null,
+    "appliedRuleId": null,
+    "themeId": null,
+    "modelCalls": [
+      "principal"
+    ],
+    "defaultedCalls": [],
+    "facts": {
+      "source": "production",
+      "theme": {
+        "method": "none",
+        "themeId": null
+      },
+      "send": {
+        "sent": true,
+        "reason": null
+      },
+      "prefetch": {
+        "searchable": false,
+        "searched": false,
+        "reason": "no_docs",
+        "docCount": 0,
+        "found": 0
+      }
+    },
+    "effects": {
+      "handoffCalls": 0,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.update"
+      ]
+    },
+    "unscriptedCalls": []
+  },
+  {
+    "outcome": "reply",
+    "sentMessages": 1,
+    "handoff": null,
+    "closed": false,
+    "error": null,
+    "executedActions": [],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [],
+      "discarded": []
+    },
+    "tools": [],
+    "offeredTools": [],
+    "lookups": [],
+    "guards": [
+      "verificação: Checagem por modelo desligada na configuração — só as regras fixas conferiram a resposta"
+    ],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "regra",
+      "assunto",
+      "base",
+      "verificação",
+      "llm"
+    ],
+    "stage": "active",
+    "owner": "agente",
+    "profile": "support",
+    "promptSections": [
+      "# Tom de voz",
+      "# Escopo",
+      "# Pedido de atendente",
+      "# Fontes",
+      "# Como escrever",
+      "# Procedimentos e listas",
+      "# Tamanho das respostas",
+      "# Emojis",
+      "# Data de hoje",
+      "# Dados do cliente para consulta interna",
+      "# Dados que você pode citar na resposta",
+      "# Saída"
+    ],
+    "collectedKeys": [],
+    "onboarding": null,
+    "appliedRuleId": null,
+    "themeId": null,
+    "modelCalls": [
+      "principal"
+    ],
+    "defaultedCalls": [],
+    "facts": {
+      "source": "production",
+      "theme": {
+        "method": "none",
+        "themeId": null
+      },
+      "send": {
+        "sent": true,
+        "reason": null
+      },
+      "prefetch": {
+        "searchable": true,
+        "searched": false,
+        "reason": "no_docs",
+        "docCount": 0,
+        "found": 0
+      }
+    },
+    "effects": {
+      "handoffCalls": 0,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.update"
+      ]
+    },
+    "unscriptedCalls": []
+  }
+]

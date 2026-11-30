@@ -47,11 +47,20 @@ export async function POST(request: Request) {
     if (!body.name || typeof body.name !== "string") {
       return NextResponse.json({ message: "name é obrigatório." }, { status: 400 });
     }
+    // Agente nasce desligado: ligar exige versão publicada (rascunho →
+    // publicação). Criar já ligado punha no ar uma configuração sem versão
+    // e sem validadores.
+    if (body.active === true) {
+      return NextResponse.json(
+        { message: "O agente nasce desligado. Publique uma versão e ligue depois.", code: "ACTIVE_ON_CREATE_REFUSED" },
+        { status: 400 },
+      );
+    }
     const agent = await createV2Agent(r.session.user.organizationId!, {
       name: body.name,
       preset: body.preset,
       config: body.config,
-      active: body.active,
+      active: false,
       openaiApiKey: body.openaiApiKey,
     });
     return NextResponse.json(agent, { status: 201 });

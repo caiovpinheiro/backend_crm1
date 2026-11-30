@@ -20,7 +20,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
   }
   try {
     await ensureV2AgentSchema();
-    const result = await restoreV2AgentVersionToDraft(id, r.session.user.organizationId!, versionNumber);
+    const result = await restoreV2AgentVersionToDraft(id, r.session.user.organizationId!, versionNumber, r.session.user.id);
     return NextResponse.json(result);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Erro ao restaurar a versão.";

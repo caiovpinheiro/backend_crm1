@@ -63,7 +63,15 @@ export async function GET(_request: Request, context: RouteContext) {
             imageMime: true,
             imageName: true,
             courseConfig: {
-              select: { level: true, mode: true, semester: true, pricingOptions: true },
+              select: {
+                level: true,
+                mode: true,
+                semester: true,
+                pricingOptions: true,
+                gradeUrl: true,
+                gradeFileName: true,
+                gradeMime: true,
+              },
             },
             customValues: {
               select: {
@@ -114,6 +122,13 @@ export async function GET(_request: Request, context: RouteContext) {
         return structured || custom || null;
       })(),
       courseMode: formatCourseMode(item.product.courseConfig?.mode) || null,
+      grade: item.product.courseConfig?.gradeUrl
+        ? {
+            url: item.product.courseConfig.gradeUrl,
+            fileName: item.product.courseConfig.gradeFileName ?? null,
+            mimeType: item.product.courseConfig.gradeMime ?? null,
+          }
+        : null,
       quantity: Number(item.quantity),
       unitPrice: Number(item.unitPrice),
       discount: Number(item.discount),

@@ -4,6 +4,11 @@ import { authenticateApiRequest, runWithApiUserContext } from "@/lib/api-auth";
 import { requirePermissionForUser } from "@/lib/authz/resource-policy";
 import { prisma } from "@/lib/prisma";
 import {
+  parseStoredButtons,
+  validateButtonsInput,
+  type ProductMessageButton,
+} from "@/services/product-message-buttons";
+import {
   isCourseLevel,
   isProductKind,
   type CourseLevelValue,
@@ -40,6 +45,7 @@ export async function PATCH(request: Request, ctx: Ctx) {
       kind?: ProductKindValue;
       courseLevel?: CourseLevelValue | null;
       active?: boolean;
+      buttons?: ProductMessageButton[];
     } = {};
 
     if (typeof body.name === "string" && body.name.trim()) patch.name = body.name.trim().slice(0, 120);
@@ -70,6 +76,11 @@ export async function PATCH(request: Request, ctx: Ctx) {
       }
     }
     if (typeof body.active === "boolean") patch.active = body.active;
+    if ("buttons" in body) {
+      const checked = await validateButtonsInput(body.buttons);
+      if (!checked.ok) return NextResponse.json({ message: checked.message }, { status: 400 });
+      patch.buttons = checked.buttons;
+    }
 
     const nextKind = patch.kind ?? current.kind;
     const nextLevel = patch.courseLevel !== undefined ? patch.courseLevel : current.courseLevel;
@@ -88,7 +99,7 @@ export async function PATCH(request: Request, ctx: Ctx) {
       where: { id },
       data: patch,
     });
-    return NextResponse.json({ template });
+    return NextResponse.json({ template: { ...template, buttons: parseStoredButtons(template.buttons) } });
   });
 }
 
