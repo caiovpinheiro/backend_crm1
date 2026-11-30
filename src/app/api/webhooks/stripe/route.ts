@@ -288,6 +288,7 @@ class RetryableWebhookError extends Error {
 /** Serializa os efeitos Stripe da org (lock transacional, solto no commit/rollback). */
 async function lockOrg(tx: Tx, organizationId: string): Promise<void> {
   // Parametrizado; chave de lock por org, nao le dado de outra org.
+  // raw-sql-revisado: só pg_advisory_xact_lock por org; não lê nem grava tabela.
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"stripe-sub:" + organizationId}))`;
 }
 

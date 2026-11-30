@@ -12,13 +12,17 @@ export function dbFaultKit(db: Db, tag: string) {
   const t = `e06_${tag}`;
   return {
     async install() {
+      // raw-sql-revisado: DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção.
       await db.$executeRawUnsafe(`CREATE SEQUENCE IF NOT EXISTS ${t}_seq`);
+      // raw-sql-revisado: DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção.
       await db.$executeRawUnsafe(
         `CREATE TABLE IF NOT EXISTS ${t}_cfg (org text PRIMARY KEY, fail_until bigint NOT NULL DEFAULT 0, sleep_ms int NOT NULL DEFAULT 0)`,
       );
+      // raw-sql-revisado: DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção.
       await db.$executeRawUnsafe(
         `CREATE TABLE IF NOT EXISTS ${t}_effects (org text NOT NULL, at timestamptz NOT NULL DEFAULT now())`,
       );
+      // raw-sql-revisado: DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção.
       await db.$executeRawUnsafe(`
         CREATE OR REPLACE FUNCTION ${t}_fn() RETURNS trigger AS $$
         DECLARE c ${t}_cfg%ROWTYPE;
@@ -37,19 +41,26 @@ export function dbFaultKit(db: Db, tag: string) {
           END IF;
           RETURN NULL;
         END $$ LANGUAGE plpgsql`);
+      // raw-sql-revisado: DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção.
       await db.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${t}_trg ON organization_subscriptions`);
+      // raw-sql-revisado: DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção.
       await db.$executeRawUnsafe(
         `CREATE TRIGGER ${t}_trg AFTER INSERT OR UPDATE ON organization_subscriptions
          FOR EACH ROW EXECUTE FUNCTION ${t}_fn()`,
       );
     },
     async uninstall() {
+      // raw-sql-revisado: DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção.
       await db.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${t}_trg ON organization_subscriptions`);
+      // raw-sql-revisado: DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção.
       await db.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${t}_fn()`);
+      // raw-sql-revisado: DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção.
       await db.$executeRawUnsafe(`DROP TABLE IF EXISTS ${t}_cfg, ${t}_effects`);
+      // raw-sql-revisado: DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção.
       await db.$executeRawUnsafe(`DROP SEQUENCE IF EXISTS ${t}_seq`);
     },
     async configure(org: string, opts: { failTimes?: number; sleepMs?: number }) {
+      // raw-sql-revisado: DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção.
       await db.$executeRawUnsafe(
         `INSERT INTO ${t}_cfg (org, fail_until, sleep_ms) VALUES ($1, $2, $3)
          ON CONFLICT (org) DO UPDATE SET fail_until = EXCLUDED.fail_until, sleep_ms = EXCLUDED.sleep_ms`,
@@ -57,9 +68,11 @@ export function dbFaultKit(db: Db, tag: string) {
         opts.failTimes ?? 0,
         opts.sleepMs ?? 0,
       );
+      // raw-sql-revisado: DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção.
       await db.$executeRawUnsafe(`SELECT setval('${t}_seq', 1, false)`);
     },
     async effects(org: string): Promise<number> {
+      // raw-sql-revisado: DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção.
       const rows = await db.$queryRawUnsafe<{ n: bigint }[]>(
         `SELECT count(*)::bigint AS n FROM ${t}_effects WHERE org = $1`,
         org,
@@ -69,6 +82,7 @@ export function dbFaultKit(db: Db, tag: string) {
     /** Espera a transação do efeito desta org ficar presa no pg_sleep do gatilho. */
     async waitEffectInFlight(org: string): Promise<number> {
       for (let i = 0; i < 100; i++) {
+        // raw-sql-revisado: DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção.
         const rows = await db.$queryRawUnsafe<{ pid: number }[]>(
           `SELECT pid FROM pg_stat_activity
             WHERE datname = current_database() AND pid <> pg_backend_pid()
