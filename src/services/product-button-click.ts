@@ -24,6 +24,9 @@ import {
 import { getConversationLite } from "@/services/conversations";
 import { logConversationDepartmentChange } from "@/services/conversation-department-event";
 import { enqueueAutomation } from "@/services/automations";
+import { runDistributionExecuteOrInline } from "@/lib/distribution-execute-queue";
+import { departmentTransferDistributionInput } from "@/lib/transfer-distribution";
+import { executeManualDistribution } from "@/services/distribution";
 import { createDealEvent } from "@/services/deals";
 import {
   parseButtonReplyId,
@@ -255,9 +258,17 @@ async function runCustomAction(
   const { organizationId, conversationId, contactId, dealId } = ctx;
   switch (action.type) {
     case "move_queue": {
+      // Igual à transferência para departamento do inbox: grava o departamento,
+      // registra a troca e aciona a Distribuição Inteligente escopada a ele.
       const before = await prisma.conversation.findUnique({
         where: { id: conversationId },
-        select: { departmentId: true, assignedToId: true, contactId: true, externalId: true },
+        select: {
+          departmentId: true,
+          assignedToId: true,
+          assignedTo: { select: { type: true } },
+          contactId: true,
+          externalId: true,
+        },
       });
       await prisma.conversation.update({
         where: { id: conversationId },
@@ -273,6 +284,41 @@ async function runCustomAction(
           toDepartmentId: action.departmentId,
           fromAssigneeId: before.assignedToId,
         });
+      }
+      // "Falar com atendente" não pode deixar o ticket com o agente de IA: a
+      // distribuição não mexe no responsável quando está desligada.
+      if (before?.assignedToId && before.assignedTo?.type === "AI") {
+        await prisma.conversation.updateMany({
+          where: { id: conversationId, assignedToId: before.assignedToId },
+          data: { assignedToId: null },
+        });
+      }
+      try {
+        const distInput = departmentTransferDistributionInput({
+          conversationId,
+          contactId: before?.contactId ?? contactId,
+          departmentId: action.departmentId,
+          explicitAgent: false,
+        });
+        const outcome = await runDistributionExecuteOrInline(
+          {
+            organizationId,
+            triggerSource: "MANUAL",
+            conversationId,
+            contactId: distInput.contactId,
+            departmentId: action.departmentId,
+            departmentIds: [action.departmentId],
+            reassign: distInput.reassign,
+            keepDealOwner: distInput.keepDealOwner,
+            requestedByUserId: null,
+          },
+          () => executeManualDistribution(distInput),
+        );
+        if (outcome.kind === "unavailable") {
+          log.warn({ conversationId }, "product-button-click: fila de distribuição indisponível — departamento já gravado");
+        }
+      } catch (e) {
+        log.error({ err: e, conversationId }, "product-button-click: falha ao acionar distribuição");
       }
       return;
     }

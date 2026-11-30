@@ -27,6 +27,9 @@ const m = vi.hoisted(() => ({
   userFindFirst: vi.fn(),
   convUpdateMark: vi.fn(),
   botMark: vi.fn(),
+  convUpdateMany: vi.fn(),
+  runDist: vi.fn(),
+  execManualDist: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -34,7 +37,7 @@ vi.mock("@/lib/prisma", () => ({
     productMessageTemplate: { findMany: m.templates },
     deal: { findFirst: m.dealFindFirst },
     product: { findFirst: m.productFindFirst },
-    conversation: { findUnique: m.convFindUnique, update: m.convUpdate },
+    conversation: { findUnique: m.convFindUnique, update: m.convUpdate, updateMany: m.convUpdateMany },
     automation: { findFirst: m.automationFindFirst },
     tag: { findFirst: m.tagFindFirst },
     tagOnContact: { upsert: m.tagOnContactUpsert },
@@ -79,6 +82,8 @@ vi.mock("@/services/conversation-department-event", () => ({
   logConversationDepartmentChange: m.logDept,
 }));
 vi.mock("@/services/automations", () => ({ enqueueAutomation: m.enqueue }));
+vi.mock("@/lib/distribution-execute-queue", () => ({ runDistributionExecuteOrInline: m.runDist }));
+vi.mock("@/services/distribution", () => ({ executeManualDistribution: m.execManualDist }));
 vi.mock("@/services/deals", () => ({ createDealEvent: m.dealEvent }));
 
 import { GRADE_UNAVAILABLE_TEXT, handleProductButtonClick } from "../product-button-click";
@@ -133,6 +138,75 @@ describe("handleProductButtonClick", () => {
     m.readStored.mockResolvedValue({ buffer: Buffer.from("pdf"), mimeType: "application/pdf", fileName: "g.pdf" });
     m.uploadMedia.mockResolvedValue("media1");
     m.sendMediaById.mockResolvedValue({ messages: [{ id: "wamid" }] });
+    m.convUpdateMany.mockResolvedValue({ count: 1 });
+    m.runDist.mockImplementation(async (_payload: unknown, inline: () => Promise<unknown>) => ({
+      kind: "result",
+      result: await inline(),
+    }));
+    m.execManualDist.mockResolvedValue({ success: true, reason: "ASSIGNED", selectedUserId: "h1" });
+  });
+
+  it("move_queue em ticket da IA: libera a IA e distribui no departamento novo (como a transferência do inbox)", async () => {
+    setButtons([
+      { id: "b2", label: "Falar", kind: "custom", actions: [{ type: "move_queue", departmentId: "dep1" }] },
+    ]);
+    m.convFindUnique.mockResolvedValue({
+      departmentId: "old",
+      assignedToId: "ai-user",
+      assignedTo: { type: "AI" },
+      contactId: "contact1",
+      externalId: null,
+    });
+    const order: string[] = [];
+    m.convUpdateMany.mockImplementation(async () => {
+      order.push("release");
+      return { count: 1 };
+    });
+    m.runDist.mockImplementation(async (_p: unknown, inline: () => Promise<unknown>) => {
+      order.push("distribute");
+      return { kind: "result", result: await inline() };
+    });
+    const r = await handleProductButtonClick({ ...base, replyId: "pm:b2:prod1:deal1" });
+    expect(r.actionsRun).toEqual(["move_queue"]);
+    expect(m.convUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: { departmentId: "dep1" } }));
+    expect(m.logDept).toHaveBeenCalledWith(expect.objectContaining({ toDepartmentId: "dep1", fromAssigneeId: "ai-user" }));
+    expect(m.convUpdateMany).toHaveBeenCalledWith({
+      where: { id: "conv1", assignedToId: "ai-user" },
+      data: { assignedToId: null },
+    });
+    expect(m.runDist).toHaveBeenCalledWith(
+      expect.objectContaining({
+        organizationId: "org1",
+        triggerSource: "MANUAL",
+        conversationId: "conv1",
+        contactId: "contact1",
+        departmentId: "dep1",
+        departmentIds: ["dep1"],
+        reassign: true,
+      }),
+      expect.any(Function),
+    );
+    expect(m.execManualDist).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: "conv1", departmentId: "dep1", departmentIds: ["dep1"], reassign: true }),
+    );
+    expect(order).toEqual(["release", "distribute"]);
+  });
+
+  it("move_queue em ticket de humano: não libera, mas distribui no departamento novo", async () => {
+    setButtons([
+      { id: "b2", label: "Falar", kind: "custom", actions: [{ type: "move_queue", departmentId: "dep1" }] },
+    ]);
+    m.convFindUnique.mockResolvedValue({
+      departmentId: "old",
+      assignedToId: "u1",
+      assignedTo: { type: "HUMAN" },
+      contactId: "contact1",
+      externalId: null,
+    });
+    const r = await handleProductButtonClick({ ...base, replyId: "pm:b2:prod1:deal1" });
+    expect(r.actionsRun).toEqual(["move_queue"]);
+    expect(m.convUpdateMany).not.toHaveBeenCalled();
+    expect(m.runDist).toHaveBeenCalledWith(expect.objectContaining({ departmentId: "dep1" }), expect.any(Function));
   });
 
   it("id que não é de botão de produto: handled false", async () => {
