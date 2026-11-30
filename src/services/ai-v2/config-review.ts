@@ -18,7 +18,7 @@ import { v2ModelCaps, v2ModelProvider } from "@/lib/ai-v2/models";
 import { estimateCostForOrg, isModelAvailableForOrg } from "./model-catalog";
 import type { V2AgentConfig } from "@/lib/ai-v2/types";
 import { getV2Agent, saveV2AgentDraft } from "./agents";
-import { applyConfigChanges, getAtPath, touchesProtectedPath, type V2ConfigChange } from "./config-patch";
+import { GUARD_CONFIG_PATHS, PROTECTED_NESTED_KEYS, applyConfigChanges, findProtectedChange, getAtPath, protectedChangeMessage, type V2ConfigChange } from "./config-patch";
 import { buildAgentRulesMarkdown, detectConfigGaps } from "./rules-export";
 import { loadExportNames } from "./rules-export-names";
 import { maskSensitive } from "./sensitive";
@@ -137,7 +137,7 @@ const REVIEW_RULES = `Regras:
   - Destinos: {"type":"department"|"user"|"ai_agent"|"distribution_rule","id":"<id existente>"}.
   - Textos em português do Brasil, no tom do agente, curtos.
 - Se a correção depende de algo fora da configuração (escrever um material, dado no CRM, decisão da equipe), deixe "alteracoes" vazio e explique em "correcao".
-- Nunca proponha alterar allowedPhoneNumbers (números de teste), channelIds, model ou autonomyMode: são decisões de publicação. Se achar problema neles, descreva em "correcao" com "alteracoes" vazio.
+- Nunca proponha alterar allowedPhoneNumbers (números de teste), channelIds, model ou autonomyMode (publicação), nem os guardas ${GUARD_CONFIG_PATHS.join(", ")} e, dentro de assunto ou passo, ${PROTECTED_NESTED_KEYS.join(" e ")}: são decisões do operador. Se achar problema neles, descreva em "correcao" com "alteracoes" vazio.
 - Não desfaça escolhas deliberadas da equipe sem evidência de problema. Não repita o mesmo ajuste em duas sugestões.`;
 
 const REVIEW_OUTPUT = `Responda só com JSON: {"resumo": "2 a 4 frases", "sugestoes": [{"titulo","gravidade","area","problema","evidencia","atendimentos":["T01"],"pontos":["G-001"],"correcao","alteracoes":[{"path","op","value"}]}]}`;
@@ -250,10 +250,10 @@ export function checkSuggestions(
     const alteracoes: ReviewChange[] = s.alteracoes.map((a) => ({ ...a, before: getAtPath(config, a.path) }));
     let aplicavel = alteracoes.length > 0;
     let erro: string | undefined;
-    const protectedPath = alteracoes.find((a) => touchesProtectedPath(a.path));
+    const protectedPath = findProtectedChange(config, alteracoes.map(({ before: _b, ...ch }) => ch));
     if (protectedPath) {
       aplicavel = false;
-      erro = `Mexe em ${protectedPath.path}, que é de publicação: mude à mão em Publicação, se fizer sentido.`;
+      erro = protectedChangeMessage(protectedPath);
     }
     if (aplicavel) {
       try {
@@ -551,8 +551,10 @@ export async function applyReviewSuggestions(args: {
     if (s.aplicada) { failed.push({ id, erro: "Já aplicada." }); continue; }
     if (s.recusada) { failed.push({ id, erro: "Recusada — desfaça a recusa para aplicar." }); continue; }
     try {
-      if (s.alteracoes.some((a) => touchesProtectedPath(a.path))) throw new Error("Mexe em campo de publicação (números de teste, canais, modelo ou autonomia): mude à mão em Publicação.");
-      const next = applyConfigChanges(config, s.alteracoes.map(({ before: _b, ...ch }) => ch));
+      const changes = s.alteracoes.map(({ before: _b, ...ch }) => ch);
+      const protectedPath = findProtectedChange(config, changes);
+      if (protectedPath) throw new Error(protectedChangeMessage(protectedPath));
+      const next = applyConfigChanges(config, changes);
       const valid = validateV2Config(next);
       if (!valid.ok) throw new Error(`A configuração ficaria inválida: ${valid.errors.issues[0]?.message ?? ""}`);
       config = valid.data;

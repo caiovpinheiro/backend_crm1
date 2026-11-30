@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { applyConfigChanges, getAtPath, parseConfigPath } from "../config-patch";
+import {
+  PROTECTED_CONFIG_PATHS,
+  applyConfigChanges,
+  changedNestedGuards,
+  findProtectedChange,
+  getAtPath,
+  parseConfigPath,
+  touchesProtectedPath,
+} from "../config-patch";
 
 const base = {
   handoff: { defaultDestination: { type: "ai_agent", id: "a1" }, message: "Vou transferir." },
@@ -53,5 +61,76 @@ describe("alterações na configuração", () => {
     }
     expect(({} as Record<string, unknown>).x).toBeUndefined();
     expect(getAtPath(base, "__proto__")).toBeUndefined();
+  });
+});
+
+describe("campos protegidos contra sugestão automática (E0.7d)", () => {
+  const guarded = {
+    ...base,
+    themes: [
+      { id: "t1", name: "Entrega", when: ["prazo"], allowedTools: ["add_tag"], productPolicy: { enabled: true, maxItems: 2 } },
+      { id: "t2", name: "Troca", when: ["trocar"] },
+    ],
+    onboarding: { steps: [{ id: "s1", name: "Passo", allowedTools: [] }] },
+  };
+
+  it("a lista cobre publicação, conferência, domínios, política de produto, teto de custo e listas de ação", () => {
+    for (const p of [
+      "allowedPhoneNumbers", "channelIds", "model", "autonomyMode",
+      "groundingCheck", "groundingFallback", "allowedDomains", "productPolicy",
+      "costCap", "dailyTokenCap", "toolGovernor", "enabledTools", "allowedFlowIds",
+    ]) expect(PROTECTED_CONFIG_PATHS).toContain(p);
+  });
+
+  it("pelo caminho: topo, filho do topo e os guardas dentro de assunto ou passo", () => {
+    for (const p of [
+      "groundingCheck",
+      "allowedDomains",
+      "productPolicy.showPrice",
+      "costCap.maxUsdPerDay",
+      "toolGovernor.maxCallsPerTurn",
+      "enabledTools",
+      "allowedFlowIds",
+      "themes[id=t1].allowedTools",
+      "themes[0].productPolicy.enabled",
+      "onboarding.steps[id=s1].allowedTools",
+    ]) expect(touchesProtectedPath(p)).toBe(true);
+  });
+
+  it("o resto continua livre para sugestão", () => {
+    for (const p of [
+      "themes[id=t1].when",
+      "themes[id=t1].instructions",
+      "fallback.noSource.message",
+      "handoff.message",
+      "allowedMessageModelIds",
+      "themes[id=t1].allowedMessageModelIds",
+      "rules[id=r1].conditions[0].values",
+      "caminho..invalido",
+    ]) expect(touchesProtectedPath(p)).toBe(false);
+  });
+
+  it("pelo pai: trocar o assunto inteiro ou a lista não passa por cima do guarda", () => {
+    const viaItem = [{ path: "themes[id=t2]", op: "set" as const, value: { id: "t2", name: "Troca", when: ["trocar"], allowedTools: ["move_stage"] } }];
+    expect(findProtectedChange(guarded, viaItem)).toBe("themes[id=t2].allowedTools");
+    const viaList = [{ path: "themes", op: "set" as const, value: [{ ...guarded.themes[0], productPolicy: { enabled: true, maxItems: 5 } }, guarded.themes[1]] }];
+    expect(findProtectedChange(guarded, viaList)).toBe("themes[id=t1].productPolicy");
+    const viaOnboarding = [{ path: "onboarding", op: "set" as const, value: { steps: [{ id: "s1", name: "Passo", allowedTools: ["create_deal"] }] } }];
+    expect(findProtectedChange(guarded, viaOnboarding)).toBe("onboarding.steps[id=s1].allowedTools");
+    // Remover assunto que restringia as ações também é mudança de guarda.
+    expect(findProtectedChange(guarded, [{ path: "themes[id=t1]", op: "remove" }])).toBe("themes[id=t1].allowedTools");
+  });
+
+  it("pelo pai sem tocar guarda: continua aplicável", () => {
+    const sameGuards = [{ path: "themes[id=t1]", op: "set" as const, value: { ...guarded.themes[0], when: ["prazo", "entrega"] } }];
+    expect(findProtectedChange(guarded, sameGuards)).toBeNull();
+    // Assunto novo sem restrição nem política ligada, e remoção de assunto sem guarda.
+    expect(findProtectedChange(guarded, [{ path: "themes", op: "add", value: { id: "t3", name: "Novo", when: ["x"], allowedTools: [], productPolicy: { enabled: false } } }])).toBeNull();
+    expect(findProtectedChange(guarded, [{ path: "themes[id=t2]", op: "remove" }])).toBeNull();
+    expect(changedNestedGuards(guarded, guarded)).toEqual([]);
+  });
+
+  it("alteração que nem aplica não é marcada aqui (o erro vem da aplicação)", () => {
+    expect(findProtectedChange(guarded, [{ path: "themes[id=zz].when", op: "add", value: "x" }])).toBeNull();
   });
 });

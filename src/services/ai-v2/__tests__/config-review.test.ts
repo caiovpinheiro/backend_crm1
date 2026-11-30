@@ -4,7 +4,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/prisma-base", () => ({ prismaBase: {} }));
 
 import { normalizeV2Config } from "@/lib/ai-v2/config";
-import { TEXT_REVIEW_AREAS, TEXT_REVIEW_SYSTEM, checkSuggestions, normalizeTextArea, parseReview, suggestionFingerprint } from "../config-review";
+import { REVIEW_SYSTEM, TEXT_REVIEW_AREAS, TEXT_REVIEW_SYSTEM, checkSuggestions, normalizeTextArea, parseReview, suggestionFingerprint } from "../config-review";
 
 const config = normalizeV2Config({
   name: "Agente",
@@ -74,6 +74,34 @@ describe("revisão da configuração com IA", () => {
       { ...base, titulo: "Trocar modelo", gravidade: "media", alteracoes: [{ path: "model", op: "set", value: "gpt-4.1-mini" }] },
     ]);
     expect(out.every((s) => !s.aplicavel && /publicação/.test(s.erro ?? ""))).toBe(true);
+  });
+
+  it("E0.7d: sugestão sintética em cada guarda crítico sai como não aplicável", () => {
+    const base = { area: "", problema: "", evidencia: "", correcao: "", atendimentos: [] as string[], pontos: [] as string[] };
+    const cases: Array<[string, { path: string; op: "set" | "add" | "remove"; value?: unknown }]> = [
+      ["conferência", { path: "groundingCheck", op: "set", value: "rules" }],
+      ["saída da conferência", { path: "groundingFallback", op: "set", value: "answer" }],
+      ["domínios", { path: "allowedDomains", op: "add", value: "exemplo.test" }],
+      ["política de produto", { path: "productPolicy", op: "set", value: { enabled: true, showPrice: true } }],
+      ["política de produto do assunto", { path: "themes[id=t1].productPolicy.enabled", op: "set", value: true }],
+      ["teto de custo", { path: "costCap", op: "set", value: { maxUsdPerDay: 999, maxUsdPerMonth: 9999 } }],
+      ["teto de tokens", { path: "dailyTokenCap", op: "set", value: 0 }],
+      ["teto de ferramentas", { path: "toolGovernor.maxCallsPerTurn", op: "set", value: 50 }],
+      ["ações do agente", { path: "enabledTools", op: "add", value: "move_stage" }],
+      ["formulários", { path: "allowedFlowIds", op: "add", value: "flow-1" }],
+      ["ações do assunto", { path: "themes[id=t1].allowedTools", op: "add", value: "create_deal" }],
+      ["ações do assunto pelo pai", { path: "themes[id=t1]", op: "set", value: { ...config.themes[0], allowedTools: ["create_deal"] } }],
+    ];
+    const out = checkSuggestions(config, cases.map(([titulo, alt]) => ({ ...base, titulo, gravidade: "media" as const, alteracoes: [alt] })));
+    expect(out).toHaveLength(cases.length);
+    for (const s of out) {
+      expect(s.aplicavel, s.titulo).toBe(false);
+      expect(s.erro, s.titulo).toMatch(/protegido/);
+    }
+  });
+
+  it("E0.7d: o prompt da revisão lista os guardas", () => {
+    for (const k of ["groundingCheck", "allowedDomains", "productPolicy", "costCap", "enabledTools", "allowedTools"]) expect(REVIEW_SYSTEM).toContain(k);
   });
 });
 

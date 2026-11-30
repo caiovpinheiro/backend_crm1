@@ -13,16 +13,108 @@
 export type V2ConfigChange = { path: string; op: "set" | "add" | "remove"; value?: unknown };
 
 /**
- * Campos de publicação: quem atende (números de teste, canais), o modelo e a
- * autonomia. Sugestão automática (revisão com IA, escuta da equipe) nunca
- * mexe neles — tirar os números de teste fazia o agente atender todo mundo.
+ * Campos que sugestão automática (revisão com IA, escuta da equipe) nunca
+ * altera: o operador muda à mão. Valem no topo da configuração.
+ *  - publicação: quem atende (números de teste, canais), o modelo e a
+ *    autonomia — tirar os números de teste fazia o agente atender todo mundo;
+ *  - conferência das afirmações e o que acontece quando ela barra;
+ *  - domínios de link permitidos;
+ *  - política de produto (o que o agente pode mostrar do catálogo);
+ *  - teto de custo (dinheiro, tokens e chamadas de ferramenta por turno);
+ *  - listas de ação: ferramentas e formulários que o agente pode acionar.
  */
-export const PROTECTED_CONFIG_PATHS = ["allowedPhoneNumbers", "channelIds", "model", "autonomyMode"];
+export const PUBLICATION_CONFIG_PATHS = ["allowedPhoneNumbers", "channelIds", "model", "autonomyMode"];
+export const GUARD_CONFIG_PATHS = [
+  "groundingCheck", "groundingFallback",
+  "allowedDomains",
+  "productPolicy",
+  "costCap", "dailyTokenCap", "toolGovernor",
+  "enabledTools", "allowedFlowIds",
+];
+export const PROTECTED_CONFIG_PATHS = [...PUBLICATION_CONFIG_PATHS, ...GUARD_CONFIG_PATHS];
 
-/** A alteração toca um campo de publicação. */
+/**
+ * Os mesmos guardas dentro de um assunto (`themes[]`) ou de um passo do
+ * onboarding (`onboarding.steps[]`): a lista de ações de lá substitui a do
+ * agente, e o assunto tem a própria política de produto.
+ */
+export const PROTECTED_NESTED_KEYS = ["allowedTools", "productPolicy"];
+
+/** A alteração toca um campo protegido (pelo caminho). */
 export function touchesProtectedPath(path: string): boolean {
-  const head = path.trim().split(/[.[]/)[0];
-  return PROTECTED_CONFIG_PATHS.includes(head);
+  let steps: Step[];
+  try {
+    steps = parseConfigPath(path);
+  } catch {
+    return false; // caminho inválido: a aplicação recusa com a mensagem dela
+  }
+  const keys = steps.filter((s): s is Extract<Step, { kind: "key" }> => s.kind === "key").map((s) => s.key);
+  if (PROTECTED_CONFIG_PATHS.includes(keys[0])) return true;
+  return keys.slice(1).some((k) => PROTECTED_NESTED_KEYS.includes(k));
+}
+
+type Rec = Record<string, unknown>;
+const asRec = (v: unknown): Rec => (v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : {});
+
+/** Valor que decide o comportamento: lista vazia = sem restrição; política desligada = nada. */
+function canonicalNested(key: string, v: unknown): string {
+  if (key === "allowedTools") return JSON.stringify(Array.isArray(v) ? [...v].map(String).sort() : []);
+  if (key === "productPolicy") return asRec(v).enabled === true ? JSON.stringify(v) : "off";
+  return JSON.stringify(v ?? null);
+}
+
+function nestedGuards(config: unknown): Map<string, string> {
+  const out = new Map<string, string>();
+  const cfg = asRec(config);
+  const lists: Array<[string, unknown]> = [["themes", cfg.themes], ["onboarding.steps", asRec(cfg.onboarding).steps]];
+  for (const [base, list] of lists) {
+    if (!Array.isArray(list)) continue;
+    list.forEach((item, i) => {
+      const it = asRec(item);
+      const sel = typeof it.id === "string" && it.id ? `id=${it.id}` : String(i);
+      for (const key of PROTECTED_NESTED_KEYS) out.set(`${base}[${sel}].${key}`, canonicalNested(key, it[key]));
+    });
+  }
+  return out;
+}
+
+/**
+ * Guardas de assunto/passo que mudam entre duas versões. Pega a troca pelo
+ * pai (`themes[id=x]` inteiro, a lista `themes`, `onboarding`), que o
+ * caminho sozinho não mostra. Item novo ou removido conta como mudança só se
+ * o guarda dele restringe algo (lista não vazia, política ligada).
+ */
+export function changedNestedGuards(before: unknown, after: unknown): string[] {
+  const a = nestedGuards(before);
+  const b = nestedGuards(after);
+  const empty = (k: string) => canonicalNested(k.slice(k.lastIndexOf(".") + 1), undefined);
+  const changed: string[] = [];
+  for (const k of new Set([...a.keys(), ...b.keys()])) {
+    if ((a.get(k) ?? empty(k)) !== (b.get(k) ?? empty(k))) changed.push(k);
+  }
+  return changed;
+}
+
+/**
+ * Primeiro campo protegido que estas alterações tocariam, ou null. Usado por
+ * todo caminho que aplica sugestão automática. Alteração que nem aplica
+ * devolve null aqui: quem chama recebe o erro da aplicação.
+ */
+export function findProtectedChange(config: unknown, changes: V2ConfigChange[]): string | null {
+  const byPath = changes.find((c) => touchesProtectedPath(c.path));
+  if (byPath) return byPath.path;
+  let next: unknown;
+  try {
+    next = applyConfigChanges(config, changes);
+  } catch {
+    return null;
+  }
+  return changedNestedGuards(config, next)[0] ?? null;
+}
+
+/** Mensagem para o operador quando a sugestão toca um campo protegido. */
+export function protectedChangeMessage(path: string): string {
+  return `Mexe em ${path}, que é protegido (publicação, conferência, domínios, política de produto, teto de custo ou lista de ações): mude à mão, se fizer sentido.`;
 }
 
 /** Nomes que levariam ao protótipo dos objetos: nunca aceitos num caminho. */

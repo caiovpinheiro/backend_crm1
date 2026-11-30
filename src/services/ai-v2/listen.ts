@@ -25,7 +25,7 @@ import { validateV2Config } from "@/lib/ai-v2/config";
 import { v2AuxModel } from "@/lib/ai-v2/models";
 import type { V2AgentConfig } from "@/lib/ai-v2/types";
 import { getV2Agent, saveV2AgentDraft } from "./agents";
-import { applyConfigChanges, touchesProtectedPath } from "./config-patch";
+import { applyConfigChanges, findProtectedChange, protectedChangeMessage } from "./config-patch";
 import { checkSuggestions, decidedFingerprints, suggestionFingerprint, type ReviewChange } from "./config-review";
 import { maskEvidenceText } from "./feedback-extract";
 import { unsupportedFigures, unsupportedQuotedTerms } from "./ground-reply";
@@ -1117,8 +1117,10 @@ export async function applyListenProposal(args: {
   if (!agent) throw new Error("Agente não encontrado.");
   const config = (agent.draftConfig ?? agent.publishedConfig) as V2AgentConfig;
   try {
-    if ((p.payload.alteracoes ?? []).some((a) => touchesProtectedPath(a.path))) throw new Error("Mexe em campo de publicação: mude à mão em Publicação.");
-    const next = applyConfigChanges(config, (p.payload.alteracoes ?? []).map(({ before: _b, ...ch }) => ch));
+    const changes = (p.payload.alteracoes ?? []).map(({ before: _b, ...ch }) => ch);
+    const protectedPath = findProtectedChange(config, changes);
+    if (protectedPath) throw new Error(protectedChangeMessage(protectedPath));
+    const next = applyConfigChanges(config, changes);
     const valid = validateV2Config(next);
     if (!valid.ok) throw new Error(`A configuração ficaria inválida: ${valid.errors.issues[0]?.message ?? ""}`);
     await saveV2AgentDraft(args.agentId, args.organizationId, { config: valid.data });
