@@ -1,0 +1,12 @@
+{
+  "id": "recepcao-203-sem-cadastro-transfere-no-postgres",
+  "layer": 2,
+  "operation": "recepcao",
+  "title": "Sem negócio e configuração manda transferir (Postgres real)",
+  "replays": "recepcao-003-sem-cadastro-transfere",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

@@ -1,0 +1,12 @@
+{
+  "id": "sac-209-falha-do-modelo-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Chamada ao modelo falha (Postgres real)",
+  "replays": "sac-009-falha-do-modelo",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

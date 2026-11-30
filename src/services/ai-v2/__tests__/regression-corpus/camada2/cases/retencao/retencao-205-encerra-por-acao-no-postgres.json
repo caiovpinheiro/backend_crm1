@@ -1,0 +1,12 @@
+{
+  "id": "retencao-205-encerra-por-acao-no-postgres",
+  "layer": 2,
+  "operation": "retencao",
+  "title": "Modelo encerra a conversa pela ação (Postgres real)",
+  "replays": "retencao-005-encerra-por-acao",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

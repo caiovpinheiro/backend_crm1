@@ -1,0 +1,12 @@
+{
+  "id": "recepcao-206-agente-inativo-no-postgres",
+  "layer": 2,
+  "operation": "recepcao",
+  "title": "Agente desligado: a conversa é solta do agente e nenhum agente responde (Postgres real)",
+  "replays": "recepcao-006-agente-inativo",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

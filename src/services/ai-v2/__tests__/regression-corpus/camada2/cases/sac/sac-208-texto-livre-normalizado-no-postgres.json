@@ -1,0 +1,12 @@
+{
+  "id": "sac-208-texto-livre-normalizado-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Modelo responde em texto livre; o motor normaliza para JSON (Postgres real)",
+  "replays": "sac-008-texto-livre-normalizado",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}
