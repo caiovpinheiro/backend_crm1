@@ -7,6 +7,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 const mocks = vi.hoisted(() => ({
+  // Kill switch de envio proativo (E0.1): null = chave ausente (liberado).
+  killSwitch: null as string | null,
+  settingFindFirst: vi.fn(async (_a: Record<string, unknown>) => null as { value: string } | null),
   queryRaw: vi.fn(async (_sql: string, ..._params: unknown[]): Promise<unknown[]> => []),
   send: vi.fn(async (_args: { conversationId: string; text: string }): Promise<{ sent: boolean; reason?: string }> => ({ sent: true })),
   closeState: vi.fn(async (..._args: unknown[]) => undefined),
@@ -23,7 +26,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/services/ai/agent-key", () => ({ tryGetAgentApiKey: mocks.apiKey }));
 vi.mock("@/services/ai/provider", () => ({ generateWithTools: mocks.generate }));
 
-vi.mock("@/lib/prisma-base", () => ({ prismaBase: { $queryRawUnsafe: mocks.queryRaw, $executeRawUnsafe: mocks.executeRaw } }));
+vi.mock("@/lib/prisma-base", () => ({ prismaBase: { $queryRawUnsafe: mocks.queryRaw, $executeRawUnsafe: mocks.executeRaw, organizationSetting: { findFirst: (a: Record<string, unknown>) => mocks.settingFindFirst(a).then((r) => r ?? (mocks.killSwitch === null ? null : { value: mocks.killSwitch })) } } }));
 vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("@/lib/webhook-context", () => ({ withSystemContext: async (_org: string, fn: () => Promise<unknown>) => fn() }));
 vi.mock("../actions", () => ({
@@ -491,5 +494,66 @@ describe("convivência com a agenda (retomada agendada e follow-up por etapa)", 
       return [row({ simple_config: config })];
     });
     expect(await processIdleV2(NOW)).toEqual({ nudged: 1, closed: 0 });
+  });
+});
+
+describe("passada de inatividade — kill switch de envio proativo (E0.1)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.killSwitch = null;
+    mocks.send.mockResolvedValue({ sent: true });
+  });
+
+  it("acionado: lembrete não sai, progresso não é gravado, nada é encerrado", async () => {
+    mocks.killSwitch = "true";
+    mocks.queryRaw.mockResolvedValue([row()]);
+    expect(await processIdleV2(NOW)).toEqual({ nudged: 0, closed: 0 });
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.closeState).not.toHaveBeenCalled();
+    expect(mocks.executeRaw).not.toHaveBeenCalled();
+  });
+
+  it("acionado: encerramento com mensagem por prazo fica retido (nem mensagem, nem fechamento)", async () => {
+    mocks.killSwitch = "true";
+    const config = { name: "Agente", tone: "Objetivo", autonomyMode: "auto", inactivity: { enabled: true, nudgeAfter: 0, closeAfter: 30, closeMessage: "Vou encerrar por aqui." } };
+    mocks.queryRaw.mockResolvedValue([row({ simple_config: config, last_out_at: minutesAgo(40), last_inbound_at: minutesAgo(41) })]);
+    await processIdleV2(NOW);
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.closeState).not.toHaveBeenCalled();
+  });
+
+  it("leitura falha: retém (falha fechada)", async () => {
+    mocks.settingFindFirst.mockRejectedValueOnce(new Error("db down"));
+    mocks.queryRaw.mockResolvedValue([row()]);
+    await processIdleV2(NOW);
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("pergunta pós-encerramento (fecha sem mensagem) não é envio: segue mesmo acionado", async () => {
+    mocks.killSwitch = "true";
+    const config = { name: "Agente", tone: "Objetivo", autonomyMode: "auto", inactivity: { enabled: true, closeAfter: 30 } };
+    mocks.queryRaw.mockResolvedValue([row({ simple_config: config, post_close_asked: true, last_out_at: minutesAgo(40), last_inbound_at: minutesAgo(41) })]);
+    expect(await processIdleV2(NOW)).toEqual({ nudged: 0, closed: 1 });
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("acionado no meio do envio: não conta lembrete nem grava progresso", async () => {
+    const { ProactiveSendHeldError } = await import("@/lib/proactive-send-guard");
+    mocks.send.mockRejectedValueOnce(new ProactiveSendHeldError("inactivity", "stopped"));
+    mocks.queryRaw.mockResolvedValue([row()]);
+    expect(await processIdleV2(NOW)).toEqual({ nudged: 0, closed: 0 });
+    expect(mocks.executeRaw).not.toHaveBeenCalled();
+  });
+
+  it("o envio roda no escopo proativo \"inactivity\"; liberado, o lembrete sai", async () => {
+    const { currentProactiveSendScope } = await import("@/lib/proactive-send-guard");
+    let seen: unknown = null;
+    mocks.send.mockImplementationOnce(async () => {
+      seen = currentProactiveSendScope();
+      return { sent: true };
+    });
+    mocks.queryRaw.mockResolvedValue([row()]);
+    expect(await processIdleV2(NOW)).toEqual({ nudged: 1, closed: 0 });
+    expect(seen).toEqual({ origin: "inactivity" });
   });
 });

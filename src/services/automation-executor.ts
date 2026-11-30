@@ -133,7 +133,15 @@ import {
   flowTemplateRowHasFlowButton,
   readStepRef,
   sessionFlowWindowOpen,
+  PROACTIVE_HOLD_VAR,
 } from "@/services/automation-context";
+import {
+  checkProactiveSend,
+  currentProactiveSendScope,
+  isProactiveSendHeldError,
+  withProactiveSendScope,
+} from "@/lib/proactive-send-guard";
+import { automationStepProactiveOrigin } from "@/lib/proactive-send-classify";
 import { getPublishedFlowForSend } from "@/services/whatsapp-flow-definitions";
 import {
   ensureWhatsAppConversationForContact,
@@ -2493,7 +2501,64 @@ type StepResult = {
   setVariables?: Record<string, unknown>;
   /** Quando presente, substitui o "OK" na mensagem de SUCCESS do log. */
   note?: string;
+  /** Passo retido pelo kill switch de envio proativo (E0.1): nada saiu. */
+  proactiveHeld?: boolean;
 };
+
+/** Nova leitura de um passo retido pelo kill switch de envio proativo. */
+export const AUTOMATION_PROACTIVE_HOLD_MS = 5 * 60_000;
+
+/**
+ * Kill switch de envio proativo (E0.1) num passo de automação. Passo que não
+ * é proativo (reativo, ou que não fala com ninguém) roda como sempre. O
+ * proativo lê a chave antes; retido, o contexto para NESTE passo com timer
+ * curto e o sweeper executa o mesmo passo de novo (nada é descartado). Dentro
+ * do passo o escopo faz o provedor reler a chave (acionamento no meio).
+ */
+/** Exportado para os testes. */
+export async function runStepWithProactiveGuard(args: {
+  event: string | null | undefined;
+  step: { id: string; type: string };
+  rt: RuntimeContext;
+  flowVariables: Record<string, unknown>;
+  run: () => Promise<StepResult>;
+}): Promise<StepResult> {
+  const origin = automationStepProactiveOrigin({
+    event: args.event,
+    stepType: args.step.type,
+    inProactiveScope: currentProactiveSendScope() !== undefined,
+  });
+  if (!origin) return args.run();
+  const gate = await checkProactiveSend({ organizationId: getOrgIdOrNull(), origin });
+  if (!gate.allowed) return holdAutomationStep(args.rt, args.step, args.flowVariables);
+  try {
+    return await withProactiveSendScope(origin, args.run);
+  } catch (err) {
+    if (!isProactiveSendHeldError(err)) throw err;
+    return holdAutomationStep(args.rt, args.step, args.flowVariables);
+  }
+}
+
+async function holdAutomationStep(
+  rt: RuntimeContext,
+  step: { id: string; type: string },
+  flowVariables: Record<string, unknown>,
+): Promise<StepResult> {
+  // Sem contato não há contexto para reter: o passo não sai e fica no log.
+  if (rt.contactId) {
+    await persistPausedContext(rt, step.id, AUTOMATION_PROACTIVE_HOLD_MS, {
+      ...flowVariables,
+      [PROACTIVE_HOLD_VAR]: step.id,
+    });
+  }
+  return {
+    skipRemaining: true,
+    proactiveHeld: true,
+    note: rt.contactId
+      ? "retido: envios proativos parados (kill switch); nova tentativa automática"
+      : "não enviado: envios proativos parados (kill switch); sem contato para reter",
+  };
+}
 
 /**
  * Monta a origem gravada em `meta.automationOrigin` dos eventos de
@@ -6159,10 +6224,31 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
         typeof stepConfig.nextStepId === "string" ? stepConfig.nextStepId.trim() : "";
       rt.nextStepType =
         nidPeek && nidPeek !== NONE_ID ? stepById.get(nidPeek)?.type ?? null : null;
-      result = await runWithAutomationOrigin(
-        buildStepOrigin(rt, automation.name, step, automation.steps),
-        () => executeStep(step.type, enrichedConfig, rt),
-      );
+      result = await runStepWithProactiveGuard({
+        event: context.event,
+        step,
+        rt,
+        flowVariables,
+        run: async () =>
+          runWithAutomationOrigin(
+            buildStepOrigin(rt, automation.name, step, automation.steps),
+            () => executeStep(step.type, enrichedConfig, rt),
+          ),
+      });
+      if (result.proactiveHeld) {
+        await logStep({
+          automationId,
+          contactId: rt.contactId,
+          dealId: rt.dealId,
+          stepId: step.id,
+          stepType: step.type,
+          status: "HELD",
+          message: `${stepLabel} — ${result.note ?? "retido pelo kill switch"}`,
+          payload: cleanConfig,
+        });
+        pausedAtEnd = true;
+        break;
+      }
       if (result.setVariable) {
         flowVariables = { ...flowVariables, [result.setVariable.name]: result.setVariable.value };
         rt.data = { ...rt.data, ...flowVariables };
@@ -6593,10 +6679,29 @@ export async function continueFromStep(
           : "";
       rt.nextStepType =
         nidPeek && nidPeek !== NONE_ID ? stepById.get(nidPeek)?.type ?? null : null;
-      result = await runWithAutomationOrigin(
-        buildStepOrigin(rt, automation.name, step, automation.steps),
-        () => executeStep(step.type, stepConfig, rt),
-      );
+      result = await runStepWithProactiveGuard({
+        event: automation.triggerType,
+        step,
+        rt,
+        flowVariables,
+        run: async () =>
+          runWithAutomationOrigin(
+            buildStepOrigin(rt, automation.name, step, automation.steps),
+            () => executeStep(step.type, stepConfig, rt),
+          ),
+      });
+      if (result.proactiveHeld) {
+        await logStep({
+          automationId,
+          contactId,
+          dealId: rt.dealId,
+          stepId: step.id,
+          stepType: step.type,
+          status: "HELD",
+          message: `${stepLabel} — ${result.note ?? "retido pelo kill switch"}`,
+        });
+        break;
+      }
       if (result.setVariable) {
         flowVariables = { ...flowVariables, [result.setVariable.name]: result.setVariable.value };
         rt.data = { ...rt.data, ...flowVariables };

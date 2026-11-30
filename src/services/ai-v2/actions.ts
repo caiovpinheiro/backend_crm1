@@ -33,6 +33,13 @@ import { leadsHandoffOption, simpleHandoff } from "./handoff";
 import type { V2LoadedContext } from "./context";
 import { traceStep } from "./trace";
 import { noteMessageChange } from "@/lib/cache/message-versions";
+import {
+  checkProactiveSend,
+  isProactiveSendHeldError,
+  PROACTIVE_SENDS_STOPPED_CODE,
+  withProactiveSendScope,
+  type ProactiveOrigin,
+} from "@/lib/proactive-send-guard";
 import { PRODUCT_CARD_CAPTION_MAX, buildV2ProductCard } from "./product-card";
 
 export type V2ActionResult = {
@@ -619,6 +626,15 @@ async function executeSendWhatsappFlow(action: V2Action, ctx: V2ActionContext): 
   }
   const allowed = ctx.config.allowedFlowIds ?? [];
   if (!allowed.includes(flowId)) return { action, ok: false, error: "Flow não liberado para este agente." };
+  // Flow é proativo no efeito (matriz E0.1, A2): kill switch antes de gravar a
+  // bolha e de novo no Graph (escopo).
+  const gate = await checkProactiveSend({ organizationId: getOrgIdOrNull(), origin: "agent_flow" });
+  if (!gate.allowed) return { action, ok: false, error: PROACTIVE_SENDS_STOPPED_CODE, flowId };
+  return withProactiveSendScope("agent_flow", () => executeSendWhatsappFlowScoped(action, ctx, flowId));
+}
+
+async function executeSendWhatsappFlowScoped(action: V2Action, ctx: V2ActionContext, flowId: string): Promise<V2ActionResult> {
+  if (!ctx.contactId || !ctx.conversationId) return { action, ok: false, error: "No contact/conversation" };
   try {
     const { getPublishedFlowForSend } = await import("@/services/whatsapp-flow-definitions");
     const { getContactWhatsAppTargets } = await import("@/lib/contact-whatsapp-target");
@@ -695,7 +711,8 @@ async function executeSendWhatsappFlow(action: V2Action, ctx: V2ActionContext): 
     } catch (err) {
       await prisma.message.update({ where: { id: saved.id }, data: { sendStatus: "failed" } }).catch(() => {});
       void noteMessageChange(saved.organizationId, saved.conversationId, "upd", saved.id);
-      return { action, ok: false, error: err instanceof Error ? err.message : String(err), flowId };
+      const error = isProactiveSendHeldError(err) ? PROACTIVE_SENDS_STOPPED_CODE : err instanceof Error ? err.message : String(err);
+      return { action, ok: false, error, flowId };
     }
 
     try {
@@ -833,6 +850,8 @@ export async function sendV2WhatsappTemplate(args: {
   templateName: string;
   languageCode?: string;
   bodyVariables?: string[];
+  /** Origem proativa (matriz E0.1): modelo do agente (A3) ou da agenda (A7). */
+  proactiveOrigin?: ProactiveOrigin;
 }): Promise<{ ok: true; externalId: string | null; messageId: string } | { ok: false; error: string }> {
   const templateName = args.templateName;
   const languageCode = args.languageCode || "pt_BR";
@@ -840,6 +859,21 @@ export async function sendV2WhatsappTemplate(args: {
   if (!templateName) return { ok: false, error: "Missing templateName" };
   if (!args.contactId || !args.conversationId) return { ok: false, error: "No contact/conversation" };
   const ctx = { conversationId: args.conversationId, contactId: args.contactId, agentUserId: args.agentUserId };
+  // Modelo é sempre proativo no efeito (matriz E0.1, A3/A7): kill switch lido
+  // antes de montar o envio e de novo no Graph (escopo).
+  const origin: ProactiveOrigin = args.proactiveOrigin ?? "agent_template";
+  const gate = await checkProactiveSend({ organizationId: getOrgIdOrNull(), origin });
+  if (!gate.allowed) return { ok: false, error: PROACTIVE_SENDS_STOPPED_CODE };
+  return withProactiveSendScope(origin, () => sendV2WhatsappTemplateScoped(args, ctx, templateName, languageCode, bodyVariables));
+}
+
+async function sendV2WhatsappTemplateScoped(
+  args: { contactId?: string; conversationId: string },
+  ctx: { conversationId: string; contactId: string; agentUserId: string },
+  templateName: string,
+  languageCode: string,
+  bodyVariables: string[],
+): Promise<{ ok: true; externalId: string | null; messageId: string } | { ok: false; error: string }> {
   try {
     const { isContactAllowedForAi } = await import("@/services/ai/phone-allowlist");
     if (!(await isContactAllowedForAi(ctx.contactId).catch(() => false))) {
@@ -913,6 +947,8 @@ export async function sendV2WhatsappTemplate(args: {
     });
     return { ok: true, externalId, messageId: saved.id };
   } catch (err) {
+    // Acionado entre a leitura e o Graph: retido, não enviado.
+    if (isProactiveSendHeldError(err)) return { ok: false, error: PROACTIVE_SENDS_STOPPED_CODE };
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }

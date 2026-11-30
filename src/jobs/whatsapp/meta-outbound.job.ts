@@ -21,6 +21,7 @@ import { publishMessageStatus } from "@/lib/realtime-events";
 import { maskPhone } from "@/lib/pii-mask";
 import { getLogger } from "@/lib/logger";
 import { noteMessageChange } from "@/lib/cache/message-versions";
+import { isProactiveSendHeldError } from "@/lib/proactive-send-guard";
 
 const log = getLogger("jobs.whatsapp.meta-outbound");
 
@@ -209,6 +210,8 @@ async function processMetaOutboundTemplate(
 
     return afterSuccessfulSend(payload, externalId);
   } catch (err) {
+    // Kill switch (E0.1): retenção, não falha — o consumidor reagenda o job.
+    if (isProactiveSendHeldError(err)) throw err;
     return failOutbound(payload, formatMetaSendError(err));
   }
 }

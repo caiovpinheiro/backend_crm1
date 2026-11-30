@@ -1060,3 +1060,45 @@ describe("send_whatsapp_flow seguido de Aguardar resposta — as quatro saídas 
     expect(h.continueFromStep).toHaveBeenCalledWith("auto-1", "contact-1", "sem-resposta", expect.anything());
   });
 });
+
+describe("kill switch de envio proativo (E0.1) — passo retido", () => {
+  const heldVars = { conversationId: "conv-1", __proactiveHoldStepId: "step-send" };
+
+  it("vencido o timer do passo retido, executa o MESMO passo de novo, sem o marcador", async () => {
+    h.ctx.findUnique.mockResolvedValue(ctxRow({ currentStepId: "step-send", variables: heldVars, timeoutAt: NOW }));
+    await withOrg(ORG, () => processTimeout("ctx-1"));
+    expect(updateData()).toMatchObject({ currentStepId: "step-send" });
+    expect((updateData().variables as Record<string, unknown>).__proactiveHoldStepId).toBeUndefined();
+    expect(h.continueFromStep).toHaveBeenCalledWith("auto-1", "contact-1", "step-send", { conversationId: "conv-1" });
+  });
+
+  it("marcador de outro passo não vale (ponteiro já andou)", async () => {
+    h.ctx.findUnique.mockResolvedValue(
+      ctxRow({ currentStepId: "step-wait", variables: { ...heldVars }, timeoutAt: NOW }),
+    );
+    await withOrg(ORG, () => processTimeout("ctx-1"));
+    expect(h.continueFromStep).not.toHaveBeenCalledWith("auto-1", "contact-1", "step-send", expect.anything());
+  });
+
+  it("o sweeper roda a retomada por tempo dentro do escopo proativo \"automation\"", async () => {
+    const { currentProactiveSendScope } = await import("@/lib/proactive-send-guard");
+    let seen: unknown = null;
+    h.continueFromStep.mockImplementationOnce(async () => {
+      seen = currentProactiveSendScope();
+    });
+    h.baseCtxFindMany.mockImplementation(async (args: { where: { timeoutAt: unknown } }) =>
+      args.where.timeoutAt === null ? [] : [{ id: "ctx-1", organizationId: ORG }],
+    );
+    h.ctx.findUnique.mockResolvedValue(ctxRow({ currentStepId: "step-send", variables: heldVars, timeoutAt: NOW }));
+    await sweepExpiredTimeouts();
+    expect(seen).toEqual({ origin: "automation" });
+  });
+
+  it("mensagem do cliente com o passo retido não é resposta a ele: não consome nem cancela", async () => {
+    h.ctx.findMany.mockResolvedValueOnce([ctxRow({ currentStepId: "step-send", variables: heldVars })]);
+    const out = await withOrg(ORG, () => processIncomingMessage("contact-1", "oi"));
+    expect(out).toEqual({ handled: false, replied: false });
+    expect(h.ctx.update).not.toHaveBeenCalled();
+    expect(h.continueFromStep).not.toHaveBeenCalled();
+  });
+});

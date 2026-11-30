@@ -28,6 +28,11 @@ import {
   touchConversationLastMessageAt,
 } from "@/lib/conversation-last-message";
 import { bumpScheduledMessages } from "@/lib/cache/scheduled-versions";
+import {
+  checkProactiveSend,
+  isProactiveSendHeldError,
+  withProactiveSendScope,
+} from "@/lib/proactive-send-guard";
 import { metaGraphFetchWorstCaseMs } from "@/lib/meta-whatsapp/client";
 import { TEMPLATE_DEFINITION_LISTING_PAGE_CAP } from "@/lib/meta-whatsapp/enrich-template-flow";
 import { prisma } from "@/lib/prisma";
@@ -191,7 +196,18 @@ export async function tickOnce() {
   let sent = 0;
   let failed = 0;
 
+  // Kill switch de envio proativo (E0.1): org com envios parados não reserva
+  // o agendamento — ele fica PENDING e sai depois da retirada. Só o "retido"
+  // é lembrado dentro desta passada (nunca libera envio).
+  const heldOrgs = new Set<string>();
   for (const item of due) {
+    const itemOrg = item.organizationId ?? item.conversation?.organizationId ?? null;
+    if (itemOrg && heldOrgs.has(itemOrg)) continue;
+    const gate = await checkProactiveSend({ organizationId: itemOrg, origin: "scheduled_message" });
+    if (!gate.allowed) {
+      if (itemOrg) heldOrgs.add(itemOrg);
+      continue;
+    }
     const claimed = await claimScheduledMessage(item.id, {
       organizationId: item.organizationId,
       conversationId: item.conversationId,
@@ -222,9 +238,22 @@ export async function tickOnce() {
       // Toda a pipeline de dispatch acessa models scoped (Message,
       // Conversation, Contact, Channel, etc.) — precisa do contexto
       // da org do item para o extension de org-scope injetar filtros.
-      await withSystemContext(orgId, () => dispatchOne(item));
+      await withSystemContext(orgId, () =>
+        withProactiveSendScope("scheduled_message", () => dispatchOne(item)),
+      );
       sent++;
     } catch (err) {
+      if (isProactiveSendHeldError(err)) {
+        // Acionado durante o envio: não saiu; SENDING → PENDING.
+        await prismaBase.scheduledMessage
+          .updateMany({
+            where: { id: item.id, status: ScheduledMessageStatus.SENDING },
+            data: { status: ScheduledMessageStatus.PENDING },
+          })
+          .catch(() => {});
+        heldOrgs.add(orgId);
+        continue;
+      }
       failed++;
       const msg = err instanceof Error ? err.message : String(err);
       log.error({ id: item.id, err: msg }, "[scheduled-messages] dispatch falhou");

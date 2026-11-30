@@ -450,6 +450,7 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
   const { logV2Turn } = await import("./log");
   const { runWithV2Trace, traceStep } = await import("./trace");
   const { getV2ThemeById } = await import("./themes");
+  const { checkProactiveSend, isProactiveSendHeldError, withProactiveSendScope } = await import("@/lib/proactive-send-guard");
 
   for (const row of rows) {
     let config: V2AgentConfig;
@@ -518,9 +519,14 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
       now,
     });
     if (decision.action === "none") continue;
+    // Kill switch de envio proativo (E0.1): lembrete, encerramento com
+    // mensagem e transferência por prazo ficam retidos — nada muda nesta
+    // passada e a próxima relê a chave. Sem envio, sem progresso gravado.
+    const gate = await checkProactiveSend({ organizationId: row.organization_id, origin: "inactivity" });
+    if (!gate.allowed) continue;
     try {
       await withSystemContext(row.organization_id, () =>
-        runWithV2Trace(async () => {
+        withProactiveSendScope("inactivity", () => runWithV2Trace(async () => {
           const send = (text: string) =>
             sendV2TextMessage({
               conversationId: row.conversation_id,
@@ -642,9 +648,11 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
             owner: "agente",
             stage: decision.action === "close" ? "closed" : "active",
           });
-        }),
+        })),
       );
     } catch (err) {
+      // Acionado durante o envio: nada sai; a próxima passada relê a chave.
+      if (isProactiveSendHeldError(err)) continue;
       log.warn(
         { conv: row.conversation_id, err: err instanceof Error ? err.message : err },
         "[ai-v2 inatividade] falhou",

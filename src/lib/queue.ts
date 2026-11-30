@@ -4,6 +4,7 @@ import IORedis from "ioredis";
 import { resolveAutomationExecution } from "@/lib/background-mode";
 import { debugInfo } from "@/lib/debug-log";
 import { getLogger } from "@/lib/logger";
+import { PROACTIVE_GUARD_VERSION, proactivePayloadMark, type ProactivePayloadMark } from "@/lib/proactive-send-guard";
 
 const log = getLogger("queue");
 
@@ -121,6 +122,18 @@ export type BaileysOutboundPayload = {
   quoted?: BaileysQuotedRef;
   /** messageType "reaction": reagir (emoji vazio remove) à mensagem `key`. */
   reaction?: { emoji: string; key: BaileysQuotedRef };
+  /**
+   * Envio proativo (kill switch E0.1): carimbado pelo enfileiramento quando
+   * roda num escopo proativo. O consumidor relê a chave antes do provedor.
+   * Ausente = reativo/humano (ou job anterior a este campo).
+   */
+  proactive?: ProactivePayloadMark;
+  /**
+   * Versão do enfileiramento com kill switch (E0.1). Todo job novo leva 1.
+   * Ausente = job de produtor anterior ao deploy (não sabe a origem): o
+   * consumidor só conta, para medir a drenagem da transição.
+   */
+  guardVersion?: number;
 };
 
 /** Mensagem do WhatsApp a citar/reagir: id + quem mandou (grupo exige participant). */
@@ -192,6 +205,18 @@ export type MetaAttachPayload = {
   voiceOnly?: boolean;
   /** Padroniza o volume na conversão para nota de voz (voz gerada). */
   normalizeLoudness?: boolean;
+  /**
+   * Envio proativo (kill switch E0.1): carimbado pelo enfileiramento quando
+   * roda num escopo proativo. O consumidor relê a chave antes do provedor.
+   * Ausente = reativo/humano (ou job anterior a este campo).
+   */
+  proactive?: ProactivePayloadMark;
+  /**
+   * Versão do enfileiramento com kill switch (E0.1). Todo job novo leva 1.
+   * Ausente = job de produtor anterior ao deploy (não sabe a origem): o
+   * consumidor só conta, para medir a drenagem da transição.
+   */
+  guardVersion?: number;
 };
 
 /** Campos extras quando o job envia template Meta (mesma fila `meta-outbound`). */
@@ -222,6 +247,18 @@ export type MetaOutboundPayload = {
   /** Ausente = texto (jobs antigos). */
   kind?: "text" | "template";
   template?: MetaOutboundTemplate | null;
+  /**
+   * Envio proativo (kill switch E0.1): carimbado pelo enfileiramento quando
+   * roda num escopo proativo. O consumidor relê a chave antes do provedor.
+   * Ausente = reativo/humano (ou job anterior a este campo).
+   */
+  proactive?: ProactivePayloadMark;
+  /**
+   * Versão do enfileiramento com kill switch (E0.1). Todo job novo leva 1.
+   * Ausente = job de produtor anterior ao deploy (não sabe a origem): o
+   * consumidor só conta, para medir a drenagem da transição.
+   */
+  guardVersion?: number;
 };
 
 export function isMetaOutboundTemplate(
@@ -657,6 +694,11 @@ export async function enqueueBaileysOutbound(
     return null;
   }
   const jobId = opts?.jobId;
+  if (!payload.proactive) {
+    const mark = proactivePayloadMark();
+    if (mark) payload = { ...payload, proactive: mark };
+  }
+  payload = { ...payload, guardVersion: PROACTIVE_GUARD_VERSION };
   const job = await queue.add("send", payload, {
     attempts: 4,
     backoff: { type: "exponential", delay: 2000 },
@@ -966,6 +1008,11 @@ export async function enqueueMetaAttach(payload: MetaAttachPayload) {
   }
   const attempts = readPositiveInt(process.env.META_ATTACH_MAX_ATTEMPTS, 3);
   const backoffDelay = readPositiveInt(process.env.META_ATTACH_BACKOFF_DELAY, 2000);
+  if (!payload.proactive) {
+    const mark = proactivePayloadMark(payload.organizationId);
+    if (mark) payload = { ...payload, proactive: mark };
+  }
+  payload = { ...payload, guardVersion: PROACTIVE_GUARD_VERSION };
   try {
     return await queue.add("process", payload, {
       jobId: `meta-attach-${payload.messageId}`,
@@ -1010,6 +1057,11 @@ export async function enqueueMetaOutbound(payload: MetaOutboundPayload) {
   }
   const attempts = readPositiveInt(process.env.META_OUTBOUND_MAX_ATTEMPTS, 3);
   const backoffDelay = readPositiveInt(process.env.META_OUTBOUND_BACKOFF_DELAY, 2000);
+  if (!payload.proactive) {
+    const mark = proactivePayloadMark(payload.organizationId);
+    if (mark) payload = { ...payload, proactive: mark };
+  }
+  payload = { ...payload, guardVersion: PROACTIVE_GUARD_VERSION };
   try {
     return await queue.add("process", payload, {
       jobId: `meta-outbound-${payload.messageId}`,

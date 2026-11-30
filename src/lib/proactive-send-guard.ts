@@ -1,0 +1,222 @@
+/**
+ * Kill switch de envio proativo (E0.1).
+ *
+ * Controle operacional por organização (`OrganizationSetting`
+ * `proactive.sendsStopped`). Acionado ("true"), nenhum envio proativo sai:
+ * agenda, inatividade, automação fora de "mensagem recebida", e-mail de
+ * automação, aviso a terceiro, envio a grupo, campanha, mensagem agendada,
+ * oferta após chamada perdida, fluxo/modelo emitido pelo agente e envio por
+ * API externa (token Bearer).
+ *
+ * Regras (plano E0, seção 2.1):
+ * - Leitura direto no banco, sem cache, a cada decisão. Valor em cache nunca
+ *   libera envio depois de acionado.
+ * - Falha fechada: erro de leitura, organização ausente ou valor
+ *   desconhecido contam como acionado — só para o proativo.
+ * - Não existe variável de ambiente nem chave que desligue esta guarda. O
+ *   único jeito de voltar a enviar é retirar o acionamento (rota
+ *   administrativa, com trilha em `audit_logs`).
+ * - Resposta reativa (texto do agente, anexo em resposta, automação por
+ *   mensagem recebida, resposta a chamada) e envio humano não abrem escopo e
+ *   não são tocados.
+ *
+ * Dois pontos de leitura:
+ * 1. Na origem (`checkProactiveSend`): a origem retém a pendência (reagenda,
+ *    deixa PENDING, pausa o fluxo) antes de gastar LLM ou gravar bolha.
+ * 2. No último passo antes do provedor (`assertProactiveScopeAllowed`): a
+ *    origem abre um escopo (`withProactiveSendScope`) e cada ponto de
+ *    estrangulamento (Graph `/messages`, enfileiramento e consumo das filas
+ *    Meta/Baileys, transporte de e-mail, webchat, Messenger/Instagram) relê
+ *    a chave. Cobre o acionamento entre a admissão e o despacho, a
+ *    retentativa e o que já estava na fila (o enfileiramento carimba a
+ *    origem no payload e o consumidor relê).
+ */
+import { AsyncLocalStorage } from "node:async_hooks";
+
+import { getLogger } from "@/lib/logger";
+import { prismaBase } from "@/lib/prisma-base";
+import { getOrgIdOrNull } from "@/lib/request-context";
+
+const log = getLogger("proactive-send-guard");
+
+/** Chave do controle operacional. "true" = envios proativos parados. */
+export const PROACTIVE_SENDS_STOPPED_KEY = "proactive.sendsStopped";
+
+/** Código devolvido a quem chama (API, log, linha retida). */
+export const PROACTIVE_SENDS_STOPPED_CODE = "PROACTIVE_SENDS_STOPPED";
+
+/** Origens proativas cobertas (matriz da seção 12 do plano). */
+export type ProactiveOrigin =
+  | "agent_flow" // A2
+  | "agent_template" // A3
+  | "agenda" // A5 (no despacho) e A7
+  | "inactivity" // A6
+  | "automation" // B1 fora de mensagem recebida, execução manual, retomada por tempo
+  | "automation_email" // B2
+  | "stakeholder_notify" // B3
+  | "group_send" // G1a
+  | "campaign" // C1
+  | "scheduled_message" // D1
+  | "missed_call_offer" // D2
+  | "api_external" // F3
+  | "email_rule_forward"; // regra de caixa de e-mail que encaminha a terceiro (fora das 21)
+
+export type ProactiveHoldReason = "stopped" | "read_failed" | "no_org";
+
+export type ProactiveSendDecision =
+  | { allowed: true }
+  | { allowed: false; reason: ProactiveHoldReason };
+
+/** Envio proativo retido pelo kill switch. Nunca é falha de envio: é retenção. */
+export class ProactiveSendHeldError extends Error {
+  readonly code = PROACTIVE_SENDS_STOPPED_CODE;
+  constructor(
+    readonly origin: ProactiveOrigin,
+    readonly reason: ProactiveHoldReason,
+  ) {
+    super(
+      reason === "stopped"
+        ? "Envios proativos parados pela organização (kill switch)."
+        : "Estado do kill switch de envio proativo ilegível: envio retido.",
+    );
+    this.name = "ProactiveSendHeldError";
+  }
+}
+
+export function isProactiveSendHeldError(err: unknown): err is ProactiveSendHeldError {
+  return (
+    err instanceof ProactiveSendHeldError ||
+    (typeof err === "object" &&
+      err !== null &&
+      (err as { code?: unknown }).code === PROACTIVE_SENDS_STOPPED_CODE)
+  );
+}
+
+/**
+ * "true" → acionado; ausente, "false" → liberado; qualquer outro valor →
+ * acionado (falha fechada: um valor que ninguém escreveu não libera envio).
+ */
+export function parseProactiveSendsStopped(value: string | null | undefined): boolean {
+  if (value === null || value === undefined) return false;
+  const v = String(value).trim().toLowerCase();
+  if (v === "false") return false;
+  return true;
+}
+
+/**
+ * Leitura direta no banco. `prismaBase` com `organizationId` explícito: o
+ * escopo do `prisma` faria AND com a org do contexto, e um contexto
+ * divergente devolveria "sem linha" = liberado (falha aberta). Leitura de
+ * uma chave, só da org pedida.
+ */
+async function readStopped(organizationId: string): Promise<boolean> {
+  const row = await prismaBase.organizationSetting.findFirst({
+    where: { organizationId, key: PROACTIVE_SENDS_STOPPED_KEY },
+    select: { value: true },
+  });
+  return parseProactiveSendsStopped(row?.value ?? null);
+}
+
+/** Decide um envio proativo da `organizationId`. Nunca lança. */
+export async function checkProactiveSend(args: {
+  organizationId: string | null | undefined;
+  origin: ProactiveOrigin;
+}): Promise<ProactiveSendDecision> {
+  const orgId = args.organizationId?.trim();
+  if (!orgId) {
+    noteHeld(args.origin, "no_org", null);
+    return { allowed: false, reason: "no_org" };
+  }
+  let stopped: boolean;
+  try {
+    stopped = await readStopped(orgId);
+  } catch (err) {
+    log.warn(
+      { org: orgId, origin: args.origin, err: err instanceof Error ? err.message : err },
+      "[proactive-guard] leitura do kill switch falhou: envio proativo retido",
+    );
+    noteHeld(args.origin, "read_failed", orgId);
+    return { allowed: false, reason: "read_failed" };
+  }
+  if (stopped) {
+    noteHeld(args.origin, "stopped", orgId);
+    return { allowed: false, reason: "stopped" };
+  }
+  return { allowed: true };
+}
+
+/** Igual a `checkProactiveSend`, mas lança `ProactiveSendHeldError`. */
+export async function assertProactiveSendAllowed(args: {
+  organizationId: string | null | undefined;
+  origin: ProactiveOrigin;
+}): Promise<void> {
+  const d = await checkProactiveSend(args);
+  if (!d.allowed) throw new ProactiveSendHeldError(args.origin, d.reason);
+}
+
+function noteHeld(origin: ProactiveOrigin, reason: ProactiveHoldReason, orgId: string | null): void {
+  log.info({ org: orgId, origin, reason }, "[proactive-guard] envio proativo retido");
+  void import("@/lib/metrics")
+    .then(({ metrics }) => metrics.errors.inc({ scope: `proactive.held.${origin}`, kind: reason }))
+    .catch(() => undefined);
+}
+
+// ───────────────────────── escopo da origem ─────────────────────────
+
+export type ProactiveSendScope = { origin: ProactiveOrigin };
+
+const globalForScope = globalThis as unknown as {
+  __proactiveSendScope?: AsyncLocalStorage<ProactiveSendScope>;
+};
+// Cacheado em globalThis pelo mesmo motivo do request-context (HMR).
+const scopeStorage: AsyncLocalStorage<ProactiveSendScope> =
+  globalForScope.__proactiveSendScope ?? new AsyncLocalStorage<ProactiveSendScope>();
+globalForScope.__proactiveSendScope = scopeStorage;
+
+/** Roda `fn` como envio proativo da `origin`. Escopo interno vence o externo. */
+export function withProactiveSendScope<T>(
+  origin: ProactiveOrigin,
+  fn: () => T | Promise<T>,
+): Promise<T> {
+  return scopeStorage.run({ origin }, async () => fn());
+}
+
+/** Abre o escopo no resto da continuação atual (porta de entrada Bearer). */
+export function enterProactiveSendScope(origin: ProactiveOrigin): void {
+  if (scopeStorage.getStore()) return;
+  scopeStorage.enterWith({ origin });
+}
+
+export function currentProactiveSendScope(): ProactiveSendScope | undefined {
+  return scopeStorage.getStore();
+}
+
+/** Ponto de estrangulamento atingido; só para log. */
+export type ProactiveChokePoint = "meta" | "baileys" | "meta_queue" | "email" | "webchat" | "messenger";
+
+/**
+ * Último passo antes do provedor. Sem escopo (reativo, humano): passa sem
+ * ler nada. Com escopo: relê a chave da org do contexto e lança se retido.
+ */
+export async function assertProactiveScopeAllowed(point: ProactiveChokePoint): Promise<void> {
+  const scope = scopeStorage.getStore();
+  if (!scope) return;
+  const d = await checkProactiveSend({ organizationId: getOrgIdOrNull(), origin: scope.origin });
+  if (!d.allowed) {
+    log.info({ origin: scope.origin, point, reason: d.reason }, "[proactive-guard] bloqueado no ponto de estrangulamento");
+    throw new ProactiveSendHeldError(scope.origin, d.reason);
+  }
+}
+
+/** Versão do enfileiramento com kill switch, carimbada em todo job novo. */
+export const PROACTIVE_GUARD_VERSION = 1;
+
+/** Marca de payload de fila: o consumidor relê a chave antes do provedor. */
+export type ProactivePayloadMark = { origin: ProactiveOrigin; organizationId: string | null };
+
+/** Carimbo do escopo atual para o payload da fila (ausente = não proativo). */
+export function proactivePayloadMark(organizationId?: string | null): ProactivePayloadMark | undefined {
+  const scope = scopeStorage.getStore();
+  if (!scope) return undefined;
+  return { origin: scope.origin, organizationId: organizationId ?? getOrgIdOrNull() };
+}

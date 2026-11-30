@@ -14,6 +14,7 @@ import { parseStoragePath, readStoredFile } from "@/lib/storage/local";
 import { logMessageFailed } from "@/services/activity-log";
 import { publishMessageStatus } from "@/lib/realtime-events";
 import { withSystemContext } from "@/lib/webhook-context";
+import { holdProactiveJobIfStopped, noteLegacyJobIfUnstamped } from "@/lib/proactive-send-queue";
 import type { BaileysManager } from "./baileys-manager";
 import { noteContactActivity } from "./contact-typing";
 import type { AnyMessageContent, WAMessage } from "@whiskeysockets/baileys";
@@ -31,7 +32,11 @@ export function startOutboundConsumer(
 
   const worker = new Worker<BaileysOutboundPayload>(
     BAILEYS_OUTBOUND_QUEUE_NAME,
-    async (job: Job<BaileysOutboundPayload>) => {
+    async (job: Job<BaileysOutboundPayload>, token?: string) => {
+      // Kill switch de envio proativo (E0.1): job carimbado relê a chave
+      // aqui, último passo antes do WhatsApp. Retido → volta para a fila.
+      await holdProactiveJobIfStopped(job, token, job.data.proactive);
+      noteLegacyJobIfUnstamped("baileys-outbound", job.data);
       const {
         channelId,
         to,

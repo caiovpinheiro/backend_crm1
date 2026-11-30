@@ -14,6 +14,7 @@ import { prismaBase } from "@/lib/prisma-base";
 import { publishAutomationState } from "@/lib/realtime-events";
 import { withSystemContext } from "@/lib/webhook-context";
 import { WHATSAPP_SESSION_WINDOW_MS } from "@/services/whatsapp-session-expiry";
+import { withProactiveSendScope } from "@/lib/proactive-send-guard";
 
 const log = getLogger("automation-context");
 
@@ -248,6 +249,22 @@ export const PAUSED_CONTEXT_TTL_MS = (() => {
  * um timeout ali, então disparar um ramo seria inventar comportamento.
  */
 const PAUSED_TTL_VAR = "__pausedTtlStepId";
+
+/**
+ * Passo retido pelo kill switch de envio proativo (E0.1): o contexto fica
+ * parado NESTE passo com timer curto; no vencimento o `processTimeout`
+ * executa o mesmo passo de novo (que relê a chave). Mensagem do cliente
+ * nesse meio não é resposta a um envio que não saiu.
+ */
+export const PROACTIVE_HOLD_VAR = "__proactiveHoldStepId";
+
+export function proactiveHeldStepId(
+  variables: Record<string, unknown> | null | undefined,
+  currentStepId: string | null | undefined,
+): string | null {
+  const held = variables?.[PROACTIVE_HOLD_VAR];
+  return typeof held === "string" && held && held === currentStepId ? held : null;
+}
 
 function usesPausedTtl(explicitTimeoutMs: number | undefined): boolean {
   if (explicitTimeoutMs && explicitTimeoutMs > 0) return false;
@@ -1510,6 +1527,13 @@ export async function processIncomingMessage(
       await advanceContext(ctx.id, null, (ctx.variables as Record<string, unknown>) ?? {});
       continue;
     }
+    if (proactiveHeldStepId(ctx.variables as Record<string, unknown> | null, ctx.currentStepId)) {
+      // Passo retido pelo kill switch (E0.1): o envio não saiu, então isto
+      // não é resposta a ele. O contexto continua retido no passo.
+      sawInFlightPlainSend = true;
+      log.info(`processIncomingMessage skip — passo retido pelo kill switch ctx=${ctx.id} auto=${ctx.automation.name}`);
+      continue;
+    }
     if (
       isInFlightPlainSend({
         stepType: currentStep.type,
@@ -2374,6 +2398,26 @@ export async function processTimeout(contextId: string) {
 
   const step = ctx.automation.steps.find((s) => s.id === ctx.currentStepId);
 
+  // Passo retido pelo kill switch de envio proativo (E0.1): executa o mesmo
+  // passo de novo. Ele relê a chave; se ainda acionada, volta a reter.
+  const heldStepId = proactiveHeldStepId(
+    ctx.variables as Record<string, unknown> | null,
+    ctx.currentStepId,
+  );
+  if (heldStepId && step) {
+    const resumeVars = { ...((ctx.variables as Record<string, unknown>) ?? {}) };
+    delete resumeVars[PROACTIVE_HOLD_VAR];
+    delete resumeVars[PAUSED_TTL_VAR];
+    log.info(`passo retido pelo kill switch — nova tentativa auto=${ctx.automation.name} step=${step.id} (${step.type})`);
+    await dispatchToNextStep(
+      { id: ctx.id, automationId: ctx.automationId, contactId: ctx.contactId, automation: ctx.automation },
+      heldStepId,
+      resumeVars,
+      "retomada após retenção do kill switch",
+    );
+    return;
+  }
+
   // TTL de segurança: o autor NÃO configurou timeout neste passo, então não
   // seguimos aresta nenhuma — só encerramos o contexto para destravar o
   // contato (re-disparo da automação e 1º atendimento da IA).
@@ -2834,7 +2878,11 @@ export async function sweepExpiredTimeouts(): Promise<number> {
   let processed = 0;
   for (const ctx of expired) {
     try {
-      await withSystemContext(ctx.organizationId, () => processTimeout(ctx.id));
+      // Retomada por tempo (fim de espera, "sem resposta", passo retido) é
+      // envio proativo: não responde a uma mensagem do cliente agora (E0.1).
+      await withSystemContext(ctx.organizationId, () =>
+        withProactiveSendScope("automation", () => processTimeout(ctx.id)),
+      );
       processed++;
     } catch (err) {
       log.error({ contextId: ctx.id, err }, "[automation-context] sweepExpiredTimeouts error");

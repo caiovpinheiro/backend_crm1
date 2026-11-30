@@ -1,0 +1,193 @@
+/**
+ * Kill switch de envio proativo (E0.1) nos passos de automação: B1 fora de
+ * mensagem recebida, execução manual, retomada por tempo, B2 (e-mail), B3
+ * (aviso a terceiro) e G1a (grupo). Banco e contexto simulados.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => {
+  delete process.env.REDIS_URL;
+  process.env.CRM_SKIP_BACKGROUND_SERVERS = "1";
+  return {
+    killSwitch: null as string | null,
+    readFails: false,
+    getActiveContext: vi.fn(async (): Promise<unknown> => null),
+    createContext: vi.fn(async () => ({ id: "ctx-new" })),
+    advanceContext: vi.fn(async () => ({})),
+  };
+});
+
+vi.mock("@/lib/prisma-base", () => ({
+  prismaBase: {
+    organizationSetting: {
+      findFirst: vi.fn(async () => {
+        if (h.readFails) throw new Error("db down");
+        return h.killSwitch === null ? null : { value: h.killSwitch };
+      }),
+    },
+  },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+vi.mock("@/services/automation-context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/automation-context")>()),
+  getActiveContext: h.getActiveContext,
+  createContext: h.createContext,
+  advanceContext: h.advanceContext,
+}));
+vi.mock("@/services/automation-triggers", () => ({ fireTrigger: vi.fn(async () => undefined), notifyDealStageChanged: vi.fn() }));
+vi.mock("@/lib/sse-bus", () => ({ sseBus: { publish: vi.fn() } }));
+
+import { AUTOMATION_PROACTIVE_HOLD_MS, runStepWithProactiveGuard } from "@/services/automation-executor";
+import {
+  currentProactiveSendScope,
+  ProactiveSendHeldError,
+  withProactiveSendScope,
+} from "@/lib/proactive-send-guard";
+import { runWithContext } from "@/lib/request-context";
+
+const rt = {
+  automationId: "auto-1",
+  automationName: "Régua",
+  contactId: "ct-1",
+  event: "stage_changed",
+  data: {},
+  contact: null,
+  deal: null,
+  conversation: null,
+  contactTagIds: [],
+  contactTagNames: [],
+  dealTagIds: [],
+  dealTagNames: [],
+  contactCustomFields: {},
+  dealCustomFields: {},
+  depth: 0,
+};
+
+const inOrg = <T>(fn: () => Promise<T>) =>
+  runWithContext({ organizationId: "org-1", userId: "system", isSuperAdmin: false }, fn) as Promise<T>;
+
+function guard(event: string, stepType: string, run: () => Promise<Record<string, unknown>> = vi.fn(async () => ({ note: "enviado" })), contactId: string | null = "ct-1") {
+  return inOrg(() =>
+    runStepWithProactiveGuard({
+      event,
+      step: { id: "step-1", type: stepType },
+      rt: { ...rt, contactId: contactId ?? undefined } as never,
+      flowVariables: { nome: "Ana" },
+      run,
+    }),
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  h.killSwitch = null;
+  h.readFails = false;
+});
+
+describe("automação — kill switch de envio proativo", () => {
+  it("B1 por etapa, acionado: o passo não roda; o contexto fica parado NESTE passo com timer de 5 min", async () => {
+    h.killSwitch = "true";
+    const run = vi.fn(async () => ({}));
+    const r = await guard("stage_changed", "send_whatsapp_message", run);
+    expect(run).not.toHaveBeenCalled();
+    expect(r).toMatchObject({ skipRemaining: true, proactiveHeld: true });
+    expect(h.createContext).toHaveBeenCalledTimes(1);
+    const [automationId, contactId, stepId, timeoutMs, vars] = h.createContext.mock.calls[0] as unknown as [string, string, string, number, Record<string, unknown>];
+    expect([automationId, contactId, stepId, timeoutMs]).toEqual(["auto-1", "ct-1", "step-1", AUTOMATION_PROACTIVE_HOLD_MS]);
+    expect(vars).toMatchObject({ nome: "Ana", __proactiveHoldStepId: "step-1" });
+  });
+
+  it("contexto existente é reaproveitado (advance), não duplicado", async () => {
+    h.killSwitch = "true";
+    h.getActiveContext.mockResolvedValueOnce({ id: "ctx-1", variables: { conversationId: "conv-1" } });
+    await guard("deal_created", "send_whatsapp_template");
+    expect(h.createContext).not.toHaveBeenCalled();
+    expect(h.advanceContext).toHaveBeenCalledWith("ctx-1", "step-1", expect.objectContaining({ conversationId: "conv-1", __proactiveHoldStepId: "step-1" }), AUTOMATION_PROACTIVE_HOLD_MS);
+  });
+
+  it("execução manual e campanha que aciona automação: proativas", async () => {
+    h.killSwitch = "true";
+    for (const ev of ["manual", "campaign_trigger", "message_sent", "conversation_tabulated", "tag_added"]) {
+      const run = vi.fn(async () => ({}));
+      expect(await guard(ev, "send_whatsapp_message", run)).toMatchObject({ proactiveHeld: true });
+      expect(run).not.toHaveBeenCalled();
+    }
+  });
+
+  it("B1 por mensagem recebida é reativa: roda mesmo acionado, sem escopo e sem ler a chave", async () => {
+    h.killSwitch = "true";
+    let seen: unknown = "unset";
+    const run = vi.fn(async () => {
+      seen = currentProactiveSendScope();
+      return {};
+    });
+    await guard("message_received", "send_whatsapp_message", run);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(seen).toBeUndefined();
+  });
+
+  it("retomada por tempo de automação de mensagem recebida (escopo aberto pelo sweeper): retida", async () => {
+    h.killSwitch = "true";
+    const run = vi.fn(async () => ({}));
+    const r = await withProactiveSendScope("automation", () => guard("message_received", "send_whatsapp_message", run));
+    expect(r).toMatchObject({ proactiveHeld: true });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("B2 e-mail, B3 aviso a terceiro e G1a grupo: retidos mesmo em automação de mensagem recebida", async () => {
+    h.killSwitch = "true";
+    for (const step of ["send_email", "stakeholder_notify", "send_company_group"]) {
+      const run = vi.fn(async () => ({}));
+      expect(await guard("message_received", step, run)).toMatchObject({ proactiveHeld: true });
+      expect(run).not.toHaveBeenCalled();
+    }
+  });
+
+  it("leitura da chave falha: retém (falha fechada)", async () => {
+    h.readFails = true;
+    const run = vi.fn(async () => ({}));
+    expect(await guard("stage_changed", "question", run)).toMatchObject({ proactiveHeld: true });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("liberado: o passo roda no escopo proativo da origem (o provedor relê a chave)", async () => {
+    const seen: unknown[] = [];
+    for (const [step, origin] of [["send_whatsapp_message", "automation"], ["send_email", "automation_email"], ["stakeholder_notify", "stakeholder_notify"], ["send_company_group", "group_send"]] as const) {
+      await guard("stage_changed", step, vi.fn(async () => {
+        seen.push(currentProactiveSendScope());
+        return {};
+      }));
+      expect(seen.at(-1)).toEqual({ origin });
+    }
+    expect(h.createContext).not.toHaveBeenCalled();
+  });
+
+  it("acionado no meio do passo (o provedor recusa): retém em vez de falhar", async () => {
+    const run = vi.fn(async () => {
+      throw new ProactiveSendHeldError("automation", "stopped");
+    });
+    expect(await guard("stage_changed", "send_whatsapp_media", run)).toMatchObject({ proactiveHeld: true });
+    expect(h.createContext).toHaveBeenCalledTimes(1);
+  });
+
+  it("erro comum do passo continua sendo erro (rota de falha da automação)", async () => {
+    const boom = new Error("131047");
+    await expect(guard("stage_changed", "send_whatsapp_message", vi.fn(async () => { throw boom; }))).rejects.toBe(boom);
+  });
+
+  it("sem contato: não há contexto para reter; o passo não sai e o log diz isso", async () => {
+    h.killSwitch = "true";
+    const run = vi.fn(async () => ({}));
+    const r = await guard("deal_created", "send_email", run, null);
+    expect(run).not.toHaveBeenCalled();
+    expect(r).toMatchObject({ proactiveHeld: true, note: expect.stringContaining("sem contato") });
+    expect(h.createContext).not.toHaveBeenCalled();
+  });
+
+  it("passo que não fala com ninguém roda normalmente mesmo acionado", async () => {
+    h.killSwitch = "true";
+    const run = vi.fn(async () => ({}));
+    await guard("stage_changed", "move_stage", run);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+});

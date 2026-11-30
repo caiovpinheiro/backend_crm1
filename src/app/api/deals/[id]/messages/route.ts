@@ -34,6 +34,11 @@ import { NextResponse } from "next/server";
 
 import { authenticateApiRequest, runWithApiUserContext } from "@/lib/api-auth";
 import {
+  checkProactiveSend,
+  isProactiveSendHeldError,
+  PROACTIVE_SENDS_STOPPED_CODE,
+} from "@/lib/proactive-send-guard";
+import {
   buildTemplateComponents,
   renderTemplatePreview,
   templateVariablesOfComponent,
@@ -237,6 +242,16 @@ function toResponse(kind: MessageKind, dealId: string, result: OutboundResult): 
   );
 }
 
+function proactiveStoppedResponse() {
+  return NextResponse.json(
+    {
+      message: "Envios proativos estão parados nesta organização. Tente de novo depois.",
+      code: PROACTIVE_SENDS_STOPPED_CODE,
+    },
+    { status: 423 },
+  );
+}
+
 export async function POST(request: Request, ctx: Ctx) {
   const authResult = await authenticateApiRequest(request);
   if (!authResult.ok) return authResult.response;
@@ -260,6 +275,17 @@ export async function POST(request: Request, ctx: Ctx) {
           { message: `kind inválido. Use um de: ${VALID_KINDS.join(", ")}.` },
           { status: 400 },
         );
+      }
+
+      // Kill switch de envio proativo (E0.1): envio por token Bearer é
+      // proativo (F3). Nota não é envio. Recusa explícita para o integrador
+      // reter e tentar de novo depois.
+      if (authResult.viaToken && kind !== "note") {
+        const gate = await checkProactiveSend({
+          organizationId: authResult.user.organizationId,
+          origin: "api_external",
+        });
+        if (!gate.allowed) return proactiveStoppedResponse();
       }
 
       const deal = await prisma.deal.findUnique({
@@ -467,6 +493,7 @@ export async function POST(request: Request, ctx: Ctx) {
         }),
       );
     } catch (e) {
+      if (isProactiveSendHeldError(e)) return proactiveStoppedResponse();
       log.error({ err: e }, "[deals/:id/messages] falhou");
       return NextResponse.json(
         { message: e instanceof Error ? e.message : "Erro ao enviar mensagem." },

@@ -28,6 +28,7 @@ import { getLogger } from "@/lib/logger";
 import { ServerTiming } from "@/lib/server-timing";
 import { timedJson } from "@/lib/server-timing-response";
 import { orgSettingSpec } from "@/services/startup-cache";
+import { PROACTIVE_SENDS_STOPPED_KEY } from "@/lib/proactive-send-guard";
 
 const log = getLogger("api/settings/org");
 
@@ -45,6 +46,22 @@ const log = getLogger("api/settings/org");
 // São chaves não sensíveis — nunca segredos (`ai.*`, `whatsapp_call_secret`
 // etc.), que continuam restritos a ADMIN/MANAGER.
 const MEMBER_READABLE_PREFIXES = ["conversation."] as const;
+
+/**
+ * Kill switch de envio proativo (E0.1): acionar e retirar só pela rota
+ * própria (`/api/settings/proactive-sends`), que grava a trilha de auditoria.
+ * Escrita genérica aqui retiraria o acionamento sem autor nem motivo.
+ */
+function guardedKeyResponse(key: string): NextResponse | null {
+  if (key !== PROACTIVE_SENDS_STOPPED_KEY) return null;
+  return NextResponse.json(
+    {
+      message: "Use /api/settings/proactive-sends para parar ou retomar envios proativos.",
+      code: "GUARDED_SETTING",
+    },
+    { status: 409 },
+  );
+}
 
 function isMemberReadable(target: string): boolean {
   return MEMBER_READABLE_PREFIXES.some(
@@ -120,6 +137,8 @@ export async function PUT(request: Request) {
     if (!key) {
       return NextResponse.json({ message: "key é obrigatório." }, { status: 400 });
     }
+    const guarded = guardedKeyResponse(key);
+    if (guarded) return guarded;
 
     try {
       await setOrgSetting(key, value);
@@ -145,6 +164,8 @@ export async function DELETE(request: Request) {
     if (!key) {
       return NextResponse.json({ message: "key é obrigatório." }, { status: 400 });
     }
+    const guarded = guardedKeyResponse(key.trim());
+    if (guarded) return guarded;
 
     try {
       await deleteOrgSetting(key);

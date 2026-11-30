@@ -7,6 +7,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 const mocks = vi.hoisted(() => ({
+  // Kill switch de envio proativo (E0.1): null = chave ausente (liberado).
+  killSwitch: null as string | null,
+  settingFindFirst: vi.fn(async (_a: Record<string, unknown>) => null as { value: string } | null),
   sendAgentMessage: vi.fn(async (_args: Record<string, unknown>): Promise<{ status?: string; reason?: string } | undefined> => ({ status: "sent" })),
   applyTag: vi.fn(async (_args: Record<string, unknown>) => true),
   createDeal: vi.fn(async (_args: Record<string, unknown>): Promise<{ id: string }> => ({ id: "deal-new" })),
@@ -52,7 +55,7 @@ vi.mock("@/lib/prisma", () => ({
     deal: { findUnique: mocks.dealFindUnique },
   },
 }));
-vi.mock("@/lib/prisma-base", () => ({ prismaBase: { $queryRawUnsafe: mocks.queryRaw, $executeRawUnsafe: vi.fn(async () => 0) } }));
+vi.mock("@/lib/prisma-base", () => ({ prismaBase: { $queryRawUnsafe: mocks.queryRaw, $executeRawUnsafe: vi.fn(async () => 0), organizationSetting: { findFirst: (a: Record<string, unknown>) => mocks.settingFindFirst(a).then((r) => r ?? (mocks.killSwitch === null ? null : { value: mocks.killSwitch })) } } }));
 vi.mock("@/lib/prisma-helpers", () => ({ withOrgFromCtx: (data: Record<string, unknown>) => ({ organizationId: "org-1", ...data }) }));
 vi.mock("@/lib/request-context", () => ({ getOrgIdOrNull: () => "org-1", getOrgIdOrThrow: () => "org-1" }));
 vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
@@ -408,5 +411,106 @@ describe("template e flow do WhatsApp", () => {
     expect(await run({ type: "send_whatsapp_flow", flowId: "f-1" }, ctx({ autonomyMode: "DRAFT" }))).toMatchObject({ ok: false, error: expect.stringContaining("Modo sugestão") });
     expect(await run({ type: "send_whatsapp_flow", flowId: "f-1" })).toMatchObject({ ok: false, error: "Flow não liberado para este agente." });
     expect(mocks.conversationFindUnique).not.toHaveBeenCalled();
+  });
+});
+
+describe("template e flow do agente — kill switch de envio proativo (E0.1)", () => {
+  const readyTemplate = (sendTemplate: ReturnType<typeof vi.fn>) => {
+    mocks.conversationFindUnique.mockResolvedValue({ organizationId: "org-1", channelRef: { config: { token: "x" } } });
+    mocks.metaClient.mockReturnValue({ configured: true, sendTemplate });
+    mocks.contactFindUnique.mockResolvedValue({ phone: "5511988887777" });
+  };
+  const readyFlow = (sendInteractiveFlow: ReturnType<typeof vi.fn>) => {
+    mocks.getFlow.mockResolvedValue({ id: "f-1", name: "f", metaFlowId: "meta-1" });
+    mocks.conversationFindUnique.mockResolvedValue({
+      organizationId: "org-1",
+      channel: "whatsapp",
+      channelId: "ch-1",
+      contactId: "contact-1",
+      channelRef: { id: "ch-1", config: { token: "x" }, provider: "META_CLOUD_API" },
+    });
+    mocks.metaClient.mockReturnValue({ configured: true, sendInteractiveFlow });
+    mocks.getTargets.mockResolvedValue({ to: "5511999999999", recipient: "5511999999999" });
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.killSwitch = null;
+  });
+
+  it("A3 modelo emitido pelo agente: acionado, não chama a Meta nem grava bolha", async () => {
+    mocks.killSwitch = "true";
+    const sendTemplate = vi.fn(async () => ({ messages: [{ id: "wamid.1" }] }));
+    readyTemplate(sendTemplate);
+    expect(await run({ type: "send_whatsapp_template", templateName: "boas_vindas" })).toMatchObject({ ok: false, error: "PROACTIVE_SENDS_STOPPED" });
+    expect(sendTemplate).not.toHaveBeenCalled();
+    expect(mocks.messageCreate).not.toHaveBeenCalled();
+  });
+
+  it("A3: leitura da chave falha → retido", async () => {
+    mocks.settingFindFirst.mockRejectedValueOnce(new Error("db down"));
+    const sendTemplate = vi.fn(async () => ({ messages: [{ id: "wamid.1" }] }));
+    readyTemplate(sendTemplate);
+    expect(await run({ type: "send_whatsapp_template", templateName: "boas_vindas" })).toMatchObject({ ok: false, error: "PROACTIVE_SENDS_STOPPED" });
+    expect(sendTemplate).not.toHaveBeenCalled();
+  });
+
+  it("A3: acionado entre a leitura e o Graph → não grava como enviado", async () => {
+    const { ProactiveSendHeldError } = await import("@/lib/proactive-send-guard");
+    const sendTemplate = vi.fn(async () => {
+      throw new ProactiveSendHeldError("agent_template", "stopped");
+    });
+    readyTemplate(sendTemplate);
+    expect(await run({ type: "send_whatsapp_template", templateName: "boas_vindas" })).toMatchObject({ ok: false, error: "PROACTIVE_SENDS_STOPPED" });
+    expect(mocks.messageCreate).not.toHaveBeenCalled();
+  });
+
+  it("A3: liberado, o envio roda no escopo proativo do modelo", async () => {
+    const { currentProactiveSendScope } = await import("@/lib/proactive-send-guard");
+    let seen: unknown = null;
+    const sendTemplate = vi.fn(async () => {
+      seen = currentProactiveSendScope();
+      return { messages: [{ id: "wamid.1" }] };
+    });
+    readyTemplate(sendTemplate);
+    expect(await run({ type: "send_whatsapp_template", templateName: "boas_vindas" })).toMatchObject({ ok: true });
+    expect(seen).toEqual({ origin: "agent_template" });
+  });
+
+  it("A2 fluxo emitido pelo agente: acionado, não grava bolha nem chama a Meta", async () => {
+    mocks.killSwitch = "true";
+    const sendInteractiveFlow = vi.fn(async () => ({ messages: [{ id: "wamid.flow" }] }));
+    readyFlow(sendInteractiveFlow);
+    const r = await run({ type: "send_whatsapp_flow", flowId: "f-1" }, ctx({ config: config({ allowedFlowIds: ["f-1"] }) }));
+    expect(r).toMatchObject({ ok: false, error: "PROACTIVE_SENDS_STOPPED" });
+    expect(sendInteractiveFlow).not.toHaveBeenCalled();
+    expect(mocks.messageCreate).not.toHaveBeenCalled();
+  });
+
+  it("A2: liberado, o envio roda no escopo proativo do fluxo", async () => {
+    const { currentProactiveSendScope } = await import("@/lib/proactive-send-guard");
+    let seen: unknown = null;
+    const sendInteractiveFlow = vi.fn(async () => {
+      seen = currentProactiveSendScope();
+      return { messages: [{ id: "wamid.flow" }] };
+    });
+    readyFlow(sendInteractiveFlow);
+    const r = await run({ type: "send_whatsapp_flow", flowId: "f-1" }, ctx({ config: config({ allowedFlowIds: ["f-1"] }) }));
+    expect(r).toMatchObject({ ok: true });
+    expect(seen).toEqual({ origin: "agent_flow" });
+  });
+
+  it("A1 resposta em texto do agente é reativa: acionado, continua saindo e sem escopo proativo", async () => {
+    mocks.killSwitch = "true";
+    const { currentProactiveSendScope } = await import("@/lib/proactive-send-guard");
+    let seen: unknown = "unset";
+    mocks.sendAgentMessage.mockImplementationOnce(async () => {
+      seen = currentProactiveSendScope();
+      return { status: "sent" };
+    });
+    expect(await run({ type: "send_message", text: "Oi, tudo bem?" } as V2Action)).toMatchObject({ ok: true });
+    expect(mocks.sendAgentMessage).toHaveBeenCalledTimes(1);
+    expect(seen).toBeUndefined();
+    expect(mocks.settingFindFirst).not.toHaveBeenCalled();
   });
 });

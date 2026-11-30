@@ -38,6 +38,7 @@ import {
   type AgentTemplateRow,
   type TemplateCandidate,
 } from "./agenda";
+import { PROACTIVE_SENDS_STOPPED_CODE, ProactiveSendHeldError } from "@/lib/proactive-send-guard";
 
 const log = getLogger("ai-v2.agenda");
 
@@ -121,6 +122,9 @@ async function finish(id: string, status: "SENT" | "CANCELLED" | "SKIPPED" | "FA
     fields.lastError ? fields.lastError.slice(0, 500) : null,
   );
 }
+
+/** Linha retida pelo kill switch de envio proativo: nova leitura em 5 min. */
+export const AGENDA_PROACTIVE_HOLD_MS = 5 * 60_000;
 
 async function reschedule(id: string, at: Date): Promise<void> {
   await db.$executeRawUnsafe(
@@ -688,6 +692,7 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
   traceStep("agenda", `${label} → modelo "${chosen.name}" (fora da janela de 24 h; ${candidates.length} candidato(s))`);
   const { sendV2WhatsappTemplate } = await import("./actions");
   const res = await sendV2WhatsappTemplate({
+    proactiveOrigin: "agenda",
     conversationId: row.conversationId,
     contactId: row.contactId,
     agentUserId: row.agentUserId,
@@ -695,6 +700,10 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     languageCode: chosen.language,
     bodyVariables: chosen.variables.map((v) => renderMessage(v, vars, defaultFormatter())),
   });
+  if (!res.ok && res.error === PROACTIVE_SENDS_STOPPED_CODE) {
+    // Kill switch acionado entre a leitura e o Graph: o laço reagenda.
+    throw new ProactiveSendHeldError("agenda", "stopped");
+  }
   if (!res.ok) {
     await finish(row.id, "FAILED", { outcome: "send_failed", templateName: chosen.name, lastError: res.error });
     await turnLog(undefined, [{ action: { type: "send_whatsapp_template", templateName: chosen.name, agenda: row.kind }, ok: false }]);
@@ -829,13 +838,28 @@ export async function processAgendaV2(now: Date = new Date()): Promise<{ planned
   if (due.length === 0) return { planned, sent, cancelled };
   const { withSystemContext } = await import("@/lib/webhook-context");
   const { runWithV2Trace } = await import("./trace");
+  const { checkProactiveSend, isProactiveSendHeldError, withProactiveSendScope } = await import("@/lib/proactive-send-guard");
   for (const row of due) {
     if (!(await claimAgendaRow(row.id))) continue;
+    // Kill switch de envio proativo (E0.1): retida, a linha volta a PENDING
+    // e é relida na próxima janela; nada é cancelado nem enviado.
+    const gate = await checkProactiveSend({ organizationId: row.organizationId, origin: "agenda" });
+    if (!gate.allowed) {
+      await reschedule(row.id, new Date(now.getTime() + AGENDA_PROACTIVE_HOLD_MS)).catch(() => undefined);
+      continue;
+    }
     try {
-      const r = await withSystemContext(row.organizationId, () => runWithV2Trace(() => dispatchAgendaRow(row, now)));
+      const r = await withSystemContext(row.organizationId, () =>
+        withProactiveSendScope("agenda", () => runWithV2Trace(() => dispatchAgendaRow(row, now))),
+      );
       if (r === "sent") sent++;
       if (r === "cancelled") cancelled++;
     } catch (err) {
+      if (isProactiveSendHeldError(err)) {
+        // Acionado durante o despacho: retém em vez de marcar falha.
+        await reschedule(row.id, new Date(now.getTime() + AGENDA_PROACTIVE_HOLD_MS)).catch(() => undefined);
+        continue;
+      }
       const msg = err instanceof Error ? err.message : String(err);
       log.warn({ id: row.id, err: msg }, "[ai-v2 agenda] envio falhou");
       await finish(row.id, "FAILED", { outcome: "send_failed", lastError: msg }).catch(() => undefined);

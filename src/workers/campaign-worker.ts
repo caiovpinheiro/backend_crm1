@@ -7,6 +7,7 @@ import { Worker, type Job } from "bullmq";
 import IORedis from "ioredis";
 
 import { prisma } from "@/lib/prisma";
+import { noteLegacyJobIfUnstamped, runProactiveAwareJob } from "@/lib/proactive-send-queue";
 import { withSystemContext } from "@/lib/webhook-context";
 import {
   META_ATTACH_QUEUE_NAME,
@@ -80,9 +81,13 @@ export function startCampaignWorkers() {
   const attachConcurrency = envPositiveInt("META_ATTACH_CONCURRENCY", 2);
   const attachWorker = new Worker<MetaAttachPayload>(
     META_ATTACH_QUEUE_NAME,
-    async (job: Job<MetaAttachPayload>) => {
+    async (job: Job<MetaAttachPayload>, token?: string) => {
+      // Kill switch de envio proativo (E0.1): relido na saída da fila.
       await withSystemContext(job.data.organizationId, () =>
-        processMetaAttach(job.data),
+        runProactiveAwareJob(job, token, job.data.proactive, () => {
+          noteLegacyJobIfUnstamped("meta-attach", job.data);
+          return processMetaAttach(job.data);
+        }),
       );
     },
     { connection, concurrency: attachConcurrency },
@@ -117,9 +122,13 @@ export function startCampaignWorkers() {
   const outboundConcurrency = envPositiveInt("META_OUTBOUND_CONCURRENCY", 4);
   const outboundWorker = new Worker<MetaOutboundPayload>(
     META_OUTBOUND_QUEUE_NAME,
-    async (job: Job<MetaOutboundPayload>) => {
+    async (job: Job<MetaOutboundPayload>, token?: string) => {
+      // Kill switch de envio proativo (E0.1): relido na saída da fila.
       await withSystemContext(job.data.organizationId, () =>
-        processMetaOutbound(job.data),
+        runProactiveAwareJob(job, token, job.data.proactive, () => {
+          noteLegacyJobIfUnstamped("meta-outbound", job.data);
+          return processMetaOutbound(job.data);
+        }),
       );
     },
     { connection: connection.duplicate(), concurrency: outboundConcurrency },
