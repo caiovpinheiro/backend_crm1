@@ -42,7 +42,13 @@
  *      `stripe_event_ignored_stale` e nao escreve (snapshot antigo nao
  *      reativa assinatura cancelada).
  *   e. Stripe desligado (sem chave ou sem SDK) responde 503, nao 200: um
- *      200 confirmaria a entrega e o evento se perderia.
+ *      200 confirmaria a entrega e o evento se perderia. Sem SDK nao ha
+ *      como verificar o HMAC, entao isso vem antes da assinatura.
+ *   f. Tenant: `metadata.organization_id` nao move para a org uma
+ *      assinatura/cliente ja vinculados a outra org, nem troca o cliente
+ *      da org — o evento fica em quarentena no ledger, sem efeito. Org
+ *      inexistente → 503 (retentativa), sem marca. Evento terminal de outra
+ *      assinatura (a antiga, depois de uma troca) nao derruba a vigente.
  *
  * NAO bloqueia long. Operacoes pesadas seriam delegadas a worker; aqui
  * fazemos updates simples no DB + audit log.
@@ -81,7 +87,13 @@ const STRIPE_EFFECT_ID_PREFIX = "stripe:";
 
 type StripeEvent = { id?: string; type: string; created?: number; data: { object: unknown } };
 type Tx = Prisma.TransactionClient;
-type DispatchResult = "applied" | "already_applied" | "stale_ignored" | "no_effect";
+type DispatchResult =
+  | "applied"
+  | "already_applied"
+  | "stale_ignored"
+  | "quarantined"
+  | "ignored_other_subscription"
+  | "no_effect";
 /** Identidade do evento que vai para o ledger. `created` em segundos unix. */
 type EventRef = { id: string; type: string; created: number };
 
@@ -151,7 +163,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "missing event id" }, { status: 400 });
   }
 
-  // `created` ordena os efeitos da org (ver `lockOrgAndCheckStale`). Todo
+  // `created` ordena os efeitos da org (ver `isStale`). Todo
   // evento real tem. Sem ele, ou no futuro alem da tolerancia, o evento
   // furaria (ou envenenaria) a ordem — recusa; a retentativa resolve skew.
   const created =
@@ -191,7 +203,10 @@ export async function POST(req: Request) {
       "[webhooks/stripe] erro ao processar",
     );
     await releaseReservation(eventId, token);
-    // Stripe re-tenta em 5xx. Nada foi marcado: a retentativa processa.
+    // Stripe re-tenta em nao-2xx. Nada foi marcado: a retentativa processa.
+    if (err instanceof RetryableWebhookError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: err.status });
+    }
     return NextResponse.json({ error: "processing failed" }, { status: 500 });
   }
 
@@ -207,6 +222,12 @@ export async function POST(req: Request) {
   }
   if (result === "stale_ignored") {
     return NextResponse.json({ ok: true, stale: true });
+  }
+  if (result === "quarantined") {
+    return NextResponse.json({ ok: true, quarantined: true });
+  }
+  if (result === "ignored_other_subscription") {
+    return NextResponse.json({ ok: true, ignored: "other_subscription" });
   }
   return NextResponse.json({ ok: true });
 }
@@ -238,21 +259,51 @@ async function dispatch(ev: EventRef, object: unknown): Promise<DispatchResult> 
   }
 }
 
+/** Acoes de efeito aplicado: so elas contam como relogio de ordem da org. */
+const APPLIED_ACTIONS = [
+  "subscription_updated",
+  "subscription_canceled",
+  "payment_failed",
+  "payment_succeeded",
+];
+
+/** Estados do Stripe que encerram a assinatura. */
+const TERMINAL_STRIPE_STATUSES = new Set(["canceled", "incomplete_expired"]);
+
 /**
- * Serializa os efeitos Stripe da organizacao (lock transacional, solto no
- * commit/rollback) e diz se o evento e mais velho que o ultimo registrado.
- * Mesmo segundo nao conta como velho (resolucao do Stripe e de segundos;
- * empate = ultimo a processar vence). `created` ja validado no POST.
+ * Falha que o Stripe deve retentar (nao-2xx, sem marca). Ex.: a org do
+ * metadata ainda nao existe — pode ser corrida ou restauracao; 200 tornaria
+ * um erro transitorio em perda definitiva.
  */
-async function lockOrgAndCheckStale(
-  tx: Tx,
-  organizationId: string,
-  created: number,
-): Promise<boolean> {
+class RetryableWebhookError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Serializa os efeitos Stripe da org (lock transacional, solto no commit/rollback). */
+async function lockOrg(tx: Tx, organizationId: string): Promise<void> {
   // Parametrizado; chave de lock por org, nao le dado de outra org.
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"stripe-sub:" + organizationId}))`;
+}
+
+/**
+ * Evento mais velho que o ultimo efeito APLICADO da org? Mesmo segundo nao
+ * conta (resolucao do Stripe e de segundos; empate = ultimo a processar
+ * vence). Quarentena, "outra assinatura" e "velho" nao contam: um evento
+ * recusado nao pode envenenar o relogio. Chamar com o lock da org.
+ */
+async function isStale(tx: Tx, organizationId: string, created: number): Promise<boolean> {
   const rows = await tx.auditLog.findMany({
-    where: { organizationId, id: { startsWith: STRIPE_EFFECT_ID_PREFIX } },
+    where: {
+      organizationId,
+      id: { startsWith: STRIPE_EFFECT_ID_PREFIX },
+      action: { in: APPLIED_ACTIONS },
+    },
     select: { metadata: true },
   });
   let latest = -Infinity;
@@ -264,9 +315,10 @@ async function lockOrgAndCheckStale(
 }
 
 /**
- * Insere a linha de auditoria que marca o evento como registrado. `false` =
- * ja existia (outra entrega registrou) — o chamador NAO aplica o efeito.
- * Entrega concorrente espera o commit/rollback da primeira na PK.
+ * Insere a linha de auditoria que registra o evento. `false` = ja existia
+ * (outra entrega registrou) — o chamador NAO aplica o efeito. Entrega
+ * concorrente espera o commit/rollback da primeira na PK. Metadata so com
+ * ids do Stripe, tipo, `created` e estado — nenhum dado pessoal.
  */
 async function claimEffect(
   tx: Tx,
@@ -301,38 +353,57 @@ async function claimEffect(
   return count === 1;
 }
 
+/** Registra o evento sem efeito (disposicao duravel no ledger). */
+async function recordWithoutEffect(
+  tx: Tx,
+  ev: EventRef,
+  organizationId: string,
+  disposition: "stale_ignored" | "quarantined" | "ignored_other_subscription",
+  metadata: Record<string, unknown>,
+): Promise<DispatchResult> {
+  const action = {
+    stale_ignored: "stripe_event_ignored_stale",
+    quarantined: "stripe_event_quarantined",
+    ignored_other_subscription: "stripe_event_ignored_other_subscription",
+  }[disposition];
+  const recorded = await claimEffect(tx, ev, { organizationId, action, metadata });
+  (disposition === "quarantined" ? logger.error : logger.warn).call(
+    logger,
+    { eventId: ev.id, type: ev.type, organizationId, disposition, ...metadata },
+    "[webhooks/stripe] evento registrado sem efeito",
+  );
+  return recorded ? disposition : "already_applied";
+}
+
 /**
- * Passo comum dentro da transacao: lock da org, ordem e ledger. Devolve
- * `null` quando o chamador deve aplicar o efeito.
+ * Passo comum dentro da transacao, ja com o lock da org: ordem e ledger.
+ * Devolve `null` quando o chamador deve aplicar o efeito.
  */
 async function gate(
   tx: Tx,
   ev: EventRef,
   input: { organizationId: string; action: string; metadata: Record<string, unknown> },
 ): Promise<DispatchResult | null> {
-  if (await lockOrgAndCheckStale(tx, input.organizationId, ev.created)) {
-    const recorded = await claimEffect(tx, ev, {
-      organizationId: input.organizationId,
-      action: "stripe_event_ignored_stale",
-      metadata: { ...input.metadata, skippedAction: input.action },
+  if (await isStale(tx, input.organizationId, ev.created)) {
+    return recordWithoutEffect(tx, ev, input.organizationId, "stale_ignored", {
+      ...input.metadata,
+      skippedAction: input.action,
     });
-    logger.warn(
-      { eventId: ev.id, type: ev.type, organizationId: input.organizationId },
-      "[webhooks/stripe] evento mais velho que o ultimo aplicado — sem efeito",
-    );
-    return recorded ? "stale_ignored" : "already_applied";
   }
   if (!(await claimEffect(tx, ev, input))) return "already_applied";
   return null;
 }
 
-/** Org do metadata pode nao existir (FK do ledger e da assinatura). */
-async function orgExists(tx: Tx, organizationId: string): Promise<boolean> {
+/** Org do metadata tem de existir; senao o Stripe retenta (503, sem marca). */
+async function requireOrg(tx: Tx, organizationId: string, stripeSubId: string): Promise<void> {
   const org = await tx.organization.findUnique({
     where: { id: organizationId },
     select: { id: true },
   });
-  return org !== null;
+  if (!org) {
+    logger.warn({ stripeSubId }, "[webhooks/stripe] organization_id do metadata nao existe — 503");
+    throw new RetryableWebhookError("organization not found", 503, "ORG_NOT_FOUND");
+  }
 }
 
 async function handleSubscriptionUpdate(ev: EventRef, payload: unknown): Promise<DispatchResult> {
@@ -368,10 +439,46 @@ async function handleSubscriptionUpdate(ev: EventRef, payload: unknown): Promise
   };
 
   return prismaBase.$transaction(async (tx) => {
-    if (!(await orgExists(tx, organizationId))) {
-      logger.warn({ subId: sub.id }, "[webhooks/stripe] organization_id do metadata nao existe");
-      return "no_effect";
+    await requireOrg(tx, organizationId, sub.id);
+    await lockOrg(tx, organizationId);
+
+    // Tenant: o metadata nao pode mover para esta org uma assinatura ou um
+    // cliente que ja sao de outra org, nem trocar o cliente desta org.
+    const boundElsewhere = await tx.organizationSubscription.findFirst({
+      where: {
+        organizationId: { not: organizationId },
+        OR: [{ stripeSubscriptionId: sub.id }, { stripeCustomerId: sub.customer }],
+      },
+      select: { id: true },
+    });
+    if (boundElsewhere) {
+      return recordWithoutEffect(tx, ev, organizationId, "quarantined", {
+        reason: "stripe_ids_bound_to_other_org",
+        stripeSubId: sub.id,
+      });
     }
+    const local = await tx.organizationSubscription.findUnique({
+      where: { organizationId },
+      select: { stripeCustomerId: true, stripeSubscriptionId: true },
+    });
+    if (local?.stripeCustomerId && local.stripeCustomerId !== sub.customer) {
+      return recordWithoutEffect(tx, ev, organizationId, "quarantined", {
+        reason: "org_bound_to_other_customer",
+        stripeSubId: sub.id,
+      });
+    }
+    // Assinatura antiga encerrando depois da troca por outra: nao derruba a vigente.
+    if (
+      local?.stripeSubscriptionId &&
+      local.stripeSubscriptionId !== sub.id &&
+      TERMINAL_STRIPE_STATUSES.has(sub.status)
+    ) {
+      return recordWithoutEffect(tx, ev, organizationId, "ignored_other_subscription", {
+        stripeSubId: sub.id,
+        status: sub.status,
+      });
+    }
+
     const stop = await gate(tx, ev, {
       organizationId,
       action: "subscription_updated",
@@ -396,11 +503,19 @@ async function handleSubscriptionDeleted(ev: EventRef, payload: unknown): Promis
   if (!organizationId) return "no_effect";
 
   return prismaBase.$transaction(async (tx) => {
-    if (!(await orgExists(tx, organizationId))) return "no_effect";
+    await requireOrg(tx, organizationId, sub.id);
+    await lockOrg(tx, organizationId);
     const existing = await tx.organizationSubscription.findUnique({
       where: { organizationId },
-      select: { id: true },
+      select: { id: true, stripeSubscriptionId: true },
     });
+    // Cancelamento de OUTRA assinatura (a antiga, depois da troca) nao
+    // cancela a vigente.
+    if (existing?.stripeSubscriptionId && existing.stripeSubscriptionId !== sub.id) {
+      return recordWithoutEffect(tx, ev, organizationId, "ignored_other_subscription", {
+        stripeSubId: sub.id,
+      });
+    }
     // Sem assinatura local: registra o cancelamento no ledger mesmo assim
     // (marca de ordem), para que um `created`/`updated` mais velho que
     // chegue depois nao crie uma assinatura ativa. Antes o `update` lancava
@@ -432,11 +547,13 @@ async function handlePaymentFailed(ev: EventRef, payload: unknown): Promise<Disp
   const stripeSubId = inv.subscription;
 
   return prismaBase.$transaction(async (tx) => {
+    // Fatura so age sobre a assinatura ja vinculada (pelo id do Stripe).
     const sub = await tx.organizationSubscription.findUnique({
       where: { stripeSubscriptionId: stripeSubId },
       select: { id: true, organizationId: true },
     });
     if (!sub) return "no_effect";
+    await lockOrg(tx, sub.organizationId);
     const newStatus = (inv.attempt_count ?? 0) >= 3 ? "UNPAID" : "PAST_DUE";
     const stop = await gate(tx, ev, {
       organizationId: sub.organizationId,
@@ -470,6 +587,7 @@ async function handlePaymentSucceeded(ev: EventRef, payload: unknown): Promise<D
       select: { id: true, organizationId: true },
     });
     if (!sub) return "no_effect";
+    await lockOrg(tx, sub.organizationId);
     const stop = await gate(tx, ev, {
       organizationId: sub.organizationId,
       action: "payment_succeeded",

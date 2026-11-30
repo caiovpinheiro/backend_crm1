@@ -44,6 +44,7 @@ vi.mock("@/lib/prisma-base", () => {
         return {};
       }),
       findUnique: vi.fn(async () => null),
+      findFirst: vi.fn(async () => null),
       update: vi.fn(async () => ({})),
     },
     organization: { findUnique: vi.fn(async () => ({ id: "org_1" })) },

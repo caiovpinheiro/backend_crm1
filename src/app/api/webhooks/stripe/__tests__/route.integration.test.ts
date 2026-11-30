@@ -3,8 +3,9 @@
  * (DATABASE_URL remota → skip, mesma regra de
  * `tenant-isolation.integration.test.ts`).
  *
- * Um gatilho de teste (`e06_it_*`, criado e removido aqui, só dispara para
- * as orgs sintéticas deste arquivo) em `organization_subscriptions`:
+ * Um gatilho de teste (`e06_it_*`, de `stripe-db-kit.ts`, criado e removido
+ * aqui, só dispara para as orgs sintéticas deste arquivo) em
+ * `organization_subscriptions`:
  *   - conta cada efeito COMMITADO (`e06_it_effects`, desfeito em rollback);
  *   - injeta falha (via sequência, que sobrevive ao rollback) e espera
  *     (`pg_sleep`) para abrir a janela de concorrência.
@@ -23,6 +24,7 @@ import {
   isDigitalOceanManagedHost,
 } from "@/lib/warn-public-do-managed-hosts";
 
+import { dbFaultKit } from "./stripe-db-kit";
 import { FakeCache, fakeStripeAdapter, stripeRequest } from "./stripe-test-kit";
 
 function isSafeLocalPostgres(url: string | undefined): boolean {
@@ -55,6 +57,10 @@ const orgIds: string[] = [];
 type Db = typeof import("@/lib/prisma-base")["prismaBase"];
 let db: Db;
 let POST: typeof import("../route")["POST"];
+let kit: ReturnType<typeof dbFaultKit>;
+const configure: ReturnType<typeof dbFaultKit>["configure"] = (o, x) => kit.configure(o, x);
+const effects: ReturnType<typeof dbFaultKit>["effects"] = (o) => kit.effects(o);
+const waitEffectInFlight = (org: string) => kit.waitEffectInFlight(org);
 
 async function newOrg(): Promise<string> {
   const n = orgIds.length;
@@ -65,41 +71,8 @@ async function newOrg(): Promise<string> {
   return org.id;
 }
 
-async function configure(org: string, opts: { failTimes?: number; sleepMs?: number }) {
-  await db.$executeRawUnsafe(
-    `INSERT INTO e06_it_cfg (org, fail_until, sleep_ms) VALUES ($1, $2, $3)
-     ON CONFLICT (org) DO UPDATE SET fail_until = EXCLUDED.fail_until, sleep_ms = EXCLUDED.sleep_ms`,
-    org,
-    opts.failTimes ?? 0,
-    opts.sleepMs ?? 0,
-  );
-  await db.$executeRawUnsafe(`SELECT setval('e06_it_seq', 1, false)`);
-}
-
-async function effects(org: string): Promise<number> {
-  const rows = await db.$queryRawUnsafe<{ n: bigint }[]>(
-    `SELECT count(*)::bigint AS n FROM e06_it_effects WHERE org = $1`,
-    org,
-  );
-  return Number(rows[0]?.n ?? 0);
-}
-
 async function ledgerRows(eventId: string): Promise<number> {
   return db.auditLog.count({ where: { id: `stripe:${eventId}` } });
-}
-
-/** Espera a transação do efeito ficar ativa (presa no pg_sleep do gatilho). */
-async function waitEffectInFlight(): Promise<number> {
-  for (let i = 0; i < 100; i++) {
-    const rows = await db.$queryRawUnsafe<{ pid: number }[]>(
-      `SELECT pid FROM pg_stat_activity
-        WHERE datname = current_database() AND pid <> pg_backend_pid()
-          AND state = 'active' AND query ILIKE '%organization_subscriptions%'`,
-    );
-    if (rows[0]) return rows[0].pid;
-    await new Promise((r) => setTimeout(r, 20));
-  }
-  throw new Error("transação do efeito não apareceu");
 }
 
 function subEvent(eventId: string, org: string, status = "active", created = 1_700_000_100) {
@@ -127,41 +100,14 @@ describe.skipIf(!LOCAL)("webhook Stripe — efeito uma vez só (Postgres local)"
   beforeAll(async () => {
     ({ prismaBase: db } = await import("@/lib/prisma-base"));
     ({ POST } = await import("../route"));
-    await db.$executeRawUnsafe(`CREATE SEQUENCE IF NOT EXISTS e06_it_seq`);
-    await db.$executeRawUnsafe(
-      `CREATE TABLE IF NOT EXISTS e06_it_cfg (org text PRIMARY KEY, fail_until bigint NOT NULL DEFAULT 0, sleep_ms int NOT NULL DEFAULT 0)`,
-    );
-    await db.$executeRawUnsafe(
-      `CREATE TABLE IF NOT EXISTS e06_it_effects (org text NOT NULL, at timestamptz NOT NULL DEFAULT now())`,
-    );
-    await db.$executeRawUnsafe(`
-      CREATE OR REPLACE FUNCTION e06_it_fn() RETURNS trigger AS $$
-      DECLARE c e06_it_cfg%ROWTYPE;
-      BEGIN
-        SELECT * INTO c FROM e06_it_cfg WHERE org = NEW."organizationId";
-        IF FOUND THEN
-          IF c.sleep_ms > 0 THEN PERFORM pg_sleep(c.sleep_ms / 1000.0); END IF;
-          IF nextval('e06_it_seq') <= c.fail_until THEN
-            RAISE EXCEPTION 'e06_it: falha injetada';
-          END IF;
-          INSERT INTO e06_it_effects (org) VALUES (NEW."organizationId");
-        END IF;
-        RETURN NULL;
-      END $$ LANGUAGE plpgsql`);
-    await db.$executeRawUnsafe(`DROP TRIGGER IF EXISTS e06_it_trg ON organization_subscriptions`);
-    await db.$executeRawUnsafe(
-      `CREATE TRIGGER e06_it_trg AFTER INSERT OR UPDATE ON organization_subscriptions
-       FOR EACH ROW EXECUTE FUNCTION e06_it_fn()`,
-    );
+    kit = dbFaultKit(db, "it");
+    await kit.install();
   });
 
   afterAll(async () => {
     if (!db) return;
     await db.organization.deleteMany({ where: { id: { in: orgIds } } });
-    await db.$executeRawUnsafe(`DROP TRIGGER IF EXISTS e06_it_trg ON organization_subscriptions`);
-    await db.$executeRawUnsafe(`DROP FUNCTION IF EXISTS e06_it_fn()`);
-    await db.$executeRawUnsafe(`DROP TABLE IF EXISTS e06_it_cfg, e06_it_effects`);
-    await db.$executeRawUnsafe(`DROP SEQUENCE IF EXISTS e06_it_seq`);
+    await kit.uninstall();
     await db.$disconnect();
   });
 
@@ -198,7 +144,7 @@ describe.skipIf(!LOCAL)("webhook Stripe — efeito uma vez só (Postgres local)"
     await configure(org, { sleepMs: 800 });
 
     const a = POST(stripeRequest(subEvent(id, org)));
-    await waitEffectInFlight();
+    await waitEffectInFlight(org);
     const b = await POST(stripeRequest(subEvent(id, org)));
     expect(b.status).toBe(409);
     expect((await a).status).toBe(200);
@@ -234,7 +180,7 @@ describe.skipIf(!LOCAL)("webhook Stripe — efeito uma vez só (Postgres local)"
     await configure(org, { sleepMs: 800 });
 
     const a = POST(stripeRequest(subEvent(id, org)));
-    await waitEffectInFlight();
+    await waitEffectInFlight(org);
     // 61 s depois, no relógio da reserva: ela expirou com A ainda rodando.
     h.cache.now = () => Date.now() + 61_000;
     const b = POST(stripeRequest(subEvent(id, org)));
@@ -253,7 +199,7 @@ describe.skipIf(!LOCAL)("webhook Stripe — efeito uma vez só (Postgres local)"
     h.cache.dropDels = true;
 
     const a = POST(stripeRequest(subEvent(id, org)));
-    const pid = await waitEffectInFlight();
+    const pid = await waitEffectInFlight(org);
     await db.$executeRawUnsafe(`SELECT pg_terminate_backend($1)`, pid);
     const ra = await a;
     expect(ra.status).toBe(500);
@@ -358,11 +304,138 @@ describe.skipIf(!LOCAL)("webhook Stripe — efeito uma vez só (Postgres local)"
     ]);
   });
 
-  it("org do metadata inexistente: 200 sem efeito nem marca (antes: FK → 500 em loop)", async () => {
+  it("org do metadata inexistente: 503 sem marca; quando a org existe, a retentativa aplica", async () => {
     const id = evtId("noorg");
-    const res = await POST(stripeRequest(subEvent(id, `org_inexistente_${sfx}`)));
-    expect(await res.json()).toEqual({ ok: true });
+    const lateOrg = `e06-late-${sfx}`;
+    const first = await POST(stripeRequest(subEvent(id, lateOrg)));
+    expect(first.status).toBe(503);
+    expect(await first.json()).toEqual({ error: "organization not found", code: "ORG_NOT_FOUND" });
     expect(await ledgerRows(id)).toBe(0);
+    expect(await h.cache.api.get(`stripe:event:v2:${id}:applied`)).toBeUndefined();
+    // Erro transitório (corrida/restauração): a org aparece e o Stripe retenta.
+    await db.organization.create({
+      data: { id: lateOrg, name: `E06 IT ${sfx} late`, slug: `e06-it-${sfx}-late` },
+    });
+    orgIds.push(lateOrg);
+    const retry = await POST(stripeRequest(subEvent(id, lateOrg)));
+    expect(await retry.json()).toEqual({ ok: true });
+    expect((await db.organizationSubscription.findUnique({ where: { organizationId: lateOrg } }))?.status).toBe("ACTIVE");
+  });
+
+  describe("tenant: metadata não reatribui vínculo existente", () => {
+    it("assinatura de outra org no metadata desta → quarentena, nenhuma das duas muda", async () => {
+      const orgA = await newOrg();
+      const orgB = await newOrg();
+      await configure(orgA, {});
+      await configure(orgB, {});
+      const legitA = subEvent(evtId("tA"), orgA, "active", 1_700_000_100);
+      expect(await (await POST(stripeRequest(legitA))).json()).toEqual({ ok: true });
+      // Mesmo sub/cliente de A, mas metadata aponta B (metadata errado/manipulado).
+      const hijack = {
+        ...subEvent(evtId("tHijack"), orgB, "past_due", 1_700_000_500),
+        data: { object: { ...legitA.data.object, status: "past_due", metadata: { organization_id: orgB, plan_key: "pro" } } },
+      };
+      expect(await (await POST(stripeRequest(hijack))).json()).toEqual({ ok: true, quarantined: true });
+      expect((await db.organizationSubscription.findUnique({ where: { organizationId: orgA } }))?.status).toBe("ACTIVE");
+      expect(await db.organizationSubscription.findUnique({ where: { organizationId: orgB } })).toBeNull();
+      const q = await db.auditLog.findUnique({ where: { id: `stripe:${hijack.id}` } });
+      expect(q?.action).toBe("stripe_event_quarantined");
+      expect((q?.metadata as { reason?: string }).reason).toBe("stripe_ids_bound_to_other_org");
+      // A quarentena (created 500) não envenena a ordem de B: evento legítimo mais velho entra.
+      const legitB = subEvent(evtId("tB"), orgB, "active", 1_700_000_200);
+      expect(await (await POST(stripeRequest(legitB))).json()).toEqual({ ok: true });
+      expect(await effects(orgB)).toBe(1);
+    });
+
+    it("org já vinculada a outro cliente → quarentena, vínculo intacto", async () => {
+      const org = await newOrg();
+      await configure(org, {});
+      expect(await (await POST(stripeRequest(subEvent(evtId("c1"), org)))).json()).toEqual({ ok: true });
+      const other = subEvent(evtId("c2"), org, "active", 1_700_000_300);
+      other.data.object.customer = `cus_outro_${sfx}`;
+      other.data.object.id = `sub_outro_${sfx}`;
+      expect(await (await POST(stripeRequest(other))).json()).toEqual({ ok: true, quarantined: true });
+      const sub = await db.organizationSubscription.findUnique({ where: { organizationId: org } });
+      expect(sub?.stripeCustomerId).toBe(`cus_${org}`);
+      expect(sub?.stripeSubscriptionId).toBe(`sub_${org}`);
+      expect(await effects(org)).toBe(1);
+    });
+  });
+
+  it("troca de assinatura: o fim da antiga não derruba a nova e não conta na ordem", async () => {
+    const org = await newOrg();
+    await configure(org, {});
+    const oldSub = subEvent(evtId("sw_old"), org, "active", 1_700_000_100);
+    oldSub.data.object.id = `sub_old_${sfx}`;
+    expect(await (await POST(stripeRequest(oldSub))).json()).toEqual({ ok: true });
+    const newSub = subEvent(evtId("sw_new"), org, "active", 1_700_000_200);
+    newSub.data.object.id = `sub_new_${sfx}`;
+    expect(await (await POST(stripeRequest(newSub))).json()).toEqual({ ok: true });
+    const oldDeleted = {
+      id: evtId("sw_old_del"),
+      created: 1_700_000_300,
+      type: "customer.subscription.deleted",
+      data: { object: { id: `sub_old_${sfx}`, metadata: { organization_id: org } } },
+    };
+    expect(await (await POST(stripeRequest(oldDeleted))).json()).toEqual({ ok: true, ignored: "other_subscription" });
+    const oldCanceledUpdate = subEvent(evtId("sw_old_upd"), org, "canceled", 1_700_000_400);
+    oldCanceledUpdate.data.object.id = `sub_old_${sfx}`;
+    expect(await (await POST(stripeRequest(oldCanceledUpdate))).json()).toEqual({ ok: true, ignored: "other_subscription" });
+    let sub = await db.organizationSubscription.findUnique({ where: { organizationId: org } });
+    expect(sub?.status).toBe("ACTIVE");
+    expect(sub?.stripeSubscriptionId).toBe(`sub_new_${sfx}`);
+    // Atualização da nova com created entre a criação dela e os eventos ignorados: aplica.
+    const newUpd = subEvent(evtId("sw_new_upd"), org, "past_due", 1_700_000_250);
+    newUpd.data.object.id = `sub_new_${sfx}`;
+    expect(await (await POST(stripeRequest(newUpd))).json()).toEqual({ ok: true });
+    sub = await db.organizationSubscription.findUnique({ where: { organizationId: org } });
+    expect(sub?.status).toBe("PAST_DUE");
+  });
+
+  it("ledger guarda só identificadores e estado (minimização, P0-2)", async () => {
+    const allowed = new Set([
+      "planKey", "status", "stripeSubId", "attemptCount", "newStatus", "disposition",
+      "skippedAction", "reason", "stripeEventId", "stripeEventType", "stripeEventCreated",
+    ]);
+    const rows = await db.auditLog.findMany({
+      where: { organizationId: { in: orgIds }, id: { startsWith: "stripe:" } },
+      select: { metadata: true, before: true, after: true, actorId: true, actorEmail: true, ip: true, userAgent: true },
+    });
+    expect(rows.length).toBeGreaterThan(10);
+    for (const r of rows) {
+      expect([r.before, r.after, r.actorId, r.actorEmail, r.ip, r.userAgent]).toEqual([null, null, null, null, null, null]);
+      for (const k of Object.keys(r.metadata as object)) expect(allowed).toContain(k);
+    }
+  });
+
+  it("transição v1: evento já aplicado pelo código antigo (sem ledger, com chave v1) reprocessa sem mudar o estado", async () => {
+    const org = await newOrg();
+    await configure(org, {});
+    const created = subEvent(evtId("v1_created"), org, "active", 1_700_000_100);
+    const failed = {
+      id: evtId("v1_failed"),
+      created: 1_700_000_200,
+      type: "invoice.payment_failed",
+      data: { object: { subscription: `sub_${org}`, attempt_count: 3 } },
+    };
+    const o = created.data.object;
+    // Estado deixado pelo código antigo: assinatura gravada, auditoria com id aleatório, chave v1.
+    await db.organizationSubscription.create({
+      data: {
+        organizationId: org, planKey: "pro", status: "UNPAID", stripeCustomerId: o.customer,
+        stripeSubscriptionId: o.id, currentPeriodStart: new Date(o.current_period_start * 1000),
+        currentPeriodEnd: new Date(o.current_period_end * 1000), cancelAtPeriodEnd: false,
+      },
+    });
+    await h.cache.api.set(`stripe:event:${failed.id}`, true, 60);
+    const before = await db.organizationSubscription.findUnique({ where: { organizationId: org } });
+    // Redelivery do último evento aplicado pelo código antigo.
+    expect(await (await POST(stripeRequest(failed))).json()).toEqual({ ok: true });
+    const after = await db.organizationSubscription.findUnique({ where: { organizationId: org } });
+    expect({ ...after, updatedAt: null }).toEqual({ ...before, updatedAt: null });
+    // E uma redelivery mais velha (já aplicada antes) agora sai como stale, sem regredir o status.
+    expect(await (await POST(stripeRequest(created))).json()).toEqual({ ok: true, stale: true });
+    expect((await db.organizationSubscription.findUnique({ where: { organizationId: org } }))?.status).toBe("UNPAID");
   });
 
   describe("ordem entre eventos diferentes", () => {
@@ -424,7 +497,7 @@ describe.skipIf(!LOCAL)("webhook Stripe — efeito uma vez só (Postgres local)"
       const newer = subEvent(evtId("o3_new"), org, "past_due", 1_700_000_200);
       const older = subEvent(evtId("o3_old"), org, "active", 1_700_000_100);
       const a = POST(stripeRequest(newer));
-      await waitEffectInFlight();
+      await waitEffectInFlight(org);
       const b = POST(stripeRequest(older));
       const [ra, rb] = await Promise.all([a, b]);
       expect(await ra.json()).toEqual({ ok: true });
