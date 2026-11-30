@@ -1,0 +1,167 @@
+{
+  "id": "acolhimento-007-etapa-ignora-teto-de-custo",
+  "layer": 1,
+  "operation": "acolhimento",
+  "agent": "Acolhimento Exemplo",
+  "title": "Turno de etapa do acolhimento chama o modelo mesmo com o teto diário estourado (defeito conhecido)",
+  "covers": [
+    "custo:teto-no-acolhimento",
+    "acolhimento:etapas"
+  ],
+  "knownDefect": {
+    "id": "E1.0-D3",
+    "description": "O teto de custo (checkV2CostCap) só é verificado no caminho normal do modelo (engine.ts:2240). Enquanto há etapa de acolhimento pendente, o turno chama o modelo (engine.ts:2208) sem passar pelo teto.",
+    "removeWhen": "o teto valer também no turno de etapa; aí este caso transfere com causa cost_cap, sem chamar o modelo, e passa a declarar isso."
+  },
+  "agentConfig": {
+    "tone": "Acolhedor",
+    "conversationProfile": "aftercare",
+    "flow": "onboarding",
+    "globalRules": [
+      "Você acompanha o cliente novo nas primeiras etapas. Não assume dados que não existem."
+    ],
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "ask_identification"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "ai_agent",
+        "id": "agente-sac-corpus"
+      },
+      "message": "Vou te passar para o Atendimento.",
+      "humanRequestKeywords": [
+        "atendente"
+      ]
+    },
+    "groundingCheck": "rules",
+    "onboarding": {
+      "steps": [
+        {
+          "id": "etapa-boas-vindas",
+          "name": "Boas-vindas",
+          "goal": "Confirmar o cadastro e explicar os próximos passos.",
+          "collectFields": [
+            "email_cadastro"
+          ],
+          "completionCriteria": {
+            "type": "field_filled",
+            "field": "email_cadastro"
+          },
+          "handoffOnStuck": {
+            "type": "department",
+            "id": "depto-acolhimento"
+          },
+          "maxAttempts": 2,
+          "reminderHours": 24,
+          "allowedTools": [],
+          "knowledgeDocIds": [],
+          "messageModelIds": []
+        },
+        {
+          "id": "etapa-primeiro-acesso",
+          "name": "Primeiro acesso",
+          "goal": "Garantir que a pessoa conseguiu entrar na área do cliente.",
+          "collectFields": [
+            "acesso_ok"
+          ],
+          "completionCriteria": {
+            "type": "client_reply"
+          },
+          "handoffOnStuck": {
+            "type": "department",
+            "id": "depto-acolhimento"
+          },
+          "maxAttempts": 2,
+          "reminderHours": 24,
+          "allowedTools": [],
+          "knowledgeDocIds": [],
+          "messageModelIds": []
+        }
+      ],
+      "onEmptyDeal": "generic",
+      "trackProgress": true,
+      "finalActions": []
+    },
+    "rules": [
+      {
+        "id": "regra-mensalidade-ao-atendimento",
+        "name": "Mensalidade vai ao Atendimento",
+        "order": 1,
+        "conditions": [
+          {
+            "type": "keywords",
+            "values": [
+              "mensalidade"
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "type": "handoff",
+            "destination": {
+              "type": "ai_agent",
+              "id": "agente-sac-corpus"
+            }
+          }
+        ]
+      }
+    ],
+    "dailyTokenCap": 50000
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo",
+      "email_cadastro": "preenchido"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Matrícula Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [
+    {
+      "from": "agente",
+      "text": "Seja bem-vindo! Vou te acompanhar nos primeiros passos.",
+      "minutesAgo": 30
+    }
+  ],
+  "priorUsage": [
+    {
+      "minutesAgo": 60,
+      "inputTokens": 52000,
+      "outputTokens": 3000
+    }
+  ],
+  "turns": [
+    {
+      "message": "Oi, recebi o e-mail de boas-vindas",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Que bom! Seu cadastro está confirmado.",
+              "reason": "boas-vindas"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "handoff": false,
+        "modelCalls": [
+          "principal"
+        ],
+        "onboardingCompleted": [
+          "etapa-boas-vindas"
+        ]
+      }
+    }
+  ]
+}

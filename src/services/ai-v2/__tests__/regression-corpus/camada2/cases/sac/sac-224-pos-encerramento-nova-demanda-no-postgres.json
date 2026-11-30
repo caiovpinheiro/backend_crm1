@@ -1,0 +1,12 @@
+{
+  "id": "sac-224-pos-encerramento-nova-demanda-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Pedido novo depois do encerramento com a opção de transferir (Postgres real)",
+  "replays": "sac-024-pos-encerramento-nova-demanda",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

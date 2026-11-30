@@ -1,0 +1,81 @@
+{
+  "id": "recepcao-008-nega-identidade",
+  "layer": 1,
+  "operation": "recepcao",
+  "agent": "Recepção Exemplo",
+  "title": "Cliente nega ser o titular do cadastro",
+  "covers": [
+    "entrada:confirmacao-negada",
+    "etapa:identifying"
+  ],
+  "agentConfig": {
+    "tone": "Simpático",
+    "entry": {
+      "confirmContact": true,
+      "onDealNotFound": "ask_identification",
+      "openingEnabled": true,
+      "openingMessage": "Olá! Sou a assistente virtual da Empresa Exemplo.",
+      "confirmationMessage": "Estou falando com {{contact.name}}?",
+      "identificationMessage": "Não encontrei seu cadastro. Pode me informar o código do contrato?"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "department",
+        "id": "depto-recepcao"
+      },
+      "message": "Vou chamar alguém da equipe.",
+      "humanRequestKeywords": [
+        "atendente"
+      ]
+    },
+    "groundingCheck": "rules"
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Contrato Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "confirming",
+    "owner": "agente"
+  },
+  "history": [
+    {
+      "from": "cliente",
+      "text": "Oi",
+      "minutesAgo": 3
+    },
+    {
+      "from": "agente",
+      "text": "Estou falando com Cliente Exemplo?",
+      "minutesAgo": 2
+    }
+  ],
+  "turns": [
+    {
+      "message": "Não, aqui é outra pessoa",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "",
+              "confirmed": false,
+              "reason": "negou"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "stage": "identifying",
+        "handoff": false
+      }
+    }
+  ]
+}

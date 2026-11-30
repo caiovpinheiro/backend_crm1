@@ -1,0 +1,90 @@
+name: Privacy integration
+
+# E0.5a, num Postgres efêmero com as MIGRAÇÕES aplicadas:
+#   (b) validação do catálogo PostgreSQL contra o registro de dado de contato;
+#   (c) teste sintético de exclusão (antes/depois por tabela, incluindo as 13
+#       sem FK e as 14 com dado sem chave);
+#   (e) verificação pós-exclusão (só leitura) sobre o contato sintético.
+# (a) validação do schema Prisma roda no `checks.yml` (npm test).
+# (d) dry-run é a E0.5b: não roda aqui.
+#
+# Só CI: sem build, sem deploy, sem segredo. O banco é um container do
+# próprio runner, descartado ao fim do job. Nenhum dado real.
+#
+# Migrações: `scripts/ci/migrate-test-db.sh` roda `prisma migrate deploy` e
+# só pula migração anterior ao retrato `init` (14/05/2026) que falha com
+# "já existe"; qualquer outra falha derruba o job. O teste completa com TODO
+# `CREATE TABLE IF NOT EXISTS` literal de `src/` (tabelas de tempo de execução).
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+concurrency:
+  group: privacy-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  privacy-integration:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      postgres:
+        # pgvector: a migração 20260424000000_add_ai_agents cria a extensão.
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: crm_privacy_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d crm_privacy_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      # Banco descartável do container acima: localhost + nome terminado em
+      # `_test` + PRIVACY_SYNTHETIC_DB=1 são as três travas do teste.
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/crm_privacy_test
+      PRIVACY_SYNTHETIC_DB: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Migrações no Postgres efêmero
+        run: |
+          set -o pipefail
+          scripts/ci/migrate-test-db.sh 2>&1 | tee /tmp/migrate.log
+
+      - name: Catálogo × registro e teste sintético de exclusão
+        run: |
+          set -o pipefail
+          PRIVACY_SYNTHETIC_REPORT="$RUNNER_TEMP/privacy-report.md" \
+            npx vitest run src/services/privacy/contact-deletion.integration.test.ts 2>&1 | tee /tmp/privacy.log
+
+      - name: Resumo
+        if: always()
+        run: |
+          {
+            echo "### Privacidade (E0.5a): catálogo real e exclusão sintética"
+            echo '```'
+            grep -E "Test Files|Tests  " /tmp/privacy.log | tail -2 || true
+            echo '```'
+            echo "#### Migrações"
+            echo '```'
+            tail -40 /tmp/migrate.log 2>/dev/null || true
+            echo '```'
+            if [ -f "$RUNNER_TEMP/privacy-report.md" ]; then cat "$RUNNER_TEMP/privacy-report.md"; fi
+          } >> "$GITHUB_STEP_SUMMARY"

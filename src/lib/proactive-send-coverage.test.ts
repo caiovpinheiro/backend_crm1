@@ -57,6 +57,7 @@ const MATRIX: Record<string, Entry> = {
   "src/services/company-group-send.ts": { klass: "camada", calls: 1, origem: "G1a: só pelo passo de automação" },
   "src/services/stakeholder-notify.ts": { klass: "camada", calls: 1, origem: "B3: só pelo passo de automação" },
   "src/lib/send-meta-messaging.ts": { klass: "camada", calls: 1, origem: "Instagram/Messenger (cliente relê com escopo)" },
+  "src/services/manager-whatsapp-notify.ts": { klass: "camada", calls: 1, origem: "F3: aviso a gestores só pela rota de integração (Bearer → escopo api_external); retido = failed PROACTIVE_SENDS_STOPPED" },
 
 
   // ── Reativas (isentas) ──

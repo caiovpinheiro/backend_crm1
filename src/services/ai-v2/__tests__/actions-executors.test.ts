@@ -69,7 +69,7 @@ vi.mock("@/services/ai/send-agent-media", () => ({
 }));
 vi.mock("@/services/tags", () => ({ applyExistingTagToContact: mocks.applyTag }));
 vi.mock("@/services/deals", () => ({ createDeal: mocks.createDeal, updateDeal: mocks.updateDeal }));
-vi.mock("@/services/activities", () => ({ createActivity: mocks.createActivity }));
+vi.mock("../agent-task", () => ({ createAgentTask: mocks.createActivity }));
 vi.mock("@/lib/meta-whatsapp/client", () => ({ metaClientFromConfig: mocks.metaClient }));
 vi.mock("@/services/whatsapp-flow-definitions", () => ({ getPublishedFlowForSend: (id: string) => mocks.getFlow(id) }));
 vi.mock("@/lib/contact-whatsapp-target", () => ({ getContactWhatsAppTargets: (id: string) => mocks.getTargets(id) }));
@@ -161,12 +161,23 @@ describe("executores de ação", () => {
     expect(await run({ type: "move_stage", stageId: "st-9" }, ctx({ dealId: undefined }))).toMatchObject({ ok: false, error: "No deal" });
   });
 
-  it("create_activity: registra no contato e no negócio, tipo NOTE por padrão", async () => {
+  it("create_activity: registra no contato e no negócio, com autor e destino padrão, tipo NOTE por padrão", async () => {
     expect(await run({ type: "create_activity", content: "Ligar amanhã", activityType: "CALL" })).toMatchObject({ ok: true, activityId: "act-1" });
-    expect(mocks.createActivity).toHaveBeenCalledWith({ content: "Ligar amanhã", contactId: "contact-1", dealId: "deal-1", type: "CALL" });
+    expect(mocks.createActivity).toHaveBeenCalledWith({
+      content: "Ligar amanhã",
+      contactId: "contact-1",
+      dealId: "deal-1",
+      agentUserId: "user-1",
+      destination: { type: "department" },
+      type: "CALL",
+      defaultType: "NOTE",
+    });
     await run({ type: "create_activity", content: "Anotação" });
-    expect(mocks.createActivity).toHaveBeenLastCalledWith(expect.objectContaining({ type: "NOTE" }));
+    expect(mocks.createActivity).toHaveBeenLastCalledWith(expect.objectContaining({ type: undefined, defaultType: "NOTE" }));
     expect(await run({ type: "create_activity", content: "x" }, ctx({ contactId: undefined }))).toMatchObject({ ok: false, error: "No contact" });
+    expect(await run({ type: "create_activity", content: "   " })).toMatchObject({ ok: false, error: "Missing content" });
+    mocks.createActivity.mockRejectedValueOnce(new Error("MISSING_ASSIGNEE"));
+    expect(await run({ type: "create_activity", content: "y" })).toMatchObject({ ok: false, error: "MISSING_ASSIGNEE" });
   });
 
   it("close_conversation: só registra a tabulação quando vem; o encerramento é do motor", async () => {

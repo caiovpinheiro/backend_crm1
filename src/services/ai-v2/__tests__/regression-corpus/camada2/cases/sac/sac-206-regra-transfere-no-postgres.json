@@ -1,0 +1,12 @@
+{
+  "id": "sac-206-regra-transfere-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Regra por palavra-chave transfere para destino próprio (Postgres real)",
+  "replays": "sac-006-regra-transfere",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

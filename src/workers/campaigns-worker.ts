@@ -1387,6 +1387,7 @@ export async function expireHeldCampaignRecipients(
   const cutoff = new Date(now.getTime() - decision.maxHoldMs);
   // Acionada depois do corte: nada pode ter vencido ainda.
   if (decision.reason === "stopped" && decision.stoppedAt && decision.stoppedAt > cutoff) return 0;
+  // raw-sql-revisado: worker de sistema; organizationId explícito no WHERE, só muda status/errorMessage e devolve campaignId
   const rows = await prismaBase.$queryRaw<{ campaignId: string }[]>`
     UPDATE campaign_recipients r
        SET status = 'FAILED', "errorMessage" = ${PROACTIVE_HOLD_EXPIRED_MESSAGE}, "updatedAt" = now()
