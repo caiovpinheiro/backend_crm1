@@ -1,0 +1,52 @@
+{
+  "id": "recepcao-002-sem-cadastro-pede-identificacao",
+  "layer": 1,
+  "operation": "recepcao",
+  "agent": "Recepção Exemplo",
+  "title": "Sem negócio encontrado: pede identificação",
+  "covers": [
+    "entrada:identificacao",
+    "etapa:identifying"
+  ],
+  "agentConfig": {
+    "tone": "Simpático",
+    "entry": {
+      "confirmContact": true,
+      "onDealNotFound": "ask_identification",
+      "openingEnabled": true,
+      "openingMessage": "Olá! Sou a assistente virtual da Empresa Exemplo.",
+      "confirmationMessage": "Estou falando com {{contact.name}}?",
+      "identificationMessage": "Não encontrei seu cadastro. Pode me informar o código do contrato?"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "department",
+        "id": "depto-recepcao"
+      },
+      "message": "Vou chamar alguém da equipe.",
+      "humanRequestKeywords": [
+        "atendente"
+      ]
+    },
+    "groundingCheck": "rules"
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": []
+  },
+  "state": null,
+  "history": [],
+  "turns": [
+    {
+      "message": "Oi, boa tarde",
+      "expect": {
+        "outcome": "reply",
+        "stage": "identifying",
+        "handoff": false,
+        "modelCalls": []
+      }
+    }
+  ]
+}

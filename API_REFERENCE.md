@@ -698,6 +698,78 @@ A forma mais comum é fazer a automação ouvir um trigger nativo (`message_rece
 | POST | `/api/ai-agents/drafts/[messageId]/discard` | — | Descarta rascunho. |
 | GET | `/api/ai-agents/product-fields` | — | Campos disponíveis para a IA preencher em produtos. |
 
+### 9.3. Integração — inscrição automática (serviço externo)
+
+Rotas para o serviço de inscrição automática. **Só Bearer** (`Authorization: Bearer eduit_…`,
+base `withIntegrationsApi`): cookie de sessão recebe `401 { code: "bearer_required" }`. Em
+produção o Bearer só vale no processo `APP_MODE=api-public` (`API_PUBLIC_BASE_URL`). Tudo vale
+apenas para a organização do token.
+
+| Método | Path | Permissão | Descrição |
+|--------|------|-----------|-----------|
+| POST | `/api/integrations/inscricao/notify-managers` | `conversation:send_template` | Envia um template WhatsApp aos gestores (`User.phone`). Aceita `dryRun`. |
+| * | `/api/integrations/inscricao/regua/*` | `automation:*` / `template:*` | Automações e modelos da régua; ligar/desligar qualquer automação da org por `regua/automacoes/:id/estado`. Ver `src/app/api/integrations/inscricao/regua/README.md`. |
+
+Erros comuns: `401` sem token, token inválido ou token sem organização · `401 bearer_required`
+só com sessão · `400` corpo inválido · `403 { message, required }` sem a permissão · `429` rate
+limit do token · `500 { message: "Erro interno." }`.
+
+#### `POST /api/integrations/inscricao/notify-managers`
+
+```json
+{
+  "templateName": "alerta_inscricao_falhou",
+  "languageCode": "pt_BR",
+  "variables": ["Inscrição automática", "5 falhas seguidas"],
+  "userIds": ["clu…"],
+  "roles": ["ADMIN", "MANAGER"],
+  "channelId": "clc…",
+  "dryRun": false
+}
+```
+
+- `templateName` (minúsculas, números, `_`) e `languageCode` (ex.: `pt_BR`): template
+  **aprovado** na WABA do canal.
+- `variables`: parâmetros posicionais do corpo (`variables[0]` → `{{1}}`), até 20, até 1024
+  caracteres. Quebra de linha e tab viram espaço (a Meta recusa).
+- Destinatários: `userIds` (até 50) **ou**, sem eles, os usuários com `role` em `roles`
+  (padrão `ADMIN` + `MANAGER`). Só humanos da org, sem usuário anonimizado; teto de 50.
+  Telefone de `User.phone`, normalizado para E.164 (BR sem DDI ganha `55`).
+- `channelId` (opcional): canal WhatsApp Cloud API da org. Sem ele, o CONNECTED mais antigo.
+- `dryRun: true`: resolve canal, destinatários e `components` e devolve `status: "ready"`,
+  sem chamar a Meta.
+- Envio síncrono: 1 tentativa por destinatário, 10 s de timeout, 5 em paralelo. Não cria
+  conversa nem mensagem no inbox. Use timeout ≥ 30 s no cliente.
+
+Resposta `200`:
+
+```json
+{
+  "ok": false,
+  "dryRun": false,
+  "channel": { "id": "clc…", "name": "WhatsApp Oficial" },
+  "template": { "name": "alerta_inscricao_falhou", "languageCode": "pt_BR",
+    "components": [{ "type": "body", "parameters": [{ "type": "text", "text": "Inscrição automática" },
+      { "type": "text", "text": "5 falhas seguidas" }] }] },
+  "summary": { "total": 3, "sent": 1, "ready": 0, "failed": 1, "skipped": 1, "truncated": false },
+  "results": [
+    { "userId": "clu1", "name": "Ana", "role": "ADMIN", "phone": "***0001", "status": "sent", "messageId": "wamid…" },
+    { "userId": "clu2", "name": "Bruno", "role": "MANAGER", "phone": "***0002", "status": "failed",
+      "error": { "code": "META_132001", "message": "…" } },
+    { "userId": "clu3", "name": "Carla", "role": "MANAGER", "phone": "", "status": "skipped",
+      "error": { "code": "NO_PHONE", "message": "Usuário sem telefone cadastrado." } }
+  ]
+}
+```
+
+- `ok` = nenhuma falha e ao menos um `sent` (no `dryRun`, ao menos um `ready`).
+- `status`: `sent` · `ready` (dryRun) · `failed` · `skipped`. Telefone sempre mascarado.
+- `error.code`: `META_<code>` (erro da Graph), `TIMEOUT`, `SEND_FAILED`, `NO_PHONE`,
+  `INVALID_PHONE`, `DUPLICATE_PHONE` (mesmo número em dois usuários: envia uma vez),
+  `USER_NOT_FOUND` (id fora da org). Para reenviar só a quem falhou, repita com `userIds`.
+- Erros do canal: `404 CHANNEL_NOT_FOUND` · `409 CHANNEL_NOT_CONNECTED` ·
+  `409 NO_META_CHANNEL` · `409 CHANNEL_NOT_CONFIGURED`.
+
 ---
 
 ## 10. Canais & WhatsApp

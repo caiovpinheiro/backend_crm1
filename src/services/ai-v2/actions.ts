@@ -16,7 +16,7 @@ import { adaptMessageModelText } from "./message-adapt";
 import { MESSAGE_MODEL_REPEATED, lastV2ResetAt } from "./sent-materials";
 import { applyExistingTagToContact } from "@/services/tags";
 import { createDeal, updateDeal } from "@/services/deals";
-import { createActivity } from "@/services/activities";
+import { createAgentTask } from "./agent-task";
 import { randomUUID } from "node:crypto";
 
 import { metaClientFromConfig } from "@/lib/meta-whatsapp/client";
@@ -29,7 +29,8 @@ import {
 import { renderMessage, defaultFormatter } from "@/lib/ai-v2/message-render";
 import { recordV2KnowledgeGap } from "./onboarding";
 import { buildSurveyMessage, recordSurveyResponse } from "./survey";
-import { leadsHandoffOption, simpleHandoff } from "./handoff";
+import { simpleHandoff } from "./handoff";
+import { handoffRoutingOptions } from "./handoff-options";
 import type { V2LoadedContext } from "./context";
 import { traceStep } from "./trace";
 import { noteMessageChange } from "@/lib/cache/message-versions";
@@ -70,7 +71,7 @@ async function executeHandoff(action: V2Action, ctx: V2ActionContext): Promise<V
       contactId: ctx.contactId,
       dealId: ctx.dealId,
       destination,
-      leads: leadsHandoffOption(ctx.config),
+      ...handoffRoutingOptions(ctx.config),
       moveToStageId: ctx.config.handoff?.moveToStageId,
     });
     return { action, ok: true };
@@ -265,15 +266,18 @@ async function executeMoveStage(action: V2Action, ctx: V2ActionContext): Promise
 async function executeCreateActivity(action: V2Action, ctx: V2ActionContext): Promise<V2ActionResult> {
   if (!ctx.contactId) return { action, ok: false, error: "No contact" };
   const content = typeof action.content === "string" ? action.content : "";
-  const type = typeof action.activityType === "string" ? action.activityType : "NOTE";
+  if (!content.trim()) return { action, ok: false, error: "Missing content" };
   try {
-    const act = await createActivity({
-      content,
+    const act = await createAgentTask({
       contactId: ctx.contactId,
       dealId: ctx.dealId,
-      type: type as any,
-    } as any);
-    return { action, ok: true, activityId: (act as { id: string }).id };
+      agentUserId: ctx.agentUserId,
+      destination: ctx.config.handoff?.defaultDestination,
+      type: action.activityType,
+      defaultType: "NOTE",
+      content,
+    });
+    return { action, ok: true, activityId: act.id, ...(act.deduped ? { deduped: true } : {}) };
   } catch (err) {
     return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
   }

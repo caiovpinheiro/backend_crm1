@@ -1,0 +1,12 @@
+{
+  "id": "sac-218-encerramento-segura-pedido-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Modelo quer encerrar, mas a mensagem traz um pedido: segue aberto (Postgres real)",
+  "replays": "sac-018-encerramento-segura-pedido",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

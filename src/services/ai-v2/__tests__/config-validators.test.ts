@@ -549,3 +549,27 @@ describe("vocabulário do negócio", () => {
     expect(find(d2, "palavra_ignorada_composta").map((f) => f.evidence)).toEqual(["segunda via"]);
   });
 });
+
+describe("distribuição do departamento e o que transferir", () => {
+  it("padrão e opções coerentes não geram achado", () => {
+    const d = data({ agents: [agent("a", { config: { channelIds: ["ch-1"], handoff: { defaultDestination: { type: "department", id: DEPT }, departmentDistribution: "department", transferScope: "conversation_only" } } })] });
+    expect(codes(d)).toEqual([]);
+  });
+
+  it("por leads ligado: a opção do departamento não vale e avisa", () => {
+    const d = data({ agents: [agent("a", { config: { channelIds: ["ch-1"], handoff: { defaultDestination: { type: "department", id: DEPT }, departmentDistribution: "tag_only", leads: { enabled: true } } } })] });
+    expect(find(d, "distribuicao_departamento_com_leads")[0]).toMatchObject({ severity: "avisa", path: "handoff.departmentDistribution" });
+  });
+
+  it("só marcar o departamento + 'só a conversa': nada para trocar de dono, avisa", () => {
+    const d = data({ agents: [agent("a", { config: { channelIds: ["ch-1"], handoff: { defaultDestination: { type: "department", id: DEPT }, departmentDistribution: "tag_only", transferScope: "conversation_only" } } })] });
+    expect(find(d, "so_conversa_sem_distribuicao")).toHaveLength(1);
+  });
+
+  it("opção do departamento sem nenhum destino departamento: avisa que não vale", () => {
+    const d = data({ agents: [agent("a", { config: { channelIds: ["ch-1"], handoff: { defaultDestination: { type: "user", id: "u-1" }, departmentDistribution: "department" } } })] });
+    expect(find(d, "distribuicao_departamento_sem_departamento")).toHaveLength(1);
+    const ok = data({ agents: [agent("a", { config: { channelIds: ["ch-1"], handoff: { defaultDestination: { type: "user", id: "u-1" }, departmentDistribution: "department" }, themes: [{ id: "t1", name: "Troca", instructions: "x", handoffDestination: { type: "department", id: DEPT } }] } })] });
+    expect(find(ok, "distribuicao_departamento_sem_departamento")).toHaveLength(0);
+  });
+});

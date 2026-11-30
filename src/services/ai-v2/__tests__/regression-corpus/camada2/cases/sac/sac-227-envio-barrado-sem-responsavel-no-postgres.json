@@ -1,0 +1,12 @@
+{
+  "id": "sac-227-envio-barrado-sem-responsavel-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Envio barrado porque a conversa ficou sem responsável (Postgres real)",
+  "replays": "sac-027-envio-barrado-sem-responsavel",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

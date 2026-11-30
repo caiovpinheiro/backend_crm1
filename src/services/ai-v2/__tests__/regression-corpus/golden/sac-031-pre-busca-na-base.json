@@ -1,0 +1,96 @@
+[
+  {
+    "outcome": "reply",
+    "sentMessages": 1,
+    "handoff": null,
+    "closed": false,
+    "error": null,
+    "executedActions": [],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [],
+      "discarded": []
+    },
+    "tools": [
+      "knowledge_search"
+    ],
+    "offeredTools": [
+      "knowledge_search"
+    ],
+    "lookups": [
+      "searchV2Knowledge(docs=doc-reembolso,limit=5,minSimilarity=0)"
+    ],
+    "guards": [
+      "verificação: Checagem por modelo desligada na configuração — só as regras fixas conferiram a resposta"
+    ],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "regra",
+      "assunto",
+      "base",
+      "verificação",
+      "llm"
+    ],
+    "stage": "active",
+    "owner": "agente",
+    "profile": "support",
+    "promptSections": [
+      "# Tom de voz",
+      "# Regras globais",
+      "# Escopo",
+      "# Pedido de atendente",
+      "# Fontes",
+      "# Como escrever",
+      "# Procedimentos e listas",
+      "# Tamanho das respostas",
+      "# Emojis",
+      "# Data de hoje",
+      "# Dados do cliente para consulta interna",
+      "# Dados que você pode citar na resposta",
+      "# Trechos da base de conhecimento relacionados à mensagem",
+      "# Ferramentas de consulta",
+      "# Saída"
+    ],
+    "collectedKeys": [],
+    "onboarding": null,
+    "appliedRuleId": null,
+    "themeId": null,
+    "modelCalls": [
+      "consultas",
+      "principal"
+    ],
+    "defaultedCalls": [
+      "consultas"
+    ],
+    "facts": {
+      "source": "production",
+      "theme": {
+        "method": "none",
+        "themeId": null
+      },
+      "send": {
+        "sent": true,
+        "reason": null
+      },
+      "prefetch": {
+        "searchable": true,
+        "searched": true,
+        "reason": null,
+        "docCount": 1,
+        "found": 1
+      }
+    },
+    "effects": {
+      "handoffCalls": 0,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.update"
+      ]
+    },
+    "unscriptedCalls": []
+  }
+]

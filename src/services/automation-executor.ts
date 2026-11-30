@@ -142,6 +142,7 @@ import {
 import { activeConversationOnAccountWhere } from "@/services/conversations";
 import { noteMessageChange, noteMessageRowChange } from "@/lib/cache/message-versions";
 import { isWebchatChannelRef, isWebchatConversation } from "@/lib/webchat/outbound-guard";
+import { webhookHeaderEntries } from "@/lib/webhook-headers";
 
 const log = getLogger("automation");
 
@@ -4825,7 +4826,8 @@ export async function executeStep(
       const rawUrl = readString(cfg, "url");
       if (!rawUrl) throw new Error("webhook: url obrigatória");
       const method = (readString(cfg, "method") ?? "POST").toUpperCase();
-      const headers = asRecord(cfg["headers"]) ?? {};
+      // Lista `[{key,value}]` (formato da tela) ou objeto (legado) — ver webhook-headers.ts.
+      const headerEntries = webhookHeaderEntries(cfg["headers"]);
 
       // Root pra resolver os tokens {{...}} do body/headers/params custom.
       // Produtos do negócio (`{{dealProduct.*}}`) só são lidos quando algum
@@ -4837,8 +4839,12 @@ export async function executeStep(
       };
 
       const h = new Headers({ "Content-Type": "application/json" });
-      for (const [k, v] of Object.entries(headers)) {
-        if (typeof v === "string") h.set(k, interpolateWebhookString(v, root));
+      for (const [k, v] of headerEntries) {
+        try {
+          h.set(k, interpolateWebhookString(v, root));
+        } catch {
+          // nome/valor inválido para HTTP (ex.: acento no nome): ignora este header, não derruba o passo
+        }
       }
 
       // Interpola URL (tokens em path/query já digitados pelo operador).

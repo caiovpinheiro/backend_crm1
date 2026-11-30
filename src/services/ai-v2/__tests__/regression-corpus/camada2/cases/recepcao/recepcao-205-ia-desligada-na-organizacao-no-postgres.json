@@ -1,0 +1,12 @@
+{
+  "id": "recepcao-205-ia-desligada-na-organizacao-no-postgres",
+  "layer": 2,
+  "operation": "recepcao",
+  "title": "Atendimento por IA desligado na organização (Postgres real)",
+  "replays": "recepcao-005-ia-desligada-na-organizacao",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}
