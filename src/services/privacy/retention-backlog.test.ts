@@ -5,12 +5,23 @@ const h = vi.hoisted(() => ({
   executeRaw: vi.fn(),
   missing: new Set<string>(),
   timeout: new Set<string>(),
+  denied: new Set<string>(),
+  deniedAtQuery: new Set<string>(),
+  txFails: new Set<string>(),
+  current: "",
 }));
 
 vi.mock("@/lib/prisma-base", () => ({
   prismaBase: {
-    $transaction: (fn: (tx: unknown) => unknown) =>
-      fn({ $queryRawUnsafe: h.queryRaw, $executeRawUnsafe: h.executeRaw }),
+    $transaction: async (fn: (tx: unknown) => unknown) => {
+      // Falha de conexão/abertura da transação (antes de qualquer SQL).
+      const next = h.txFails.values().next();
+      if (!next.done && h.current === "") {
+        h.txFails.delete(next.value);
+        throw new Error("Can't reach database server");
+      }
+      return fn({ $queryRawUnsafe: h.queryRaw, $executeRawUnsafe: h.executeRaw });
+    },
   },
 }));
 
@@ -26,13 +37,18 @@ beforeEach(() => {
   h.executeRaw.mockReset().mockResolvedValue(0);
   h.missing.clear();
   h.timeout.clear();
+  h.denied.clear();
+  h.deniedAtQuery.clear();
+  h.txFails.clear();
+  h.current = "";
   h.queryRaw.mockImplementation(async (sql: string, arg: unknown) => {
     if (sql.includes("to_regclass")) {
       const table = String(arg).replace(/"/g, "");
-      return [{ exists: !h.missing.has(table), est: 1000n }];
+      return [{ exists: !h.missing.has(table), est: 1000n, estAt: new Date("2026-11-29T03:00:00Z"), role: "crm_app", canRead: !h.denied.has(table) }];
     }
     const table = sql.match(/FROM "([^"]+)"/)?.[1] ?? "";
     if (h.timeout.has(table)) throw new Error("canceling statement due to statement timeout");
+    if (h.deniedAtQuery.has(table)) throw new Error("permission denied for table x (42501)");
     return [{ n: 7n }];
   });
 });
@@ -61,11 +77,48 @@ describe("retention-backlog (E0.5a, só contagem)", () => {
     const now = new Date("2026-11-30T06:00:00.000Z");
     const rows = await countRetentionBacklog({ now, timeoutMs: 5_000 });
     const by = new Map(rows.map((r) => [r.table, r]));
-    expect(by.get("ai_v2_scheduled_sends")).toMatchObject({ overdue: 7, estRows: 1000, days: 120, status: "provisorio" });
+    expect(by.get("ai_v2_scheduled_sends")).toMatchObject({
+      overdue: 7,
+      estRows: 1000,
+      estAt: "2026-11-29T03:00:00.000Z",
+      role: "crm_app",
+      days: 120,
+      status: "provisorio",
+    });
+    expect(typeof by.get("ai_v2_scheduled_sends")?.durationMs).toBe("number");
     expect(by.get("ai_v2_scheduled_sends")?.cutoff).toBe("2026-08-02T06:00:00.000Z");
     expect(by.get("ai_simple_voice_usage")).toMatchObject({ overdue: null, skipped: "ausente" });
     expect(by.get("automation_logs")).toMatchObject({ overdue: null, skipped: "timeout" });
-    expect(h.executeRaw.mock.calls.every(([sql]) => String(sql) === "SET LOCAL statement_timeout = 5000")).toBe(true);
     expect(rows).toHaveLength(backlogTargets().length);
+  });
+
+  it("toda transação abre READ ONLY e só emite SELECT ou SET", async () => {
+    await countRetentionBacklog({ timeoutMs: 5_000 });
+    const exec = h.executeRaw.mock.calls.map(([sql]) => String(sql));
+    expect(exec.filter((s) => s === "SET TRANSACTION READ ONLY")).toHaveLength(backlogTargets().length);
+    expect(exec.every((s) => s === "SET TRANSACTION READ ONLY" || s === "SET LOCAL statement_timeout = 5000")).toBe(true);
+    expect(h.queryRaw.mock.calls.every(([sql]) => /^\s*SELECT\b/.test(String(sql)))).toBe(true);
+  });
+
+  it("sem permissão (catálogo ou erro 42501): marca sem_acesso e segue", async () => {
+    h.denied.add("meta_webhook_events");
+    h.deniedAtQuery.add("ai_agent_runs");
+    const rows = await countRetentionBacklog();
+    const by = new Map(rows.map((r) => [r.table, r]));
+    expect(by.get("meta_webhook_events")).toMatchObject({ overdue: null, skipped: "sem_acesso", role: "crm_app" });
+    expect(by.get("ai_agent_runs")).toMatchObject({ overdue: null, skipped: "sem_acesso" });
+    expect(by.get("automation_logs")?.overdue).toBe(7);
+  });
+
+  it("falha ao abrir a transação numa tabela não interrompe as seguintes", async () => {
+    h.txFails.add("primeira");
+    const rows = await countRetentionBacklog();
+    expect(rows[0]).toMatchObject({ overdue: null, skipped: "erro" });
+    expect(rows.slice(1).every((r) => r.overdue === 7)).toBe(true);
+  });
+
+  it("canário: `only` restringe às tabelas pedidas", async () => {
+    const rows = await countRetentionBacklog({ only: ["automation_logs"] });
+    expect(rows.map((r) => r.table)).toEqual(["automation_logs"]);
   });
 });

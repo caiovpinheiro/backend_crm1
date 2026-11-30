@@ -33,8 +33,11 @@
  *                                   = 300 mil linhas; a tabela ganha ~120
  *                                   mil por dia)
  *   DB_RETENTION_WORKER_PAUSE_MS    pausa entre lotes (250)
- *   DB_RETENTION_BACKLOG_COUNT      "0" desliga a contagem de linhas além do
- *                                   prazo (E0.5a; default ligada)
+ *   DB_RETENTION_BACKLOG_COUNT      "1" LIGA a contagem de linhas além do
+ *                                   prazo (E0.5a). Default DESLIGADA: chave de
+ *                                   ativação, ligada só com ordem do dono.
+ *   DB_RETENTION_BACKLOG_TABLES     canário: só estas tabelas (vírgula);
+ *                                   vazio = todos os alvos do registro
  *   DB_RETENTION_BACKLOG_TIMEOUT_MS teto por contagem (20000)
  *
  * Contagem além do prazo (E0.5a)
@@ -66,8 +69,16 @@ function envInt(name: string, fallback: number, min: number, max: number): numbe
   return Math.min(Math.max(n, min), max);
 }
 
+/** Chave de ativação (§2.1): desligada por padrão; só `"1"` liga. */
 export function isBacklogCountEnabled(): boolean {
-  return (process.env.DB_RETENTION_BACKLOG_COUNT ?? "1").trim() !== "0";
+  return (process.env.DB_RETENTION_BACKLOG_COUNT ?? "").trim() === "1";
+}
+
+function backlogTables(): string[] {
+  return (process.env.DB_RETENTION_BACKLOG_TABLES ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
 }
 
 export function isDbRetentionWorkerEnabled(): boolean {
@@ -148,15 +159,37 @@ export async function runDbRetentionTick(now: Date = new Date()): Promise<Retent
 async function logRetentionBacklog(): Promise<BacklogRow[] | undefined> {
   if (!isBacklogCountEnabled()) return undefined;
   try {
+    const startedAt = Date.now();
     const rows = await countRetentionBacklog({
       timeoutMs: envInt("DB_RETENTION_BACKLOG_TIMEOUT_MS", 20_000, 1_000, 120_000),
+      only: backlogTables(),
     });
     for (const b of rows) {
       log.info(
-        { table: b.table, status: b.status, days: b.days, cutoff: b.cutoff, overdue: b.overdue, estRows: b.estRows, skipped: b.skipped },
+        {
+          table: b.table,
+          status: b.status,
+          days: b.days,
+          cutoff: b.cutoff,
+          overdue: b.overdue,
+          estRows: b.estRows,
+          estAt: b.estAt,
+          role: b.role,
+          durationMs: b.durationMs,
+          skipped: b.skipped,
+        },
         `[db-retention] fora do prazo ${b.table}: ${b.overdue ?? b.skipped}`,
       );
     }
+    log.info(
+      {
+        tables: rows.length,
+        counted: rows.filter((r) => r.overdue !== null).length,
+        skipped: rows.filter((r) => r.skipped).length,
+        totalMs: Date.now() - startedAt,
+      },
+      "[db-retention] contagem fora do prazo concluída",
+    );
     return rows;
   } catch (err) {
     log.warn(

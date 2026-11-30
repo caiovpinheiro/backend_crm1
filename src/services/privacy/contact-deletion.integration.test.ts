@@ -336,4 +336,23 @@ describe.skipIf(!ENABLED)("exclusão de contato sintético (E0.5a, Postgres loca
     if (process.env.PRIVACY_SYNTHETIC_REPORT) writeFileSync(process.env.PRIVACY_SYNTHETIC_REPORT, report);
     expect(mismatches, report).toEqual([]);
   }, 60_000);
+
+  it("contagem além do prazo roda no Postgres real, só leitura", async () => {
+    const { countRetentionBacklog, backlogTargets } = await import("@/services/privacy/retention-backlog");
+    const rows = await countRetentionBacklog({ timeoutMs: 5_000 });
+    expect(rows).toHaveLength(backlogTargets().length);
+    const prodOnly = new Set(CONTACT_DATA_REGISTRY.filter((e) => e.origin === "manual_producao").map((e) => e.table));
+    for (const r of rows) {
+      if (prodOnly.has(r.table)) expect(r.skipped, r.table).toBe("ausente");
+      else expect([r.table, r.skipped, typeof r.overdue]).toEqual([r.table, undefined, "number"]);
+    }
+    // A transação da contagem é READ ONLY: uma escrita nela falha no banco.
+    const { prismaBase } = await import("@/lib/prisma-base");
+    await expect(
+      prismaBase.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(`SET TRANSACTION READ ONLY`);
+        await tx.$executeRawUnsafe(`DELETE FROM "automation_logs" WHERE false`);
+      }),
+    ).rejects.toThrow(/read-only transaction/);
+  }, 60_000);
 });

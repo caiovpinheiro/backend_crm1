@@ -29,9 +29,17 @@ export type BacklogRow = {
   cutoff: string;
   /** Linhas com a coluna de data anterior ao corte; `null` = pulada. */
   overdue: number | null;
-  /** Estimativa de linhas da tabela (`reltuples`); `null` se desconhecida. */
+  /**
+   * Estimativa de linhas da tabela (`pg_class.reltuples`), NÃO contagem:
+   * vale o último ANALYZE/autovacuum (`estAt`). `null` se desconhecida.
+   */
   estRows: number | null;
-  skipped?: "ausente" | "timeout" | "erro";
+  /** Último ANALYZE (manual ou automático) que atualizou a estimativa. */
+  estAt: string | null;
+  /** Papel do banco que contou (`current_user`). */
+  role: string | null;
+  durationMs: number;
+  skipped?: "ausente" | "sem_acesso" | "timeout" | "erro";
 };
 
 const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -80,6 +88,8 @@ function quoteLiteral(s: string): string {
 
 export type BacklogOptions = {
   targets?: BacklogTarget[];
+  /** Só estas tabelas (canário). Vazio/ausente = todos os alvos. */
+  only?: string[];
   /** Teto por contagem (ms). Default 20 s. */
   timeoutMs?: number;
   now?: Date;
@@ -87,7 +97,8 @@ export type BacklogOptions = {
 
 /** Conta as linhas além do prazo. Nunca lança por tabela: marca `skipped`. */
 export async function countRetentionBacklog(opts: BacklogOptions = {}): Promise<BacklogRow[]> {
-  const targets = opts.targets ?? backlogTargets();
+  const all = opts.targets ?? backlogTargets();
+  const targets = opts.only?.length ? all.filter((t) => opts.only!.includes(t.table)) : all;
   const timeoutMs = Math.max(1_000, Math.floor(opts.timeoutMs ?? 20_000));
   const now = opts.now ?? new Date();
   const out: BacklogRow[] = [];
@@ -103,26 +114,43 @@ export async function countRetentionBacklog(opts: BacklogOptions = {}): Promise<
       days: t.retention.days,
       cutoff: cutoff.toISOString(),
     };
+    const started = Date.now();
     try {
       const result = await prismaBase.$transaction(async (tx) => {
+        // Transação só de leitura: qualquer escrita acidental falha no banco.
+        // raw-sql-revisado: SET TRANSACTION READ ONLY, sem dado de cliente
+        await tx.$executeRawUnsafe(`SET TRANSACTION READ ONLY`);
         // raw-sql-revisado: catálogo, sem dado de cliente; nome da tabela é constante do registro
-        const meta = await tx.$queryRawUnsafe<{ exists: boolean; est: bigint | null }[]>(
+        const meta = await tx.$queryRawUnsafe<
+          { exists: boolean; est: bigint | null; estAt: Date | null; role: string; canRead: boolean | null }[]
+        >(
           `SELECT to_regclass($1) IS NOT NULL AS exists,
-                  (SELECT c.reltuples::bigint FROM pg_class c WHERE c.oid = to_regclass($1)) AS est`,
+                  (SELECT c.reltuples::bigint FROM pg_class c WHERE c.oid = to_regclass($1)) AS est,
+                  (SELECT GREATEST(s.last_analyze, s.last_autoanalyze) FROM pg_stat_user_tables s WHERE s.relid = to_regclass($1)) AS "estAt",
+                  current_user::text AS role,
+                  CASE WHEN to_regclass($1) IS NULL THEN NULL ELSE has_table_privilege(to_regclass($1), 'SELECT') END AS "canRead"`,
           `"${t.table}"`,
         );
-        if (!meta[0]?.exists) return { overdue: null, estRows: null, skipped: "ausente" as const };
+        const m = meta[0];
+        const est = m?.est === null || m?.est === undefined ? null : Number(m.est);
+        const info = {
+          estRows: est !== null && est >= 0 ? est : null,
+          estAt: m?.estAt ? new Date(m.estAt).toISOString() : null,
+          role: m?.role ?? null,
+        };
+        if (!m?.exists) return { ...info, overdue: null, skipped: "ausente" as const };
+        if (m.canRead === false) return { ...info, overdue: null, skipped: "sem_acesso" as const };
         // raw-sql-revisado: SET LOCAL do teto de tempo, só nesta transação
         await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = ${timeoutMs}`);
         // raw-sql-revisado: contagem agregada entre organizações, sem dado de cliente; identificadores constantes do registro
         const rows = await tx.$queryRawUnsafe<{ n: bigint }[]>(overdueSql(t), cutoff);
-        const est = meta[0].est === null ? null : Number(meta[0].est);
-        return { overdue: Number(rows[0]?.n ?? 0), estRows: est !== null && est >= 0 ? est : null };
+        return { ...info, overdue: Number(rows[0]?.n ?? 0) };
       });
-      out.push({ ...base, ...result });
+      out.push({ ...base, ...result, durationMs: Date.now() - started });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      out.push({ ...base, overdue: null, estRows: null, skipped: /statement timeout|57014/i.test(msg) ? "timeout" : "erro" });
+      const skipped = /statement timeout|57014/i.test(msg) ? "timeout" : /permission denied|42501/i.test(msg) ? "sem_acesso" : "erro";
+      out.push({ ...base, overdue: null, estRows: null, estAt: null, role: null, durationMs: Date.now() - started, skipped });
     }
   }
   return out;
