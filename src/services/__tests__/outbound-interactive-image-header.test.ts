@@ -33,6 +33,7 @@ const h = vi.hoisted(() => {
     uploadMedia: vi.fn(),
     sendInteractiveButtons: vi.fn(),
     readStored: vi.fn(),
+    assertSafeOutboundUrl: vi.fn(),
   };
 });
 
@@ -70,6 +71,7 @@ vi.mock("@/lib/storage/read-for-send", async (orig) => ({
   ...(await orig<typeof import("@/lib/storage/read-for-send")>()),
   readStoredMediaForSend: h.readStored,
 }));
+vi.mock("@/lib/safe-outbound-url", () => ({ assertSafeOutboundUrl: h.assertSafeOutboundUrl }));
 vi.mock("@/lib/queue", () => ({ enqueueMetaOutbound: h.enqueueMetaOutbound }));
 vi.mock("@/lib/outbound-channel", () => ({ resolveOutboundChannel: h.resolveOutboundChannel }));
 vi.mock("@/lib/send-whatsapp", () => ({
@@ -176,6 +178,7 @@ beforeEach(() => {
   h.sendInteractiveButtons.mockResolvedValue({ messages: [{ id: "wamid.9" }] });
   h.uploadMedia.mockResolvedValue("m1");
   h.readStored.mockResolvedValue({ buffer: Buffer.from("img"), mimeType: "image/jpeg", fileName: "a.jpg" });
+  h.assertSafeOutboundUrl.mockResolvedValue(undefined);
 });
 
 const base = {
@@ -215,6 +218,49 @@ describe("sendInteractiveButtonsToConversation — imagem no cabeçalho", () => 
     expect(out.ok).toBe(true);
     expect(h.readStored).not.toHaveBeenCalled();
     expect(h.uploadMedia).not.toHaveBeenCalled();
+    expect(h.sendInteractiveButtons.mock.calls[0]![3]).toBeUndefined();
+  });
+
+  it("imagem https externa segura: envia { imageLink } sem ler/subir, gravando a URL como mídia", async () => {
+    const url = "https://cdn.example.com/produtos/p.jpg";
+    const out = await withOrg(ORG, () => sendInteractiveButtonsToConversation({ ...base, headerImageUrl: url }));
+    expect(out.ok).toBe(true);
+    expect(h.assertSafeOutboundUrl).toHaveBeenCalledWith(url);
+    expect(h.readStored).not.toHaveBeenCalled();
+    expect(h.uploadMedia).not.toHaveBeenCalled();
+    expect(h.sendInteractiveButtons.mock.calls[0]![3]).toEqual({ imageLink: url });
+    expect(createdMessageData().mediaUrl).toBe(url);
+  });
+
+  it("imagem https externa bloqueada (SSRF): envia sem cabeçalho e retorna ok", async () => {
+    h.assertSafeOutboundUrl.mockRejectedValue(new Error("webhook: destino interno/privado bloqueado"));
+    const out = await withOrg(ORG, () =>
+      sendInteractiveButtonsToConversation({ ...base, headerImageUrl: "https://intranet.example.com/p.jpg" }),
+    );
+    expect(out.ok).toBe(true);
+    expect(h.sendInteractiveButtons.mock.calls[0]![3]).toBeUndefined();
+    expect(createdMessageData()).not.toHaveProperty("mediaUrl");
+  });
+
+  it("imagem http (não https) externa: envia sem cabeçalho", async () => {
+    const out = await withOrg(ORG, () =>
+      sendInteractiveButtonsToConversation({ ...base, headerImageUrl: "http://cdn.example.com/p.jpg" }),
+    );
+    expect(out.ok).toBe(true);
+    expect(h.assertSafeOutboundUrl).not.toHaveBeenCalled();
+    expect(h.sendInteractiveButtons.mock.calls[0]![3]).toBeUndefined();
+  });
+
+  it("storage de outra org em URL absoluta https continua rejeitado (não vira link)", async () => {
+    const out = await withOrg(ORG, () =>
+      sendInteractiveButtonsToConversation({
+        ...base,
+        headerImageUrl: "https://crm.example.com/api/storage/org-b/attachments/a.jpg",
+      }),
+    );
+    expect(out.ok).toBe(true);
+    expect(h.assertSafeOutboundUrl).not.toHaveBeenCalled();
+    expect(h.readStored).not.toHaveBeenCalled();
     expect(h.sendInteractiveButtons.mock.calls[0]![3]).toBeUndefined();
   });
 });
