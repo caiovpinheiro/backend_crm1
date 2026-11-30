@@ -1,0 +1,12 @@
+{
+  "id": "sac-228-checagem-por-modelo-aprova-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Checagem por modelo (padrão do motor) não aponta nada: resposta sai (Postgres real)",
+  "replays": "sac-028-checagem-por-modelo-aprova",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

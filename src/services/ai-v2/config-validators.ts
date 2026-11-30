@@ -608,6 +608,25 @@ function validateTeamClosures(c: V2AgentConfig, now: Date, add: (f: Omit<Validat
   });
 }
 
+/** Distribuição do departamento e "o que transferir": opção que nunca é usada. */
+function validateDepartmentHandoff(c: V2AgentConfig, add: (f: Omit<ValidationFinding, "agentId">) => void): void {
+  const h = c.handoff;
+  if (!h) return;
+  const mode = h.departmentDistribution ?? "org";
+  const scope = h.transferScope ?? "follow_department";
+  if (h.leads?.enabled && mode !== "org") {
+    add({ code: "distribuicao_departamento_com_leads", severity: "avisa", path: "handoff.departmentDistribution", message: `Distribuição por leads está ligada: a opção "${mode === "department" ? "distribuir no departamento" : "só marcar o departamento"}" não vale neste agente.` });
+  }
+  if (mode === "tag_only" && scope === "conversation_only" && !h.leads?.enabled) {
+    add({ code: "so_conversa_sem_distribuicao", severity: "avisa", path: "handoff.transferScope", message: "Só marcar o departamento não distribui nada: \"só a conversa\" não muda o que acontece com o negócio." });
+  }
+  const dests: V2Destination[] = [h.defaultDestination, ...((c.themes ?? []).map((t) => t.handoffDestination).filter(Boolean) as V2Destination[])];
+  const anyDepartment = dests.some((d) => d?.type === "department");
+  if ((mode !== "org" || scope !== "follow_department") && !anyDepartment) {
+    add({ code: "distribuicao_departamento_sem_departamento", severity: "avisa", path: "handoff.departmentDistribution", message: "A distribuição do departamento e o \"o que transferir\" só valem quando o destino é um departamento, e nenhum destino deste agente é." });
+  }
+}
+
 /** Lembretes antes de encerrar: o que sai depois do encerramento nunca é enviado. */
 function validateFollowUps(c: V2AgentConfig, add: (f: Omit<ValidationFinding, "agentId">) => void): void {
   const cfg = c.inactivity;
@@ -903,6 +922,7 @@ export function validateAgentConfig(agentId: string, data: ConfigValidationData)
   validateNotices(agent.config, data.now ?? new Date(), add);
   validateTeamClosures(agent.config, data.now ?? new Date(), add);
   validateFollowUps(agent.config, add);
+  validateDepartmentHandoff(agent.config, add);
   validateAgenda(agent.config, add);
   validateVocabulary(agent.config, add);
   validateFields(agent.config, add);

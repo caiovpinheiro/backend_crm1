@@ -1,0 +1,12 @@
+{
+  "id": "sac-229-checagem-segunda-leitura-descarta-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Checagem por modelo aponta, a segunda leitura não confirma: resposta sai (Postgres real)",
+  "replays": "sac-029-checagem-segunda-leitura-descarta",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

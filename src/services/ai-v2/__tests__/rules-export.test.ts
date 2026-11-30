@@ -177,3 +177,32 @@ describe("exportação das regras — ficha", () => {
     expect(c.media.audio.action).toBe("handoff");
   });
 });
+
+describe("exportação das regras — distribuição do departamento", () => {
+  const md = (handoff: Record<string, unknown> = {}) =>
+    buildAgentRulesMarkdown({
+      config: cfg({ handoff: { defaultDestination: { type: "department", id: "dep-1" }, message: "Vou transferir.", ...handoff } }),
+      names,
+      agentName: "Agente",
+      agentId: "ag-self",
+      version: "rascunho",
+      generatedAt: new Date("2026-11-30T12:00:00Z"),
+    });
+
+  it("padrão: a da organização e segue o departamento", () => {
+    const out = md();
+    expect(out).toContain("- Distribuição no departamento: a da organização (como sempre)");
+    expect(out).toContain("- O que a transferência leva: segue o departamento");
+  });
+
+  it("própria do departamento e só a conversa", () => {
+    const out = md({ departmentDistribution: "department", transferScope: "conversation_only" });
+    expect(out).toContain("própria do departamento: distribui entre as pessoas dele mesmo com a distribuição da organização desligada");
+    expect(out).toContain("só a conversa (negócio e contato ficam com o dono atual)");
+  });
+
+  it("só marca; e por leads ligado avisa que a opção não vale", () => {
+    expect(md({ departmentDistribution: "tag_only" })).toContain("só marca o departamento, sem distribuir");
+    expect(md({ departmentDistribution: "tag_only", leads: { enabled: true } })).toContain("(não vale: a distribuição por leads está ligada)");
+  });
+});

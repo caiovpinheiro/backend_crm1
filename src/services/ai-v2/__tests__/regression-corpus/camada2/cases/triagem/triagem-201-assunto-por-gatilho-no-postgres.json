@@ -1,0 +1,12 @@
+{
+  "id": "triagem-201-assunto-por-gatilho-no-postgres",
+  "layer": 2,
+  "operation": "triagem",
+  "title": "Palavra do assunto escolhe o assunto (Postgres real)",
+  "replays": "triagem-001-assunto-por-gatilho",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

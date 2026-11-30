@@ -1,0 +1,118 @@
+{
+  "id": "sac-034-duvida-continuacao-e-encerramento",
+  "layer": 1,
+  "operation": "sac",
+  "agent": "SAC Exemplo",
+  "title": "Dúvida, pergunta de continuação e encerramento na mesma conversa",
+  "covers": [
+    "resposta:modelo",
+    "encerramento:concluded",
+    "etapa:closed"
+  ],
+  "agentConfig": {
+    "tone": "Cordial e direto",
+    "globalRules": [
+      "Responda só com o que estiver nas fontes."
+    ],
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "ask_identification"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "department",
+        "id": "depto-atendimento"
+      },
+      "message": "Vou chamar alguém da equipe.",
+      "humanRequestKeywords": [
+        "atendente"
+      ]
+    },
+    "groundingCheck": "rules",
+    "enabledTools": [
+      "knowledge_search"
+    ]
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Plano Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [
+    {
+      "from": "cliente",
+      "text": "Oi, bom dia",
+      "minutesAgo": 6
+    },
+    {
+      "from": "agente",
+      "text": "Bom dia! Como posso ajudar?",
+      "minutesAgo": 5
+    }
+  ],
+  "turns": [
+    {
+      "message": "Como faço para trocar a forma de pagamento?",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Na área do cliente, em Pagamentos, escolha Alterar forma de pagamento.",
+              "reason": "pagamento"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "stage": "active"
+      }
+    },
+    {
+      "message": "E a troca vale já para a próxima fatura?",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Isso eu não tenho aqui. Posso chamar a equipe para confirmar?",
+              "reason": "sem fonte"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "handoff": false
+      }
+    },
+    {
+      "message": "Não precisa, era só isso",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Combinado! Até mais.",
+              "concluded": true,
+              "reason": "encerrou"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "close",
+        "closed": true,
+        "stage": "closed"
+      }
+    }
+  ]
+}

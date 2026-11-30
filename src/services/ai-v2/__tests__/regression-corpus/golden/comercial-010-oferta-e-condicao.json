@@ -1,0 +1,192 @@
+[
+  {
+    "outcome": "reply",
+    "sentMessages": 2,
+    "handoff": null,
+    "closed": false,
+    "error": null,
+    "executedActions": [
+      "send_message_model"
+    ],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [
+        "send_message_model(modelId=modelo-condicao)"
+      ],
+      "discarded": []
+    },
+    "tools": [],
+    "offeredTools": [
+      "search_products"
+    ],
+    "lookups": [
+      "findV2ProductsNamedIn(allowedIds=produto-1)",
+      "findV2ProductsNamedIn(allowedIds=produto-1)",
+      "findV2ProductsNamedIn(allowedIds=produto-1)",
+      "findV2ProductsNamedIn(allowedIds=produto-1)"
+    ],
+    "guards": [
+      "verificação: Checagem por modelo desligada na configuração — só as regras fixas conferiram a resposta"
+    ],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "regra",
+      "assunto",
+      "base",
+      "verificação",
+      "llm",
+      "ações"
+    ],
+    "stage": "active",
+    "owner": "agente",
+    "profile": "sales",
+    "promptSections": [
+      "# Tom de voz",
+      "# Escopo",
+      "# Pedido de atendente",
+      "# Fontes",
+      "# Como escrever",
+      "# Jeito de conversar (venda consultiva)",
+      "# Procedimentos e listas",
+      "# Tamanho das respostas",
+      "# Emojis",
+      "# Data de hoje",
+      "# Dados do cliente para consulta interna",
+      "# Dados que você pode citar na resposta",
+      "# O que você já sabe da pessoa",
+      "# Perguntas que você já fez nesta conversa",
+      "# Ferramentas de consulta",
+      "# Ações que você pode fazer",
+      "# Saída"
+    ],
+    "collectedKeys": [],
+    "onboarding": null,
+    "appliedRuleId": null,
+    "themeId": null,
+    "modelCalls": [
+      "principal"
+    ],
+    "defaultedCalls": [],
+    "facts": {
+      "source": "production",
+      "theme": {
+        "method": "none",
+        "themeId": null
+      },
+      "send": {
+        "sent": true,
+        "reason": null
+      },
+      "prefetch": {
+        "searchable": true,
+        "searched": false,
+        "reason": "no_docs",
+        "docCount": 0,
+        "found": 0
+      }
+    },
+    "effects": {
+      "handoffCalls": 0,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.update"
+      ]
+    },
+    "unscriptedCalls": []
+  },
+  {
+    "outcome": "reply",
+    "sentMessages": 1,
+    "handoff": null,
+    "closed": false,
+    "error": null,
+    "executedActions": [],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [],
+      "discarded": []
+    },
+    "tools": [],
+    "offeredTools": [
+      "search_products"
+    ],
+    "lookups": [
+      "findV2ProductsNamedIn(allowedIds=produto-1)",
+      "findV2ProductsNamedIn(allowedIds=produto-1)"
+    ],
+    "guards": [],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "regra",
+      "assunto",
+      "base",
+      "llm"
+    ],
+    "stage": "active",
+    "owner": "agente",
+    "profile": "sales",
+    "promptSections": [
+      "# Tom de voz",
+      "# Escopo",
+      "# Pedido de atendente",
+      "# Fontes",
+      "# Como escrever",
+      "# Jeito de conversar (venda consultiva)",
+      "# Procedimentos e listas",
+      "# Tamanho das respostas",
+      "# Emojis",
+      "# Data de hoje",
+      "# Dados do cliente para consulta interna",
+      "# Dados que você pode citar na resposta",
+      "# O que você já sabe da pessoa",
+      "# Perguntas que você já fez nesta conversa",
+      "# Ferramentas de consulta",
+      "# Ações que você pode fazer",
+      "# Saída"
+    ],
+    "collectedKeys": [
+      "preferencia"
+    ],
+    "onboarding": null,
+    "appliedRuleId": null,
+    "themeId": null,
+    "modelCalls": [
+      "principal"
+    ],
+    "defaultedCalls": [],
+    "facts": {
+      "source": "production",
+      "theme": {
+        "method": "none",
+        "themeId": null
+      },
+      "send": {
+        "sent": true,
+        "reason": null
+      },
+      "prefetch": {
+        "searchable": true,
+        "searched": false,
+        "reason": "no_docs",
+        "docCount": 0,
+        "found": 0
+      }
+    },
+    "effects": {
+      "handoffCalls": 0,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.update"
+      ]
+    },
+    "unscriptedCalls": []
+  }
+]

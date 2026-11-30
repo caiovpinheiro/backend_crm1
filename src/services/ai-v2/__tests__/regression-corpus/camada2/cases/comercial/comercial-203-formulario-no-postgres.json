@@ -1,0 +1,12 @@
+{
+  "id": "comercial-203-formulario-no-postgres",
+  "layer": 2,
+  "operation": "comercial",
+  "title": "Envia o formulário liberado e descarta o não liberado (Postgres real)",
+  "replays": "comercial-003-formulario",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

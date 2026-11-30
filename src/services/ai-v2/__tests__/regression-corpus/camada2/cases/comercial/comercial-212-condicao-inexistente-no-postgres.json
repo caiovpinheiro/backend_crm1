@@ -1,0 +1,12 @@
+{
+  "id": "comercial-212-condicao-inexistente-no-postgres",
+  "layer": 2,
+  "operation": "comercial",
+  "title": "Modelo inventa um desconto que não está nas fontes: a conferência reescreve (Postgres real)",
+  "replays": "comercial-012-condicao-inexistente",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

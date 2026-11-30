@@ -1,0 +1,13 @@
+{
+  "id": "sac-233-teto-de-tokens-ontem-nao-conta-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Uso de ontem não conta no teto diário: responde normalmente (Postgres real)",
+  "replays": "sac-033-teto-de-tokens-ontem-nao-conta",
+  "components": [
+    "banco",
+    "estado",
+    "teto-de-custo"
+  ],
+  "allowedDifferences": []
+}

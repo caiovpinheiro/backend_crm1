@@ -1,0 +1,12 @@
+{
+  "id": "retencao-207-motivo-oferta-e-permanencia-no-postgres",
+  "layer": 2,
+  "operation": "retencao",
+  "title": "Pede cancelamento, recebe a oferta liberada e decide ficar: encerra (Postgres real)",
+  "replays": "retencao-007-motivo-oferta-e-permanencia",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}
