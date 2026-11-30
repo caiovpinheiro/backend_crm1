@@ -33,10 +33,23 @@
  *                                   = 300 mil linhas; a tabela ganha ~120
  *                                   mil por dia)
  *   DB_RETENTION_WORKER_PAUSE_MS    pausa entre lotes (250)
+ *   DB_RETENTION_BACKLOG_COUNT      "0" desliga a contagem de linhas além do
+ *                                   prazo (E0.5a; default ligada)
+ *   DB_RETENTION_BACKLOG_TIMEOUT_MS teto por contagem (20000)
+ *
+ * Contagem além do prazo (E0.5a)
+ * ──────────────────────────────
+ * Depois do expurgo, na mesma rodada, conta por tabela as linhas mais velhas
+ * que o prazo de cada alvo do registro de dado de contato
+ * (`services/privacy/contact-data-registry.ts`), declarado ou provisório, e
+ * loga `[db-retention] fora do prazo`. Só `SELECT count(*)`: não apaga nada
+ * e não muda quais tabelas o expurgo apaga. Falha na contagem não afeta o
+ * expurgo.
  */
 import { cache } from "@/lib/cache";
 import { getLogger } from "@/lib/logger";
 import { runDbRetention, type RetentionRun } from "@/services/db-retention";
+import { countRetentionBacklog, type BacklogRow } from "@/services/privacy/retention-backlog";
 
 const log = getLogger("db-retention-sweeper");
 
@@ -51,6 +64,10 @@ function envInt(name: string, fallback: number, min: number, max: number): numbe
   const n = raw ? Number.parseInt(raw, 10) : Number.NaN;
   if (!Number.isFinite(n)) return fallback;
   return Math.min(Math.max(n, min), max);
+}
+
+export function isBacklogCountEnabled(): boolean {
+  return (process.env.DB_RETENTION_BACKLOG_COUNT ?? "1").trim() !== "0";
 }
 
 export function isDbRetentionWorkerEnabled(): boolean {
@@ -85,7 +102,7 @@ export function retentionClaimKey(now: Date): string {
 
 export type RetentionTickResult =
   | { ran: false; reason: "disabled" | "outside-window" | "claimed-elsewhere" }
-  | { ran: true; run: RetentionRun };
+  | { ran: true; run: RetentionRun; backlog?: BacklogRow[] };
 
 /**
  * Um tick. Exportado para teste e para rodar à mão; `now` injetável.
@@ -123,7 +140,31 @@ export async function runDbRetentionTick(now: Date = new Date()): Promise<Retent
       log.info(payload, `[db-retention] ${t.key}: ${t.deleted} linhas apagadas`);
     }
   }
-  return { ran: true, run };
+  const backlog = await logRetentionBacklog();
+  return backlog ? { ran: true, run, backlog } : { ran: true, run };
+}
+
+/** Contagem de linhas além do prazo, por tabela. Nunca lança. */
+async function logRetentionBacklog(): Promise<BacklogRow[] | undefined> {
+  if (!isBacklogCountEnabled()) return undefined;
+  try {
+    const rows = await countRetentionBacklog({
+      timeoutMs: envInt("DB_RETENTION_BACKLOG_TIMEOUT_MS", 20_000, 1_000, 120_000),
+    });
+    for (const b of rows) {
+      log.info(
+        { table: b.table, status: b.status, days: b.days, cutoff: b.cutoff, overdue: b.overdue, estRows: b.estRows, skipped: b.skipped },
+        `[db-retention] fora do prazo ${b.table}: ${b.overdue ?? b.skipped}`,
+      );
+    }
+    return rows;
+  } catch (err) {
+    log.warn(
+      { err: err instanceof Error ? err.message : String(err) },
+      "[db-retention] contagem fora do prazo falhou",
+    );
+    return undefined;
+  }
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;
