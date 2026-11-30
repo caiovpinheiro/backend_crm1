@@ -7,7 +7,9 @@
  * desligado (sem chave ou sem SDK) → 503, ANTES do HMAC (sem SDK não há
  * como verificar); só então HMAC (401), timestamp e `created` (400).
  */
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -67,4 +69,27 @@ describe("controle de fluxo com o adapter real", () => {
       expect(res.status).toBe(503);
     },
   );
+});
+
+/**
+ * Trava de "cobrança real desligada" (E0.6). Sem o pacote `stripe`, o adapter
+ * é stub em TODO o app: webhook → 503 e `reportUsage` → no-op. Ligar
+ * cobrança exige um PR que acrescente o pacote — este teste falha nesse PR
+ * e obriga a decisão explícita (remover a trava junto, com ordem do dono).
+ */
+describe("trava: SDK `stripe` fora das dependências", () => {
+  it("package.json e package-lock.json não trazem `stripe`", () => {
+    const root = process.cwd();
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as Record<
+      string,
+      Record<string, string> | undefined
+    >;
+    for (const field of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
+      expect(Object.keys(pkg[field] ?? {})).not.toContain("stripe");
+    }
+    const lock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8")) as {
+      packages?: Record<string, unknown>;
+    };
+    expect(Object.keys(lock.packages ?? {})).not.toContain("node_modules/stripe");
+  });
 });
