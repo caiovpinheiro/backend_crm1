@@ -44,6 +44,9 @@ export const REGUA_ERROR_MESSAGES: Record<string, string> = {
   CANAL_INVALIDO: "Canal WhatsApp Cloud API não encontrado nesta organização.",
   FORMATO_NAO_REGUA:
     "A automação não tem o formato da régua (tag_added → send_whatsapp_template → finish). Envie substituirPassos: true para trocar os passos.",
+  FORMATO_NAO_UNICA:
+    "A automação não é uma régua única (gatilho tag_added com tagRoutes e reguaUnica). Envie substituirPassos: true para trocar os passos.",
+  ROTA_NAO_ENCONTRADA: "Rota não encontrada nesta régua única.",
 };
 
 export class ReguaError extends Error {
@@ -78,11 +81,37 @@ export type ReguaAutomationInput = {
 
 export type ParseResult<T> = { ok: true; value: T } | { ok: false; message: string };
 
-function str(v: unknown): string {
+export function str(v: unknown): string {
   return typeof v === "string" ? v.trim() : "";
 }
 
-function parseChannel(b: Record<string, unknown>): ParseResult<ReguaChannel> {
+/** Nome do modelo na Meta: minúsculas, números e sublinhado. */
+export function parseTemplateName(v: unknown): ParseResult<string> {
+  const templateName = str(v);
+  if (!templateName || !/^[a-z0-9_]+$/.test(templateName)) {
+    return {
+      ok: false,
+      message: "templateName é obrigatório: letras minúsculas, números e sublinhado (nome do modelo na Meta).",
+    };
+  }
+  return { ok: true, value: templateName };
+}
+
+/** `components` de envio da Meta: array de objetos (ausente = vazio). */
+export function parseComponents(v: unknown): ParseResult<Prisma.InputJsonValue[]> {
+  if (v === undefined || v === null) return { ok: true, value: [] };
+  if (!Array.isArray(v)) {
+    return { ok: false, message: "components deve ser um array (componentes de envio da Meta)." };
+  }
+  for (const c of v) {
+    if (!c || typeof c !== "object" || Array.isArray(c)) {
+      return { ok: false, message: "Cada item de components deve ser um objeto." };
+    }
+  }
+  return { ok: true, value: v as Prisma.InputJsonValue[] };
+}
+
+export function parseChannel(b: Record<string, unknown>): ParseResult<ReguaChannel> {
   const hasScope = b.channelScope !== undefined && b.channelScope !== null;
   const hasIds = b.channelIds !== undefined && b.channelIds !== null;
   const hasId = b.channelId !== undefined && b.channelId !== null && b.channelId !== "";
@@ -144,29 +173,14 @@ export function parseReguaAutomationBody(body: unknown): ParseResult<ReguaAutoma
   const tagName = str(b.tagName);
   if (!tagName) return { ok: false, message: "tagName é obrigatório." };
 
-  const templateName = str(b.templateName);
-  if (!templateName || !/^[a-z0-9_]+$/.test(templateName)) {
-    return {
-      ok: false,
-      message: "templateName é obrigatório: letras minúsculas, números e sublinhado (nome do modelo na Meta).",
-    };
-  }
+  const templateName = parseTemplateName(b.templateName);
+  if (!templateName.ok) return templateName;
 
   const languageCode = b.languageCode === undefined ? "pt_BR" : str(b.languageCode);
   if (!languageCode) return { ok: false, message: "languageCode inválido." };
 
-  let components: Prisma.InputJsonValue[] = [];
-  if (b.components !== undefined && b.components !== null) {
-    if (!Array.isArray(b.components)) {
-      return { ok: false, message: "components deve ser um array (componentes de envio da Meta)." };
-    }
-    for (const c of b.components) {
-      if (!c || typeof c !== "object" || Array.isArray(c)) {
-        return { ok: false, message: "Cada item de components deve ser um objeto." };
-      }
-    }
-    components = b.components as Prisma.InputJsonValue[];
-  }
+  const components = parseComponents(b.components);
+  if (!components.ok) return components;
 
   const canal = parseChannel(b);
   if (!canal.ok) return canal;
@@ -184,9 +198,9 @@ export function parseReguaAutomationBody(body: unknown): ParseResult<ReguaAutoma
       nome,
       descricao,
       tagName,
-      templateName,
+      templateName: templateName.value,
       languageCode,
-      components,
+      components: components.value,
       canal: canal.value,
       ativa: b.ativa as boolean | undefined,
       substituirPassos: b.substituirPassos === true,
@@ -199,11 +213,11 @@ export function parseReguaAutomationBody(body: unknown): ParseResult<ReguaAutoma
 type StepRow = { id: string; type: string; config: unknown };
 export type ReguaStep = { id?: string; type: string; config: Prisma.InputJsonValue };
 
-function asObject(v: unknown): Record<string, unknown> {
+export function asObject(v: unknown): Record<string, unknown> {
   return v && typeof v === "object" && !Array.isArray(v) ? { ...(v as Record<string, unknown>) } : {};
 }
 
-function channelConfig(canal: ReguaChannel): Record<string, unknown> {
+export function channelConfig(canal: ReguaChannel): Record<string, unknown> {
   if (!canal) return {};
   if ("channelId" in canal) return { channelId: canal.channelId };
   if (canal.channelScope === "all") return { channelScope: "all", channelIds: [], channelId: "" };
