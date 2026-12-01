@@ -877,6 +877,11 @@ export async function fireTrigger(  event: string,
 
   for (const automation of automations) {
     try {
+      // Escrita feita por um passo `update_field` desta própria automação não a re-dispara.
+      const sourceAutomationId = asRecord(context.data)?.sourceAutomationId;
+      if (typeof sourceAutomationId === "string" && sourceAutomationId === automation.id) {
+        continue;
+      }
       if (
         idleInbound &&
         triggerStageIds(asRecord(automation.triggerConfig) ?? {}).length === 0

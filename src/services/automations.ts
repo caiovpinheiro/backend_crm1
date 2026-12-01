@@ -35,6 +35,8 @@ export const AUTOMATION_TRIGGER_TYPES = [
   "attendance_closing",
   "whatsapp_session_expiring",
   "lead_distributed",
+  "custom_field_filled",
+  "product_sent",
 ] as const;
 
 export type AutomationTriggerType = (typeof AUTOMATION_TRIGGER_TYPES)[number];
@@ -222,6 +224,20 @@ export function evaluateTrigger(
       if (tagId && dataTagId && dataTagId !== tagId) return false;
       if (tagName && dataTagName && dataTagName.toLowerCase() !== tagName.toLowerCase()) return false;
       return true;
+    }
+    case "custom_field_filled": {
+      const field = (readString(cfg, "field") ?? "").trim();
+      if (!field) return false;
+      const entity = readString(cfg, "entity") === "contact" ? "contact" : "deal";
+      if (readString(data, "entity") !== entity) return false;
+      if (readString(data, "field") !== field) return false;
+      if (readString(cfg, "mode") === "first_time" && data.firstTime !== true) return false;
+      return true;
+    }
+    case "product_sent": {
+      const productId = (readString(cfg, "productId") ?? "").trim();
+      if (!productId) return true;
+      return readString(data, "productId") === productId;
     }
     case "lead_score_reached": {
       const threshold = readNumber(cfg, "threshold") ?? readNumber(cfg, "minScore");
