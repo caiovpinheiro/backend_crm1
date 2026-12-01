@@ -36,6 +36,8 @@ export type AutomationTriggerType =
   | "activity_created"
   /** Distribuição Inteligente atribuiu um consultor HUMAN (1ª vez). */
   | "lead_distributed"
+  | "custom_field_filled"
+  | "product_sent"
   | "manual";
 
 export type AutomationStep = {
@@ -405,6 +407,8 @@ export function triggerTypeLabel(t: string): string {
     activity_scheduled: "Horário da tarefa",
     activity_created: "Tarefa criada no negócio",
     lead_distributed: "Lead distribuído (consultor humano)",
+    custom_field_filled: "Campo adicional preenchido",
+    product_sent: "Produto enviado",
     manual: "Manual (executar pela conversa)",
   };
   return map[t] ?? t;
@@ -501,6 +505,16 @@ export function summarizeTriggerConfig(
       if (c.tagId) return `ID: ${String(c.tagId)}`;
       return "Qualquer tag";
     }
+    case "custom_field_filled": {
+      const entity = c.entity === "contact" ? "Contato" : "Negócio";
+      const field = typeof c.field === "string" && c.field.trim() ? c.field.trim() : "—";
+      const mode = c.mode === "first_time" ? "Primeira vez" : "Sempre que alterar";
+      return `${entity} · ${field} · ${mode}`;
+    }
+    case "product_sent":
+      return typeof c.productId === "string" && c.productId.trim()
+        ? `Produto: ${c.productId.trim()}`
+        : "Qualquer produto";
     case "lead_score_reached":
       return `Mín.: ${c.threshold ?? c.minScore ?? "—"}`;
     case "deal_created":
@@ -1257,6 +1271,10 @@ export function defaultTriggerConfig(triggerType: string): Record<string, unknow
       return { fromStageId: "", toStageId: "" };
     case "tag_added":
       return { tagName: "" };
+    case "custom_field_filled":
+      return { entity: "deal", field: "", mode: "on_change" };
+    case "product_sent":
+      return { productId: "" };
     case "lead_score_reached":
       return { threshold: 50 };
     case "deal_created":
