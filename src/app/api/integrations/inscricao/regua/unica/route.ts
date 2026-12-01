@@ -9,8 +9,10 @@ import { buildReguaUnica, parseReguaUnicaBody, summarizeUnica } from "@/services
 /**
  * POST /api/integrations/inscricao/regua/unica
  *
- * Cria a régua ÚNICA: uma automação `tag_added` com vários caminhos
- * (`tagRoutes`), um passo de modelo por rota e um `finish` compartilhado.
+ * Cria a régua ÚNICA: uma automação `tag_added`, um passo de modelo por rota e
+ * um `finish` compartilhado. Formato `condicao` (`formato: "condicao"` +
+ * `gatilho: { tagName }`): tag gatilho → passo Condição (um ramo por rota, na
+ * ordem do corpo) → modelo. Sem `formato`: um caminho por tag (`tagRoutes`).
  * Nasce SEMPRE desligada (`active: false`); ligar é pelo
  * `/automacoes/:id/estado` ou ligando uma rota. Permissão `automation:create`.
  */

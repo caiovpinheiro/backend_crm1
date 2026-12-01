@@ -20,11 +20,30 @@
  *   `id` por passo. Na edição, o id do passo é reaproveitado pela `chave`
  *   (o histórico do `AutomationLog` fica no mesmo passo) e o do `finish` também.
  *
+ * FORMATO "condicao" (desenho do executivo): UMA tag gatilho → Condição → um
+ * caminho por mensagem. Sem `tagRoutes`; a escolha da mensagem é uma
+ * condição sobre as tags do negócio, avaliada por prioridade:
+ *
+ *   tag_added { tagName: <gatilho>, reguaUnica: true, formato: "condicao" }
+ *     └─ condition { branches: [
+ *            { id: "regua-<chave>", label: <tag>, rules: [deal.tags has_tag <tag>], nextStepId },
+ *            ... (na ordem de `rotas` do corpo: etapa mais avançada primeiro)
+ *          ], elseStepId: <finish> }
+ *          ├─ rota LIGADA    → nextStepId = passo de modelo ─┐
+ *          └─ rota DESLIGADA → nextStepId = finish           ─┴→ finish
+ *
+ * Rota desligada continua "segurando" o ramo (aponta para o `finish`): o
+ * executor usa o PRIMEIRO ramo que bate, então um ramo de baixo nunca
+ * assume o lugar de um de cima. Ramo que bate SEM `nextStepId` só para o
+ * fluxo (nunca cai no passo vizinho). O campo é `deal.tags`: para
+ * `has_tag` o executor usa a união das tags do contato e do negócio.
+ *
  * Toda consulta leva `organizationId` explícito.
  */
 import type { Prisma } from "@prisma/client";
 
 import { logAudit } from "@/lib/audit/log";
+import { normalizeConditionConfig } from "@/lib/automation-condition";
 import { readTagRoutes, type TagRoute } from "@/lib/automation-tag-routes";
 import { defaultStepConfig, newStepId, validateFirstMessageChannel } from "@/lib/automation-workflow";
 import { prisma } from "@/lib/prisma";
@@ -50,6 +69,9 @@ import {
 } from "@/services/inscricao-regua";
 
 export const MAX_REGUA_ROTAS = 30;
+/** Campo da condição que o executor lê para tags (união contato + negócio em `has_tag`). */
+export const REGUA_CONDICAO_FIELD = "deal.tags";
+const CONDITION_STEP = "condition";
 const CHAVE_RE = /^[a-zA-Z][a-zA-Z0-9_]{0,40}$/;
 
 /** Id da entrada em `tagRoutes` para uma chave. */
@@ -69,7 +91,13 @@ export type ReguaUnicaRotaInput = {
   ligada: boolean | undefined;
 };
 
+export type ReguaFormato = "condicao" | "tagRoutes";
+
 export type ReguaUnicaInput = {
+  /** Sem `formato` no corpo = "tagRoutes" (compatibilidade). */
+  formato: ReguaFormato;
+  /** Tag do gatilho; só no formato "condicao". */
+  gatilho: { tagName: string } | null;
   nome: string;
   descricao: string | null | undefined;
   canal: ReguaChannel;
@@ -79,7 +107,8 @@ export type ReguaUnicaInput = {
 
 /**
  * Corpo de `POST /unica` e `PUT /unica/:id`:
- * `{ nome, descricao?, channelId | channelIds | channelScope,
+ * `{ nome, descricao?, formato?: "condicao", gatilho?: { tagName } (obrigatório com
+ *    formato "condicao"), channelId | channelIds | channelScope,
  *    rotas: [{ chave, tagName, templateName, languageCode?, components?, ligada? }],
  *    substituirPassos? }`.
  */
@@ -101,6 +130,22 @@ export function parseReguaUnicaBody(body: unknown): ParseResult<ReguaUnicaInput>
 
   const canal = parseChannel(b);
   if (!canal.ok) return canal;
+
+  if (b.formato !== undefined && b.formato !== "condicao" && b.formato !== "tagRoutes") {
+    return { ok: false, message: 'formato deve ser "condicao" ou "tagRoutes".' };
+  }
+  const formato: ReguaFormato = b.formato === "condicao" ? "condicao" : "tagRoutes";
+  let gatilho: { tagName: string } | null = null;
+  if (formato === "condicao") {
+    const g = b.gatilho;
+    if (!g || typeof g !== "object" || Array.isArray(g)) {
+      return { ok: false, message: 'gatilho é obrigatório com formato "condicao": { tagName }.' };
+    }
+    const gTag = str((g as Record<string, unknown>).tagName);
+    if (!gTag) return { ok: false, message: "gatilho.tagName é obrigatório." };
+    if (gTag.length > 200) return { ok: false, message: "gatilho.tagName tem no máximo 200 caracteres." };
+    gatilho = { tagName: gTag };
+  }
 
   if (b.substituirPassos !== undefined && typeof b.substituirPassos !== "boolean") {
     return { ok: false, message: "substituirPassos deve ser true ou false." };
@@ -163,7 +208,7 @@ export function parseReguaUnicaBody(body: unknown): ParseResult<ReguaUnicaInput>
 
   return {
     ok: true,
-    value: { nome, descricao, canal: canal.value, rotas, substituirPassos: b.substituirPassos === true },
+    value: { formato, gatilho, nome, descricao, canal: canal.value, rotas, substituirPassos: b.substituirPassos === true },
   };
 }
 
@@ -173,6 +218,10 @@ export function isUnicaShape(automation: { triggerType: string; triggerConfig: u
   return automation.triggerType === REGUA_TRIGGER_TYPE && asObject(automation.triggerConfig).reguaUnica === true;
 }
 
+export function isCondicaoShape(automation: { triggerType: string; triggerConfig: unknown }): boolean {
+  return isUnicaShape(automation) && asObject(automation.triggerConfig).formato === "condicao";
+}
+
 function chaveOf(step: { type: string; config: unknown }): string | null {
   if (step.type !== REGUA_TEMPLATE_STEP) return null;
   return str(asObject(step.config).reguaChave) || null;
@@ -180,6 +229,29 @@ function chaveOf(step: { type: string; config: unknown }): string | null {
 
 function routeFor(routes: TagRoute[], chave: string): TagRoute | undefined {
   return routes.find((r) => r.id === reguaRouteId(chave));
+}
+
+type StepRef = { id: string; type: string; config: unknown };
+
+function conditionStepOf(steps: StepRef[]): StepRef | undefined {
+  return steps.find((s) => s.type === CONDITION_STEP);
+}
+
+/** Ramo da condição de uma rota (id `regua-<chave>`). */
+function branchFor(steps: StepRef[], chave: string) {
+  const cond = conditionStepOf(steps);
+  if (!cond) return undefined;
+  return normalizeConditionConfig(cond.config).branches.find((b) => b.id === reguaRouteId(chave));
+}
+
+/** Rota ligada no formato do automation (condição: ramo aponta para o passo de modelo; tagRoutes: entrada com nextStepId). */
+function rotaLigada(
+  a: { triggerType: string; triggerConfig: unknown; steps: StepRef[] },
+  chave: string,
+  stepId: string,
+): boolean {
+  if (isCondicaoShape(a)) return branchFor(a.steps, chave)?.nextStepId === stepId;
+  return Boolean(routeFor(readTagRoutes(a.triggerConfig), chave)?.nextStepId);
 }
 
 // ── Montagem ─────────────────────────────────────────────────────────────
@@ -207,6 +279,10 @@ export function buildReguaUnica(
   const prevFinish = prevSteps.find((s) => s.type === REGUA_FINISH_STEP);
   const prevTrigger = existing?.triggerType === REGUA_TRIGGER_TYPE ? asObject(existing.triggerConfig) : {};
   const prevRoutes = existing && isUnicaShape(existing) ? readTagRoutes(existing.triggerConfig) : [];
+  const prevCondicao = existing !== undefined && isCondicaoShape(existing);
+  const prevCondition = prevCondicao ? conditionStepOf(prevSteps) : undefined;
+  const condicao = input.formato === "condicao";
+  const conditionId = prevCondition?.id ?? newStepId();
 
   const finishId = prevFinish?.id ?? newStepId();
   const finishConfig = (prevFinish ? asObject(prevFinish.config) : defaultStepConfig(REGUA_FINISH_STEP)) as Record<string, unknown>;
@@ -215,6 +291,7 @@ export function buildReguaUnica(
 
   const templateSteps: ReguaStep[] = [];
   const tagRoutes: Record<string, unknown>[] = [];
+  const branches: Record<string, unknown>[] = [];
 
   // Sem canal no corpo (PUT): cada rota mantém o canal que já tem; rota nova herda o das outras.
   const CANAL_KEYS = ["channelScope", "channelIds", "channelId"] as const;
@@ -263,7 +340,21 @@ export function buildReguaUnica(
     });
 
     const prevRoute = routeFor(prevRoutes, rota.chave);
-    const ligada = rota.ligada ?? Boolean(prevRoute?.nextStepId);
+    const prevLigada = prevCondicao
+      ? prev !== undefined && branchFor(prevSteps, rota.chave)?.nextStepId === prev.id
+      : Boolean(prevRoute?.nextStepId);
+    const ligada = rota.ligada ?? prevLigada;
+
+    if (condicao) {
+      // Rota desligada segura o ramo apontando para o `finish`.
+      branches.push({
+        id: reguaRouteId(rota.chave),
+        label: rota.tagName,
+        rules: [{ field: REGUA_CONDICAO_FIELD, op: "has_tag", value: rota.tagName }],
+        nextStepId: ligada ? stepId : finishId,
+      });
+      continue;
+    }
     // `tagId` antigo bloquearia a tag nova no casamento da rota.
     const keepTagId =
       prevRoute?.tagId && prevRoute.tagName.toLowerCase() === rota.tagName.toLowerCase() ? prevRoute.tagId : null;
@@ -275,9 +366,27 @@ export function buildReguaUnica(
     });
   }
 
-  const { tagName: _t, tagId: _i, ...keep } = prevTrigger;
+  const finishStep: ReguaStep = { id: finishId, type: REGUA_FINISH_STEP, config: finishConfig as Prisma.InputJsonValue };
+  const { tagName: _t, tagId: _i, tagRoutes: _r, formato: _f, ...keep } = prevTrigger;
+
+  if (condicao) {
+    const conditionStep: ReguaStep = {
+      id: conditionId,
+      type: CONDITION_STEP,
+      config: { branches, elseStepId: finishId } as unknown as Prisma.InputJsonValue,
+    };
+    return {
+      steps: [conditionStep, ...templateSteps, finishStep],
+      triggerConfig: {
+        ...keep,
+        tagName: input.gatilho!.tagName,
+        reguaUnica: true,
+        formato: "condicao",
+      } as Prisma.InputJsonValue,
+    };
+  }
   return {
-    steps: [...templateSteps, { id: finishId, type: REGUA_FINISH_STEP, config: finishConfig as Prisma.InputJsonValue }],
+    steps: [...templateSteps, finishStep],
     triggerConfig: { ...keep, tagRoutes, reguaUnica: true } as Prisma.InputJsonValue,
   };
 }
@@ -328,13 +437,27 @@ export type ReguaUnicaResumo = {
   nome: string;
   ativa: boolean;
   formatoUnica: boolean;
+  /** "condicao" = tag gatilho → Condição → um caminho por mensagem; "tagRoutes" = um caminho por tag. */
+  formato: ReguaFormato;
+  /** Tag do gatilho (só no formato "condicao"). */
+  gatilho: { tagName: string } | null;
   rotas: ReguaUnicaRotaResumo[];
   atualizadaEm: string;
 };
 
 export async function summarizeUnica(orgId: string, row: ReguaAutomationRow): Promise<ReguaUnicaResumo> {
   const routes = readTagRoutes(row.triggerConfig);
-  const tplSteps = row.steps.filter((s) => chaveOf(s) !== null);
+  const condicao = isCondicaoShape(row);
+  // Na condição a ordem das rotas é a dos ramos (prioridade); sem ramo, a dos passos.
+  const tplAll = row.steps.filter((s) => chaveOf(s) !== null);
+  const branchOrder = condicao
+    ? normalizeConditionConfig(conditionStepOf(row.steps)?.config).branches.map((b) => b.id)
+    : [];
+  const rank = (s: { id: string; type: string; config: unknown }) => {
+    const i = branchOrder.indexOf(reguaRouteId(chaveOf(s)!));
+    return i < 0 ? branchOrder.length : i;
+  };
+  const tplSteps = condicao ? [...tplAll].sort((a, b) => rank(a) - rank(b)) : tplAll;
 
   // Último envio com sucesso por passo (no máximo MAX_REGUA_ROTAS consultas
   // por índice, em paralelo) e um único lookup dos negócios.
@@ -356,12 +479,15 @@ export async function summarizeUnica(orgId: string, row: ReguaAutomationRow): Pr
   const rotas = tplSteps.map((s, i): ReguaUnicaRotaResumo => {
     const chave = chaveOf(s)!;
     const route = routeFor(routes, chave);
+    const branch = condicao ? branchFor(row.steps, chave) : undefined;
     const sum = summarizeStep(s);
     const log = logs[i];
     return {
       chave,
-      tagName: route?.tagName ?? "",
-      ligada: Boolean(route?.nextStepId && route.nextStepId === s.id),
+      tagName: condicao ? String(branch?.rules[0]?.value ?? branch?.label ?? "") : (route?.tagName ?? ""),
+      ligada: condicao
+        ? branch?.nextStepId === s.id
+        : Boolean(route?.nextStepId && route.nextStepId === s.id),
       stepId: s.id,
       templateName: sum.templateName ?? null,
       languageCode: sum.languageCode ?? null,
@@ -385,6 +511,8 @@ export async function summarizeUnica(orgId: string, row: ReguaAutomationRow): Pr
     nome: row.name,
     ativa: row.active,
     formatoUnica: isUnicaShape(row),
+    formato: condicao ? "condicao" : "tagRoutes",
+    gatilho: condicao ? { tagName: str(asObject(row.triggerConfig).tagName) } : null,
     rotas,
     atualizadaEm: new Date(row.updatedAt).toISOString(),
   };
@@ -418,24 +546,60 @@ export async function setReguaRotaLigada(
 
   const step = row.steps.find((s) => chaveOf(s) === chave);
   const cfg = asObject(row.triggerConfig);
-  const rawRoutes = Array.isArray(cfg.tagRoutes) ? (cfg.tagRoutes as unknown[]) : [];
   const routeId = reguaRouteId(chave);
-  const rawIdx = rawRoutes.findIndex((r) => str(asObject(r).id) === routeId);
-  if (!step || rawIdx < 0) throw new ReguaError("ROTA_NAO_ENCONTRADA", 404, { chave });
+  const condicao = isCondicaoShape(row);
 
-  const current = Boolean(routeFor(readTagRoutes(row.triggerConfig), chave)?.nextStepId);
-  if (current === ligada) {
-    return { chave, ligada, mudou: false, automacaoAtiva: row.active };
+  let triggerConfig = row.triggerConfig as Prisma.InputJsonValue;
+  let stepsData: { steps: ReguaStep[] } | null = null;
+  let current: boolean;
+  let othersOn: boolean;
+
+  if (condicao) {
+    const cond = conditionStepOf(row.steps);
+    const rawCfg = asObject(cond?.config);
+    const rawBranches = Array.isArray(rawCfg.branches) ? (rawCfg.branches as unknown[]) : [];
+    const idx = rawBranches.findIndex((b) => str(asObject(b).id) === routeId);
+    if (!cond || !step || idx < 0) throw new ReguaError("ROTA_NAO_ENCONTRADA", 404, { chave });
+
+    current = str(asObject(rawBranches[idx]).nextStepId) === step.id;
+    if (current === ligada) return { chave, ligada, mudou: false, automacaoAtiva: row.active };
+
+    const finish = row.steps.find((s) => s.type === REGUA_FINISH_STEP);
+    const finishId = str(rawCfg.elseStepId) || finish?.id;
+    if (!finishId) throw new ReguaError("ROTA_NAO_ENCONTRADA", 404, { chave });
+
+    const newBranches = rawBranches.map((b, i) =>
+      i === idx ? { ...asObject(b), nextStepId: ligada ? step.id : finishId } : b,
+    );
+    const newCond = { ...rawCfg, branches: newBranches };
+    othersOn = rawBranches.some((b, i) => {
+      if (i === idx) return false;
+      const target = str(asObject(b).nextStepId);
+      return row.steps.some((s) => chaveOf(s) !== null && s.id === target);
+    });
+    stepsData = {
+      steps: row.steps.map((s) => ({
+        id: s.id,
+        type: s.type,
+        config: (s.id === cond.id ? newCond : s.config) as Prisma.InputJsonValue,
+      })),
+    };
+  } else {
+    const rawRoutes = Array.isArray(cfg.tagRoutes) ? (cfg.tagRoutes as unknown[]) : [];
+    const rawIdx = rawRoutes.findIndex((r) => str(asObject(r).id) === routeId);
+    if (!step || rawIdx < 0) throw new ReguaError("ROTA_NAO_ENCONTRADA", 404, { chave });
+
+    current = Boolean(routeFor(readTagRoutes(row.triggerConfig), chave)?.nextStepId);
+    if (current === ligada) return { chave, ligada, mudou: false, automacaoAtiva: row.active };
+
+    const newRoutes = rawRoutes.map((r, i) => {
+      if (i !== rawIdx) return r;
+      const { nextStepId: _drop, ...rest } = asObject(r);
+      return ligada ? { ...rest, nextStepId: step.id } : rest;
+    });
+    triggerConfig = { ...cfg, tagRoutes: newRoutes } as Prisma.InputJsonValue;
+    othersOn = readTagRoutes(triggerConfig).some((r) => r.id !== routeId && r.nextStepId);
   }
-
-  const newRoutes = rawRoutes.map((r, i) => {
-    if (i !== rawIdx) return r;
-    const { nextStepId: _drop, ...rest } = asObject(r);
-    return ligada ? { ...rest, nextStepId: step.id } : rest;
-  });
-  const triggerConfig = { ...cfg, tagRoutes: newRoutes } as Prisma.InputJsonValue;
-
-  const othersOn = readTagRoutes(triggerConfig).some((r) => r.id !== routeId && r.nextStepId);
   const ativa = ligada ? true : row.active && othersOn;
 
   if (ligada && !row.active) {
@@ -445,14 +609,28 @@ export async function setReguaRotaLigada(
     await assertUnicaChannels(orgId, { triggerType: row.triggerType, triggerConfig, steps: row.steps });
   }
 
-  const res = await prisma.automation.updateMany({
-    where: { id: row.id, organizationId: orgId, active: row.active, updatedAt: row.updatedAt },
-    data: { triggerConfig, active: ativa },
+  // Escrita condicional em `updatedAt` (+ `active`). No formato condição o
+  // ramo mora na config do passo `condition` (tabela própria): grava junto,
+  // na mesma transação, só se a condicional da automação passou.
+  const gravou = await prisma.$transaction(async (tx) => {
+    const res = await tx.automation.updateMany({
+      where: { id: row.id, organizationId: orgId, active: row.active, updatedAt: row.updatedAt },
+      data: { triggerConfig, active: ativa },
+    });
+    if (res.count === 0) return false;
+    if (stepsData) {
+      const cond = conditionStepOf(stepsData.steps as StepRef[])!;
+      await tx.automationStep.updateMany({
+        where: { id: cond.id, automationId: row.id, organizationId: orgId },
+        data: { config: cond.config as Prisma.InputJsonValue },
+      });
+    }
+    return true;
   });
-  if (res.count === 0) {
+  if (!gravou) {
     const fresh = await findReguaAutomation(orgId, row.id);
     if (!fresh) throw new ReguaError("NOT_FOUND", 404);
-    const now = Boolean(routeFor(readTagRoutes(fresh.triggerConfig), chave)?.nextStepId);
+    const now = rotaLigada(fresh, chave, step!.id);
     return { chave, ligada: now, mudou: false, automacaoAtiva: fresh.active };
   }
 
