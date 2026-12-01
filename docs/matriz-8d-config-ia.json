@@ -7780,6 +7780,7 @@
     "src/services/automation-context.ts",
     "src/services/automation-executor.ts",
     "src/services/automations.ts",
+    "src/services/inscricao-regua-unica.ts",
     "src/services/inscricao-regua.ts"
    ],
    "papeis": [

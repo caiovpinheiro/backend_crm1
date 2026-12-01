@@ -255,7 +255,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `survey.question` | vivo | Sim | Sim | Sim | actions.ts, survey.ts (decisao) |
 | config | `survey.askReason` | morto | Sim | Não | Não | nenhum |
 | config | `survey.maxFrequencyDays` | morto | Sim | Não | Não | nenhum |
-| config | `onboarding.steps[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +19 (decisao) |
+| config | `onboarding.steps[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +20 (decisao) |
 | config | `onboarding.steps[].name` | vivo | Sim | Sim | Sim | automation-templates.ts, graceful-shutdown.ts (decisao) |
 | config | `onboarding.steps[].goal` | vivo | Sim | Sim | Sim | route.ts, route.ts +7 (decisao) |
 | config | `onboarding.steps[].openingMessage` | morto | Sim | Não | Não | nenhum |

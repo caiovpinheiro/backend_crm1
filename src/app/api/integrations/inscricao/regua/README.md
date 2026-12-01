@@ -15,6 +15,10 @@ O token age como o usuário que o criou (org e papel). ADMIN passa em tudo.
 | `POST /api/integrations/inscricao/regua/automacoes` | `automation:create` |
 | `PUT  /api/integrations/inscricao/regua/automacoes/:id` | `automation:edit` |
 | `POST /api/integrations/inscricao/regua/automacoes/:id/estado` | `automation:edit` |
+| `POST /api/integrations/inscricao/regua/unica` | `automation:create` |
+| `GET  /api/integrations/inscricao/regua/unica/:id` | `automation:view` |
+| `PUT  /api/integrations/inscricao/regua/unica/:id` | `automation:edit` |
+| `POST /api/integrations/inscricao/regua/unica/:id/rotas/:chave/estado` | `automation:edit` |
 | `GET  /api/integrations/inscricao/regua/modelos?channelId=` | `template:view` |
 | `POST /api/integrations/inscricao/regua/modelos` | `template:view` + (ADMIN/MANAGER ou `template:submit_meta`) |
 | `POST /api/integrations/inscricao/regua/modelos/clonar` | `template:view` + (ADMIN/MANAGER ou `template:submit_meta`) |
@@ -65,6 +69,69 @@ org responde `found: false`.
 Repetir devolve `mudou: false`. Ligar valida gatilho e canal. Desligar nunca é
 bloqueado. Cada mudança grava `AuditLog` (`source: integration:inscricao-regua`).
 `propagacaoMaxMs`: até 10 s para parar de disparar, até 45 s para começar.
+
+## Régua única (uma automação para todas as tags)
+
+Em vez de N automações (uma por tag), a régua única é **uma** automação `tag_added`
+com o gatilho "Tag adicionada com vários caminhos" (`triggerConfig.tagRoutes`):
+
+```
+tag_added { tagRoutes: [{ id: "regua-<chave>", tagName, nextStepId }], reguaUnica: true }
+  ├─ rota prova    → send_whatsapp_template (reguaChave: prova)    ─┐
+  ├─ rota aprovado → send_whatsapp_template (reguaChave: aprovado) ─┼→ finish (compartilhado)
+  └─ ...                                                           ─┘
+```
+
+- `reguaUnica: true` marca as automações gerenciadas por estas rotas.
+- Rota **ligada** = entrada em `tagRoutes` com `nextStepId` apontando para o passo de
+  modelo. Rota **desligada** = a mesma entrada **sem** `nextStepId` (o executor não roda
+  nada para essa tag).
+- Cada passo de modelo leva `reguaChave`, `nextStepId` (o `finish`) e `__hasExplicitEdges: true`.
+- Ids dos passos: na criação o serviço gera os ids (UUID) antes de gravar e já os usa em
+  `nextStepId` e `tagRoutes`. Na edição reaproveita o id do passo pela `chave` (o histórico
+  do `AutomationLog` fica no mesmo passo) e o id do `finish`.
+- O liga/desliga da automação inteira continua em `POST /automacoes/:id/estado`.
+
+Corpo do `POST /unica` e do `PUT /unica/:id`:
+
+```json
+{
+  "nome": "Régua · Inscrição",
+  "descricao": "opcional",
+  "channelId": "<id do canal>",
+  "rotas": [
+    { "chave": "prova", "tagName": "Prova liberada", "templateName": "link_prova",
+      "languageCode": "pt_BR", "components": [], "ligada": true },
+    { "chave": "aprovado", "tagName": "Aprovado", "templateName": "aviso_aprovado" }
+  ]
+}
+```
+
+- `chave`: `^[a-zA-Z][a-zA-Z0-9_]{0,40}$`, única (sem diferenciar maiúsculas). `tagName`:
+  não vazio, único sem diferenciar maiúsculas. De 1 a 30 rotas. `templateName`, `components`
+  e canal seguem as mesmas regras das automações da régua (`400 CANAL_INVALIDO`).
+- `POST` cria **sempre desligada** (`active: false`, mesmo que o corpo traga `ativa`). `201 { automacao }`.
+- `PUT` troca a lista de rotas: as ausentes do corpo saem junto com o passo. Rota sem
+  `ligada` mantém o estado atual; rota nova nasce desligada. **Nunca muda `active`.** Se a
+  automação está ativa, passa pela checagem de canal de cada passo de modelo
+  (`400 MISSING_CHANNEL_ON_FIRST_MESSAGE_STEP`). Automação sem `reguaUnica` devolve
+  `409 FORMATO_NAO_UNICA`, a não ser com `"substituirPassos": true`.
+- `GET /unica/:id` (CUID ou número) devolve `{ automacao }`; `404 NOT_FOUND` também para id de outra org.
+
+`automacao` (`ResumoUnica`): `automationId`, `number`, `nome`, `ativa`, `formatoUnica`,
+`atualizadaEm` e `rotas[]` com `chave`, `tagName`, `ligada`, `stepId`, `templateName`,
+`languageCode`, `components`, `channelId`, `channelScope`, `channelIds` e `ultimoEnvio`
+(último `SUCCESS` do passo da rota: `executedAt`, `dealId`, `dealNumber`, ou `null`).
+
+`POST /unica/:id/rotas/:chave/estado` com `{ "ligada": true|false }` **define** o estado da
+rota (repetir devolve `mudou: false`):
+
+- ligar numa automação desativada também a ativa (valida gatilho e canal);
+- desligar a última rota ligada desativa a automação;
+- chave desconhecida: `404 ROTA_NAO_ENCONTRADA`; automação fora do formato: `409 FORMATO_NAO_UNICA`;
+- a escrita é condicional (`updatedAt` + `active`): chamadas simultâneas gravam uma vez;
+- grava `AuditLog` (`source: integration:inscricao-regua`, `field: reguaRota`);
+- resposta `{ chave, ligada, mudou, automacaoAtiva, propagacaoMaxMs }`: 45 s ao ligar, 10 s ao desligar.
 
 ## Modelos
 

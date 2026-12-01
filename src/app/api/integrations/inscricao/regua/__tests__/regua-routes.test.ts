@@ -98,6 +98,9 @@ import {
 import { PUT as putAutomacao } from "../automacoes/[id]/route";
 import { POST as postEstado } from "../automacoes/[id]/estado/route";
 import { GET as getAutomacoes, POST as postAutomacao } from "../automacoes/route";
+import { POST as postUnica } from "../unica/route";
+import { GET as getUnica, PUT as putUnica } from "../unica/[id]/route";
+import { POST as postRotaEstado } from "../unica/[id]/rotas/[chave]/estado/route";
 import { POST as postClonar } from "../modelos/clonar/route";
 import { GET as getModelos, POST as postModelo } from "../modelos/route";
 
@@ -123,6 +126,19 @@ const BODY = {
   components: [{ type: "body", parameters: [{ type: "text", text: "{{contact.name | first}}" }] }],
   channelId: "channel-a",
 };
+
+const UNICA_BODY = {
+  nome: "Régua única · Inscrição",
+  channelId: "channel-a",
+  rotas: [
+    { chave: "prova", tagName: "Prova liberada", templateName: "link_prova", components: [{ type: "body", parameters: [] }] },
+    { chave: "aprovado", tagName: "Aprovado", templateName: "aviso_aprovado", ligada: true },
+  ],
+};
+
+function rotaParams(id: string, chave: string) {
+  return { params: Promise.resolve({ id, chave }) };
+}
 
 function ctxOrg(): string {
   const org = getRequestContext()?.organizationId;
@@ -188,6 +204,45 @@ function addAutomation(over: Row = {}): Row {
         },
       },
       { id: "step-fim", type: "finish", config: { action: "stop" } },
+    ],
+    ...over,
+  };
+  world.db.insert("automation", row);
+  return row;
+}
+
+/** Régua única já gravada: prova (ligada) e aprovado (desligada). */
+function addUnica(over: Row = {}): Row {
+  const tpl = (chave: string, templateName: string, extra: Row = {}) => ({
+    templateName,
+    languageCode: "pt_BR",
+    components: [],
+    channelId: "channel-a",
+    reguaChave: chave,
+    nextStepId: "fim",
+    __hasExplicitEdges: true,
+    ...extra,
+  });
+  const row: Row = {
+    id: `aut-${++world.seq}`,
+    organizationId: "org-a",
+    number: 9,
+    name: "Régua única",
+    description: null,
+    triggerType: "tag_added",
+    triggerConfig: {
+      reguaUnica: true,
+      tagRoutes: [
+        { id: "regua-prova", tagName: "Prova liberada", nextStepId: "s-prova" },
+        { id: "regua-aprovado", tagName: "Aprovado" },
+      ],
+    },
+    active: true,
+    updatedAt: new Date("2026-11-20T12:00:00Z"),
+    steps: [
+      { id: "s-prova", type: "send_whatsapp_template", config: tpl("prova", "link_prova", { headerMediaUrl: "https://cdn.teste/p.png" }) },
+      { id: "s-aprovado", type: "send_whatsapp_template", config: tpl("aprovado", "aviso_aprovado") },
+      { id: "fim", type: "finish", config: { action: "stop", nextStepId: "__none__" } },
     ],
     ...over,
   };
@@ -271,6 +326,31 @@ const ROUTES: RouteCase[] = [
     call: (a, id) => postEstado(send(`${BASE}/automacoes/${id}/estado`, "POST", a, { ativa: true }), params(id)),
   },
   {
+    name: "POST /unica",
+    permission: "automation:create",
+    okStatus: 201,
+    call: (a) => postUnica(send(`${BASE}/unica`, "POST", a, UNICA_BODY)),
+  },
+  {
+    name: "GET /unica/:id",
+    permission: "automation:view",
+    okStatus: 200,
+    call: (a, id) => getUnica(request(`${BASE}/unica/${id}`, a), params(id)),
+  },
+  {
+    name: "PUT /unica/:id",
+    permission: "automation:edit",
+    okStatus: 200,
+    call: (a, id) => putUnica(send(`${BASE}/unica/${id}`, "PUT", a, UNICA_BODY), params(id)),
+  },
+  {
+    name: "POST /unica/:id/rotas/:chave/estado",
+    permission: "automation:edit",
+    okStatus: 200,
+    call: (a, id) =>
+      postRotaEstado(send(`${BASE}/unica/${id}/rotas/prova/estado`, "POST", a, { ligada: true }), rotaParams(id, "prova")),
+  },
+  {
     name: "GET /modelos",
     permission: "template:view",
     okStatus: 200,
@@ -280,7 +360,7 @@ const ROUTES: RouteCase[] = [
 
 describe.each(ROUTES)("$name", (route) => {
   it("401 sem credencial e com Bearer inválido", async () => {
-    const id = String(addAutomation().id);
+    const id = String((route.name.includes("/unica") ? addUnica({ active: false }) : addAutomation()).id);
     for (const auth of [{}, { token: "eduit_nao_existe" }]) {
       const res = await route.call(auth, id);
       expect(res.status).toBe(401);
@@ -289,7 +369,7 @@ describe.each(ROUTES)("$name", (route) => {
 
   it("sessão de admin sem token → 401 bearer_required", async () => {
     world.session = { user: { ...USER_A, role: "ADMIN" } };
-    const res = await route.call({}, String(addAutomation().id));
+    const res = await route.call({}, String((route.name.includes("/unica") ? addUnica({ active: false }) : addAutomation()).id));
     expect(res.status).toBe(401);
     expect((await res.json()).code).toBe("bearer_required");
     expect(h.createAutomation).not.toHaveBeenCalled();
@@ -297,7 +377,7 @@ describe.each(ROUTES)("$name", (route) => {
   });
 
   it("token sem permissão → 403 com required, nada grava", async () => {
-    const id = String(addAutomation().id);
+    const id = String((route.name.includes("/unica") ? addUnica({ active: false }) : addAutomation()).id);
     const res = await route.call({ token: TOKEN_A_SEM_PERMISSAO }, id);
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ message: "Acesso negado.", required: route.permission });
@@ -308,12 +388,12 @@ describe.each(ROUTES)("$name", (route) => {
 
   it("a permissão exata basta", async () => {
     world.permissions.set(USER_A_SEM_PERMISSAO.id, [route.permission]);
-    const res = await route.call({ token: TOKEN_A_SEM_PERMISSAO }, String(addAutomation().id));
+    const res = await route.call({ token: TOKEN_A_SEM_PERMISSAO }, String((route.name.includes("/unica") ? addUnica({ active: false }) : addAutomation()).id));
     expect(res.status).toBe(route.okStatus);
   });
 
   it("token de usuário ADMIN passa", async () => {
-    const res = await route.call({ token: TOKEN_ADMIN }, String(addAutomation().id));
+    const res = await route.call({ token: TOKEN_ADMIN }, String((route.name.includes("/unica") ? addUnica({ active: false }) : addAutomation()).id));
     expect(res.status).toBe(route.okStatus);
   });
 });
@@ -924,5 +1004,370 @@ describe("POST /modelos/clonar", () => {
     const res = await clonar({ sourceChannelId: "channel-a", targetChannelId: "channel-a2" });
     expect(res.status).toBe(400);
     expect(h.clone).not.toHaveBeenCalled();
+  });
+});
+
+// ── Régua única ─────────────────────────────────────────────────────────
+
+describe("POST /unica", () => {
+  it("cria desligada, com ids gerados e rotas apontando para os passos", async () => {
+    // `ativa` no corpo é ignorado: a régua única sempre nasce desligada.
+    const res = await postUnica(send(`${BASE}/unica`, "POST", { token: TOKEN_A }, { ...UNICA_BODY, ativa: true }));
+    expect(res.status).toBe(201);
+
+    const input = h.createAutomation.mock.calls[0][0];
+    expect(input.active).toBe(false);
+    expect(input.triggerType).toBe("tag_added");
+    expect(input.steps.map((s: Row) => s.type)).toEqual(["send_whatsapp_template", "send_whatsapp_template", "finish"]);
+    const [prova, aprovado, fim] = input.steps;
+    for (const s of input.steps) expect(typeof s.id).toBe("string");
+    expect(new Set(input.steps.map((s: Row) => s.id)).size).toBe(3);
+
+    expect(prova.config).toMatchObject({
+      templateName: "link_prova",
+      reguaChave: "prova",
+      channelId: "channel-a",
+      nextStepId: fim.id,
+      __hasExplicitEdges: true,
+    });
+    expect(fim.config).toMatchObject({ nextStepId: "__none__" });
+    expect(input.triggerConfig).toEqual({
+      reguaUnica: true,
+      tagRoutes: [
+        { id: "regua-prova", tagName: "Prova liberada" },
+        { id: "regua-aprovado", tagName: "Aprovado", nextStepId: aprovado.id },
+      ],
+    });
+
+    const { automacao } = await res.json();
+    expect(automacao).toMatchObject({ ativa: false, formatoUnica: true });
+    expect(automacao.rotas.map((r: Row) => [r.chave, r.tagName, r.ligada, r.stepId])).toEqual([
+      ["prova", "Prova liberada", false, prova.id],
+      ["aprovado", "Aprovado", true, aprovado.id],
+    ]);
+    expect(automacao.rotas[0]).toMatchObject({ templateName: "link_prova", channelId: "channel-a", ultimoEnvio: null });
+  });
+
+  it("canal de outra organização → 400 CANAL_INVALIDO", async () => {
+    const res = await postUnica(send(`${BASE}/unica`, "POST", { token: TOKEN_A }, { ...UNICA_BODY, channelId: "channel-b" }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: "CANAL_INVALIDO" });
+    expect(h.createAutomation).not.toHaveBeenCalled();
+  });
+
+  const rota = (over: Row = {}) => ({ chave: "x", tagName: "Tag X", templateName: "modelo_x", ...over });
+  it.each([
+    [{ ...UNICA_BODY, nome: "" }, /nome/],
+    [{ ...UNICA_BODY, rotas: [] }, /rotas/],
+    [{ ...UNICA_BODY, rotas: "x" }, /rotas/],
+    [{ ...UNICA_BODY, rotas: Array.from({ length: 31 }, (_, i) => rota({ chave: `r${i}`, tagName: `t${i}` })) }, /no máximo 30/],
+    [{ ...UNICA_BODY, rotas: [rota({ chave: "1abc" })] }, /chave/],
+    [{ ...UNICA_BODY, rotas: [rota({ chave: "com espaço" })] }, /chave/],
+    [{ ...UNICA_BODY, rotas: [rota(), rota({ tagName: "Outra" })] }, /chave "x" repetida/],
+    [{ ...UNICA_BODY, rotas: [rota(), rota({ chave: "y", tagName: "tag x" })] }, /tagName "tag x" repetido/],
+    [{ ...UNICA_BODY, rotas: [rota({ tagName: " " })] }, /tagName/],
+    [{ ...UNICA_BODY, rotas: [rota({ templateName: "Modelo X" })] }, /templateName/],
+    [{ ...UNICA_BODY, rotas: [rota({ components: "x" })] }, /components/],
+    [{ ...UNICA_BODY, rotas: [rota({ ligada: "sim" })] }, /ligada/],
+    [{ ...UNICA_BODY, channelScope: "all" }, /channelScope/],
+  ])("400 para corpo inválido %#", async (body, msg) => {
+    const res = await postUnica(send(`${BASE}/unica`, "POST", { token: TOKEN_A }, body));
+    expect(res.status).toBe(400);
+    expect((await res.json()).message).toMatch(msg);
+    expect(h.createAutomation).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /unica/:id", () => {
+  it("resume rotas, estado e o último envio de cada passo; aceita o número", async () => {
+    const id = String(addUnica().id);
+    world.db.insert("deal", { id: "deal-1", organizationId: "org-a", number: 4521, title: "Ana" });
+    world.db.insert(
+      "automationLog",
+      {
+        id: "l1",
+        organizationId: "org-a",
+        automationId: id,
+        stepId: "s-prova",
+        stepType: "send_whatsapp_template",
+        status: "SUCCESS",
+        dealId: "deal-0",
+        executedAt: new Date("2026-11-25T09:00:00Z"),
+      },
+      {
+        id: "l2",
+        organizationId: "org-a",
+        automationId: id,
+        stepId: "s-prova",
+        stepType: "send_whatsapp_template",
+        status: "SUCCESS",
+        dealId: "deal-1",
+        executedAt: new Date("2026-11-27T15:30:00Z"),
+      },
+      {
+        id: "l3",
+        organizationId: "org-a",
+        automationId: id,
+        stepId: "s-aprovado",
+        stepType: "send_whatsapp_template",
+        status: "FAILED",
+        dealId: "deal-1",
+        executedAt: new Date("2026-11-28T08:00:00Z"),
+      },
+    );
+    const res = await getUnica(request(`${BASE}/unica/9`, { token: TOKEN_A }), params("9"));
+    expect(res.status).toBe(200);
+    const { automacao } = await res.json();
+    expect(automacao).toMatchObject({ automationId: id, number: 9, ativa: true, formatoUnica: true });
+    expect(automacao.rotas).toHaveLength(2);
+    expect(automacao.rotas[0]).toMatchObject({
+      chave: "prova",
+      tagName: "Prova liberada",
+      ligada: true,
+      stepId: "s-prova",
+      templateName: "link_prova",
+      languageCode: "pt_BR",
+      channelId: "channel-a",
+      ultimoEnvio: { executedAt: "2026-11-27T15:30:00.000Z", dealId: "deal-1", dealNumber: 4521 },
+    });
+    expect(automacao.rotas[1]).toMatchObject({ chave: "aprovado", ligada: false, ultimoEnvio: null });
+  });
+
+  it("id inexistente ou de outra org → 404", async () => {
+    const other = String(addUnica({ organizationId: "org-b", number: 3 }).id);
+    for (const id of ["nao_existe", other]) {
+      const res = await getUnica(request(`${BASE}/unica/${id}`, { token: TOKEN_A }), params(id));
+      expect(res.status).toBe(404);
+      expect(await res.json()).toMatchObject({ code: "NOT_FOUND" });
+    }
+  });
+});
+
+describe("PUT /unica/:id", () => {
+  it("reaproveita ids por chave, mantém ligada, preserva config do mesmo modelo e remove rotas ausentes", async () => {
+    const id = String(addUnica().id);
+    const res = await putUnica(
+      send(`${BASE}/unica/${id}`, "PUT", { token: TOKEN_A }, {
+        nome: "Régua nova",
+        channelId: "channel-a",
+        rotas: [
+          // `aprovado` não vem: sai com o passo. `prova` sem `ligada`: continua ligada.
+          { chave: "prova", tagName: "Prova liberada v2", templateName: "link_prova" },
+          { chave: "docs", tagName: "Documentos", templateName: "envio_docs" },
+        ],
+      }),
+      params(id),
+    );
+    expect(res.status).toBe(200);
+    const [calledId, input] = h.updateAutomation.mock.calls[0];
+    expect(calledId).toBe(id);
+    expect(input).not.toHaveProperty("active");
+    expect(input.steps.map((s: Row) => s.id)).toEqual(["s-prova", expect.any(String), "fim"]);
+    const novoId = input.steps[1].id;
+    expect(novoId).not.toBe("s-aprovado");
+    expect(input.steps[0].config).toMatchObject({
+      headerMediaUrl: "https://cdn.teste/p.png",
+      reguaChave: "prova",
+      nextStepId: "fim",
+    });
+    expect(input.triggerConfig).toEqual({
+      reguaUnica: true,
+      tagRoutes: [
+        { id: "regua-prova", tagName: "Prova liberada v2", nextStepId: "s-prova" },
+        { id: "regua-docs", tagName: "Documentos" },
+      ],
+    });
+    const { automacao } = await res.json();
+    expect(automacao.ativa).toBe(true);
+    expect(automacao.rotas.map((r: Row) => [r.chave, r.ligada])).toEqual([
+      ["prova", true],
+      ["docs", false],
+    ]);
+  });
+
+  it("ligada explícita sobrescreve o estado atual", async () => {
+    const id = String(addUnica().id);
+    await putUnica(
+      send(`${BASE}/unica/${id}`, "PUT", { token: TOKEN_A }, {
+        ...UNICA_BODY,
+        rotas: [
+          { chave: "prova", tagName: "Prova liberada", templateName: "link_prova", ligada: false },
+          { chave: "aprovado", tagName: "Aprovado", templateName: "aviso_aprovado", ligada: true },
+        ],
+      }),
+      params(id),
+    );
+    const { triggerConfig } = h.updateAutomation.mock.calls[0][1];
+    expect(triggerConfig.tagRoutes).toEqual([
+      { id: "regua-prova", tagName: "Prova liberada" },
+      { id: "regua-aprovado", tagName: "Aprovado", nextStepId: "s-aprovado" },
+    ]);
+  });
+
+  it("automação fora do formato → 409 FORMATO_NAO_UNICA; com substituirPassos regrava", async () => {
+    const id = String(addAutomation().id);
+    const res = await putUnica(send(`${BASE}/unica/${id}`, "PUT", { token: TOKEN_A }, UNICA_BODY), params(id));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "FORMATO_NAO_UNICA" });
+    expect(h.updateAutomation).not.toHaveBeenCalled();
+
+    const ok = await putUnica(
+      send(`${BASE}/unica/${id}`, "PUT", { token: TOKEN_A }, { ...UNICA_BODY, substituirPassos: true }),
+      params(id),
+    );
+    expect(ok.status).toBe(200);
+    const input = h.updateAutomation.mock.calls[0][1];
+    expect(input.triggerConfig.reguaUnica).toBe(true);
+    expect(input.triggerConfig).not.toHaveProperty("tagName");
+    expect((await ok.json()).automacao.formatoUnica).toBe(true);
+    expect(automationRow(id)?.active).toBe(false);
+  });
+
+  it("PUT sem canal mantém o canal de cada rota; rota nova herda o das outras", async () => {
+    const { channelId: _drop, ...semCanal } = UNICA_BODY;
+    const id = String(addUnica().id);
+    const res = await putUnica(
+      send(`${BASE}/unica/${id}`, "PUT", { token: TOKEN_A }, {
+        ...semCanal,
+        rotas: [
+          { chave: "prova", tagName: "Prova liberada", templateName: "link_prova" },
+          { chave: "docs", tagName: "Documentos", templateName: "envio_docs" },
+        ],
+      }),
+      params(id),
+    );
+    expect(res.status).toBe(200);
+    const { steps } = h.updateAutomation.mock.calls[0][1];
+    expect(steps[0].config).toMatchObject({ channelId: "channel-a" });
+    expect(steps[1].config).toMatchObject({ channelId: "channel-a" });
+  });
+
+  it("ativa + 2 canais + passo sem canal → 400 MISSING_CHANNEL e não grava; desligada passa", async () => {
+    addChannel("channel-a2");
+    const { channelId: _drop, ...semCanal } = UNICA_BODY;
+    const semCanalNosPassos = (row: Row) => {
+      for (const st of row.steps as Row[]) delete (st.config as Row).channelId;
+      return row;
+    };
+    const ativa = String(semCanalNosPassos(addUnica()).id);
+    const res = await putUnica(send(`${BASE}/unica/${ativa}`, "PUT", { token: TOKEN_A }, semCanal), params(ativa));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: "MISSING_CHANNEL_ON_FIRST_MESSAGE_STEP" });
+    expect(h.updateAutomation).not.toHaveBeenCalled();
+
+    const off = String(semCanalNosPassos(addUnica({ active: false })).id);
+    expect((await putUnica(send(`${BASE}/unica/${off}`, "PUT", { token: TOKEN_A }, semCanal), params(off))).status).toBe(200);
+  });
+
+  it("outra organização → 404; corpo inválido → 400", async () => {
+    const id = String(addUnica().id);
+    expect((await putUnica(send(`${BASE}/unica/${id}`, "PUT", { token: TOKEN_B }, UNICA_BODY), params(id))).status).toBe(404);
+    expect((await putUnica(send(`${BASE}/unica/${id}`, "PUT", { token: TOKEN_A }, { ...UNICA_BODY, rotas: [] }), params(id))).status).toBe(400);
+    expect(h.updateAutomation).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /unica/:id/rotas/:chave/estado", () => {
+  const rotaEstado = (id: string, chave: string, ligada: unknown, token = TOKEN_A) =>
+    postRotaEstado(send(`${BASE}/unica/${id}/rotas/${chave}/estado`, "POST", { token }, { ligada }), rotaParams(id, chave));
+  const routes = (id: string) => (automationRow(id)?.triggerConfig as { tagRoutes: Row[] }).tagRoutes;
+
+  it("liga uma rota com a automação desligada: ativa a automação, audita e repetir não muda", async () => {
+    const id = String(
+      addUnica({
+        active: false,
+        triggerConfig: {
+          reguaUnica: true,
+          tagRoutes: [
+            { id: "regua-prova", tagName: "Prova liberada" },
+            { id: "regua-aprovado", tagName: "Aprovado" },
+          ],
+        },
+      }).id,
+    );
+    const res = await rotaEstado(id, "aprovado", true);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      chave: "aprovado",
+      ligada: true,
+      mudou: true,
+      automacaoAtiva: true,
+      propagacaoMaxMs: 45_000,
+    });
+    expect(automationRow(id)?.active).toBe(true);
+    expect(routes(id)).toEqual([
+      { id: "regua-prova", tagName: "Prova liberada" },
+      { id: "regua-aprovado", tagName: "Aprovado", nextStepId: "s-aprovado" },
+    ]);
+    expect(h.audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entity: "automation",
+        entityId: id,
+        before: { active: false, rota: { chave: "aprovado", ligada: false } },
+        after: { active: true, rota: { chave: "aprovado", ligada: true } },
+        metadata: expect.objectContaining({ source: "integration:inscricao-regua", chave: "aprovado" }),
+      }),
+    );
+
+    const again = await (await rotaEstado(id, "aprovado", true)).json();
+    expect(again).toMatchObject({ ligada: true, mudou: false, automacaoAtiva: true });
+    expect(h.audit).toHaveBeenCalledTimes(1);
+  });
+
+  it("desligar uma rota com outra ligada mantém a automação ativa; a última desativa", async () => {
+    const id = String(
+      addUnica({
+        triggerConfig: {
+          reguaUnica: true,
+          tagRoutes: [
+            { id: "regua-prova", tagName: "Prova liberada", nextStepId: "s-prova" },
+            { id: "regua-aprovado", tagName: "Aprovado", nextStepId: "s-aprovado" },
+          ],
+        },
+      }).id,
+    );
+    const first = await (await rotaEstado(id, "prova", false)).json();
+    expect(first).toEqual({ chave: "prova", ligada: false, mudou: true, automacaoAtiva: true, propagacaoMaxMs: 10_000 });
+    expect(automationRow(id)?.active).toBe(true);
+
+    const last = await (await rotaEstado(id, "aprovado", false)).json();
+    expect(last).toMatchObject({ ligada: false, mudou: true, automacaoAtiva: false });
+    expect(automationRow(id)?.active).toBe(false);
+    expect(routes(id).every((r) => !("nextStepId" in r))).toBe(true);
+  });
+
+  it("ligar sem canal no passo, com 2 canais → 400 MISSING_CHANNEL e nada muda", async () => {
+    addChannel("channel-a2");
+    const id = String(
+      addUnica({
+        active: false,
+        steps: [
+          { id: "s-prova", type: "send_whatsapp_template", config: { templateName: "x", reguaChave: "prova" } },
+          { id: "fim", type: "finish", config: {} },
+        ],
+        triggerConfig: { reguaUnica: true, tagRoutes: [{ id: "regua-prova", tagName: "Prova liberada" }] },
+      }).id,
+    );
+    const res = await rotaEstado(id, "prova", true);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: "MISSING_CHANNEL_ON_FIRST_MESSAGE_STEP" });
+    expect(automationRow(id)?.active).toBe(false);
+    expect(h.audit).not.toHaveBeenCalled();
+  });
+
+  it("chave desconhecida → 404 ROTA_NAO_ENCONTRADA; fora do formato → 409; outra org → 404; ligada inválida → 400", async () => {
+    const id = String(addUnica().id);
+    const unknown = await rotaEstado(id, "nao_existe", true);
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toMatchObject({ code: "ROTA_NAO_ENCONTRADA" });
+
+    const comum = String(addAutomation().id);
+    const fmt = await rotaEstado(comum, "prova", true);
+    expect(fmt.status).toBe(409);
+    expect(await fmt.json()).toMatchObject({ code: "FORMATO_NAO_UNICA" });
+
+    expect((await rotaEstado(id, "prova", false, TOKEN_B)).status).toBe(404);
+    expect((await rotaEstado(id, "prova", "sim")).status).toBe(400);
+    expect(automationRow(id)?.active).toBe(true);
   });
 });
