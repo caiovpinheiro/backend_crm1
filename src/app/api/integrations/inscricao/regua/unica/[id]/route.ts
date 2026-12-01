@@ -42,7 +42,9 @@ export async function GET(request: Request, context: RouteContext) {
  *
  * Regrava a lista de rotas (as ausentes do corpo saem com o passo). Rota sem
  * `ligada` mantém o estado atual; rota nova nasce desligada. Nunca muda
- * `active`. Reaproveita os ids dos passos pela `chave`. Automação sem
+ * `active`. Reaproveita os ids dos passos pela `chave` (e o da Condição).
+ * Com `formato: "condicao"` numa automação gerenciada em `tagRoutes`, CONVERTE
+ * (mantém ids dos modelos e o estado de cada rota; sem `substituirPassos`). Automação sem
  * `reguaUnica` só é regravada com `substituirPassos: true`. Se está ativa,
  * passa pela checagem de canal. Permissão `automation:edit`.
  */

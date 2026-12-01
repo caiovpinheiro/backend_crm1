@@ -157,8 +157,8 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `themes[].replyEnding.info.phrases` | vivo | Sim | Sim | Sim | replay.ts, reply-ending.ts +1 (decisao/log) |
 | config | `themes[].replyEnding.info.buttons` | vivo | Sim | Sim | Sim | route.ts, automation-auditor.ts +5 (decisao) |
 | config | `themes[].messageModelMode` | vivo | Sim | Sim | Sim | message-model-mode.ts (decisao) |
-| config | `rules[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +31 (decisao/log/prompt) |
-| config | `rules[].name` | vivo | Sim | Sim | Sim | route.ts, route.ts +24 (decisao/log/prompt) |
+| config | `rules[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +32 (decisao/log/prompt) |
+| config | `rules[].name` | vivo | Sim | Sim | Sim | route.ts, route.ts +25 (decisao/log/prompt) |
 | config | `rules[].order` | vivo | Sim | Sim | Sim | diagnose.ts, rules.ts (decisao/log) |
 | config | `rules[].enabled` | vivo | Sim | Sim | Sim | route.ts, route.ts +7 (decisao/prompt) |
 | config | `rules[].conditions[].type` | vivo | Sim | Sim | Sim | automation-workflow.ts, engine.ts +4 (decisao) |

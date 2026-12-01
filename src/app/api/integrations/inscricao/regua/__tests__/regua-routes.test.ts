@@ -31,7 +31,28 @@ type FakeMetaClient = {
 };
 
 
-vi.mock("@/lib/prisma", async () => (await import("@/app/api/integrations/__tests__/harness")).prismaModule);
+// O harness não tem `$transaction` nem a tabela `automation_steps`: aqui os passos moram
+// DENTRO da linha da automação, então `automationStep.updateMany` grava neles.
+vi.mock("@/lib/prisma", async () => {
+  const { fakePrisma, world: w } = await import("@/app/api/integrations/__tests__/harness");
+  const wrapped: unknown = new Proxy(fakePrisma as Record<string, unknown>, {
+    get(target, prop) {
+      if (prop === "$transaction") return async (fn: (tx: unknown) => unknown) => fn(wrapped);
+      if (prop === "automationStep") {
+        return {
+          updateMany: async ({ where, data }: { where: { id: string; automationId: string }; data: { config: unknown } }) => {
+            const aut = w.db.table("automation").find((r) => r.id === where.automationId);
+            const st = (aut?.steps as { id: string; config: unknown }[] | undefined)?.find((x) => x.id === where.id);
+            if (st) st.config = data.config;
+            return { count: st ? 1 : 0 };
+          },
+        };
+      }
+      return target[prop as string];
+    },
+  });
+  return { prisma: wrapped };
+});
 vi.mock("@/lib/analytics", async () => (await import("@/app/api/integrations/__tests__/harness")).analyticsModule);
 vi.mock("@/lib/auth", async () => (await import("@/app/api/integrations/__tests__/harness")).authModule);
 vi.mock("@/services/api-tokens", async () => (await import("@/app/api/integrations/__tests__/harness")).apiTokensModule);
@@ -242,6 +263,55 @@ function addUnica(over: Row = {}): Row {
     steps: [
       { id: "s-prova", type: "send_whatsapp_template", config: tpl("prova", "link_prova", { headerMediaUrl: "https://cdn.teste/p.png" }) },
       { id: "s-aprovado", type: "send_whatsapp_template", config: tpl("aprovado", "aviso_aprovado") },
+      { id: "fim", type: "finish", config: { action: "stop", nextStepId: "__none__" } },
+    ],
+    ...over,
+  };
+  world.db.insert("automation", row);
+  return row;
+}
+
+/**
+ * Régua única no formato condição: gatilho `Prova liberada`, condição com os ramos
+ * aprovado (desligado → finish) e prova (ligado → passo), nessa ordem.
+ */
+function addUnicaCondicao(over: Row = {}): Row {
+  const tpl = (chave: string, templateName: string) => ({
+    templateName,
+    languageCode: "pt_BR",
+    components: [],
+    channelId: "channel-a",
+    reguaChave: chave,
+    nextStepId: "fim",
+    __hasExplicitEdges: true,
+  });
+  const branch = (chave: string, tag: string, nextStepId: string) => ({
+    id: `regua-${chave}`,
+    label: tag,
+    rules: [{ field: "deal.tags", op: "has_tag", value: tag }],
+    nextStepId,
+  });
+  const row: Row = {
+    id: `aut-${++world.seq}`,
+    organizationId: "org-a",
+    number: 11,
+    name: "Régua única (condição)",
+    description: null,
+    triggerType: "tag_added",
+    triggerConfig: { tagName: "Inscrição iniciada", reguaUnica: true, formato: "condicao" },
+    active: true,
+    updatedAt: new Date("2026-11-20T12:00:00Z"),
+    steps: [
+      {
+        id: "s-cond",
+        type: "condition",
+        config: {
+          branches: [branch("aprovado", "Aprovado", "fim"), branch("prova", "Prova liberada", "s-prova")],
+          elseStepId: "fim",
+        },
+      },
+      { id: "s-aprovado", type: "send_whatsapp_template", config: tpl("aprovado", "aviso_aprovado") },
+      { id: "s-prova", type: "send_whatsapp_template", config: tpl("prova", "link_prova") },
       { id: "fim", type: "finish", config: { action: "stop", nextStepId: "__none__" } },
     ],
     ...over,
@@ -1369,5 +1439,220 @@ describe("POST /unica/:id/rotas/:chave/estado", () => {
     expect((await rotaEstado(id, "prova", false, TOKEN_B)).status).toBe(404);
     expect((await rotaEstado(id, "prova", "sim")).status).toBe(400);
     expect(automationRow(id)?.active).toBe(true);
+  });
+});
+
+// ── Régua única · formato condição ──────────────────────────────────────
+
+const COND_BODY = {
+  nome: "Régua única · Condição",
+  formato: "condicao",
+  gatilho: { tagName: "Inscrição iniciada" },
+  channelId: "channel-a",
+  // Prioridade: etapa mais avançada primeiro.
+  rotas: [
+    { chave: "aprovado", tagName: "Aprovado", templateName: "aviso_aprovado" },
+    { chave: "prova", tagName: "Prova liberada", templateName: "link_prova", ligada: true },
+  ],
+};
+
+const condOf = (steps: Row[]) => steps.find((st) => st.type === "condition") as { id: string; config: Row };
+const branchesOf = (id: string) =>
+  ((automationRow(id)?.steps as Row[]).find((st) => st.type === "condition")!.config as { branches: Row[] }).branches;
+
+describe("POST /unica · formato condição", () => {
+  it("cria condição → modelos → finish, ramos na ordem das rotas, desligada vira finish", async () => {
+    const res = await postUnica(send(`${BASE}/unica`, "POST", { token: TOKEN_A }, COND_BODY));
+    expect(res.status).toBe(201);
+    const input = h.createAutomation.mock.calls[0][0];
+    expect(input.active).toBe(false);
+    expect(input.triggerType).toBe("tag_added");
+    expect(input.triggerConfig).toEqual({ tagName: "Inscrição iniciada", reguaUnica: true, formato: "condicao" });
+    expect(input.triggerConfig).not.toHaveProperty("tagRoutes");
+    expect(input.steps.map((st: Row) => st.type)).toEqual([
+      "condition",
+      "send_whatsapp_template",
+      "send_whatsapp_template",
+      "finish",
+    ]);
+    const [cond, aprovado, prova, fim] = input.steps;
+    expect(new Set(input.steps.map((st: Row) => st.id)).size).toBe(4);
+    expect(cond.config).toEqual({
+      branches: [
+        {
+          id: "regua-aprovado",
+          label: "Aprovado",
+          rules: [{ field: "deal.tags", op: "has_tag", value: "Aprovado" }],
+          nextStepId: fim.id, // desligada segura o ramo
+        },
+        {
+          id: "regua-prova",
+          label: "Prova liberada",
+          rules: [{ field: "deal.tags", op: "has_tag", value: "Prova liberada" }],
+          nextStepId: prova.id,
+        },
+      ],
+      elseStepId: fim.id,
+    });
+    expect(aprovado.config).toMatchObject({ reguaChave: "aprovado", nextStepId: fim.id, __hasExplicitEdges: true, channelId: "channel-a" });
+    expect(fim.config).toMatchObject({ nextStepId: "__none__" });
+
+    const { automacao } = await res.json();
+    expect(automacao).toMatchObject({ formato: "condicao", gatilho: { tagName: "Inscrição iniciada" }, formatoUnica: true, ativa: false });
+    expect(automacao.rotas.map((r: Row) => [r.chave, r.tagName, r.ligada, r.stepId])).toEqual([
+      ["aprovado", "Aprovado", false, aprovado.id],
+      ["prova", "Prova liberada", true, prova.id],
+    ]);
+  });
+
+  it.each([
+    [{ ...COND_BODY, gatilho: undefined }, /gatilho/],
+    [{ ...COND_BODY, gatilho: { tagName: " " } }, /gatilho\.tagName/],
+    [{ ...COND_BODY, gatilho: "x" }, /gatilho/],
+    [{ ...COND_BODY, formato: "outro" }, /formato/],
+    [{ ...COND_BODY, rotas: [COND_BODY.rotas[0], { ...COND_BODY.rotas[1], chave: "aprovado" }] }, /chave "aprovado" repetida/],
+    [{ ...COND_BODY, rotas: [COND_BODY.rotas[0], { ...COND_BODY.rotas[1], tagName: "aprovado" }] }, /tagName "aprovado" repetido/],
+  ])("400 para corpo inválido %#", async (body, msg) => {
+    const res = await postUnica(send(`${BASE}/unica`, "POST", { token: TOKEN_A }, body));
+    expect(res.status).toBe(400);
+    expect((await res.json()).message).toMatch(msg);
+    expect(h.createAutomation).not.toHaveBeenCalled();
+  });
+
+  it("sem formato continua criando em tagRoutes (compatibilidade)", async () => {
+    const res = await postUnica(send(`${BASE}/unica`, "POST", { token: TOKEN_A }, UNICA_BODY));
+    expect(res.status).toBe(201);
+    expect((await res.json()).automacao).toMatchObject({ formato: "tagRoutes", gatilho: null });
+    expect(h.createAutomation.mock.calls[0][0].steps.map((st: Row) => st.type)).not.toContain("condition");
+  });
+});
+
+describe("GET /unica/:id · formato condição", () => {
+  it("resume formato, gatilho e rotas na ordem dos ramos", async () => {
+    const id = String(addUnicaCondicao().id);
+    const res = await getUnica(request(`${BASE}/unica/11`, { token: TOKEN_A }), params("11"));
+    expect(res.status).toBe(200);
+    const { automacao } = await res.json();
+    expect(automacao).toMatchObject({ automationId: id, formato: "condicao", gatilho: { tagName: "Inscrição iniciada" }, ativa: true });
+    expect(automacao.rotas.map((r: Row) => [r.chave, r.tagName, r.ligada, r.stepId])).toEqual([
+      ["aprovado", "Aprovado", false, "s-aprovado"],
+      ["prova", "Prova liberada", true, "s-prova"],
+    ]);
+    expect(automacao.rotas[1]).toMatchObject({ templateName: "link_prova", channelId: "channel-a" });
+  });
+});
+
+describe("PUT /unica/:id · converte tagRoutes → condição", () => {
+  it("mantém ids dos modelos e o estado de cada rota, sem substituirPassos, e não muda active", async () => {
+    const id = String(addUnica().id); // prova ligada, aprovado desligada
+    const res = await putUnica(
+      send(`${BASE}/unica/${id}`, "PUT", { token: TOKEN_A }, {
+        nome: "Régua única",
+        formato: "condicao",
+        gatilho: { tagName: "Inscrição iniciada" },
+        channelId: "channel-a",
+        rotas: [
+          { chave: "aprovado", tagName: "Aprovado", templateName: "aviso_aprovado" },
+          { chave: "prova", tagName: "Prova liberada", templateName: "link_prova" },
+        ],
+      }),
+      params(id),
+    );
+    expect(res.status).toBe(200);
+    const input = h.updateAutomation.mock.calls[0][1];
+    expect(input).not.toHaveProperty("active");
+    expect(input.triggerConfig).toEqual({ tagName: "Inscrição iniciada", reguaUnica: true, formato: "condicao" });
+    expect(input.steps.map((st: Row) => st.type)).toEqual(["condition", "send_whatsapp_template", "send_whatsapp_template", "finish"]);
+    expect(input.steps.slice(1).map((st: Row) => st.id)).toEqual(["s-aprovado", "s-prova", "fim"]);
+    expect(input.steps[2].config).toMatchObject({ headerMediaUrl: "https://cdn.teste/p.png" });
+    expect(condOf(input.steps).config).toMatchObject({
+      branches: [
+        { id: "regua-aprovado", nextStepId: "fim" }, // estava desligada
+        { id: "regua-prova", nextStepId: "s-prova" }, // estava ligada
+      ],
+      elseStepId: "fim",
+    });
+    const { automacao } = await res.json();
+    expect(automacao).toMatchObject({ formato: "condicao", ativa: true });
+    expect(automacao.rotas.map((r: Row) => [r.chave, r.ligada])).toEqual([["aprovado", false], ["prova", true]]);
+  });
+
+  it("PUT repetido na condição reaproveita o id da Condição e mantém o estado", async () => {
+    const id = String(addUnicaCondicao().id);
+    const res = await putUnica(
+      send(`${BASE}/unica/${id}`, "PUT", { token: TOKEN_A }, {
+        ...COND_BODY,
+        rotas: COND_BODY.rotas.map(({ ligada: _l, ...r }) => r),
+      }),
+      params(id),
+    );
+    expect(res.status).toBe(200);
+    const input = h.updateAutomation.mock.calls[0][1];
+    expect(input.steps.map((st: Row) => st.id)).toEqual(["s-cond", "s-aprovado", "s-prova", "fim"]);
+    const { automacao } = await res.json();
+    expect(automacao.rotas.map((r: Row) => [r.chave, r.ligada])).toEqual([["aprovado", false], ["prova", true]]);
+  });
+
+  it("formato condicao sem gatilho → 400 e nada grava", async () => {
+    const id = String(addUnica().id);
+    const res = await putUnica(send(`${BASE}/unica/${id}`, "PUT", { token: TOKEN_A }, { ...COND_BODY, gatilho: undefined }), params(id));
+    expect(res.status).toBe(400);
+    expect(h.updateAutomation).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /unica/:id/rotas/:chave/estado · formato condição", () => {
+  const rotaEstado = (id: string, chave: string, ligada: unknown) =>
+    postRotaEstado(send(`${BASE}/unica/${id}/rotas/${chave}/estado`, "POST", { token: TOKEN_A }, { ligada }), rotaParams(id, chave));
+
+  it("liga: ramo aponta para o modelo, ativa a automação e audita; repetir não muda", async () => {
+    const id = String(addUnicaCondicao({ active: false }).id);
+    // volta os dois ramos para desligados (→ finish)
+    for (const b of branchesOf(id)) b.nextStepId = "fim";
+    const res = await rotaEstado(id, "aprovado", true);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ chave: "aprovado", ligada: true, mudou: true, automacaoAtiva: true, propagacaoMaxMs: 45_000 });
+    expect(automationRow(id)?.active).toBe(true);
+    expect(branchesOf(id).map((b) => [b.id, b.nextStepId])).toEqual([
+      ["regua-aprovado", "s-aprovado"],
+      ["regua-prova", "fim"],
+    ]);
+    expect(h.audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        before: { active: false, rota: { chave: "aprovado", ligada: false } },
+        after: { active: true, rota: { chave: "aprovado", ligada: true } },
+      }),
+    );
+    const again = await (await rotaEstado(id, "aprovado", true)).json();
+    expect(again).toMatchObject({ ligada: true, mudou: false });
+    expect(h.audit).toHaveBeenCalledTimes(1);
+  });
+
+  it("desliga: ramo volta para o finish (segura a prioridade); a última desativa a automação", async () => {
+    const id = String(addUnicaCondicao().id); // só prova ligada
+    const ligaAprov = await (await rotaEstado(id, "aprovado", true)).json();
+    expect(ligaAprov).toMatchObject({ mudou: true, automacaoAtiva: true });
+
+    const first = await (await rotaEstado(id, "prova", false)).json();
+    expect(first).toMatchObject({ ligada: false, mudou: true, automacaoAtiva: true, propagacaoMaxMs: 10_000 });
+    expect(branchesOf(id).map((b) => [b.id, b.nextStepId])).toEqual([
+      ["regua-aprovado", "s-aprovado"],
+      ["regua-prova", "fim"],
+    ]);
+
+    const last = await (await rotaEstado(id, "aprovado", false)).json();
+    expect(last).toMatchObject({ ligada: false, mudou: true, automacaoAtiva: false });
+    expect(automationRow(id)?.active).toBe(false);
+    expect(branchesOf(id).every((b) => b.nextStepId === "fim")).toBe(true);
+    // O gatilho e os ramos (ordem, regra) ficam intactos.
+    expect(automationRow(id)?.triggerConfig).toEqual({ tagName: "Inscrição iniciada", reguaUnica: true, formato: "condicao" });
+    expect(branchesOf(id)[0]).toMatchObject({ rules: [{ field: "deal.tags", op: "has_tag", value: "Aprovado" }] });
+  });
+
+  it("chave desconhecida → 404 ROTA_NAO_ENCONTRADA", async () => {
+    const id = String(addUnicaCondicao().id);
+    const res = await rotaEstado(id, "nao_existe", true);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ code: "ROTA_NAO_ENCONTRADA" });
   });
 });

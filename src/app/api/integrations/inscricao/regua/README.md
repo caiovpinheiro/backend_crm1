@@ -92,6 +92,36 @@ tag_added { tagRoutes: [{ id: "regua-<chave>", tagName, nextStepId }], reguaUnic
   do `AutomationLog` fica no mesmo passo) e o id do `finish`.
 - O liga/desliga da automação inteira continua em `POST /automacoes/:id/estado`.
 
+### Formato `condicao` (uma tag gatilho → Condição → um caminho por mensagem)
+
+Com `"formato": "condicao"` e `"gatilho": { "tagName": "<tag gatilho>" }` (obrigatório) a
+automação não usa `tagRoutes`: a escolha da mensagem é um passo **Condição**.
+
+```
+tag_added { tagName: <gatilho>, reguaUnica: true, formato: "condicao" }
+  └─ condition { branches: [
+         { id: "regua-<chave>", label: <tagName>, rules: [{ field: "deal.tags", op: "has_tag", value: <tagName> }], nextStepId },
+         ... (na MESMA ORDEM de `rotas` do corpo: etapa mais avançada primeiro)
+       ], elseStepId: <finish> }
+       ├─ rota LIGADA    → nextStepId = passo de modelo ─┐
+       └─ rota DESLIGADA → nextStepId = finish           ─┴→ finish (compartilhado)
+```
+
+- Passos, em ordem: `condition`, um `send_whatsapp_template` por rota (mesma config de hoje),
+  `finish` (`nextStepId: "__none__"`).
+- O executor usa o **primeiro** ramo que bate; por isso a rota desligada aponta para o `finish`
+  (segura o ramo) em vez de ficar sem destino. Ramo sem `nextStepId` só para o fluxo.
+- `deal.tags` com `has_tag`: o executor avalia a união das tags do contato e do negócio.
+- Rota **ligada** = `branch.nextStepId === <passo de modelo da rota>`. O liga/desliga da rota
+  (`/rotas/:chave/estado`) troca esse `nextStepId` entre o modelo e o `finish`, com as mesmas
+  regras de ativar/desativar a automação.
+- `PUT` com `formato: "condicao"` numa automação gerenciada em `tagRoutes` **converte** (sem
+  `substituirPassos`): mantém os ids dos modelos pela `chave`, o estado ligada de cada rota e
+  `active`. Ids da Condição e do `finish` também são reaproveitados nas edições seguintes.
+- Sem `formato` o corpo continua no formato `tagRoutes` (compatibilidade).
+- Ramos de rotas desligadas deixam o passo de modelo sem entrada; o auditor de automações
+  pode avisar "inalcançável" para eles (igual às rotas desligadas do formato `tagRoutes`).
+
 Corpo do `POST /unica` e do `PUT /unica/:id`:
 
 ```json
@@ -119,6 +149,7 @@ Corpo do `POST /unica` e do `PUT /unica/:id`:
 - `GET /unica/:id` (CUID ou número) devolve `{ automacao }`; `404 NOT_FOUND` também para id de outra org.
 
 `automacao` (`ResumoUnica`): `automationId`, `number`, `nome`, `ativa`, `formatoUnica`,
+`formato` (`"condicao"` | `"tagRoutes"`), `gatilho` (`{ tagName }` ou `null`),
 `atualizadaEm` e `rotas[]` com `chave`, `tagName`, `ligada`, `stepId`, `templateName`,
 `languageCode`, `components`, `channelId`, `channelScope`, `channelIds` e `ultimoEnvio`
 (último `SUCCESS` do passo da rota: `executedAt`, `dealId`, `dealNumber`, ou `null`).

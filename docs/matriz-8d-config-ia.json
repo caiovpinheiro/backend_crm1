@@ -1079,6 +1079,7 @@
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
     "src/app/api/deals/[id]/route.stage-move.test.ts",
     "src/app/api/deals/[id]/route.test.ts",
+    "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/app/api/pipelines/[id]/board/route.test.ts",
     "src/lib/__tests__/auth-helpers.test.ts",
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
@@ -1370,6 +1371,7 @@
     "src/app/api/deals/[id]/product-message/__tests__/route.test.ts",
     "src/app/api/deals/[id]/route.stage-move.test.ts",
     "src/app/api/deals/[id]/route.test.ts",
+    "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/app/api/pipelines/[id]/board/route.test.ts",
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
     "src/lib/field-layout.test.ts",
@@ -3721,6 +3723,7 @@
    ],
    "testes": [
     "src/app/api/distribution/leads/participants/[userId]/eligibility/route.test.ts",
+    "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/lib/__tests__/automation-condition-channel-number.test.ts",
     "src/lib/proactive-send-coverage.test.ts",
     "src/lib/webchat/__tests__/automation-conditions.test.ts",
@@ -3762,7 +3765,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/distribution/leads/participants/[userId]/eligibility/route.test.ts, src/lib/__tests__/automation-condition-channel-number.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/distribution/leads/participants/[userId]/eligibility/route.test.ts, src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -3805,6 +3808,7 @@
     "src/services/email-rules.ts",
     "src/services/email-sync.ts",
     "src/services/emails.ts",
+    "src/services/inscricao-regua-unica.ts",
     "src/services/lead-distribution.ts",
     "src/services/stakeholder-notify.ts",
     "src/lib/ai-v2/config.ts#funcoes-auxiliares"
@@ -3816,6 +3820,7 @@
    ],
    "testes": [
     "src/app/api/distribution/leads/participants/[userId]/eligibility/route.test.ts",
+    "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/lib/proactive-send-coverage.test.ts",
     "src/lib/webchat/__tests__/automation-conditions.test.ts",
     "src/lib/webchat/__tests__/v2-config.test.ts",
@@ -3851,7 +3856,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/distribution/leads/participants/[userId]/eligibility/route.test.ts, src/lib/proactive-send-coverage.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/distribution/leads/participants/[userId]/eligibility/route.test.ts, src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -3889,6 +3894,7 @@
     "src/services/distribution/leads/engine.ts",
     "src/services/distribution/leads/participants.ts",
     "src/services/email-rules.ts",
+    "src/services/inscricao-regua-unica.ts",
     "src/services/stakeholder-notify.ts"
    ],
    "papeis": [
@@ -3897,6 +3903,7 @@
     "prompt"
    ],
    "testes": [
+    "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/lib/__tests__/automation-condition-channel-number.test.ts",
     "src/lib/proactive-send-coverage.test.ts",
     "src/lib/webchat/__tests__/automation-conditions.test.ts",
@@ -3932,7 +3939,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/__tests__/automation-condition-channel-number.test.ts, src/lib/proactive-send-coverage.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts, src/lib/__tests__/automation-condition-channel-number.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
