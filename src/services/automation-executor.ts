@@ -2107,6 +2107,37 @@ async function loadAutomationCustomFieldsSnapshot(
   return { contactCustomFields, dealCustomFields };
 }
 
+/**
+ * Relê do banco o responsável do negócio (`deal.ownerId`), do contato
+ * (`contact.assignedToId`) e da conversa do snapshot do `rt`.
+ *
+ * O `rt` é montado no disparo do fluxo; passos como "Executar
+ * distribuição" e "Atribuir responsável" gravam o dono no banco mas não
+ * mexem no snapshot. Sem este refresh, um Webhook depois da distribuição
+ * mandava `{{deal.ownerId}}`/`{{deal.ownerName}}` vazios (o negócio ainda
+ * não tinha dono quando o fluxo começou), e conditions sobre o dono
+ * liam o valor antigo.
+ */
+async function refreshAutomationOwnerSnapshot(rt: RuntimeContext): Promise<void> {
+  const conversationId = rt.conversation?.id ?? null;
+  const [deal, contact, conversation] = await Promise.all([
+    rt.dealId && rt.deal
+      ? prisma.deal.findUnique({ where: { id: rt.dealId }, select: { ownerId: true } })
+      : null,
+    rt.contactId && rt.contact
+      ? prisma.contact.findUnique({ where: { id: rt.contactId }, select: { assignedToId: true } })
+      : null,
+    conversationId
+      ? prisma.conversation.findUnique({ where: { id: conversationId }, select: { assignedToId: true } })
+      : null,
+  ]);
+  if (deal && rt.deal) rt.deal = { ...rt.deal, ownerId: deal.ownerId };
+  if (contact && rt.contact) rt.contact = { ...rt.contact, assignedToId: contact.assignedToId };
+  if (conversation && rt.conversation) {
+    rt.conversation = { ...rt.conversation, assignedToId: conversation.assignedToId };
+  }
+}
+
 async function loadAutomationTagSnapshot(
   contactId: string | undefined,
   dealId: string | undefined,
@@ -5030,6 +5061,9 @@ export async function executeStep(
       // Root pra resolver os tokens {{...}} do body/headers/params custom.
       // Produtos do negócio (`{{dealProduct.*}}`) só são lidos quando algum
       // template do passo cita — lidos agora, não no disparo do fluxo.
+      // O dono pode ter mudado depois do disparo (distribuição/atribuição
+      // em passo anterior, ou pelo n8n/operador durante um atraso).
+      await refreshAutomationOwnerSnapshot(rt);
       const root: Record<string, unknown> = {
         ...buildWebhookRoot(rt),
         ...(webhookUsesDealProducts(cfg) ? await loadDealProductsForWebhook(rt.dealId) : {}),
@@ -6411,6 +6445,9 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
       // no meio) enxerguem o estado atualizado. Antes o snapshot vinha
       // de `resolveRuntimeContext` e ficava stale, fazendo `has_tag`
       // sempre retornar false.
+      if (step.type === "assign_owner" || step.type === "execute_distribution") {
+        await refreshAutomationOwnerSnapshot(rt);
+      }
       if (step.type === "add_tag" || step.type === "remove_tag") {
         const snap = await loadAutomationTagSnapshot(rt.contactId, rt.dealId);
         rt.contactTagIds = snap.contactTagIds;
@@ -6858,6 +6895,9 @@ export async function continueFromStep(
       if (result.setVariables) {
         flowVariables = { ...flowVariables, ...result.setVariables };
         rt.data = { ...rt.data, ...flowVariables };
+      }
+      if (step.type === "assign_owner" || step.type === "execute_distribution") {
+        await refreshAutomationOwnerSnapshot(rt);
       }
       if (step.type === "add_tag" || step.type === "remove_tag") {
         const snap = await loadAutomationTagSnapshot(rt.contactId, rt.dealId);
