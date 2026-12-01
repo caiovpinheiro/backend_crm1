@@ -1223,16 +1223,39 @@ describe("PUT /unica/:id", () => {
     expect(automationRow(id)?.active).toBe(false);
   });
 
+  it("PUT sem canal mantém o canal de cada rota; rota nova herda o das outras", async () => {
+    const { channelId: _drop, ...semCanal } = UNICA_BODY;
+    const id = String(addUnica().id);
+    const res = await putUnica(
+      send(`${BASE}/unica/${id}`, "PUT", { token: TOKEN_A }, {
+        ...semCanal,
+        rotas: [
+          { chave: "prova", tagName: "Prova liberada", templateName: "link_prova" },
+          { chave: "docs", tagName: "Documentos", templateName: "envio_docs" },
+        ],
+      }),
+      params(id),
+    );
+    expect(res.status).toBe(200);
+    const { steps } = h.updateAutomation.mock.calls[0][1];
+    expect(steps[0].config).toMatchObject({ channelId: "channel-a" });
+    expect(steps[1].config).toMatchObject({ channelId: "channel-a" });
+  });
+
   it("ativa + 2 canais + passo sem canal → 400 MISSING_CHANNEL e não grava; desligada passa", async () => {
     addChannel("channel-a2");
     const { channelId: _drop, ...semCanal } = UNICA_BODY;
-    const ativa = String(addUnica().id);
+    const semCanalNosPassos = (row: Row) => {
+      for (const st of row.steps as Row[]) delete (st.config as Row).channelId;
+      return row;
+    };
+    const ativa = String(semCanalNosPassos(addUnica()).id);
     const res = await putUnica(send(`${BASE}/unica/${ativa}`, "PUT", { token: TOKEN_A }, semCanal), params(ativa));
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ code: "MISSING_CHANNEL_ON_FIRST_MESSAGE_STEP" });
     expect(h.updateAutomation).not.toHaveBeenCalled();
 
-    const off = String(addUnica({ active: false }).id);
+    const off = String(semCanalNosPassos(addUnica({ active: false })).id);
     expect((await putUnica(send(`${BASE}/unica/${off}`, "PUT", { token: TOKEN_A }, semCanal), params(off))).status).toBe(200);
   });
 

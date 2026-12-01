@@ -216,6 +216,22 @@ export function buildReguaUnica(
   const templateSteps: ReguaStep[] = [];
   const tagRoutes: Record<string, unknown>[] = [];
 
+  // Sem canal no corpo (PUT): cada rota mantém o canal que já tem; rota nova herda o das outras.
+  const CANAL_KEYS = ["channelScope", "channelIds", "channelId"] as const;
+  const canalDe = (cfg: Record<string, unknown>): Record<string, unknown> => {
+    const out: Record<string, unknown> = {};
+    for (const k of CANAL_KEYS) if (cfg[k] !== undefined) out[k] = cfg[k];
+    return out;
+  };
+  const canalPadrao = (() => {
+    for (const s of prevSteps) {
+      if (s.type !== REGUA_TEMPLATE_STEP) continue;
+      const c = canalDe(asObject(s.config));
+      if (Object.keys(c).length > 0) return c;
+    }
+    return {};
+  })();
+
   for (const rota of input.rotas) {
     const prev = prevByChave.get(rota.chave);
     const stepId = prev?.id ?? newStepId();
@@ -235,7 +251,11 @@ export function buildReguaUnica(
         templateName: rota.templateName,
         languageCode: rota.languageCode,
         components: rota.components,
-        ...channelConfig(input.canal),
+        ...(input.canal
+          ? channelConfig(input.canal)
+          : prev
+            ? canalDe(asObject(prev.config))
+            : canalPadrao),
         reguaChave: rota.chave,
         nextStepId: finishId,
         __hasExplicitEdges: true,
