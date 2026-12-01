@@ -32,6 +32,7 @@ import { withOrgFromCtx } from "@/lib/prisma-helpers";
 import { isBaileysChannel, sendWhatsAppText } from "@/lib/send-whatsapp";
 import { publishOutboundNewMessage } from "@/lib/realtime-events";
 import { buildOutboundTemplateMessageContent } from "@/lib/whatsapp-outbound-template-label";
+import { templateChatContentFromGraph } from "@/lib/meta-whatsapp/template-chat-content";
 import { formatHumanActorDisplayName } from "@/lib/human-actor-name";
 import { logEvent } from "@/services/activity-log";
 import { cancelActiveContextsForContactIfAny } from "@/services/automation-context";
@@ -1400,6 +1401,9 @@ export async function sendTemplateToConversation(
   try {
     const cfg = await prisma.whatsAppTemplateConfig.findFirst({
       where: { metaTemplateName: templateName },
+      // Mesmo nome pode ter um cadastro antigo oculto (versão apagada na
+      // Meta, sem botões): o visível vem primeiro.
+      orderBy: [{ hiddenAt: { sort: "asc", nulls: "first" } }, { updatedAt: "desc" }],
       select: {
         id: true,
         category: true,
@@ -1427,12 +1431,28 @@ export async function sendTemplateToConversation(
   const bodyPreview = args.bodyPreview?.trim() || null;
   const languageCode = args.languageCode?.trim() || configLanguage || "pt_BR";
 
-  const content = buildOutboundTemplateMessageContent(
+  let content = buildOutboundTemplateMessageContent(
     templateName,
     "generic",
     templateCategory,
     bodyPreview,
   );
+  // O `bodyPreview` vem do config local (corpo cortado, sem botões). O texto
+  // gravado no chat sai do template aprovado na Graph, para a bolha mostrar
+  // o mesmo que o lead recebe. Sem Graph, fica o preview.
+  if (templateGraphId) {
+    try {
+      const raw = await metaClient.getMessageTemplateByGraphId(templateGraphId);
+      const full = templateChatContentFromGraph(raw, {
+        templateName,
+        category: templateCategory,
+        variables: args.templateVariables,
+      });
+      if (full) content = full;
+    } catch (err) {
+      log.warn({ err, templateName }, "[template] corpo na Graph indisponível — usando preview");
+    }
+  }
 
   if (!conv.organizationId || !conv.contactId) {
     return {
