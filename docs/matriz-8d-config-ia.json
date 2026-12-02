@@ -92,6 +92,7 @@
     "src/app/api/deals/[id]/route.test.ts",
     "src/app/api/deals/[id]/tags/route.test.ts",
     "src/app/api/deals/bulk/route.move-board.test.ts",
+    "src/app/api/distribution/responsibles/route.test.ts",
     "src/app/api/integrations/__tests__/existing-routes-unchanged.test.ts",
     "src/app/api/integrations/__tests__/harness.ts",
     "src/app/api/integrations/__tests__/routes.test.ts",
@@ -327,6 +328,8 @@
     "src/services/distribution/__tests__/keep-deal-owner-engine.test.ts",
     "src/services/distribution/__tests__/leads-engine.test.ts",
     "src/services/distribution/__tests__/presence-independence.test.ts",
+    "src/services/distribution/__tests__/queue-count-cache.test.ts",
+    "src/services/distribution/__tests__/queue-count.integration.test.ts",
     "src/services/distribution/__tests__/scenario-academico-ganho.test.ts",
     "src/services/distribution/__tests__/select-responsible.test.ts",
     "src/services/email-smtp-payload.test.ts",
@@ -1589,6 +1592,7 @@
     "log"
    ],
    "testes": [
+    "src/app/api/distribution/responsibles/route.test.ts",
     "src/lib/__tests__/migrations-encoding.test.ts",
     "src/lib/cache/version-invalidation.test.ts",
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
@@ -1623,7 +1627,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/__tests__/migrations-encoding.test.ts, src/lib/cache/version-invalidation.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/distribution/responsibles/route.test.ts, src/lib/__tests__/migrations-encoding.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -3584,6 +3588,7 @@
    ],
    "testes": [
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
+    "src/app/api/distribution/responsibles/route.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
@@ -3605,7 +3610,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/custom-fields/route.test.ts, src/services/ai-v2/__tests__/actions-executors.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/custom-fields/route.test.ts, src/app/api/distribution/responsibles/route.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -10476,6 +10481,7 @@
     "src/app/api/deals/[id]/route.stage-move.test.ts",
     "src/app/api/deals/[id]/route.test.ts",
     "src/app/api/distribution/leads/participants/[userId]/eligibility/route.test.ts",
+    "src/app/api/distribution/responsibles/route.test.ts",
     "src/app/api/integrations/__tests__/existing-routes-unchanged.test.ts",
     "src/app/api/integrations/__tests__/harness.ts",
     "src/app/api/integrations/__tests__/routes.test.ts",
@@ -10595,6 +10601,7 @@
     "src/services/api4com/client.test.ts",
     "src/services/calls.webhook.test.ts",
     "src/services/campaign-audience-guard.test.ts",
+    "src/services/distribution/__tests__/queue-count.integration.test.ts",
     "src/services/meta-ad-resolver-cache.test.ts",
     "src/services/privacy/contact-deletion.integration.test.ts",
     "src/services/privacy/retention-backlog.test.ts",
@@ -10966,6 +10973,7 @@
     "src/app/api/dashboard/layout/import/route.test.ts",
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
     "src/app/api/deals/[id]/route.test.ts",
+    "src/app/api/distribution/responsibles/route.test.ts",
     "src/app/api/integrations/inscricao/notify-managers/route.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/app/api/me/bootstrap/route.test.ts",
@@ -11027,6 +11035,7 @@
     "src/services/ai/__tests__/tabulation-classify.test.ts",
     "src/services/api4com/client.test.ts",
     "src/services/calls.webhook.test.ts",
+    "src/services/distribution/__tests__/queue-count.integration.test.ts",
     "src/services/meta-ad-resolver-cache.test.ts",
     "src/services/privacy/contact-deletion.integration.test.ts",
     "src/services/privacy/retention-backlog.test.ts",
@@ -11536,6 +11545,7 @@
    ],
    "testes": [
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
+    "src/app/api/distribution/responsibles/route.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
@@ -11557,7 +11567,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/custom-fields/route.test.ts, src/services/ai-v2/__tests__/actions-executors.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/custom-fields/route.test.ts, src/app/api/distribution/responsibles/route.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16112,6 +16122,7 @@
     "src/services/ai/__tests__/provider-prompt-cache.test.ts",
     "src/services/ai/__tests__/send-agent-message-webchat.test.ts",
     "src/services/distribution/__tests__/assignee-department-scope.test.ts",
+    "src/services/distribution/__tests__/queue-count.integration.test.ts",
     "src/test-setup/inbox-fixture.ts"
    ],
    "1_existencia": {
@@ -16788,6 +16799,8 @@
     "src/services/distribution/__tests__/leads-inbound-guard.test.ts",
     "src/services/distribution/__tests__/manual-dispatch.test.ts",
     "src/services/distribution/__tests__/pending-drain-queries.test.ts",
+    "src/services/distribution/__tests__/queue-count-cache.test.ts",
+    "src/services/distribution/__tests__/queue-count-replica.ts",
     "src/services/distribution/__tests__/scenario-academico-ganho.test.ts",
     "src/services/inventory.test.ts",
     "src/services/privacy/sweeper-backlog.test.ts",
