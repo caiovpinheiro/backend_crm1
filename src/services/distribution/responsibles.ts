@@ -205,12 +205,21 @@ export interface GetResponsiblesOptions {
   departmentIds?: string[] | null;
   /** Lead sem departamento: quem tem tipo não entra no sorteio. */
   strictUntypedPool?: boolean;
+  /**
+   * Fonte da contagem de fila. Só a TELA passa isto (contagem com cache); o
+   * motor e os demais chamadores usam o padrão, `getQueueCounts`.
+   */
+  loadQueueCounts?: (
+    userIds: string[],
+    departmentIds?: string[] | null,
+  ) => Promise<Map<string, number>>;
 }
 
 export async function getDistributionResponsibles(
   opts: GetResponsiblesOptions = {},
 ): Promise<DistributionResponsibleView[]> {
   const orgId = getOrgIdOrThrow();
+  const loadQueueCounts = opts.loadQueueCounts ?? getQueueCounts;
 
   // User NÃO é org-scoped na Prisma Extension — filtro manual obrigatório.
   const users = await prisma.user.findMany({
@@ -276,13 +285,13 @@ export async function getDistributionResponsibles(
     loadSchedules(userIds),
     // Fila POR DEPARTAMENTO quando há escopo (exibição). Sem escopo
     // (tela/cockpit) = fila global.
-    getQueueCounts(userIds, scopeDeptIds),
+    loadQueueCounts(userIds, scopeDeptIds),
     // Carga TOTAL, usada para o TETO (`queueLimit`). Contar só o depto fazia
     // membro de 2 departamentos receber um limite por departamento, e ignorava
     // conversas sem departamento — o consultor passava de 25 sem nunca ficar
     // "fila cheia" para o motor.
     scopeDeptIds.length > 0
-      ? getQueueCounts(userIds)
+      ? loadQueueCounts(userIds)
       : Promise.resolve(null),
     prisma.departmentMember.findMany({
       where: { userId: { in: userIds }, organizationId: orgId },

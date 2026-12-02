@@ -250,6 +250,31 @@ function buildMetrics(registry: Registry): AppMetrics {
     registers: [registry],
   });
 
+  // Contagem de fila da TELA da Distribuição (`queue-count-cache.ts`).
+  // `result`: hit | stale | miss | pending (esperou demais) | error.
+  // `store`: redis | memory (Redis fora, cache por réplica).
+  const distributionQueueReads = new Counter({
+    name: "crm_distribution_queue_reads_total",
+    help: "Leituras da contagem de fila da tela da Distribuição, por resultado do cache.",
+    labelNames: ["result", "store"] as const,
+    registers: [registry],
+  });
+  // `source`: v2 (agregação SQL) | legacy (lê as conversas).
+  const distributionQueueCount = new Histogram({
+    name: "crm_distribution_queue_count_seconds",
+    help: "Duração de cada cálculo da contagem de fila da tela da Distribuição (segundos).",
+    labelNames: ["source", "status"] as const,
+    buckets: [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30],
+    registers: [registry],
+  });
+  // Comparação no worker: equal | diff | error.
+  const distributionQueueCompare = new Counter({
+    name: "crm_distribution_queue_compare_total",
+    help: "Comparações da contagem de fila antiga × SQL no mesmo snapshot, por resultado.",
+    labelNames: ["result"] as const,
+    registers: [registry],
+  });
+
   const activityOutboxProcessed = new Counter({
     name: "crm_activity_outbox_processed_total",
     help: "Itens da activity_outbox projetados, em retry ou dead letter.",
@@ -300,6 +325,11 @@ function buildMetrics(registry: Registry): AppMetrics {
       warmupSpared: overloadWarmupSpared,
     },
     presenceBeats,
+    distributionQueue: {
+      reads: distributionQueueReads,
+      count: distributionQueueCount,
+      compare: distributionQueueCompare,
+    },
     activityOutbox: {
       processed: activityOutboxProcessed,
       depth: activityOutboxDepth,
@@ -352,6 +382,11 @@ export type AppMetrics = {
     warmupSpared: Counter<"class">;
   };
   presenceBeats: Counter<"route" | "result">;
+  distributionQueue: {
+    reads: Counter<"result" | "store">;
+    count: Histogram<"source" | "status">;
+    compare: Counter<"result">;
+  };
   activityOutbox: {
     processed: Counter<"organization" | "status">;
     depth: Gauge<"organization">;

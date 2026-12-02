@@ -8,25 +8,27 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 515 | 92 |
+| `src/` inteiro | 517 | 94 |
 | Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 250 | 24 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
-| org_no_texto | 278 | 111 |
+| org_no_texto | 279 | 111 |
 | sem_org_no_texto | 119 | 76 |
-| catalogo_ou_ddl | 118 | 63 |
+| catalogo_ou_ddl | 119 | 63 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 515 |
+| cru | 516 |
+| involucro | 1 |
 
 | Método | Chamadas |
 |---|---|
 | $queryRaw | 173 |
 | $executeRawUnsafe | 159 |
 | $queryRawUnsafe | 143 |
-| $executeRaw | 40 |
+| $executeRaw | 41 |
+| queryRawForOrg | 1 |
 
 ### Fonte dos identificadores (consultas sem org no texto)
 
@@ -79,6 +81,8 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai-v2/agents.ts` | `loadV2AgentPublishSnapshot` | cru | `ai_agent_configs` | filtra a linha do agente por id e "organizationId" (parâmetros $1 e $2). |
 | `src/services/ai-v2/agents.ts` | `publishV2AgentVersion` | cru | `ai_agent_configs` | trava a linha do agente filtrando por id e "organizationId" (parâmetros $1 e $2). |
 | `src/services/ai-v2/publish-guard.ts` | `crossOrgReferenceFindings` | cru | — | a consulta é feita justamente para achar linha de OUTRA organização ("organizationId" IS DISTINCT FROM $2); só devolve id e tabela. |
+| `src/services/distribution/queue-count-compare.ts` | `compareQueueCounts` | cru | — | só marca a transação como somente leitura, não toca em tabela |
+| `src/services/distribution/queue-count-sql.ts` | `countQueueBySql` | involucro | — | só contagem por atendente, com organizationId fixo no WHERE interno |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | SET TRANSACTION READ ONLY, sem dado de cliente |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | catálogo (to_regclass), nome de tabela constante do registro |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | só count(*) por id do titular, sem devolver linha; uso real só com autorização do dono (E0.5c) |
@@ -164,6 +168,8 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/deals.ts` | 12 | 10 | 1 | 1 |  |
 | `src/services/demands.ts` | 4 | 0 | 1 | 3 |  |
 | `src/services/distribution/leads/engine.ts` | 4 | 3 | 0 | 1 |  |
+| `src/services/distribution/queue-count-compare.ts` | 1 | 0 | 0 | 1 |  |
+| `src/services/distribution/queue-count-sql.ts` | 1 | 1 | 0 | 0 |  |
 | `src/services/email-schema-ensure.ts` | 4 | 0 | 0 | 4 |  |
 | `src/services/inventory.ts` | 1 | 1 | 0 | 0 |  |
 | `src/services/kanban-filters.ts` | 21 | 21 | 0 | 0 |  |
