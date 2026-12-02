@@ -42,6 +42,7 @@ import {
 import { defaultDealTitleForContact } from "@/lib/display-name";
 import { getLogger } from "@/lib/logger";
 import { companyMessageVars, primaryCompanyForDeal, type DealCompanyDto } from "@/services/deal-companies";
+import { nestProductValues, productVariablesForDeal } from "@/services/product-messages";
 import {
   CompanyGroupSendError,
   readCompanyGroupConfig,
@@ -1536,6 +1537,8 @@ async function resolveLeadAssigneeVars(
 const ASSIGNEE_TOKEN_RE = /\{\{\s*(assignee|responsavel)\s*\./i;
 /** `{{empresa.*}}` / `{{company.*}}`: empresa principal do negócio. */
 const COMPANY_TOKEN_RE = /\{\{\s*(empresa|company)\s*\./i;
+/** `{{produto.*}}` / `{{product.*}}`: último produto adicionado ao negócio. */
+const PRODUCT_TOKEN_RE = /\{\{\s*(produto|product)\s*\./i;
 
 /**
  * `interpolateContextVariables` + responsável do lead. Só consulta o banco
@@ -1551,7 +1554,8 @@ async function interpolateMessageVariables(
 ): Promise<string> {
   const wantsAssignee = ASSIGNEE_TOKEN_RE.test(template);
   const wantsCompany = COMPANY_TOKEN_RE.test(template);
-  if (!wantsAssignee && !wantsCompany) {
+  const wantsProduct = PRODUCT_TOKEN_RE.test(template);
+  if (!wantsAssignee && !wantsCompany && !wantsProduct) {
     return interpolateContextVariables(template, rt, flowVars);
   }
   const assigneeVars = wantsAssignee ? await resolveLeadAssigneeVars(rt) : {};
@@ -1565,10 +1569,26 @@ async function interpolateMessageVariables(
             : null,
       )
     : {};
+  // Produto do negócio: {{produto.nome}}, {{produto.sku}}, {{produto.preco}}…
+  const productValues =
+    wantsProduct && rt.dealId
+      ? await productVariablesForDeal(rt.dealId).catch(() => null)
+      : null;
+  // No "Enviar produto" o passo já traz `produto` do produto escolhido: ele
+  // vence o do negócio, que só completa as chaves que faltam.
+  const stepProduct = asRecord(flowVars?.produto) ?? {};
+  const dealProduct = nestProductValues(productValues ?? {});
+  const productVars = wantsProduct
+    ? {
+        produto: { ...dealProduct, ...stepProduct },
+        product: { ...dealProduct, ...(asRecord(flowVars?.product) ?? stepProduct) },
+      }
+    : {};
   return interpolateContextVariables(template, rt, {
     ...(flowVars ?? {}),
     ...assigneeVars,
     ...companyVars,
+    ...productVars,
   });
 }
 

@@ -213,25 +213,10 @@ export async function resolveProductMessageTemplate(args: {
   return rows.find((row) => row.courseLevel == null) ?? null;
 }
 
-export async function renderProductMessageForProduct(args: {
-  productId: string;
-  unitPrice?: number | null;
-  discount?: number | null;
-  quantity?: number | null;
-}): Promise<{
-  templateId: string | null;
-  templateName: string | null;
-  text: string | null;
-  gradeUrl: string | null;
-  gradeFileName: string | null;
-  gradeMime: string | null;
-  buttons: ProductMessageButton[];
-  imageUrl: string | null;
-  imageMime: string | null;
-  imageName: string | null;
-}> {
-  const product = await prisma.product.findUnique({
-    where: { id: args.productId },
+/** Produto com o que a mensagem e as variáveis `{{produto.*}}` usam. */
+async function loadProductForMessage(productId: string) {
+  return prisma.product.findUnique({
+    where: { id: productId },
     select: {
       id: true,
       name: true,
@@ -263,27 +248,19 @@ export async function renderProductMessageForProduct(args: {
       },
     },
   });
-  const gradeUrl = product?.courseConfig?.gradeUrl?.trim() || null;
-  const gradeFileName = product?.courseConfig?.gradeFileName?.trim() || null;
-  const gradeMime = product?.courseConfig?.gradeMime?.trim() || null;
-  const image = {
-    imageUrl: product?.imageUrl?.trim() || null,
-    imageMime: product?.imageMime?.trim() || null,
-    imageName: product?.imageName?.trim() || null,
-  };
-  if (!product || !isProductKind(product.kind)) {
-    return { templateId: null, templateName: null, text: null, gradeUrl, gradeFileName, gradeMime, buttons: [], ...image };
-  }
+}
 
-  const level =
-    product.kind === "COURSE" && product.courseConfig?.level && isCourseLevel(product.courseConfig.level)
-      ? product.courseConfig.level
-      : null;
-  const template = await resolveProductMessageTemplate({ kind: product.kind, courseLevel: level });
-  if (!template) {
-    return { templateId: null, templateName: null, text: null, gradeUrl, gradeFileName, gradeMime, buttons: [], ...image };
-  }
+type ProductForMessage = NonNullable<Awaited<ReturnType<typeof loadProductForMessage>>>;
 
+/**
+ * Valores das variáveis do produto (`nome`, `preco`, `duracao`, `campo.<x>`…).
+ * Sem preço/desconto pedidos, usa a opção principal do curso.
+ */
+function buildProductValues(
+  product: ProductForMessage,
+  level: CourseLevelValue | null,
+  args: { unitPrice?: number | null; discount?: number | null; quantity?: number | null },
+): Record<string, string> {
   // Sem preço/desconto pedidos (prévia da tela do produto): a opção
   // principal do produto, a mesma de "Valor com desconto" — a prévia dizia
   // "por R$ 189,50" com 35% de desconto cadastrado.
@@ -330,6 +307,49 @@ export async function renderProductMessageForProduct(args: {
     const keys = [slug(row.customField.name), slug(row.customField.label)].filter(Boolean);
     for (const key of keys) values[`campo.${key}`] = row.value ?? "";
   }
+  return values;
+}
+
+export async function renderProductMessageForProduct(args: {
+  productId: string;
+  unitPrice?: number | null;
+  discount?: number | null;
+  quantity?: number | null;
+}): Promise<{
+  templateId: string | null;
+  templateName: string | null;
+  text: string | null;
+  gradeUrl: string | null;
+  gradeFileName: string | null;
+  gradeMime: string | null;
+  buttons: ProductMessageButton[];
+  imageUrl: string | null;
+  imageMime: string | null;
+  imageName: string | null;
+}> {
+  const product = await loadProductForMessage(args.productId);
+  const gradeUrl = product?.courseConfig?.gradeUrl?.trim() || null;
+  const gradeFileName = product?.courseConfig?.gradeFileName?.trim() || null;
+  const gradeMime = product?.courseConfig?.gradeMime?.trim() || null;
+  const image = {
+    imageUrl: product?.imageUrl?.trim() || null,
+    imageMime: product?.imageMime?.trim() || null,
+    imageName: product?.imageName?.trim() || null,
+  };
+  if (!product || !isProductKind(product.kind)) {
+    return { templateId: null, templateName: null, text: null, gradeUrl, gradeFileName, gradeMime, buttons: [], ...image };
+  }
+
+  const level =
+    product.kind === "COURSE" && product.courseConfig?.level && isCourseLevel(product.courseConfig.level)
+      ? product.courseConfig.level
+      : null;
+  const template = await resolveProductMessageTemplate({ kind: product.kind, courseLevel: level });
+  if (!template) {
+    return { templateId: null, templateName: null, text: null, gradeUrl, gradeFileName, gradeMime, buttons: [], ...image };
+  }
+
+  const values = buildProductValues(product, level, args);
 
   return {
     templateId: template.id,
@@ -341,4 +361,52 @@ export async function renderProductMessageForProduct(args: {
     buttons: buttonsForProduct(parseStoredButtons(template.buttons), Boolean(gradeUrl)),
     ...image,
   };
+}
+
+/**
+ * Variáveis do produto do negócio para automação e modelo interno:
+ * `{{produto.nome}}`, `{{produto.preco_promocional}}`, `{{produto.campo.<x>}}`…
+ * Mesmas chaves da mensagem do produto. Usa o último produto adicionado ao
+ * negócio (o mesmo de `{{dealProduct.*}}` no webhook), com o preço, o
+ * desconto e a quantidade do item. Sem produto → `null`.
+ */
+export async function productVariablesForDeal(
+  dealId: string,
+): Promise<Record<string, string> | null> {
+  const item = await prisma.dealProduct.findFirst({
+    where: { dealId },
+    orderBy: { createdAt: "desc" },
+    select: { productId: true, unitPrice: true, discount: true, quantity: true },
+  });
+  if (!item) return null;
+  const product = await loadProductForMessage(item.productId);
+  if (!product || !isProductKind(product.kind)) return null;
+  const level =
+    product.kind === "COURSE" && product.courseConfig?.level && isCourseLevel(product.courseConfig.level)
+      ? product.courseConfig.level
+      : null;
+  return buildProductValues(product, level, {
+    unitPrice: Number(item.unitPrice),
+    discount: Number(item.discount),
+    quantity: Number(item.quantity),
+  });
+}
+
+/**
+ * Chaves planas (`campo.cor`) viram objeto aninhado para o caminho com ponto
+ * da automação achar `{{produto.campo.cor}}`.
+ */
+export function nestProductValues(values: Record<string, string>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(values)) {
+    const parts = key.split(".");
+    let cur = out;
+    for (const part of parts.slice(0, -1)) {
+      const next = cur[part];
+      if (!next || typeof next !== "object") cur[part] = {};
+      cur = cur[part] as Record<string, unknown>;
+    }
+    cur[parts[parts.length - 1]] = value;
+  }
+  return out;
 }
