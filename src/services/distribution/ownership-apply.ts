@@ -13,7 +13,9 @@
  *    conversas do contato).
  *  - `unless_human`: a conversa e, se estiverem sem dono ou com dono IA, o
  *    contato e o negócio em escopo. A checagem do dono é parte do próprio
- *    UPDATE, então dono humano nunca é trocado, nem numa corrida.
+ *    UPDATE (um só comando; o Postgres reavalia a condição na linha que outra
+ *    transação acabou de mudar, comprovado em teste de integração), então dono
+ *    humano nunca é trocado, nem numa corrida.
  *  - Cada troca real grava o evento na mesma transação, com a origem.
  */
 
@@ -50,10 +52,10 @@ export async function assignScopedUnlessHumanTx(
     organizationId: string;
     meta: OwnershipEventMeta;
   },
-): Promise<{ contactChanged: boolean; dealChanged: string | null }> {
+): Promise<{ contactChanged: boolean; dealChanged: { dealId: string; contactId: string | null; fromOwnerId: string | null } | null }> {
   const to = { id: args.userId, name: args.userName };
   let contactChanged = false;
-  let dealChanged: string | null = null;
+  let dealChanged: { dealId: string; contactId: string | null; fromOwnerId: string | null } | null = null;
 
   if (args.contactId) {
     const contact = await tx.contact.findUnique({
@@ -91,10 +93,10 @@ export async function assignScopedUnlessHumanTx(
     if (deal && deal.ownerId !== args.userId) {
       const res = await tx.deal.updateMany({
         where: { id: args.dealId, ...replaceableDealOwner },
-        data: { ownerId: args.userId },
+        data: { ownerId: args.userId, assignedVia: null },
       });
       if (res.count === 1) {
-        dealChanged = args.dealId;
+        dealChanged = { dealId: args.dealId, contactId: deal.contactId, fromOwnerId: deal.ownerId };
         await logDealOwnerChange(tx, {
           dealId: args.dealId,
           contactId: deal.contactId,
@@ -200,6 +202,8 @@ export async function assignWithOwnership(args: {
       },
       data: {
         assignedToId: args.userId,
+        // A origem antiga (ex.: "leads") faria o motor manter o responsável: a troca zera.
+        assignedVia: null,
         routeMode: null,
         ...(conversationChanged && target.type === "AI" ? { aiGreetedAt: null } : {}),
       },
@@ -225,8 +229,10 @@ export async function assignWithOwnership(args: {
         meta,
       });
       if (scoped.dealChanged) {
-        const d = await tx.deal.findUnique({ where: { id: scoped.dealChanged }, select: { contactId: true, stage: { select: { pipelineId: true } } } });
+        const d = await tx.deal.findUnique({ where: { id: scoped.dealChanged.dealId }, select: { contactId: true, stage: { select: { pipelineId: true } } } });
         pipelineIds.push(d?.stage?.pipelineId ?? null);
+        // Mesmo gatilho do take_over: a propriedade do negócio mudou de fato.
+        changedDeals.push(scoped.dealChanged);
       }
     } else if (args.plan === "take_over") {
       const before = await readTakeOverBefore(tx, { contactId, dealId: args.dealId ?? null, conversationId: args.conversationId, userId: args.userId });
@@ -278,12 +284,18 @@ export async function assignWithOwnership(args: {
     /* melhor esforço */
   }
   if (out.pipelineIds.length > 0) await invalidateBoardsForPipelines(out.pipelineIds).catch(() => undefined);
-  for (const d of out.changedDeals) {
-    void import("@/services/automation-triggers")
-      .then(({ fireTrigger }) =>
-        fireTrigger("agent_changed", { dealId: d.dealId, contactId: d.contactId ?? undefined, data: { fromOwnerId: d.fromOwnerId, toOwnerId: args.userId } }),
-      )
-      .catch(() => undefined);
+  if (out.changedDeals.length > 0) {
+    try {
+      const { fireTrigger } = await import("@/services/automation-triggers");
+      for (const d of out.changedDeals) {
+        // Fire-and-forget como o responsável único de sempre (`assignDealOwner`).
+        void Promise.resolve(
+          fireTrigger("agent_changed", { dealId: d.dealId, contactId: d.contactId ?? undefined, data: { fromOwnerId: d.fromOwnerId, toOwnerId: args.userId } }),
+        ).catch(() => undefined);
+      }
+    } catch {
+      /* melhor esforço */
+    }
   }
   return { status: "assigned", conversationChanged: out.conversationChanged };
 }

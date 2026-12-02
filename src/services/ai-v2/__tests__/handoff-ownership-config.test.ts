@@ -58,3 +58,22 @@ describe("proteção por laço/limite usa o modo do destino efetivo", () => {
     expect(Object.keys(handoffRoutingOptions(loop, dept))).not.toContain("ownership");
   });
 });
+
+describe("atalho (rule) com modo próprio não perde o modo para um assunto com o mesmo destino", () => {
+  it("mesmo destino com modos diferentes: cada um usa o seu; só a saída do modelo, ambígua, fica sem modo", () => {
+    const c = normalizeV2Config({
+      name: "A", tone: "t",
+      handoff: { defaultDestination: { type: "department", id: "dep-1" } },
+      themes: [{ id: "t1", name: "T", instructions: "i", when: ["x"], handoffDestination: { type: "user", id: "u-1", ownership: "conversation_only" } }],
+      rules: [{ id: "r1", name: "R", enabled: true, conditions: [], actions: [{ type: "handoff", destination: { type: "user", id: "u-1", ownership: "take_over" } }] }],
+    });
+    const counters = { chainAgentIds: [], aiTransferCount: 0 } as never;
+    const ruleDest = c.rules[0].actions[0].destination!;
+    const themeDest = c.themes[0].handoffDestination!;
+    // O atalho chega ao motor pelo próprio destino (config), sem passar pela saída do modelo.
+    expect(handoffRoutingOptions(c, resolveHandoffDestination(c, ruleDest, counters, "ag"))).toMatchObject({ ownership: "take_over" });
+    expect(handoffRoutingOptions(c, resolveHandoffDestination(c, themeDest, counters, "ag"))).toMatchObject({ ownership: "conversation_only" });
+    // Um destino igual vindo do modelo é ambíguo: sem modo (caminho de sempre).
+    expect(destinationFromModel(c, { type: "user", id: "u-1" })).toStrictEqual({ type: "user", id: "u-1" });
+  });
+});

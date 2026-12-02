@@ -173,3 +173,52 @@ describe("o que a espera limpa", () => {
     expect(h.txDealUpdateMany).toHaveBeenCalled();
   });
 });
+
+describe("modo guardado numa pendência que já existe", () => {
+  const OLD = { id: "p", attempts: 1, triggerSource: "AI_AGENT", conversationId: CONV, ownershipMode: "conversation_only" };
+  const updateData = () => (h.pendingUpdate.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+  beforeEach(() => h.resp.mockReturnValue([]));
+
+  it("nova tentativa da drenagem da MESMA conversa (sem modo novo, sem decisão de pessoa) preserva o modo", async () => {
+    h.pendingFindFirst.mockResolvedValue(OLD);
+    const exec = await load();
+    await exec(input());
+    expect(updateData()).not.toHaveProperty("ownershipMode");
+  });
+
+  it("decisão explícita de pessoa (transferência manual) sem modo limpa o modo antigo", async () => {
+    h.pendingFindFirst.mockResolvedValue(OLD);
+    const exec = await load();
+    await exec({ ...input(), triggerSource: "MANUAL" as never });
+    expect(updateData().ownershipMode).toBeNull();
+  });
+
+  it("decisão explícita de pessoa ('só a conversa' / 'levar tudo' escolhido) limpa o modo antigo", async () => {
+    h.pendingFindFirst.mockResolvedValue(OLD);
+    const exec = await load();
+    await exec({ ...input(), keepDealOwner: false } as never);
+    expect(updateData().ownershipMode).toBeNull();
+  });
+
+  it("a pendência do contato passa a apontar para OUTRA conversa: o modo antigo é limpo", async () => {
+    h.pendingFindFirst.mockResolvedValue({ ...OLD, conversationId: "outra_conversa" });
+    const exec = await load();
+    await exec(input());
+    expect(updateData().ownershipMode).toBeNull();
+    expect(updateData().conversationId).toBe(CONV);
+  });
+
+  it("modo novo explícito substitui o antigo", async () => {
+    h.pendingFindFirst.mockResolvedValue(OLD);
+    const exec = await load();
+    await exec(input("take_over"));
+    expect(updateData().ownershipMode).toBe("take_over");
+  });
+
+  it("pendência sem modo antigo: nada é escrito sobre o modo, mesmo com decisão de pessoa", async () => {
+    h.pendingFindFirst.mockResolvedValue({ ...OLD, ownershipMode: null });
+    const exec = await load();
+    await exec({ ...input(), triggerSource: "MANUAL" as never });
+    expect(updateData()).not.toHaveProperty("ownershipMode");
+  });
+});

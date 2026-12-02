@@ -22,6 +22,8 @@ vi.mock("@/services/activity-log", async (orig) => ({
   },
 }));
 vi.mock("@/services/deals", async (orig) => ({ ...(await orig<object>()), invalidateBoardsForPipelines: vi.fn(async () => undefined) }));
+const fire = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => undefined));
+vi.mock("@/services/automation-triggers", () => ({ fireTrigger: fire }));
 vi.mock("@/lib/realtime-events", async (orig) => ({ ...(await orig<object>()), publishConversationTimelineUpdated: vi.fn() }));
 
 import { assignWithOwnership } from "../ownership-apply";
@@ -232,3 +234,47 @@ describe.each(NICHOS)("modos de propriedade ($nome)", (niche) => {
 });
 
 beforeEach(() => vi.clearAllMocks());
+
+describe("origem da atribuição (assignedVia) e gatilho agent_changed", () => {
+  const flush = () => new Promise((r) => setTimeout(r, 100));
+
+  it.each([
+    ["conversation_only", "conversation_only"],
+    ["take_over", "take_over"],
+    ["unless_human", "take_over_unless_human"],
+  ] as Array<[OwnershipPlan, OwnershipMode]>)("%s: assignedVia antigo da conversa e do negócio é zerado", async (plan, mode) => {
+    seed(NICHOS[0], { contact: null, deal: null });
+    h.state.conversations[0].assignedVia = "leads";
+    h.state.deals[0].assignedVia = "leads";
+    await run(plan, mode);
+    expect(h.state.conversations[0].assignedVia).toBeNull();
+    if (plan !== "conversation_only") expect(h.state.deals[0].assignedVia).toBeNull();
+    else expect(h.state.deals[0].assignedVia).toBe("leads");
+  });
+
+  it("unless_human dispara agent_changed uma vez, só para o negócio que mudou, no formato do take_over", async () => {
+    seed(NICHOS[1], { contact: null, deal: "ai-1", others: null });
+    await run("unless_human", "take_over_unless_human");
+    await flush();
+    expect(fire).toHaveBeenCalledTimes(1);
+    expect(fire).toHaveBeenCalledWith("agent_changed", { dealId: "d-1", contactId: "ct-1", data: { fromOwnerId: "ai-1", toOwnerId: "h-2" } });
+  });
+
+  it("unless_human com negócio de dono humano (não mudou): nenhum gatilho", async () => {
+    seed(NICHOS[1], { contact: "h-1", deal: "h-1" });
+    await run("unless_human", "take_over_unless_human");
+    await flush();
+    expect(fire).not.toHaveBeenCalled();
+  });
+
+  it("conversation_only não dispara; take_over dispara uma vez por negócio que mudou", async () => {
+    seed(NICHOS[2], { contact: "h-1", deal: "h-1", others: "h-1" });
+    await run("conversation_only", "conversation_only");
+    await flush();
+    expect(fire).not.toHaveBeenCalled();
+    seed(NICHOS[2], { contact: "h-1", deal: "h-1", others: "h-1" });
+    await run("take_over", "take_over");
+    await flush();
+    expect(fire).toHaveBeenCalledTimes(3);
+  });
+});

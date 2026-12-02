@@ -644,12 +644,12 @@ function validateDestinationOwnership(c: V2AgentConfig, add: (f: Omit<Validation
         severity: "avisa",
         path: `${ref.path}.ownership`,
         message: ref.d.type === "ai_agent"
-          ? `${q(ref.label)}: o destino é ${kind} e o modo é "assumir contato e negócios". Isso passa o contato e todos os negócios abertos para o agente, inclusive os que têm dono humano. Para nunca trocar dono humano, use "assumir, exceto dono humano".`
-          : `${q(ref.label)}: o modo "assumir contato e negócios" troca o dono do contato e de todos os negócios abertos (${kind} de destino), inclusive de dono humano.`,
+          ? `${q(ref.label)}: o destino é ${kind} e o modo é "Assumir tudo". Isso passa o contato e todos os negócios abertos para o agente, inclusive os que têm dono humano, e TODAS as conversas do contato também passam para ele, inclusive as que outra pessoa está atendendo. Para nunca trocar dono humano, use "Assumir só se não houver dono humano".`
+          : `${q(ref.label)}: o modo "Assumir tudo" troca o dono do contato e de todos os negócios abertos (${kind} de destino), inclusive de dono humano, e TODAS as conversas do contato também passam para quem recebe, inclusive as que outra pessoa está atendendo.`,
       });
     }
     if (mode === "follow_department" && ref.d.type !== "department") {
-      add({ code: "dono_segue_departamento_sem_departamento", severity: "avisa", path: `${ref.path}.ownership`, message: `${q(ref.label)}: "seguir o departamento" num destino que é ${kind} usa o departamento da conversa no momento da transferência.` });
+      add({ code: "dono_segue_departamento_sem_departamento", severity: "avisa", path: `${ref.path}.ownership`, message: `${q(ref.label)}: "Seguir o departamento" num destino que é ${kind} usa o departamento da conversa no momento da transferência.` });
     }
   }
   const scope = c.handoff?.transferScope;
