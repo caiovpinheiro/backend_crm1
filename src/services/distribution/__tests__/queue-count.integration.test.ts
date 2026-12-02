@@ -132,8 +132,8 @@ describe.skipIf(!ENABLED)("contagem de fila (Postgres e Redis reais)", () => {
       await db.user.createMany({
         data: users(org).map((id) => ({ id, name: id, email: `${id}@t.local`, role: "MEMBER" as const, type: "HUMAN" as const, organizationId: org })),
       });
-      await db.department.createMany({ data: depts(org).map((id) => ({ id, name: id, organizationId: org })) as never });
-      await db.channel.createMany({ data: channels(org).map((id) => ({ id, name: id, organizationId: org, type: "WHATSAPP", provider: "META_CLOUD_API" })) as never });
+      await db.department.createMany({ data: depts(org).map((id, i) => ({ id, number: i + 1, name: id, organizationId: org })) as never });
+      await db.channel.createMany({ data: channels(org).map((id, i) => ({ id, number: i + 1, name: id, organizationId: org, type: "WHATSAPP", provider: "META_CLOUD_API" })) as never });
       await db.contact.createMany({
         data: Array.from({ length: 200 }, (_, i) => ({ id: `ct${i}_${org}`, number: i + 1, name: `C${i}`, organizationId: org })) as never,
       });
