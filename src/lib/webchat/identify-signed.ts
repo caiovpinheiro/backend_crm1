@@ -24,6 +24,7 @@ import { Prisma } from "@prisma/client";
 import { getLogger } from "@/lib/logger";
 import { prisma, type ScopedTx } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
+import { notifyCustomFieldsFilled } from "@/services/custom-field-filled-trigger";
 import { publishContactUpdated, publishConversationUpdated } from "@/lib/realtime-events";
 import {
   effectiveWebchatMatchField,
@@ -341,10 +342,20 @@ async function writeMappedAttributes(
   let written = 0;
   for (const v of values) {
     if (!valid.has(v.customFieldId)) continue;
+    const previous = await prisma.contactCustomFieldValue.findUnique({
+      where: { contactId_customFieldId: { contactId, customFieldId: v.customFieldId } },
+      select: { value: true },
+    });
     await prisma.contactCustomFieldValue.upsert({
       where: { contactId_customFieldId: { contactId, customFieldId: v.customFieldId } },
       create: withOrgFromCtx({ contactId, customFieldId: v.customFieldId, value: v.value }),
       update: { value: v.value },
+    });
+    void notifyCustomFieldsFilled({
+      entity: "contact",
+      entityId: contactId,
+      previous: [{ fieldId: v.customFieldId, value: previous?.value ?? null }],
+      next: [{ fieldId: v.customFieldId, value: v.value }],
     });
     written++;
   }

@@ -98,6 +98,7 @@ import {
   type DealBoardChange,
 } from "@/services/deals";
 import { fireTrigger, notifyDealStageChanged } from "@/services/automation-triggers";
+import { notifyCustomFieldsFilled } from "@/services/custom-field-filled-trigger";
 import { loadIntentionalStageClusterIds } from "@/services/intentional-stage-cluster";
 import { updateContactScore } from "@/services/lead-scoring";
 import { executeDistribution } from "@/services/distribution";
@@ -3386,18 +3387,16 @@ export async function executeStep(
               : customField.type === "DATE"
                 ? normalizeDateFieldValue(String(value))
                 : String(value);
-          if (stored.trim() === "") {
-            const prev = await prisma.dealCustomFieldValue.findUnique({
-              where: {
-                dealId_customFieldId: {
-                  dealId: targetDealId,
-                  customFieldId: customField.id,
-                },
+          const prev = await prisma.dealCustomFieldValue.findUnique({
+            where: {
+              dealId_customFieldId: {
+                dealId: targetDealId,
+                customFieldId: customField.id,
               },
-              select: { value: true },
-            });
-            if (prev?.value?.trim()) continue;
-          }
+            },
+            select: { value: true },
+          });
+          if (stored.trim() === "" && prev?.value?.trim()) continue;
           await prisma.dealCustomFieldValue.upsert({
             where: {
               dealId_customFieldId: {
@@ -3411,6 +3410,14 @@ export async function executeStep(
               customFieldId: customField.id,
               value: stored,
             }),
+          });
+          void notifyCustomFieldsFilled({
+            entity: "deal",
+            entityId: targetDealId,
+            previous: [{ fieldId: customField.id, value: prev?.value ?? null }],
+            next: [{ fieldId: customField.id, value: stored }],
+            depth: (rt.depth ?? 0) + 1,
+            sourceAutomationId: rt.automationId,
           });
         }
         }
@@ -3440,18 +3447,16 @@ export async function executeStep(
               : customField.type === "DATE"
                 ? normalizeDateFieldValue(String(value))
                 : String(value);
-          if (stored.trim() === "") {
-            const prev = await prisma.contactCustomFieldValue.findUnique({
-              where: {
-                contactId_customFieldId: {
-                  contactId: targetContactId,
-                  customFieldId: customField.id,
-                },
+          const prev = await prisma.contactCustomFieldValue.findUnique({
+            where: {
+              contactId_customFieldId: {
+                contactId: targetContactId,
+                customFieldId: customField.id,
               },
-              select: { value: true },
-            });
-            if (prev?.value?.trim()) return {};
-          }
+            },
+            select: { value: true },
+          });
+          if (stored.trim() === "" && prev?.value?.trim()) return {};
           await prisma.contactCustomFieldValue.upsert({
             where: {
               contactId_customFieldId: {
@@ -3465,6 +3470,14 @@ export async function executeStep(
               customFieldId: customField.id,
               value: stored,
             }),
+          });
+          void notifyCustomFieldsFilled({
+            entity: "contact",
+            entityId: targetContactId,
+            previous: [{ fieldId: customField.id, value: prev?.value ?? null }],
+            next: [{ fieldId: customField.id, value: stored }],
+            depth: (rt.depth ?? 0) + 1,
+            sourceAutomationId: rt.automationId,
           });
         }
       }

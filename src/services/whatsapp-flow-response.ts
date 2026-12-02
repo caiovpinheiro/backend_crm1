@@ -8,6 +8,7 @@ import {
 } from "@/lib/meta-whatsapp/parse-flow-response";
 import { prisma } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
+import { notifyCustomFieldsFilled } from "@/services/custom-field-filled-trigger";
 import { ensureOpenDealForContact } from "@/services/auto-deals";
 import { createDealEvent, reopenDeal } from "@/services/deals";
 import { resolveFlowDefinitionForInbound } from "@/services/whatsapp-flow-definitions";
@@ -539,6 +540,12 @@ export async function applyWhatsappFlowResponseToContact(params: {
               value: validation.normalized,
             }),
           });
+          void notifyCustomFieldsFilled({
+            entity: "deal",
+            entityId: dealId,
+            previous: [{ fieldId: cf.id, value: existing }],
+            next: [{ fieldId: cf.id, value: validation.normalized }],
+          });
 
           result.applied.push({
             fieldKey: fieldDef.fieldKey,
@@ -570,6 +577,12 @@ export async function applyWhatsappFlowResponseToContact(params: {
               customFieldId: cf.id,
               value: validation.normalized,
             }),
+          });
+          void notifyCustomFieldsFilled({
+            entity: "contact",
+            entityId: params.contactId,
+            previous: [{ fieldId: cf.id, value: existing }],
+            next: [{ fieldId: cf.id, value: validation.normalized }],
           });
 
           result.applied.push({

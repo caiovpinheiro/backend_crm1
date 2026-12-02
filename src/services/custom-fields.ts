@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { prismaBase } from "@/lib/prisma-base";
 import { getRequestContext } from "@/lib/request-context";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
+import { notifyCustomFieldsFilled } from "@/services/custom-field-filled-trigger";
 
 /**
  * Auto-cura da migração 20260711000000_add_show_in_deal_panel quando o
@@ -444,7 +445,14 @@ export async function upsertContactCustomFieldValues(
     })
   );
 
-  return prisma.$transaction(ops);
+  const result = await prisma.$transaction(ops);
+  void notifyCustomFieldsFilled({
+    entity: "contact",
+    entityId: contactId,
+    previous: existing.map((row) => ({ fieldId: row.customFieldId, value: row.value })),
+    next: writable,
+  });
+  return result;
 }
 
 export async function getDealCustomFieldValues(dealId: string) {
@@ -591,12 +599,20 @@ export async function upsertDealCustomFieldValues(
       ),
     );
 
+  let result;
   try {
-    return await run();
+    result = await run();
   } catch (err) {
     if (prismaErrorCode(err) !== "P2002") throw err;
-    return run();
+    result = await run();
   }
+  void notifyCustomFieldsFilled({
+    entity: "deal",
+    entityId: dealId,
+    previous: existing.map((row) => ({ fieldId: row.customFieldId, value: row.value })),
+    next: writable,
+  });
+  return result;
 }
 
 /**

@@ -19,6 +19,7 @@ import { Prisma } from "@prisma/client";
 import { getLogger } from "@/lib/logger";
 import { prisma, type ScopedTx } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
+import { notifyCustomFieldsFilled } from "@/services/custom-field-filled-trigger";
 import { getOrgIdOrThrow } from "@/lib/request-context";
 import { createWebchatSiteNote } from "@/lib/webchat/conversation-notes";
 import { WEBCHAT_NOTICE_SENDER } from "@/lib/webchat/duplicate-notice";
@@ -228,6 +229,12 @@ export async function writeIdentityValueToDeal(
     where,
     create: withOrgFromCtx({ dealId, customFieldId: field.customFieldId, value }),
     update: { value },
+  });
+  void notifyCustomFieldsFilled({
+    entity: "deal",
+    entityId: dealId,
+    previous: [{ fieldId: field.customFieldId, value: current?.value ?? null }],
+    next: [{ fieldId: field.customFieldId, value }],
   });
   return true;
 }

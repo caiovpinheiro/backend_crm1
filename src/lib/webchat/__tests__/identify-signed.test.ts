@@ -90,6 +90,7 @@ const m = vi.hoisted(() => {
       findFirst: vi.fn(async ({ where, select }: { where: Row; select?: Row }) =>
         pick(db.cfValues.find((v) => hit(v, where)), select),
       ),
+      findUnique: vi.fn(async () => null),
       upsert: vi.fn(async ({ where, create, update }: { where: Row; create: Row; update: Row }) => {
         const key = where.contactId_customFieldId as Row;
         const row = db.cfValues.find((v) => v.contactId === key.contactId && v.customFieldId === key.customFieldId);
