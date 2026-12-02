@@ -25,6 +25,7 @@ const h = vi.hoisted(() => {
     executeRaw: vi.fn().mockResolvedValue(1),
     conversationFindUnique: vi.fn(),
     templateConfigFindFirst: vi.fn().mockResolvedValue(null),
+    getTemplateByGraphId: vi.fn(),
     getConversationLite: vi.fn(),
     reopenResolvedAsNewTicket: vi.fn(),
     requireChannelScope: vi.fn().mockResolvedValue(null as Response | null),
@@ -66,7 +67,10 @@ vi.mock("@/lib/contact-whatsapp-target", () => ({
   getContactWhatsAppTargets: h.getContactWhatsAppTargets,
 }));
 vi.mock("@/lib/meta-whatsapp/client", () => ({
-  metaClientFromConfig: () => ({ configured: h.metaConfigured() }),
+  metaClientFromConfig: () => ({
+    configured: h.metaConfigured(),
+    getMessageTemplateByGraphId: h.getTemplateByGraphId,
+  }),
 }));
 vi.mock("@/lib/queue", () => ({ enqueueMetaOutbound: h.enqueueMetaOutbound }));
 vi.mock("@/lib/outbound-channel", () => ({ resolveOutboundChannel: h.resolveOutboundChannel }));
@@ -75,7 +79,23 @@ vi.mock("@/lib/send-whatsapp", () => ({
   isBaileysChannel: h.isBaileysChannel,
 }));
 vi.mock("@/lib/whatsapp-outbound-template-label", () => ({
-  buildOutboundTemplateMessageContent: (name: string) => `[template] ${name}`,
+  // Sem corpo/opções devolve só `[template] nome`; com Graph, expõe cada parte
+  // para os testes conferirem cabeçalho, corpo, rodapé e botões.
+  buildOutboundTemplateMessageContent: (
+    name: string,
+    _kind: string,
+    _category?: string | null,
+    bodyPreview?: string | null,
+    options?: { bodyText?: string; headerText?: string | null; footerText?: string | null; buttons?: string[] },
+  ) => {
+    const parts = [`[template] ${name}`];
+    const body = options?.bodyText ?? bodyPreview;
+    if (options?.headerText) parts.push(`H=${options.headerText}`);
+    if (body) parts.push(`B=${body}`);
+    if (options?.footerText) parts.push(`F=${options.footerText}`);
+    if (options?.buttons?.length) parts.push(`BTN=${options.buttons.join("|")}`);
+    return parts.join(" ");
+  },
 }));
 vi.mock("@/lib/human-actor-name", () => ({
   formatHumanActorDisplayName: (n?: string | null, e?: string | null) => n ?? e ?? null,
@@ -184,6 +204,7 @@ beforeEach(() => {
     contact: { phone: "+5511987654321", whatsappBsuid: null },
   });
   h.templateConfigFindFirst.mockResolvedValue(null);
+  h.getTemplateByGraphId.mockReset();
 });
 
 describe("sendTextToConversation — caminho feliz", () => {
@@ -535,5 +556,85 @@ describe("sendTemplateToConversation", () => {
     await withOrg(ORG, () => sendTemplateToConversation({ ...args, channelId: "ch-2" }));
     expect(h.requireChannelScope).toHaveBeenCalledWith(expect.anything(), "send", "ch-2");
     expect(h.enqueueMetaOutbound.mock.calls[0]![0]).toMatchObject({ channelId: "ch-2" });
+  });
+
+  describe("corpo do template na Graph (timeout curto + fallback)", () => {
+    const withGraph = { ...args, templateGraphId: "graph-1", bodyPreview: "Prévia cortada" };
+    const FULL_GRAPH = {
+      components: [
+        { type: "HEADER", format: "TEXT", text: "Título" },
+        { type: "BODY", text: "Corpo inteiro do template" },
+        { type: "FOOTER", text: "Rodapé" },
+        { type: "BUTTONS", buttons: [{ type: "QUICK_REPLY", text: "Quero" }] },
+      ],
+    };
+    const PREVIEW_CONTENT = "[template] boas_vindas B=Prévia cortada";
+
+    it("Graph ok: grava o texto completo (cabeçalho, corpo, rodapé, botões) e chama com 1 tentativa e 4 s", async () => {
+      h.getTemplateByGraphId.mockResolvedValueOnce(FULL_GRAPH);
+      const out = await withOrg(ORG, () => sendTemplateToConversation(withGraph));
+
+      expect(out).toMatchObject({ ok: true, sendStatus: "pending" });
+      expect(h.getTemplateByGraphId).toHaveBeenCalledTimes(1);
+      expect(h.getTemplateByGraphId).toHaveBeenCalledWith("graph-1", { maxAttempts: 1, timeoutMs: 4_000 });
+      expect(createdMessageData().content).toBe(
+        "[template] boas_vindas H=Título B=Corpo inteiro do template F=Rodapé BTN=Quero",
+      );
+    });
+
+    it("Graph rejeita: cai no preview, mas grava pending, enfileira e devolve ok", async () => {
+      h.getTemplateByGraphId.mockRejectedValueOnce(new Error("Meta 503"));
+      const out = await withOrg(ORG, () => sendTemplateToConversation(withGraph));
+
+      expect(out).toMatchObject({ ok: true, sendStatus: "pending" });
+      expect(createdMessageData()).toMatchObject({ content: PREVIEW_CONTENT, sendStatus: "pending" });
+      expect(h.enqueueMetaOutbound).toHaveBeenCalledTimes(1);
+    });
+
+    it("Graph estoura o timeout: mesmo fallback para o preview", async () => {
+      const timeout = Object.assign(new Error("Tempo limite ao comunicar com a Meta"), { name: "TimeoutError" });
+      h.getTemplateByGraphId.mockRejectedValueOnce(timeout);
+      const out = await withOrg(ORG, () => sendTemplateToConversation(withGraph));
+
+      expect(out).toMatchObject({ ok: true, sendStatus: "pending" });
+      expect(createdMessageData().content).toBe(PREVIEW_CONTENT);
+      expect(h.enqueueMetaOutbound).toHaveBeenCalledTimes(1);
+    });
+
+    it("Graph sem componentes: mantém o preview", async () => {
+      h.getTemplateByGraphId.mockResolvedValueOnce({ components: [] });
+      const out = await withOrg(ORG, () => sendTemplateToConversation(withGraph));
+
+      expect(out).toMatchObject({ ok: true });
+      expect(createdMessageData().content).toBe(PREVIEW_CONTENT);
+    });
+
+    it("sem graph id (arg nem config): não consulta a Graph", async () => {
+      await withOrg(ORG, () => sendTemplateToConversation({ ...args, bodyPreview: "Prévia cortada" }));
+
+      expect(h.getTemplateByGraphId).not.toHaveBeenCalled();
+      expect(createdMessageData().content).toBe(PREVIEW_CONTENT);
+    });
+
+    it("config local: o cadastro visível vem primeiro (hiddenAt nulls first) e o graph id dela é usado", async () => {
+      h.templateConfigFindFirst.mockResolvedValueOnce({
+        id: "tpl-cfg-1",
+        category: null,
+        metaTemplateId: "graph-cfg",
+        language: "pt_BR",
+        hasButtons: false,
+        buttonTypes: [],
+      });
+      h.getTemplateByGraphId.mockResolvedValueOnce(FULL_GRAPH);
+      await withOrg(ORG, () => sendTemplateToConversation(args));
+
+      expect(h.templateConfigFindFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { metaTemplateName: "boas_vindas" },
+          orderBy: [{ hiddenAt: { sort: "asc", nulls: "first" } }, { updatedAt: "desc" }],
+        }),
+      );
+      expect(h.getTemplateByGraphId).toHaveBeenCalledWith("graph-cfg", { maxAttempts: 1, timeoutMs: 4_000 });
+    });
   });
 });
