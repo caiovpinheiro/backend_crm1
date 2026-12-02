@@ -83,7 +83,7 @@ vi.mock("@/services/conversation-error-flag", () => ({
   markConversationHasError: vi.fn(async () => undefined),
 }));
 
-import { executeStep } from "@/services/automation-executor";
+import { executeStep, resolveOutboundChannelId } from "@/services/automation-executor";
 import { runWithContext } from "@/lib/request-context";
 
 // O worker roda o passo dentro do contexto da org do lead.
@@ -154,5 +154,26 @@ describe("passo de envio com canal excluído", () => {
     await run({ ...staleCfg, channelId: "ch-2310" });
 
     expect(h.messageCreate.mock.calls[0]![0].data.channelId).toBe("ch-2310");
+  });
+});
+
+describe("product_sent: follow-up sai pelo número da conversa", () => {
+  type Rt = Parameters<typeof resolveOutboundChannelId>[1];
+
+  it("channelId da mensagem no payload vence o canal fixo do passo", () => {
+    const rt = {
+      event: "product_sent",
+      data: { productId: "p1", conversationId: "conv-1", channelId: "ch-wa-2" },
+    } as unknown as Rt;
+    expect(resolveOutboundChannelId({ channelId: "ch-wa-1" }, rt)).toBe("ch-wa-2");
+  });
+
+  it("sem channelId no payload o canal fixo do passo segue valendo", () => {
+    const rt = {
+      event: "product_sent",
+      data: { productId: "p1", conversationId: "conv-1" },
+      conversation: { id: "conv-1", channelId: "ch-wa-2" },
+    } as unknown as Rt;
+    expect(resolveOutboundChannelId({ channelId: "ch-wa-1" }, rt)).toBe("ch-wa-1");
   });
 });

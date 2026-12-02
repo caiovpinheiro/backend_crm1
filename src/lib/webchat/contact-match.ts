@@ -9,7 +9,10 @@ import { Prisma } from "@prisma/client";
 
 import { prisma, type ScopedTx } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
-import { notifyCustomFieldsFilled } from "@/services/custom-field-filled-trigger";
+import {
+  notifyCustomFieldsFilled,
+  watchesFilledFields,
+} from "@/services/custom-field-filled-trigger";
 import type { WebchatMatchField } from "@/lib/webchat/v2-config";
 
 export const WEBCHAT_EXTERNAL_ID_MAX_CHARS = 128;
@@ -88,16 +91,20 @@ export async function setContactWebchatIdentity(
     select: { id: true },
   });
   if (!field) return "field_missing";
-  const previous = await db.contactCustomFieldValue.findUnique({
-    where: { contactId_customFieldId: { contactId, customFieldId: field.id } },
-    select: { value: true },
-  });
+  // Valor anterior só para o gatilho `custom_field_filled`, se houver automação.
+  const watch = await watchesFilledFields();
+  const previous = watch
+    ? await db.contactCustomFieldValue.findUnique({
+        where: { contactId_customFieldId: { contactId, customFieldId: field.id } },
+        select: { value: true },
+      })
+    : null;
   await db.contactCustomFieldValue.upsert({
     where: { contactId_customFieldId: { contactId, customFieldId: field.id } },
     create: withOrgFromCtx({ contactId, customFieldId: field.id, value: externalId }),
     update: { value: externalId },
   });
-  void notifyCustomFieldsFilled({
+  if (watch) void notifyCustomFieldsFilled({
     entity: "contact",
     entityId: contactId,
     previous: [{ fieldId: field.id, value: previous?.value ?? null }],

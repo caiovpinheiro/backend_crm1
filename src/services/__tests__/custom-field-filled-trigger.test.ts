@@ -15,6 +15,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 import {
   computeFilledChanges,
   notifyCustomFieldsFilled,
+  watchesFilledFields,
 } from "../custom-field-filled-trigger";
 
 describe("computeFilledChanges", () => {
@@ -110,5 +111,20 @@ describe("notifyCustomFieldsFilled", () => {
     await expect(
       notifyCustomFieldsFilled({ entity: "deal", entityId: "d1", previous: [], next }),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe("watchesFilledFields", () => {
+  it("segue hasActiveAutomations('custom_field_filled')", async () => {
+    hasActiveAutomations.mockResolvedValueOnce(true);
+    expect(await watchesFilledFields()).toBe(true);
+    expect(hasActiveAutomations).toHaveBeenLastCalledWith("custom_field_filled");
+    hasActiveAutomations.mockResolvedValueOnce(false);
+    expect(await watchesFilledFields()).toBe(false);
+  });
+
+  it("falha na consulta vira false (nunca lança)", async () => {
+    hasActiveAutomations.mockRejectedValueOnce(new Error("db"));
+    expect(await watchesFilledFields()).toBe(false);
   });
 });

@@ -97,7 +97,11 @@ import {
   type ActiveDealMovedRow,
   type DealBoardChange,
 } from "@/services/deals";
-import { fireTrigger, notifyDealStageChanged } from "@/services/automation-triggers";
+import {
+  fireTrigger,
+  hasActiveAutomations,
+  notifyDealStageChanged,
+} from "@/services/automation-triggers";
 import { notifyCustomFieldsFilled } from "@/services/custom-field-filled-trigger";
 import { loadIntentionalStageClusterIds } from "@/services/intentional-stage-cluster";
 import { updateContactScore } from "@/services/lead-scoring";
@@ -3387,15 +3391,21 @@ export async function executeStep(
               : customField.type === "DATE"
                 ? normalizeDateFieldValue(String(value))
                 : String(value);
-          const prev = await prisma.dealCustomFieldValue.findUnique({
-            where: {
-              dealId_customFieldId: {
-                dealId: targetDealId,
-                customFieldId: customField.id,
-              },
-            },
-            select: { value: true },
-          });
+          // O valor anterior só é lido quando precisa: vazio (não apaga o
+          // guardado) ou há automação `custom_field_filled` ativa.
+          const watchFilled = await hasActiveAutomations("custom_field_filled");
+          const prev =
+            stored.trim() === "" || watchFilled
+              ? await prisma.dealCustomFieldValue.findUnique({
+                  where: {
+                    dealId_customFieldId: {
+                      dealId: targetDealId,
+                      customFieldId: customField.id,
+                    },
+                  },
+                  select: { value: true },
+                })
+              : null;
           if (stored.trim() === "" && prev?.value?.trim()) continue;
           await prisma.dealCustomFieldValue.upsert({
             where: {
@@ -3411,7 +3421,7 @@ export async function executeStep(
               value: stored,
             }),
           });
-          void notifyCustomFieldsFilled({
+          if (watchFilled) void notifyCustomFieldsFilled({
             entity: "deal",
             entityId: targetDealId,
             previous: [{ fieldId: customField.id, value: prev?.value ?? null }],
@@ -3447,15 +3457,21 @@ export async function executeStep(
               : customField.type === "DATE"
                 ? normalizeDateFieldValue(String(value))
                 : String(value);
-          const prev = await prisma.contactCustomFieldValue.findUnique({
-            where: {
-              contactId_customFieldId: {
-                contactId: targetContactId,
-                customFieldId: customField.id,
-              },
-            },
-            select: { value: true },
-          });
+          // O valor anterior só é lido quando precisa: vazio (não apaga o
+          // guardado) ou há automação `custom_field_filled` ativa.
+          const watchFilled = await hasActiveAutomations("custom_field_filled");
+          const prev =
+            stored.trim() === "" || watchFilled
+              ? await prisma.contactCustomFieldValue.findUnique({
+                  where: {
+                    contactId_customFieldId: {
+                      contactId: targetContactId,
+                      customFieldId: customField.id,
+                    },
+                  },
+                  select: { value: true },
+                })
+              : null;
           if (stored.trim() === "" && prev?.value?.trim()) return {};
           await prisma.contactCustomFieldValue.upsert({
             where: {
@@ -3471,7 +3487,7 @@ export async function executeStep(
               value: stored,
             }),
           });
-          void notifyCustomFieldsFilled({
+          if (watchFilled) void notifyCustomFieldsFilled({
             entity: "contact",
             entityId: targetContactId,
             previous: [{ fieldId: customField.id, value: prev?.value ?? null }],

@@ -62,6 +62,7 @@ describe("markMessageProductSent", () => {
     expect(h.messageUpdate).toHaveBeenCalledWith({
       where: { id: "m1" },
       data: { productId: "p1" },
+      select: { channelId: true },
     });
     expect(h.dealFindFirst).toHaveBeenCalledWith({
       where: { id: "d1", contactId: "ct1" },
@@ -77,6 +78,24 @@ describe("markMessageProductSent", () => {
         conversationId: "c1",
       },
     });
+  });
+
+  it("leva o channelId da mensagem no payload (follow-up sai pelo número da conversa)", async () => {
+    h.messageUpdate.mockResolvedValue({ channelId: "ch-wa-2" });
+    await markMessageProductSent(base);
+    expect(h.fireTrigger.mock.calls[0][1].data).toEqual({
+      productId: "p1",
+      productName: "Curso X",
+      messageId: "m1",
+      conversationId: "c1",
+      channelId: "ch-wa-2",
+    });
+  });
+
+  it("mensagem sem canal não inventa channelId", async () => {
+    h.messageUpdate.mockResolvedValue({ channelId: null });
+    await markMessageProductSent(base);
+    expect(h.fireTrigger.mock.calls[0][1].data).not.toHaveProperty("channelId");
   });
 
   it("dealId de outro contato dispara sem dealId", async () => {

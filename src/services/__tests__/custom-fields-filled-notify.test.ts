@@ -65,6 +65,37 @@ describe("notifyCustomFieldsFilled nas gravações individuais", () => {
     });
   });
 
+  it("deal: skipFilledTrigger (importação/edição em massa) grava sem disparar", async () => {
+    m.dealFindMany.mockResolvedValue([]);
+    await upsertDealCustomFieldValues("d1", [{ fieldId: "f", value: "x" }], {
+      skipFilledTrigger: true,
+    });
+    expect(m.dealUpsert).toHaveBeenCalledTimes(1);
+    expect(m.notify).not.toHaveBeenCalled();
+  });
+
+  it("contato: skipFilledTrigger (importação/edição em massa) grava sem disparar", async () => {
+    m.contactFindMany.mockResolvedValue([]);
+    await upsertContactCustomFieldValues("c1", [{ fieldId: "f", value: "x" }], {
+      skipFilledTrigger: true,
+    });
+    expect(m.contactUpsert).toHaveBeenCalledTimes(1);
+    expect(m.notify).not.toHaveBeenCalled();
+  });
+
+  it("contato: campo repetido no payload — o último vence (gravação e gatilho)", async () => {
+    m.contactFindMany.mockResolvedValue([]);
+    await upsertContactCustomFieldValues("c1", [
+      { fieldId: "f", value: "a" },
+      { fieldId: "f", value: "b" },
+    ]);
+    expect(m.contactUpsert).toHaveBeenCalledTimes(1);
+    expect(m.contactUpsert.mock.calls[0]![0]).toMatchObject({ update: { value: "b" } });
+    expect(m.notify).toHaveBeenCalledWith(
+      expect.objectContaining({ next: [{ fieldId: "f", value: "b" }] }),
+    );
+  });
+
   it("bulk não dispara", async () => {
     await setDealCustomFieldValuesBulk(["d1"], [{ fieldId: "f", value: "x" }]);
     expect(m.notify).not.toHaveBeenCalled();
