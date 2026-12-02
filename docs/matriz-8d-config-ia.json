@@ -78,6 +78,8 @@
     "src/app/api/contacts/import/route.test.ts",
     "src/app/api/conversations/[id]/actions/route.assign-events.test.ts",
     "src/app/api/conversations/[id]/attachments/route.test.ts",
+    "src/app/api/conversations/[id]/messages/__tests__/product-mark.test.ts",
+    "src/app/api/conversations/[id]/products/__tests__/route.test.ts",
     "src/app/api/conversations/[id]/typing/route.test.ts",
     "src/app/api/conversations/query-count.test.ts",
     "src/app/api/dashboard/layout/import/route.test.ts",
@@ -135,6 +137,7 @@
     "src/lib/__tests__/analytics-replica-fallback.test.ts",
     "src/lib/__tests__/auth-helpers.test.ts",
     "src/lib/__tests__/automation-condition-channel-number.test.ts",
+    "src/lib/__tests__/import-skips-filled-trigger.test.ts",
     "src/lib/__tests__/new-message-query-budget.test.ts",
     "src/lib/__tests__/whatsapp-catalog-order.test.ts",
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
@@ -213,9 +216,11 @@
     "src/services/__tests__/company-group-send.test.ts",
     "src/services/__tests__/company-number.integration.test.ts",
     "src/services/__tests__/contacts-create-phone.test.ts",
+    "src/services/__tests__/conversation-products-sent-ids.test.ts",
     "src/services/__tests__/conversation-transfer-board.test.ts",
     "src/services/__tests__/conversations-list-status.test.ts",
     "src/services/__tests__/cross-org.integration.test.ts",
+    "src/services/__tests__/custom-field-filled-trigger.test.ts",
     "src/services/__tests__/dashboard-layout-transfer.test.ts",
     "src/services/__tests__/deal-companies.test.ts",
     "src/services/__tests__/deal-search-bench.test.ts",
@@ -236,6 +241,7 @@
     "src/services/__tests__/product-messages-buttons.test.ts",
     "src/services/__tests__/product-messages-grade-variable.test.ts",
     "src/services/__tests__/product-messages-main-option.test.ts",
+    "src/services/__tests__/product-sent-trigger.test.ts",
     "src/services/__tests__/scheduled-messages-proactive-kill-switch.test.ts",
     "src/services/__tests__/small-table-caches.query-count.test.ts",
     "src/services/__tests__/tabulation-actor.test.ts",
@@ -10065,6 +10071,7 @@
    ],
    "testes": [
     "src/app/api/conversations/[id]/attachments/route.test.ts",
+    "src/app/api/conversations/[id]/messages/__tests__/product-mark.test.ts",
     "src/app/api/conversations/[id]/typing/route.test.ts",
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
     "src/app/api/me/bootstrap/v2.test.ts",
@@ -10097,6 +10104,7 @@
     "src/services/__tests__/activity-outbox-closed.test.ts",
     "src/services/__tests__/automation-keep-running-on-agent-reply.test.ts",
     "src/services/__tests__/channels-webchat-v2.test.ts",
+    "src/services/__tests__/conversation-products-sent-ids.test.ts",
     "src/services/__tests__/conversation-transfer-board.test.ts",
     "src/services/__tests__/deals-move-board.test.ts",
     "src/services/__tests__/deals-terminal-stage-backfill.test.ts",
@@ -10130,7 +10138,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/[id]/attachments/route.test.ts, src/app/api/conversations/[id]/typing/route.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/[id]/attachments/route.test.ts, src/app/api/conversations/[id]/messages/__tests__/product-mark.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -10293,6 +10301,7 @@
    ],
    "testes": [
     "src/app/api/conversations/[id]/attachments/route.test.ts",
+    "src/app/api/conversations/[id]/products/__tests__/route.test.ts",
     "src/app/api/deals/[id]/route.stage-move.test.ts",
     "src/app/api/integrations/inscricao/notify-managers/route.test.ts",
     "src/app/api/me/bootstrap/v2.test.ts",
@@ -10300,6 +10309,7 @@
     "src/app/api/presence/heartbeat/route.test.ts",
     "src/app/api/public/webchat/__tests__/routes.test.ts",
     "src/app/api/storage/[...path]/route.test.ts",
+    "src/jobs/leads/__tests__/bulk-update-fields-skips-filled-trigger.test.ts",
     "src/lib/__tests__/automation-distribution-scope.test.ts",
     "src/lib/__tests__/automation-send-email-account.test.ts",
     "src/lib/__tests__/outbound-status-signal.test.ts",
@@ -10356,7 +10366,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/[id]/attachments/route.test.ts, src/app/api/deals/[id]/route.stage-move.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/[id]/attachments/route.test.ts, src/app/api/conversations/[id]/products/__tests__/route.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -10376,12 +10386,14 @@
    ],
    "testes": [
     "src/app/api/conversations/[id]/attachments/route.test.ts",
+    "src/app/api/conversations/[id]/products/__tests__/route.test.ts",
     "src/app/api/deals/[id]/route.stage-move.test.ts",
     "src/app/api/integrations/inscricao/notify-managers/route.test.ts",
     "src/app/api/me/bootstrap/v2.test.ts",
     "src/app/api/pipelines/[id]/board/route.test.ts",
     "src/app/api/presence/heartbeat/route.test.ts",
     "src/app/api/public/webchat/__tests__/routes.test.ts",
+    "src/jobs/leads/__tests__/bulk-update-fields-skips-filled-trigger.test.ts",
     "src/lib/__tests__/outbound-status-signal.test.ts",
     "src/lib/authz/__tests__/authz-core.test.ts",
     "src/lib/cache/redis-client.test.ts",
@@ -10425,7 +10437,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/[id]/attachments/route.test.ts, src/app/api/deals/[id]/route.stage-move.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/[id]/attachments/route.test.ts, src/app/api/conversations/[id]/products/__tests__/route.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Parcial",
@@ -10449,6 +10461,8 @@
     "src/app/api/channels/embedded-signup/route.test.ts",
     "src/app/api/companies/__tests__/route.test.ts",
     "src/app/api/conversations/[id]/attachments/route.test.ts",
+    "src/app/api/conversations/[id]/messages/__tests__/product-mark.test.ts",
+    "src/app/api/conversations/[id]/products/__tests__/route.test.ts",
     "src/app/api/conversations/[id]/read/route.test.ts",
     "src/app/api/conversations/[id]/typing/route.test.ts",
     "src/app/api/conversations/empty-ticket-history.test.ts",
@@ -10523,6 +10537,7 @@
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
     "src/services/__tests__/channels-instagram-manual.test.ts",
     "src/services/__tests__/channels-meta-provision.test.ts",
+    "src/services/__tests__/conversation-products-sent-ids.test.ts",
     "src/services/__tests__/cross-org.integration.test.ts",
     "src/services/__tests__/dashboard-layout-transfer.test.ts",
     "src/services/__tests__/deal-panel-conversation.test.ts",
@@ -10874,6 +10889,7 @@
     "src/app/api/pipelines/[id]/board/route.test.ts",
     "src/app/api/presence/heartbeat/route.test.ts",
     "src/app/api/public/webchat/__tests__/routes.test.ts",
+    "src/jobs/leads/__tests__/bulk-update-fields-skips-filled-trigger.test.ts",
     "src/lib/auth/cron-secret.test.ts",
     "src/lib/cache/redis-client.test.ts",
     "src/lib/cache/swr.test.ts",
