@@ -35,6 +35,7 @@ import { publishNewMessage } from "@/lib/realtime-events";
 import { logEvent } from "@/services/activity-log";
 import { getConversationLite, reopenResolvedAsNewTicket } from "@/services/conversations";
 import { fireTrigger, buildMessageTriggerData } from "@/services/automation-triggers";
+import { markMessageProductSent } from "@/services/product-sent-trigger";
 import { cancelActiveContextsForContactIfAny } from "@/services/automation-context";
 import { cancelPendingForConversation } from "@/services/scheduled-messages";
 import { cancelAiReplyDebounce } from "@/services/ai/inbound-debounce";
@@ -1459,6 +1460,10 @@ export async function POST(request: Request, context: RouteContext) {
       return NextResponse.json({ message: "Mensagem vazia." }, { status: 400 });
     }
     const waitUntilSent = b.waitUntilSent === true;
+    const productMarkId =
+      typeof b.productId === "string" && b.productId ? b.productId : undefined;
+    const productMarkDealId =
+      typeof b.dealId === "string" && b.dealId ? b.dealId : undefined;
 
     const messageType =
       typeof b.messageType === "string" && b.messageType.length > 0
@@ -1688,6 +1693,13 @@ export async function POST(request: Request, context: RouteContext) {
         }),
       });
       void noteMessageChange(savedMsg.organizationId, savedMsg.conversationId, "new", savedMsg.id, savedMsg.externalId);
+      void markMessageProductSent({
+        messageId: savedMsg.id,
+        productId: productMarkId,
+        dealId: productMarkDealId,
+        conversationId: conv.id,
+        contactId: conv.contactId,
+      });
 
       try {
         await prisma.conversation.update({
@@ -1807,6 +1819,15 @@ export async function POST(request: Request, context: RouteContext) {
 
       const channelLabel =
         messagingPlatform === "instagram" ? "Instagram" : "Messenger";
+
+      void markMessageProductSent({
+        messageId: savedMsg.id,
+        productId: productMarkId,
+        dealId: productMarkDealId,
+        conversationId: conv.id,
+        contactId: conv.contactId,
+        failed: sendRes.failed,
+      });
 
       try {
         await prisma.conversation.update({
@@ -2032,6 +2053,15 @@ export async function POST(request: Request, context: RouteContext) {
         if (waited === "failed") sendStatus = "failed";
       }
 
+      void markMessageProductSent({
+        messageId: saved.id,
+        productId: productMarkId,
+        dealId: productMarkDealId,
+        conversationId: conv.id,
+        contactId: conv.contactId,
+        failed: sendStatus === "failed",
+      });
+
       return NextResponse.json({
         message: {
           id: externalId ?? saved.id,
@@ -2067,6 +2097,15 @@ export async function POST(request: Request, context: RouteContext) {
     const externalId = sendResult.externalId;
     const sendFailed = sendResult.failed;
     const sendErrorMsg = sendResult.error;
+
+    void markMessageProductSent({
+      messageId: saved.id,
+      productId: productMarkId,
+      dealId: productMarkDealId,
+      conversationId: conv.id,
+      contactId: conv.contactId,
+      failed: sendFailed,
+    });
 
     // Update conversation tracking fields
     try {
