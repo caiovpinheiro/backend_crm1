@@ -37,6 +37,7 @@ describe("POST /api/conversations/:id/products — marca de produto", () => {
     m.send.mockResolvedValue({
       ok: true,
       used: "catalog",
+      sentProductIds: ["p1", "p2"],
       conversationId: "c1",
       message: { id: "msg1" },
     });
@@ -47,6 +48,19 @@ describe("POST /api/conversations/:id/products — marca de produto", () => {
       { messageId: "msg1", productId: "p1", dealId: "d1", conversationId: "c1", contactId: "ct1" },
       { messageId: "msg1", productId: "p2", dealId: "d1", conversationId: "c1", contactId: "ct1" },
     ]);
+  });
+
+  it("marca só os produtos que o serviço diz ter enviado (não os pedidos)", async () => {
+    m.send.mockResolvedValue({
+      ok: true,
+      used: "catalog",
+      sentProductIds: ["p1"],
+      conversationId: "c1",
+      message: { id: "msg1" },
+    });
+    await POST(req({ productIds: ["p1", "p2", "p1"] }), ctx);
+    await vi.waitFor(() => expect(m.mark).toHaveBeenCalledTimes(1));
+    expect(m.mark.mock.calls[0][0]).toMatchObject({ productId: "p1" });
   });
 
   it("fallback legacy (nenhuma mensagem criada): não marca", async () => {

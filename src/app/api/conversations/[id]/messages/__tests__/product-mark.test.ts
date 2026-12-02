@@ -11,6 +11,7 @@ const m = vi.hoisted(() => ({
   },
   enqueue: vi.fn(),
   waitStatus: vi.fn(),
+  cancel: vi.fn(),
 }));
 
 vi.mock("@/lib/api-auth", () => ({
@@ -64,7 +65,7 @@ vi.mock("@/services/automation-triggers", () => ({
   buildMessageTriggerData: () => ({}),
 }));
 vi.mock("@/services/automation-context", () => ({
-  cancelActiveContextsForContactIfAny: async () => undefined,
+  cancelActiveContextsForContactIfAny: (...a: unknown[]) => m.cancel(...a),
 }));
 vi.mock("@/services/scheduled-messages", () => ({
   cancelPendingForConversation: async () => undefined,
@@ -99,6 +100,7 @@ const baseConv = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.cancel.mockResolvedValue(undefined);
   m.prisma.note.create.mockImplementation(() => Promise.resolve({}));
   m.conv = {
     ...baseConv,
@@ -121,7 +123,7 @@ describe("POST /api/conversations/:id/messages — marca de produto", () => {
   it("webchat com productId/dealId marca a mensagem criada, sem failed", async () => {
     const res = await POST(req({ content: "oi", productId: "p1", dealId: "d1" }), ctx);
     expect(res.status).toBe(201);
-    expect(m.mark).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(m.mark).toHaveBeenCalledTimes(1));
     expect(m.mark).toHaveBeenCalledWith({
       messageId: "msg1",
       productId: "p1",
@@ -134,6 +136,33 @@ describe("POST /api/conversations/:id/messages — marca de produto", () => {
   it("webchat sem productId chama o helper com productId indefinido (no-op)", async () => {
     await POST(req({ content: "oi" }), ctx);
     for (const [arg] of m.mark.mock.calls) expect(arg.productId).toBeUndefined();
+  });
+
+  it("só marca depois que o cancelamento de automações por resposta humana termina", async () => {
+    let release!: () => void;
+    m.cancel.mockReturnValue(new Promise<void>((r) => (release = r)));
+    await POST(req({ content: "oi", productId: "p1" }), ctx);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(m.cancel).toHaveBeenCalled();
+    expect(m.mark).not.toHaveBeenCalled();
+    release();
+    await vi.waitFor(() => expect(m.mark).toHaveBeenCalledTimes(1));
+  });
+
+  it("Meta enfileirado: também espera o cancelamento", async () => {
+    m.conv = {
+      ...baseConv,
+      channel: "whatsapp",
+      channelRef: { id: "ch1", provider: "META_CLOUD_API", config: {} },
+    };
+    m.enqueue.mockResolvedValue({ id: "job1" });
+    let release!: () => void;
+    m.cancel.mockReturnValue(new Promise<void>((r) => (release = r)));
+    await POST(req({ content: "oi", productId: "p1" }), ctx);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(m.mark).not.toHaveBeenCalled();
+    release();
+    await vi.waitFor(() => expect(m.mark).toHaveBeenCalledTimes(1));
   });
 
   it("nota interna nunca é marcada", async () => {
@@ -150,7 +179,7 @@ describe("POST /api/conversations/:id/messages — marca de produto", () => {
     m.enqueue.mockResolvedValue({ id: "job1" });
     const res = await POST(req({ content: "oi", productId: "p1" }), ctx);
     expect(res.status).toBe(201);
-    expect(m.mark).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(m.mark).toHaveBeenCalledTimes(1));
     expect(m.mark.mock.calls[0][0]).toMatchObject({
       messageId: "msg1",
       productId: "p1",
@@ -167,6 +196,7 @@ describe("POST /api/conversations/:id/messages — marca de produto", () => {
     m.enqueue.mockResolvedValue(null);
     m.prisma.message.updateMany.mockResolvedValue({});
     await POST(req({ content: "oi", productId: "p1" }), ctx);
+    await vi.waitFor(() => expect(m.mark).toHaveBeenCalled());
     expect(m.mark.mock.calls[0][0]).toMatchObject({ failed: true });
   });
 });

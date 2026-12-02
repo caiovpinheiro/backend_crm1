@@ -54,6 +54,8 @@ export type CatalogProductSendResult =
       used: "catalog";
       format: "catalog_product" | "catalog_product_list";
       sendMode: ProductWhatsAppSendMode;
+      /** Produtos de fato enviados (sem repetidos; card único = só o primeiro). */
+      sentProductIds: string[];
       conversationId: string;
       reopenedConversationId?: string;
       message: {
@@ -472,6 +474,11 @@ export async function sendProductsToConversation(args: {
     used: "catalog",
     format,
     sendMode,
+    sentProductIds: useCarousel
+      ? [...new Set(ordered.map((p) => p.id))]
+      : ordered[0]
+        ? [ordered[0].id]
+        : [],
     conversationId: conv.id,
     ...(reopenedConversationId ? { reopenedConversationId } : {}),
     message: {

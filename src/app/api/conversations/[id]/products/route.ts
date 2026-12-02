@@ -104,7 +104,7 @@ export async function POST(request: Request, context: RouteContext) {
       const sentConversationId = result.conversationId;
       const contactId = conv.contactId;
       void (async () => {
-        for (const productId of productIds) {
+        for (const productId of result.sentProductIds) {
           await markMessageProductSent({
             messageId: sentMessageId,
             productId,
