@@ -680,7 +680,7 @@ export async function POST(request: Request, context: RouteContext) {
           dealId: source.dealId,
           conversationId: conv.id,
           contactId: conv.contactId,
-          failed: Boolean(metaSendError),
+          failed: baileysResult.failed,
         });
         if (metaSendError) {
           await prisma.message

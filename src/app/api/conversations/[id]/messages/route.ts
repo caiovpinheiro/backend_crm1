@@ -1693,13 +1693,13 @@ export async function POST(request: Request, context: RouteContext) {
         }),
       });
       void noteMessageChange(savedMsg.organizationId, savedMsg.conversationId, "new", savedMsg.id, savedMsg.externalId);
-      void markMessageProductSent({
+      const productMarkArgs1 = {
         messageId: savedMsg.id,
         productId: productMarkId,
         dealId: productMarkDealId,
         conversationId: conv.id,
         contactId: conv.contactId,
-      });
+      };
 
       try {
         await prisma.conversation.update({
@@ -1718,7 +1718,9 @@ export async function POST(request: Request, context: RouteContext) {
         conv.assignedToId ?? authResult.user.id,
       );
 
-      void stopAutomationsAfterHumanReply(conv.contactId).then(() =>
+      const humanStop1 = stopAutomationsAfterHumanReply(conv.contactId);
+      void humanStop1.then(() => markMessageProductSent(productMarkArgs1));
+      void humanStop1.then(() =>
         fireTrigger("message_sent", {
           contactId: conv.contactId,
           data: buildMessageTriggerData({
@@ -1820,14 +1822,14 @@ export async function POST(request: Request, context: RouteContext) {
       const channelLabel =
         messagingPlatform === "instagram" ? "Instagram" : "Messenger";
 
-      void markMessageProductSent({
+      const productMarkArgs2 = {
         messageId: savedMsg.id,
         productId: productMarkId,
         dealId: productMarkDealId,
         conversationId: conv.id,
         contactId: conv.contactId,
         failed: sendRes.failed,
-      });
+      };
 
       try {
         await prisma.conversation.update({
@@ -1846,7 +1848,9 @@ export async function POST(request: Request, context: RouteContext) {
         conv.assignedToId ?? authResult.user.id,
       );
 
-      void stopAutomationsAfterHumanReply(conv.contactId).then(() =>
+      const humanStop2 = stopAutomationsAfterHumanReply(conv.contactId);
+      void humanStop2.then(() => markMessageProductSent(productMarkArgs2));
+      void humanStop2.then(() =>
         fireTrigger("message_sent", {
           contactId: conv.contactId,
           data: buildMessageTriggerData({
@@ -1991,7 +1995,7 @@ export async function POST(request: Request, context: RouteContext) {
         conv.assignedToId ?? authResult.user.id,
       );
 
-      void stopAutomationsAfterHumanReply(conv.contactId);
+      const humanStop3 = stopAutomationsAfterHumanReply(conv.contactId);
 
       try {
         publishNewMessage({
@@ -2053,14 +2057,16 @@ export async function POST(request: Request, context: RouteContext) {
         if (waited === "failed") sendStatus = "failed";
       }
 
-      void markMessageProductSent({
-        messageId: saved.id,
-        productId: productMarkId,
-        dealId: productMarkDealId,
-        conversationId: conv.id,
-        contactId: conv.contactId,
-        failed: sendStatus === "failed",
-      });
+      void humanStop3.then(() =>
+        markMessageProductSent({
+          messageId: saved.id,
+          productId: productMarkId,
+          dealId: productMarkDealId,
+          conversationId: conv.id,
+          contactId: conv.contactId,
+          failed: sendStatus === "failed",
+        }),
+      );
 
       return NextResponse.json({
         message: {
@@ -2098,14 +2104,14 @@ export async function POST(request: Request, context: RouteContext) {
     const sendFailed = sendResult.failed;
     const sendErrorMsg = sendResult.error;
 
-    void markMessageProductSent({
+    const productMarkArgs4 = {
       messageId: saved.id,
       productId: productMarkId,
       dealId: productMarkDealId,
       conversationId: conv.id,
       contactId: conv.contactId,
       failed: sendFailed,
-    });
+    };
 
     // Update conversation tracking fields
     try {
@@ -2125,7 +2131,9 @@ export async function POST(request: Request, context: RouteContext) {
       conv.assignedToId ?? authResult.user.id,
     );
 
-    void stopAutomationsAfterHumanReply(conv.contactId).then(() =>
+    const humanStop4 = stopAutomationsAfterHumanReply(conv.contactId);
+    void humanStop4.then(() => markMessageProductSent(productMarkArgs4));
+    void humanStop4.then(() =>
       fireTrigger("message_sent", {
         contactId: conv.contactId,
         data: buildMessageTriggerData({
