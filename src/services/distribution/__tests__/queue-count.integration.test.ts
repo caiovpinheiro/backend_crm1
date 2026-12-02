@@ -12,12 +12,30 @@ import path from "node:path";
 
 import { Prisma, PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   hostnameFromConnectionUrl,
   isDigitalOceanManagedHost,
 } from "@/lib/warn-public-do-managed-hosts";
+
+type CountDb = import("../queue").QueueCountDb;
+/** Roda logo depois da contagem antiga, com o mesmo cliente (o `tx` da comparação). */
+const hook = vi.hoisted(() => ({ afterLegacy: null as ((db: unknown) => Promise<void>) | null }));
+vi.mock("../queue", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../queue")>();
+  return {
+    ...actual,
+    countQueueByLoadingConversations: async (
+      client: CountDb,
+      opts: Parameters<typeof actual.countQueueByLoadingConversations>[1],
+    ) => {
+      const out = await actual.countQueueByLoadingConversations(client, opts);
+      await hook.afterLegacy?.(client);
+      return out;
+    },
+  };
+});
 
 function isLocal(url: string | undefined): boolean {
   const host = url ? hostnameFromConnectionUrl(url) : null;
@@ -326,12 +344,22 @@ describe.skipIf(!ENABLED)("contagem de fila (Postgres e Redis reais)", () => {
 
   it("comparação do worker: mesmo snapshot, somente leitura, zero divergências; divergência forçada aparece", async () => {
     await addConvs(orgA, Array.from({ length: 30 }, (_, i) => ({ assignedToId: `u${i % 3}_${orgA}`, contactId: `ct${i}_${orgA}` })));
-    sqlLog = [];
-    const out = await compareMod.compareQueueCounts({ organizationId: orgA, departmentIds: [], countAgent: false });
+    // Entre as duas contagens da comparação, outra conexão cria conversa na fila.
+    let seen: unknown = null;
+    hook.afterLegacy = async (client) => {
+      seen = await (client as Db).$queryRawUnsafe(
+        `SELECT current_setting('transaction_isolation') AS iso, current_setting('transaction_read_only') AS ro`,
+      );
+      await addConvs(orgA, [{ assignedToId: `u0_${orgA}`, contactId: `ct99_${orgA}` }]);
+    };
+    const out = await compareMod
+      .compareQueueCounts({ organizationId: orgA, departmentIds: [], countAgent: false })
+      .finally(() => {
+        hook.afterLegacy = null;
+      });
+    expect(seen).toEqual([{ iso: "repeatable read", ro: "on" }]);
     expect(out).toEqual({ users: PEOPLE, diffs: [] });
-    const text = sqlLog.map((q) => q.query).join("\n");
-    expect(text).toMatch(/REPEATABLE READ/i);
-    expect(text).toContain("SET TRANSACTION READ ONLY");
+    expect((await both(orgA)).v2.get(`u0_${orgA}`)).toBe(11); // a conversa nova existe
     expect(compareMod.diffQueueCounts(new Map([["a", 1], ["b", 2]]), new Map([["b", 3]]))).toEqual([
       { userId: "a", legacy: 1, v2: 0 },
       { userId: "b", legacy: 2, v2: 3 },
