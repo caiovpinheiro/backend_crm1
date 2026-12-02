@@ -3434,6 +3434,8 @@ model Message {
   /// Nullable: mensagens históricas (anteriores à feature) ficam sem vínculo.
   channelId        String?
   channelRef       Channel?                @relation(fields: [channelId], references: [id], onDelete: SetNull)
+  /// Produto enviado por esta mensagem (gatilho product_sent). Sem FK: o id é validado na org ao gravar.
+  productId        String?                 @map("product_id")
   createdAt        DateTime                @default(now())
 
   favoritedBy FavoriteMessage[]
@@ -3473,6 +3475,7 @@ model Message {
   // Resolver de Flow inbound consulta por conversa + flow_token + template
   // — index dedicado evita scan em alta cardinalidade de mensagens.
   @@index([templateConfigId])
+  @@index([productId])
   @@map("messages")
 }
 
