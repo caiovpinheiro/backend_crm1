@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 388 | 338 | 46 | 4 | 0 |
+| Configuração (`normalizeV2Config`) | 389 | 339 | 46 | 4 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -114,6 +114,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `entry.automationVariablesMapping` | vivo | Sim | Sim | Sim | automation-bridge.ts (decisao) |
 | config | `entry.maxAttempts` | vivo | Sim | Sim | Sim | diagnose.ts, engine.ts (decisao/log) |
 | config | `entry.onAiTransfer` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
+| config | `entry.firstAttendanceOwnership` | vivo | Sim | Sim | Sim | first-attendance.ts (decisao) |
 | config | `themes[].id` | vivo | Sim | Sim | Sim | route.ts, message-model-mode.ts +19 (decisao/log/prompt) |
 | config | `themes[].name` | vivo | Sim | Sim | Sim | route.ts, action-policy.ts +14 (decisao/log/prompt) |
 | config | `themes[].when` | vivo | Sim | Sim | Sim | diagnose.ts, feedback.ts +4 (decisao/log) |

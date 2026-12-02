@@ -493,6 +493,13 @@ export interface V2EntryConfig {
    * segue o atendimento sem se apresentar, como se fosse o mesmo assistente.
    */
   onAiTransfer?: "present" | "continue";
+  /**
+   * 1º atendimento (conversa que chega sem responsável): "take_unowned"
+   * (ausente = padrão) leva também o contato e o negócio em escopo quando
+   * estão sem dono ou com dono IA; "conversation_only" leva só a conversa.
+   * Nunca tira dono humano.
+   */
+  firstAttendanceOwnership?: "take_unowned" | "conversation_only";
   /** Se a mensagem de abertura está habilitada. */
   openingEnabled?: boolean;
   /** Mensagem de abertura na primeira mensagem do cliente. */
