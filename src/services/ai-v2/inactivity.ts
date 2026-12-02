@@ -606,7 +606,7 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
             });
             await simpleHandoff({
               conversationId: row.conversation_id, contactId: row.contact_id, dealId: row.deal_id ?? undefined,
-              destination, ...handoffRoutingOptions(config), moveToStageId: config.handoff?.moveToStageId,
+              destination, ...handoffRoutingOptions(config, destination), moveToStageId: config.handoff?.moveToStageId,
             });
             await upsertV2ConversationState({
               organizationId: row.organization_id, conversationId: row.conversation_id, agentId: row.agent_config_id,

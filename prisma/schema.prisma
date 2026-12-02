@@ -4463,6 +4463,10 @@ model DistributionPending {
   /// Preenchido quando RESOLVED (responsavel que recebeu).
   resolvedUserId   String?
   resolvedAt       DateTime?
+  /// Modo de propriedade do destino que mandou a conversa para a fila
+  /// (follow_department | conversation_only | take_over | take_over_unless_human).
+  /// Nulo = espera de sempre. Só aditivo; valor desconhecido lido como nulo.
+  ownershipMode    String?
   createdAt        DateTime     @default(now())
   updatedAt        DateTime     @updatedAt
 
