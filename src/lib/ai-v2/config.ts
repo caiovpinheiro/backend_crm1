@@ -391,6 +391,12 @@ const entryConfigSchema = z.object({
   maxAttempts: z.number().int().min(1).optional().default(2),
   /** Ao receber conversa de outro agente de IA: apresenta-se ou segue como se fosse o mesmo. */
   onAiTransfer: z.enum(["present", "continue"]).optional().default("present"),
+  /**
+   * 1º atendimento: o que o agente leva ao assumir uma conversa sem responsável.
+   * Ausente = `take_unowned` (contato e negócio em escopo sem dono ou com dono IA).
+   * Sem `.default()`: valor desconhecido volta a ausente, como os vizinhos.
+   */
+  firstAttendanceOwnership: z.enum(["take_unowned", "conversation_only"]).optional().catch(undefined),
 });
 
 const summaryConfigSchema = z.object({
