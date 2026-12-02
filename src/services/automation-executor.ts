@@ -1621,6 +1621,38 @@ const ASSIGNEE_TOKEN_RE = /\{\{\s*(assignee|responsavel)\s*\./i;
 const COMPANY_TOKEN_RE = /\{\{\s*(empresa|company)\s*\./i;
 /** `{{produto.*}}` / `{{product.*}}`: último produto adicionado ao negócio. */
 const PRODUCT_TOKEN_RE = /\{\{\s*(produto|product)\s*\./i;
+/** Condição que lê o produto: campo `produto.<chave>` ou valor `{{produto.*}}`. */
+const PRODUCT_CONDITION_RE = /"produto\.|\{\{\s*(produto|product)\s*\./i;
+/** Chaves do produto que a condição compara como número (maior que, menor que…). */
+const PRODUCT_NUMERIC_KEYS = new Set(["preco", "preco_promocional", "desconto", "quantidade", "parcelas"]);
+
+/**
+ * Produto do negócio para a condição: preço, desconto, quantidade e parcelas
+ * viram número ("164,70" → 164.7) para "Maior que"/"Menor que" funcionarem.
+ * O `produto` do "Enviar produto" (variável do fluxo) vence o do negócio.
+ */
+function conditionProductValues(
+  dealValues: Record<string, string> | null,
+  stepProduct: Record<string, unknown> | null,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...nestProductValues(dealValues ?? {}), ...(stepProduct ?? {}) };
+  for (const key of PRODUCT_NUMERIC_KEYS) {
+    const raw = out[key];
+    if (typeof raw !== "string" || raw.trim() === "") continue;
+    const n = parseBrNumber(raw);
+    if (n !== null) out[key] = n;
+  }
+  return out;
+}
+
+/** "1.250,50" / "164,70" / "R$ 99,9" / "30" → número; texto → null. */
+function parseBrNumber(raw: string): number | null {
+  let v = raw.replace(/R\$|\s/g, "");
+  if (v.includes(",")) v = v.replace(/\./g, "").replace(",", ".");
+  if (!/^-?\d+(\.\d+)?$/.test(v)) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
 
 /**
  * `interpolateContextVariables` + responsável do lead. Só consulta o banco
@@ -2448,6 +2480,9 @@ function coerceForCompare(
   if (typeof left === "number" && typeof right === "string" && right.trim() !== "") {
     const n = Number(right);
     if (!Number.isNaN(n)) return { l: left, r: n };
+    // Valor digitado com vírgula ("150,50", "1.250,00").
+    const br = parseBrNumber(right);
+    if (br !== null) return { l: left, r: br };
   }
   if (typeof right === "number" && typeof left === "string" && left.trim() !== "") {
     const n = Number(left);
@@ -5270,7 +5305,18 @@ export async function executeStep(
       // Multi-branch (estilo Kommo): avalia cada branch em ordem. A
       // primeira branch cujas `rules` TODAS baterem (AND) dispara o
       // caminho `branch.nextStepId`. Se nenhuma bater, usa `elseStepId`.
-      const flowVars = (cfg as Record<string, unknown>)["__variables"] as Record<string, unknown> | undefined;
+      const stepVars = (cfg as Record<string, unknown>)["__variables"] as Record<string, unknown> | undefined;
+      // Regra em `produto.<chave>` ou valor com `{{produto.*}}`: carrega o
+      // último produto do negócio (uma consulta por passo, só quando usado).
+      const conditionProduct = PRODUCT_CONDITION_RE.test(JSON.stringify(cfg ?? {}))
+        ? conditionProductValues(
+            rt.dealId ? await productVariablesForDeal(rt.dealId).catch(() => null) : null,
+            asRecord(stepVars?.produto),
+          )
+        : null;
+      const flowVars = conditionProduct
+        ? { ...(stepVars ?? {}), produto: conditionProduct, product: conditionProduct }
+        : stepVars;
       const evalRoot: Record<string, unknown> = {
         // 27/mai/26 — `tags` e `tagIds` expostos no evalRoot a partir
         // dos arrays carregados em `resolveRuntimeContext`. Os ops
@@ -5296,6 +5342,7 @@ export async function executeStep(
         // `contactCustomFields.<name>` / `dealCustomFields.<name>`.
         contactCustomFields: rt.contactCustomFields ?? {},
         dealCustomFields: rt.dealCustomFields ?? {},
+        produto: conditionProduct ?? {},
       };
 
       const conditionCfg = normalizeConditionConfig(cfg);
