@@ -129,6 +129,30 @@ describe("com Redis", () => {
     expect(starts.length).toBeGreaterThan(10);
   });
 
+  it("outra réplica gravou entre a leitura e a trava: usa o valor dela, não recalcula", async () => {
+    const mod = await replica();
+    const { state, compute } = counter(10);
+    await settle([mod.readQueueCounts(A, compute)], 50);
+    vi.setSystemTime(Date.now() + 20_000);
+    const key = mod.queueCountKey(A);
+    const push = h.redis.calls.push.bind(h.redis.calls);
+    h.redis.calls.push = (...c: string[]) => {
+      if (c[0] === `SET ${mod.queueLockKey(key)}`) {
+        const value = `2|${Date.now()}|${JSON.stringify({ org: "org_a", counts: { u1: 8 } })}`;
+        h.redis.store.set(mod.queueValueKey(key), { value, expiresAt: null });
+      }
+      return push(...c);
+    };
+    try {
+      await settle([mod.readQueueCounts(A, compute)], 50);
+    } finally {
+      h.redis.calls.push = push;
+    }
+    expect(state.runs).toBe(1);
+    expect((await mod.readQueueCounts(A, compute)).counts.get("u1")).toBe(8);
+    expect(h.redis.store.has(mod.queueLockKey(key))).toBe(false);
+  });
+
   it("passou de 2 min: espera o recálculo em andamento da outra réplica, sem segundo cálculo", async () => {
     const r1 = await replica();
     const r2 = await replica();

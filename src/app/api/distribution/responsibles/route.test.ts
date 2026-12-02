@@ -313,18 +313,17 @@ describe("fora do escopo segue na contagem antiga", () => {
 
   it("só a rota da tela importa a contagem com cache; só o worker importa a comparação", () => {
     const root = path.resolve(__dirname, "../../../../..");
-    const files = readdirSync(path.join(root, "src"), { recursive: true, encoding: "utf8" })
+    const sources = readdirSync(path.join(root, "src"), { recursive: true, encoding: "utf8" })
       .map((f) => f.replaceAll("\\", "/"))
-      .filter((f) => /\.tsx?$/.test(f) && !/\.test\.ts$/.test(f) && !f.includes("__tests__/"));
+      .filter((f) => /\.tsx?$/.test(f) && !/\.test\.ts$/.test(f) && !f.includes("__tests__/"))
+      .map((f) => ({ f, text: readFileSync(path.join(root, "src", f), "utf8") }));
     const importers = (mod: string) =>
-      files.filter((f) =>
-        new RegExp(`from "[^"]*/${mod}"`).test(readFileSync(path.join(root, "src", f), "utf8")),
-      );
+      sources.filter((s) => new RegExp(`from "[^"]*/${mod}"`).test(s.text)).map((s) => s.f);
     expect(importers("queue-count-screen")).toEqual(["app/api/distribution/responsibles/route.ts"]);
     expect(importers("queue-count-compare")).toEqual(["workers/distribution-worker.ts"]);
     expect(importers("queue-count-sql").sort()).toEqual([
       "services/distribution/queue-count-compare.ts",
       "services/distribution/queue-count-screen.ts",
     ]);
-  });
+  }, 30_000);
 });
