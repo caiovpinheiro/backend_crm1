@@ -44,6 +44,7 @@ vi.mock("@/services/deals", () => ({
     assignOwnerToContactClusterTx(...a),
   invalidateBoardsForPipelines: (...a: unknown[]) =>
     invalidateBoardsForPipelines(...a),
+  logConversationAssigneeChanges: async () => undefined,
 }));
 vi.mock("@/lib/request-context", () => ({
   getOrgIdOrThrow: () => "org1",
@@ -960,5 +961,60 @@ describe("executeLeadsDistribution — liberação/pausa manual temporária", ()
     override("PESO0", true, -hour, hour);
     const r = await run("c1");
     expect(r.reason).toBe("NO_ELIGIBLE_PARTICIPANT");
+  });
+});
+
+describe("executeLeadsDistribution — modo de propriedade explícito (repasse da IA)", () => {
+  beforeEach(() => {
+    resetDb();
+    vi.clearAllMocks();
+    hasOrganizationWidget.mockResolvedValue(true);
+    isDistributionEnabled.mockResolvedValue(true);
+    departmentRulesEnabled.mockResolvedValue(false);
+    departmentEligibleUserIds.mockResolvedValue([]);
+  });
+
+  it.each(["conversation_only", "take_over", "take_over_unless_human"] as const)(
+    "%s: conversa que uma pessoa já assumiu NÃO é redistribuída (compare-and-set)",
+    async (mode) => {
+      addParticipant("A", 5);
+      addConversation("c1", "ct1", "donoHumano");
+      const r = await executeLeadsDistribution({ conversationId: "c1", contactId: "ct1", triggerSource: "SYSTEM", ownershipMode: mode });
+      expect(r.reason).toBe("DONO_PRESERVADO");
+      expect(r.selectedUserId).toBe("donoHumano");
+      expect(conversations.get("c1")?.assignedToId).toBe("donoHumano");
+      expect(assignOwnerToContactClusterTx).not.toHaveBeenCalled();
+    },
+  );
+
+  it("conversa com dono IA é entregue, nos três modos", async () => {
+    for (const mode of ["conversation_only", "take_over", "take_over_unless_human"] as const) {
+      resetDb();
+      addParticipant("A", 5);
+      addConversation("c1", "ct1", "agenteIa", "AI");
+      const r = await executeLeadsDistribution({ conversationId: "c1", contactId: "ct1", triggerSource: "SYSTEM", ownershipMode: mode });
+      expect(r.reason).toBe("ASSIGNED");
+      expect(conversations.get("c1")?.assignedToId).toBe("A");
+    }
+  });
+
+  it("conversation_only e unless_human não usam o cluster (negócios e contato não vão junto); take_over usa", async () => {
+    for (const [mode, clusterCalls] of [["conversation_only", 0], ["take_over_unless_human", 0], ["take_over", 1]] as const) {
+      resetDb();
+      assignOwnerToContactClusterTx.mockClear();
+      addParticipant("A", 5);
+      addConversation("c1", "ct1", "agenteIa", "AI");
+      await executeLeadsDistribution({ conversationId: "c1", contactId: "ct1", dealId: "d1", triggerSource: "SYSTEM", ownershipMode: mode });
+      expect(assignOwnerToContactClusterTx).toHaveBeenCalledTimes(clusterCalls);
+    }
+  });
+
+  it("sem modo (legado): dono humano é redistribuído e o cluster é usado, como sempre", async () => {
+    addParticipant("A", 5);
+    addConversation("c1", "ct1", "donoHumano");
+    const r = await executeLeadsDistribution({ conversationId: "c1", contactId: "ct1", dealId: "d1", triggerSource: "SYSTEM" });
+    expect(r.reason).toBe("ASSIGNED");
+    expect(conversations.get("c1")?.assignedToId).toBe("A");
+    expect(assignOwnerToContactClusterTx).toHaveBeenCalledTimes(1);
   });
 });

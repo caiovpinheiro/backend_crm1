@@ -51,6 +51,7 @@ import { humanWasAssignedInThisConversation } from "@/services/distribution/huma
 import { keepHumanAfterAutomationClose } from "@/services/distribution/return-after-close";
 
 import { executeDistribution } from "./engine";
+import { parseOwnershipMode, type OwnershipMode } from "@/lib/ownership-modes";
 import { isDistributionEnabled } from "./enabled";
 import { evaluateCapacityReleasedDrain } from "./capacity-released-gate";
 import {
@@ -169,6 +170,28 @@ export async function listRequestedPendingSources(): Promise<
     if (!row.conversationId) continue;
     const src = requestedDistributionSource(row.triggerSource);
     if (src) out.set(row.conversationId, src);
+  }
+  return out;
+}
+
+/**
+ * Modo de propriedade guardado em cada pendência aberta (por conversa). A
+ * drenagem percorre CONVERSAS e lê a origem das pendências; o modo tem de ir
+ * junto, senão a espera apagava a escolha do destino. Coluna nula ou valor
+ * desconhecido = sem entrada: o caminho de sempre.
+ */
+export async function listPendingOwnershipModes(): Promise<
+  Map<string, { mode: OwnershipMode; dealId: string | null }>
+> {
+  const rows = await prisma.distributionPending.findMany({
+    where: { status: "PENDING", conversationId: { not: null }, ownershipMode: { not: null } },
+    // `dealId` é o negócio em escopo do repasse: o modo `take_over_unless_human` só mexe nele.
+    select: { conversationId: true, ownershipMode: true, dealId: true },
+  });
+  const out = new Map<string, { mode: OwnershipMode; dealId: string | null }>();
+  for (const row of rows) {
+    const mode = parseOwnershipMode(row.ownershipMode);
+    if (row.conversationId && mode) out.set(row.conversationId, { mode, dealId: row.dealId ?? null });
   }
   return out;
 }

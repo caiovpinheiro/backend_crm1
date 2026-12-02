@@ -627,6 +627,37 @@ function validateDepartmentHandoff(c: V2AgentConfig, add: (f: Omit<ValidationFin
   }
 }
 
+/**
+ * Modo de propriedade por destino. `take_over` troca o dono do contato e de
+ * todos os negócios abertos, de qualquer destino: aviso na publicação. Mais
+ * forte quando o destino é um agente de IA, porque pode trocar dono humano
+ * por IA (o modo `take_over_unless_human` nunca troca dono humano).
+ */
+function validateDestinationOwnership(c: V2AgentConfig, add: (f: Omit<ValidationFinding, "agentId">) => void): void {
+  for (const ref of listDestinations(c)) {
+    const mode = ref.d.ownership;
+    if (!mode) continue;
+    const kind = DESTINATION_KIND[ref.d.type] ?? ref.d.type;
+    if (mode === "take_over") {
+      add({
+        code: ref.d.type === "ai_agent" ? "dono_assume_tudo_para_ia" : "dono_assume_tudo",
+        severity: "avisa",
+        path: `${ref.path}.ownership`,
+        message: ref.d.type === "ai_agent"
+          ? `${q(ref.label)}: o destino é ${kind} e o modo é "assumir contato e negócios". Isso passa o contato e todos os negócios abertos para o agente, inclusive os que têm dono humano. Para nunca trocar dono humano, use "assumir, exceto dono humano".`
+          : `${q(ref.label)}: o modo "assumir contato e negócios" troca o dono do contato e de todos os negócios abertos (${kind} de destino), inclusive de dono humano.`,
+      });
+    }
+    if (mode === "follow_department" && ref.d.type !== "department") {
+      add({ code: "dono_segue_departamento_sem_departamento", severity: "avisa", path: `${ref.path}.ownership`, message: `${q(ref.label)}: "seguir o departamento" num destino que é ${kind} usa o departamento da conversa no momento da transferência.` });
+    }
+  }
+  const scope = c.handoff?.transferScope;
+  if (scope && scope !== "follow_department" && c.handoff?.defaultDestination?.ownership && c.handoff.defaultDestination.type === "department") {
+    add({ code: "dono_do_destino_vence_o_que_transferir", severity: "avisa", path: "handoff.defaultDestination.ownership", message: "O destino padrão tem modo de propriedade próprio: ele vale mais que \"o que transferir\" do agente." });
+  }
+}
+
 /** Lembretes antes de encerrar: o que sai depois do encerramento nunca é enviado. */
 function validateFollowUps(c: V2AgentConfig, add: (f: Omit<ValidationFinding, "agentId">) => void): void {
   const cfg = c.inactivity;
@@ -923,6 +954,7 @@ export function validateAgentConfig(agentId: string, data: ConfigValidationData)
   validateTeamClosures(agent.config, data.now ?? new Date(), add);
   validateFollowUps(agent.config, add);
   validateDepartmentHandoff(agent.config, add);
+  validateDestinationOwnership(agent.config, add);
   validateAgenda(agent.config, add);
   validateVocabulary(agent.config, add);
   validateFields(agent.config, add);
