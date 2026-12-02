@@ -366,6 +366,37 @@ describe.skipIf(!ENABLED)("contagem de fila (Postgres e Redis reais)", () => {
     ]);
   });
 
+  it("rodada do worker: compara só a org lida nos últimos 2 min, uma vez por janela de 10 min", async () => {
+    await addConvs(orgA, [{ assignedToId: `u0_${orgA}` }]);
+    const { waitUntilCacheReady } = await import("@/lib/cache");
+    const { getCacheClient } = await import("@/lib/cache/redis-client");
+    const { metrics } = await import("@/lib/metrics");
+    const screen = await import("../queue-count-screen");
+    expect(await waitUntilCacheReady(5_000)).toBe(true);
+    const redis = getCacheClient()!;
+    await redis.flushdb();
+    const compared = async () =>
+      (await metrics.distributionQueue.compare.get()).values.map((v) => [v.labels.result, v.value]);
+
+    // Org B "lida" há 3 min: fora da janela. Org A lida agora.
+    await redis.hset(
+      "cache:distq:readers",
+      JSON.stringify({ organizationId: orgB, departmentIds: [], countAgent: false }),
+      String(Date.now() - 180_000),
+    );
+    await inOrg(orgA, () => screen.readScreenQueueCounts(orgA, users(orgA)));
+    const seen: string[] = [];
+    hook.afterLegacy = async () => {
+      seen.push(ctx.getOrgIdOrThrow());
+    };
+    await compareMod.runQueueCountComparison();
+    await compareMod.runQueueCountComparison(); // mesma janela: não repete
+    hook.afterLegacy = null;
+    expect(seen).toEqual([orgA]);
+    expect(await compared()).toEqual([["equal", 1]]);
+    expect(Object.keys(await redis.hgetall("cache:distq:readers")).length).toBe(1);
+  });
+
   it("a transação da comparação recusa escrita e não vê o que mudou depois de começar", async () => {
     await addConvs(orgA, [{ assignedToId: `u0_${orgA}` }]);
     await expect(

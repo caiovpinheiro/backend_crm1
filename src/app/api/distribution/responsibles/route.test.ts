@@ -275,14 +275,16 @@ describe("chave DISTRIBUTION_QUEUE_COUNT_V2", () => {
     expect([h.sql.length, h.legacy.length]).toEqual([1, 0]);
     const { setFeatureFlag } = await import("@/lib/feature-flags");
     await setFeatureFlag({ organizationId: "org_a", key: "distribution_queue_count_v2", enabled: false });
-    // Vence o valor (15 s) sem esperar: recua o `updatedAt` gravado no Redis e
-    // usa uma réplica que não tem cópia local.
-    const key = "cache:distq:v:org_a:all:0";
-    const entry = h.redis.store.get(key)!;
-    h.redis.store.set(key, { ...entry, value: entry.value.replace(/\|\d+\|/, `|${Date.now() - 20_000}|`) });
-    const other = await replica();
-    expect((await call(other)).headers.get("server-timing")).toContain('desc="stale"');
+    // Mesmo processo, 20 s depois: o valor venceu e o recálculo lê a chave.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 20_000);
+    expect((await call(get)).headers.get("server-timing")).toContain('desc="stale"');
     await vi.waitFor(() => expect([h.sql.length, h.legacy.length]).toEqual([1, 1]));
+    // E religar volta para a agregação SQL.
+    await setFeatureFlag({ organizationId: "org_a", key: "distribution_queue_count_v2", enabled: true });
+    vi.setSystemTime(Date.now() + 20_000);
+    await call(get);
+    await vi.waitFor(() => expect([h.sql.length, h.legacy.length]).toEqual([2, 1]));
   });
 });
 
