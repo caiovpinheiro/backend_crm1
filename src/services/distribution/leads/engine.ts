@@ -495,6 +495,9 @@ export async function executeLeadsDistribution(
         })
       : null;
 
+  // Negócio em escopo que o `take_over_unless_human` trocou de fato (gatilho depois do commit).
+  let scopedDealChange: { dealId: string; contactId: string | null; fromOwnerId: string | null } | null = null;
+
   let txOutcome:
     | {
         kind: "ASSIGNED";
@@ -608,8 +611,9 @@ export async function executeLeadsDistribution(
       }
 
       // `take_over_unless_human`: contato e negócio em escopo só se sem dono ou com dono IA.
+      scopedDealChange = null;
       if (ownershipPlan === "unless_human" && input.ownershipMode) {
-        await assignScopedUnlessHumanTx(tx, {
+        const scoped = await assignScopedUnlessHumanTx(tx, {
           userId: slot.userId,
           userName: slot.userName ?? null,
           contactId: target.contactId,
@@ -617,6 +621,7 @@ export async function executeLeadsDistribution(
           organizationId: orgId,
           meta: { origin: "ai_handoff", ownership: input.ownershipMode, plan: ownershipPlan, conversationId: target.conversationId ?? "" },
         });
+        scopedDealChange = scoped.dealChanged;
       }
 
       // Cluster inteiro: deals OPEN (+ deal explícito), contato e conversas.
@@ -781,6 +786,19 @@ export async function executeLeadsDistribution(
         toName: slot.userName ?? null,
       },
     ]).catch((e) => log.warn({ err: e }, "[leads] ASSIGNEE_CHANGED falhou"));
+  }
+
+  // `take_over_unless_human`: o negócio em escopo mudou de dono de fato. Não duplica o gatilho abaixo (que só roda sem `keepDealOwner`).
+  const scopedChange = scopedDealChange as { dealId: string; contactId: string | null; fromOwnerId: string | null } | null;
+  if (scopedChange) {
+    const { fireTrigger } = await import("@/services/automation-triggers");
+    fireTrigger("agent_changed", {
+      dealId: scopedChange.dealId,
+      contactId: scopedChange.contactId ?? undefined,
+      data: { fromOwnerId: scopedChange.fromOwnerId, toOwnerId: slot.userId },
+    }).catch((err) =>
+      log.warn({ err: err instanceof Error ? err.message : err }, "[leads] fireTrigger agent_changed"),
+    );
   }
 
   if (!keepDealOwner && target.dealId && fromOwnerId !== slot.userId) {

@@ -563,6 +563,11 @@ describe("modo de propriedade por destino", () => {
     const ai = find(withDest({ type: "ai_agent", id: "a-2", ownership: "take_over" }), "dono_assume_tudo_para_ia");
     expect(ai).toHaveLength(1);
     expect(ai[0]).toMatchObject({ severity: "avisa", path: "handoff.defaultDestination.ownership" });
+    // Nomes da tela e o aviso de que TODAS as conversas do contato também passam.
+    expect(ai[0].message).toContain("Assumir tudo");
+    expect(ai[0].message).toContain("Assumir só se não houver dono humano");
+    expect(ai[0].message).toContain("TODAS as conversas do contato");
+    expect(find(withDest({ type: "user", id: "u-1", ownership: "take_over" }), "dono_assume_tudo")[0].message).toContain("inclusive as que outra pessoa está atendendo");
   });
 
   it("os outros modos não geram aviso de troca de dono humano", () => {

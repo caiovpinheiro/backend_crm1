@@ -331,6 +331,7 @@
     "src/services/distribution/__tests__/golden-master-queue.test.ts",
     "src/services/distribution/__tests__/keep-deal-owner-engine.test.ts",
     "src/services/distribution/__tests__/leads-engine.test.ts",
+    "src/services/distribution/__tests__/ownership-apply.integration.test.ts",
     "src/services/distribution/__tests__/ownership-apply.test.ts",
     "src/services/distribution/__tests__/ownership-queue.test.ts",
     "src/services/distribution/__tests__/presence-independence.test.ts",
@@ -10220,6 +10221,7 @@
     "src/services/ai-v2/__tests__/reset-total.test.ts",
     "src/services/ai/__tests__/send-agent-message-webchat.test.ts",
     "src/services/ai/__tests__/stuck-inbound-sweep.test.ts",
+    "src/services/distribution/__tests__/ownership-apply.integration.test.ts",
     "src/services/distribution/__tests__/ownership-apply.test.ts",
     "src/workers/__tests__/send-queues-proactive-retry.test.ts",
     "src/workers/baileys/baileys-session.test.ts",
@@ -10333,7 +10335,8 @@
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/grounding-sources.test.ts",
     "src/services/ai-v2/__tests__/reset-total.test.ts",
-    "src/services/ai/__tests__/send-agent-message-webchat.test.ts"
+    "src/services/ai/__tests__/send-agent-message-webchat.test.ts",
+    "src/services/distribution/__tests__/ownership-apply.integration.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",

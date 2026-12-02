@@ -326,9 +326,21 @@ async function enqueuePending(input: ExecuteDistributionInput): Promise<void> {
           ? { dealId: hydrated.dealId }
           : { contactId: hydrated.contactId }),
       },
-      select: { id: true, attempts: true, triggerSource: true },
+      select: { id: true, attempts: true, triggerSource: true, conversationId: true, ownershipMode: true },
     });
     if (existing) {
+      // Modo guardado por um repasse antigo não decide sobre a escolha de agora:
+      // decisão explícita de pessoa (manual ou "só a conversa"/"levar tudo" escolhido)
+      // ou pendência que passa a apontar para OUTRA conversa limpa o modo. Nova
+      // tentativa da drenagem da mesma conversa preserva.
+      const personDecision =
+        hydrated.triggerSource === "MANUAL" || typeof hydrated.keepDealOwner === "boolean";
+      const otherConversation =
+        !!hydrated.conversationId &&
+        !!existing.conversationId &&
+        existing.conversationId !== hydrated.conversationId;
+      const clearOldMode =
+        !hydrated.ownershipMode && !!existing.ownershipMode && (personDecision || otherConversation);
       await prisma.distributionPending.update({
         where: { id: existing.id },
         data: {
@@ -345,7 +357,9 @@ async function enqueuePending(input: ExecuteDistributionInput): Promise<void> {
           // O modo explícito vai junto para a fila; ausente não apaga o que já está.
           ...(hydrated.ownershipMode
             ? { ownershipMode: hydrated.ownershipMode }
-            : {}),
+            : clearOldMode
+              ? { ownershipMode: null }
+              : {}),
         },
       });
     } else {
@@ -421,7 +435,7 @@ async function resolvePendingForConversation(conversationId: string, userId: str
  * contato e do negócio em escopo, como o motor já faz para a IA no
  * responsável único. Dono humano fica.
  */
-async function clearAiOwnersInScope(args: { contactId: string | null; dealId: string | null }): Promise<void> {
+export async function clearAiOwnersInScope(args: { contactId: string | null; dealId: string | null }): Promise<void> {
   if (args.contactId) {
     await prisma.contact.updateMany({
       where: { id: args.contactId, assignedTo: { type: "AI" } },

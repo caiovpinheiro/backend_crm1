@@ -14,8 +14,14 @@ const hasOrganizationWidget = vi.fn(async () => true);
 const isDistributionEnabled = vi.fn(async () => true);
 const getConversationSession = vi.fn(async () => ({ active: false }));
 const logEvent = vi.fn(async () => {});
-const fireTrigger = vi.fn(async () => {});
-const assignOwnerToContactClusterTx = vi.fn(async () => ({
+const fireTrigger = vi.fn(async (..._a: unknown[]) => {});
+const assignOwnerToContactClusterTx = vi.fn(async (..._a: unknown[]): Promise<{
+  contactId: string | null;
+  dealIds: string[];
+  fromOwnerId: string | null;
+  pipelineIds: Array<string | null>;
+  agentChangedDeals: Array<{ dealId: string; contactId: string | null; fromOwnerId: string | null }>;
+}> => ({
   contactId: null,
   dealIds: [],
   fromOwnerId: null,
@@ -49,6 +55,8 @@ vi.mock("@/services/deals", () => ({
 vi.mock("@/lib/request-context", () => ({
   getOrgIdOrThrow: () => "org1",
 }));
+const scopedAssign = vi.fn(async (..._a: unknown[]): Promise<{ contactChanged: boolean; dealChanged: { dealId: string; contactId: string | null; fromOwnerId: string | null } | null }> => ({ contactChanged: false, dealChanged: null }));
+vi.mock("../ownership-apply", () => ({ assignScopedUnlessHumanTx: (...a: unknown[]) => scopedAssign(...a) }));
 
 // Regras de horário por departamento: setting + recorte calculado na tx.
 // Desligadas por padrão (comportamento anterior do motor).
@@ -1016,5 +1024,34 @@ describe("executeLeadsDistribution — modo de propriedade explícito (repasse d
     expect(r.reason).toBe("ASSIGNED");
     expect(conversations.get("c1")?.assignedToId).toBe("A");
     expect(assignOwnerToContactClusterTx).toHaveBeenCalledTimes(1);
+  });
+
+  it("take_over_unless_human: dispara agent_changed uma vez, só quando o negócio em escopo mudou de fato", async () => {
+    addParticipant("A", 5);
+    addConversation("c1", "ct1", "agenteIa", "AI");
+    scopedAssign.mockResolvedValueOnce({ contactChanged: true, dealChanged: { dealId: "d1", contactId: "ct1", fromOwnerId: "agenteIa" } });
+    await executeLeadsDistribution({ conversationId: "c1", contactId: "ct1", dealId: "d1", triggerSource: "SYSTEM", ownershipMode: "take_over_unless_human" });
+    expect(fireTrigger.mock.calls.filter((c) => c[0] === "agent_changed")).toEqual([
+      ["agent_changed", { dealId: "d1", contactId: "ct1", data: { fromOwnerId: "agenteIa", toOwnerId: "A" } }],
+    ]);
+  });
+
+  it("take_over_unless_human com negócio de dono humano (não mudou): nenhum agent_changed", async () => {
+    addParticipant("A", 5);
+    addConversation("c1", "ct1", "agenteIa", "AI");
+    await executeLeadsDistribution({ conversationId: "c1", contactId: "ct1", dealId: "d1", triggerSource: "SYSTEM", ownershipMode: "take_over_unless_human" });
+    expect(fireTrigger.mock.calls.filter((c) => c[0] === "agent_changed")).toHaveLength(0);
+  });
+
+  it("take_over e sem modo continuam disparando agent_changed uma vez (sem duplicar com o do unless_human)", async () => {
+    for (const mode of ["take_over", undefined] as const) {
+      resetDb();
+      fireTrigger.mockClear();
+      assignOwnerToContactClusterTx.mockResolvedValueOnce({ contactId: "ct1", dealIds: ["d1"], fromOwnerId: "agenteIa", pipelineIds: [], agentChangedDeals: [] });
+      addParticipant("A", 5);
+      addConversation("c1", "ct1", "agenteIa", "AI");
+      await executeLeadsDistribution({ conversationId: "c1", contactId: "ct1", dealId: "d1", triggerSource: "SYSTEM", ...(mode ? { ownershipMode: mode } : {}) });
+      expect(fireTrigger.mock.calls.filter((c) => c[0] === "agent_changed")).toHaveLength(1);
+    }
   });
 });
