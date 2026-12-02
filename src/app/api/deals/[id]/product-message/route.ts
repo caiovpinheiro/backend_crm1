@@ -23,6 +23,7 @@ import {
   type OutboundActor,
 } from "@/services/outbound-messaging";
 import { buildButtonReplyId } from "@/services/product-message-buttons";
+import { markMessageProductSent } from "@/services/product-sent-trigger";
 import { renderProductMessageForProduct } from "@/services/product-messages";
 import {
   ensureWhatsAppConversationForContact,
@@ -222,6 +223,14 @@ export async function POST(request: Request, ctx: Ctx) {
     if (!result.ok) {
       return NextResponse.json({ message: result.message }, { status: result.status });
     }
+    void markMessageProductSent({
+      messageId: result.message.id,
+      productId,
+      dealId: deal.id,
+      conversationId: result.conversationId,
+      contactId: deal.contactId,
+      failed: result.sendStatus === "failed",
+    });
     return NextResponse.json({ sent: true, messageId: result.message.id });
   });
 }

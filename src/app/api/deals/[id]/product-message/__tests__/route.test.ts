@@ -9,6 +9,7 @@ const m = vi.hoisted(() => ({
   },
   render: vi.fn(),
   send: vi.fn(),
+  mark: vi.fn(),
   ensure: vi.fn(),
   getConversationLite: vi.fn(),
   getConversationSession: vi.fn(),
@@ -42,6 +43,7 @@ vi.mock("@/lib/channel-session", () => ({
   getContactChannelSession: m.getContactChannelSession,
 }));
 vi.mock("@/services/product-messages", () => ({ renderProductMessageForProduct: m.render }));
+vi.mock("@/services/product-sent-trigger", () => ({ markMessageProductSent: m.mark }));
 vi.mock("@/services/outbound-messaging", () => ({
   sendInteractiveButtonsToConversation: m.send,
 }));
@@ -101,6 +103,25 @@ describe("POST /api/deals/:id/product-message", () => {
       { id: "pm:grade:p1:d1", title: "Ver grade curricular" },
       { id: "pm:b2:p1:d1", title: "Quero me inscrever" },
     ]);
+  });
+
+  it("envio aceito marca a mensagem com produto e negócio da rota", async () => {
+    await POST(req({ productId: "p1" }), ctx);
+    expect(m.mark).toHaveBeenCalledTimes(1);
+    expect(m.mark).toHaveBeenCalledWith({
+      messageId: "msg1",
+      productId: "p1",
+      dealId: "d1",
+      conversationId: "c1",
+      contactId: "ct1",
+      failed: false,
+    });
+  });
+
+  it("envio recusado não marca", async () => {
+    m.send.mockResolvedValue({ ok: false, status: 502, message: "x" });
+    await POST(req({ productId: "p1" }), ctx);
+    expect(m.mark).not.toHaveBeenCalled();
   });
 
   it("omite grade e cai para composer quando não sobra botão", async () => {

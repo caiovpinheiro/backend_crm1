@@ -37,6 +37,7 @@ import { ingestProductCoverForReuse } from "@/lib/storage/ingest-product-cover";
 import { readUpstreamFallbackBytes } from "@/lib/storage/upstream-fallback";
 import { getConversationLite, reopenResolvedAsNewTicket } from "@/services/conversations";
 import { fireTrigger } from "@/services/automation-triggers";
+import { markMessageProductSent } from "@/services/product-sent-trigger";
 import { cancelPendingForConversation } from "@/services/scheduled-messages";
 import { waitForMessageSendStatus } from "@/lib/wait-message-send-status";
 import { getLogger } from "@/lib/logger";
@@ -115,6 +116,8 @@ type AttachmentSource =
       waitUntilSent?: boolean;
       /** Nota interna: grava na conversa e não envia ao cliente. */
       asNote?: boolean;
+      productId?: string;
+      dealId?: string;
     }
   | {
       mode: "reuse";
@@ -127,6 +130,8 @@ type AttachmentSource =
       /** Produto: não avisa o chat até o worker Meta terminar. */
       deferChatUntilSent?: boolean;
       asNote?: boolean;
+      productId?: string;
+      dealId?: string;
     };
 
 function readChannelId(raw: unknown): string | null {
@@ -343,6 +348,8 @@ async function parseAttachmentRequest(
         waitUntilSent: rec.waitUntilSent === true,
         deferChatUntilSent: rec.deferChatUntilSent === true,
         asNote: rec.asNote === true,
+        productId: readChannelId(rec.productId) ?? undefined,
+        dealId: readChannelId(rec.dealId) ?? undefined,
       },
     };
   }
@@ -374,6 +381,8 @@ async function parseAttachmentRequest(
       caption: (form.get("caption") as string) ?? "",
       requestedChannelId: readChannelId(form.get("channelId")),
       asNote: form.get("asNote") === "1" || form.get("asNote") === "true",
+      productId: readChannelId(form.get("productId")) ?? undefined,
+      dealId: readChannelId(form.get("dealId")) ?? undefined,
     },
   };
 }
@@ -665,6 +674,14 @@ export async function POST(request: Request, context: RouteContext) {
           originalName: fileName,
         });
         const metaSendError = baileysResult.failed ? baileysResult.error : null;
+        void markMessageProductSent({
+          messageId: msgRow.id,
+          productId: source.productId,
+          dealId: source.dealId,
+          conversationId: conv.id,
+          contactId: conv.contactId,
+          failed: Boolean(metaSendError),
+        });
         if (metaSendError) {
           await prisma.message
             .updateMany({
@@ -841,6 +858,15 @@ export async function POST(request: Request, context: RouteContext) {
         }
         if (deferChat) publishChat();
 
+        void markMessageProductSent({
+          messageId: msgRow.id,
+          productId: source.productId,
+          dealId: source.dealId,
+          conversationId: conv.id,
+          contactId: conv.contactId,
+          failed: sendStatus === "failed",
+        });
+
         return NextResponse.json({
           message: {
             id: msgRow.id,
@@ -885,6 +911,13 @@ export async function POST(request: Request, context: RouteContext) {
         }),
       });
       void noteMessageChange(localMsg.organizationId, localMsg.conversationId, "new", localMsg.id, localMsg.externalId);
+      void markMessageProductSent({
+        messageId: localMsg.id,
+        productId: source.productId,
+        dealId: source.dealId,
+        conversationId: conv.id,
+        contactId: conv.contactId,
+      });
 
       try {
         await prisma.conversation.update({
