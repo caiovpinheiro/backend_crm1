@@ -22,6 +22,7 @@ import { matchTagRoute, readTagRoutes } from "@/lib/automation-tag-routes";
 import { logAutomationRoute } from "@/lib/automation-route-log";
 import { rewriteStorageUrlsForWebhook, toPublicMediaUrl } from "@/lib/public-media-url";
 import {
+  effectiveTagRuleOp,
   evaluateChannelNumberRule,
   normalizeConditionConfig,
 } from "@/lib/automation-condition";
@@ -5346,6 +5347,19 @@ export async function executeStep(
       };
 
       const conditionCfg = normalizeConditionConfig(cfg);
+      // Tags lidas na hora: o snapshot do gatilho fica velho quando a tag
+      // entra depois (ex.: negócio criado e tag adicionada em seguida, com
+      // um Atraso curto no meio — que é setTimeout e não recarrega nada).
+      const usesTags = conditionCfg.branches.some((b) =>
+        b.rules.some((r) => r.op === "has_tag" || r.op === "not_has_tag" || /\.tag(s|Ids)$/.test(r.field)),
+      );
+      if (usesTags) {
+        const snap = await loadAutomationTagSnapshot(rt.contactId, rt.dealId);
+        rt.contactTagIds = snap.contactTagIds;
+        rt.contactTagNames = snap.contactTagNames;
+        rt.dealTagIds = snap.dealTagIds;
+        rt.dealTagNames = snap.dealTagNames;
+      }
       // Webchat v2: regras `siteContext.<chave>` / `siteEvent.<nome>` leem
       // banco — avaliadas antes (com cache), o laço abaixo segue síncrono.
       const siteResults = new Map<unknown, boolean>();
@@ -5359,11 +5373,17 @@ export async function executeStep(
           siteResults.set(rule, await evaluateSiteRule(rule, siteReader).catch(() => false));
         }
       }
+      if (usesTags) {
+        evalRoot.contact = { ...(asRecord(evalRoot.contact) ?? {}), tags: rt.contactTagNames, tagIds: rt.contactTagIds };
+        evalRoot.deal = { ...(asRecord(evalRoot.deal) ?? {}), tags: rt.dealTagNames, tagIds: rt.dealTagIds };
+      }
       for (const branch of conditionCfg.branches) {
         const allMatch = branch.rules.every((rule) => {
           const siteResult = siteResults.get(rule);
           if (siteResult !== undefined) return siteResult;
           let left = rule.field ? getByPath(evalRoot, rule.field) : undefined;
+          // "Tags do negócio igual a X" = tem a tag X (campo é lista).
+          const ruleOp = effectiveTagRuleOp(rule.field, rule.op);
 
           // 27/mai/26 v2 — Para `has_tag`/`not_has_tag`, considera a
           // UNIÃO de tags de contato + deal independente do field
@@ -5375,7 +5395,7 @@ export async function executeStep(
           // União resolve o cenário-padrão sem exigir UI nova de
           // entity (contact vs deal) no step `add_tag`.
           if (
-            (rule.op === "has_tag" || rule.op === "not_has_tag") &&
+            (ruleOp === "has_tag" || ruleOp === "not_has_tag") &&
             (rule.field === "contact.tags" ||
               rule.field === "deal.tags" ||
               rule.field === "contact.tagIds" ||
@@ -5414,7 +5434,7 @@ export async function executeStep(
           );
           if (channelNumber !== null) return channelNumber;
 
-          return evalCondition(left, rule.op, right);
+          return evalCondition(left, ruleOp, right);
         });
         if (allMatch) {
           if (branch.nextStepId) {
