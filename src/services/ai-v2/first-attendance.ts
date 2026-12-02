@@ -14,7 +14,8 @@
  * agente quando está sem dono ou com dono IA, e só o negócio em escopo (o
  * mesmo que o motor carrega no contexto) pode mudar, nas mesmas condições
  * e sem outro negócio aberto disputando. Troca real de dono grava o evento
- * na mesma transação.
+ * na mesma transação. Com `entry.firstAttendanceOwnership = "conversation_only"`
+ * o agente leva só a conversa.
  */
 
 import { isRetiredWhatsAppChannel } from "@/lib/channels/retired-whatsapp";
@@ -74,6 +75,16 @@ async function scopeDealForOwnership(tx: ScopedTx, contactId: string, dealSelect
   const deal = rows[0];
   if (deal.status !== "OPEN") return { deal: null, reason: "scope_deal_not_open" as const };
   return { deal, reason: null };
+}
+
+/**
+ * Lê `entry.firstAttendanceOwnership` do JSON salvo do agente. Só
+ * "conversation_only" muda o comportamento; ausente ou qualquer outro valor
+ * é `take_unowned` (o de sempre).
+ */
+function firstAttendanceConversationOnly(simpleConfig: unknown): boolean {
+  const entry = (simpleConfig as { entry?: { firstAttendanceOwnership?: unknown } } | null | undefined)?.entry;
+  return entry?.firstAttendanceOwnership === "conversation_only";
 }
 
 /**
@@ -218,10 +229,13 @@ export async function tryAssignFirstAttendanceAi(args: {
   const agentRef = { id: agent.id, name: agent.name ?? null };
   const actor = { type: "AI", label: agent.name ?? "Agente de IA", ref: agent.id } as const;
   const dealSelection = (agent.aiAgentConfig?.simpleConfig as { dealSelection?: unknown } | null | undefined)?.dealSelection;
+  const conversationOnly = firstAttendanceConversationOnly(agent.aiAgentConfig?.simpleConfig);
 
   const outcome = await prisma.$transaction(async (tx) => {
     // A conversa sempre vai para o agente.
     await tx.conversation.update({ where: { id: conv.id }, data: { assignedToId: agent.id }, select: { id: true } });
+    // Escolha do agente: só a conversa. Contato e negócio ficam como estão.
+    if (conversationOnly) return { contactChanged: false, dealChanged: null as string | null, dealSkip: "conversation_only" as string | null, dealId: null as string | null };
 
     // Contato: só sem dono ou com dono IA. Dono humano fica.
     const contact = await tx.contact.findUnique({
