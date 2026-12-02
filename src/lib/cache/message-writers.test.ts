@@ -23,6 +23,9 @@ const WINDOW = 45;
 const ALLOWED: Record<string, string> = {
   // A conversa é apagada na mesma transação: o GET devolve 404.
   "src/services/contacts.ts:deleteMany": "conversa apagada junto",
+  // Só grava `product_id` (marca interna do gatilho "Produto enviado"),
+  // que não sai no GET de mensagens: a resposta não muda.
+  "src/services/product-sent-trigger.ts:update": "marca interna fora do DTO",
 };
 
 function walk(dir: string, out: string[] = []): string[] {
