@@ -162,7 +162,9 @@ async function applyContactCustomFields(
     if (raw) values.push({ fieldId, value: raw });
   }
   if (values.length > 0) {
-    await upsertContactCustomFieldValues(contactId, values);
+    await upsertContactCustomFieldValues(contactId, values, {
+      skipFilledTrigger: true, // importação não dispara custom_field_filled
+    });
   }
 }
 

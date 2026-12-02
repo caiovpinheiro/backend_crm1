@@ -8,7 +8,10 @@
  */
 import { prisma, type ScopedTx } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
-import { notifyCustomFieldsFilled } from "@/services/custom-field-filled-trigger";
+import {
+  notifyCustomFieldsFilled,
+  watchesFilledFields,
+} from "@/services/custom-field-filled-trigger";
 
 export const WEBCHAT_REF_MAX_CHARS = 128;
 export const WEBCHAT_REF_SOURCES = ["widget", "s2s"] as const;
@@ -79,16 +82,20 @@ async function copyRefToDeal(
     orderBy: { updatedAt: "desc" },
   });
   if (!deal) return;
-  const previous = await db.dealCustomFieldValue.findUnique({
-    where: { dealId_customFieldId: { dealId: deal.id, customFieldId: field.id } },
-    select: { value: true },
-  });
+  // Valor anterior só para o gatilho `custom_field_filled`, se houver automação.
+  const watch = await watchesFilledFields();
+  const previous = watch
+    ? await db.dealCustomFieldValue.findUnique({
+        where: { dealId_customFieldId: { dealId: deal.id, customFieldId: field.id } },
+        select: { value: true },
+      })
+    : null;
   await db.dealCustomFieldValue.upsert({
     where: { dealId_customFieldId: { dealId: deal.id, customFieldId: field.id } },
     create: withOrgFromCtx({ dealId: deal.id, customFieldId: field.id, value: ref }),
     update: { value: ref },
   });
-  void notifyCustomFieldsFilled({
+  if (watch) void notifyCustomFieldsFilled({
     entity: "deal",
     entityId: deal.id,
     previous: [{ fieldId: field.id, value: previous?.value ?? null }],

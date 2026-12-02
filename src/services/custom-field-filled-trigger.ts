@@ -36,6 +36,19 @@ export function computeFilledChanges(
 }
 
 /**
+ * Há automação `custom_field_filled` ativa? Para quem grava valor a valor só
+ * ler o valor anterior quando ele vai ser usado. Nunca lança (falha = `false`,
+ * o mesmo desfecho do `notifyCustomFieldsFilled`, que também desiste).
+ */
+export async function watchesFilledFields(): Promise<boolean> {
+  try {
+    return await hasActiveAutomations("custom_field_filled");
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Ponto central do gatilho `custom_field_filled`. Fire-and-forget, nunca lança.
  */
 export async function notifyCustomFieldsFilled(opts: {

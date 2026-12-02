@@ -3475,7 +3475,9 @@ model Message {
   // Resolver de Flow inbound consulta por conversa + flow_token + template
   // — index dedicado evita scan em alta cardinalidade de mensagens.
   @@index([templateConfigId])
-  @@index([productId])
+  // (productId): o índice REAL é o PARCIAL "messages_product_id_idx"
+  // WHERE "product_id" IS NOT NULL, só no SQL da migration
+  // 20261202120000_message_product_id (o Prisma 6 não descreve parcial).
   @@map("messages")
 }
 

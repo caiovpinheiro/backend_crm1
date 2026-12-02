@@ -10,6 +10,7 @@ const h = vi.hoisted(() => {
   process.env.CRM_SKIP_BACKGROUND_SERVERS = "1";
   return {
     notify: vi.fn(async () => {}),
+    hasActive: vi.fn(async () => true),
     customFieldFindFirst: vi.fn(),
     dealValueFindUnique: vi.fn(),
     dealValueUpsert: vi.fn(async () => ({})),
@@ -33,6 +34,7 @@ vi.mock("@/services/custom-field-filled-trigger", () => ({
 vi.mock("@/services/automation-triggers", () => ({
   fireTrigger: vi.fn(async () => undefined),
   notifyDealStageChanged: vi.fn(),
+  hasActiveAutomations: h.hasActive,
 }));
 vi.mock("@/lib/sse-bus", () => ({ sseBus: { publish: vi.fn() } }));
 
@@ -59,6 +61,7 @@ const rt = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.hasActive.mockResolvedValue(true);
   h.customFieldFindFirst.mockResolvedValue({ id: "cf-1", type: "TEXT" });
   h.dealValueFindUnique.mockResolvedValue({ value: "antigo" });
   h.contactValueFindUnique.mockResolvedValue({ value: "antigo" });
@@ -97,5 +100,27 @@ describe("update_field -> custom_field_filled", () => {
     expect(h.dealValueUpsert).not.toHaveBeenCalled();
     expect(h.contactValueUpsert).not.toHaveBeenCalled();
     expect(h.notify).not.toHaveBeenCalled();
+  });
+
+  it("sem automação de campo preenchido: não lê o valor anterior nem dispara", async () => {
+    h.hasActive.mockResolvedValue(false);
+    await executeStep("update_field", { entity: "deal", field: "polo", value: "novo" }, rt);
+    await executeStep("update_field", { entity: "contact", field: "polo", value: "novo" }, rt);
+    expect(h.hasActive).toHaveBeenCalledWith("custom_field_filled");
+    expect(h.dealValueFindUnique).not.toHaveBeenCalled();
+    expect(h.contactValueFindUnique).not.toHaveBeenCalled();
+    expect(h.dealValueUpsert).toHaveBeenCalledTimes(1);
+    expect(h.contactValueUpsert).toHaveBeenCalledTimes(1);
+    expect(h.notify).not.toHaveBeenCalled();
+  });
+
+  it("sem automação de campo preenchido: vazio ainda não apaga valor guardado", async () => {
+    h.hasActive.mockResolvedValue(false);
+    await executeStep("update_field", { entity: "deal", field: "polo", value: "" }, rt);
+    await executeStep("update_field", { entity: "contact", field: "polo", value: "" }, rt);
+    expect(h.dealValueFindUnique).toHaveBeenCalledTimes(1);
+    expect(h.contactValueFindUnique).toHaveBeenCalledTimes(1);
+    expect(h.dealValueUpsert).not.toHaveBeenCalled();
+    expect(h.contactValueUpsert).not.toHaveBeenCalled();
   });
 });

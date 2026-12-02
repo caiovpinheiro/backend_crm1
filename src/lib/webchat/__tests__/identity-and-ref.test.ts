@@ -5,7 +5,16 @@
 import { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const filled = vi.hoisted(() => ({
+  watch: vi.fn(async () => false),
+  notify: vi.fn(async () => {}),
+}));
+
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+vi.mock("@/services/custom-field-filled-trigger", () => ({
+  watchesFilledFields: filled.watch,
+  notifyCustomFieldsFilled: filled.notify,
+}));
 vi.mock("@/lib/prisma-helpers", () => ({
   withOrgFromCtx: <T,>(d: T) => ({ ...d, organizationId: "org-1" }),
 }));
@@ -42,6 +51,8 @@ const db = new Proxy(
 beforeEach(() => {
   calls.length = 0;
   responses = {};
+  vi.clearAllMocks();
+  filled.watch.mockResolvedValue(false);
 });
 
 describe("normalizadores", () => {
@@ -129,5 +140,53 @@ describe("recordWebchatConversationRef", () => {
     responses["webchatConversationRef.upsert"] = { id: "r1" };
     await recordWebchatConversationRef({ ...base, refDealCustomFieldId: "cf-x" }, db);
     expect(calls.some((c) => c.op === "dealCustomFieldValue.upsert")).toBe(false);
+  });
+});
+
+describe("custom_field_filled nas gravações do webchat", () => {
+  const match = { type: "customField", customFieldId: "cf-1" } as const;
+  const refBase = {
+    conversationId: "cv-1",
+    contactId: "ct-1",
+    ref: "REF-1",
+    source: "s2s" as const,
+    refDealCustomFieldId: "cf-deal",
+  };
+
+  function refResponses() {
+    responses["webchatConversationRef.upsert"] = { id: "r1" };
+    responses["customField.findFirst"] = { id: "cf-deal" };
+    responses["deal.findFirst"] = { id: "deal-1" };
+  }
+
+  it("sem automação ativa: não lê o valor anterior nem notifica", async () => {
+    responses["customField.findFirst"] = { id: "cf-1" };
+    expect(await setContactWebchatIdentity("ct-1", match, "ext-1", db)).toBe("ok");
+    refResponses();
+    await recordWebchatConversationRef(refBase, db);
+    expect(calls.some((c) => c.op.endsWith("CustomFieldValue.findUnique"))).toBe(false);
+    expect(calls.filter((c) => c.op.endsWith("CustomFieldValue.upsert"))).toHaveLength(2);
+    expect(filled.notify).not.toHaveBeenCalled();
+  });
+
+  it("com automação ativa: lê o anterior e notifica (contato e negócio)", async () => {
+    filled.watch.mockResolvedValue(true);
+    responses["customField.findFirst"] = { id: "cf-1" };
+    responses["contactCustomFieldValue.findUnique"] = { value: "velho" };
+    await setContactWebchatIdentity("ct-1", match, "ext-1", db);
+    refResponses();
+    await recordWebchatConversationRef(refBase, db);
+    expect(filled.notify).toHaveBeenCalledWith({
+      entity: "contact",
+      entityId: "ct-1",
+      previous: [{ fieldId: "cf-1", value: "velho" }],
+      next: [{ fieldId: "cf-1", value: "ext-1" }],
+    });
+    expect(filled.notify).toHaveBeenCalledWith({
+      entity: "deal",
+      entityId: "deal-1",
+      previous: [{ fieldId: "cf-deal", value: null }],
+      next: [{ fieldId: "cf-deal", value: "REF-1" }],
+    });
   });
 });

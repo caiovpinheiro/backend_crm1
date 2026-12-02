@@ -28,10 +28,15 @@ export async function markMessageProductSent(opts: {
     });
     if (!product) return;
 
-    await prisma.message.update({
+    // `channelId` da própria mensagem: com ele no payload o executor trata o
+    // disparo como preso ao canal (`resolveOutboundChannelId`) e o follow-up
+    // sai pelo número da conversa, não pelo canal fixo do passo.
+    const marked = await prisma.message.update({
       where: { id: messageId },
       data: { productId: product.id },
+      select: { channelId: true },
     });
+    const channelId = marked?.channelId ?? null;
 
     let validDealId: string | undefined;
     if (dealId && contactId) {
@@ -50,6 +55,7 @@ export async function markMessageProductSent(opts: {
         productName: product.name,
         messageId,
         conversationId,
+        ...(channelId ? { channelId } : {}),
       },
     });
   } catch (err) {

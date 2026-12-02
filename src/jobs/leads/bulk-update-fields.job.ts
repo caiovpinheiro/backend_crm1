@@ -483,7 +483,8 @@ async function applyDealUpdates(
   } = bundle;
 
   if (dealCustom.length > 0) {
-    await upsertDealCustomFieldValues(dealId, dealCustom);
+    // Edição em massa não dispara custom_field_filled (nem no fallback).
+    await upsertDealCustomFieldValues(dealId, dealCustom, { skipFilledTrigger: true });
   }
 
   if (dealNativePatch) {
@@ -503,7 +504,9 @@ async function applyDealUpdates(
       throw new Error(NO_CONTACT_MESSAGE);
     }
     if (contactCustom.length > 0) {
-      await upsertContactCustomFieldValues(contactId, contactCustom);
+      await upsertContactCustomFieldValues(contactId, contactCustom, {
+        skipFilledTrigger: true,
+      });
     }
     if (contactNativePatch) {
       await prisma.contact.update({
