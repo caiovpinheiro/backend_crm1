@@ -151,6 +151,7 @@
     "src/lib/auth.test.ts",
     "src/lib/auth/org-switch.test.ts",
     "src/lib/auth/session-renewal.test.ts",
+    "src/lib/automation-condition-tags.test.ts",
     "src/lib/board-card-writes.test.ts",
     "src/lib/cache/coalesce.test.ts",
     "src/lib/cache/index.test.ts",
