@@ -82,6 +82,7 @@ vi.mock("@/lib/sse-bus", () => ({ sseBus: { publish: vi.fn() } }));
 import { prisma } from "@/lib/prisma";
 import { runWithContext } from "@/lib/request-context";
 import { buildTemplateComponents } from "@/lib/meta-whatsapp/build-template-components";
+import { enrichTemplateComponentsForFlowSend } from "@/lib/meta-whatsapp/enrich-template-flow";
 import { MetaSendFailureError, executeStep } from "@/services/automation-executor";
 
 function runtime(dealCustomFields: Record<string, unknown>) {
@@ -177,7 +178,7 @@ describe("send_whatsapp_template × botão URL dinâmico", () => {
     expect(components).toEqual([{ type: "body", parameters: [{ type: "text", text: "Fixo" }] }]);
   });
 
-  it("grava no chat o cabeçalho e o botão do template aprovado na Graph", async () => {
+  it("grava no chat o cabeçalho e o botão do template achado para o canal (ID de outra WABA)", async () => {
     const p = prisma as unknown as {
       whatsAppTemplateConfig: { findFirst: ReturnType<typeof vi.fn> };
       conversation: { findFirst: ReturnType<typeof vi.fn> };
@@ -196,19 +197,24 @@ describe("send_whatsapp_template × botão URL dinâmico", () => {
       createdAt: new Date(),
       ...args.data,
     }));
-    h.getMessageTemplateByGraphId.mockResolvedValueOnce({
-      category: "UTILITY",
-      components: [
-        { type: "HEADER", format: "TEXT", text: "Sua prova está liberada" },
-        { type: "BODY", text: "Olá {{1}}, sua prova foi liberada." },
-        {
-          type: "BUTTONS",
-          buttons: [
-            { type: "URL", text: "Acessar sua prova", url: "https://prova.exemplo/{{1}}" },
-          ],
-        },
-      ],
-    });
+    // O ID salvo é de outra WABA: o GET por ID falharia neste canal. A
+    // definição que vale é a que o enriquecimento achou (listagem por nome).
+    vi.mocked(enrichTemplateComponentsForFlowSend).mockImplementationOnce(
+      async (_c: unknown, a: { components?: unknown[] }) => ({
+        components: a.components,
+        flowToken: null,
+        definitionComponents: [
+          { type: "HEADER", format: "TEXT", text: "Sua prova está liberada" },
+          { type: "BODY", text: "Olá {{1}}, sua prova foi liberada." },
+          {
+            type: "BUTTONS",
+            buttons: [
+              { type: "URL", text: "Acessar sua prova", url: "https://prova.exemplo/{{1}}" },
+            ],
+          },
+        ],
+      }),
+    );
 
     try {
       await runWithContext(
@@ -230,7 +236,7 @@ describe("send_whatsapp_template × botão URL dinâmico", () => {
     }
 
     expect(h.sendTemplate).toHaveBeenCalledTimes(1);
-    expect(h.getMessageTemplateByGraphId).toHaveBeenCalledWith("graph-1");
+    expect(h.getMessageTemplateByGraphId).not.toHaveBeenCalled();
     const saved = p.message.create.mock.calls
       .map((c) => (c[0] as { data: Record<string, unknown> }).data)
       .find((d) => d.messageType === "template");

@@ -379,6 +379,12 @@ export type EnrichTemplateFlowSendResult = {
   components: unknown[] | undefined;
   /** Token usado no componente Flow (UUID ou valor explícito). `null` se o template não tem botão Flow. */
   flowToken: string | null;
+  /**
+   * Componentes do template aprovado, como a Graph devolveu para ESTE canal
+   * (por ID ou, se o ID é de outra WABA, pela listagem por nome). Ausente
+   * quando a definição não foi consultada ou não foi achada.
+   */
+  definitionComponents?: unknown[];
 };
 
 /**
@@ -452,6 +458,9 @@ export async function enrichTemplateComponentsForFlowSend(
     "[meta-flow-enrich] after_resolve_definition",
   );
 
+  const definitionComponents = Array.isArray(row?.components)
+    ? (row.components as unknown[])
+    : undefined;
   const flowIndex = getFlowButtonIndexFromTemplateDefinition(row?.components);
   const inspectedButtons = collectFlatButtonsFromDefinitionComponents(row?.components);
   log.info(
@@ -473,7 +482,7 @@ export async function enrichTemplateComponentsForFlowSend(
       },
       "[meta-flow-enrich] final_components",
     );
-    return { components: out, flowToken: null };
+    return { components: out, flowToken: null, definitionComponents };
   }
 
   const token =
@@ -495,7 +504,7 @@ export async function enrichTemplateComponentsForFlowSend(
     "[meta-flow-enrich] final_components",
   );
 
-  return { components: merged, flowToken: token };
+  return { components: merged, flowToken: token, definitionComponents };
 }
 
 /**
