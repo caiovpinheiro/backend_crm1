@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { withOrgContext } from "@/lib/auth-helpers";
-import { resolveMetaTemplatesClient } from "@/lib/meta-whatsapp/resolve-templates-client";
+import { listMetaTemplatesClients } from "@/lib/meta-whatsapp/resolve-templates-client";
 import { listMetaFlowsForImport } from "@/services/whatsapp-flow-definitions";
 
 function requireAdminOrManager(session: { user?: { role?: string } }): NextResponse | null {
@@ -17,14 +17,14 @@ export async function GET() {
     const denied = requireAdminOrManager(session);
     if (denied) return denied;
 
-    const resolved = await resolveMetaTemplatesClient({
+    const resolved = await listMetaTemplatesClients({
       organizationId: session.user.organizationId,
       isSuperAdmin: session.user.isSuperAdmin,
     });
     if (!resolved.ok) return resolved.response;
 
     try {
-      const items = await listMetaFlowsForImport(session.user.organizationId!, resolved.client);
+      const items = await listMetaFlowsForImport(session.user.organizationId!, resolved.sources);
       return NextResponse.json({ items });
     } catch (e) {
       return NextResponse.json(

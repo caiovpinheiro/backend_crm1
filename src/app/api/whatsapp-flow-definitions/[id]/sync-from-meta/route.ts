@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { withOrgContext } from "@/lib/auth-helpers";
-import { resolveMetaTemplatesClient } from "@/lib/meta-whatsapp/resolve-templates-client";
+import { listMetaTemplatesClients } from "@/lib/meta-whatsapp/resolve-templates-client";
 import {
   getFlowDefinitionById,
   syncFlowFieldsFromMeta,
@@ -25,7 +25,7 @@ export async function POST(_request: Request, context: RouteContext) {
     const { id } = await context.params;
     if (!id) return NextResponse.json({ message: "ID inválido." }, { status: 400 });
 
-    const resolved = await resolveMetaTemplatesClient({
+    const resolved = await listMetaTemplatesClients({
       organizationId: session.user.organizationId,
       isSuperAdmin: session.user.isSuperAdmin,
     });
@@ -34,7 +34,22 @@ export async function POST(_request: Request, context: RouteContext) {
     try {
       const flow = await getFlowDefinitionById(id);
       if (!flow) return NextResponse.json({ message: "Não encontrado." }, { status: 404 });
-      await syncFlowFieldsFromMeta(flow.id, resolved.client);
+      // O flow pode estar na WABA de qualquer número da org: usa a primeira
+      // que enxerga o metaFlowId.
+      const metaFlowId = flow.metaFlowId?.trim() ?? "";
+      let client = resolved.sources[0]!.client;
+      if (metaFlowId && resolved.sources.length > 1) {
+        for (const s of resolved.sources) {
+          try {
+            await s.client.getFlowById(metaFlowId, "id,status");
+            client = s.client;
+            break;
+          } catch {
+            // não é desta WABA
+          }
+        }
+      }
+      await syncFlowFieldsFromMeta(flow.id, client);
       const row = await getFlowDefinitionById(flow.id);
       return NextResponse.json(row);
     } catch (e) {

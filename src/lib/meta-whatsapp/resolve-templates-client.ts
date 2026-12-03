@@ -120,3 +120,67 @@ export async function resolveMetaTemplatesClient(
 
   return { ok: true, client, channelId: channel.id };
 }
+
+export type MetaTemplatesClientSource = {
+  channelId: string;
+  channelName: string;
+  client: MetaWhatsAppClient;
+};
+
+/**
+ * Todos os canais `META_CLOUD_API` da org com WABA configurada (CONNECTED
+ * primeiro, depois os mais recentes). Uma org com vários números pode ter
+ * WABAs diferentes — o resolver singular só olhava a do último canal.
+ */
+export async function listMetaTemplatesClients(session: {
+  organizationId: string | null;
+  isSuperAdmin: boolean;
+}): Promise<
+  { ok: true; sources: MetaTemplatesClientSource[] } | { ok: false; response: NextResponse }
+> {
+  if (!session.organizationId) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          message: session.isSuperAdmin
+            ? "Super-admin sem organização no contexto: entre no CRM no contexto de uma organização."
+            : "Sessão sem organização.",
+        },
+        { status: session.isSuperAdmin ? 400 : 401 },
+      ),
+    };
+  }
+
+  const channels = await prisma.channel.findMany({
+    where: { organizationId: session.organizationId, type: "WHATSAPP", provider: "META_CLOUD_API" },
+    select: { id: true, name: true, status: true, config: true, updatedAt: true },
+    orderBy: { updatedAt: "desc" },
+  });
+  channels.sort(
+    (a, b) => Number(b.status === "CONNECTED") - Number(a.status === "CONNECTED"),
+  );
+
+  const sources: MetaTemplatesClientSource[] = [];
+  for (const ch of channels) {
+    const client = metaClientFromConfig(ch.config as Record<string, unknown> | null | undefined, {
+      allowEnvFallback: false,
+    });
+    if (!client.templatesConfigured) continue;
+    sources.push({ channelId: ch.id, channelName: ch.name, client });
+  }
+
+  if (sources.length === 0) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          message:
+            "Nenhum canal WhatsApp Cloud API nesta organização com accessToken, phoneNumberId e businessAccountId (WABA). Configure em Configurações → Canais.",
+        },
+        { status: 503 },
+      ),
+    };
+  }
+  return { ok: true, sources };
+}

@@ -1591,10 +1591,34 @@ export class MetaWhatsAppClient {
   // ── WhatsApp Flows (Flows API) ─────────────────────────────────
   // @see https://developers.facebook.com/docs/whatsapp/flows/reference/flowsapi/
 
-  /** Lista flows da WABA. */
-  async listFlows(): Promise<unknown> {
+  /**
+   * Lista UMA página de flows da WABA. Sem `limit` a Graph devolve só 25 —
+   * flows criados direto no Business Manager ficavam de fora da importação.
+   */
+  async listFlows(options?: { limit?: number; after?: string }): Promise<unknown> {
     const waba = this.wabaOrThrow();
-    return this.graphFetch(`${waba}/flows`);
+    const params = new URLSearchParams();
+    params.set("fields", "id,name,status,categories");
+    params.set("limit", String(Math.min(Math.max(options?.limit ?? 100, 1), 100)));
+    if (options?.after) params.set("after", options.after);
+    return this.graphFetch(`${waba}/flows?${params.toString()}`);
+  }
+
+  /** Todas as páginas de `GET /{waba}/flows` (teto de `maxPages`). Formato `{ data: [...] }`. */
+  async listAllFlows(maxPages = 20): Promise<{ data: unknown[] }> {
+    const data: unknown[] = [];
+    let after: string | undefined;
+    for (let page = 0; page < maxPages; page += 1) {
+      const raw = (await this.listFlows({ after })) as {
+        data?: unknown[];
+        paging?: { cursors?: { after?: string }; next?: string };
+      };
+      if (Array.isArray(raw?.data)) data.push(...raw.data);
+      const nextCursor = raw?.paging?.cursors?.after;
+      if (!raw?.paging?.next || !nextCursor || nextCursor === after) break;
+      after = nextCursor;
+    }
+    return { data };
   }
 
   /**
