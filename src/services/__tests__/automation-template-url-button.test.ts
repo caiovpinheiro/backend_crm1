@@ -11,9 +11,19 @@ const h = vi.hoisted(() => {
   delete process.env.REDIS_URL;
   process.env.CRM_SKIP_BACKGROUND_SERVERS = "1";
   const sendTemplate = vi.fn(async () => ({ messages: [{ id: "wamid.1" }] }));
-  const client = { configured: true, sendText: vi.fn(), sendTemplate, sendMedia: vi.fn() };
+  const getMessageTemplateByGraphId = vi.fn(async (): Promise<unknown> => {
+    throw new Error("sem Graph");
+  });
+  const client = {
+    configured: true,
+    sendText: vi.fn(),
+    sendTemplate,
+    sendMedia: vi.fn(),
+    getMessageTemplateByGraphId,
+  };
   return {
     sendTemplate,
+    getMessageTemplateByGraphId,
     client,
     metaClientFromConfig: vi.fn(() => client),
   };
@@ -37,6 +47,7 @@ vi.mock("@/lib/prisma", () => ({
     whatsAppTemplateConfig: { findFirst: vi.fn(async () => null) },
     message: { create: vi.fn(), findFirst: vi.fn(async () => null) },
     contact: { findUnique: vi.fn(async () => ({ organizationId: "org-1" })) },
+    organizationSetting: { findUnique: vi.fn(async () => null) },
   },
 }));
 vi.mock("@/lib/meta-whatsapp/client", async (importOriginal) => {
@@ -68,6 +79,8 @@ vi.mock("@/services/automation-triggers", () => ({
 }));
 vi.mock("@/lib/sse-bus", () => ({ sseBus: { publish: vi.fn() } }));
 
+import { prisma } from "@/lib/prisma";
+import { runWithContext } from "@/lib/request-context";
 import { buildTemplateComponents } from "@/lib/meta-whatsapp/build-template-components";
 import { MetaSendFailureError, executeStep } from "@/services/automation-executor";
 
@@ -162,5 +175,67 @@ describe("send_whatsapp_template × botão URL dinâmico", () => {
     );
     const components = (h.sendTemplate.mock.calls[0] as unknown as unknown[])[3];
     expect(components).toEqual([{ type: "body", parameters: [{ type: "text", text: "Fixo" }] }]);
+  });
+
+  it("grava no chat o cabeçalho e o botão do template aprovado na Graph", async () => {
+    const p = prisma as unknown as {
+      whatsAppTemplateConfig: { findFirst: ReturnType<typeof vi.fn> };
+      conversation: { findFirst: ReturnType<typeof vi.fn> };
+      message: { create: ReturnType<typeof vi.fn> };
+    };
+    p.whatsAppTemplateConfig.findFirst.mockResolvedValueOnce({
+      id: "tpl-cfg-1",
+      metaTemplateId: "graph-1",
+      bodyPreview: "Olá {{1}}, sua prova foi liberada.",
+      category: "UTILITY",
+    });
+    p.conversation.findFirst.mockResolvedValue({ id: "conv-1", status: "OPEN" });
+    p.message.create.mockImplementation(async (args: { data: Record<string, unknown> }) => ({
+      id: "msg-1",
+      organizationId: "org-1",
+      createdAt: new Date(),
+      ...args.data,
+    }));
+    h.getMessageTemplateByGraphId.mockResolvedValueOnce({
+      category: "UTILITY",
+      components: [
+        { type: "HEADER", format: "TEXT", text: "Sua prova está liberada" },
+        { type: "BODY", text: "Olá {{1}}, sua prova foi liberada." },
+        {
+          type: "BUTTONS",
+          buttons: [
+            { type: "URL", text: "Acessar sua prova", url: "https://prova.exemplo/{{1}}" },
+          ],
+        },
+      ],
+    });
+
+    try {
+      await runWithContext(
+        { organizationId: "org-1", userId: "system", isSuperAdmin: false },
+        () =>
+          executeStep(
+            "send_whatsapp_template",
+            cfg,
+            {
+              ...runtime({ codigo_da_prova: "PRV-1" }),
+              contactId: "ct-1",
+              conversation: { id: "conv-1" },
+            } as never,
+          ),
+      );
+    } finally {
+      p.conversation.findFirst.mockReset();
+      p.conversation.findFirst.mockResolvedValue(null);
+    }
+
+    expect(h.sendTemplate).toHaveBeenCalledTimes(1);
+    expect(h.getMessageTemplateByGraphId).toHaveBeenCalledWith("graph-1");
+    const saved = p.message.create.mock.calls
+      .map((c) => (c[0] as { data: Record<string, unknown> }).data)
+      .find((d) => d.messageType === "template");
+    expect(saved?.content).toBe(
+      "*Sua prova está liberada*\n\nOlá Aluno, sua prova foi liberada.\n\n[Botões: Acessar sua prova]",
+    );
   });
 });
