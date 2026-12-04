@@ -79,6 +79,12 @@ export const FLAGS = {
       "Habilita o motor de Cotas de Desconto (cupons com estoque, vigência, cumulatividade e cascata) no deal e nas configurações.",
     defaultEnabled: false,
   },
+  distribution_queue_count_v2: {
+    key: "distribution_queue_count_v2",
+    description:
+      "Tela da Distribuição conta a fila por agregação SQL. Desligada, volta à contagem por leitura de conversas (o cache e a trava continuam).",
+    defaultEnabled: true,
+  },
 } as const;
 
 export type FlagKey = keyof typeof FLAGS;

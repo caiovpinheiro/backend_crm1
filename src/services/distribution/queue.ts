@@ -23,7 +23,10 @@ import {
   noCountableReplyWhere,
 } from "@/lib/conversation-reply-marking";
 import { withActiveInboxQueueGuard } from "@/lib/inbox-queue-membership";
-import { prisma } from "@/lib/prisma";
+import { prisma, type ScopedPrisma } from "@/lib/prisma";
+
+/** Cliente que a contagem precisa: o `prisma` escopado ou o `tx` dele. */
+export type QueueCountDb = Pick<ScopedPrisma, "conversation">;
 
 function addCard(
   byUser: Map<string, Set<string>>,
@@ -54,17 +57,39 @@ export async function getQueueCounts(
   userIds: string[],
   departmentIds?: string[] | null,
 ): Promise<Map<string, number>> {
+  if (userIds.length === 0) return new Map<string, number>();
+  return countQueueByLoadingConversations(prisma, {
+    userIds,
+    departmentIds,
+    countAgent: await countAgentReplyAsAnswered(),
+  });
+}
+
+/**
+ * Corpo da contagem por leitura de conversas (a "antiga"). Separado de
+ * `getQueueCounts` para o WORKERS poder rodá-lo dentro de uma transação
+ * (comparação com a contagem em SQL no mesmo snapshot). Regra e consulta são
+ * as mesmas dos dois jeitos.
+ */
+export async function countQueueByLoadingConversations(
+  db: QueueCountDb,
+  opts: {
+    userIds: string[];
+    departmentIds?: string[] | null;
+    countAgent: boolean;
+  },
+): Promise<Map<string, number>> {
+  const { userIds, departmentIds, countAgent } = opts;
   const result = new Map<string, number>();
   if (userIds.length === 0) return result;
 
   const scopeDeptIds = (departmentIds ?? []).filter(
     (id): id is string => typeof id === "string" && id.length > 0,
   );
-  const countAgent = await countAgentReplyAsAnswered();
   const deptFilter =
     scopeDeptIds.length > 0 ? { departmentId: { in: scopeDeptIds } } : {};
 
-  const rows = await prisma.conversation.findMany({
+  const rows = await db.conversation.findMany({
     where: withActiveInboxQueueGuard({
       assignedToId: { in: userIds },
       hasError: false,
