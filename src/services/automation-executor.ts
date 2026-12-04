@@ -69,6 +69,7 @@ import {
   templateVariablesOfComponent,
 } from "@/lib/meta-whatsapp/build-template-components";
 import { enrichTemplateComponentsForFlowSend } from "@/lib/meta-whatsapp/enrich-template-flow";
+import { templateChatContentFromGraph } from "@/lib/meta-whatsapp/template-chat-content";
 import { isMetaFlowEnrichError } from "@/lib/meta-whatsapp/meta-flow-enrich-error";
 import {
   buildOutboundTemplateMessageContent,
@@ -4215,7 +4216,7 @@ export async function executeStep(
           `send_whatsapp_template "${templateName}": o corpo aprovado na Meta contém ${leftoverTplTokens.join(", ")} como TEXTO FIXO (sem parâmetro correspondente). O contato vai receber o token literal — recadastre o template usando {{1}}, {{2}}… e preencha os valores no passo.`,
         );
       }
-      const tplContent = buildOutboundTemplateMessageContent(
+      let tplContent = buildOutboundTemplateMessageContent(
         templateName,
         "generic",
         tplCategory,
@@ -4225,7 +4226,6 @@ export async function executeStep(
           buttons: buttonLabelsFromConfig(cfg.buttons),
         },
       );
-
       try {
         // Botão URL dinâmico: a Meta recusa sufixo vazio com 132000, que não
         // diz qual campo faltou. Falha aqui, nomeando o token do CRM.
@@ -4252,6 +4252,23 @@ export async function executeStep(
           typeof enrichTpl.flowToken === "string" && enrichTpl.flowToken.trim()
             ? enrichTpl.flowToken.trim()
             : null;
+        // `cfg.buttons` costuma vir vazio e o `bodyPreview` não traz cabeçalho
+        // nem botões: a bolha do CRM mostrava menos do que o lead recebeu.
+        // O texto gravado sai do template aprovado que o enriquecimento já
+        // achou para ESTE canal. O `templateGraphId` salvo pode ser de outra
+        // WABA (mesmo nome em dois números): o GET por ID falha e a definição
+        // vem da listagem por nome.
+        if (enrichTpl.definitionComponents?.length) {
+          const full = templateChatContentFromGraph(
+            { components: enrichTpl.definitionComponents },
+            {
+              templateName,
+              category: tplCategory,
+              variables: templateVariablesFromSendComponents(rawComponents),
+            },
+          );
+          if (full) tplContent = tplFlowVars ? interpolateVariables(full, tplFlowVars) : full;
+        }
 
         const headerMediaUrlRaw = readString(cfg, "headerMediaUrl")?.trim() || null;
         // Mesma origem da campanha: token `{{dealCustomFields.x}}` vira a URL
