@@ -39,6 +39,7 @@ import { executeV2Actions, sendV2TextMessage, applyV2ClosureFieldUpdates, v2Huma
 import { findInheritablePostCloseState, getV2ConversationState, upsertV2ConversationState } from "./state";
 import { isCourtesyOnly, scheduleReplyNote } from "./agenda";
 import { logV2Turn } from "./log";
+import { resolveLoadedVersion, turnSourceOf } from "./version-lineage";
 import { noteV2Fact, peekV2Fact, runWithV2Trace, traceStep, v2TraceWasLogged } from "./trace";
 import { evaluateV2StopLimits, parseV2Counters, shouldStopStalled, type V2Counters } from "./limits";
 import { answerToPostCloseQuestion, classifyPostCloseMessage, getPostCloseBehavior, isGreetingOnlyMessage, keepOpenOnNewRequest, postCloseHandoffMessage, postCloseQuestion, postCloseShortReply, isExplicitResolution } from "./closure";
@@ -261,19 +262,21 @@ function prismaToOwner(raw: string): V2Owner {
   return "agente";
 }
 
-async function loadAgentConfig(agentConfigId: string): Promise<{ config: V2AgentConfig; active: boolean; versionId?: string } | null> {
+async function loadAgentConfig(agentConfigId: string): Promise<{ config: V2AgentConfig; active: boolean; versionId?: string; rawConfig: unknown; organizationId?: string } | null> {
   const row = await (prisma as unknown as {
     aIAgentConfig: {
-      findUnique: (args: { where: { id: string }; select: { simpleConfig: boolean; id: boolean; active: boolean } }) => Promise<{ id: string; simpleConfig: unknown; active: boolean } | null>;
+      findUnique: (args: { where: { id: string }; select: { simpleConfig: boolean; id: boolean; active: boolean; organizationId: boolean } }) => Promise<{ id: string; simpleConfig: unknown; active: boolean; organizationId?: string } | null>;
     };
   }).aIAgentConfig.findUnique({
     where: { id: agentConfigId },
-    select: { id: true, simpleConfig: true, active: true },
+    select: { id: true, simpleConfig: true, active: true, organizationId: true },
   });
   if (!row || !row.simpleConfig) return null;
   try {
     const config = normalizeV2Config(row.simpleConfig);
-    return { config, active: row.active ?? true, versionId: row.id };
+    // `versionId` é o campo antigo (id do agente), mantido para quem já o lê.
+    // A versão publicada realmente carregada vai em `facts.loadedVersion`.
+    return { config, active: row.active ?? true, versionId: row.id, rawConfig: row.simpleConfig, organizationId: row.organizationId };
   } catch (err) {
     log.error({ err }, "[ai-v2] invalid config");
     return null;
@@ -844,6 +847,17 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     return { handoff: false, closed: false, error: "Agent inactive" };
   }
   const config = agent.config;
+  // Linhagem (E1.1): a versão publicada que ESTE turno carregou, do agente que
+  // responde agora — nunca a do estado da conversa, que fica presa ao primeiro
+  // agente depois de uma transferência e a conversas antigas. E o rótulo de
+  // produção ou teste, anotado antes de qualquer saída antecipada.
+  noteV2Fact("source", turnSourceOf(config));
+  noteV2Fact("loadedVersion", await resolveLoadedVersion({
+    agentId: resolved.agentConfigId,
+    organizationId: agent.organizationId,
+    rawConfig: agent.rawConfig,
+    basis: "loaded_in_turn",
+  }));
   void import("@/services/ai/knowledge-docs")
     .then(({ healLegacyKnowledgeDocs }) => healLegacyKnowledgeDocs(resolved.agentConfigId))
     .catch(() => undefined);
@@ -872,7 +886,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     return { handoff: false, closed: false, error: "Phone number not in allowed test list" };
   }
   // Fase de teste (lista de números) = conversa de teste; sem lista, produção.
-  noteV2Fact("source", (config.allowedPhoneNumbers ?? []).length > 0 ? "test" : "production");
+  // O rótulo (`facts.source`) já foi anotado logo depois da carga do agente.
 
   // Resolver org pela conversa
   const convOrg = await (prisma as unknown as {
