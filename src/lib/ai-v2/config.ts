@@ -3,6 +3,7 @@ import { z } from "zod";
 import { V2_MODELS } from "./models";
 import { SYSTEM_MESSAGE_KEYS } from "./system-messages";
 import { MESSAGE_MODEL_MODES } from "./message-model-mode";
+import { OWNERSHIP_MODES } from "@/lib/ownership-modes";
 
 /** Modelos da tela (id + nome); detalhes em `./models`. */
 export const SUPPORTED_V2_MODELS = V2_MODELS.map((m) => ({ id: m.id, label: m.label }));
@@ -29,6 +30,8 @@ const destinationSchema = z.object({
   type: z.enum(["department", "distribution_rule", "user", "ai_agent", "automation"]),
   id: z.string().optional(),
   message: optionalText,
+  /** Sem `.default()`: ausente é o comportamento de sempre; valor desconhecido volta a ausente. */
+  ownership: z.enum(OWNERSHIP_MODES).optional().catch(undefined),
 });
 
 const productPolicySchema = z.object({

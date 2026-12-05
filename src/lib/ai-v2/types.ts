@@ -3,6 +3,8 @@
  * Nenhum domínio de cliente aqui: nomes genéricos e configuração declarativa.
  */
 
+import type { OwnershipMode } from "@/lib/ownership-modes";
+
 export type V2Owner = "pessoa" | "automation" | "agente" | "ninguem";
 
 export type V2Stage =
@@ -263,9 +265,21 @@ export interface V2TabulationConfig {
   instructions?: string;
 }
 
+/**
+ * O que a transferência leva ao entregar a conversa a um destino. Ausente =
+ * o comportamento de sempre (não é o mesmo que "follow_department").
+ *  - follow_department: o departamento efetivo decide (`keepDealOwner` e dono humano → só a conversa; senão `take_over`).
+ *  - conversation_only: só o responsável da conversa.
+ *  - take_over: conversa, contato e negócios abertos (responsável único).
+ *  - take_over_unless_human: conversa sempre; contato e negócio em escopo só se sem dono ou com dono IA.
+ */
+export type V2OwnershipMode = OwnershipMode;
+
 export interface V2Destination {
   type: "department" | "distribution_rule" | "user" | "ai_agent" | "automation";
   id?: string;
+  /** Modo de propriedade deste destino. Só a configuração define; a saída do modelo é descartada. */
+  ownership?: V2OwnershipMode;
   /** Mensagem específica deste destino; se omitida, usa a mensagem padrão. */
   message?: string;
 }

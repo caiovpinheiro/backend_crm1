@@ -206,3 +206,22 @@ describe("exportação das regras — distribuição do departamento", () => {
     expect(md({ departmentDistribution: "tag_only", leads: { enabled: true } })).toContain("(não vale: a distribuição por leads está ligada)");
   });
 });
+
+describe("modo de propriedade no texto exportado", () => {
+  const md = (handoff: Record<string, unknown> = {}) =>
+    buildAgentRulesMarkdown({
+      config: cfg({ handoff: { defaultDestination: { type: "department", id: "dep-1" }, message: "Vou transferir.", ...handoff } }),
+      names,
+      agentName: "Agente",
+      agentId: "ag-self",
+      version: "rascunho",
+      generatedAt: new Date("2026-11-30T12:00:00Z"),
+    });
+  it("destino com modo traz o nome da tela; sem modo o texto é o de sempre", () => {
+    expect(md({ defaultDestination: { type: "user", id: "u-1", ownership: "take_over" } })).toContain("Assumir tudo");
+    expect(md({ defaultDestination: { type: "user", id: "u-1", ownership: "conversation_only" } })).toContain("Só atender");
+    expect(md({ defaultDestination: { type: "user", id: "u-1", ownership: "take_over_unless_human" } })).toContain("Assumir só se não houver dono humano");
+    expect(md({ defaultDestination: { type: "user", id: "u-1", ownership: "follow_department" } })).toContain("Seguir o departamento");
+    expect(md({ defaultDestination: { type: "user", id: "u-1" } })).not.toContain(" · leva: ");
+  });
+});

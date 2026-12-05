@@ -1,0 +1,22 @@
+-- Modo de propriedade do destino guardado na fila de espera inteligente.
+--
+-- Uma coluna só, aditiva: distribution_pending."ownershipMode" TEXT nullable,
+-- sem default, sem FK e sem índice. Nula = a espera de sempre (o modo não
+-- foi escolhido e o caminho legado vale). Valores gravados pelo código:
+-- follow_department | conversation_only | take_over | take_over_unless_human;
+-- qualquer outro valor lido é tratado como nulo.
+--
+-- ADD COLUMN nullable sem default é só catálogo no PG 17 (instantâneo, sem
+-- reescrever a tabela).
+--
+-- ORDEM DO DEPLOY: a coluna precisa existir ANTES de qualquer código novo rodar
+-- (API ou workers): o Prisma seleciona toda coluna escalar do model, então sem
+-- ela toda leitura de distribution_pending falha com P2022. Com
+-- RUN_MIGRATIONS_ON_BOOT=0 (docs/deploy-seguro.md §1) o operador aplica o SQL
+-- abaixo antes de rolar qualquer serviço. API e workers sobem no mesmo lote.
+--
+-- Rollback (o código anterior não lê a coluna): ela pode ficar; se for preciso
+-- removê-la, depois de voltar o código:
+--   ALTER TABLE "distribution_pending" DROP COLUMN IF EXISTS "ownershipMode";
+
+ALTER TABLE "distribution_pending" ADD COLUMN IF NOT EXISTS "ownershipMode" TEXT;

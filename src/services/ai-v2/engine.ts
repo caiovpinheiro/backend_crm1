@@ -58,7 +58,7 @@ import { MESSAGE_MODEL_MIN_COVERAGE, MESSAGE_MODEL_REPEATED, announcesSending, i
 import { attachmentsBlockedByResend } from "./material-attachments";
 import { buildV2Interactive, matchPendingOption, type V2InteractivePayload } from "./interactive";
 import { simpleHandoff } from "./handoff";
-import { handoffRoutingOptions, handoffSummaryReason } from "./handoff-options";
+import { destinationFromModel, handoffRoutingOptions, handoffSummaryReason } from "./handoff-options";
 import { loadWebchatAiContextBlock } from "@/lib/webchat/ai-context";
 import { formatCampaignDispatchBlock, hydrateOutboundTemplateContent, loadLastCampaignDispatchContext } from "@/services/ai/campaign-context";
 import { pickQueueNotice, queuedMessageFor } from "./queue-notice";
@@ -124,7 +124,7 @@ function rememberChainAgent(counters: V2Counters, agentId: string): void {
   counters.chainAgentIds = [...new Set([...(counters.chainAgentIds ?? []), agentId])];
 }
 
-function resolveHandoffDestination(
+export function resolveHandoffDestination(
   config: V2AgentConfig,
   destination: V2Destination,
   counters: V2Counters,
@@ -1628,7 +1628,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       dealId: loadedContext.dealId,
       destination: mediaDestination,
       turnId: input.turnId,
-      ...handoffRoutingOptions(config),
+      ...handoffRoutingOptions(config, mediaDestination),
       moveToStageId: config.handoff?.moveToStageId,
     });
     await upsertV2ConversationState({
@@ -2475,7 +2475,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       wantsHandoff = true;
       noteModelHandoff();
       const dest = (a as { destination?: V2Destination }).destination;
-      if (dest && typeof dest === "object" && typeof dest.type === "string") requestedDestination = dest;
+      // `ownership` que o modelo traga é descartado: o modo vem só da configuração.
+      if (dest && typeof dest === "object" && typeof dest.type === "string") requestedDestination = destinationFromModel(config, dest);
       continue;
     }
     if (!allowedTools.has(a.type) || !actionValueAllowed(config, a)) {
@@ -3517,7 +3518,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       dealId: loadedContext.dealId,
       destination,
       turnId: input.turnId,
-      ...handoffRoutingOptions(config),
+      ...handoffRoutingOptions(config, destination),
       moveToStageId: config.handoff?.moveToStageId,
     });
     traceStep("transferência", `Transferido para ${destination.type}${destination.id ? ` (${destination.id})` : ""}`);
@@ -3763,7 +3764,7 @@ async function handoffAndReply(
     dealId: loadedContext.dealId,
     destination: fallbackDestination,
     turnId: input.turnId,
-    ...handoffRoutingOptions(config),
+    ...handoffRoutingOptions(config, fallbackDestination),
     moveToStageId: config.handoff?.moveToStageId,
   });
   await upsertV2ConversationState({
