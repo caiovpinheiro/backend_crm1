@@ -173,6 +173,7 @@
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
+    "src/lib/meta-whatsapp/__tests__/client-template-graph-lookup.test.ts",
     "src/lib/meta-whatsapp/__tests__/template-chat-content.test.ts",
     "src/lib/meta-whatsapp/template-header-media-original.test.ts",
     "src/lib/prisma-tenant-helpers.test.ts",
@@ -10345,6 +10346,7 @@
     "src/services/__tests__/deals-list.test.ts",
     "src/services/__tests__/deals-move-board.test.ts",
     "src/services/__tests__/intentional-duplicate.test.ts",
+    "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/__tests__/painel-service-primary-fallback.test.ts",
     "src/services/__tests__/post-close-return.test.ts",
     "src/services/__tests__/system-presence-ping-throttle.test.ts",
@@ -10419,6 +10421,7 @@
     "src/services/__tests__/deals-list.test.ts",
     "src/services/__tests__/deals-move-board.test.ts",
     "src/services/__tests__/intentional-duplicate.test.ts",
+    "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/__tests__/painel-service-primary-fallback.test.ts",
     "src/services/__tests__/system-presence-ping-throttle.test.ts",
     "src/services/__tests__/tab-counts-cache.test.ts",
@@ -10521,6 +10524,7 @@
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
+    "src/lib/meta-whatsapp/__tests__/client-template-graph-lookup.test.ts",
     "src/lib/meta-whatsapp/client-proactive-guard.test.ts",
     "src/lib/realtime-contract.test.ts",
     "src/lib/safe-fetch.test.ts",
@@ -10902,6 +10906,7 @@
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/conversations-list-status.test.ts",
+    "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/__tests__/painel-service-primary-fallback.test.ts",
     "src/services/__tests__/post-close-return.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -10990,6 +10995,7 @@
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
+    "src/lib/meta-whatsapp/__tests__/client-template-graph-lookup.test.ts",
     "src/lib/meta-whatsapp/client-proactive-guard.test.ts",
     "src/lib/org-rate-limit.test.ts",
     "src/lib/realtime-contract.test.ts",
@@ -14558,6 +14564,7 @@
    ],
    "testes": [
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
+    "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
@@ -14570,7 +14577,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/__tests__/field-mask.test.ts, src/services/ai-v2/__tests__/config-validators.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/__tests__/field-mask.test.ts, src/services/__tests__/outbound-messaging-send.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -14689,6 +14696,7 @@
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
     "src/services/__tests__/conversations-list-status.test.ts",
     "src/services/__tests__/deals-list.test.ts",
+    "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
     "src/test-setup/fake-db.ts"
@@ -14830,6 +14838,7 @@
    "testes": [
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
     "src/services/__tests__/deals-list.test.ts",
+    "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/harness.ts"
@@ -16725,6 +16734,7 @@
     "src/lib/auth/session-revocation.test.ts",
     "src/lib/background-mode.test.ts",
     "src/lib/cache/message-versions.test.ts",
+    "src/lib/meta-whatsapp/__tests__/client-template-graph-lookup.test.ts",
     "src/lib/meta-whatsapp/client-proactive-guard.test.ts",
     "src/lib/phone.test.ts",
     "src/lib/proactive-send-guard.test.ts",

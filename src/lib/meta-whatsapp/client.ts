@@ -1517,8 +1517,15 @@ export class MetaWhatsAppClient {
    * Detalhe de um template pelo ID Graph retornado em `message_templates`
    * (campo `id` de cada linha). Preferível a listar centenas de templates
    * para descobrir `components` (botão FLOW, índice, etc.).
+   *
+   * `opts` (opcional): chamadas no caminho síncrono de envio passam
+   * `maxAttempts: 1` e um timeout curto. Sem `opts` vale o default da Graph
+   * (20 s e retry transiente).
    */
-  async getMessageTemplateByGraphId(graphTemplateId: string): Promise<unknown> {
+  async getMessageTemplateByGraphId(
+    graphTemplateId: string,
+    opts: { maxAttempts?: number; timeoutMs?: number } = {},
+  ): Promise<unknown> {
     const id = graphTemplateId.trim();
     if (!id) throw new Error("Meta: ID do template (Graph) inválido.");
     const params = new URLSearchParams();
@@ -1526,7 +1533,10 @@ export class MetaWhatsAppClient {
       "fields",
       ["name", "language", "status", "category", "components"].join(","),
     );
-    return this.graphFetch(`${id}?${params.toString()}`);
+    return this.graphFetch(`${id}?${params.toString()}`, {
+      ...(opts.maxAttempts ? { maxAttempts: opts.maxAttempts } : {}),
+      ...(opts.timeoutMs ? { signal: AbortSignal.timeout(opts.timeoutMs) } : {}),
+    });
   }
 
   /** Lista templates aprovados/pendentes da conta WhatsApp Business. */
