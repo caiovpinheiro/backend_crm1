@@ -13,6 +13,10 @@ import {
   loadDealProductsForWebhook,
   webhookUsesDealProducts,
 } from "@/services/automation-deal-products";
+import {
+  webhookUsesLastInboundMessage,
+  withLastInboundMessage,
+} from "@/services/automation-last-inbound-message";
 import { logAutomationRoute } from "@/lib/automation-route-log";
 import { rewriteStorageUrlsForWebhook, toPublicMediaUrl } from "@/lib/public-media-url";
 import {
@@ -4909,6 +4913,7 @@ export async function executeStep(
         ...buildWebhookRoot(rt),
         ...(webhookUsesDealProducts(cfg) ? await loadDealProductsForWebhook(rt.dealId) : {}),
       };
+      if (webhookUsesLastInboundMessage(cfg)) await withLastInboundMessage(root, rt.contactId);
 
       const h = new Headers({ "Content-Type": "application/json" });
       for (const [k, v] of Object.entries(headers)) {
