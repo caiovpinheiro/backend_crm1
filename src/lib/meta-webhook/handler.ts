@@ -111,6 +111,8 @@ import {
   isStatusWriteBufferEnabled,
 } from "@/lib/status-write-buffer";
 import {
+  flowResponseFingerprint,
+  flowResponseFingerprintFromContent,
   formatWhatsappFlowResponse,
   parseWhatsappFlowResponsePayload,
 } from "@/lib/meta-whatsapp/parse-flow-response";
@@ -162,6 +164,51 @@ function isDuplicate(waMessageId: string): boolean {
   if (recentlyProcessed.has(waMessageId)) return true;
   recentlyProcessed.set(waMessageId, now);
   return false;
+}
+
+/**
+ * Resposta de Flow repetida: mesma conversa + mesmos valores em pouco tempo.
+ * A Meta já entregou UMA submissão como duas mensagens (wamids e chaves
+ * diferentes, mesmos valores) — o `isDuplicate`/unique por wamid não pega.
+ * O mapa local cobre as duas chegando em paralelo no mesmo processo; a busca
+ * no banco cobre processos/réplicas diferentes.
+ */
+const FLOW_DUP_WINDOW_MS = 15 * 60_000;
+const recentFlowResponses = new Map<string, { at: number; wamid: string }>();
+
+async function findDuplicateFlowResponse(args: {
+  conversationId: string;
+  waMessageId: string;
+  flowPayload: Record<string, unknown>;
+  at: Date;
+}): Promise<string | null> {
+  const fp = flowResponseFingerprint(args.flowPayload);
+  if (!fp) return null;
+
+  const now = Date.now();
+  for (const [k, v] of recentFlowResponses) {
+    if (now - v.at > FLOW_DUP_WINDOW_MS) recentFlowResponses.delete(k);
+  }
+  const localKey = `${args.conversationId}\u0002${fp}`;
+  const seen = recentFlowResponses.get(localKey);
+  // Mesmo wamid = reentrega da Meta (o unique por wamid cuida); não é cópia.
+  if (seen && seen.wamid !== args.waMessageId) return seen.wamid;
+  if (!seen) recentFlowResponses.set(localKey, { at: now, wamid: args.waMessageId });
+
+  const recent = await prisma.message.findMany({
+    where: {
+      conversationId: args.conversationId,
+      direction: "in",
+      createdAt: { gte: new Date(args.at.getTime() - FLOW_DUP_WINDOW_MS) },
+      content: { contains: "Resposta do formul" },
+      NOT: { externalId: args.waMessageId },
+    },
+    select: { externalId: true, content: true },
+    orderBy: { createdAt: "desc" },
+    take: 20,
+  });
+  const dup = recent.find((m) => flowResponseFingerprintFromContent(m.content ?? "") === fp);
+  return dup ? dup.externalId ?? "(sem wamid)" : null;
 }
 
 // ── Helpers ──────────────────────────────────────
@@ -3295,6 +3342,28 @@ export async function processMetaWebhookPayload(
             }))
           ) {
             continue;
+          }
+
+          if (!echoOut && parsed.flowPayload && Object.keys(parsed.flowPayload).length > 0) {
+            const dupOf = await findDuplicateFlowResponse({
+              conversationId: conversation.id,
+              waMessageId: parsed.waMessageId,
+              flowPayload: parsed.flowPayload,
+              at: parsed.timestamp,
+            }).catch((err) => {
+              log.warn("[whatsapp-flow] falha ao checar resposta repetida (segue gravando):", err);
+              return null;
+            });
+            if (dupOf) {
+              log.warn("[whatsapp-flow] resposta de flow repetida ignorada", {
+                conversationId: conversation.id,
+                wamid: parsed.waMessageId,
+                duplicateOf: dupOf,
+                keys: Object.keys(parsed.flowPayload),
+                flowToken: parsed.flowToken,
+              });
+              continue;
+            }
           }
 
           // `createMessageDedup` fica FORA da transação de propósito: o
