@@ -624,9 +624,15 @@ export type MetaFlowListItem = {
   categories: string[];
   alreadyImported: boolean;
   crmFlowDefinitionId: string | null;
+  /** Canal META_CLOUD_API cuja WABA contém o flow (para importar com o token certo). */
+  channelId: string | null;
+  channelName: string | null;
+  wabaId: string | null;
 };
 
-function parseMetaFlowList(raw: unknown): MetaFlowListItem[] {
+type ParsedMetaFlow = Pick<MetaFlowListItem, "id" | "name" | "status" | "categories">;
+
+export function parseMetaFlowList(raw: unknown): ParsedMetaFlow[] {
   const envelope = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const data = Array.isArray(envelope.data) ? envelope.data : [];
   return data
@@ -641,36 +647,127 @@ function parseMetaFlowList(raw: unknown): MetaFlowListItem[] {
       if (!id) return null;
       return { id, name, status, categories };
     })
-    .filter((x): x is Omit<MetaFlowListItem, "alreadyImported" | "crmFlowDefinitionId"> => x !== null);
+    .filter((x): x is ParsedMetaFlow => x !== null);
 }
 
-/** Flows existentes na WABA (Meta) com flag se já foram importados no CRM. */
+export type MetaFlowSource = {
+  channelId: string | null;
+  channelName: string | null;
+  client: MetaWhatsAppClient;
+};
+
+/**
+ * Flows existentes nas WABAs (Meta) com flag se já foram importados no CRM.
+ *
+ * Percorre TODAS as WABAs dos canais Cloud API da org (deduplicadas) e todas
+ * as páginas da Graph — antes era só a 1ª página (25) do último canal
+ * conectado, e flows do Business Manager sumiam da lista.
+ */
 export async function listMetaFlowsForImport(
   organizationId: string,
-  metaClient: MetaWhatsAppClient,
+  sources: MetaFlowSource[] | MetaWhatsAppClient,
 ): Promise<MetaFlowListItem[]> {
-  if (!metaClient.configured) {
+  const list: MetaFlowSource[] = Array.isArray(sources)
+    ? sources
+    : [{ channelId: null, channelName: null, client: sources }];
+  const usable = list.filter((s) => s.client.configured);
+  if (usable.length === 0) {
     throw new Error("Meta WhatsApp API não configurada para esta organização.");
   }
 
-  const raw = await metaClient.listFlows();
-  const parsed = parseMetaFlowList(raw);
+  const seenWaba = new Set<string>();
+  const seenFlow = new Set<string>();
+  const parsed: Array<ParsedMetaFlow & { source: MetaFlowSource }> = [];
+  let lastError: unknown = null;
+  let anyOk = false;
+  for (const source of usable) {
+    const waba = source.client.wabaId;
+    if (waba) {
+      if (seenWaba.has(waba)) continue;
+      seenWaba.add(waba);
+    }
+    try {
+      const raw = await source.client.listAllFlows();
+      anyOk = true;
+      for (const f of parseMetaFlowList(raw)) {
+        if (seenFlow.has(f.id)) continue;
+        seenFlow.add(f.id);
+        parsed.push({ ...f, source });
+      }
+    } catch (e) {
+      // Uma WABA com token vencido não deve esconder os flows das outras.
+      lastError = e;
+    }
+  }
+  if (!anyOk && lastError) throw lastError;
 
   const imported = await prisma.whatsappFlowDefinition.findMany({
     where: { organizationId },
-    select: { id: true, metaFlowId: true },
+    select: { id: true, shortId: true, metaFlowId: true },
   });
   const byMetaId = new Map(
     imported
       .filter((f) => f.metaFlowId?.trim())
-      .map((f) => [f.metaFlowId!.trim(), f.id] as const),
+      .map((f) => [f.metaFlowId!.trim(), f.shortId ?? f.id] as const),
   );
 
-  return parsed.map((f) => ({
+  return parsed.map(({ source, ...f }) => ({
     ...f,
     alreadyImported: byMetaId.has(f.id),
     crmFlowDefinitionId: byMetaId.get(f.id) ?? null,
+    channelId: source.channelId,
+    channelName: source.channelName,
+    wabaId: source.client.wabaId || null,
   }));
+}
+
+/** `flow_id` do primeiro botão FLOW de um template (definição Graph). */
+export function extractFlowIdFromTemplateDefinition(template: unknown): string | null {
+  const t = template && typeof template === "object" ? (template as Record<string, unknown>) : {};
+  const components = Array.isArray(t.components) ? t.components : [];
+  for (const c of components) {
+    const comp = c && typeof c === "object" ? (c as Record<string, unknown>) : {};
+    if (String(comp.type ?? "").toUpperCase() !== "BUTTONS") continue;
+    const buttons = Array.isArray(comp.buttons) ? comp.buttons : [];
+    for (const b of buttons) {
+      const btn = b && typeof b === "object" ? (b as Record<string, unknown>) : {};
+      const flowId = btn.flow_id;
+      if (flowId != null && String(flowId).trim()) return String(flowId).trim();
+    }
+  }
+  return null;
+}
+
+/**
+ * Aceita tanto o ID do Flow quanto o ID de um TEMPLATE com botão de Flow
+ * (o "Identificação" da tela do template no WhatsApp Manager é do template,
+ * não do flow). Devolve o ID do flow, ou `null` se o client não enxerga o ID.
+ */
+export async function resolveMetaFlowIdFromInput(
+  metaClient: MetaWhatsAppClient,
+  rawId: string,
+): Promise<{ flowId: string; viaTemplate: boolean } | null> {
+  const id = rawId.trim();
+  if (!id) return null;
+  try {
+    const detail = (await metaClient.getFlowById(id, "id,name,status")) as Record<string, unknown>;
+    if (detail && typeof detail.status === "string") return { flowId: id, viaTemplate: false };
+  } catch {
+    // não é flow (ou não é desta WABA) — tenta como template abaixo
+  }
+  try {
+    const tpl = await metaClient.getMessageTemplateByGraphId(id);
+    const flowId = extractFlowIdFromTemplateDefinition(tpl);
+    if (flowId) return { flowId, viaTemplate: true };
+    const name =
+      tpl && typeof tpl === "object" && typeof (tpl as Record<string, unknown>).name === "string"
+        ? String((tpl as Record<string, unknown>).name)
+        : id;
+    throw new Error(`O template "${name}" não tem botão de Flow — não há o que importar.`);
+  } catch (e) {
+    if (e instanceof Error && e.message.includes("não tem botão de Flow")) throw e;
+    return null;
+  }
 }
 
 /**
@@ -785,14 +882,23 @@ export async function syncFlowFieldsFromMeta(
     string,
     FlowDefinitionInputScreen["fields"][number]["mapping"]
   >();
+  // Fallback por rótulo: a chave de um campo pode mudar entre versões do
+  // parser (ex.: passou a usar a chave do `complete` da última tela).
+  const mappingByLabel = new Map<
+    string,
+    FlowDefinitionInputScreen["fields"][number]["mapping"]
+  >();
   for (const sc of existing.screens) {
     for (const f of sc.fields) {
       if (!f.mapping) continue;
-      mappingByKey.set(f.fieldKey.trim(), {
+      const m = {
         targetKind: f.mapping.targetKind,
         nativeKey: f.mapping.nativeKey,
         customFieldId: f.mapping.customFieldId,
-      });
+      };
+      mappingByKey.set(f.fieldKey.trim(), m);
+      const labelKey = f.label.trim().toLowerCase();
+      if (labelKey && !mappingByLabel.has(labelKey)) mappingByLabel.set(labelKey, m);
     }
   }
 
@@ -822,7 +928,8 @@ export async function syncFlowFieldsFromMeta(
             sortOrder: fOrder,
           },
         });
-        const m = mappingByKey.get(fieldKey);
+        const m =
+          mappingByKey.get(fieldKey) ?? mappingByLabel.get(f.label.trim().toLowerCase());
         if (isAllowedMappingTarget(m)) {
           await tx.whatsappFlowFieldMapping.create({
             data: {

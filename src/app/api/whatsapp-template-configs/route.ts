@@ -62,7 +62,7 @@ export async function PUT(request: Request) {
       const agentEnabled = body.agentEnabled === true;
       const language = typeof body.language === "string" ? body.language.trim() || "pt_BR" : "pt_BR";
       const category = typeof body.category === "string" ? body.category.trim() || null : null;
-      const bodyPreview = typeof body.bodyPreview === "string" ? body.bodyPreview.slice(0, 500) : "";
+      const bodyPreview = typeof body.bodyPreview === "string" ? body.bodyPreview.slice(0, 1024) : "";
 
       const hasButtons = body.hasButtons === true;
       const hasVariables = body.hasVariables === true;

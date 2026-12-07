@@ -3,6 +3,7 @@
  * Nenhum domínio de cliente.
  */
 
+import { vocabularyOf } from "@/lib/ai-v2/vocabulary";
 import { prisma } from "@/lib/prisma";
 import { normalizeV2Config } from "@/lib/ai-v2/config";
 import type { V2Action, V2AgentConfig, V2CRMContext, V2Destination, V2LLMOutput, V2Owner, V2Stage, V2Theme } from "@/lib/ai-v2/types";
@@ -13,7 +14,7 @@ import { createDeal } from "@/services/deals";
 import { resolveV2AgentForConversation } from "./agent-resolver";
 import { loadV2Context, buildAskDealMessage, describeV2ContextForTrace, tryParseDealChoice, type V2LoadedContext } from "./context";
 import { detectV2Sentiment, shouldActOnSentiment } from "./sentiment";
-import { evaluateV2Rules, isWithinV2BusinessHours, outsideHoursNote } from "./rules";
+import { evaluateV2Rules, isCommandRule, isWithinV2BusinessHours, messageIsRuleCommand, outsideHoursNote } from "./rules";
 import { getV2ThemeById } from "./themes";
 import { themeTextForSelection, themeThresholds as themeThresholdsOf, agentAskedQuestion, selectV2ThemeSemantic, type V2ThemeSelection } from "./theme-semantic";
 import { tryGetAgentApiKey } from "@/services/ai/agent-key";
@@ -36,17 +37,18 @@ import { isDeferralText, isShortAckText } from "@/lib/ai-agents/tabulation-class
 import { isCourtesyOnlyInbound } from "@/services/post-close-return";
 import { executeV2Actions, sendV2TextMessage, applyV2ClosureFieldUpdates, v2HumanBehavior } from "./actions";
 import { findInheritablePostCloseState, getV2ConversationState, upsertV2ConversationState } from "./state";
+import { isCourtesyOnly, scheduleReplyNote } from "./agenda";
 import { logV2Turn } from "./log";
 import { noteV2Fact, peekV2Fact, runWithV2Trace, traceStep, v2TraceWasLogged } from "./trace";
 import { evaluateV2StopLimits, parseV2Counters, shouldStopStalled, type V2Counters } from "./limits";
 import { answerToPostCloseQuestion, classifyPostCloseMessage, getPostCloseBehavior, isGreetingOnlyMessage, keepOpenOnNewRequest, postCloseHandoffMessage, postCloseQuestion, postCloseShortReply, isExplicitResolution } from "./closure";
 import { isConfusionMessage, rephraseAfterConfusion } from "./confusion";
-import { announcesTransfer, answersBeforeHandoff, applyNoSourceGuard, conditionalHandoff, handoffExplanation, type V2PrefetchFact } from "./no-source";
+import { announcesTransfer, answersBeforeHandoff, applyNoSourceGuard, conditionalHandoff, explanationClosesTurn, handoffExplanation, promisesReturn, hasContentBeyondQuestion, noSourceReplyMessage, withoutTrailingQuestion, type V2PrefetchFact } from "./no-source";
 import { NONSENSE_LIMIT_REASON } from "./limits";
 import { applyV2Tabulation } from "./tabulation";
 import { withoutChoiceQuestionAfterSteps, applyReplyEnding, asksClient, classifyReply, effectiveReplyEnding, isGreetingOnlyReply, replyEndingButtons, replyEndingPhrases, withoutReplyEndings } from "./reply-ending";
-import { hasSearchableQuestion, knowledgeChunkTexts, lookupResultTexts, repeatFallback } from "./ground-reply";
-import { splitReplyBubbles } from "./conversation-profile";
+import { hasSearchableQuestion, isNearDuplicateReply, knowledgeChunkTexts, lookupResultTexts, repeatFallback } from "./ground-reply";
+import { isAutomatedBusinessReply, productCardSlot, promisesConfirmation, splitReplyBubbles, withoutRepeatedQuestion } from "./conversation-profile";
 import { voiceModelInfo } from "./voice-provider";
 import { loadPriorV2Summary, summaryEnabled, updateRunningSummary, writeV2Summary, SUMMARY_MESSAGE_TYPE } from "./summary";
 import { looksLikeSystemError, saysTriedAndFailed } from "./retry-signal";
@@ -55,7 +57,8 @@ import { applyBoldPolicy } from "./reply-format";
 import { MESSAGE_MODEL_MIN_COVERAGE, MESSAGE_MODEL_REPEATED, announcesSending, introBeforeMaterial, lastV2ResetAt, mediaResendPlan, messageModelCoverage, pickPromisedModelId, recentMediaDeliveries, recentlySentMessageModels, resendWindowStart, saysNotReceived, recentlyAppliedRuleIds, RULE_REPLY_ACTION_TYPES } from "./sent-materials";
 import { attachmentsBlockedByResend } from "./material-attachments";
 import { buildV2Interactive, matchPendingOption, type V2InteractivePayload } from "./interactive";
-import { leadsHandoffOption, simpleHandoff } from "./handoff";
+import { simpleHandoff } from "./handoff";
+import { handoffRoutingOptions, handoffSummaryReason } from "./handoff-options";
 import { loadWebchatAiContextBlock } from "@/lib/webchat/ai-context";
 import { formatCampaignDispatchBlock, hydrateOutboundTemplateContent, loadLastCampaignDispatchContext } from "@/services/ai/campaign-context";
 import { pickQueueNotice, queuedMessageFor } from "./queue-notice";
@@ -335,8 +338,19 @@ async function arrivedBeforeLastReply(conversationId: string, messageIds: string
     const own = await db.message.findMany({ where: { id: { in: messageIds } }, select: { createdAt: true } });
     if (own.length === 0) return false;
     const last = new Date(Math.max(...own.map((m) => new Date(m.createdAt).getTime())));
+    // Só resposta que chegou ao cliente: nota interna, resumo da
+    // transferência entre agentes e evento de sistema não respondem nada.
+    // O resumo gravado na transferência Pré → Pós contava como resposta e o
+    // "oi" do cliente ficava sem nenhuma.
     const reply = await db.message.findFirst({
-      where: { conversationId, direction: "out", createdAt: { gt: last } },
+      where: {
+        conversationId,
+        direction: "out",
+        isPrivate: false,
+        authorType: { in: ["bot", "human"] },
+        messageType: { notIn: ["note", SUMMARY_MESSAGE_TYPE] },
+        createdAt: { gt: last },
+      },
       select: { id: true },
     });
     return !!reply;
@@ -597,6 +611,52 @@ async function queuedSince(conversationId: string, since: Date | undefined): Pro
   }
 }
 
+/** Departamento atual da conversa (fila em que ela espera). */
+async function conversationDepartmentId(conversationId: string): Promise<string | null> {
+  try {
+    const row = await prisma.conversation.findUnique({ where: { id: conversationId }, select: { departmentId: true } }) as { departmentId?: string | null } | null;
+    return row?.departmentId ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Campos nativos do negócio: não dizem o que a pessoa quer (curso, produto, plano). */
+const NATIVE_DEAL_CONTEXT_KEYS = new Set([
+  "id", "number", "title", "value", "status", "stage", "stageId", "stageName", "pipeline", "pipelineId",
+  "owner", "ownerId", "ownerName", "expectedClose", "lostReason", "source", "createdAt", "updatedAt",
+]);
+
+/**
+ * Campo personalizado do negócio, configurado em "Dados do negócio" e já
+ * preenchido (ex.: curso de inscrição vindo do formulário): a pessoa já
+ * disse o que quer. Devolve o rótulo do primeiro, ou null.
+ */
+export function knownInterestFromDeal(config: V2AgentConfig, dealRaw: Record<string, unknown> | null | undefined): string | null {
+  if (!dealRaw) return null;
+  for (const f of config.contextFields?.deal ?? []) {
+    if (NATIVE_DEAL_CONTEXT_KEYS.has(f.key)) continue;
+    if (!f.permissions?.includes("read") && !f.permissions?.includes("cite")) continue;
+    const v = dealRaw[f.key];
+    if (v != null && String(v).trim()) return f.label || f.key;
+  }
+  return null;
+}
+
+/** A mensagem chegou de um anúncio Click-to-WhatsApp (referral da Meta): o assunto já vem do anúncio. */
+async function inboundCameFromAd(messageIds: string[] | undefined): Promise<boolean> {
+  if (!messageIds?.length) return false;
+  try {
+    const rows = (await prisma.message.findMany({
+      where: { id: { in: messageIds } },
+      select: { referral: true },
+    })) as Array<{ referral?: unknown }> | undefined;
+    return (rows ?? []).some((r) => r?.referral != null && typeof r.referral === "object");
+  } catch {
+    return false;
+  }
+}
+
 /** Devolve a conversa à fila: sem responsável IA, como no handoff. */
 async function releaseToQueue(conversationId: string): Promise<void> {
   await (prisma as unknown as {
@@ -607,6 +667,48 @@ async function releaseToQueue(conversationId: string): Promise<void> {
   }).catch(() => undefined);
 }
 
+/**
+ * "Responder enquanto espera na fila" com a conversa sem responsável: o
+ * agente pega a conversa só se ninguém pegou (o envio confere o responsável).
+ */
+async function claimQueuedConversationForTurn(conversationId: string, agentUserId: string): Promise<boolean> {
+  try {
+    const res = await (prisma as unknown as {
+      conversation: { updateMany: (args: unknown) => Promise<{ count: number }> };
+    }).conversation.updateMany({
+      where: { id: conversationId, assignedToId: null },
+      data: { assignedToId: agentUserId },
+    });
+    return res.count > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Fim do turno que respondeu com a conversa na fila: ela volta para a fila
+ * (sem responsável IA) e o dono continua "pessoa". Se uma pessoa pegou a
+ * conversa durante o turno, nada muda; se o turno encerrou o atendimento, o
+ * estado de encerramento fica como está.
+ */
+export async function returnQueuedConversationAfterTurn(conversationId: string): Promise<void> {
+  const db = prisma as unknown as {
+    conversation: { findUnique: (args: unknown) => Promise<{ closedAt: Date | null } | null> };
+    aISimpleConversationState: { updateMany: (args: unknown) => Promise<unknown> };
+  };
+  try {
+    const conv = await db.conversation.findUnique({ where: { id: conversationId }, select: { closedAt: true } });
+    if (conv?.closedAt) return;
+    await db.aISimpleConversationState.updateMany({
+      where: { conversationId, owner: "agente", stage: { not: "closed" } },
+      data: { owner: "pessoa" },
+    });
+  } catch (err) {
+    log.warn({ err: err instanceof Error ? err.message : err, conversationId }, "[ai-v2] dono da conversa na fila não voltou para pessoa");
+  }
+  await releaseToQueue(conversationId);
+}
+
 /** Aviso do "avisar e silenciar". Usa a mensagem de escopo quando configurada. */
 function stopWarning(config: V2AgentConfig, reason: string): string {
   if (reason === "loop detectado") return systemMessage(config, "loopWarning");
@@ -614,11 +716,16 @@ function stopWarning(config: V2AgentConfig, reason: string): string {
 }
 
 /** Uma linha para o rastro: o que o modelo consultou e o que voltou. */
-function describeToolCall(call: { toolName: string; args: unknown; result: unknown }): string {
+export function describeToolCall(call: { toolName: string; args: unknown; result: unknown }): string {
   const args = (call.args ?? {}) as { query?: unknown };
   const query = typeof args.query === "string" ? ` "${args.query}"` : "";
-  const r = (call.result ?? {}) as Record<string, unknown>;
-  if (r.ok === false) return `${call.toolName}${query} → erro: ${String(r.error ?? "")}`;
+  const raw = (call.result ?? {}) as Record<string, unknown>;
+  if (raw.ok === false) return `${call.toolName}${query} → erro: ${String(raw.error ?? "")}`;
+  // Repetição devolvida pelo governador: o resultado vem dentro de
+  // `previousResult`. O rastro dizia "nada encontrado" com o produto achado.
+  const replayed = raw.alreadyAttempted === true && raw.previousResult && typeof raw.previousResult === "object";
+  const r = (replayed ? raw.previousResult : raw) as Record<string, unknown>;
+  const tag = replayed ? " (repetida: resultado da chamada anterior)" : "";
   const names = (list: unknown, key: string) =>
     Array.isArray(list) ? (list as Array<Record<string, unknown>>).map((i) => String(i[key] ?? "?")) : [];
   let found: string[] = [];
@@ -628,7 +735,7 @@ function describeToolCall(call: { toolName: string; args: unknown; result: unkno
   else if (call.toolName === "search_crm_records") {
     found = [...names(r.contacts, "name"), ...names(r.deals, "title")];
   }
-  return `${call.toolName}${query} → ${found.length ? found.join(", ") : "nada encontrado"}`;
+  return `${call.toolName}${query} → ${found.length ? found.join(", ") : "nada encontrado"}${tag}`;
 }
 
 /** Variáveis gravadas por ações `set_variable` bem-sucedidas. */
@@ -662,7 +769,14 @@ function messageVariables(config: V2AgentConfig, context: V2CRMContext): Record<
 export async function processV2Turn(input: V2TurnInput): Promise<V2TurnResult> {
   return runWithV2Trace(async () => {
     traceStep("entrada", `Mensagem recebida (${input.messageType ?? "texto"})`);
-    const result = await processV2TurnInner(input);
+    let result: V2TurnResult;
+    try {
+      result = await processV2TurnInner(input);
+    } finally {
+      // Respondeu com a conversa na fila: ela volta para a fila mesmo se o
+      // turno falhou no meio.
+      if (peekV2Fact("answerWhileQueued")) await returnQueuedConversationAfterTurn(input.conversationId);
+    }
     if (result.error && !v2TraceWasLogged()) {
       traceStep("parada", `Turno encerrado sem resposta: ${result.error}`);
       await logTurnWithoutResponse(input, result.error).catch(() => {});
@@ -812,7 +926,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       agentId: resolved!.agentConfigId,
       config,
       moment: "transfer",
-      reason: destination.type,
+      reason: handoffSummaryReason(destination as V2Destination, config),
       tabulation,
     });
 
@@ -874,6 +988,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   let lastAgentMessage: string | null = null;
   let historyLength = 0;
   let clientHistory: string[] = [];
+  let conversationHistory: string[] = [];
   let versionId: string | undefined = stateRow?.versionId ?? agent.versionId ?? undefined;
   // Clique numa opção da pergunta que o agente acabou de mandar é resposta,
   // mesmo com o mesmo rótulo do clique anterior: o agente perguntou de novo
@@ -953,16 +1068,44 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // assistente (o modelo é instruído a não se apresentar).
   const transparentTransfer = handedByAnotherAgent && config.entry.onAiTransfer === "continue";
   if (transparentTransfer) traceStep("agente", "Transferência transparente: segue o atendimento sem se apresentar");
-  const waitingInQueue = owner === "pessoa" && !handedByAnotherAgent && (await isWaitingInQueue(input.conversationId));
-  // Conversa na fila sem responsável: o agente só manda o aviso de fila (não
-  // assume nem responde, porque a conversa não é dele).
-  const queueMode = resolved?.queueOnly ? "notify" : config.handoff.whileQueued ?? "notify";
+  // Na fila: pendência de distribuição aberta, ou conversa transferida para
+  // pessoas e sem responsável (o resolver só devolve `queueOnly` nesse caso —
+  // com a distribuição desligada a transferência não abre pendência e a
+  // conversa espera na Entrada do mesmo jeito).
+  const waitingInQueue = owner === "pessoa" && !handedByAnotherAgent && (resolved?.queueOnly === true || (await isWaitingInQueue(input.conversationId)));
+  // "Chamar a equipe › Enquanto espera na fila" vale também para a conversa
+  // sem responsável. Antes ela era forçada a "só avisar": com "responder"
+  // configurado, o cliente na fila nunca tinha a pergunta respondida.
+  const queueMode = config.handoff.whileQueued ?? "notify";
   if (resolved?.queueOnly && !(waitingInQueue && owner === "pessoa")) {
     traceStep("fila", "Conversa não está mais na fila esperando a equipe → nada a fazer");
     return { handoff: false, closed: false };
   }
-  if (waitingInQueue) traceStep("fila", `Conversa transferida voltou ao agente com o cliente na fila → "${queueMode === "notify" ? "só avisar" : "responder"}"`);
-  if (owner === "pessoa" && !(waitingInQueue && queueMode === "notify")) {
+  if (waitingInQueue) traceStep("fila", resolved?.queueOnly
+    ? `Cliente escreveu com a conversa na fila, sem responsável → "${queueMode === "notify" ? "só avisar" : "responder enquanto espera"}"`
+    : `Conversa transferida voltou ao agente com o cliente na fila → "${queueMode === "notify" ? "só avisar" : "responder"}"`);
+  // Responder enquanto espera, com a conversa sem responsável: o agente pega
+  // a conversa só durante o turno (o envio exige que ela esteja com ele) e,
+  // no fim, ela volta para a fila com o dono "pessoa" (ver processV2Turn).
+  if (resolved?.queueOnly && waitingInQueue && queueMode === "answer") {
+    const claimed = await claimQueuedConversationForTurn(input.conversationId, resolved.userId);
+    if (!claimed) {
+      traceStep("fila", "Uma pessoa pegou a conversa antes do agente responder → sem resposta");
+      await logV2Turn({
+        organizationId: orgId, conversationId: input.conversationId, agentId: resolved.agentConfigId, turnId: input.turnId,
+        inboundText: input.userMessage,
+        crmContext: { contact: null, deals: [], selectedDeal: null, fields: { contact: [], deal: [] } },
+        prompt: "", executedActions: [], discardedActions: [{ type: "no_reply", reason: "human assigned" } as any],
+        handoff: false, latencyMs: Date.now() - startedAt,
+        inputTokens: 0, outputTokens: 0, owner, stage, versionId,
+      });
+      return { handoff: false, closed: false };
+    }
+    noteV2Fact("answerWhileQueued", { organizationId: orgId, agentId: resolved.agentConfigId, agentUserId: resolved.userId });
+    traceStep("fila", "O agente responde com a conversa na fila; no fim do turno ela volta para a fila");
+    // O estado no banco continua "pessoa": a conversa segue da equipe.
+    owner = "agente";
+  } else if (owner === "pessoa" && !(waitingInQueue && queueMode === "notify")) {
     owner = "agente";
     await upsertV2ConversationState({
       organizationId: orgId,
@@ -1010,6 +1153,9 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   if (
     stage !== "closed" &&
     !(owner === "pessoa" && waitingInQueue) &&
+    // Acabou de receber a conversa de outro agente de IA: o que saiu antes
+    // foi do outro agente (ou só a passagem); este ainda não respondeu nada.
+    !handedByAnotherAgent &&
     (!input.messageType || input.messageType === "text") &&
     isFillerMessage(input.userMessage) &&
     (await arrivedBeforeLastReply(input.conversationId, input.messageIds))
@@ -1482,7 +1628,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       dealId: loadedContext.dealId,
       destination: mediaDestination,
       turnId: input.turnId,
-      leads: leadsHandoffOption(config),
+      ...handoffRoutingOptions(config),
       moveToStageId: config.handoff?.moveToStageId,
     });
     await upsertV2ConversationState({
@@ -1531,7 +1677,12 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // (a palavra-chave continua na mensagem), a resposta fixa não sai: a
   // mensagem segue para o agente, que já viu o que foi mandado — e, se o
   // cliente disser que não deu certo, transfere com o contexto.
-  if (rule && rule.actions.some((a) => RULE_REPLY_ACTION_TYPES.has(a.type))) {
+  // Comando ("#corrigir …"): responde toda vez e nunca vai ao modelo — é
+  // recado para a configuração, não pergunta do cliente (28/11: do 2º
+  // "#corrigir" em diante o agente respondia como se fosse o cliente).
+  if (rule && isCommandRule(rule)) {
+    traceStep("regra", `Comando do atalho "${rule.name ?? rule.id}" → responde sempre, sem passar pelo agente`);
+  } else if (rule && rule.actions.some((a) => RULE_REPLY_ACTION_TYPES.has(a.type))) {
     const fired = await recentlyAppliedRuleIds(input.conversationId).catch(() => new Set<string>());
     if (shortcutTooNarrowFor(rule, input.userMessage)) {
       // Mensagem longa, com vários pedidos, que só cita a palavra do atalho:
@@ -1629,6 +1780,33 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     ...((stateRow?.collectedVariables as Record<string, unknown> | null | undefined) ?? {}),
     ...automationVariables,
   };
+  // Resposta automática de empresa ("Agradecemos seu contato! Em breve
+  // retornaremos…"): não é lead nem pedido. Responder gerava conversa entre
+  // dois robôs.
+  if ((!input.messageType || input.messageType === "text") && isAutomatedBusinessReply(input.userMessage)) {
+    traceStep("entrada", "Mensagem automática de empresa (\"agradecemos seu contato…\") → sem resposta");
+    await logV2Turn({
+      organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId, turnId: input.turnId,
+      inboundText: input.userMessage,
+      crmContext: { contact: null, deals: [], selectedDeal: null, fields: { contact: [], deal: [] } },
+      prompt: "", executedActions: [], discardedActions: [{ type: "no_reply", reason: "automated business reply" } as any],
+      handoff: false, latencyMs: Date.now() - startedAt,
+      inputTokens: 0, outputTokens: 0, owner, stage, versionId,
+    });
+    return { handoff: false, closed: false };
+  }
+
+  // Retomada combinada ("me chama às 19h") e a pessoa voltou antes com algo
+  // que não é só cortesia ("voltei", uma pergunta): a retomada cai agora. Na
+  // hora do envio ela já seria cancelada pela mesma regra, mas ficava como
+  // pendente na agenda até lá. Se a pessoa pedir de novo, o modelo agenda.
+  if (input.userMessage.trim() && !isCourtesyOnly(input.userMessage)) {
+    const cancelled = await import("./agenda-store")
+      .then(({ cancelOpenScheduledSends }) => cancelOpenScheduledSends(input.conversationId, "client_replied"))
+      .catch(() => 0);
+    if (cancelled > 0) traceStep("agenda", "O cliente voltou antes da retomada combinada → retomada cancelada");
+  }
+
   // Adiamento ("chamo depois", "agora não posso", "estou no trabalho"):
   // não é pedido nem cortesia pura. Responde curto, sem fecho nem botões,
   // e encerra — a volta entra pela janela pós-encerramento (cortesia /
@@ -1659,6 +1837,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     const actionCtx = buildActionCtx(resolved!.userId, resolved!.agentConfigId, orgId, config, loadedContext, input, contactId, mapV2AutonomyToPrisma(config.autonomyMode), (v) => { counters.surveyPending = v; });
 
     let ruleActions = rule.actions as unknown as V2Action[];
+    // Comando: a resposta fixa sai toda vez (o anti-spam barrava a 2ª igual).
+    if (isCommandRule(rule)) ruleActions = ruleActions.map((a) => (a.type === "send_message" ? { ...a, repeatable: true } : a));
     const replyActionTypes = new Set(["send_message", "send_message_model", "send_whatsapp_template"]);
     if (stop.blocksReply && ruleActions.some((a) => replyActionTypes.has(a.type))) {
       ruleActions = ruleActions.filter((a) => !replyActionTypes.has(a.type));
@@ -1698,8 +1878,13 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     if (ruleHandoff && mentionsHumanRequest(config, input.userMessage) && counters.humanRequestOffered) {
       // Já respondeu e ofereceu a equipe; o cliente pediu de novo: transfere.
       traceStep("regra", "Pediu pessoa de novo depois da resposta e da oferta → transfere");
-    } else if (ruleHandoff && mentionsHumanRequest(config, input.userMessage) && humanRequestMode === "transfer" && humanRequestSubject(config, input.userMessage)) {
-      traceStep("regra", "Pedido de pessoa junto com o assunto → transfere direto (configurado: transferir sem tentar responder)");
+    } else if (ruleHandoff && mentionsHumanRequest(config, input.userMessage) && humanRequestMode === "transfer") {
+      // Configurado para transferir: com ou sem assunto, a regra do atalho vale
+      // como está (mensagem e transferência). Antes, sem assunto, o motor
+      // perguntava "me conta o que você precisa" por cima da configuração.
+      traceStep("regra", humanRequestSubject(config, input.userMessage)
+        ? "Pedido de pessoa junto com o assunto → transfere direto (configurado: transferir sem tentar responder)"
+        : "Pedido de pessoa sem assunto → transfere direto (configurado: transferir sem tentar responder)");
     } else if (ruleHandoff && mentionsHumanRequest(config, input.userMessage)) {
       if (humanRequestSubject(config, input.userMessage)) {
         humanRequestWithSubject = true;
@@ -1946,6 +2131,12 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
           traceStep("entrada", "O agente já respondeu nesta conversa (atalho) → segue sem as boas-vindas");
         } else if (!isGreetingOnlyMessage(input.userMessage)) {
           traceStep("entrada", "Primeira mensagem já traz o pedido → responde direto, sem as boas-vindas");
+        } else if (knownInterestFromDeal(config, context.selectedDealRaw)) {
+          // As boas-vindas perguntam o que a pessoa quer; o negócio já diz
+          // (formulário, importação). O modelo cumprimenta e segue dali.
+          traceStep("entrada", `O negócio já traz "${knownInterestFromDeal(config, context.selectedDealRaw)}" → responde direto, sem as boas-vindas`);
+        } else if (await inboundCameFromAd(input.messageIds)) {
+          traceStep("entrada", "A mensagem veio de um anúncio (o assunto já é conhecido) → responde direto, sem as boas-vindas");
         } else {
           const superseded = await newerInboundArrived(input.conversationId, input.messageIds);
           const rendered = superseded ? "" : renderMessage(config.entry.openingMessage, vars, defaultFormatter());
@@ -2155,6 +2346,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       lastAgentMessage = llmResult.lastAgentMessage ?? null;
       historyLength = llmResult.historyLength ?? 0;
       clientHistory = llmResult.clientTexts ?? [];
+      conversationHistory = llmResult.conversationTexts ?? [];
     }
   }
 
@@ -2169,6 +2361,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // afirma fatos (número, prazo, passo, caminho, link) que não vêm do
   // cadastro do cliente. Aplica a saída configurada.
   let noSourceApplied = false;
+  // A conferência respondeu só com a frase de "sem fonte": sem fecho nem anexo do material.
+  if ((peekV2Fact("verification") as { onlyFallback?: boolean } | undefined)?.onlyFallback) noSourceApplied = true;
   if (llmOutput) {
     const guarded = applyNoSourceGuard({
       config,
@@ -2178,8 +2372,11 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       queriedEmpty: allQueryToolResultsEmpty(toolCalls),
       prefetch: peekV2Fact("prefetch") as V2PrefetchFact | undefined,
       themeId,
+      conversationTexts: [input.userMessage, ...conversationHistory],
     });
-    if (guarded.applied && guarded.explanationDropped) {
+    if (guarded.applied && guarded.trimmed) {
+      traceStep("verificação", "Nada nos materiais cobre a mensagem: saiu só a frase sem apoio da explicação antes da transferência");
+    } else if (guarded.applied && guarded.explanationDropped) {
       traceStep("verificação", "Nada nos materiais cobre a mensagem e a explicação antes da transferência afirmava fatos → só o aviso de transferência sai");
     } else if (guarded.applied) {
       noSourceApplied = !guarded.handoff;
@@ -2201,7 +2398,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     !context.contact &&
     !context.selectedDeal
   ) {
-    const noSourceMessage = config.fallback?.noSource?.message?.trim();
+    const noSourceMessage = noSourceReplyMessage(config);
     if (noSourceMessage) {
       noSourceApplied = true;
       llmOutput.handoff = false;
@@ -2548,6 +2745,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       .join(", "));
   }
   executedActions = actionRes.results;
+  // Retomada agendada: a resposta só promete o retorno que ficou gravado.
+  replyText = scheduleReplyNote(replyText, actionRes.results);
   if (actionRes.results.some((r) => r.ok && ["send_message_model", "send_product", "send_material_attachment"].includes(r.action.type))) {
     counters.guidanceGiven = true;
   }
@@ -2734,9 +2933,13 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // do assunto (destino escolhido) ou encerra. Pergunta de esclarecimento
   // a uma pergunta do cliente não conta; orientação ou dado novo zera.
   if (themeId && themeId !== (stateRow?.themeId ?? undefined)) counters.stalledExchanges = 0;
+  // Terminar em "?" não basta: resposta que informa (valor, explicação) e
+  // fecha com pergunta avança a conversa — a regra de venda manda fechar
+  // quase toda resposta assim, e o limite transferia conversa de venda.
   const probingOnly =
     !anyHandoff && !anyClose && !stopLimits.blocksReply && replyText.trim().length > 0 &&
     (askOptions.length > 0 || coreReply.trimEnd().endsWith("?")) &&
+    !hasContentBeyondQuestion(coreReply) &&
     classifyReply(coreReply) !== "procedure" &&
     !materialFollows && outboundActions.length === 0 &&
     Object.keys(llmOutput.collected ?? {}).length === 0;
@@ -2744,12 +2947,17 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // mandou outra mensagem enquanto o agente pensava, envio barrado) não é
   // troca sem avanço — antes duas perguntas que nem chegaram estouravam o limite.
   let stallPending = false;
+  // Limite estourado: a resposta já gerada não é apagada — sai o que ela
+  // informa (sem a pergunta do fim, que ninguém do agente vai seguir) antes
+  // da transferência ou do encerramento.
+  let stalledStop = false;
   if (probingOnly && !asksClient(input.userMessage)) {
     if (shouldStopStalled(config, counters)) {
       const stalledAction = config.limits.stalledExchangesAction;
       traceStep("limites", `Limite de trocas sem avanço: ${counters.stalledExchanges} pergunta(s) seguida(s) sem resolver → ${stalledAction === "close" ? "encerra" : "sai pela saída do assunto, sem insistir"}`);
       counters.stalledExchanges = 0;
-      replyText = "";
+      stalledStop = true;
+      replyText = withoutTrailingQuestion(replyText);
       replyOptions = [];
       if (stalledAction === "close") {
         anyClose = true;
@@ -2871,6 +3079,17 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     }
   }
 
+  // A mesma pergunta da mensagem anterior não sai de novo (rajada "Não
+  // consigo agora" / "Só amanhã" / "Estou no trabalho" recebia a pergunta
+  // do horário três vezes): fica o resto da resposta.
+  if (!anyHandoff && !anyClose && replyOptions.length === 0 && replyText.trim() && !isFillerMessage(input.userMessage)) {
+    const trimmedQuestion = withoutRepeatedQuestion(replyText, lastAgentMessage);
+    if (trimmedQuestion !== replyText) {
+      traceStep("resposta", "A resposta repetia a pergunta da mensagem anterior → a pergunta não sai de novo");
+      replyText = trimmedQuestion;
+    }
+  }
+
   // Envia reply se houver e não for handoff/close
   if (!voiceDelivered && !anyHandoff && !anyClose && replyText.trim()) {
     const withOptions = replyOptions.length > 0 ? buildV2Interactive(replyText, replyOptions, optionTexts) : null;
@@ -2879,11 +3098,24 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     // a última segue o envio de sempre (opções, trava de repetição).
     const bubbles = !withOptions && config.replyBubbles === "split" ? splitReplyBubbles(outText) : [];
     const sentBubbles: string[] = [];
+    // Cartão de produto no meio, como a equipe faz: apresentação → cartão →
+    // pergunta. Antes o cartão chegava depois da pergunta e o "aqui embaixo"
+    // apontava para ela.
+    const cardSlot = outboundActions.some((a) => a.type === "send_product") && !stopLimits.blocksReply && !humanTookOver
+      ? productCardSlot(bubbles)
+      : null;
     if (bubbles.length > 1) {
       for (const part of bubbles.slice(0, -1)) {
         const partRes = await sendReply(part, null, { dropIfSuperseded: true });
         if (!partRes.sent) break;
         sentBubbles.push(part);
+        if (cardSlot !== null && sentBubbles.length === cardSlot) {
+          const cards = outboundActions.filter((a) => a.type === "send_product");
+          const cardRes = await executeV2Actions(cards, actionCtx);
+          executedActions = [...executedActions, ...cardRes.results];
+          outboundActions = outboundActions.filter((a) => a.type !== "send_product");
+          traceStep("ações", `Cartão de produto entre as mensagens (depois da ${cardSlot}ª): ${cardRes.results.map((r) => `${r.action.type}${r.ok ? " ✓" : ` ✗ (${r.error ?? "erro"})`}`).join(", ")}`);
+        }
       }
       if (sentBubbles.length === bubbles.length - 1) {
         outText = bubbles[bubbles.length - 1];
@@ -2963,6 +3195,18 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   }
   if (stallPending && sentReply) counters.stalledExchanges = (counters.stalledExchanges ?? 0) + 1;
 
+  // Prometeu confirmar ("isso eu te confirmo aqui") sem transferir: a dúvida
+  // vira nota para a equipe. Antes a promessa ficava sem dono.
+  if (sentReply && !anyHandoff && !anyClose && promisesConfirmation(sentReply, noSourceReplyMessage(config), vocabularyOf(config).processSteps)
+    && !executedActions.some((r) => r.ok && r.action.type === "add_note")) {
+    const note = `Dúvida para a equipe confirmar com o cliente (o agente disse que ia confirmar): "${input.userMessage.trim().slice(0, 500)}"`;
+    const noteRes = await executeV2Actions([{ type: "add_note", content: note } as V2Action], actionCtx);
+    executedActions = [...executedActions, ...noteRes.results];
+    traceStep("ações", noteRes.results[0]?.ok
+      ? "Prometeu confirmar sem transferir → nota para a equipe com a dúvida"
+      : `Prometeu confirmar sem transferir → nota não gravada (${noteRes.results[0]?.error ?? "erro"})`);
+  }
+
   // Mensagens prontas/produtos/modelos: depois da reply. Não saem quando o
   // turno transfere ou quando um limite de parada bloqueou a resposta.
   if (outboundActions.length > 0 && !anyHandoff && !stopLimits.blocksReply && !humanTookOver) {
@@ -3013,6 +3257,31 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
 
   // Handoff: aviso + transferência, uma vez. Destino: o pedido na ação >
   // o do assunto ativo > o padrão da config.
+  // Já está na fila da equipe (modo "responder enquanto espera"): transferir
+  // de novo só repetia o mesmo aviso fixo a cada mensagem. Responde o que o
+  // cliente disse (sem o anúncio de transferência) e devolve à fila. Destino
+  // outro agente de IA continua transferindo.
+  const queuedDestination = requestedDestination ?? activeTheme?.handoffDestination ?? config.handoff.defaultDestination;
+  // Só vira resposta quando o destino é a mesma fila (departamento sem id ou
+  // o departamento atual da conversa). Outro setor, uma pessoa ou outro
+  // agente de IA: transfere, senão a conversa ficava na fila errada.
+  const sameQueue = anyHandoff && !anyClose && waitingInQueue && queuedDestination?.type === "department" &&
+    (!queuedDestination.id || queuedDestination.id === (await conversationDepartmentId(input.conversationId)));
+  if (sameQueue) {
+    const cause = peekV2Fact("handoffCause");
+    const fallbackOnly = cause === "verification" || cause === "no_source";
+    const answer = fallbackOnly ? noSourceReplyMessage(config) : handoffExplanation(replyText);
+    const text = answer || renderMessage(queuedMessageFor(config.handoff.queuedMessage, isWithinV2BusinessHours(config), systemMessage(config, "queueOutsideHours")), vars, defaultFormatter());
+    if (text && (await sendReply(text)).sent) sentReply = sentReply ? `${sentReply}\n${text}` : text;
+    traceStep("fila", answer
+      ? "Conversa já está na fila da equipe → não transfere de novo; responde e devolve à fila"
+      : "Conversa já está na fila da equipe → não transfere de novo; só o aviso de fila");
+    await releaseToQueue(input.conversationId);
+    owner = "pessoa";
+    anyHandoff = false;
+    llmOutput.handoff = false;
+  }
+
   if (anyHandoff && !anyClose) {
     // Citava algo sem fonte: vale a mensagem "sem material" configurada (o
     // modelo já a montou), não a de transferência padrão.
@@ -3022,19 +3291,40 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     // resposta segura" fica só quando não há resposta validada nenhuma
     // (a checagem barrou ou nada nos materiais cobre a mensagem). Antes a
     // mesma situação saía de três jeitos diferentes.
-    const fallbackOnly = cause === "verification" || cause === "no_source";
-    const noSourceMsg = fallbackOnly ? config.fallback?.noSource?.message?.trim() ?? "" : "";
+    // "Sem material" transfere só com o aviso. A conferência ("verification")
+    // já tirou a frase sem apoio: o que sobrou é explicação conferida e sai
+    // antes do aviso — a frase de "sem fonte" não substitui mais o aviso de
+    // transferência (saía "Isso eu te confirmo aqui, tá?" sozinha).
+    const fallbackOnly = cause === "no_source";
     // Só quando a resposta do modelo é uma explicação de verdade (transferiu
     // por decisão, cliente irritado, anexo que não chega, pedido de pessoa);
     // "segue o material:" de uma mensagem pronta barrada não é explicação.
-    const explains = cause === "model" || cause === "sentiment" || cause === "media_failed" || cause === "human_request";
-    const explanation = explains && !fallbackOnly && !waitingInQueue ? handoffExplanation(replyText) : "";
+    const explains = cause === "model" || cause === "verification" || cause === "sentiment" || cause === "media_failed" || cause === "human_request" || (cause === "limit" && stalledStop);
+    let explanation = explains && !fallbackOnly && !waitingInQueue ? handoffExplanation(replyText) : "";
+    // A conferência cortou a resposta inteira: em vez de só o aviso, diz o
+    // que acontece agora (sem afirmar fato). Pedido de boleto respondido só
+    // com "Já te retorno por aqui" deixava a cliente sem o "sim".
+    // Vale também quando o modelo já pedia a transferência: a causa registrada
+    // fica a dele, mas foi a conferência que cortou a frase.
+    const verificationCut = cause === "verification" || (peekV2Fact("verification") as { forcedHandoff?: boolean } | undefined)?.forcedHandoff === true;
+    if (!explanation && verificationCut && !fallbackOnly && !waitingInQueue) {
+      explanation = renderMessage(systemMessage(config, "verificationHandoffAck"), vars, defaultFormatter());
+      traceStep("resposta", "A conferência cortou a resposta inteira → diz que anotou o pedido e que a equipe responde");
+    }
+    // A explicação diz o mesmo que o aviso que vem logo depois: sai só o aviso.
+    const upcomingNotice = renderMessage((requestedDestination ?? activeTheme?.handoffDestination)?.message?.trim() || config.handoff.message, vars, defaultFormatter());
+    if (explanation && upcomingNotice && isNearDuplicateReply(explanation, upcomingNotice)) {
+      traceStep("resposta", "A explicação repetia o aviso de transferência → sai só o aviso");
+      explanation = "";
+    }
     if (explanation) {
       const answered = await sendReply(explanation);
       if (answered.sent) {
         sentReply = explanation;
         traceStep("resposta", cause === "sentiment"
           ? "Cliente irritado: responde antes de transferir"
+          : cause === "limit"
+            ? "Limite de trocas sem avanço: a resposta gerada sai (sem a pergunta do fim) antes de transferir"
           : cause === "media_failed"
             ? "Explica que o anexo não está chegando e chama a equipe"
             : "Explica antes de transferir; a mensagem configurada vem em seguida");
@@ -3049,13 +3339,21 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     }
     // Já estava na fila: o aviso é o de fila (a transferência de novo só redistribui).
     const queuedMsg = waitingInQueue ? queuedMessageFor(config.handoff.queuedMessage, isWithinV2BusinessHours(config), systemMessage(config, "queueOutsideHours")) : "";
-    const handoffNote = queuedMsg || noSourceMsg;
+    const handoffNote = queuedMsg;
     const hoursNote = outsideHoursNote(config);
+    // A explicação que saiu já fecha com pergunta ou já diz que retorna:
+    // o aviso logo depois ("Já te retorno por aqui") dobrava o texto.
+    // Só a promessa de retorno dispensa o aviso. Resposta que só termina em
+    // pergunta ("…por lá, tá?") transferia sem avisar a passagem.
+    const explanationCloses = !!sentReply && !queuedMsg && promisesReturn(sentReply);
+    if (explanationCloses) traceStep("transferência", "A resposta já diz que a equipe/o agente retorna → transfere sem o aviso");
     const sent = await performHandoff(
       requestedDestination ?? activeTheme?.handoffDestination,
-      handoffNote || hoursNote
-        ? { message: [handoffNote || renderMessage((requestedDestination ?? activeTheme?.handoffDestination)?.message?.trim() || config.handoff.message, vars, defaultFormatter()), hoursNote].filter(Boolean).join("\n\n") }
-        : {},
+      explanationCloses
+        ? (hoursNote ? { message: hoursNote } : { skipMessage: true })
+        : handoffNote || hoursNote
+          ? { message: [handoffNote || renderMessage((requestedDestination ?? activeTheme?.handoffDestination)?.message?.trim() || config.handoff.message, vars, defaultFormatter()), hoursNote].filter(Boolean).join("\n\n") }
+          : {},
     );
     if (sent) sentReply = sentReply ? `${sentReply}\n${sent}`.trim() : sent;
     owner = "pessoa";
@@ -3064,9 +3362,13 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // Encerramento
   if (anyClose) {
     const goodbye = config.closure.goodbyeMessage;
+    if (goodbye && !anyHandoff && stalledStop && replyText.trim()) {
+      if ((await sendReply(replyText)).sent) sentReply = replyText;
+      traceStep("encerramento", "Limite de trocas sem avanço: a resposta gerada sai (sem a pergunta do fim) antes da despedida");
+    }
     if (goodbye && !anyHandoff) {
       const goodbyeRendered = renderMessage(goodbye, vars, defaultFormatter());
-      if ((await sendReply(goodbyeRendered)).sent) sentReply = goodbyeRendered;
+      if ((await sendReply(goodbyeRendered)).sent) sentReply = sentReply ? `${sentReply}\n${goodbyeRendered}` : goodbyeRendered;
     } else if (!anyHandoff && replyText.trim()) {
       // Sem despedida configurada, sai a resposta do modelo ("Combinado!
       // Qualquer coisa, é só chamar."). Antes era descartada e o cliente
@@ -3215,7 +3517,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       dealId: loadedContext.dealId,
       destination,
       turnId: input.turnId,
-      leads: leadsHandoffOption(config),
+      ...handoffRoutingOptions(config),
       moveToStageId: config.handoff?.moveToStageId,
     });
     traceStep("transferência", `Transferido para ${destination.type}${destination.id ? ` (${destination.id})` : ""}`);
@@ -3282,6 +3584,8 @@ async function callLLMWithTheme(
   historyLength?: number;
   /** O que o cliente escreveu antes nesta conversa (para a guarda de saída). */
   clientTexts?: string[];
+  /** Todas as mensagens da conversa (cliente e agente) que foram ao modelo. */
+  conversationTexts?: string[];
 }> {
   const theme = getV2ThemeById(config, themeId);
   let themeInstructions = theme
@@ -3309,8 +3613,17 @@ async function callLLMWithTheme(
     // Áudio/imagem já entendidos entram com o conteúdo, não com "[Áudio]".
     const mediaRows = rows.filter((m) => m.direction === "in" && understoodKindOf(m.messageType));
     const mediaTexts = mediaRows.length > 0 ? await getMediaTexts(mediaRows[0].organizationId, mediaRows.map((m) => m.id)) : new Map<string, string>();
+    // Comando de atalho ("#corrigir …") e a resposta fixa dele não entram no
+    // histórico: são recado do testador, não conversa com o cliente.
+    const commandReplies = new Set((config.rules ?? [])
+      .filter((r) => isCommandRule(r))
+      .flatMap((r) => (r.actions ?? []).map((a) => (a as { message?: string; text?: string }).message ?? (a as { text?: string }).text ?? ""))
+      .map((t) => t.trim())
+      .filter(Boolean));
     for (const m of rows.reverse()) {
       const role = m.direction === "out" || m.authorType === "bot" ? "assistant" : "user";
+      if (role === "user" && messageIsRuleCommand(config, m.content ?? "")) continue;
+      if (role === "assistant" && commandReplies.size > 0 && commandReplies.has((m.content ?? "").trim())) continue;
       const kind = understoodKindOf(m.messageType);
       const understood = kind ? mediaTexts.get(m.id) : undefined;
       let content = understood && kind ? mediaTextLine(kind, understood, m.content) : m.content ?? "";
@@ -3363,6 +3676,7 @@ async function callLLMWithTheme(
       lastAgentMessage: [...previousMessages].reverse().find((m) => m.role === "assistant")?.content ?? null,
       historyLength: previousMessages.length,
       clientTexts: previousMessages.filter((m) => m.role === "user").map((m) => m.content),
+      conversationTexts: previousMessages.map((m) => m.content),
     };
   } catch (err) {
     return {
@@ -3442,14 +3756,14 @@ async function handoffAndReply(
   }
   traceStep("transferência", `Transferido para ${fallbackDestination.type}${fallbackDestination.id ? ` (${fallbackDestination.id})` : ""}`);
   const tabulation = await applyV2Tabulation({ config, theme: getV2ThemeById(config, themeId), moment: "transfer", organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved!.agentConfigId, destinationType: fallbackDestination.type });
-  await writeV2Summary({ organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved.agentConfigId, config, moment: "transfer", reason: fallbackDestination.type, tabulation });
+  await writeV2Summary({ organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved.agentConfigId, config, moment: "transfer", reason: handoffSummaryReason(fallbackDestination, config), tabulation });
   await simpleHandoff({
     conversationId: input.conversationId,
     contactId,
     dealId: loadedContext.dealId,
     destination: fallbackDestination,
     turnId: input.turnId,
-    leads: leadsHandoffOption(config),
+    ...handoffRoutingOptions(config),
     moveToStageId: config.handoff?.moveToStageId,
   });
   await upsertV2ConversationState({
@@ -3622,5 +3936,6 @@ function buildActionCtx(
     autonomyMode,
     setSurveyPending,
     userMessage: input.userMessage,
+    turnId: input.turnId,
   };
 }

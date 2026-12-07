@@ -149,6 +149,84 @@ export interface V2FollowUpStep {
   questionMessage?: string;
 }
 
+/** Modelo aprovado da Meta usado quando o envio automático sai fora das 24 h. */
+export interface V2AutoSendTemplate {
+  /** `metaTemplateName`. */
+  name: string;
+  language?: string;
+  /** Valores das variáveis do corpo, em ordem (@firstName, @name, variável do agente ou texto fixo). */
+  variables?: string[];
+  /** Para que serve (ajuda o motor a escolher entre vários). */
+  purpose?: string;
+}
+
+/**
+ * Envios automáticos (retomada agendada e follow-up por etapa): regras
+ * comuns. Sem `sendWindow` = a qualquer hora (o agente atende 24 h).
+ */
+export interface V2AutoSendConfig {
+  /** Horários em que pode sair envio automático (fuso do agente). Vazio = qualquer hora. */
+  sendWindow?: V2BusinessHoursSlot[];
+  /** Envios automáticos por conversa em 24 h (as duas frentes somadas). */
+  maxPerDay?: number;
+  /** Modelos candidatos fora das 24 h; o motor escolhe o mais adequado ao envio. */
+  templates?: V2AutoSendTemplate[];
+  /** Sem candidato: escolhe entre os modelos liberados para agente sem variáveis. Padrão: sim. */
+  autoPickTemplates?: boolean;
+  /** Fora das 24 h sem modelo possível: tarefa para a equipe (padrão), transferir ou só registrar. */
+  noTemplate?: "task" | "handoff" | "skip";
+  /** Frases do cliente que param todos os envios automáticos ao contato. */
+  optOutTerms?: string[];
+  /** Por quantos dias o pedido de parar vale. */
+  optOutDays?: number;
+}
+
+/** "Me manda amanhã": o agente agenda a retomada. */
+export interface V2SchedulingConfig {
+  enabled?: boolean;
+  /** Até quantos dias à frente pode agendar. */
+  maxDaysAhead?: number;
+  /** "Mais tarde" sem hora: daqui a N horas. */
+  laterDefaultHours?: number;
+  /** Texto de reserva da retomada (quando o texto escrito pelo agente não serve). */
+  fallbackMessage?: string;
+  /** Cancela a retomada se o negócio mudou de etapa. Padrão: não. */
+  stopOnStageChange?: boolean;
+}
+
+export interface V2FollowUpSequenceStep {
+  /** Minutos desde a última mensagem do agente que ficou sem resposta. */
+  after: number;
+  /** "generated": o agente escreve com o contexto (sem dado novo), com `message` de reserva. */
+  mode?: "fixed" | "generated";
+  message?: string;
+  /** Modelos para este passo fora das 24 h; vazio = os de `autoSend.templates`. */
+  templates?: V2AutoSendTemplate[];
+}
+
+/** Régua de follow-up: começa quando o negócio está numa das etapas e o cliente não responde. */
+export interface V2FollowUpSequence {
+  id: string;
+  name: string;
+  enabled?: boolean;
+  /** Ids de etapa (aceita também nome ou "Funil > Etapa", como o atalho de etapa). */
+  dealStages: string[];
+  steps: V2FollowUpSequenceStep[];
+  /** Para se o negócio mudar de etapa. Padrão: sim. */
+  stopOnStageChange?: boolean;
+  /** Depois do último passo sem resposta. */
+  onEnd?: {
+    action: "none" | "close" | "handoff" | "move_stage" | "add_tag";
+    /** Minutos depois do último passo. */
+    after?: number;
+    stageId?: string;
+    tag?: string;
+    destination?: V2Destination;
+    /** Mensagem antes de encerrar/transferir (só dentro das 24 h). */
+    message?: string;
+  };
+}
+
 /** Como o assunto da conversa é reconhecido e trocado (opção com nome). */
 export interface V2ThemeRecognitionConfig {
   /** "strict" rígido, "balanced" equilibrado (padrão), "loose" flexível. */
@@ -211,6 +289,34 @@ export interface V2ProductPolicy {
   sendCard?: boolean;
   /** Opção de preço (canal) do produto que o agente usa. Vazio = preço de tabela. */
   priceChannel?: string;
+}
+
+/**
+ * Termos do negócio, configurados por agente. Termo terminado em "*" casa o
+ * começo da palavra ("parcel*" casa "parcela", "parcelas"). Acento e
+ * maiúscula não contam; hífen separa palavras, como espaço. Quando dois
+ * termos casam, a ordem da lista desempata.
+ */
+export interface V2Vocabulary {
+  /** Palavras do nome do produto que não o distinguem de outro (linha, modalidade, formato). Uma palavra por item. */
+  productIgnoreWords: string[];
+  /**
+   * Categorias (níveis) de produto com sinônimos, em ordem de prioridade. A
+   * pessoa pede uma categoria (ou a resposta oferece só uma) e o cartão de
+   * produto de outra categoria não sai. A categoria do produto vem do nome
+   * e dos atributos do cadastro. Vazio = não filtra.
+   */
+  productCategories: Array<{ name: string; terms: string[] }>;
+  /** Termos a mais que contam como pergunta de preço. */
+  priceTerms: string[];
+  /** Termos a mais de condição do cartão (pergunta de condição e texto do prompt). */
+  conditionTerms: string[];
+  /** Características a mais que a conferência sempre confere, mesmo em frase de conversa. */
+  verifiableTerms: string[];
+  /** Grupos de expressões equivalentes na conferência do cartão ("isenta" = "sem taxa"). */
+  cardEquivalents: string[][];
+  /** Etapas do processo: "a gente confirma na <etapa>" adia para o processo, não promete retorno. */
+  processSteps: string[];
 }
 
 export type V2VoiceModel = "eleven_flash_v2_5" | "eleven_multilingual_v2" | "eleven_v3";
@@ -454,7 +560,27 @@ export interface V2HandoffConfig {
     /** Pessoas do departamento. Vazio = todas as que passam no papel. */
     userIds?: string[];
   };
+  /**
+   * Destino departamento: como a conversa é distribuída.
+   * - "org" (padrão): vale a distribuição da organização, como sempre foi.
+   * - "department": distribui entre as pessoas do departamento mesmo com a
+   *   distribuição da organização desligada (igual ao passo "Executar
+   *   distribuição" da automação). Sem ninguém elegível, espera na fila do
+   *   departamento.
+   * - "tag_only": só marca o departamento na conversa; não distribui.
+   * Com "Distribuição por leads" ligada, vale o por leads (esta opção não entra).
+   */
+  departmentDistribution?: V2DepartmentDistribution;
+  /**
+   * O que a transferência leva. "follow_department" (padrão): vale o
+   * "manter dono do negócio" do departamento. "conversation_only": troca só o
+   * responsável da conversa; negócio e contato ficam com o dono humano atual.
+   */
+  transferScope?: V2TransferScope;
 }
+
+export type V2DepartmentDistribution = "org" | "department" | "tag_only";
+export type V2TransferScope = "follow_department" | "conversation_only";
 
 export type V2PostCloseCaseBehavior =
   | "no_reply"
@@ -784,8 +910,20 @@ export interface V2AgentConfig {
   replyBubbles?: "single" | "split";
   /** Lê o texto do último disparo no chat e atende a partir dele. */
   useDispatchText?: boolean;
+  /**
+   * Vocabulário do negócio que o motor usa (busca de produto, pergunta de
+   * preço/condição, conferência, categorias). Vazio = comportamento neutro.
+   * Nenhum termo de ramo fica no código: vem daqui.
+   */
+  vocabulary?: V2Vocabulary;
   /** Inatividade do cliente. */
   inactivity?: V2InactivityConfig;
+  /** Regras comuns dos envios automáticos (retomada e follow-up). */
+  autoSend?: V2AutoSendConfig;
+  /** Retomada agendada a pedido do cliente. */
+  scheduling?: V2SchedulingConfig;
+  /** Réguas de follow-up por etapa do negócio. */
+  followUpSequences?: V2FollowUpSequence[];
   /** Tabulação ao encerrar/transferir. */
   tabulation?: V2TabulationConfig;
   themeRecognition?: V2ThemeRecognitionConfig;
@@ -821,7 +959,9 @@ export type V2ActionType =
   | "record_knowledge_gap"
   | "start_survey"
   | "send_message"
-  | "no_reply";
+  | "no_reply"
+  | "schedule_message"
+  | "cancel_scheduled";
 
 export interface V2Action {
   type: V2ActionType;
@@ -855,6 +995,11 @@ export interface V2LLMOutput {
   collected: Record<string, string>;
   reason: string;
   actions: V2Action[];
+  /**
+   * Saída bruta do modelo quando o JSON não pôde ser lido (fallback de erro
+   * ou texto livre): vai para o log do turno, para diagnóstico.
+   */
+  rawOutput?: { text: string; length: number; finishReason?: string; steps?: number; toolCalls?: number };
 }
 
 export interface V2TurnContext {

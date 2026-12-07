@@ -131,19 +131,53 @@ export function announcesTransfer(reply: string): boolean {
  * caminho só: a mesma situação gera a mesma estrutura de mensagem.
  */
 export function handoffExplanation(reply: string): string {
+  // A resposta já fecha com a passagem ("Entendo sua frustração. Anotei seu
+  // pedido de cancelamento e alguém da equipe te responde por aqui"): vai
+  // inteira, como está — é a frase literal da regra. Antes sobrava só o aviso
+  // padrão, sem acolhimento nem o pedido (POS8-06, POS4-02, 27/11).
+  if (promisesReturn(reply) && !conditionalHandoff(reply)) return reply.trim();
   const lines = reply
     .split(/\r?\n/)
     .map((line) =>
       line
         .split(/(?<=[.!?])\s+/)
-        .map((s) => withoutTransferClause(s))
-        .filter((s) => s.trim() && !isEmpathyOnly(s))
+        .map((s) => withoutTransferClause(withoutTransferDoneClause(s)))
+        .filter((s) => s.trim() && (!isEmpathyOnly(s) || acknowledgesFeeling(s)))
         .join(" ")
         .trim(),
     )
     .filter(Boolean);
   const text = lines.join("\n").trim();
-  return text.split(/\s+/).filter(Boolean).length >= 4 ? text : "";
+  return text.split(/\s+/).filter(Boolean).length >= 4 || (text && acknowledgesFeeling(text)) ? text : "";
+}
+
+/**
+ * Acolhimento do que a pessoa sente ("Entendo sua frustração", "sinto pela
+ * demora"): não é cortesia vazia, é o que a regra pede antes da passagem.
+ * "Entendo a dúvida", "claro", "ok" continuam saindo.
+ */
+export function acknowledgesFeeling(sentence: string): boolean {
+  return /(?<![\p{L}])(?:frustra\p{L}*|chatea\p{L}*|irrita\p{L}*|indigna\p{L}*|chatead\p{L}*|preocupa\p{L}*|susto|transtorno|demora|espera|incômodo|incomodo|sinto\s+(?:muito|por\s+isso|pela|pelo)|lamento)(?![\p{L}])/iu.test(sentence);
+}
+
+/**
+ * Anúncio no passado ou no presente: "já chamei o time", "já avisei",
+ * "passei pra consultora", "tô vendo isso aqui", "estou chamando alguém".
+ * A mensagem configurada de transferência sai logo em seguida e diz o mesmo
+ * — antes a frase saía duas vezes, às vezes idêntica.
+ */
+const TRANSFER_DONE_CLAUSE = /,?\s*(?:e\s+)?(?:por isso|ent[ãa]o|assim)?\s*,?\s*(?:eu\s+)?(?:j[áa]\s+)?(?:(?:chamei|passei|encaminhei|transferi|pedi|direcionei|repassei)\b(?=[^.!?]*\b(?:time|equipe|setor|pessoal|consultor|consultora|algu[eé]m|atendente|respons[áa]vel|especialista|colega|coordena|suporte|financeiro|secretaria))|(?:avisei|acionei|sinalizei|notifiquei)\b|(?:t[ôo]|to|estou|j[áa] estou)\s+(?:chamando|passando|encaminhando|transferindo|acionando|avisando)\b)[^.!?]*[.!?]?\s*$/i;
+/** Frase só de "estou vendo isso" ("Tô vendo isso aqui pra você."): sem conteúdo, anuncia que alguém vai ver. */
+const LOOKING_INTO_IT = /^\s*(?:[\p{L}]+,\s*)?(?:j[áa]\s+)?(?:t[ôo]|to|estou|vou)\s+(?:vendo|verificando|checando|olhando|ver|verificar|checar|olhar)\s+(?:isso|isto|aqui|esse ponto|essa quest[ãa]o)(?:\s+(?:aqui|pra voc[eê]|para voc[eê]|agora|j[áa]|com (?:o|a) (?:time|equipe)))*\s*[.!]?\s*$/iu;
+
+/** Tira a oração que diz que a transferência já foi feita ou está sendo feita (frase que é só isso sai inteira). */
+export function withoutTransferDoneClause(sentence: string): string {
+  const s = sentence.trim();
+  if (LOOKING_INTO_IT.test(s)) return "";
+  if (!TRANSFER_DONE_CLAUSE.test(s)) return s;
+  const cut = standaloneClause(s.replace(TRANSFER_DONE_CLAUSE, "").trim().replace(/[,;:\s]+$/, ""));
+  if (!cut || cut.split(/\s+/).length < 3) return "";
+  return /[.!?]$/.test(cut) ? cut : `${cut}.`;
 }
 
 /** Oração que anuncia a transferência, ligada por vírgula/conector ("…, então vou chamar a equipe"). */
@@ -158,6 +192,11 @@ const TRANSFER_CLAUSE = /,?\s*(?:e\s+)?(?:por isso|ent[ãa]o|assim|portanto|logo
 export function withoutTransferClause(sentence: string): string {
   const s = sentence.trim();
   if (!announcesTransfer(s)) return s;
+  // "Me manda um print do comprovante que eu passo pra equipe conferir": o
+  // pedido fica, sai só "que eu passo pra equipe…" (a frase inteira saía e o
+  // pedido do comprovante sumia — POS6-02).
+  const relay = s.replace(/[,;]?\s+(?:que|e)\s+(?:eu\s+)?(?:j[áa]\s+)?(?:passo|repasso|encaminho|mando|levo|envio)\s+(?:pra|para|[àa])\s+(?:a\s+|o\s+)?(?:equipe|time|setor|atendimento|algu[eé]m|consultor\p{L}*)\b[^.!?]*([.!?]?)\s*$/iu, "$1").trim();
+  if (relay !== s && relay.split(/\s+/).length >= 3 && !announcesTransfer(relay)) return /[.!?]$/.test(relay) ? relay : `${relay}.`;
   // "…online; vou te passar…" deixava "online;." e "Como X, vou chamar…" deixava "Como X.".
   const cut = standaloneClause(s.replace(TRANSFER_CLAUSE, "").trim().replace(/[,;:\s]+$/, ""));
   if (!cut || announcesTransfer(cut) || cut.split(/\s+/).length < 3) return "";
@@ -169,6 +208,77 @@ export function isEmpathyOnly(sentence: string): boolean {
   const s = sentence.trim().replace(/^[\p{L}\s]{1,30}?[,!]\s*/u, "");
   if (s.split(/\s+/).length > 7) return false;
   return /^(?:entendo|entendi|compreendo|imagino|sinto muito|poxa|que pena|tudo bem|claro|certo|perfeito|ok|obrigad[oa]|sem problemas?)\b/i.test(s);
+}
+
+/**
+ * Frase de "sem fonte": o campo da tela ("Se não achar a informação nos
+ * materiais", `fallback.noSource.message`) vale para as duas conferências —
+ * material vazio e afirmação sem fonte. Agente antigo que só tem o campo
+ * escondido (`groundingFallbackMessage` com `groundingFallback="answer"`)
+ * continua com ele. Vazio = nenhuma frase configurada.
+ */
+export function noSourceReplyMessage(config: Pick<V2AgentConfig, "fallback" | "groundingFallback" | "groundingFallbackMessage">): string {
+  const screen = config.fallback?.noSource?.message?.trim();
+  if (screen) return screen;
+  return config.groundingFallback === "answer" ? config.groundingFallbackMessage?.trim() ?? "" : "";
+}
+
+/**
+ * A conferência de afirmações responde (sem transferir) quando há frase de
+ * "sem fonte" na tela; sem ela, vale o modo antigo (padrão: transferir).
+ */
+export function groundingAnswersWithoutHandoff(config: Pick<V2AgentConfig, "fallback" | "groundingFallback">): boolean {
+  return !!config.fallback?.noSource?.message?.trim() || config.groundingFallback === "answer";
+}
+
+/**
+ * A resposta traz conteúdo além da pergunta do fim (informação, valor,
+ * explicação): "O curso custa R$ 199 com a bolsa. Vamos garantir?" não é
+ * troca sem avanço só por terminar em "?". Reconhecimento curto
+ * ("Entendo.", "A rotina pesa mesmo.") não conta como conteúdo.
+ */
+export function hasContentBeyondQuestion(reply: string): boolean {
+  const statements = reply
+    .split(/\n+/)
+    .flatMap((line) => line.split(/(?<=[.!?])\s+/))
+    .map((s) => s.trim())
+    .filter((s) => s && !s.endsWith("?") && !isEmpathyOnly(s));
+  if (statements.length === 0) return false;
+  const text = statements.join(" ");
+  // Fato (valor, data, prazo, percentual, passo, link) é avanço. Sem fato,
+  // só explicação de verdade: duas frases e 20+ palavras — uma abertura
+  // longa ("Entendo, muita gente passa por isso…") não zera o contador.
+  if (statesFacts(text)) return true;
+  return statements.length >= 2 && text.split(/\s+/).filter(Boolean).length >= 20;
+}
+
+/** Tira a(s) pergunta(s) do fim: o que sobra é a parte que informa ("" se só havia pergunta). */
+export function withoutTrailingQuestion(reply: string): string {
+  const sentences = reply
+    .trim()
+    .split(/\n+/)
+    .flatMap((line, i, all) => line.split(/(?<=[.!?])\s+/).map((s, j, parts) => (j === parts.length - 1 && i < all.length - 1 ? `${s}\n` : `${s} `)));
+  while (sentences.length > 0 && sentences[sentences.length - 1].trim().endsWith("?")) sentences.pop();
+  return sentences.join("").trim();
+}
+
+/** Resposta que já fecha o turno: termina em pergunta ou diz que a equipe/o agente retorna. */
+export function explanationClosesTurn(text: string): boolean {
+  const t = text.trim();
+  if (!t) return false;
+  if (/\?\s*(?:[\p{Extended_Pictographic}\uFE0F\u200D]\s*)*$/u.test(t)) return true;
+  return promisesReturn(t);
+}
+
+/**
+ * A resposta já diz que a equipe ou o agente retorna ("anotei e te respondo
+ * por aqui", "a equipe te responde", "já já te chamam"). Só isso dispensa o
+ * aviso de transferência logo depois; terminar em pergunta, não.
+ */
+export function promisesReturn(text: string): boolean {
+  const t = text.trim();
+  if (!t) return false;
+  return /(?<![\p{L}])(?:j[áa]\s+te\s+retorno|te\s+retorno|te\s+dou\s+(?:um\s+)?retorno|retorno\s+(?:por\s+aqui|j[áa]|em\s+breve)|volto\s+(?:a\s+falar|aqui|j[áa])|te\s+(?:chamo|aviso|respondo|confirmo)(?:\s+(?:por\s+aqui|aqui|j[áa]|em\s+breve))?|(?:eu\s+)?vejo\s+(?:isso|isto|o\s+\p{L}+|a\s+\p{L}+)?\s*com\s+voc[eê]|vejo\s+isso\s+(?:aqui|pra\s+voc[eê])|(?:a\s+)?equipe\s+(?:j[áa]\s+)?(?:te\s+)?(?:responde|retorna|chama|manda|fala\s+com\s+voc[eê])|algu[eé]m\s+(?:da\s+equipe\s+)?(?:j[áa]\s+)?(?:te\s+)?(?:chama|responde|retorna)|j[áa]\s+j[áa]\s+te\s+(?:chamam|chamo|respondem|respondo|retornam|retorno))(?![\p{L}])/iu.test(t);
 }
 
 export type V2PrefetchFact = { searched?: boolean; found?: number; bestSimilarity?: number | null };
@@ -196,8 +306,16 @@ export function applyNoSourceGuard(args: {
   prefetch: V2PrefetchFact | undefined;
   /** Assunto do turno: as instruções dele contam como fonte fixa. */
   themeId?: string | null;
-}): { applied: boolean; handoff: boolean; explanationDropped?: boolean } {
+  /**
+   * Mensagens da conversa (cliente e agente: proposta enviada, cartão do
+   * produto, valor que a pessoa escreveu). O que está nelas não é invenção —
+   * a conferência do turno já as aceita; aqui a resposta inteira virava o
+   * aviso padrão (POS6-05: "a taxa é R$ 99", com a proposta na conversa).
+   */
+  conversationTexts?: string[];
+}): { applied: boolean; handoff: boolean; explanationDropped?: boolean; trimmed?: boolean } {
   const { config, output, context } = args;
+  const backing = [...fixedSources(config, args.themeId, args.toolCalls), ...(args.conversationTexts ?? []).filter((t) => t?.trim())];
   if (output.concluded) return { applied: false, handoff: false };
   const hasClientData = !!context.contact || !!context.selectedDeal;
   const modelQueried = (args.toolCalls ?? []).some((c) => !(c.args as { prefetch?: boolean } | undefined)?.prefetch);
@@ -209,21 +327,43 @@ export function applyNoSourceGuard(args: {
     !mentionsClientData(output.reply, context) &&
     // Data do calendário, valor das informações fixas, preço do catálogo:
     // não é invenção só porque os materiais não falam disso.
-    !factsBackedBy(output.reply, fixedSources(config, args.themeId, args.toolCalls));
+    !factsBackedBy(output.reply, backing);
   // O modelo já transfere: o que importa é a explicação que sai antes do
   // aviso. Fato sem material nela ("o prazo é de 5 dias; vou te passar…")
   // não vai — fica só o aviso configurado.
   if (output.handoff) {
     if (!invented) return { applied: false, handoff: false };
-    output.reply = config.handoff.message;
-    output.reason = [output.reason, "explicação antes da transferência afirmava fatos sem material — só o aviso sai"].filter(Boolean).join(" · ");
-    return { applied: true, handoff: true, explanationDropped: true };
+    // Sai só a frase que afirma fato sem apoio; acolhimento, pedido ao
+    // cliente e a frase de passagem ficam. Sem nada que sobre, o aviso.
+    const keptBeforeHandoff = output.reply
+      .split(/\n+/)
+      .map((line) => line.split(/(?<=[.!?])\s+/).filter((sent) => sent.trim() && !(statesFacts(sent) && !mentionsClientData(sent, context) && !factsBackedBy(sent, backing))).join(" ").trim())
+      .filter(Boolean)
+      .join("\n")
+      .trim();
+    output.reply = keptBeforeHandoff || config.handoff.message;
+    output.reason = [output.reason, keptBeforeHandoff
+      ? "explicação antes da transferência afirmava fatos sem material — essa frase saiu"
+      : "explicação antes da transferência afirmava fatos sem material — só o aviso sai"].filter(Boolean).join(" · ");
+    return { applied: true, handoff: true, explanationDropped: !keptBeforeHandoff, trimmed: !!keptBeforeHandoff };
   }
   if (!legacy && !invented) return { applied: false, handoff: false };
-  const noSourceMessage = config.fallback?.noSource?.message?.trim();
+  const noSourceMessage = noSourceReplyMessage(config);
   if (noSourceMessage) {
+    // Sai só a frase que afirma fato sem apoio; o resto da resposta
+    // (acolhimento, o que a regra manda dizer) fica, seguido da frase de
+    // "sem fonte". Antes a resposta inteira virava só essa frase.
+    const fixed = backing;
+    const kept = output.reply
+      .split(/\n+/)
+      .map((line) => line.split(/(?<=[.!?])\s+/).filter((sent) => sent.trim() && !(statesFacts(sent) && !mentionsClientData(sent, context) && !factsBackedBy(sent, fixed))).join(" ").trim())
+      .filter(Boolean)
+      .join("\n")
+      .trim();
     output.handoff = false;
-    output.reply = noSourceMessage;
+    // Consultou e não achou nada, sem dado do cliente: a resposta toda é
+    // palpite; vai só a frase. Nos demais, fica o que não afirma fato.
+    output.reply = !legacy && kept && kept.split(/\s+/).length >= 3 ? `${kept} ${noSourceMessage}` : noSourceMessage;
     output.reason = "Nada nos materiais cobre a mensagem (consulta sem resultados) — saída 'sem material de consulta' configurada";
     return { applied: true, handoff: false };
   }

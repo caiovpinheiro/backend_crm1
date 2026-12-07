@@ -5,6 +5,7 @@
  * fonte e o que o cliente receberia ao transferir.
  */
 
+import { vocabularyOf } from "@/lib/ai-v2/vocabulary";
 import type { V2Action, V2AgentConfig, V2CRMContext, V2Destination, V2Rule, V2Stage } from "@/lib/ai-v2/types";
 import { evaluateV2Rules, isWithinV2BusinessHours, outsideHoursNote } from "./rules";
 import { MESSAGE_MODEL_MIN_COVERAGE, announcesSending, introBeforeMaterial, messageModelCoverage, pickPromisedModelId } from "./sent-materials";
@@ -14,11 +15,12 @@ import { actionValueAllowed, allowedActionTypes, allowedFlowIdsFor, allowedMessa
 import { defaultV2Counters } from "./limits";
 import { decideVoice, speechMatchesReply, voiceCompanionLine, voiceConfigured } from "./voice";
 import { noteV2Fact, peekV2Fact, traceStep } from "./trace";
+import { productCardSlot, promisesConfirmation, splitReplyBubbles, withoutRepeatedQuestion } from "./conversation-profile";
 import { isGreetingOnlyMessage, keepOpenOnNewRequest } from "./closure";
 import { isShortAckText } from "@/lib/ai-agents/tabulation-classify-policy";
 import { applyBoldPolicy, toWhatsAppText } from "./reply-format";
 import { isConfusionMessage, rephraseAfterConfusion } from "./confusion";
-import { applyNoSourceGuard, conditionalHandoff, handoffExplanation, type V2PrefetchFact } from "./no-source";
+import { applyNoSourceGuard, conditionalHandoff, explanationClosesTurn, handoffExplanation, promisesReturn, noSourceReplyMessage, type V2PrefetchFact } from "./no-source";
 import { applyReplyEnding, effectiveReplyEnding, replyEndingButtons } from "./reply-ending";
 import { buildV2Interactive, matchPendingOption, optionsFromAgentMessage } from "./interactive";
 import { detectV2Sentiment, shouldActOnSentiment } from "./sentiment";
@@ -76,6 +78,12 @@ export type V2TestTurnResult = {
   handoffDestination?: V2Destination | null;
   /** Texto da mensagem pronta que sairia depois da resposta (o cliente recebe os dois). */
   materialText?: string;
+  /**
+   * Bolhas da resposta que saem DEPOIS do cartão de produto (apresentação →
+   * cartão → pergunta). Já estão no fim de `materialText`; `reply` fica só
+   * com as de antes.
+   */
+  replyAfterMaterial?: string;
   /** Texto que seria falado: a resposta iria por áudio e `reply` é a linha escrita que acompanha. */
   voiceText?: string;
 };
@@ -483,7 +491,10 @@ export async function simulateV2Turn(
   let ruleForTurn: V2Rule | null = rule;
   if (rule?.actions.some((a) => a.type === "handoff") && mentionsHumanRequest(config, userMessage)) {
     const ask = renderMessage(systemMessage(config, "humanRequestAsk"), vars, defaultFormatter());
-    if (humanRequestSubject(config, userMessage)) {
+    if ((config.handoff.humanRequestWithSubject ?? "answer_first") === "transfer") {
+      // Configurado para transferir: a regra do atalho vale como está, com ou sem assunto.
+      traceStep("regra", "Pedido de pessoa → transfere direto (configurado: transferir sem tentar responder)");
+    } else if (humanRequestSubject(config, userMessage)) {
       humanRequestWithQuestion = true;
       ruleForTurn = { ...rule, actions: rule.actions.filter((a) => a.type !== "handoff") } as V2Rule;
       traceStep("regra", "Pedido de pessoa junto com uma pergunta → responde primeiro; transfere só se não conseguir");
@@ -574,6 +585,8 @@ export async function simulateV2Turn(
   const emptyQueries = allQueryToolResultsEmpty(llmResult.toolCalls);
   const governorBlind = llmResult.governorStats?.limitHit && (!llmResult.toolCalls?.length || emptyQueries);
   let noSourceApplied = false;
+  // A conferência respondeu só com a frase de "sem fonte": sem fecho nem anexo do material.
+  if ((peekV2Fact("verification") as { onlyFallback?: boolean } | undefined)?.onlyFallback) noSourceApplied = true;
   output = { ...output };
   const guarded = applyNoSourceGuard({
     config,
@@ -583,15 +596,18 @@ export async function simulateV2Turn(
     queriedEmpty: emptyQueries || !!governorBlind,
     prefetch: peekV2Fact("prefetch") as V2PrefetchFact | undefined,
     themeId,
+    conversationTexts: [userMessage, ...history.map((h) => h.content)],
   });
-  if (guarded.applied) {
+  if (guarded.applied && guarded.trimmed) {
+    traceStep("verificação", "Nada nos materiais cobre a mensagem: saiu só a frase sem apoio da explicação antes da transferência");
+  } else if (guarded.applied) {
     noSourceApplied = !guarded.handoff;
     if (guarded.handoff) noteV2Fact("handoffCause", "no_source", { keepFirst: true });
     traceStep("verificação", guarded.handoff
       ? "Nada nos materiais cobre a mensagem e a resposta afirmava fatos → transfere"
       : "Nada nos materiais cobre a mensagem e a resposta afirmava fatos → mensagem \"sem material\"");
   } else if (!output.handoff && !output.concluded && noClientData && governorBlind) {
-    const noSourceMessage = config.fallback?.noSource?.message?.trim();
+    const noSourceMessage = noSourceReplyMessage(config);
     output = noSourceMessage
       ? { ...output, handoff: false, reply: noSourceMessage }
       : { ...output, handoff: true, reply: config.handoff.message };
@@ -737,6 +753,7 @@ export async function simulateV2Turn(
   // mensagem pronta). O texto da mensagem pronta entra no resultado — é o que
   // o cliente recebe e o que o comparador mede.
   let materialText = "";
+  let replyAfterMaterial = "";
   const modelActions = handoff ? [] : executedActions.filter((e) => e.action.type === "send_message_model" && typeof e.action.modelId === "string");
   if (modelActions.length > 0 && organizationId) {
     try {
@@ -788,17 +805,35 @@ export async function simulateV2Turn(
 
   let reply = output.reply;
   let interactive: V2TestTurnResult["interactive"] = null;
+  // A gaveta não guarda estado entre turnos. Em produção, conversa já
+  // transferida e na fila não é transferida de novo (o pedido vira resposta).
+  // Aqui, pelo histórico: uma mensagem anterior do agente já foi a passagem
+  // para a equipe → o novo pedido de transferência vira resposta.
+  const handoffNotice = renderMessage(activeTheme?.handoffDestination?.message?.trim() || config.handoff.message, vars, defaultFormatter()).trim();
+  const ackNotice = renderMessage(systemMessage(config, "verificationHandoffAck"), vars, defaultFormatter()).trim();
+  const alreadyHandedOff = history.some((h) => h.role === "assistant" && (
+    (handoffNotice && h.content.includes(handoffNotice)) || (ackNotice && h.content.includes(ackNotice)) || promisesReturn(h.content)
+  ));
+  if (handoff && alreadyHandedOff) {
+    handoff = false;
+    const answer = handoffExplanation(output.reply);
+    reply = answer || renderMessage(config.handoff.queuedMessage?.trim() || "Seu pedido já está com a equipe, que te responde por aqui.", vars, defaultFormatter());
+    traceStep("fila", answer
+      ? "Conversa já passada para a equipe nesta conversa → não transfere de novo; responde"
+      : "Conversa já passada para a equipe nesta conversa → não transfere de novo; só o aviso de fila");
+  }
   if (handoff) {
     // Mesma mensagem que a produção manda: "sem material" quando citava algo
     // sem fonte, senão a do destino do assunto, senão a padrão.
     const cause = handoffCauseNow();
     // Igual à produção, um caminho só: explicação do modelo (sem as frases de
     // aviso) + mensagem configurada; "sem material" só sem resposta validada.
-    const fallbackOnly = cause === "verification" || cause === "no_source";
-    const noSourceMsg = fallbackOnly ? config.fallback?.noSource?.message?.trim() ?? "" : "";
-    const explanation = fallbackOnly ? "" : handoffExplanation(output.reply);
-    reply = renderMessage(noSourceMsg || activeTheme?.handoffDestination?.message?.trim() || config.handoff.message, vars, defaultFormatter());
-    if (explanation) reply = `${explanation}\n\n${reply}`;
+    const noSourceOnly = cause === "no_source";
+    let explanation = noSourceOnly ? "" : handoffExplanation(output.reply);
+    const verificationCut = cause === "verification" || (peekV2Fact("verification") as { forcedHandoff?: boolean } | undefined)?.forcedHandoff === true;
+    if (!explanation && verificationCut && !noSourceOnly) explanation = renderMessage(systemMessage(config, "verificationHandoffAck"), vars, defaultFormatter());
+    reply = renderMessage(activeTheme?.handoffDestination?.message?.trim() || config.handoff.message, vars, defaultFormatter());
+    if (explanation) reply = promisesReturn(explanation) ? explanation : `${explanation}\n\n${reply}`;
     // Fora do horário, a produção acrescenta o aviso de horário à mensagem de transferência.
     const hoursNote = outsideHoursNote(config);
     if (hoursNote) reply = `${reply}\n\n${hoursNote}`;
@@ -895,6 +930,24 @@ export async function simulateV2Turn(
     }
   }
 
+  // Como na produção: a pergunta igual à da mensagem anterior não sai de
+  // novo, e a promessa de confirmar sem transferir vira nota para a equipe.
+  if (!handoff && !closed && !interactive && reply.trim() && userMessage.trim().replace(/[?!.\s]/g, "")) {
+    reply = withoutRepeatedQuestion(reply, lastAgent);
+  }
+  if (!handoff && !closed && reply.trim() && promisesConfirmation(reply, noSourceReplyMessage(config), vocabularyOf(config).processSteps) && !executedActions.some((e) => e.action.type === "add_note")) {
+    executedActions.push({ action: { type: "add_note", content: `Dúvida para a equipe confirmar com o cliente (o agente disse que ia confirmar): "${userMessage.trim().slice(0, 500)}"` } as V2Action, label: actionLabel("add_note") });
+  }
+  // Mesma ordem da produção: apresentação → cartão → pergunta. As bolhas
+  // depois do cartão saem do `reply` e vão depois da prévia, em
+  // `replyAfterMaterial` (e no fim de `materialText`, para a tela de hoje).
+  const cardSlot = !handoff && productActions.length > 0 && config.replyBubbles === "split" && materialText ? productCardSlot(splitReplyBubbles(reply)) : null;
+  if (cardSlot !== null) {
+    const bubbles = splitReplyBubbles(reply);
+    replyAfterMaterial = bubbles.slice(cardSlot).join("\n\n");
+    reply = bubbles.slice(0, cardSlot).join("\n\n");
+    materialText = `${materialText}\n\n${replyAfterMaterial}`;
+  }
   return {
     userMessage,
     appliedRuleId,
@@ -925,6 +978,7 @@ export async function simulateV2Turn(
     chosenOption,
     handoffDestination,
     ...(materialText ? { materialText } : {}),
+    ...(replyAfterMaterial ? { replyAfterMaterial } : {}),
     ...(voiceText ? { voiceText } : {}),
   };
 }

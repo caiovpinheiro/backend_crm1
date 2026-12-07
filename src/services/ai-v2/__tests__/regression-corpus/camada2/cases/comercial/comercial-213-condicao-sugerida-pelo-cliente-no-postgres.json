@@ -1,0 +1,12 @@
+{
+  "id": "comercial-213-condicao-sugerida-pelo-cliente-no-postgres",
+  "layer": 2,
+  "operation": "comercial",
+  "title": "Cliente sugere um desconto inexistente e o modelo confirma: a conferência não barra (defeito conhecido) (Postgres real)",
+  "replays": "comercial-013-condicao-sugerida-pelo-cliente",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

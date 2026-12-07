@@ -19,7 +19,7 @@ import {
 
 import { formatCourseDuration, formatCourseLevel, formatCourseMode } from "@/services/product-messages";
 
-import { pickPolicyPrice } from "./product-card";
+import { pickPolicyPrice, policyFinalPrice } from "./product-card";
 
 function normalizeSearch(s: string | null | undefined): string {
   if (!s) return "";
@@ -32,22 +32,106 @@ function normalizeSearch(s: string | null | undefined): string {
     .trim();
 }
 
+/** Palavras de ligação: não distinguem produto ("de", "em", "e"). */
+const SEARCH_STOPWORDS = new Set(["de", "da", "do", "das", "dos", "em", "e", "a", "o", "as", "os", "para", "com", "no", "na", "um", "uma"]);
+
 function scoreTextMatch(haystack: string, query: string): number {
   const q = normalizeSearch(query);
   const h = normalizeSearch(haystack);
   if (!q || !h) return 0;
   if (h.includes(q)) return 100;
-  const qWords = q.split(/\s+/).filter((w) => w.length >= 2);
+  const qWords = q.split(/\s+/).filter((w) => w.length >= 2 && !SEARCH_STOPWORDS.has(w));
   if (qWords.length === 0) return 0;
-  const hWords = new Set(h.split(/\s+/).filter(Boolean));
+  // Palavra curta do nome ("E", "DE", "EM") casava dentro de qualquer termo
+  // ("gEstao", "pEssoas"): todo produto com " E " no nome empatava e o
+  // certo ficava fora do limite. Parcial só entre palavras de 4+ letras.
+  const hWords = new Set(h.split(/\s+/).filter((w) => w && !SEARCH_STOPWORDS.has(w)));
+  let whole = 0;
   const hits = qWords.filter((w) => {
+    if (hWords.has(w)) { whole++; return true; }
     for (const hw of hWords) {
-      if (hw.includes(w) || w.includes(hw)) return true;
+      if (hw.length >= 4 && w.length >= 4 && (hw.includes(w) || w.includes(hw))) return true;
+      // Sigla de 3 letras no começo do termo ("ADM" → "administração").
+      if (hw.length === 3 && w.startsWith(hw)) return true;
     }
     return false;
   }).length;
   if (hits === 0) return 0;
-  return 20 + (hits / qWords.length) * 40;
+  return 20 + (hits / qWords.length) * 40 + (whole === qWords.length ? 10 : 0);
+}
+
+/**
+ * Palavras comuns que, sozinhas, não indicam produto: um produto ativo chamado
+ * "teste" casava com "[CPF de teste]" e o cartão dele saía junto do formulário.
+ */
+const COMMON_NOISE_WORDS = new Set([
+  "teste", "testes", "exemplo", "modelo", "padrao", "produto", "produtos", "servico", "servicos", "valor", "valores",
+  "preco", "pagamento", "documento", "contato", "cadastro", "formulario", "mensagem",
+]);
+
+/** Palavra ignorada do vocabulário (sem acento, minúscula); "*" no fim casa o prefixo. */
+function ignoreMatcher(words: string[] | undefined): (w: string) => boolean {
+  const exact = new Set<string>();
+  const prefixes: string[] = [];
+  for (const raw of words ?? []) {
+    const t = normalizeSearch(raw.replace(/\*+$/, ""));
+    if (!t) continue;
+    if (raw.trim().endsWith("*")) prefixes.push(t);
+    else exact.add(t);
+  }
+  return (w) => exact.has(w) || prefixes.some((p) => w.startsWith(p));
+}
+
+/**
+ * Produtos cujo nome a mensagem cita ("quero Pedagogia"): uma palavra
+ * distintiva do nome (5+ letras, fora de `ignoreWords`) aparece inteira
+ * na mensagem. `ignoreWords` = palavras do nome que não distinguem um produto
+ * de outro (vocabulário do agente; "*" no fim casa o prefixo). Mais de `max` produtos = ambíguo, nenhum. Volta no formato
+ * do search_products.
+ */
+export async function findV2ProductsNamedIn(args: {
+  message: string;
+  allowedIds?: string[];
+  priceChannel?: string;
+  max?: number;
+  ignoreWords?: string[];
+}): Promise<Awaited<ReturnType<typeof searchV2Products>>["products"]> {
+  const ignored = ignoreMatcher(args.ignoreWords);
+  const words = new Set(normalizeSearch(args.message).split(" ").filter((w) => w.length >= 5));
+  if (words.size === 0) return [];
+  const orgId = getOrgIdOrThrow();
+  const allowedIds = Array.isArray(args.allowedIds) && args.allowedIds.length > 0 ? args.allowedIds : null;
+  const rows: Array<{ id: string; name: string }> = await prisma.product.findMany({
+    where: { organizationId: orgId, isActive: true, ...(allowedIds ? { id: { in: allowedIds } } : {}) },
+    select: { id: true, name: true },
+    take: 2000,
+  });
+  // Todas as palavras distintivas do nome têm de estar na mensagem:
+  // "quero Administração" casa "Administração", não "Administração Pública".
+  const distinctive = (name: string) => [...new Set(normalizeSearch(name).split(" ").filter((w) => w.length >= 5 && !ignored(w)))];
+  const scored = rows
+    .map((r) => ({ r, d: distinctive(r.name) }))
+    .filter(({ d }) => d.length > 0 && d.every((w) => words.has(w)) && !d.every((w) => COMMON_NOISE_WORDS.has(w)));
+  // Um nome contido em outro também citado ("Gestão" e "Gestão Comercial"): fica o mais específico.
+  const matched = scored
+    .filter(({ d }) => !scored.some((o) => o.d.length > d.length && d.every((w) => o.d.includes(w))))
+    .map(({ r }) => r);
+  const max = args.max ?? 3;
+  if (matched.length === 0 || matched.length > max) return [];
+  const found = await searchV2Products({
+    query: matched[0].name,
+    allowedIds: matched.map((m) => m.id),
+    priceChannel: args.priceChannel,
+    limit: max,
+  });
+  // A busca pontua pelo nome do primeiro; os outros citados entram também.
+  const byId = new Map(found.products.map((p) => [p.id, p]));
+  const rest = matched.filter((m) => !byId.has(m.id));
+  for (const m of rest) {
+    const one = await searchV2Products({ query: m.name, allowedIds: [m.id], priceChannel: args.priceChannel, limit: 1 });
+    for (const p of one.products) byId.set(p.id, p);
+  }
+  return matched.map((m) => byId.get(m.id)).filter((p): p is NonNullable<typeof p> => !!p);
 }
 
 export async function searchV2Products(args: {
@@ -117,7 +201,19 @@ export async function searchV2Products(args: {
       const cfText = p.customValues
         .map((v) => `${v.customField.name} ${v.customField.label} ${v.value}`)
         .join(" ");
+      // Nome igual à busca vem primeiro; a palavra inteira no nome vem antes
+      // de quem só a contém ("Pedagogia" antes de "Psicopedagogia"). Antes
+      // todos empatavam, a ordem alfabética cortava o curso pedido no limite
+      // e o modelo repetia a busca até o teto.
+      const nameNorm = normalizeSearch(p.name);
+      const termNorm = normalizeSearch(term);
+      const nameBonus = termNorm && nameNorm === termNorm
+        ? 200
+        : termNorm && ` ${nameNorm} `.includes(` ${termNorm} `)
+          ? 50
+          : 0;
       const score =
+        nameBonus +
         scoreTextMatch(p.name, term) +
         scoreTextMatch(p.sku ?? "", term) +
         scoreTextMatch(p.description ?? "", term) +
@@ -140,8 +236,9 @@ export async function searchV2Products(args: {
       const base = p.price ? Number(p.price) : null;
       const cc = (p as { courseConfig?: { level?: string | null; grau?: string | null; mode?: string | null; semester?: number | null; pricingOptions?: unknown } | null }).courseConfig ?? null;
       const options = cc?.pricingOptions;
-      const picked = priceChannel && base !== null ? pickPolicyPrice(base, options, priceChannel) : null;
-      const final = picked ? Math.round(picked.unitPrice * (1 - picked.discount / 100) * 100) / 100 : base;
+      // Mesmo preço do cartão: opção do canal, senão a principal do produto.
+      const picked = base !== null ? pickPolicyPrice(base, options, priceChannel) : null;
+      const final = picked ? policyFinalPrice(picked.unitPrice, picked.discount) : base;
       const course = cc
         ? {
             level: formatCourseLevel(cc.level),

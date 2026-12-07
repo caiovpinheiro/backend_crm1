@@ -13,9 +13,20 @@ import {
   loadDealProductsForWebhook,
   webhookUsesDealProducts,
 } from "@/services/automation-deal-products";
+import {
+  loadActivityCompanyForWebhook,
+  webhookUsesActivityCompany,
+} from "@/services/automation-activity-company";
+import { webhookUsesOwnerNames, withOwnerNames } from "@/services/automation-owner-names";
+import {
+  webhookUsesLastInboundMessage,
+  withLastInboundMessage,
+} from "@/services/automation-last-inbound-message";
+import { matchTagRoute, readTagRoutes } from "@/lib/automation-tag-routes";
 import { logAutomationRoute } from "@/lib/automation-route-log";
 import { rewriteStorageUrlsForWebhook, toPublicMediaUrl } from "@/lib/public-media-url";
 import {
+  effectiveTagRuleOp,
   evaluateChannelNumberRule,
   normalizeConditionConfig,
 } from "@/lib/automation-condition";
@@ -42,6 +53,7 @@ import {
 import { defaultDealTitleForContact } from "@/lib/display-name";
 import { getLogger } from "@/lib/logger";
 import { companyMessageVars, primaryCompanyForDeal, type DealCompanyDto } from "@/services/deal-companies";
+import { nestProductValues, productVariablesForDeal } from "@/services/product-messages";
 import {
   CompanyGroupSendError,
   readCompanyGroupConfig,
@@ -58,8 +70,10 @@ import {
 import {
   renderTemplatePreview,
   templateVariablesFromSendComponents,
+  templateVariablesOfComponent,
 } from "@/lib/meta-whatsapp/build-template-components";
 import { enrichTemplateComponentsForFlowSend } from "@/lib/meta-whatsapp/enrich-template-flow";
+import { templateChatContentFromGraph } from "@/lib/meta-whatsapp/template-chat-content";
 import { isMetaFlowEnrichError } from "@/lib/meta-whatsapp/meta-flow-enrich-error";
 import {
   buildOutboundTemplateMessageContent,
@@ -96,11 +110,17 @@ import {
   type ActiveDealMovedRow,
   type DealBoardChange,
 } from "@/services/deals";
-import { fireTrigger, notifyDealStageChanged } from "@/services/automation-triggers";
+import {
+  fireTrigger,
+  hasActiveAutomations,
+  notifyDealStageChanged,
+} from "@/services/automation-triggers";
+import { notifyCustomFieldsFilled } from "@/services/custom-field-filled-trigger";
 import { loadIntentionalStageClusterIds } from "@/services/intentional-stage-cluster";
 import { updateContactScore } from "@/services/lead-scoring";
 import { executeDistribution } from "@/services/distribution";
 import { executeLeadsDistribution } from "@/services/distribution/leads/engine";
+import { assignConversationOnly } from "@/services/distribution/deal-owner-scope";
 import { ASSIGN_OWNER_VIA, getOrgDistributionMode } from "@/services/distribution/mode";
 import { logEvent, userIdForFk } from "@/services/activity-log";
 import { sendEmail } from "@/services/emails";
@@ -128,7 +148,22 @@ import {
   flowTemplateRowHasFlowButton,
   readStepRef,
   sessionFlowWindowOpen,
+  PROACTIVE_HOLD_VAR,
+  PROACTIVE_HOLD_SINCE_VAR,
+  parseHoldSince,
 } from "@/services/automation-context";
+import {
+  checkProactiveSend,
+  currentProactiveSendScope,
+  isProactiveSendHeldError,
+  noteProactiveHoldExpired,
+  PROACTIVE_HOLD_DEFAULT_MS,
+  proactiveHoldExpired,
+  withProactiveSendScope,
+  type ProactiveOrigin,
+  type ProactiveSendDecision,
+} from "@/lib/proactive-send-guard";
+import { automationStepProactiveOrigin } from "@/lib/proactive-send-classify";
 import { getPublishedFlowForSend } from "@/services/whatsapp-flow-definitions";
 import {
   ensureWhatsAppConversationForContact,
@@ -137,6 +172,7 @@ import {
 import { activeConversationOnAccountWhere } from "@/services/conversations";
 import { noteMessageChange, noteMessageRowChange } from "@/lib/cache/message-versions";
 import { isWebchatChannelRef, isWebchatConversation } from "@/lib/webchat/outbound-guard";
+import { webhookHeaderEntries } from "@/lib/webhook-headers";
 
 const log = getLogger("automation");
 
@@ -1486,6 +1522,22 @@ function interpolateContextVariables(
 }
 
 /**
+ * Conversa alvo do `transfer_to_ai_agent`: a do evento ou, sem ela, a
+ * aberta mais recente do contato.
+ */
+async function resolveTransferConversationId(rt: RuntimeContext): Promise<string | null> {
+  const fromEvent = rt.conversation?.id;
+  if (fromEvent) return fromEvent;
+  if (!rt.contactId) return null;
+  const conv = await prisma.conversation.findFirst({
+    where: { contactId: rt.contactId, status: { not: "RESOLVED" } },
+    orderBy: { updatedAt: "desc" },
+    select: { id: true },
+  });
+  return conv?.id ?? null;
+}
+
+/**
  * Responsável da conversa atual — sem fallback para dono do negócio.
  * Se o runtime já tem snapshot, usa `assignedToId` dele (null = sem dono).
  * Sem snapshot (gatilho de deal/contato), busca a conversa aberta mais recente.
@@ -1573,6 +1625,40 @@ async function resolveLeadAssigneeVars(
 const ASSIGNEE_TOKEN_RE = /\{\{\s*(assignee|responsavel)\s*\./i;
 /** `{{empresa.*}}` / `{{company.*}}`: empresa principal do negócio. */
 const COMPANY_TOKEN_RE = /\{\{\s*(empresa|company)\s*\./i;
+/** `{{produto.*}}` / `{{product.*}}`: último produto adicionado ao negócio. */
+const PRODUCT_TOKEN_RE = /\{\{\s*(produto|product)\s*\./i;
+/** Condição que lê o produto: campo `produto.<chave>` ou valor `{{produto.*}}`. */
+const PRODUCT_CONDITION_RE = /"produto\.|\{\{\s*(produto|product)\s*\./i;
+/** Chaves do produto que a condição compara como número (maior que, menor que…). */
+const PRODUCT_NUMERIC_KEYS = new Set(["preco", "preco_promocional", "desconto", "quantidade", "parcelas"]);
+
+/**
+ * Produto do negócio para a condição: preço, desconto, quantidade e parcelas
+ * viram número ("164,70" → 164.7) para "Maior que"/"Menor que" funcionarem.
+ * O `produto` do "Enviar produto" (variável do fluxo) vence o do negócio.
+ */
+function conditionProductValues(
+  dealValues: Record<string, string> | null,
+  stepProduct: Record<string, unknown> | null,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...nestProductValues(dealValues ?? {}), ...(stepProduct ?? {}) };
+  for (const key of PRODUCT_NUMERIC_KEYS) {
+    const raw = out[key];
+    if (typeof raw !== "string" || raw.trim() === "") continue;
+    const n = parseBrNumber(raw);
+    if (n !== null) out[key] = n;
+  }
+  return out;
+}
+
+/** "1.250,50" / "164,70" / "R$ 99,9" / "30" → número; texto → null. */
+function parseBrNumber(raw: string): number | null {
+  let v = raw.replace(/R\$|\s/g, "");
+  if (v.includes(",")) v = v.replace(/\./g, "").replace(",", ".");
+  if (!/^-?\d+(\.\d+)?$/.test(v)) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
 
 /**
  * `interpolateContextVariables` + responsável do lead. Só consulta o banco
@@ -1588,9 +1674,15 @@ async function interpolateMessageVariables(
 ): Promise<string> {
   const wantsAssignee = ASSIGNEE_TOKEN_RE.test(template);
   const wantsCompany = COMPANY_TOKEN_RE.test(template);
-  if (!wantsAssignee && !wantsCompany) {
+  // {{deal.ownerName}} / {{contact.assignedToName}} (mesmo catálogo do Webhook).
+  const wantsOwnerNames = webhookUsesOwnerNames({ template });
+  const wantsProduct = PRODUCT_TOKEN_RE.test(template);
+  if (!wantsAssignee && !wantsCompany && !wantsOwnerNames && !wantsProduct) {
     return interpolateContextVariables(template, rt, flowVars);
   }
+  const ownerNameVars = wantsOwnerNames
+    ? await withOwnerNames(buildWebhookRoot(rt)).catch(() => ({}))
+    : {};
   const assigneeVars = wantsAssignee ? await resolveLeadAssigneeVars(rt) : {};
   // Empresa principal do negócio: {{empresa.nome}}, {{empresa.endereco}}…
   const companyVars = wantsCompany
@@ -1602,10 +1694,27 @@ async function interpolateMessageVariables(
             : null,
       )
     : {};
+  // Produto do negócio: {{produto.nome}}, {{produto.sku}}, {{produto.preco}}…
+  const productValues =
+    wantsProduct && rt.dealId
+      ? await productVariablesForDeal(rt.dealId).catch(() => null)
+      : null;
+  // No "Enviar produto" o passo já traz `produto` do produto escolhido: ele
+  // vence o do negócio, que só completa as chaves que faltam.
+  const stepProduct = asRecord(flowVars?.produto) ?? {};
+  const dealProduct = nestProductValues(productValues ?? {});
+  const productVars = wantsProduct
+    ? {
+        produto: { ...dealProduct, ...stepProduct },
+        product: { ...dealProduct, ...(asRecord(flowVars?.product) ?? stepProduct) },
+      }
+    : {};
   return interpolateContextVariables(template, rt, {
     ...(flowVars ?? {}),
     ...assigneeVars,
     ...companyVars,
+    ...ownerNameVars,
+    ...productVars,
   });
 }
 
@@ -1631,6 +1740,37 @@ function sanitizeTemplateParameterText(value: string): string {
  * `conversation.id`), filtro `|first_name` e token ausente virando string
  * vazia se comportam igual em todo o motor.
  */
+/**
+ * Garante que todo parâmetro de botão URL dinâmico ficou com texto depois de
+ * resolver os tokens do CRM. Campo do negócio vazio vira string vazia no
+ * interpolador; mandar isso à Meta volta 132000 sem dizer qual campo faltou.
+ */
+export function assertTemplateButtonParamsFilled(
+  templateName: string,
+  configured: unknown[] | undefined,
+  resolved: unknown[] | undefined,
+): void {
+  const before = templateVariablesOfComponent(
+    templateVariablesFromSendComponents(configured),
+    "button",
+  );
+  const after = templateVariablesOfComponent(
+    templateVariablesFromSendComponents(resolved),
+    "button",
+  );
+  for (const v of after) {
+    const text = (v.value ?? "").trim();
+    if (text && !/\{\{/.test(text)) continue;
+    const raw = before.find(
+      (b) => b.buttonIndex === v.buttonIndex && b.key === v.key,
+    )?.value;
+    const origin = raw?.trim() ? ` ao resolver ${raw.trim()}` : "";
+    throw new MetaSendFailureError(
+      `send_whatsapp_template "${templateName}": o final da URL do botão ${(v.buttonIndex ?? 0) + 1} ficou vazio${origin}. Preencha esse campo no negócio/contato ou ajuste o valor do botão no passo.`,
+    );
+  }
+}
+
 async function interpolateTemplateComponents(
   components: unknown[] | undefined,
   rt: RuntimeContext,
@@ -2030,6 +2170,37 @@ async function loadAutomationCustomFieldsSnapshot(
   return { contactCustomFields, dealCustomFields };
 }
 
+/**
+ * Relê do banco o responsável do negócio (`deal.ownerId`), do contato
+ * (`contact.assignedToId`) e da conversa do snapshot do `rt`.
+ *
+ * O `rt` é montado no disparo do fluxo; passos como "Executar
+ * distribuição" e "Atribuir responsável" gravam o dono no banco mas não
+ * mexem no snapshot. Sem este refresh, um Webhook depois da distribuição
+ * mandava `{{deal.ownerId}}`/`{{deal.ownerName}}` vazios (o negócio ainda
+ * não tinha dono quando o fluxo começou), e conditions sobre o dono
+ * liam o valor antigo.
+ */
+async function refreshAutomationOwnerSnapshot(rt: RuntimeContext): Promise<void> {
+  const conversationId = rt.conversation?.id ?? null;
+  const [deal, contact, conversation] = await Promise.all([
+    rt.dealId && rt.deal
+      ? prisma.deal.findUnique({ where: { id: rt.dealId }, select: { ownerId: true } })
+      : null,
+    rt.contactId && rt.contact
+      ? prisma.contact.findUnique({ where: { id: rt.contactId }, select: { assignedToId: true } })
+      : null,
+    conversationId
+      ? prisma.conversation.findUnique({ where: { id: conversationId }, select: { assignedToId: true } })
+      : null,
+  ]);
+  if (deal && rt.deal) rt.deal = { ...rt.deal, ownerId: deal.ownerId };
+  if (contact && rt.contact) rt.contact = { ...rt.contact, assignedToId: contact.assignedToId };
+  if (conversation && rt.conversation) {
+    rt.conversation = { ...rt.conversation, assignedToId: conversation.assignedToId };
+  }
+}
+
 async function loadAutomationTagSnapshot(
   contactId: string | undefined,
   dealId: string | undefined,
@@ -2315,6 +2486,9 @@ function coerceForCompare(
   if (typeof left === "number" && typeof right === "string" && right.trim() !== "") {
     const n = Number(right);
     if (!Number.isNaN(n)) return { l: left, r: n };
+    // Valor digitado com vírgula ("150,50", "1.250,00").
+    const br = parseBrNumber(right);
+    if (br !== null) return { l: left, r: br };
   }
   if (typeof right === "number" && typeof left === "string" && left.trim() !== "") {
     const n = Number(left);
@@ -2457,7 +2631,113 @@ type StepResult = {
   setVariables?: Record<string, unknown>;
   /** Quando presente, substitui o "OK" na mensagem de SUCCESS do log. */
   note?: string;
+  /** Passo retido pelo kill switch de envio proativo (E0.1): nada saiu. */
+  proactiveHeld?: boolean;
+  /** Retido além da validade (ou sem contato para reter): descartado. */
+  proactiveExpired?: boolean;
 };
+
+/** Nova leitura de um passo retido pelo kill switch de envio proativo. */
+export const AUTOMATION_PROACTIVE_HOLD_MS = 5 * 60_000;
+
+/**
+ * Kill switch de envio proativo (E0.1) num passo de automação. Passo que não
+ * é proativo (reativo, ou que não fala com ninguém) roda como sempre. O
+ * proativo lê a chave antes; retido, o contexto para NESTE passo com timer
+ * curto e o sweeper executa o mesmo passo de novo (nada é descartado). Dentro
+ * do passo o escopo faz o provedor reler a chave (acionamento no meio).
+ */
+/** Exportado para os testes. */
+export async function runStepWithProactiveGuard(args: {
+  event: string | null | undefined;
+  step: { id: string; type: string };
+  rt: RuntimeContext;
+  flowVariables: Record<string, unknown>;
+  run: () => Promise<StepResult>;
+}): Promise<StepResult> {
+  const origin = automationStepProactiveOrigin({
+    event: args.event,
+    stepType: args.step.type,
+    inProactiveScope: currentProactiveSendScope() !== undefined,
+  });
+  if (!origin) return args.run();
+  // Org explícita no escopo: contexto da execução ou, sem ele, a do
+  // contato/negócio/automação (todas NOT NULL). Nunca depende só do ALS.
+  const organizationId = await resolveAutomationGuardOrgId(args.rt);
+  const gate = await checkProactiveSend({ organizationId, origin });
+  if (!gate.allowed) return holdAutomationStep(args, gate, origin, organizationId);
+  try {
+    return await withProactiveSendScope(origin, args.run, organizationId);
+  } catch (err) {
+    if (!isProactiveSendHeldError(err)) throw err;
+    // O provedor recusou: retém. Se a chave já foi retirada nesse meio, a
+    // próxima tentativa (5 min) sai; a validade conta da 1ª retenção.
+    const again = await checkProactiveSend({ organizationId, origin });
+    const decision = again.allowed
+      ? { allowed: false as const, reason: "stopped" as const, stoppedAt: null, maxHoldMs: PROACTIVE_HOLD_DEFAULT_MS }
+      : again;
+    return holdAutomationStep(args, decision, origin, organizationId);
+  }
+}
+
+async function resolveAutomationGuardOrgId(rt: RuntimeContext): Promise<string | null> {
+  const fromCtx = getOrgIdOrNull();
+  if (fromCtx) return fromCtx;
+  try {
+    return await resolveRuntimeOrgId(rt);
+  } catch {
+    return null;
+  }
+}
+
+async function holdAutomationStep(
+  args: { step: { id: string; type: string }; rt: RuntimeContext; flowVariables: Record<string, unknown> },
+  decision: Extract<ProactiveSendDecision, { allowed: false }>,
+  origin: ProactiveOrigin,
+  organizationId: string | null,
+): Promise<StepResult> {
+  const { rt, step, flowVariables } = args;
+  // Sem contato não há contexto para reter: o passo não sai, fica no log e conta como descarte.
+  if (!rt.contactId) {
+    noteProactiveHoldExpired(origin, decision.reason, organizationId);
+    return {
+      skipRemaining: true,
+      proactiveHeld: true,
+      proactiveExpired: true,
+      note: "não enviado: envios proativos parados (kill switch); sem contato para reter",
+    };
+  }
+  const existing = await getActiveContext(rt.automationId, rt.contactId);
+  const vars = (existing?.variables as Record<string, unknown> | null) ?? {};
+  // Início da retenção do MESMO passo (sobrevive às novas tentativas).
+  const prior = existing?.currentStepId === step.id ? parseHoldSince(vars[PROACTIVE_HOLD_SINCE_VAR]) : null;
+  const since = prior ?? new Date();
+  if (proactiveHoldExpired(decision, since)) {
+    noteProactiveHoldExpired(origin, decision.reason, organizationId);
+    if (existing) {
+      const cleaned = { ...vars };
+      delete cleaned[PROACTIVE_HOLD_VAR];
+      delete cleaned[PROACTIVE_HOLD_SINCE_VAR];
+      await advanceContext(existing.id, null, cleaned);
+    }
+    return {
+      skipRemaining: true,
+      proactiveHeld: true,
+      proactiveExpired: true,
+      note: "não enviado: retido pelo kill switch além da validade; fluxo encerrado",
+    };
+  }
+  await persistPausedContext(rt, step.id, AUTOMATION_PROACTIVE_HOLD_MS, {
+    ...flowVariables,
+    [PROACTIVE_HOLD_VAR]: step.id,
+    [PROACTIVE_HOLD_SINCE_VAR]: since.toISOString(),
+  });
+  return {
+    skipRemaining: true,
+    proactiveHeld: true,
+    note: "retido: envios proativos parados (kill switch); nova tentativa automática",
+  };
+}
 
 /**
  * Monta a origem gravada em `meta.automationOrigin` dos eventos de
@@ -3136,8 +3416,13 @@ export async function executeStep(
       // Passo dedicado de handoff: transfere a conversa/contato/deal para
       // um agente de IA. Debaixo do capô é um assign_owner apontando pra
       // User.type=AI, mas a UI do passo mostra só agentes IA ativos e
-      // explica a mecânica. O runner `maybeReplyAsAIAgent` assume na
-      // próxima mensagem inbound.
+      // explica a mecânica. Sem `replyNow`, o agente assume na próxima
+      // mensagem inbound.
+      //
+      // `ownership`: "conversation_only" troca só o responsável da conversa
+      // (contato e negócio ficam como estão); ausente = `target` como antes.
+      // `replyNow` (padrão false): depois de atribuir, o agente responde já
+      // as mensagens do cliente que ficaram sem resposta na conversa.
       const agentUserId = readString(cfg, "agentUserId");
       if (!agentUserId) {
         throw new Error("transfer_to_ai_agent: agentUserId obrigatório");
@@ -3173,25 +3458,72 @@ export async function executeStep(
         return {};
       }
 
-      const target = readString(cfg, "target") ?? (rt.dealId ? "deal" : "contact");
-      if (target === "deal") {
-        const targetDealId = rt.dealId ?? readString(cfg, "dealId");
-        if (!targetDealId) {
-          throw new Error("transfer_to_ai_agent: dealId ausente");
+      const conversationOnly = readString(cfg, "ownership") === "conversation_only";
+      const replyNow = readBoolean(cfg, "replyNow") === true;
+      // Conversa do passo: a do evento ou, sem ela, a aberta mais recente do
+      // contato. Só é buscada quando uma das opções novas precisa dela.
+      const stepConversationId =
+        conversationOnly || replyNow ? await resolveTransferConversationId(rt) : null;
+
+      if (conversationOnly) {
+        if (!stepConversationId) {
+          throw new Error("transfer_to_ai_agent: conversa ausente para trocar só a conversa");
         }
-        await assignDealOwner(targetDealId, agentUserId);
+        await assignConversationOnly({ conversationId: stepConversationId, userId: agentUserId });
       } else {
-        const targetContactId = rt.contactId ?? readString(cfg, "contactId");
-        if (!targetContactId) {
-          throw new Error("transfer_to_ai_agent: contactId ausente");
+        const target = readString(cfg, "target") ?? (rt.dealId ? "deal" : "contact");
+        if (target === "deal") {
+          const targetDealId = rt.dealId ?? readString(cfg, "dealId");
+          if (!targetDealId) {
+            throw new Error("transfer_to_ai_agent: dealId ausente");
+          }
+          await assignDealOwner(targetDealId, agentUserId);
+        } else {
+          const targetContactId = rt.contactId ?? readString(cfg, "contactId");
+          if (!targetContactId) {
+            throw new Error("transfer_to_ai_agent: contactId ausente");
+          }
+          await prisma.$transaction((tx) =>
+            propagateOwnerToContactAndChat(tx, targetContactId, agentUserId),
+          );
         }
-        await prisma.$transaction((tx) =>
-          propagateOwnerToContactAndChat(tx, targetContactId, agentUserId),
-        );
       }
-      // O agente fala na próxima mensagem do cliente, com as boas-vindas da
-      // própria configuração; a saudação proativa era do motor antigo.
-      return {};
+
+      if (!replyNow) {
+        // O agente fala na próxima mensagem do cliente, com as boas-vindas da
+        // própria configuração; a saudação proativa era do motor antigo.
+        return {};
+      }
+
+      // Responder agora. O turno entra pelo mesmo caminho do inbound e roda
+      // depois da janela de espera do turno (`appendToOpenTurn`), quando o
+      // fluxo que transferiu já seguiu (normalmente "Finalizar fluxo"). O
+      // contexto do fluxo não bloqueia esse turno: o motor não consulta
+      // contexto de automação para responder; quem pula conversa com fluxo
+      // esperando é o 1º atendimento, e ele sai antes porque a conversa já
+      // está com a IA. Por isso não encerramos o contexto aqui: o fluxo
+      // continua dono do próprio fim.
+      if (!stepConversationId) {
+        log.warn("transfer_to_ai_agent: replyNow sem conversa — agente responde na próxima mensagem");
+        return {};
+      }
+      const assigned = await prisma.conversation.findUnique({
+        where: { id: stepConversationId },
+        select: { assignedToId: true },
+      });
+      if (assigned?.assignedToId !== agentUserId) {
+        log.warn(
+          `transfer_to_ai_agent: replyNow — conversa ${stepConversationId} não ficou com o agente ${agentUserId}; sem turno agora`,
+        );
+        return {};
+      }
+      const { enqueueTurnForUnansweredInbound } = await import("@/services/ai/turn-manager");
+      const turnId = await enqueueTurnForUnansweredInbound(stepConversationId);
+      return {
+        note: turnId
+          ? "Agente vai responder agora a última mensagem do cliente."
+          : "Nenhuma mensagem do cliente sem resposta: o agente fala na próxima.",
+      };
     }
     case "add_tag": {
       const targetContactId = rt.contactId ?? readString(cfg, "contactId");
@@ -3380,18 +3712,22 @@ export async function executeStep(
               : customField.type === "DATE"
                 ? normalizeDateFieldValue(String(value))
                 : String(value);
-          if (stored.trim() === "") {
-            const prev = await prisma.dealCustomFieldValue.findUnique({
-              where: {
-                dealId_customFieldId: {
-                  dealId: targetDealId,
-                  customFieldId: customField.id,
-                },
-              },
-              select: { value: true },
-            });
-            if (prev?.value?.trim()) continue;
-          }
+          // O valor anterior só é lido quando precisa: vazio (não apaga o
+          // guardado) ou há automação `custom_field_filled` ativa.
+          const watchFilled = await hasActiveAutomations("custom_field_filled");
+          const prev =
+            stored.trim() === "" || watchFilled
+              ? await prisma.dealCustomFieldValue.findUnique({
+                  where: {
+                    dealId_customFieldId: {
+                      dealId: targetDealId,
+                      customFieldId: customField.id,
+                    },
+                  },
+                  select: { value: true },
+                })
+              : null;
+          if (stored.trim() === "" && prev?.value?.trim()) continue;
           await prisma.dealCustomFieldValue.upsert({
             where: {
               dealId_customFieldId: {
@@ -3405,6 +3741,14 @@ export async function executeStep(
               customFieldId: customField.id,
               value: stored,
             }),
+          });
+          if (watchFilled) void notifyCustomFieldsFilled({
+            entity: "deal",
+            entityId: targetDealId,
+            previous: [{ fieldId: customField.id, value: prev?.value ?? null }],
+            next: [{ fieldId: customField.id, value: stored }],
+            depth: (rt.depth ?? 0) + 1,
+            sourceAutomationId: rt.automationId,
           });
         }
         }
@@ -3434,18 +3778,22 @@ export async function executeStep(
               : customField.type === "DATE"
                 ? normalizeDateFieldValue(String(value))
                 : String(value);
-          if (stored.trim() === "") {
-            const prev = await prisma.contactCustomFieldValue.findUnique({
-              where: {
-                contactId_customFieldId: {
-                  contactId: targetContactId,
-                  customFieldId: customField.id,
-                },
-              },
-              select: { value: true },
-            });
-            if (prev?.value?.trim()) return {};
-          }
+          // O valor anterior só é lido quando precisa: vazio (não apaga o
+          // guardado) ou há automação `custom_field_filled` ativa.
+          const watchFilled = await hasActiveAutomations("custom_field_filled");
+          const prev =
+            stored.trim() === "" || watchFilled
+              ? await prisma.contactCustomFieldValue.findUnique({
+                  where: {
+                    contactId_customFieldId: {
+                      contactId: targetContactId,
+                      customFieldId: customField.id,
+                    },
+                  },
+                  select: { value: true },
+                })
+              : null;
+          if (stored.trim() === "" && prev?.value?.trim()) return {};
           await prisma.contactCustomFieldValue.upsert({
             where: {
               contactId_customFieldId: {
@@ -3459,6 +3807,14 @@ export async function executeStep(
               customFieldId: customField.id,
               value: stored,
             }),
+          });
+          if (watchFilled) void notifyCustomFieldsFilled({
+            entity: "contact",
+            entityId: targetContactId,
+            previous: [{ fieldId: customField.id, value: prev?.value ?? null }],
+            next: [{ fieldId: customField.id, value: stored }],
+            depth: (rt.depth ?? 0) + 1,
+            sourceAutomationId: rt.automationId,
           });
         }
       }
@@ -3842,7 +4198,10 @@ export async function executeStep(
       const cfgBody = readString(cfg, "bodyPreview")?.trim() || null;
       const rawBody = cfgBody || tplBodyFromDb;
       const renderedBody = rawBody
-        ? renderTemplatePreview(rawBody, templateVariablesFromSendComponents(rawComponents)) || rawBody
+        ? renderTemplatePreview(
+            rawBody,
+            templateVariablesOfComponent(templateVariablesFromSendComponents(rawComponents), "body"),
+          ) || rawBody
         : null;
       const resolvedBody =
         renderedBody && tplFlowVars
@@ -3858,10 +4217,10 @@ export async function executeStep(
         : [];
       if (leftoverTplTokens.length > 0) {
         log.warn(
-          `send_whatsapp_template "${templateName}": o corpo aprovado na Meta contém ${leftoverTplTokens.join(", ")} como TEXTO FIXO (sem parâmetro correspondente). O aluno vai receber o token literal — recadastre o template usando {{1}}, {{2}}… e preencha os valores no passo.`,
+          `send_whatsapp_template "${templateName}": o corpo aprovado na Meta contém ${leftoverTplTokens.join(", ")} como TEXTO FIXO (sem parâmetro correspondente). O contato vai receber o token literal — recadastre o template usando {{1}}, {{2}}… e preencha os valores no passo.`,
         );
       }
-      const tplContent = buildOutboundTemplateMessageContent(
+      let tplContent = buildOutboundTemplateMessageContent(
         templateName,
         "generic",
         tplCategory,
@@ -3871,8 +4230,14 @@ export async function executeStep(
           buttons: buttonLabelsFromConfig(cfg.buttons),
         },
       );
-
       try {
+        // Botão URL dinâmico: a Meta recusa sufixo vazio com 132000, que não
+        // diz qual campo faltou. Falha aqui, nomeando o token do CRM.
+        assertTemplateButtonParamsFilled(
+          templateName,
+          Array.isArray(cfg["components"]) ? (cfg["components"] as unknown[]) : undefined,
+          rawComponents,
+        );
         const flowToken = readString(cfg, "flowToken") ?? null;
         const fad = cfg["flowActionData"];
         const flowActionData =
@@ -3891,6 +4256,23 @@ export async function executeStep(
           typeof enrichTpl.flowToken === "string" && enrichTpl.flowToken.trim()
             ? enrichTpl.flowToken.trim()
             : null;
+        // `cfg.buttons` costuma vir vazio e o `bodyPreview` não traz cabeçalho
+        // nem botões: a bolha do CRM mostrava menos do que o lead recebeu.
+        // O texto gravado sai do template aprovado que o enriquecimento já
+        // achou para ESTE canal. O `templateGraphId` salvo pode ser de outra
+        // WABA (mesmo nome em dois números): o GET por ID falha e a definição
+        // vem da listagem por nome.
+        if (enrichTpl.definitionComponents?.length) {
+          const full = templateChatContentFromGraph(
+            { components: enrichTpl.definitionComponents },
+            {
+              templateName,
+              category: tplCategory,
+              variables: templateVariablesFromSendComponents(rawComponents),
+            },
+          );
+          if (full) tplContent = tplFlowVars ? interpolateVariables(full, tplFlowVars) : full;
+        }
 
         const headerMediaUrlRaw = readString(cfg, "headerMediaUrl")?.trim() || null;
         // Mesma origem da campanha: token `{{dealCustomFields.x}}` vira a URL
@@ -4655,7 +5037,7 @@ export async function executeStep(
           throw classified;
         }
       } else if (flow) {
-        const bodyRaw = readString(cfg, "body")?.trim() || `Preencha o formulário: ${flow.name}`;
+        const bodyRaw = readString(cfg, "body")?.trim() || "Preencha o formulário abaixo.";
         const body = await interpolateMessageVariables(bodyRaw, rt, flowVars);
         const ctaRaw = readString(cfg, "flowCta")?.trim() || "Abrir formulário";
         const flowCta = await interpolateMessageVariables(ctaRaw, rt, flowVars);
@@ -4779,19 +5161,30 @@ export async function executeStep(
       const rawUrl = readString(cfg, "url");
       if (!rawUrl) throw new Error("webhook: url obrigatória");
       const method = (readString(cfg, "method") ?? "POST").toUpperCase();
-      const headers = asRecord(cfg["headers"]) ?? {};
+      // Lista `[{key,value}]` (formato da tela) ou objeto (legado) — ver webhook-headers.ts.
+      const headerEntries = webhookHeaderEntries(cfg["headers"]);
 
       // Root pra resolver os tokens {{...}} do body/headers/params custom.
       // Produtos do negócio (`{{dealProduct.*}}`) só são lidos quando algum
       // template do passo cita — lidos agora, não no disparo do fluxo.
+      // O dono pode ter mudado depois do disparo (distribuição/atribuição
+      // em passo anterior, ou pelo n8n/operador durante um atraso).
+      await refreshAutomationOwnerSnapshot(rt);
       const root: Record<string, unknown> = {
         ...buildWebhookRoot(rt),
         ...(webhookUsesDealProducts(cfg) ? await loadDealProductsForWebhook(rt.dealId) : {}),
+        ...(webhookUsesActivityCompany(cfg) ? await loadActivityCompanyForWebhook(rt.data) : {}),
       };
+      if (webhookUsesOwnerNames(cfg)) Object.assign(root, await withOwnerNames(root));
+      if (webhookUsesLastInboundMessage(cfg)) await withLastInboundMessage(root, rt.contactId);
 
       const h = new Headers({ "Content-Type": "application/json" });
-      for (const [k, v] of Object.entries(headers)) {
-        if (typeof v === "string") h.set(k, interpolateWebhookString(v, root));
+      for (const [k, v] of headerEntries) {
+        try {
+          h.set(k, interpolateWebhookString(v, root));
+        } catch {
+          // nome/valor inválido para HTTP (ex.: acento no nome): ignora este header, não derruba o passo
+        }
       }
 
       // Interpola URL (tokens em path/query já digitados pelo operador).
@@ -4935,7 +5328,18 @@ export async function executeStep(
       // Multi-branch (estilo Kommo): avalia cada branch em ordem. A
       // primeira branch cujas `rules` TODAS baterem (AND) dispara o
       // caminho `branch.nextStepId`. Se nenhuma bater, usa `elseStepId`.
-      const flowVars = (cfg as Record<string, unknown>)["__variables"] as Record<string, unknown> | undefined;
+      const stepVars = (cfg as Record<string, unknown>)["__variables"] as Record<string, unknown> | undefined;
+      // Regra em `produto.<chave>` ou valor com `{{produto.*}}`: carrega o
+      // último produto do negócio (uma consulta por passo, só quando usado).
+      const conditionProduct = PRODUCT_CONDITION_RE.test(JSON.stringify(cfg ?? {}))
+        ? conditionProductValues(
+            rt.dealId ? await productVariablesForDeal(rt.dealId).catch(() => null) : null,
+            asRecord(stepVars?.produto),
+          )
+        : null;
+      const flowVars = conditionProduct
+        ? { ...(stepVars ?? {}), produto: conditionProduct, product: conditionProduct }
+        : stepVars;
       const evalRoot: Record<string, unknown> = {
         // 27/mai/26 — `tags` e `tagIds` expostos no evalRoot a partir
         // dos arrays carregados em `resolveRuntimeContext`. Os ops
@@ -4961,9 +5365,23 @@ export async function executeStep(
         // `contactCustomFields.<name>` / `dealCustomFields.<name>`.
         contactCustomFields: rt.contactCustomFields ?? {},
         dealCustomFields: rt.dealCustomFields ?? {},
+        produto: conditionProduct ?? {},
       };
 
       const conditionCfg = normalizeConditionConfig(cfg);
+      // Tags lidas na hora: o snapshot do gatilho fica velho quando a tag
+      // entra depois (ex.: negócio criado e tag adicionada em seguida, com
+      // um Atraso curto no meio — que é setTimeout e não recarrega nada).
+      const usesTags = conditionCfg.branches.some((b) =>
+        b.rules.some((r) => r.op === "has_tag" || r.op === "not_has_tag" || /\.tag(s|Ids)$/.test(r.field)),
+      );
+      if (usesTags) {
+        const snap = await loadAutomationTagSnapshot(rt.contactId, rt.dealId);
+        rt.contactTagIds = snap.contactTagIds;
+        rt.contactTagNames = snap.contactTagNames;
+        rt.dealTagIds = snap.dealTagIds;
+        rt.dealTagNames = snap.dealTagNames;
+      }
       // Webchat v2: regras `siteContext.<chave>` / `siteEvent.<nome>` leem
       // banco — avaliadas antes (com cache), o laço abaixo segue síncrono.
       const siteResults = new Map<unknown, boolean>();
@@ -4977,11 +5395,17 @@ export async function executeStep(
           siteResults.set(rule, await evaluateSiteRule(rule, siteReader).catch(() => false));
         }
       }
+      if (usesTags) {
+        evalRoot.contact = { ...(asRecord(evalRoot.contact) ?? {}), tags: rt.contactTagNames, tagIds: rt.contactTagIds };
+        evalRoot.deal = { ...(asRecord(evalRoot.deal) ?? {}), tags: rt.dealTagNames, tagIds: rt.dealTagIds };
+      }
       for (const branch of conditionCfg.branches) {
         const allMatch = branch.rules.every((rule) => {
           const siteResult = siteResults.get(rule);
           if (siteResult !== undefined) return siteResult;
           let left = rule.field ? getByPath(evalRoot, rule.field) : undefined;
+          // "Tags do negócio igual a X" = tem a tag X (campo é lista).
+          const ruleOp = effectiveTagRuleOp(rule.field, rule.op);
 
           // 27/mai/26 v2 — Para `has_tag`/`not_has_tag`, considera a
           // UNIÃO de tags de contato + deal independente do field
@@ -4993,7 +5417,7 @@ export async function executeStep(
           // União resolve o cenário-padrão sem exigir UI nova de
           // entity (contact vs deal) no step `add_tag`.
           if (
-            (rule.op === "has_tag" || rule.op === "not_has_tag") &&
+            (ruleOp === "has_tag" || ruleOp === "not_has_tag") &&
             (rule.field === "contact.tags" ||
               rule.field === "deal.tags" ||
               rule.field === "contact.tagIds" ||
@@ -5032,7 +5456,7 @@ export async function executeStep(
           );
           if (channelNumber !== null) return channelNumber;
 
-          return evalCondition(left, rule.op, right);
+          return evalCondition(left, ruleOp, right);
         });
         if (allMatch) {
           if (branch.nextStepId) {
@@ -6041,6 +6465,15 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
   const MAX_ITER = automation.steps.length * 2 + 10;
 
   let current: typeof automation.steps[0] | undefined = automation.steps[0];
+  // "Tag adicionada" com vários caminhos: começa pelo passo ligado à tag
+  // que foi adicionada. Caminho sem passo ligado → não executa nada.
+  if (rt.event === "tag_added" && automation.triggerType === "tag_added") {
+    const routes = readTagRoutes(automation.triggerConfig);
+    if (routes.length > 0) {
+      const route = matchTagRoute(routes, rt.data);
+      current = route?.nextStepId ? stepById.get(route.nextStepId) : undefined;
+    }
+  }
   if (rt.contactId && rt.event === "stage_changed") {
     const stageId = readString(rt.data, "toStageId") ?? readString(rt.data, "stageId");
     if (stageId) {
@@ -6112,10 +6545,31 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
         typeof stepConfig.nextStepId === "string" ? stepConfig.nextStepId.trim() : "";
       rt.nextStepType =
         nidPeek && nidPeek !== NONE_ID ? stepById.get(nidPeek)?.type ?? null : null;
-      result = await runWithAutomationOrigin(
-        buildStepOrigin(rt, automation.name, step, automation.steps),
-        () => executeStep(step.type, enrichedConfig, rt),
-      );
+      result = await runStepWithProactiveGuard({
+        event: context.event,
+        step,
+        rt,
+        flowVariables,
+        run: async () =>
+          runWithAutomationOrigin(
+            buildStepOrigin(rt, automation.name, step, automation.steps),
+            () => executeStep(step.type, enrichedConfig, rt),
+          ),
+      });
+      if (result.proactiveHeld) {
+        await logStep({
+          automationId,
+          contactId: rt.contactId,
+          dealId: rt.dealId,
+          stepId: step.id,
+          stepType: step.type,
+          status: result.proactiveExpired ? "HELD_EXPIRED" : "HELD",
+          message: `${stepLabel} — ${result.note ?? "retido pelo kill switch"}`,
+          payload: cleanConfig,
+        });
+        pausedAtEnd = true;
+        break;
+      }
       if (result.setVariable) {
         flowVariables = { ...flowVariables, [result.setVariable.name]: result.setVariable.value };
         rt.data = { ...rt.data, ...flowVariables };
@@ -6129,6 +6583,9 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
       // no meio) enxerguem o estado atualizado. Antes o snapshot vinha
       // de `resolveRuntimeContext` e ficava stale, fazendo `has_tag`
       // sempre retornar false.
+      if (step.type === "assign_owner" || step.type === "execute_distribution") {
+        await refreshAutomationOwnerSnapshot(rt);
+      }
       if (step.type === "add_tag" || step.type === "remove_tag") {
         const snap = await loadAutomationTagSnapshot(rt.contactId, rt.dealId);
         rt.contactTagIds = snap.contactTagIds;
@@ -6546,10 +7003,29 @@ export async function continueFromStep(
           : "";
       rt.nextStepType =
         nidPeek && nidPeek !== NONE_ID ? stepById.get(nidPeek)?.type ?? null : null;
-      result = await runWithAutomationOrigin(
-        buildStepOrigin(rt, automation.name, step, automation.steps),
-        () => executeStep(step.type, stepConfig, rt),
-      );
+      result = await runStepWithProactiveGuard({
+        event: automation.triggerType,
+        step,
+        rt,
+        flowVariables,
+        run: async () =>
+          runWithAutomationOrigin(
+            buildStepOrigin(rt, automation.name, step, automation.steps),
+            () => executeStep(step.type, stepConfig, rt),
+          ),
+      });
+      if (result.proactiveHeld) {
+        await logStep({
+          automationId,
+          contactId,
+          dealId: rt.dealId,
+          stepId: step.id,
+          stepType: step.type,
+          status: result.proactiveExpired ? "HELD_EXPIRED" : "HELD",
+          message: `${stepLabel} — ${result.note ?? "retido pelo kill switch"}`,
+        });
+        break;
+      }
       if (result.setVariable) {
         flowVariables = { ...flowVariables, [result.setVariable.name]: result.setVariable.value };
         rt.data = { ...rt.data, ...flowVariables };
@@ -6557,6 +7033,9 @@ export async function continueFromStep(
       if (result.setVariables) {
         flowVariables = { ...flowVariables, ...result.setVariables };
         rt.data = { ...rt.data, ...flowVariables };
+      }
+      if (step.type === "assign_owner" || step.type === "execute_distribution") {
+        await refreshAutomationOwnerSnapshot(rt);
       }
       if (step.type === "add_tag" || step.type === "remove_tag") {
         const snap = await loadAutomationTagSnapshot(rt.contactId, rt.dealId);

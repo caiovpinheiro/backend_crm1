@@ -32,8 +32,12 @@ export type AutomationTriggerType =
   | "whatsapp_session_expiring"
   /** Horário da tarefa (Activity.scheduledAt), com deslocamento antes/depois. */
   | "activity_scheduled"
+  /** Tarefa criada vinculada a um negócio. */
+  | "activity_created"
   /** Distribuição Inteligente atribuiu um consultor HUMAN (1ª vez). */
   | "lead_distributed"
+  | "custom_field_filled"
+  | "product_sent"
   | "manual";
 
 export type AutomationStep = {
@@ -62,6 +66,7 @@ export const AUTOMATION_TRIGGER_TYPES: AutomationTriggerType[] = [
   "attendance_closing",
   "whatsapp_session_expiring",
   "activity_scheduled",
+  "activity_created",
   "lead_distributed",
   "manual",
 ];
@@ -400,7 +405,10 @@ export function triggerTypeLabel(t: string): string {
     attendance_closing: "Atendimento sendo encerrado",
     whatsapp_session_expiring: "Sessão do WhatsApp prestes a encerrar",
     activity_scheduled: "Horário da tarefa",
+    activity_created: "Tarefa criada no negócio",
     lead_distributed: "Lead distribuído (consultor humano)",
+    custom_field_filled: "Campo adicional preenchido",
+    product_sent: "Produto enviado",
     manual: "Manual (executar pela conversa)",
   };
   return map[t] ?? t;
@@ -490,10 +498,23 @@ export function summarizeTriggerConfig(
       return parts.length ? parts.join(" · ") : "Qualquer mudança de estágio";
     }
     case "tag_added": {
+      const routes = Array.isArray(c.tagRoutes) ? (c.tagRoutes as Array<Record<string, unknown>>) : [];
+      const names = routes.map((r) => String(r?.tagName ?? "")).filter(Boolean);
+      if (names.length > 0) return `Tags: ${names.join(", ")}`;
       if (c.tagName) return `Tag: ${String(c.tagName)}`;
       if (c.tagId) return `ID: ${String(c.tagId)}`;
       return "Qualquer tag";
     }
+    case "custom_field_filled": {
+      const entity = c.entity === "contact" ? "Contato" : "Negócio";
+      const field = typeof c.field === "string" && c.field.trim() ? c.field.trim() : "—";
+      const mode = c.mode === "first_time" ? "Primeira vez" : "Sempre que alterar";
+      return `${entity} · ${field} · ${mode}`;
+    }
+    case "product_sent":
+      return typeof c.productId === "string" && c.productId.trim()
+        ? `Produto: ${c.productId.trim()}`
+        : "Qualquer produto";
     case "lead_score_reached":
       return `Mín.: ${c.threshold ?? c.minScore ?? "—"}`;
     case "deal_created":
@@ -574,6 +595,12 @@ export function summarizeTriggerConfig(
       return `${String(c.hoursBeforeExpiry ?? 1)}h antes do encerramento`;
     case "activity_scheduled":
       return describeActivitySchedule(c);
+    case "activity_created": {
+      const parts: string[] = [];
+      if (c.pipelineName || c.pipelineId) parts.push(`Pipeline: ${String(c.pipelineName || c.pipelineId)}`);
+      if (c.activityType) parts.push(`Tipo: ${String(c.activityType)}`);
+      return parts.length ? parts.join(" · ") : "Qualquer tarefa em negócio";
+    }
     default:
       return "—";
   }
@@ -1105,6 +1132,11 @@ export function defaultStepConfig(stepType: string): Record<string, unknown> {
         // conversation.assignedToId, que é o que `maybeReplyAsAIAgent`
         // olha pra decidir se assume a conversa.
         target: "deal",
+        // "" = `target` acima; "conversation_only" = só o responsável da
+        // conversa (contato e negócio ficam como estão).
+        ownership: "",
+        // true = o agente responde já as mensagens do cliente sem resposta.
+        replyNow: false,
       };
     case "execute_distribution":
       // distributionType opcional; departmentIds = pool opcional de departamentos.
@@ -1239,6 +1271,10 @@ export function defaultTriggerConfig(triggerType: string): Record<string, unknow
       return { fromStageId: "", toStageId: "" };
     case "tag_added":
       return { tagName: "" };
+    case "custom_field_filled":
+      return { entity: "deal", field: "", mode: "on_change" };
+    case "product_sent":
+      return { productId: "" };
     case "lead_score_reached":
       return { threshold: 50 };
     case "deal_created":
@@ -1294,6 +1330,8 @@ export function defaultTriggerConfig(triggerType: string): Record<string, unknow
       };
     case "whatsapp_session_expiring":
       return { hoursBeforeExpiry: 1 };
+    case "activity_created":
+      return { pipelineId: "", stageIds: [], activityType: "" };
     case "activity_scheduled":
       return {
         timing: "before",

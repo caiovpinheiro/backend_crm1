@@ -7,6 +7,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 
 const mocks = vi.hoisted(() => ({
+  // Kill switch de envio proativo (E0.1): null = chave ausente (liberado).
+  killSwitch: null as string | null,
+  settingFindFirst: vi.fn(async (_a: Record<string, unknown>) => null as { value: string } | null),
   queryRaw: vi.fn(async (_sql: string, ..._params: unknown[]): Promise<unknown[]> => []),
   send: vi.fn(async (_args: { conversationId: string; text: string }): Promise<{ sent: boolean; reason?: string }> => ({ sent: true })),
   closeState: vi.fn(async (..._args: unknown[]) => undefined),
@@ -23,7 +26,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/services/ai/agent-key", () => ({ tryGetAgentApiKey: mocks.apiKey }));
 vi.mock("@/services/ai/provider", () => ({ generateWithTools: mocks.generate }));
 
-vi.mock("@/lib/prisma-base", () => ({ prismaBase: { $queryRawUnsafe: mocks.queryRaw, $executeRawUnsafe: mocks.executeRaw } }));
+vi.mock("@/lib/prisma-base", () => ({ prismaBase: { $queryRawUnsafe: mocks.queryRaw, $executeRawUnsafe: mocks.executeRaw, organizationSetting: { findFirst: (a: Record<string, unknown>) => mocks.settingFindFirst(a).then((r) => r ?? (mocks.killSwitch === null ? null : { value: mocks.killSwitch })) } } }));
 vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("@/lib/webhook-context", () => ({ withSystemContext: async (_org: string, fn: () => Promise<unknown>) => fn() }));
 vi.mock("../actions", () => ({
@@ -36,7 +39,7 @@ vi.mock("../handoff", () => ({ simpleHandoff: mocks.handoff, leadsHandoffOption:
 vi.mock("../tabulation", () => ({ applyV2Tabulation: mocks.tabulation }));
 vi.mock("../summary", () => ({ writeV2Summary: mocks.summary }));
 vi.mock("../state", () => ({ upsertV2ConversationState: mocks.upsertState }));
-vi.mock("../rules", () => ({ outsideHoursNote: () => "" }));
+vi.mock("../rules", async (importOriginal) => ({ ...(await importOriginal<typeof import("../rules")>()), outsideHoursNote: () => "" }));
 
 import { effectiveInactivity, NUDGE_MESSAGE_DEFAULT, processIdleV2 } from "../inactivity";
 
@@ -430,5 +433,151 @@ describe("lembrete não pode virar loop", () => {
     mocks.queryRaw.mockResolvedValueOnce([{ createdAt: NOW }]);
     expect(await processIdleV2(NOW)).toEqual({ nudged: 1, closed: 0 });
     expect(mocks.send.mock.calls[0][0].text).toBe(LEMBRETE);
+  });
+});
+
+describe("convivência com a agenda (retomada agendada e follow-up por etapa)", () => {
+  const withTable = (rows: unknown[]) =>
+    mocks.queryRaw.mockImplementation(async (sql: string) => (sql.includes("to_regclass") ? [{ ok: true }] : rows));
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    mocks.send.mockResolvedValue({ sent: true });
+    const { resetAgendaTableCheckForTest } = await import("../agenda-worker");
+    resetAgendaTableCheckForTest();
+  });
+
+  it("retomada agendada aberta: sem lembrete", async () => {
+    withTable([row({ agenda_open: true })]);
+    expect(await processIdleV2(NOW)).toEqual({ nudged: 0, closed: 0 });
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("última mensagem saiu da agenda: sem lembrete; no prazo, encerra sem mensagem", async () => {
+    const config = { name: "Agente", tone: "Objetivo", autonomyMode: "auto", inactivity: { enabled: true, nudgeAfter: 30, closeAfter: 60, closeMessage: "Vou encerrar por aqui." } };
+    withTable([row({ simple_config: config, last_out_is_agenda: true, last_out_at: minutesAgo(45) })]);
+    expect(await processIdleV2(NOW)).toEqual({ nudged: 0, closed: 0 });
+    expect(mocks.send).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    withTable([row({ simple_config: config, last_out_is_agenda: true, last_out_at: minutesAgo(61), last_inbound_at: minutesAgo(70) })]);
+    expect(await processIdleV2(NOW)).toEqual({ nudged: 0, closed: 1 });
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.closeState).toHaveBeenCalledTimes(1);
+  });
+
+  it("régua de follow-up para a etapa do negócio: substitui os lembretes", async () => {
+    const config = {
+      name: "Agente", tone: "Objetivo", autonomyMode: "auto",
+      inactivity: { enabled: true, nudgeAfter: 30, closeAfter: 1440 },
+      followUpSequences: [{ id: "seq-1", name: "Inscrição", dealStages: ["st-insc"], steps: [{ after: 120 }] }],
+    };
+    mocks.queryRaw.mockImplementation(async (sql: string) => {
+      if (sql.includes("to_regclass")) return [{ ok: true }];
+      if (sql.includes(`d."stageId" AS stage_id`)) return [{ stage_id: "st-insc", stage_name: "Inscrição", pipeline_name: "Funil", status: "OPEN" }];
+      return [row({ simple_config: config })];
+    });
+    expect(await processIdleV2(NOW)).toEqual({ nudged: 0, closed: 0 });
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("régua de outra etapa: o lembrete de sempre sai", async () => {
+    const config = {
+      name: "Agente", tone: "Objetivo", autonomyMode: "auto",
+      inactivity: { enabled: true, nudgeAfter: 30, closeAfter: 1440 },
+      followUpSequences: [{ id: "seq-1", name: "Inscrição", dealStages: ["st-insc"], steps: [{ after: 120 }] }],
+    };
+    mocks.queryRaw.mockImplementation(async (sql: string) => {
+      if (sql.includes("to_regclass")) return [{ ok: true }];
+      if (sql.includes(`d."stageId" AS stage_id`)) return [{ stage_id: "st-outra", stage_name: "Outra", pipeline_name: "Funil", status: "OPEN" }];
+      if (sql.includes(`SELECT m."createdAt" FROM "messages"`)) return [{ createdAt: NOW }];
+      return [row({ simple_config: config })];
+    });
+    expect(await processIdleV2(NOW)).toEqual({ nudged: 1, closed: 0 });
+  });
+});
+
+describe("passada de inatividade — kill switch de envio proativo (E0.1)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.killSwitch = null;
+    mocks.send.mockResolvedValue({ sent: true });
+  });
+
+  it("acionado: lembrete não sai, progresso não é gravado, nada é encerrado", async () => {
+    mocks.killSwitch = "true";
+    mocks.queryRaw.mockResolvedValue([row()]);
+    expect(await processIdleV2(NOW)).toEqual({ nudged: 0, closed: 0 });
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.closeState).not.toHaveBeenCalled();
+    expect(mocks.executeRaw).not.toHaveBeenCalled();
+  });
+
+  it("acionado: encerramento com mensagem por prazo fica retido (nem mensagem, nem fechamento)", async () => {
+    mocks.killSwitch = "true";
+    const config = { name: "Agente", tone: "Objetivo", autonomyMode: "auto", inactivity: { enabled: true, nudgeAfter: 0, closeAfter: 30, closeMessage: "Vou encerrar por aqui." } };
+    mocks.queryRaw.mockResolvedValue([row({ simple_config: config, last_out_at: minutesAgo(40), last_inbound_at: minutesAgo(41) })]);
+    await processIdleV2(NOW);
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.closeState).not.toHaveBeenCalled();
+  });
+
+  it("leitura falha: retém (falha fechada)", async () => {
+    mocks.settingFindFirst.mockRejectedValueOnce(new Error("db down"));
+    mocks.queryRaw.mockResolvedValue([row()]);
+    await processIdleV2(NOW);
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("pergunta pós-encerramento (fecha sem mensagem) não é envio: segue mesmo acionado", async () => {
+    mocks.killSwitch = "true";
+    const config = { name: "Agente", tone: "Objetivo", autonomyMode: "auto", inactivity: { enabled: true, closeAfter: 30 } };
+    mocks.queryRaw.mockResolvedValue([row({ simple_config: config, post_close_asked: true, last_out_at: minutesAgo(40), last_inbound_at: minutesAgo(41) })]);
+    expect(await processIdleV2(NOW)).toEqual({ nudged: 0, closed: 1 });
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("acionado no meio do envio: não conta lembrete nem grava progresso", async () => {
+    const { ProactiveSendHeldError } = await import("@/lib/proactive-send-guard");
+    mocks.send.mockRejectedValueOnce(new ProactiveSendHeldError("inactivity", "stopped"));
+    mocks.queryRaw.mockResolvedValue([row()]);
+    expect(await processIdleV2(NOW)).toEqual({ nudged: 0, closed: 0 });
+    expect(mocks.executeRaw).not.toHaveBeenCalled();
+  });
+
+  it("o envio roda no escopo proativo \"inactivity\"; liberado, o lembrete sai", async () => {
+    const { currentProactiveSendScope } = await import("@/lib/proactive-send-guard");
+    let seen: unknown = null;
+    mocks.send.mockImplementationOnce(async () => {
+      seen = currentProactiveSendScope();
+      return { sent: true };
+    });
+    mocks.queryRaw.mockResolvedValue([row()]);
+    expect(await processIdleV2(NOW)).toEqual({ nudged: 1, closed: 0 });
+    expect(seen).toEqual({ origin: "inactivity", organizationId: "org-1" });
+  });
+});
+
+describe("passada de inatividade — validade do lembrete (E0.1, ajuste do dono)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.killSwitch = null;
+    mocks.send.mockResolvedValue({ sent: true });
+  });
+
+  it("lembrete cujo horário passou da validade da org (2 h) não sai atrasado", async () => {
+    mocks.settingFindFirst.mockImplementation(async (a: Record<string, unknown>) =>
+      (a as { where: { key: string } }).where.key === "proactive.holdMaxHours" ? { value: "2" } : null,
+    );
+    // Âncora há 5 h, lembrete aos 30 min: venceu há 4 h 30.
+    mocks.queryRaw.mockResolvedValue([row({ last_out_at: minutesAgo(300), last_inbound_at: minutesAgo(310) })]);
+    expect(await processIdleV2(NOW)).toEqual({ nudged: 0, closed: 0 });
+    expect(mocks.send).not.toHaveBeenCalled();
+    mocks.settingFindFirst.mockImplementation(async () => null);
+  });
+
+  it("dentro da validade padrão (24 h): sai", async () => {
+    mocks.queryRaw.mockResolvedValue([row({ last_out_at: minutesAgo(300), last_inbound_at: minutesAgo(310) })]);
+    expect(await processIdleV2(NOW)).toEqual({ nudged: 1, closed: 0 });
   });
 });

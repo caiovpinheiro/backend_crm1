@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { prismaBase } from "@/lib/prisma-base";
 import { getRequestContext } from "@/lib/request-context";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
+import { notifyCustomFieldsFilled } from "@/services/custom-field-filled-trigger";
 
 /**
  * Auto-cura da migração 20260711000000_add_show_in_deal_panel quando o
@@ -411,12 +412,25 @@ async function getContactCustomFieldValuesRaw(contactId: string) {
   });
 }
 
+export type UpsertCustomFieldValuesOptions = {
+  /** Salvamento explícito do editor: vazio pode apagar valor gravado. */
+  allowBlank?: boolean;
+  /**
+   * Importação e edição em massa: grava sem disparar o gatilho
+   * `custom_field_filled` (a spec exclui escritas em lote).
+   */
+  skipFilledTrigger?: boolean;
+};
+
 export async function upsertContactCustomFieldValues(
   contactId: string,
   values: { fieldId: string; value: string }[],
-  options?: { allowBlank?: boolean },
+  options?: UpsertCustomFieldValuesOptions,
 ) {
   if (values.length === 0) return [];
+  // Campo repetido no payload: o último vence (igual ao do negócio), para o
+  // gatilho comparar o mesmo valor que fica gravado.
+  values = [...new Map(values.map((v) => [v.fieldId, v])).values()];
   const existing = await prisma.contactCustomFieldValue.findMany({
     where: { contactId, customFieldId: { in: values.map((v) => v.fieldId) } },
     select: { customFieldId: true, value: true },
@@ -444,7 +458,14 @@ export async function upsertContactCustomFieldValues(
     })
   );
 
-  return prisma.$transaction(ops);
+  const result = await prisma.$transaction(ops);
+  if (!options?.skipFilledTrigger) void notifyCustomFieldsFilled({
+    entity: "contact",
+    entityId: contactId,
+    previous: existing.map((row) => ({ fieldId: row.customFieldId, value: row.value })),
+    next: writable,
+  });
+  return result;
 }
 
 export async function getDealCustomFieldValues(dealId: string) {
@@ -556,7 +577,7 @@ export function prismaErrorCode(err: unknown): string | null {
 export async function upsertDealCustomFieldValues(
   dealId: string,
   values: { fieldId: string; value: string }[],
-  options?: { allowBlank?: boolean },
+  options?: UpsertCustomFieldValuesOptions,
 ) {
   if (values.length === 0) return [];
   // Campo repetido no payload: o último vence.
@@ -591,12 +612,20 @@ export async function upsertDealCustomFieldValues(
       ),
     );
 
+  let result;
   try {
-    return await run();
+    result = await run();
   } catch (err) {
     if (prismaErrorCode(err) !== "P2002") throw err;
-    return run();
+    result = await run();
   }
+  if (!options?.skipFilledTrigger) void notifyCustomFieldsFilled({
+    entity: "deal",
+    entityId: dealId,
+    previous: existing.map((row) => ({ fieldId: row.customFieldId, value: row.value })),
+    next: writable,
+  });
+  return result;
 }
 
 /**

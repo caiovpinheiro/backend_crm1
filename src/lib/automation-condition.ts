@@ -155,6 +155,21 @@ export function evaluateChannelNumberRule(
   return rule.op === "eq" ? match : !match;
 }
 
+const TAG_FIELDS = new Set(["contact.tags", "deal.tags", "contact.tagIds", "deal.tagIds"]);
+
+/**
+ * Campo de tags é uma LISTA. Na UI dá pra escolher "Igual a"/"Contém"/
+ * "Diferente de" e um picker de tag — `["Cruzeiro"] === "Cruzeiro"` é
+ * sempre falso e a regra caía no Senão mesmo com a tag no negócio.
+ * Nesses campos, "igual"/"contém" = tem a tag e "diferente" = não tem.
+ */
+export function effectiveTagRuleOp(field: string, op: string): string {
+  if (!TAG_FIELDS.has(field)) return op;
+  if (op === "eq" || op === "includes") return "has_tag";
+  if (op === "ne") return "not_has_tag";
+  return op;
+}
+
 function normalizeBranch(raw: unknown): ConditionBranch | null {
   const b = asRecord(raw);
   const rawRules = Array.isArray(b.rules) ? b.rules : [];

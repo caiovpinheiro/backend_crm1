@@ -13,6 +13,7 @@ import { noteMessageChange } from "@/lib/cache/message-versions";
 import { botOutboundReplyMark } from "@/lib/conversation-reply-marking";
 import { touchChatLastMessageAt } from "@/lib/conversation-last-message";
 import { getLogger } from "@/lib/logger";
+import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
 import { prisma } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
 import { publishNewMessage } from "@/lib/realtime-events";
@@ -88,6 +89,8 @@ export async function deliverAgentWebchatMessage(args: {
     const auth = await args.reauthorize();
     if (!auth.ok) return { status: "skipped", reason: auth.reason };
   }
+  // Kill switch de envio proativo (E0.1): último passo antes do widget.
+  await assertProactiveScopeAllowed("webchat");
 
   const saved = await prisma.message.create({
     data: withOrgFromCtx({

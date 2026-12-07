@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => ({
   turnLogFindFirst: vi.fn(async (): Promise<{ reply: string | null } | null> => null),
   messageFindFirst: vi.fn(async (): Promise<{ id: string } | null> => null),
   conversationUpdateMany: vi.fn(async () => ({ count: 1 })),
+  stateUpdateMany: vi.fn(async () => ({ count: 1 })),
   turnFindUnique: vi.fn(async (): Promise<{ status: string; claimedAt: Date | null } | null> => null),
   pipelineFindFirst: vi.fn(async (): Promise<{ id: string } | null> => null),
   stageFindFirst: vi.fn(async (): Promise<{ id: string } | null> => null),
@@ -39,6 +40,12 @@ const mocks = vi.hoisted(() => ({
   continueAutomation: vi.fn(async () => undefined),
   costCap: vi.fn(async (): Promise<{ allowed: boolean; reason?: string }> => ({ allowed: true })),
   enrichMedia: vi.fn(async (args: { userMessage: string }): Promise<{ userMessage: string; understood: number; failed: number }> => ({ userMessage: args.userMessage, understood: 0, failed: 0 })),
+}));
+
+const agendaStoreMocks = vi.hoisted(() => ({ cancelOpenScheduledSends: vi.fn(async () => 0) }));
+vi.mock("../agenda-store", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../agenda-store")>()),
+  cancelOpenScheduledSends: agendaStoreMocks.cancelOpenScheduledSends,
 }));
 
 vi.mock("../sent-materials", async (importOriginal) => ({
@@ -52,6 +59,7 @@ vi.mock("@/lib/prisma", () => ({
     aIAgentConfig: { findUnique: mocks.prismaAIAgentFindUnique },
     conversation: { findUnique: mocks.prismaConversationFindUnique, updateMany: mocks.conversationUpdateMany },
     distributionPending: { findFirst: mocks.pendingFindFirst },
+    aISimpleConversationState: { updateMany: mocks.stateUpdateMany },
     aISimpleTurnLog: { findFirst: mocks.turnLogFindFirst },
     message: { findMany: mocks.messageFindMany, findFirst: mocks.messageFindFirst },
     messageTemplate: { findMany: mocks.templateFindMany },
@@ -1698,6 +1706,28 @@ describe("processV2Turn — correções do motor", () => {
     ]);
   });
 
+  it("comando de atalho (\"#corrigir …\") e a resposta fixa dele não entram no histórico (28/11)", async () => {
+    const config = baseConfig({
+      rules: [{ id: "r-cor", name: "Correção em teste", order: 1, conditions: [{ type: "keywords", values: ["#corrigir"] }], actions: [{ type: "send_message", message: "Anotado ✍️" }] }],
+    } as unknown as Partial<V2AgentConfig>);
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    mocks.callLLM.mockResolvedValue(llmOut());
+    // findMany vem do mais novo para o mais antigo.
+    mocks.messageFindMany.mockResolvedValue([
+      { direction: "out", authorType: "bot", content: "Anotado ✍️" },
+      { direction: "in", authorType: "contact", content: "#corrigir deve enaltecer o desconto por mês" },
+      { direction: "out", authorType: "bot", content: "Fica R$ 197,28 por mês." },
+      { direction: "in", authorType: "contact", content: "quanto fica?" },
+    ]);
+
+    await run("e a matrícula?");
+
+    expect(mocks.callLLM.mock.calls[0][0].previousMessages).toEqual([
+      { role: "user", content: "quanto fica?" },
+      { role: "assistant", content: "Fica R$ 197,28 por mês." },
+    ]);
+  });
+
   it("mensagem pronta sai depois da reply; não sai quando o turno transfere", async () => {
     const config = baseConfig({ allowedMessageModelIds: ["mm-1"], enabledTools: ["add_tag"] } as Partial<V2AgentConfig>);
     mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
@@ -1738,23 +1768,59 @@ describe("processV2Turn — correções do motor", () => {
     expect(mocks.conversationUpdateMany).toHaveBeenCalled();
   });
 
-  it("conversa na fila sem responsável: o agente só manda o aviso de fila, sem a trava de responsável; fora da fila, nada", async () => {
-    const config = baseConfig({ handoff: { ...baseConfig().handoff, whileQueued: "answer" } } as unknown as Partial<V2AgentConfig>);
+  it("conversa na fila sem responsável, modo avisar: só o aviso de fila, sem a trava de responsável; fora da fila, nada", async () => {
+    const config = baseConfig({ handoff: { ...baseConfig().handoff, whileQueued: "notify" } } as unknown as Partial<V2AgentConfig>);
     mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
     mocks.resolveAgent.mockResolvedValue({ userId: "user-1", agentConfigId: "agent-1", wasAssigned: false, queueOnly: true });
     mocks.getState.mockResolvedValue(makeState("active", "pessoa"));
-    mocks.pendingFindFirst.mockResolvedValueOnce({ id: "pend-1" });
     await run("Quero saber a data prevista");
     expect(mocks.callLLM).not.toHaveBeenCalled();
     expect(mocks.sendText).toHaveBeenCalledTimes(1);
     expect(mocks.sendText.mock.calls[0][0]).toMatchObject({ queueNotice: true });
     expect((mocks.sendText.mock.calls[0][0] as { text: string }).text).toContain("fila");
 
+    // O dono já não é pessoa (alguém devolveu ao agente): o turno de fila não faz nada.
     mocks.sendText.mockClear();
-    mocks.pendingFindFirst.mockResolvedValueOnce(null);
+    mocks.getState.mockResolvedValue(makeState("active", "agente"));
     await run("alguém?");
     expect(mocks.sendText).not.toHaveBeenCalled();
     expect(mocks.callLLM).not.toHaveBeenCalled();
+  });
+
+  it("conversa na fila sem responsável, modo responder: o agente responde e a conversa volta para a fila", async () => {
+    // Caso real (25/11): transferido na 1ª mensagem, o cliente mandou outro
+    // áudio; com "responder enquanto espera" o agente ficava mudo.
+    const config = baseConfig({ handoff: { ...baseConfig().handoff, whileQueued: "answer" } } as unknown as Partial<V2AgentConfig>);
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    mocks.resolveAgent.mockResolvedValue({ userId: "user-1", agentConfigId: "agent-1", wasAssigned: false, queueOnly: true });
+    mocks.getState.mockResolvedValue(makeState("active", "pessoa"));
+    mocks.callLLM.mockResolvedValue(llmOut({ reply: "O curso de Pedagogia é semipresencial." }));
+    // (O áudio chega ao motor já transcrito; o tipo não muda a regra da fila.)
+    await run("[Áudio do cliente, transcrito]: E quanto custa?");
+    expect(mocks.callLLM).toHaveBeenCalledTimes(1);
+    expect(mocks.sendText.mock.calls.map((c) => (c[0] as { text: string }).text).join("|")).toContain("Pedagogia");
+    expect(mocks.simpleHandoff).not.toHaveBeenCalled();
+    const updates = mocks.conversationUpdateMany.mock.calls.map((c) => (c as unknown[])[0] as { where: Record<string, unknown>; data: Record<string, unknown> });
+    // Pega a conversa só se ninguém pegou…
+    expect(updates[0]).toEqual({ where: { id: "conv-1", assignedToId: null }, data: { assignedToId: "user-1" } });
+    // …e no fim devolve para a fila.
+    expect(updates.at(-1)).toEqual({ where: { id: "conv-1", assignedTo: { type: "AI" } }, data: { assignedToId: null } });
+    // O estado não é gravado como "agente" no começo; no fim, volta para pessoa.
+    expect(mocks.upsertState.mock.calls.some((c) => (c[0] as { owner?: string; stage?: string }).owner === "agente" && (c[0] as { stage?: string }).stage === undefined)).toBe(false);
+    expect(mocks.stateUpdateMany).toHaveBeenCalledWith({ where: { conversationId: "conv-1", owner: "agente", stage: { not: "closed" } }, data: { owner: "pessoa" } });
+  });
+
+  it("conversa na fila, modo responder: se uma pessoa pegou antes, o agente não responde e registra o turno", async () => {
+    const config = baseConfig({ handoff: { ...baseConfig().handoff, whileQueued: "answer" } } as unknown as Partial<V2AgentConfig>);
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    mocks.resolveAgent.mockResolvedValue({ userId: "user-1", agentConfigId: "agent-1", wasAssigned: false, queueOnly: true });
+    mocks.getState.mockResolvedValue(makeState("active", "pessoa"));
+    mocks.conversationUpdateMany.mockResolvedValueOnce({ count: 0 });
+    await run("E quanto custa?");
+    expect(mocks.callLLM).not.toHaveBeenCalled();
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(mocks.logTurn).toHaveBeenCalledWith(expect.objectContaining({ discardedActions: [{ type: "no_reply", reason: "human assigned" }] }));
+    expect(mocks.stateUpdateMany).not.toHaveBeenCalled();
   });
 
   it("cadeia: o agente anterior passou a conversa sem avisar → este avisa a transferência", async () => {
@@ -1800,6 +1866,32 @@ describe("processV2Turn — correções do motor", () => {
     const texts = mocks.sendText.mock.calls.map((c) => c[0].text as string);
     expect(texts).toContain("Aguarde na fila, por favor.");
     expect(texts).not.toContain("Vou transferir.");
+    // Já está na fila: não transfere de novo, só devolve à fila.
+    expect(mocks.simpleHandoff).not.toHaveBeenCalled();
+    expect(mocks.conversationUpdateMany).toHaveBeenCalled();
+  });
+
+  it("cliente na fila, modo responder: o modelo pede transferência de novo → responde o que explicou, sem o \"já chamei\" e sem transferir", async () => {
+    const config = baseConfig({ handoff: { defaultDestination: { type: "department" }, message: "Vou transferir.", humanRequestKeywords: [], whileQueued: "answer", queuedMessage: "Aguarde na fila, por favor." } } as unknown as Partial<V2AgentConfig>);
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    mocks.getState.mockResolvedValue(makeState("active", "pessoa"));
+    mocks.pendingFindFirst.mockResolvedValueOnce({ id: "pend-1" });
+    mocks.callLLM.mockResolvedValue(llmOut({ reply: "Sua solicitação segue em análise pela secretaria, na ordem de chegada. Já chamei o time pra te ajudar.", handoff: true }));
+    const r = await run("E aí, alguma novidade?");
+    const texts = mocks.sendText.mock.calls.map((c) => c[0].text as string);
+    expect(texts).toEqual(["Sua solicitação segue em análise pela secretaria, na ordem de chegada."]);
+    expect(mocks.simpleHandoff).not.toHaveBeenCalled();
+    expect(r.handoff).toBe(false);
+  });
+
+  it("cliente na fila, modo responder: transferência para outro setor continua sendo transferência", async () => {
+    const config = baseConfig({ handoff: { defaultDestination: { type: "department" }, message: "Vou transferir.", humanRequestKeywords: [], whileQueued: "answer", queuedMessage: "Aguarde na fila, por favor." } } as unknown as Partial<V2AgentConfig>);
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    mocks.getState.mockResolvedValue(makeState("active", "pessoa"));
+    mocks.pendingFindFirst.mockResolvedValueOnce({ id: "pend-1" });
+    mocks.callLLM.mockResolvedValue(llmOut({ reply: "Isso é com o financeiro.", handoff: true, actions: [{ type: "handoff", destination: { type: "department", id: "dep-fin" } }] as any }));
+    await run("Quero negociar meu boleto atrasado");
+    expect(mocks.simpleHandoff).toHaveBeenCalledWith(expect.objectContaining({ destination: expect.objectContaining({ id: "dep-fin" }) }));
   });
 
   it("cliente manda só \"?\": refaz a pergunta em vez de transferir (padrão)", async () => {
@@ -1889,6 +1981,40 @@ describe("processV2Turn — correções do motor", () => {
     expect(mocks.sendText.mock.calls.map((c) => c[0].text as string).join("|")).toContain("Como posso ajudar");
   });
 
+  it("\"oi\" depois do resumo da passagem entre agentes: resumo não é resposta, e quem acabou de receber a conversa responde", async () => {
+    const config = baseConfig();
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    mocks.messageFindMany.mockImplementation(async (args: { where?: { id?: { in?: string[] } } }) =>
+      args?.where?.id?.in ? [{ createdAt: new Date("2026-11-26T00:57:55Z") }] : [],
+    );
+    // Só conta como resposta a mensagem pública do agente ou de pessoa; o resumo (ai_summary, privado) não.
+    const seen: unknown[] = [];
+    (mocks.messageFindFirst as unknown as { mockImplementation: (f: (args: { where?: Record<string, unknown> }) => Promise<unknown>) => void }).mockImplementation(async (args) => {
+      seen.push(args?.where);
+      const w = args?.where ?? {};
+      const onlyPublic = w.isPrivate === false && JSON.stringify(w.messageType ?? {}).includes("ai_summary");
+      return w.direction === "out" && !onlyPublic ? { id: "summary-1" } : null;
+    });
+    mocks.callLLM.mockResolvedValue(llmOut({ reply: "Oi! Como posso te ajudar?" }));
+
+    mocks.getState.mockResolvedValue(makeState("active"));
+    await run("Oi", { messageIds: ["m-oi"] });
+    expect(mocks.callLLM).toHaveBeenCalled();
+    expect(seen.some((w) => (w as { isPrivate?: boolean })?.isPrivate === false)).toBe(true);
+
+    // Conversa recebida de outro agente agora: o filtro nem roda, mesmo com resposta pública depois.
+    mocks.callLLM.mockClear();
+    mocks.messageFindFirst.mockResolvedValue({ id: "out-outro-agente" });
+    mocks.getState.mockResolvedValue({ ...makeState("active"), agentId: "agent-0" });
+    await run("Oi", { messageIds: ["m-oi-2"] });
+    expect(mocks.logTurn.mock.calls.at(-1)![0].discardedActions ?? []).not.toEqual([{ type: "no_reply", reason: "answered meanwhile" }]);
+
+    mocks.messageFindFirst.mockReset();
+    mocks.messageFindFirst.mockImplementation(async () => null);
+    mocks.messageFindMany.mockReset();
+    mocks.messageFindMany.mockResolvedValue([]);
+  });
+
   it("'?' que chegou enquanto ele respondia a anterior não recebe outra resposta", async () => {
     const config = baseConfig();
     mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
@@ -1958,6 +2084,39 @@ describe("processV2Turn — correções do motor", () => {
     await run("Oi, preciso da fatura");
     expect(mocks.callLLM).toHaveBeenCalled();
     expect(mocks.sendText.mock.calls.map((c) => c[0].text as string).join("|")).not.toContain("assistente virtual");
+  });
+
+  it("só cumprimento, mas o negócio já traz o curso (campo configurado e preenchido) ou a mensagem veio de anúncio: sem boas-vindas fixas", async () => {
+    const config = baseConfig({
+      entry: { confirmContact: false, onDealNotFound: "ask_identification", openingEnabled: true, openingMessage: "Oi! Qual curso você tá pensando em fazer?" },
+      contextFields: { contact: [], deal: [{ key: "stage", permissions: ["read"] }, { key: "cf-curso", label: "curso_de_inscricao", permissions: ["read", "cite"] }] },
+    } as unknown as Partial<V2AgentConfig>);
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    mocks.getState.mockResolvedValue(makeState("idle"));
+    mocks.loadContext.mockResolvedValue({ ...CONTEXT_WITH_DEAL, contactId: "contact-1", selectedDealRaw: { id: "deal-1", title: "Inscrição", stage: "Novo", "cf-curso": "Enfermagem" } });
+    mocks.callLLM.mockResolvedValue(llmOut({ reply: "Oi! Vi que você se interessou por Enfermagem. Quer que eu te mostre a condição de hoje?" }));
+    await run("Oi");
+    expect(mocks.callLLM).toHaveBeenCalled();
+    expect(mocks.sendText.mock.calls.map((c) => c[0].text as string).join("|")).not.toContain("Qual curso você tá pensando");
+
+    // Campo vazio e mensagem sem anúncio: as boas-vindas saem.
+    mocks.sendText.mockClear();
+    mocks.callLLM.mockClear();
+    mocks.loadContext.mockResolvedValue({ ...CONTEXT_WITH_DEAL, contactId: "contact-1", selectedDealRaw: { id: "deal-1", title: "Inscrição", stage: "Novo", "cf-curso": "" } });
+    await run("Oi", { messageIds: ["m-1"] });
+    expect(mocks.callLLM).not.toHaveBeenCalled();
+    expect(mocks.sendText.mock.calls.map((c) => c[0].text as string)).toEqual(["Oi! Qual curso você tá pensando em fazer?"]);
+
+    // Mensagem que chegou com o referral do anúncio: sem boas-vindas.
+    mocks.sendText.mockClear();
+    mocks.messageFindMany.mockImplementation(async (args: { where?: { id?: { in?: string[] } }; select?: { referral?: boolean } }) =>
+      args?.select?.referral ? [{ referral: { source_id: "ad-1", headline: "Enfermagem EAD" } }] : [],
+    );
+    await run("Oi", { messageIds: ["m-2"] });
+    expect(mocks.callLLM).toHaveBeenCalled();
+    expect(mocks.sendText.mock.calls.map((c) => c[0].text as string).join("|")).not.toContain("Qual curso você tá pensando");
+    mocks.messageFindMany.mockReset();
+    mocks.messageFindMany.mockResolvedValue([]);
   });
 
   it("fecho vai depois da mensagem pronta, não na apresentação", async () => {
@@ -2745,7 +2904,25 @@ describe("processV2Turn — correções do motor", () => {
       expect(result.handoff).toBe(true);
       expect(mocks.simpleHandoff).toHaveBeenCalledWith(expect.objectContaining({ destination: expect.objectContaining({ type: "department", id: "dep-dec" }) }));
       expect(sentTexts().join(" ")).toContain("Vou te passar para o setor responsável");
+      // A resposta gerada não é apagada: sai o que ela diz, sem a pergunta do fim.
+      expect(sentTexts()[0]).toBe("A rotina corrida pesa mesmo.");
       expect(sentTexts().join(" ")).not.toContain("poderia ajudar você a continuar?");
+    });
+
+    it("resposta que informa e termina em pergunta não conta como troca sem avanço, nem no limite", async () => {
+      const config = baseConfig({ themes: [PROBING_THEME as any], limits: { ...baseConfig().limits, maxStalledExchanges: 2, stalledExchangesAction: "handoff" } } as any);
+      mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+      mocks.getState.mockResolvedValue({ ...makeState("active", "agente", { stalledExchanges: 2 }), themeId: "t-dec" });
+      const reply = "Com a bolsa, a mensalidade fica em R$ 199 e o primeiro pagamento só vence em fevereiro. Vamos garantir sua vaga?";
+      mocks.callLLM.mockResolvedValue(llmOut({ reply, theme: "t-dec" }));
+
+      const result = await run("Achei interessante");
+
+      expect(result.handoff).toBe(false);
+      expect(mocks.simpleHandoff).not.toHaveBeenCalled();
+      expect(sentTexts().join(" ")).toContain("Vamos garantir sua vaga?");
+      const saved = mocks.upsertState.mock.calls.map((c) => c[0] as { counters?: { stalledExchanges?: number } }).filter((c) => c.counters).at(-1)?.counters?.stalledExchanges;
+      expect(saved).toBe(0);
     });
 
     it("pergunta que não chegou ao cliente não conta como troca sem avanço", async () => {
@@ -2807,6 +2984,19 @@ describe("processV2Turn — correções do motor", () => {
       expect(mocks.callLLM).not.toHaveBeenCalled();
       expect(sentTexts()).toEqual(["Combinado! Quando puder, é só me chamar por aqui. 😊"]);
       expect(mocks.resolveInline).toHaveBeenCalled();
+    });
+
+    it("“me chama mais tarde” é pedido de retomada: vai ao modelo (que agenda), não encerra", async () => {
+      const config = baseConfig();
+      mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+      mocks.getState.mockResolvedValue(makeState("active", "agente"));
+      mocks.callLLM.mockResolvedValue(llmOut({ reply: "Combinado, te chamo mais tarde por aqui!", actions: [{ type: "schedule_message", reason: "pediu mais tarde" }] as never }));
+
+      const result = await run("Faz assim, me chama mais tarde");
+
+      expect(mocks.callLLM).toHaveBeenCalled();
+      expect(result.closed).toBe(false);
+      expect(sentTexts()).not.toContain("Combinado! Quando puder, é só me chamar por aqui. 😊");
     });
 
     it("aviso de transferência sai mesmo se um robô mandou o mesmo texto há pouco", async () => {
@@ -2938,18 +3128,137 @@ describe("processV2Turn — correções do motor", () => {
     expect(facts?.handoffCause).toBe("human_request");
   });
 
-  it("transferência por citar algo sem fonte usa a mensagem 'sem material' configurada", async () => {
-    const config = baseConfig({ fallback: { noSource: { message: "Não tenho essa informação; vou chamar alguém da equipe." } } } as unknown as Partial<V2AgentConfig>);
+  it("transferência depois da conferência: sai o que foi conferido + o aviso configurado, nunca a frase de \"sem fonte\" sozinha", async () => {
+    const config = baseConfig({ fallback: { noSource: { message: "Isso eu te confirmo aqui, tá?" } } } as unknown as Partial<V2AgentConfig>);
     mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
     const { noteV2Fact } = await import("../trace");
     mocks.callLLM.mockImplementation(async () => {
       noteV2Fact("handoffCause", "verification", { keepFirst: true });
-      return llmOut({ handoff: true, reply: "Não tenho essa informação; vou chamar alguém da equipe.", reason: "Citava algo sem fonte" });
+      // A conferência já tirou a frase sem apoio; sobrou o acolhimento da regra.
+      return llmOut({ handoff: true, reply: "Sinto muito pelo que aconteceu. Eu vejo o cancelamento com você aqui.", reason: "Citava algo sem fonte" });
     });
-    await run("qual o valor da taxa extra?");
-    const texts = mocks.sendText.mock.calls.map((c) => c[0].text);
-    expect(texts).toContain("Não tenho essa informação; vou chamar alguém da equipe.");
-    expect(texts).not.toContain("Vou transferir.");
+    await run("tive um problema de saúde, quero cancelar minha inscrição");
+    const texts = mocks.sendText.mock.calls.map((c) => c[0].text as string);
+    // O que foi conferido sai inteiro, com o acolhimento (frase da regra); como
+    // já promete ver com a pessoa, o aviso não vem logo depois (texto dobrado do S06).
+    expect(texts).toEqual(["Sinto muito pelo que aconteceu. Eu vejo o cancelamento com você aqui."]);
+    expect(texts).not.toContain("Isso eu te confirmo aqui, tá?");
+    expect(mocks.simpleHandoff).toHaveBeenCalled();
+  });
+
+  it("transferência: resposta que só termina em pergunta leva o aviso; resposta que já promete retorno, não", async () => {
+    const config = baseConfig();
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    mocks.callLLM.mockResolvedValue(llmOut({ handoff: true, reply: "Tudo bem, acontece. Daqui pra frente não clica em mais nada por lá, tá?" }));
+    await run("cliquei em matrícula digital sem querer");
+    let texts = mocks.sendText.mock.calls.map((c) => c[0].text as string);
+    expect(texts).toEqual(["Tudo bem, acontece. Daqui pra frente não clica em mais nada por lá, tá?", "Vou transferir."]);
+
+    mocks.sendText.mockClear();
+    mocks.callLLM.mockResolvedValue(llmOut({ handoff: true, reply: "Anotei seu caso e te respondo por aqui com o próximo passo." }));
+    await run("e agora, perdi a bolsa?");
+    texts = mocks.sendText.mock.calls.map((c) => c[0].text as string);
+    expect(texts).toEqual(["Anotei seu caso e te respondo por aqui com o próximo passo."]);
+  });
+
+  it("cartão de produto entre as bolhas: apresentação → cartão → pergunta (não depois da pergunta)", async () => {
+    const config = baseConfig({ replyBubbles: "split", productPolicy: { enabled: true, sendCard: true, allowedProductIds: [] } } as unknown as Partial<V2AgentConfig>);
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    const order: string[] = [];
+    mocks.sendText.mockImplementation(async (a: { text: string }) => { order.push(`texto:${a.text}`); return { sent: true }; });
+    mocks.executeActions.mockImplementation(async (actions: Array<{ type: string }>) => {
+      if (actions.length) order.push(`ações:${actions.map((a) => a.type).join(",")}`);
+      return { results: actions.map((a) => ({ action: a, ok: true })), anyHandoff: false, anyClose: false };
+    });
+    mocks.callLLM.mockResolvedValue(llmOut({
+      reply: "Gestão de RH fica R$ 129,01 por mês no primeiro semestre. Te mandei o curso aqui embaixo 😊\n\nFicou mais alguma dúvida ou seguimos para garantir sua vaga?",
+      actions: [{ type: "send_product", productId: "p1" }] as never,
+    }));
+    await run("quanto fica gestão de RH?");
+    const iCard = order.findIndex((o) => o.includes("send_product"));
+    const iIntro = order.findIndex((o) => o.includes("aqui embaixo"));
+    const iAsk = order.findIndex((o) => o.includes("seguimos para garantir"));
+    expect(iIntro).toBeGreaterThanOrEqual(0);
+    expect(iIntro).toBeLessThan(iCard);
+    expect(iCard).toBeLessThan(iAsk);
+    // O cartão não sai de novo depois.
+    expect(order.filter((o) => o.includes("send_product"))).toHaveLength(1);
+    mocks.sendText.mockReset();
+    mocks.sendText.mockResolvedValue({ sent: true });
+    mocks.executeActions.mockReset();
+    mocks.executeActions.mockResolvedValue({ results: [], anyHandoff: false, anyClose: false });
+  });
+
+  it("conferência cortou a resposta inteira e transfere: diz que anotou o pedido (sem o aviso dobrado)", async () => {
+    const config = baseConfig();
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    const { noteV2Fact } = await import("../trace");
+    mocks.callLLM.mockImplementation(async () => {
+      noteV2Fact("handoffCause", "verification", { keepFirst: true });
+      return llmOut({ handoff: true, reply: "", reason: "Citava algo sem fonte" });
+    });
+    await run("Tem como você enviar o boleto? Pago amanhã.");
+    const texts = mocks.sendText.mock.calls.map((c) => c[0].text as string);
+    expect(texts).toEqual(["Anotei seu pedido; a equipe te responde por aqui."]);
+    expect(mocks.simpleHandoff).toHaveBeenCalledTimes(1);
+  });
+
+  it("pergunta igual à da mensagem anterior não sai de novo; prometer confirmar vira nota para a equipe", async () => {
+    const config = baseConfig();
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    mocks.messageFindMany.mockResolvedValue([
+      { direction: "in", authorType: "contact", content: "Não consigo fazer agora." },
+      { direction: "out", authorType: "bot", content: "Sem problema! Que horas fica bom pra você fazer a prova?" },
+    ].reverse());
+    mocks.callLLM.mockResolvedValue(llmOut({ reply: "Entendi, sua rotina tá corrida mesmo. Que horas fica bom pra você fazer a prova?" }));
+    await run("Minha rotina tá bem corrida essa semana.");
+    expect(mocks.sendText.mock.calls.map((c) => c[0].text as string)).toEqual(["Entendi, sua rotina tá corrida mesmo."]);
+    mocks.messageFindMany.mockResolvedValue([]);
+
+    mocks.sendText.mockClear();
+    mocks.executeActions.mockClear();
+    mocks.callLLM.mockResolvedValue(llmOut({ reply: "Sobre trancamento, isso eu te confirmo aqui, tá? O cancelamento é sem multa." }));
+    await run("E se eu precisar trancar, paga multa?");
+    const noteCall = mocks.executeActions.mock.calls.find((c) => (c[0] as Array<{ type: string }>).some((a) => a.type === "add_note"));
+    expect(noteCall).toBeDefined();
+    expect(JSON.stringify(noteCall![0])).toContain("precisar trancar");
+  });
+
+  it("modelo já pedia a transferência e a conferência cortou a resposta: sai a reserva, não só o aviso", async () => {
+    const config = baseConfig();
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    const { noteV2Fact } = await import("../trace");
+    mocks.callLLM.mockImplementation(async () => {
+      noteV2Fact("handoffCause", "model", { keepFirst: true });
+      noteV2Fact("verification", { unsupported: ["x"], rewritten: false, forcedHandoff: true });
+      return llmOut({ handoff: true, reply: "", reason: "Citava algo sem fonte" });
+    });
+    await run("não recebi a proposta ainda, faz 2 dias");
+    const texts = mocks.sendText.mock.calls.map((c) => c[0].text as string);
+    expect(texts).toEqual(["Anotei seu pedido; a equipe te responde por aqui."]);
+  });
+
+  it("cliente volta antes da retomada combinada: a retomada pendente cai; cortesia não cancela", async () => {
+    const config = baseConfig();
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    mocks.callLLM.mockResolvedValue(llmOut({ reply: "Que bom que voltou! Vamos seguir com a sua inscrição?" }));
+    agendaStoreMocks.cancelOpenScheduledSends.mockClear();
+    agendaStoreMocks.cancelOpenScheduledSends.mockResolvedValueOnce(1);
+    await run("voltei");
+    expect(agendaStoreMocks.cancelOpenScheduledSends).toHaveBeenCalledWith("conv-1", "client_replied");
+
+    agendaStoreMocks.cancelOpenScheduledSends.mockClear();
+    mocks.callLLM.mockResolvedValue(llmOut({ reply: "Imagina!" }));
+    await run("ok, obrigado!");
+    expect(agendaStoreMocks.cancelOpenScheduledSends).not.toHaveBeenCalled();
+  });
+
+  it("mensagem automática de empresa não recebe resposta", async () => {
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: baseConfig(), active: true });
+    await run("Olá! Agradecemos seu contato. Em breve retornaremos. Nosso horário de atendimento é de segunda a sexta, das 8h às 18h.");
+    expect(mocks.callLLM).not.toHaveBeenCalled();
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(mocks.logTurn.mock.calls.at(-1)![0].discardedActions).toEqual([{ type: "no_reply", reason: "automated business reply" }]);
   });
 
   it("fecho configurado vai no fim da resposta; não vai quando transfere", async () => {
@@ -3068,6 +3377,22 @@ describe("processV2Turn — correções do motor", () => {
     mocks.getState.mockResolvedValue(makeState("active"));
 
     const r = await run("quero falar com atendente, como vejo meus pedidos?");
+
+    expect(r.handoff).toBe(true);
+    expect(mocks.callLLM).not.toHaveBeenCalled();
+    expect(mocks.simpleHandoff).toHaveBeenCalledTimes(1);
+    expect(mocks.sendText.mock.calls.map((c) => (c[0] as { text: string }).text)).toEqual(["Vou transferir."]);
+  });
+
+  it("pedido de pessoa sem assunto, “transferir direto”: transfere na hora, sem perguntar o assunto (GER-01)", async () => {
+    const config = baseConfig({
+      handoff: { ...baseConfig().handoff, humanRequestKeywords: ["falar com atendente"], humanRequestWithSubject: "transfer" },
+      rules: [{ id: "r-h", name: "Pedido de humano", order: 0, conditions: [{ type: "keywords", values: ["falar com atendente"] }], actions: [{ type: "handoff" }] }],
+    } as unknown as Partial<V2AgentConfig>);
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    mocks.getState.mockResolvedValue(makeState("active"));
+
+    const r = await run("quero falar com atendente");
 
     expect(r.handoff).toBe(true);
     expect(mocks.callLLM).not.toHaveBeenCalled();
@@ -3353,6 +3678,18 @@ describe("processV2Turn — decisões sem cobertura", () => {
     expect(outboundTypes()).not.toContain("send_message");
     expect(mocks.simpleHandoff).toHaveBeenCalledTimes(1);
     expect(mocks.upsertState.mock.calls.at(-1)![0].owner).toBe("pessoa");
+  });
+
+  it("comando \"#corrigir …\": responde toda vez pelo atalho (mesmo já disparado) e não vai ao agente (28/11)", async () => {
+    setConfig({
+      rules: [{ id: "r-cor", name: "Correção em teste", order: 1, conditions: [{ type: "keywords", values: ["#corrigir"] }], actions: [{ type: "send_message", message: "Anotado ✍️" }] }],
+    } as unknown as Partial<V2AgentConfig>);
+    mocks.appliedRules.mockResolvedValue(new Set(["r-cor"]));
+    await run("#corrigir Na condição de agora deve enaltecer o desconto por mês");
+    expect(mocks.callLLM).not.toHaveBeenCalled();
+    const sent = mocks.executeActions.mock.calls.flatMap((c) => c[0] as Array<{ type: string; repeatable?: boolean }>).find((a) => a.type === "send_message");
+    expect(sent?.repeatable).toBe(true);
+    mocks.appliedRules.mockResolvedValue(new Set());
   });
 
   it("atalho com transferência para destino próprio: avisa o cliente, transfere para o destino do atalho e registra com o atalho aplicado", async () => {
@@ -3695,5 +4032,19 @@ describe("atalho de resposta fixa em mensagem longa com vários pedidos", () => 
     expect(shortcutTooNarrowFor(reply, "como ativo o editor de texto?")).toBe(false);
     expect(shortcutTooNarrowFor({ conditions: [{ type: "keywords" }], actions: [{ type: "handoff" }] }, longo)).toBe(false);
     expect(shortcutTooNarrowFor({ conditions: [{ type: "first_message" }], actions: [{ type: "send_message" }] }, longo)).toBe(false);
+  });
+});
+
+describe("rastro da consulta repetida", () => {
+  it("repetição devolvida pelo governador mostra o que a chamada anterior achou, não \"nada encontrado\"", async () => {
+    const { describeToolCall } = await import("../engine");
+    const replay = {
+      alreadyAttempted: true,
+      warning: "Você já chamou `search_products` com estes mesmos argumentos neste atendimento.",
+      previousResult: { query: "Ciências Contábeis", total: 1, products: [{ id: "cc", name: "Ciências Contábeis" }] },
+    };
+    expect(describeToolCall({ toolName: "search_products", args: { query: "Ciências Contábeis" }, result: replay }))
+      .toBe('search_products "Ciências Contábeis" → Ciências Contábeis (repetida: resultado da chamada anterior)');
+    expect(describeToolCall({ toolName: "search_products", args: { query: "x" }, result: { total: 0, products: [] } })).toBe('search_products "x" → nada encontrado');
   });
 });

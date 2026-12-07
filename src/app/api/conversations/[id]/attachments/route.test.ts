@@ -45,6 +45,7 @@ const h = vi.hoisted(() => {
     publish: vi.fn(),
     graph: vi.fn(),
     queueAdd: vi.fn(),
+    mark: vi.fn(),
   };
 });
 
@@ -166,6 +167,7 @@ vi.mock("@/services/automation-triggers", () => ({ fireTrigger: vi.fn(async () =
 vi.mock("@/services/scheduled-messages", () => ({
   cancelPendingForConversation: vi.fn(async () => undefined),
 }));
+vi.mock("@/services/product-sent-trigger", () => ({ markMessageProductSent: h.mark }));
 vi.mock("@/lib/wait-message-send-status", () => ({ waitForMessageSendStatus: h.wait }));
 vi.mock("@/services/activity-log", () => ({ logEvent: vi.fn(async () => undefined) }));
 
@@ -197,6 +199,7 @@ beforeEach(() => {
   h.wait.mockReset().mockResolvedValue("sent");
   h.publish.mockReset();
   h.graph.mockReset();
+  h.mark.mockReset();
 });
 
 describe("POST /attachments (canal Meta)", () => {
@@ -318,5 +321,36 @@ describe("POST /attachments (conversa webchat)", () => {
       h.conv.channel = original.channel;
       h.conv.channelRef = original.channelRef;
     }
+  });
+});
+
+describe("POST /attachments — marca de produto", () => {
+  it("JSON reuse com productId/dealId marca a mensagem criada", async () => {
+    const res = await POST(reuseRequest({ productId: "p1", dealId: "d1" }), ctx);
+    expect(res.status).toBe(201);
+    expect(h.mark).toHaveBeenCalledTimes(1);
+    expect(h.mark).toHaveBeenCalledWith({
+      messageId: "msg_1",
+      productId: "p1",
+      dealId: "d1",
+      conversationId: "conv_1",
+      contactId: "contact_1",
+      failed: false,
+    });
+  });
+
+  it("multipart com productId marca; fila indisponível → failed", async () => {
+    const form = new FormData();
+    form.append("file", new File([new Uint8Array([137, 80, 78, 71, 1])], "foto.png", { type: "image/png" }));
+    form.append("productId", "p1");
+    h.enqueue.mockResolvedValueOnce(null);
+    await POST(new Request("http://localhost/x", { method: "POST", body: form }), ctx);
+    expect(h.mark).toHaveBeenCalledTimes(1);
+    expect(h.mark.mock.calls[0][0]).toMatchObject({ productId: "p1", failed: true });
+  });
+
+  it("sem productId o helper recebe indefinido (no-op)", async () => {
+    await POST(uploadRequest(), ctx);
+    expect(h.mark.mock.calls.every(([a]) => a.productId === undefined)).toBe(true);
   });
 });

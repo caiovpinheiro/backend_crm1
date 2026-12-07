@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({
   prisma: {
     contact: { findFirst: vi.fn() },
-    contactCustomFieldValue: { findFirst: vi.fn(), upsert: vi.fn() },
+    contactCustomFieldValue: { findFirst: vi.fn(), findUnique: vi.fn(async () => null), upsert: vi.fn() },
     customField: { findFirst: vi.fn() },
     conversation: { findFirst: vi.fn(), update: vi.fn(async () => ({})) },
     tag: { findFirst: vi.fn() },

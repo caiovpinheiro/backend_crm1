@@ -7,6 +7,7 @@ import { Worker, type Job } from "bullmq";
 import IORedis from "ioredis";
 
 import { prisma } from "@/lib/prisma";
+import { PROACTIVE_HOLD_EXPIRED_MESSAGE, runProactiveAwareJob } from "@/lib/proactive-send-queue";
 import { withSystemContext } from "@/lib/webhook-context";
 import {
   META_ATTACH_QUEUE_NAME,
@@ -73,6 +74,70 @@ async function markInboxJobFailed(opts: {
   }
 }
 
+/**
+ * Org dona da conversa (registro persistido) para a guarda do kill switch
+ * (E0.1). Só é lida para job proativo ou legado, nunca para o humano novo.
+ */
+async function conversationOrganizationId(conversationId: string): Promise<string | null> {
+  const conv = await prismaBase.conversation.findUnique({
+    where: { id: conversationId },
+    select: { organizationId: true },
+  });
+  return conv?.organizationId ?? null;
+}
+
+/**
+ * Processadores das filas de envio Meta (exportados para os testes). Cada
+ * tentativa do BullMQ (inclusive a retentativa) passa pela guarda do kill
+ * switch antes do provedor: relê a chave e a validade da org dona da
+ * conversa (E0.1).
+ */
+export async function metaAttachProcessor(job: Job<MetaAttachPayload>, token?: string): Promise<void> {
+  await withSystemContext(job.data.organizationId, () =>
+    runProactiveAwareJob(
+      job,
+      token,
+      {
+        queue: "meta-attach",
+        payload: job.data,
+        resolveOrganizationId: () => conversationOrganizationId(job.data.conversationId),
+        // Retido além da validade: a bolha fica como não enviada, com o motivo.
+        onExpired: () =>
+          markInboxJobFailed({
+            organizationId: job.data.organizationId,
+            conversationId: job.data.conversationId,
+            messageId: job.data.messageId,
+            error: PROACTIVE_HOLD_EXPIRED_MESSAGE,
+          }),
+      },
+      () => processMetaAttach(job.data),
+    ),
+  );
+}
+
+export async function metaOutboundProcessor(job: Job<MetaOutboundPayload>, token?: string): Promise<void> {
+  await withSystemContext(job.data.organizationId, () =>
+    runProactiveAwareJob(
+      job,
+      token,
+      {
+        queue: "meta-outbound",
+        payload: job.data,
+        resolveOrganizationId: () => conversationOrganizationId(job.data.conversationId),
+        // Retido além da validade: a bolha fica como não enviada, com o motivo.
+        onExpired: () =>
+          markInboxJobFailed({
+            organizationId: job.data.organizationId,
+            conversationId: job.data.conversationId,
+            messageId: job.data.messageId,
+            error: PROACTIVE_HOLD_EXPIRED_MESSAGE,
+          }),
+      },
+      () => processMetaOutbound(job.data),
+    ),
+  );
+}
+
 export function startCampaignWorkers() {
   const redisUrl = getRedisUrl();
   const connection = new IORedis(redisUrl, { maxRetriesPerRequest: null });
@@ -80,11 +145,7 @@ export function startCampaignWorkers() {
   const attachConcurrency = envPositiveInt("META_ATTACH_CONCURRENCY", 2);
   const attachWorker = new Worker<MetaAttachPayload>(
     META_ATTACH_QUEUE_NAME,
-    async (job: Job<MetaAttachPayload>) => {
-      await withSystemContext(job.data.organizationId, () =>
-        processMetaAttach(job.data),
-      );
-    },
+    metaAttachProcessor,
     { connection, concurrency: attachConcurrency },
   );
   attachWorker.on("failed", (job, err) => {
@@ -117,11 +178,7 @@ export function startCampaignWorkers() {
   const outboundConcurrency = envPositiveInt("META_OUTBOUND_CONCURRENCY", 4);
   const outboundWorker = new Worker<MetaOutboundPayload>(
     META_OUTBOUND_QUEUE_NAME,
-    async (job: Job<MetaOutboundPayload>) => {
-      await withSystemContext(job.data.organizationId, () =>
-        processMetaOutbound(job.data),
-      );
-    },
+    metaOutboundProcessor,
     { connection: connection.duplicate(), concurrency: outboundConcurrency },
   );
   outboundWorker.on("failed", (job, err) => {

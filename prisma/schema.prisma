@@ -206,6 +206,8 @@ model Organization {
   webchatConversationRefs  WebchatConversationRef[]
   whatsAppGroupMembers     WhatsAppGroupMember[]
   whatsAppGroupMessages    WhatsAppGroupMessage[]
+  aiSimpleConversationStates AISimpleConversationState[]
+  aiSimpleTurnLogs         AISimpleTurnLog[]
 
   @@index([status])
   @@map("organizations")
@@ -616,6 +618,8 @@ model User {
   fieldLayoutConfigs             FieldLayoutConfig[]
   preferences                    UserPreference?
   mfaBackupCodes                 UserMfaBackupCode[]
+  accountLinksA                  UserAccountLink[]         @relation("UserAccountLinkA")
+  accountLinksB                  UserAccountLink[]         @relation("UserAccountLinkB")
   loginAttempts                  LoginAttempt[]
   passwordResetTokens            PasswordResetToken[]
   emailVerificationTokens        EmailVerificationToken[]
@@ -713,6 +717,36 @@ model UserMfaBackupCode {
 
   @@index([userId])
   @@map("user_mfa_backup_codes")
+}
+
+/// Vínculo entre duas contas (User) do MESMO e-mail em organizações
+/// diferentes — base do "Trocar de organização" sem nova senha
+/// (`src/lib/auth/org-switch.ts`). Criado só depois de a pessoa provar a
+/// identidade na conta de destino (senha + MFA dela) estando logada na de
+/// origem; coincidência de e-mail sozinha nunca autoriza a troca.
+///
+/// O vínculo vale enquanto: os dois lados existem, não foram apagados
+/// (erase), continuam com o mesmo e-mail e com a MESMA `sessionVersion`
+/// gravada aqui — troca de senha, "sair de todos os dispositivos" ou
+/// revogação pelo admin em qualquer um dos lados invalidam o vínculo e a
+/// próxima troca volta a pedir senha/MFA. Não é tenant-scoped (atravessa
+/// orgs por definição): só `prismaBase`.
+model UserAccountLink {
+  id           String    @id @default(cuid())
+  /// Par canônico: `userAId < userBId` (ordem de string) — um vínculo por par.
+  userAId      String
+  userA        User      @relation("UserAccountLinkA", fields: [userAId], references: [id], onDelete: Cascade)
+  userBId      String
+  userB        User      @relation("UserAccountLinkB", fields: [userBId], references: [id], onDelete: Cascade)
+  /// `users.sessionVersion` de cada lado no momento da validação.
+  userAVersion Int
+  userBVersion Int
+  createdAt    DateTime  @default(now())
+  lastUsedAt   DateTime?
+
+  @@unique([userAId, userBId])
+  @@index([userBId])
+  @@map("user_account_links")
 }
 
 /// Preferencias pessoais do usuario (por-usuario, NAO por-organizacao).
@@ -1516,6 +1550,9 @@ enum CustomFieldType {
   URL
   EMAIL
   PHONE
+  /// Arquivo(s) enviados pelo lead (ex.: DocumentPicker de WhatsApp Flow).
+  /// Valor = JSON `[{ url, name, mimeType }]`; o front mostra o preview.
+  DOCUMENT
 }
 
 model ContactCustomFieldValue {
@@ -2547,6 +2584,8 @@ model ProductMessageTemplate {
   kind           ProductKind
   courseLevel    CourseLevel?
   content        String       @db.Text
+  /// Botões da mensagem do produto (ver docs/superpowers/specs/2026-11-30-botoes-mensagem-produto-design.md).
+  buttons        Json         @default("[]")
   active         Boolean      @default(true)
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
@@ -3263,6 +3302,8 @@ model Conversation {
   tabulationId String?
   tabulation   Tabulation? @relation(fields: [tabulationId], references: [id], onDelete: SetNull)
   automationSessionExpiryClaims AutomationSessionExpiryClaim[]
+  aiSimpleConversationState AISimpleConversationState?
+  aiSimpleTurnLogs          AISimpleTurnLog[]
 
   /// Identidade confirmada pela IA: entidade (contact/deal/company...), id do registro,
   /// referência amigável e campo/origem. Null enquanto não identificado.
@@ -3396,6 +3437,11 @@ model Message {
   /// Nullable: mensagens históricas (anteriores à feature) ficam sem vínculo.
   channelId        String?
   channelRef       Channel?                @relation(fields: [channelId], references: [id], onDelete: SetNull)
+  /// Produto enviado por esta mensagem (gatilho product_sent). Sem FK: o id é validado na org ao gravar.
+  productId        String?                 @map("product_id")
+  /// Código de rastreio (ref) invisível que o site põe no começo do texto
+  /// (WhatsApp Cloud API). Lido do texto cru no webhook; o `content` fica limpo.
+  siteRef          String?                 @map("site_ref")
   createdAt        DateTime                @default(now())
 
   favoritedBy FavoriteMessage[]
@@ -3435,6 +3481,9 @@ model Message {
   // Resolver de Flow inbound consulta por conversa + flow_token + template
   // — index dedicado evita scan em alta cardinalidade de mensagens.
   @@index([templateConfigId])
+  // (productId): o índice REAL é o PARCIAL "messages_product_id_idx"
+  // WHERE "product_id" IS NOT NULL, só no SQL da migration
+  // 20261202120000_message_product_id (o Prisma 6 não descreve parcial).
   @@map("messages")
 }
 
@@ -5487,6 +5536,8 @@ model AIAgentConfig {
   runs          AIAgentRun[]
   configAudits  AIAgentConfigAudit[]
   versions      AIAgentConfigVersion[]
+  aiSimpleConversationStates AISimpleConversationState[]
+  aiSimpleTurnLogs           AISimpleTurnLog[]
 
   @@index([organizationId])
   @@index([organizationId, active])
@@ -5794,6 +5845,10 @@ model AISimpleConversationState {
   createdAt                DateTime      @default(now())
   updatedAt                DateTime      @updatedAt
 
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  conversation Conversation       @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  agent        AIAgentConfig      @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
   @@index([organizationId])
   @@index([agentId])
   @@index([conversationId])
@@ -5823,11 +5878,67 @@ model AISimpleTurnLog {
   feedback          Json?
   createdAt         DateTime      @default(now())
 
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  conversation Conversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  agent        AIAgentConfig @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
   @@index([organizationId])
   @@index([conversationId])
   @@index([agentId])
   @@index([turnId])
   @@map("ai_simple_turn_logs")
+}
+
+/// Envio automático do agente v2: retomada pedida pelo cliente ("me manda
+/// amanhã", kind=scheduled) e passo de follow-up por etapa (kind=followup).
+/// Uma linha por envio, com chave única: a mensagem que saiu da agenda é
+/// reconhecida pelo id (`sentMessageId`), nunca pelo texto. SENDING parado
+/// vira FAILED — não volta a PENDING (no máximo uma vez). Índice único
+/// parcial (só na migration): no máximo um PENDING/SENDING por conversa e
+/// tipo (`ai_v2_scheduled_sends_one_open_idx`).
+model AIV2ScheduledSend {
+  id                  String    @id @default(cuid())
+  organizationId      String
+  conversationId      String
+  contactId           String
+  /// ai_agent_configs.id
+  agentId             String
+  agentUserId         String
+  /// scheduled | followup
+  kind                String
+  sequenceId          String?
+  /// Passo da régua; = nº de passos para o "no fim".
+  stepIndex           Int?
+  /// Mensagem do agente que ficou sem resposta e abriu a régua.
+  anchorMessageId     String?
+  anchorAt            DateTime?
+  dealId              String?
+  dealStageIdAtCreate String?
+  /// Hora final (já no horário permitido).
+  dueAt               DateTime
+  /// O que o cliente pediu, antes do ajuste.
+  requestedAt         DateTime?
+  reason              String?
+  resumeContext       String?
+  /// PENDING | SENDING | SENT | CANCELLED | SKIPPED | FAILED
+  status              String    @default("PENDING")
+  outcome             String?
+  /// text | template | action
+  sentVia             String?
+  templateName        String?
+  sentMessageId       String?
+  sentAt              DateTime?
+  cancelledAt         DateTime?
+  lastError           String?
+  idempotencyKey      String
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([status, dueAt])
+  @@index([conversationId, status])
+  @@index([agentId, createdAt])
+  @@map("ai_v2_scheduled_sends")
 }
 
 // ──────────────────────────────────────────────

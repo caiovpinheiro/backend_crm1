@@ -1,6 +1,7 @@
 import https from "node:https";
 
 import { getLogger } from "@/lib/logger";
+import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
 import { runtimeEnv } from "@/lib/runtime-env";
 
 const log = getLogger("mail");
@@ -114,6 +115,8 @@ export async function sendMail(input: {
   text: string;
   html: string;
 }): Promise<void> {
+  // Kill switch de envio proativo (E0.1). E-mail transacional não abre escopo.
+  await assertProactiveScopeAllowed("email");
   const user = runtimeEnv(smtpKey("USER"));
   const pass = runtimeEnv(smtpKey("PASS"));
   if (!user || !pass) {

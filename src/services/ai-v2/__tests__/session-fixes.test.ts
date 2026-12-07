@@ -6,7 +6,7 @@ import { guardV2Output, isCommonFieldValue } from "../output-guard";
 import { QUEUED_MESSAGE_DEFAULT, QUEUED_MESSAGE_OUTSIDE_HOURS, QUEUE_NOTICES, pickQueueNotice, queuedMessageFor } from "../queue-notice";
 import { mediaResendPlan, saysNotReceived } from "../sent-materials";
 import { trimUnsupportedSentences } from "../reply-trim";
-import { handoffExplanation } from "../no-source";
+import { explanationClosesTurn, handoffExplanation } from "../no-source";
 import { classifyReply } from "../reply-ending";
 import { humanRequestSubject } from "../action-policy";
 import type { V2AgentConfig } from "@/lib/ai-v2/types";
@@ -17,6 +17,17 @@ describe("transferência — um caminho só de mensagem", () => {
     expect(handoffExplanation("Vou te passar para a equipe.")).toBe("");
     expect(handoffExplanation("Claro! Vou encaminhar.")).toBe("");
     expect(handoffExplanation("Resposta do agente.")).toBe("");
+  });
+
+  it("anúncio no passado ou no presente também sai da explicação (a mensagem de transferência vem logo depois)", () => {
+    expect(handoffExplanation("Já chamei o time pra te ajudar com isso.")).toBe("");
+    expect(handoffExplanation("Entendi, já avisei a consultora.")).toBe("");
+    expect(handoffExplanation("Tô vendo isso aqui pra você.")).toBe("");
+    expect(handoffExplanation("Estou chamando alguém da equipe agora.")).toBe("");
+    expect(handoffExplanation("O boleto do mês já foi gerado no portal do aluno. Já passei pro time financeiro conferir o valor."))
+      .toBe("O boleto do mês já foi gerado no portal do aluno.");
+    // "passei" sem quem recebe não é transferência.
+    expect(handoffExplanation("Já passei o link do portal do aluno logo acima, tá bom?")).toBe("Já passei o link do portal do aluno logo acima, tá bom?");
     expect(handoffExplanation("A taxa é cobrada só na primeira entrega.\nO valor exato eu não tenho aqui.")).toBe("A taxa é cobrada só na primeira entrega.\nO valor exato eu não tenho aqui.");
   });
 
@@ -125,5 +136,19 @@ describe("corte — passos com emoji numérico", () => {
     const labeled = "Para trocar:\nPasso 1: Vá até a loja com a nota fiscal.\nPasso 2: Peça o reembolso em dinheiro na hora.\nPasso 3: Guarde o comprovante.";
     expect(trimUnsupportedSentences(labeled, ["Peça o reembolso em dinheiro na hora"])?.reply)
       .toBe("Para trocar:\nPasso 1: Vá até a loja com a nota fiscal.\nPasso 2: Guarde o comprovante.");
+  });
+});
+
+describe("aviso de transferência depois de resposta que já fecha", () => {
+  it("pergunta no fim ou confirmação de retorno fecham o turno; explicação comum não", () => {
+    expect(explanationClosesTurn("Você tem ENEM dos últimos 10 anos?")).toBe(true);
+    expect(explanationClosesTurn("Vale mostrar a proposta pra ele, combinado? 💙")).toBe(true);
+    expect(explanationClosesTurn("Anotei aqui e já te retorno por aqui.")).toBe(true);
+    expect(explanationClosesTurn("O boleto da taxa sai depois que você autoriza a matrícula.")).toBe(false);
+    // S06: promessa de retorno com outras palavras.
+    expect(explanationClosesTurn("Sinto muito pelo imprevisto, cuida de você primeiro. Eu vejo isso com você aqui.")).toBe(true);
+    expect(explanationClosesTurn("Anotei; a equipe te responde por aqui.")).toBe(true);
+    expect(explanationClosesTurn("Já já te chamam por aqui.")).toBe(true);
+    expect(explanationClosesTurn("Isso eu te confirmo aqui, tá.")).toBe(true);
   });
 });

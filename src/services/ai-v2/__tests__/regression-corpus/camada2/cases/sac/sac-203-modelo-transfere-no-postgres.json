@@ -1,0 +1,12 @@
+{
+  "id": "sac-203-modelo-transfere-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Modelo decide transferir (handoff=true) (Postgres real)",
+  "replays": "sac-003-modelo-transfere",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

@@ -416,7 +416,7 @@ export async function onInboundMessageForAi(
   // Mesmo sigilo dos comandos de teste: número não autorizado segue normal.
   // Webchat fica de fora: o telefone do visitante é digitado (não prova
   // que ele é o testador autorizado).
-  const { isV2ResetCommand } = await import("@/services/ai-v2/reset");
+  const { isV2ResetCommand, isV2ResetTotalCommand } = await import("@/services/ai-v2/reset");
   if (input.channel !== "webchat" && isV2ResetCommand(input.userMessage)) {
     const { handleV2ResetCommand } = await import("@/services/ai-v2/reset");
     const consumed = await handleV2ResetCommand({
@@ -424,6 +424,7 @@ export async function onInboundMessageForAi(
       contactId: input.contactId,
       messageId: input.messageId,
       channel: input.channel,
+      total: isV2ResetTotalCommand(input.userMessage),
     }).catch((err) => {
       log.error({ err }, "[ai-v2] #reset falhou");
       return false;
@@ -808,6 +809,106 @@ export async function requeueTurnForAssignee(turnId: string): Promise<string | n
   });
   logTurn("requeued_for_assignee", { turnId: created.id, fromTurnId: turnId, conversationId: t.conversationId });
   return created.id;
+}
+
+/** Teto de bolhas sem resposta juntadas num turno disparado fora do inbound. */
+const UNANSWERED_INBOUND_LIMIT = 10;
+
+function turnChannelOf(ch: { type?: string | null; provider?: string | null } | null | undefined): TurnChannel {
+  if (ch?.provider === "BAILEYS_MD") return "baileys";
+  if (ch?.type === "WEBCHAT") return "webchat";
+  if (ch?.type === "INSTAGRAM" || ch?.type === "FACEBOOK") return "messaging";
+  return "meta";
+}
+
+/**
+ * Faz o responsável IA da conversa responder agora as mensagens do cliente
+ * que ainda não tiveram resposta (as que chegaram depois da última saída
+ * pública), sem esperar a próxima mensagem. Usa o mesmo caminho do inbound:
+ * `appendToOpenTurn` (mesma janela de espera; bolha que já está no turno
+ * aberto não entra de novo) + fast path + sweeper. Não abre turno quando
+ * nada ficou sem resposta, quando um turno em execução já leva essas
+ * mensagens ou quando o contato está fora da lista permitida para IA.
+ * Devolve o id do turno; null quando não enfileirou.
+ */
+export async function enqueueTurnForUnansweredInbound(
+  conversationId: string,
+): Promise<string | null> {
+  const conv = await prisma.conversation.findUnique({
+    where: { id: conversationId },
+    select: { id: true, contactId: true, channelRef: { select: { type: true, provider: true } } },
+  });
+  if (!conv?.contactId) {
+    logTurn("unanswered_skip_no_conversation", { conversationId });
+    return null;
+  }
+  const contactId = conv.contactId;
+
+  try {
+    if (!(await isContactAllowedForAi(contactId))) {
+      logTurn("unanswered_skip_allowlist", { conversationId, contactId });
+      return null;
+    }
+  } catch (e) {
+    log.error({ err: e }, "[ai-turn] phone allowlist check failed — blocking");
+    return null;
+  }
+
+  const lastOut = await prisma.message.findFirst({
+    where: { conversationId, direction: "out", isPrivate: false, messageType: { not: "note" } },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true },
+  });
+  const inbound = await prisma.message.findMany({
+    where: {
+      conversationId,
+      direction: "in",
+      authorType: "human",
+      messageType: { not: "note" },
+      ...(lastOut ? { createdAt: { gt: lastOut.createdAt } } : {}),
+    },
+    orderBy: { createdAt: "desc" },
+    take: UNANSWERED_INBOUND_LIMIT,
+    select: { id: true },
+  });
+  const ids = inbound.map((m) => m.id).reverse();
+  if (ids.length === 0) {
+    logTurn("unanswered_skip_none", { conversationId });
+    return null;
+  }
+
+  // Turno já em execução com essas mensagens: a resposta vem dele.
+  const processing = await prisma.conversationTurn.findMany({
+    where: { conversationId, status: "PROCESSING" },
+    select: { id: true, messageIds: true },
+  });
+  const inFlight = processing.find((t) => readMessageIds(t.messageIds).some((id) => ids.includes(id)));
+  if (inFlight) {
+    logTurn("unanswered_skip_in_flight", { conversationId, turnId: inFlight.id });
+    return null;
+  }
+
+  let appended: AppendResult | null = null;
+  for (const messageId of ids) {
+    appended = await appendToOpenTurn({
+      conversationId,
+      contactId,
+      messageId,
+      userMessage: "",
+      channel: turnChannelOf(conv.channelRef),
+    });
+    if (!appended) return null;
+  }
+  if (!appended) return null;
+
+  logTurn("unanswered_enqueued", { conversationId, turnId: appended.turnId, messageCount: ids.length });
+  armFastPath(appended.turnId, appended.dueAt);
+  void import("@/services/ai/turn-sweeper")
+    .then(({ startAiTurnSweeper }) => startAiTurnSweeper({ force: true }))
+    .catch(() => {
+      /* fast path + cron cobrem */
+    });
+  return appended.turnId;
 }
 
 /** Turno que esperou o anterior terminar: despacha agora. */

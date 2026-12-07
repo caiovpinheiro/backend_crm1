@@ -239,3 +239,34 @@ export function formatWhatsappFlowResponse(nfm: Record<string, unknown>): string
   // campos chegavam truncados em produção.
   return full.length > 2000 ? `${full.slice(0, 2000)}…` : full;
 }
+
+/**
+ * Impressão digital de uma resposta de Flow pelos VALORES (não pelas chaves).
+ *
+ * A mesma submissão já chegou ao CRM como duas mensagens da Meta, com wamid e
+ * nomes de campo diferentes (`name` × `nome_completo`) e os mesmos valores —
+ * o operador via o formulário duas vezes. Comparar só os valores, na mesma
+ * forma em que aparecem no card (`cleanFlowFieldValue`), pega a cópia.
+ * `null` quando há poucos valores para afirmar que é a mesma resposta.
+ */
+export function flowResponseFingerprint(payload: Record<string, unknown>): string | null {
+  const values = Object.values(payload)
+    .map((v) => cleanFlowFieldValue(v).trim().toLowerCase())
+    .filter((v) => v && v !== "—");
+  if (values.length < 2) return null;
+  return values.sort().join("\u0001");
+}
+
+/** Mesma impressão digital, a partir do texto gravado por `formatWhatsappFlowResponse`. */
+export function flowResponseFingerprintFromContent(content: string): string | null {
+  if (!/resposta do formul[aá]rio/i.test(content.split("\n")[0] ?? "")) return null;
+  if (content.endsWith("…")) return null; // truncado: não dá para comparar
+  const values = content
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith("↳"))
+    .map((l) => l.replace(/^↳\s*/, "").trim().toLowerCase())
+    .filter((v) => v && v !== "—");
+  if (values.length < 2) return null;
+  return values.sort().join("\u0001");
+}

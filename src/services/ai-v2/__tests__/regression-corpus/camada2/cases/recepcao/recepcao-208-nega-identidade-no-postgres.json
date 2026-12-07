@@ -1,0 +1,12 @@
+{
+  "id": "recepcao-208-nega-identidade-no-postgres",
+  "layer": 2,
+  "operation": "recepcao",
+  "title": "Cliente nega ser o titular do cadastro (Postgres real)",
+  "replays": "recepcao-008-nega-identidade",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

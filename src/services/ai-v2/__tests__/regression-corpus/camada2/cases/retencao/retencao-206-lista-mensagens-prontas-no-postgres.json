@@ -1,0 +1,12 @@
+{
+  "id": "retencao-206-lista-mensagens-prontas-no-postgres",
+  "layer": 2,
+  "operation": "retencao",
+  "title": "Modelo consulta as mensagens prontas antes de responder (Postgres real)",
+  "replays": "retencao-006-lista-mensagens-prontas",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

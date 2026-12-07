@@ -5,6 +5,7 @@ import { authenticateApiRequest, runWithApiUserContext } from "@/lib/api-auth";
 import { createActivity, getActivities, isValidActivityType } from "@/services/activities";
 import { departmentTasksWhere, getTaskVisibility } from "@/services/task-visibility";
 import { createDealEvent } from "@/services/deals";
+import { notifyActivityCreated } from "@/services/automation-triggers";
 import { logEvent } from "@/services/activity-log";
 import { getLogger } from "@/lib/logger";
 
@@ -189,6 +190,9 @@ export async function POST(request: Request) {
           activityType: b.type,
           title: b.title,
         }).catch(() => {});
+        void notifyActivityCreated({
+          activity: { ...activity, dealId: resolvedDealId },
+        });
       } else {
         // Tarefa criada ligada só a contato (ou solta) — também loga.
         void logEvent({

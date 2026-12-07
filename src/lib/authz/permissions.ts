@@ -151,6 +151,13 @@ export const PERMISSION_CATALOG: ResourceDef[] = [
       { action: "create", label: "Criar agente IA" },
       { action: "edit", label: "Editar prompt / ferramentas / conhecimento" },
       { action: "delete", label: "Excluir agente IA", destructive: true },
+      {
+        action: "publish_break_glass",
+        label: "Quebra de vidro na publicação de agente IA",
+        description:
+          "Publicar com problemas de configuração que bloqueiam, por motivo registrado e prazo curto. Não contorna problema crítico (outra organização, formato inválido).",
+        destructive: true,
+      },
     ],
   },
   {
@@ -338,6 +345,13 @@ export const PERMISSION_CATALOG: ResourceDef[] = [
       { action: "groups", label: "Grupos e filas (Fase 3)" },
       { action: "security", label: "Segurança / RBAC avançado" },
       { action: "email", label: "E-mail / relay SMTP (smarthost)" },
+      {
+        action: "proactive_sends",
+        label: "Parar envios proativos (kill switch)",
+        description:
+          "Para e retoma todo envio proativo da organização (agenda, inatividade, automação, campanha, agendadas, API). Fica na trilha de auditoria.",
+        destructive: true,
+      },
     ],
   },
   {

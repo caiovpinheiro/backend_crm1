@@ -608,6 +608,25 @@ function validateTeamClosures(c: V2AgentConfig, now: Date, add: (f: Omit<Validat
   });
 }
 
+/** Distribuição do departamento e "o que transferir": opção que nunca é usada. */
+function validateDepartmentHandoff(c: V2AgentConfig, add: (f: Omit<ValidationFinding, "agentId">) => void): void {
+  const h = c.handoff;
+  if (!h) return;
+  const mode = h.departmentDistribution ?? "org";
+  const scope = h.transferScope ?? "follow_department";
+  if (h.leads?.enabled && mode !== "org") {
+    add({ code: "distribuicao_departamento_com_leads", severity: "avisa", path: "handoff.departmentDistribution", message: `Distribuição por leads está ligada: a opção "${mode === "department" ? "distribuir no departamento" : "só marcar o departamento"}" não vale neste agente.` });
+  }
+  if (mode === "tag_only" && scope === "conversation_only" && !h.leads?.enabled) {
+    add({ code: "so_conversa_sem_distribuicao", severity: "avisa", path: "handoff.transferScope", message: "Só marcar o departamento não distribui nada: \"só a conversa\" não muda o que acontece com o negócio." });
+  }
+  const dests: V2Destination[] = [h.defaultDestination, ...((c.themes ?? []).map((t) => t.handoffDestination).filter(Boolean) as V2Destination[])];
+  const anyDepartment = dests.some((d) => d?.type === "department");
+  if ((mode !== "org" || scope !== "follow_department") && !anyDepartment) {
+    add({ code: "distribuicao_departamento_sem_departamento", severity: "avisa", path: "handoff.departmentDistribution", message: "A distribuição do departamento e o \"o que transferir\" só valem quando o destino é um departamento, e nenhum destino deste agente é." });
+  }
+}
+
 /** Lembretes antes de encerrar: o que sai depois do encerramento nunca é enviado. */
 function validateFollowUps(c: V2AgentConfig, add: (f: Omit<ValidationFinding, "agentId">) => void): void {
   const cfg = c.inactivity;
@@ -616,6 +635,56 @@ function validateFollowUps(c: V2AgentConfig, add: (f: Omit<ValidationFinding, "a
   (cfg.followUps ?? []).forEach((s, i) => {
     if (closeAfter > 0 && s.after >= closeAfter) {
       add({ code: "lembrete_depois_do_encerramento", severity: "avisa", path: `inactivity.followUps[${i}]`, message: `Lembrete ${i + 1} sai em ${s.after} min, mas a conversa encerra em ${closeAfter} min: ele nunca é enviado.` });
+    }
+  });
+}
+
+/** Retomada agendada e réguas de follow-up: o que nunca sai ou só a primeira régua usa. */
+/** Vocabulário do negócio: categoria sem termo não filtra nada; termo em duas categorias fica com a primeira. */
+function validateVocabulary(c: V2AgentConfig, add: (f: Omit<ValidationFinding, "agentId">) => void): void {
+  (c.vocabulary?.productIgnoreWords ?? []).forEach((w, i) => {
+    if (/\s/.test(w.trim())) add({ code: "palavra_ignorada_composta", severity: "avisa", path: `vocabulary.productIgnoreWords[${i}]`, message: `${q(w)} tem mais de uma palavra: a busca compara palavra por palavra, então este item não vale. Separe em itens.`, evidence: w });
+  });
+  const cats = c.vocabulary?.productCategories ?? [];
+  const owner = new Map<string, string>();
+  cats.forEach((cat, i) => {
+    const path = `vocabulary.productCategories[${i}]`;
+    if ((cat.terms ?? []).length === 0) {
+      add({ code: "categoria_sem_termo", severity: "avisa", path: `${path}.terms`, message: `Categoria ${q(cat.name)} sem termos: o motor não reconhece quando a pessoa pede essa categoria.` });
+    }
+    for (const t of cat.terms ?? []) {
+      const k = t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+      const prev = owner.get(k);
+      if (prev && prev !== cat.name) add({ code: "termo_em_duas_categorias", severity: "avisa", path: `${path}.terms`, message: `O termo ${q(t)} está em ${q(prev)} e em ${q(cat.name)}: vale a primeira da lista.`, evidence: t });
+      else owner.set(k, cat.name);
+    }
+  });
+}
+
+function validateAgenda(c: V2AgentConfig, add: (f: Omit<ValidationFinding, "agentId">) => void): void {
+  const hasTemplates = (c.autoSend?.templates ?? []).length > 0 || c.autoSend?.autoPickTemplates !== false;
+  if (c.scheduling?.enabled && !hasTemplates) {
+    add({ code: "retomada_sem_modelo", severity: "avisa", path: "autoSend.templates", message: "Retomada agendada ligada sem modelo da Meta e com a escolha automática desligada: retomada que cair fora das 24 h não sai (vira tarefa, transferência ou só registro, conforme Envios automáticos)." });
+  }
+  const seenStage = new Map<string, string>();
+  (c.followUpSequences ?? []).forEach((seq, i) => {
+    const path = `followUpSequences[${i}]`;
+    const name = seq.name?.trim() || `régua ${i + 1}`;
+    if (seq.enabled === false) return;
+    if ((seq.dealStages ?? []).length === 0) add({ code: "regua_sem_etapa", severity: "avisa", path: `${path}.dealStages`, message: `Follow-up ${q(name)} sem etapa: nunca começa.` });
+    if ((seq.steps ?? []).length === 0) add({ code: "regua_sem_passo", severity: "avisa", path: `${path}.steps`, message: `Follow-up ${q(name)} sem passos: nada é enviado.` });
+    (seq.steps ?? []).forEach((st, si) => {
+      if (st.after >= 24 * 60 && (st.templates ?? []).length === 0 && !hasTemplates) {
+        add({ code: "regua_passo_sem_modelo", severity: "avisa", path: `${path}.steps[${si}]`, message: `Passo ${si + 1} de ${q(name)} sai depois de 24 h sem modelo da Meta: em canal oficial ele não é enviado.` });
+      }
+    });
+    const end = seq.onEnd;
+    if (end?.action === "move_stage" && !end.stageId) add({ code: "regua_fim_sem_etapa", severity: "avisa", path: `${path}.onEnd.stageId`, message: `No fim de ${q(name)}: mover de etapa sem etapa escolhida — nada acontece.` });
+    if (end?.action === "add_tag" && !end.tag) add({ code: "regua_fim_sem_etiqueta", severity: "avisa", path: `${path}.onEnd.tag`, message: `No fim de ${q(name)}: etiquetar sem etiqueta escolhida — nada acontece.` });
+    for (const st of seq.dealStages ?? []) {
+      const prev = seenStage.get(st);
+      if (prev) add({ code: "regua_etapa_repetida", severity: "avisa", path: `${path}.dealStages`, message: `A etapa já está no follow-up ${q(prev)}: vale só o primeiro da lista.`, evidence: st });
+      else seenStage.set(st, name);
     }
   });
 }
@@ -853,6 +922,9 @@ export function validateAgentConfig(agentId: string, data: ConfigValidationData)
   validateNotices(agent.config, data.now ?? new Date(), add);
   validateTeamClosures(agent.config, data.now ?? new Date(), add);
   validateFollowUps(agent.config, add);
+  validateDepartmentHandoff(agent.config, add);
+  validateAgenda(agent.config, add);
+  validateVocabulary(agent.config, add);
   validateFields(agent.config, add);
   validateTabulation(agent.config, data, add);
   validateAutomations(data, add);

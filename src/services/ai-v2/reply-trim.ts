@@ -182,7 +182,8 @@ const QUESTION_STOP = new Set([
   "fazer", "pode", "posso", "consigo", "tenho", "fica", "ficar", "seria", "estou", "sera", "caso", "certo", "obrigado", "obrigada",
 ]);
 
-function contentStems(text: string): string[] {
+/** Palavras de conteúdo de uma pergunta (4+ letras, sem as que só ligam a frase). */
+export function contentStems(text: string): string[] {
   return norm(text)
     .replace(/\[[^\]]*\]:?/g, " ")
     .split(/[^\p{L}\p{N}]+/u)
@@ -205,6 +206,26 @@ export function trimDroppedTheAnswer(question: string, original: string, trimmed
   return hits(original) >= 2 && hits(trimmed) === 0;
 }
 
+/**
+ * Mensagem com várias perguntas ("quanto é, é presencial, tem estágio, quando
+ * começa…?"): o corte tirou a única parte da resposta que tratava de uma
+ * delas. Melhor reescrever (que diz em meia frase que o ponto depende ou não
+ * tem aqui) do que mandar o resto com a pergunta em silêncio (GER-06, 27/11).
+ */
+export function trimDroppedAPart(question: string, original: string, trimmed: string): boolean {
+  const parts = question
+    .split(/[?;,]|\s+e\s+(?=(?:d[áa]|tem|quando|qual|quanto|como|onde|[ée]|posso|pode)(?![\p{L}]))/iu)
+    .map((p) => [...new Set(contentStems(p))])
+    .filter((stems) => stems.length > 0);
+  if (parts.length < 2) return false;
+  const hit = (stems: string[], text: string) => {
+    const words = contentStems(text);
+    // "presencial" × "semipresencial": a palavra dentro da outra também conta.
+    return stems.some((w) => words.some((x) => sameWordStem(w, x) || (w.length >= 6 && x.includes(w))));
+  };
+  return parts.some((stems) => hit(stems, original) && !hit(stems, trimmed));
+}
+
 const WRAP_CHARS = "*_~`\"“”";
 const OPENER: Record<string, string> = { "”": "“" };
 const CLOSER: Record<string, string> = { "“": "”" };
@@ -222,12 +243,26 @@ function unmatchedWrap(span: string, open: string, close: string): boolean {
  */
 function removeSpan(unitText: string, flagged: string): string | null {
   const f = norm(flagged);
-  if (contentWords(flagged).length < 4) return null;
+  const words = contentWords(flagged).length;
+  if (words < 2) return null;
   const { folded, map } = foldChars(unitText);
   const idx = folded.indexOf(f);
   if (idx < 0) return null;
   let start = map[idx];
   let end = map[idx + f.length - 1] + 1;
+  // Oração curta (2–3 palavras de conteúdo) só sai inteira, entre limites de
+  // oração: começo da frase (ou só o conector antes dela), vírgula, ponto e
+  // vírgula, travessão ou " e "/" mas " dos dois lados. "Seu cadastro foi
+  // aprovado e a entrega leva até 48 horas" perdia a frase toda.
+  if (words < 4) {
+    const before = unitText.slice(0, start);
+    const after = unitText.slice(end);
+    const leadConnector = LEAD_CONNECTOR.test(before);
+    const boundaryBefore = !/\p{L}/u.test(before) || leadConnector || /[,;—–]\s*$/.test(before) || /\s(?:e|mas)\s+$/i.test(before);
+    const boundaryAfter = /^\s*(?:[,;.!?—–]|$|(?:e|mas|por[ée]m)\s)/i.test(after);
+    if (!boundaryBefore || !boundaryAfter) return null;
+    if (leadConnector) start = before.search(/\S/);
+  }
   // Negrito/itálico/aspas ficam fora da busca: o fechamento ("*1º de outubro*")
   // ficava para trás e a resposta saía com "*;" solto.
   while (end < unitText.length && WRAP_CHARS.includes(unitText[end]) && unmatchedWrap(unitText.slice(start, end), OPENER[unitText[end]] ?? unitText[end], unitText[end])) end += 1;
@@ -273,6 +308,9 @@ function removeSpan(unitText: string, flagged: string): string | null {
   return rest;
 }
 
+/** Só o conector antes do trecho, no começo da frase ("Como <trecho>, …"): sai junto. */
+const LEAD_CONNECTOR = /^\s*(?:como|j[áa] que|uma vez que|visto que|dado que|pois|porque|e|mas)\s+$/i;
+
 /** O que sobrou ainda responde: tamanho mínimo e ao menos uma frase de conteúdo. */
 function stillAnswers(units: Unit[]): boolean {
   const text = units.map((u) => u.text).join(" ");
@@ -284,6 +322,27 @@ function firstLine(text: string): string {
   return text.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? "";
 }
 
+const CONDITION_START = /^(?:se|caso|quando)\s/i;
+
+/**
+ * A abertura nova é a condição que estava no meio da primeira frase original,
+ * com a consequência junto ("Como X, se pagar no boleto, compensa em até 48
+ * horas." → "Se pagar no boleto, compensa em até 48 horas."): saiu só a
+ * oração da frente, a frase fica de pé. Diferente de "Se aparecer…" que era
+ * uma frase própria depois de outra cortada.
+ */
+function carvedCondition(first: string, firstOriginal: string): boolean {
+  if (!CONDITION_START.test(first)) return false;
+  const sentence = first.split(SENTENCE_BOUNDARY)[0].replace(/[\s.!?]+$/, "");
+  if (!standaloneClause(sentence)) return false;
+  const n = norm(sentence);
+  return firstOriginal.split(SENTENCE_BOUNDARY).some((unit) => {
+    const u = norm(unit);
+    const at = u.indexOf(n);
+    return at > 0 && /[,;—–]\s*$/.test(u.slice(0, at));
+  });
+}
+
 /**
  * A versão cortada ficou mutilada: começa por condição/continuação que o
  * original não tinha, começa por passo de lista sem a abertura, ou perdeu um
@@ -292,7 +351,7 @@ function firstLine(text: string): string {
 export function isMutilated(original: string, trimmed: string, flagged: string[] = []): boolean {
   const first = firstLine(trimmed);
   const firstOriginal = firstLine(original);
-  if (CONTINUATION_START.test(first) && !CONTINUATION_START.test(firstOriginal)) return true;
+  if (CONTINUATION_START.test(first) && !CONTINUATION_START.test(firstOriginal) && !carvedCondition(first, firstOriginal)) return true;
   if (LIST_ITEM.test(first) && !LIST_ITEM.test(firstOriginal)) return true;
   const flaggedUrls = new Set(flagged.flatMap((f) => f.match(URL_RE) ?? []));
   const kept = new Set(trimmed.match(URL_RE) ?? []);

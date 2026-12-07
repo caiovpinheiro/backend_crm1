@@ -86,6 +86,16 @@ beforeEach(() => {
   }));
 });
 
+describe("confirmação de comando com a última saída de uma pessoa (#reset, 28/11)", () => {
+  it("bypassAssigneeCheck sozinho continua barrando; com bypassHumanReplyGuard a confirmação sai", async () => {
+    h.messageFindFirst.mockResolvedValue({ authorType: "human" });
+    const blocked = await sendAgentMessage({ ...BASE, autonomyMode: "AUTONOMOUS", bypassAssigneeCheck: true });
+    expect(blocked).toEqual({ status: "skipped", reason: "human_last_outbound" });
+    const sent = await sendAgentMessage({ ...BASE, autonomyMode: "AUTONOMOUS", bypassAssigneeCheck: true, bypassHumanReplyGuard: true, bypassDuplicateGuard: true });
+    expect(sent).toEqual({ status: "sent", messageId: "msg-out-1" });
+  });
+});
+
 describe("sendAgentMessage × webchat", () => {
   it("AUTONOMOUS: grava a resposta para o widget (out, sent, bot) e não chama a Meta", async () => {
     const res = await sendAgentMessage({ ...BASE, autonomyMode: "AUTONOMOUS" });

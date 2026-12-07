@@ -1,0 +1,12 @@
+{
+  "id": "sac-217-consulta-vazia-transfere-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Consulta sem resultado e valor sem fonte: reescrita insiste e o motor transfere (Postgres real)",
+  "replays": "sac-017-consulta-vazia-transfere",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

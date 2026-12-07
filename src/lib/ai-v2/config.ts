@@ -48,6 +48,55 @@ const productPolicySchema = z.object({
   priceChannel: optionalText,
 });
 
+/** Lista de termos: só texto, sem vazio nem repetido (sem diferenciar maiúscula), até 200. */
+const termListSchema = z.preprocess(
+  (v) => {
+    if (!Array.isArray(v)) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of v) {
+      if (typeof raw !== "string") continue;
+      const t = raw.trim().slice(0, 80);
+      const k = t.toLowerCase();
+      if (!t || seen.has(k)) continue;
+      seen.add(k);
+      out.push(t);
+    }
+    return out.slice(0, 200);
+  },
+  z.array(z.string()),
+);
+
+/**
+ * Vocabulário do negócio (ver V2Vocabulary). Tudo vazio = motor neutro.
+ * Cada campo se conserta sozinho (item inválido sai, nome longo é cortado):
+ * um campo ruim nunca apaga o vocabulário inteiro.
+ */
+const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const vocabularySchema = z.preprocess(
+  (v) => (isPlainObject(v) ? v : undefined),
+  z.object({
+    productIgnoreWords: termListSchema,
+    productCategories: z.preprocess(
+      (v) => (Array.isArray(v)
+        ? v
+            .filter((c): c is Record<string, unknown> => isPlainObject(c) && typeof c.name === "string" && c.name.trim() !== "")
+            .map((c) => ({ name: String(c.name).trim().slice(0, 80), terms: c.terms }))
+            .slice(0, 20)
+        : []),
+      z.array(z.object({ name: z.string(), terms: termListSchema })),
+    ),
+    priceTerms: termListSchema,
+    conditionTerms: termListSchema,
+    verifiableTerms: termListSchema,
+    cardEquivalents: z.preprocess(
+      (v) => (Array.isArray(v) ? v.filter(Array.isArray).slice(0, 50) : []),
+      z.array(termListSchema),
+    ).transform((groups) => groups.filter((g) => g.length >= 2)),
+    processSteps: termListSchema,
+  }).optional(),
+);
+
 const fieldConfigSchema = z.object({
   key: z.string(),
   label: z.string().optional(),
@@ -242,6 +291,71 @@ const inactivitySchema = z.object({
   followUps: followUpStepsSchema.optional(),
 }).optional();
 
+/** Modelo da Meta para envio automático fora das 24 h. */
+const autoSendTemplateSchema = z.object({
+  name: z.string().trim().min(1),
+  language: optionalText,
+  variables: z.array(z.string()).max(10).optional(),
+  purpose: optionalText,
+});
+
+const autoSendTemplatesSchema = z.preprocess(
+  (v) => (Array.isArray(v) ? v.filter((t) => t && typeof t === "object" && typeof (t as { name?: unknown }).name === "string" && (t as { name: string }).name.trim()).slice(0, 10) : undefined),
+  z.array(autoSendTemplateSchema).optional(),
+);
+
+/** Regras comuns dos envios automáticos. Sem a chave: nada muda. */
+const autoSendSchema = z.object({
+  sendWindow: z.array(z.object({
+    day: z.number().int().min(0).max(6),
+    start: z.string(),
+    end: z.string(),
+  })).max(21).optional(),
+  maxPerDay: z.coerce.number().int().min(1).max(5).optional().default(2),
+  templates: autoSendTemplatesSchema,
+  autoPickTemplates: z.boolean().optional().default(true),
+  noTemplate: z.enum(["task", "handoff", "skip"]).optional().default("task"),
+  optOutTerms: z.array(z.string()).max(30).optional(),
+  optOutDays: z.coerce.number().int().min(1).max(365).optional().default(30),
+}).optional();
+
+const schedulingSchema = z.object({
+  enabled: z.boolean().optional().default(false),
+  maxDaysAhead: z.coerce.number().int().min(1).max(30).optional().default(7),
+  laterDefaultHours: z.coerce.number().int().min(1).max(24).optional().default(3),
+  fallbackMessage: optionalText,
+  stopOnStageChange: z.boolean().optional().default(false),
+}).optional();
+
+/** Réguas de follow-up por etapa: até 10, cada uma com até 5 passos. */
+const followUpSequencesSchema = z.preprocess(
+  (v) => (Array.isArray(v) ? v.filter((s) => s && typeof s === "object").slice(0, 10) : undefined),
+  z.array(z.object({
+    id: z.string().trim().min(1),
+    name: z.string().optional().default(""),
+    enabled: z.boolean().optional().default(true),
+    dealStages: z.array(z.string()).optional().default([]),
+    steps: z.preprocess(
+      (v) => (Array.isArray(v) ? v.filter((s) => s && typeof s === "object" && Number((s as { after?: unknown }).after) > 0).slice(0, 5) : []),
+      z.array(z.object({
+        after: z.coerce.number().int().min(10).max(60 * 24 * 30),
+        mode: z.enum(["fixed", "generated"]).optional().default("fixed"),
+        message: optionalText,
+        templates: autoSendTemplatesSchema,
+      })),
+    ),
+    stopOnStageChange: z.boolean().optional().default(true),
+    onEnd: z.object({
+      action: z.enum(["none", "close", "handoff", "move_stage", "add_tag"]).optional().default("none"),
+      after: z.coerce.number().int().min(10).max(60 * 24 * 30).optional(),
+      stageId: optionalText,
+      tag: optionalText,
+      destination: destinationSchema.optional(),
+      message: optionalText,
+    }).optional(),
+  })).optional(),
+);
+
 // Réguas de similaridade são opções com nome; os números ficam no motor
 // (services/ai-v2/similarity-presets).
 const themeRecognitionSchema = z.object({
@@ -422,6 +536,9 @@ export const v2AgentConfigSchema = z.object({
       roleIds: z.array(z.string()).optional(),
       userIds: z.array(z.string()).optional(),
     }).optional(),
+    /** Valor desconhecido volta ao padrão em vez de derrubar a leitura da config. */
+    departmentDistribution: z.enum(["org", "department", "tag_only"]).optional().catch(undefined),
+    transferScope: z.enum(["follow_department", "conversation_only"]).optional().catch(undefined),
   }).optional().default({
     defaultDestination: { type: "department" } as V2Destination,
     message: "Vou transferir para um atendente.",
@@ -579,7 +696,11 @@ export const v2AgentConfigSchema = z.object({
    * e continua a partir dessa resposta. Desligado: não busca esse texto.
    */
   useDispatchText: z.boolean().optional().default(false),
+  vocabulary: vocabularySchema,
   inactivity: inactivitySchema,
+  autoSend: autoSendSchema,
+  scheduling: schedulingSchema,
+  followUpSequences: followUpSequencesSchema,
   tabulation: tabulationSchema,
   themeRecognition: themeRecognitionSchema,
   knowledgeSearch: z.object({ preset: z.enum(["all", "related", "close"]).optional() }).optional(),

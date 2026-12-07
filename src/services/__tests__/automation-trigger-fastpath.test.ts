@@ -333,3 +333,40 @@ describe("fireTrigger fast-path", () => {
     expect(enqueueAutomation).not.toHaveBeenCalled();
   });
 });
+
+describe("fireTrigger ignora a automação de origem", () => {
+  const two = [
+    { id: "a1", name: "A1", triggerType: "custom_field_filled", triggerConfig: {} },
+    { id: "a2", name: "A2", triggerType: "custom_field_filled", triggerConfig: {} },
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetTriggerExistenceCachesForTests();
+    resetWebhookExistsCacheForTests();
+    prismaMock.integrationWebhook.findFirst.mockResolvedValue(null);
+    prismaMock.automation.findFirst.mockResolvedValue({ id: "a1" });
+    prismaMock.automation.findMany.mockResolvedValue(two);
+    prismaMock.automationContext.findFirst.mockResolvedValue(null);
+    prismaMock.deal.findFirst.mockResolvedValue(null);
+  });
+
+  it("com sourceAutomationId = a1 enfileira só a2", async () => {
+    await fireTrigger("custom_field_filled", {
+      contactId: "c1",
+      dealId: "d1",
+      data: { entity: "deal", field: "f", sourceAutomationId: "a1" },
+    });
+    expect(enqueueAutomation).toHaveBeenCalledTimes(1);
+    expect(enqueueAutomation).toHaveBeenCalledWith("a2", expect.anything());
+  });
+
+  it("sem sourceAutomationId enfileira as duas", async () => {
+    await fireTrigger("custom_field_filled", {
+      contactId: "c1",
+      dealId: "d1",
+      data: { entity: "deal", field: "f" },
+    });
+    expect(enqueueAutomation).toHaveBeenCalledTimes(2);
+  });
+});

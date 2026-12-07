@@ -24,6 +24,10 @@ import { Prisma } from "@prisma/client";
 import { getLogger } from "@/lib/logger";
 import { prisma, type ScopedTx } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
+import {
+  notifyCustomFieldsFilled,
+  watchesFilledFields,
+} from "@/services/custom-field-filled-trigger";
 import { publishContactUpdated, publishConversationUpdated } from "@/lib/realtime-events";
 import {
   findContactByWebchatIdentity,
@@ -231,12 +235,26 @@ async function writeMappedAttributes(
   });
   const valid = new Set(fields.map((f) => f.id));
   let written = 0;
+  // Valor anterior só para o gatilho `custom_field_filled`, se houver automação.
+  const watch = valid.size > 0 && (await watchesFilledFields());
   for (const v of values) {
     if (!valid.has(v.customFieldId)) continue;
+    const previous = watch
+      ? await prisma.contactCustomFieldValue.findUnique({
+          where: { contactId_customFieldId: { contactId, customFieldId: v.customFieldId } },
+          select: { value: true },
+        })
+      : null;
     await prisma.contactCustomFieldValue.upsert({
       where: { contactId_customFieldId: { contactId, customFieldId: v.customFieldId } },
       create: withOrgFromCtx({ contactId, customFieldId: v.customFieldId, value: v.value }),
       update: { value: v.value },
+    });
+    if (watch) void notifyCustomFieldsFilled({
+      entity: "contact",
+      entityId: contactId,
+      previous: [{ fieldId: v.customFieldId, value: previous?.value ?? null }],
+      next: [{ fieldId: v.customFieldId, value: v.value }],
     });
     written++;
   }

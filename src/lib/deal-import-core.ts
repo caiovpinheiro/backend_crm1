@@ -321,7 +321,9 @@ async function applyDealCustomFields(
     if (raw) values.push({ fieldId, value: raw });
   }
   if (values.length > 0) {
-    await upsertDealCustomFieldValues(dealId, values);
+    await upsertDealCustomFieldValues(dealId, values, {
+      skipFilledTrigger: true, // importação não dispara custom_field_filled
+    });
   }
 }
 

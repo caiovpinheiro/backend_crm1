@@ -530,3 +530,46 @@ describe("7. mensagens x configuração", () => {
     expect(find(data({ agents: [agent("a", { config: { channelIds: ["ch-1"] } })] }), "checagem_modelo_desligada")).toHaveLength(0);
   });
 });
+
+describe("vocabulário do negócio", () => {
+  it("sem vocabulário, nenhum achado; categoria sem termo e termo repetido avisam", () => {
+    expect(codes(data({ agents: [agent("a", { config: { channelIds: ["ch-1"] } })] }))).toEqual([]);
+    const d = data({
+      agents: [agent("a", {
+        config: {
+          channelIds: ["ch-1"],
+          vocabulary: { productCategories: [{ name: "Premium", terms: ["vip", "Plus"] }, { name: "Básico", terms: ["plus"] }, { name: "Avulso", terms: [] }] },
+        },
+      })],
+    });
+    expect(find(d, "termo_em_duas_categorias")).toHaveLength(1);
+    expect(find(d, "categoria_sem_termo")).toHaveLength(1);
+    expect(find(d, "categoria_sem_termo")[0].severity).toBe("avisa");
+    const d2 = data({ agents: [agent("a", { config: { channelIds: ["ch-1"], vocabulary: { productIgnoreWords: ["plano", "segunda via"] } } })] });
+    expect(find(d2, "palavra_ignorada_composta").map((f) => f.evidence)).toEqual(["segunda via"]);
+  });
+});
+
+describe("distribuição do departamento e o que transferir", () => {
+  it("padrão e opções coerentes não geram achado", () => {
+    const d = data({ agents: [agent("a", { config: { channelIds: ["ch-1"], handoff: { defaultDestination: { type: "department", id: DEPT }, departmentDistribution: "department", transferScope: "conversation_only" } } })] });
+    expect(codes(d)).toEqual([]);
+  });
+
+  it("por leads ligado: a opção do departamento não vale e avisa", () => {
+    const d = data({ agents: [agent("a", { config: { channelIds: ["ch-1"], handoff: { defaultDestination: { type: "department", id: DEPT }, departmentDistribution: "tag_only", leads: { enabled: true } } } })] });
+    expect(find(d, "distribuicao_departamento_com_leads")[0]).toMatchObject({ severity: "avisa", path: "handoff.departmentDistribution" });
+  });
+
+  it("só marcar o departamento + 'só a conversa': nada para trocar de dono, avisa", () => {
+    const d = data({ agents: [agent("a", { config: { channelIds: ["ch-1"], handoff: { defaultDestination: { type: "department", id: DEPT }, departmentDistribution: "tag_only", transferScope: "conversation_only" } } })] });
+    expect(find(d, "so_conversa_sem_distribuicao")).toHaveLength(1);
+  });
+
+  it("opção do departamento sem nenhum destino departamento: avisa que não vale", () => {
+    const d = data({ agents: [agent("a", { config: { channelIds: ["ch-1"], handoff: { defaultDestination: { type: "user", id: "u-1" }, departmentDistribution: "department" } } })] });
+    expect(find(d, "distribuicao_departamento_sem_departamento")).toHaveLength(1);
+    const ok = data({ agents: [agent("a", { config: { channelIds: ["ch-1"], handoff: { defaultDestination: { type: "user", id: "u-1" }, departmentDistribution: "department" }, themes: [{ id: "t1", name: "Troca", instructions: "x", handoffDestination: { type: "department", id: DEPT } }] } })] });
+    expect(find(ok, "distribuicao_departamento_sem_departamento")).toHaveLength(0);
+  });
+});

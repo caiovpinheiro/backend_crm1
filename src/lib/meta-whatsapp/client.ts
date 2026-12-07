@@ -11,8 +11,20 @@ import { whatsappUploadAudioMime } from "@/lib/audio-convert";
 import { maskPhone } from "@/lib/pii-mask";
 import { getLogger } from "@/lib/logger";
 import { looksLikeWebchatChannelConfig } from "@/lib/webchat/outbound-guard";
+import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
 
 const log = getLogger("meta-whatsapp.client");
+
+/**
+ * POST em `/{phone}/messages` que entrega conteúdo ao contato. Confirmação
+ * de leitura e "digitando…" usam o mesmo endpoint, mas não são mensagem.
+ */
+export function isGraphMessageSend(path: string, init: RequestInit): boolean {
+  if ((init.method ?? "GET").toUpperCase() !== "POST") return false;
+  if (!/(^|\/)messages$/.test(path.split("?")[0] ?? "")) return false;
+  const body = typeof init.body === "string" ? init.body : "";
+  return !/"status"\s*:\s*"read"/.test(body);
+}
 
 /**
  * Emite métricas Prometheus de uma chamada à Graph API (contador + latência).
@@ -305,6 +317,11 @@ export class MetaWhatsAppClient {
     return Boolean(this.accessToken?.trim() && this.phoneNumberId?.trim());
   }
 
+  /** Id do número na Cloud API — escopo dos media ids enviados por upload. */
+  get phoneId(): string {
+    return this.phoneNumberId?.trim() ?? "";
+  }
+
   /** Token + número + WABA — necessário para API de templates na conta comercial. */
   get templatesConfigured(): boolean {
     return this.configured && Boolean(this.businessAccountId?.trim());
@@ -337,8 +354,12 @@ export class MetaWhatsAppClient {
     init: RequestInit & { maxAttempts?: number } = {},
   ): Promise<T> {
     const { maxAttempts = graphTransientMaxAttempts(), ...fetchInit } = init;
+    const isSend = isGraphMessageSend(path, fetchInit);
     let lastErr: unknown;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      // Kill switch de envio proativo (E0.1): último passo antes da Meta,
+      // relido a cada tentativa. Fora de escopo proativo não lê nada.
+      if (isSend) await assertProactiveScopeAllowed("meta");
       try {
         return await this.graphFetchOnce<T>(path, fetchInit);
       } catch (err) {
@@ -637,7 +658,7 @@ export class MetaWhatsAppClient {
     to: string | undefined,
     body: string,
     buttons: { id: string; title: string }[],
-    header?: string,
+    header?: string | { imageMediaId: string } | { imageLink: string },
     footer?: string,
     recipient?: string
   ): Promise<{ messages: Array<{ id: string }> }> {
@@ -652,7 +673,14 @@ export class MetaWhatsAppClient {
         })),
       },
     };
-    if (header) interactive.header = { type: "text", text: header };
+    if (header && typeof header === "object") {
+      interactive.header =
+        "imageLink" in header
+          ? { type: "image", image: { link: header.imageLink } }
+          : { type: "image", image: { id: header.imageMediaId } };
+    } else if (header) {
+      interactive.header = { type: "text", text: header };
+    }
     if (footer) interactive.footer = { text: footer };
 
     return this.graphFetch(`${this.phoneNumberId}/messages`, {
@@ -1579,10 +1607,34 @@ export class MetaWhatsAppClient {
   // ── WhatsApp Flows (Flows API) ─────────────────────────────────
   // @see https://developers.facebook.com/docs/whatsapp/flows/reference/flowsapi/
 
-  /** Lista flows da WABA. */
-  async listFlows(): Promise<unknown> {
+  /**
+   * Lista UMA página de flows da WABA. Sem `limit` a Graph devolve só 25 —
+   * flows criados direto no Business Manager ficavam de fora da importação.
+   */
+  async listFlows(options?: { limit?: number; after?: string }): Promise<unknown> {
     const waba = this.wabaOrThrow();
-    return this.graphFetch(`${waba}/flows`);
+    const params = new URLSearchParams();
+    params.set("fields", "id,name,status,categories");
+    params.set("limit", String(Math.min(Math.max(options?.limit ?? 100, 1), 100)));
+    if (options?.after) params.set("after", options.after);
+    return this.graphFetch(`${waba}/flows?${params.toString()}`);
+  }
+
+  /** Todas as páginas de `GET /{waba}/flows` (teto de `maxPages`). Formato `{ data: [...] }`. */
+  async listAllFlows(maxPages = 20): Promise<{ data: unknown[] }> {
+    const data: unknown[] = [];
+    let after: string | undefined;
+    for (let page = 0; page < maxPages; page += 1) {
+      const raw = (await this.listFlows({ after })) as {
+        data?: unknown[];
+        paging?: { cursors?: { after?: string }; next?: string };
+      };
+      if (Array.isArray(raw?.data)) data.push(...raw.data);
+      const nextCursor = raw?.paging?.cursors?.after;
+      if (!raw?.paging?.next || !nextCursor || nextCursor === after) break;
+      after = nextCursor;
+    }
+    return { data };
   }
 
   /**

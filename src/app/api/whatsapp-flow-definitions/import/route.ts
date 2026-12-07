@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 
 import { withOrgContext } from "@/lib/auth-helpers";
-import { resolveMetaTemplatesClient } from "@/lib/meta-whatsapp/resolve-templates-client";
+import { listMetaTemplatesClients } from "@/lib/meta-whatsapp/resolve-templates-client";
 import {
   getFlowDefinitionById,
   importFlowFromMeta,
+  resolveMetaFlowIdFromInput,
 } from "@/services/whatsapp-flow-definitions";
 
 function requireAdminOrManager(session: { user?: { role?: string } }): NextResponse | null {
@@ -27,25 +28,57 @@ export async function POST(request: Request) {
       return NextResponse.json({ message: "JSON inválido." }, { status: 400 });
     }
 
-    const metaFlowId =
-      body && typeof body === "object" && typeof (body as Record<string, unknown>).metaFlowId === "string"
-        ? (body as Record<string, unknown>).metaFlowId.trim()
-        : "";
-    if (!metaFlowId) {
+    const b = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+    // `metaFlowId` aceita ID do flow OU ID de um template com botão de Flow.
+    const inputId = typeof b.metaFlowId === "string" ? b.metaFlowId.replace(/\s+/g, "") : "";
+    const channelId = typeof b.channelId === "string" ? b.channelId.trim() : "";
+    if (!inputId) {
       return NextResponse.json({ message: "metaFlowId é obrigatório." }, { status: 400 });
     }
+    if (!/^\d+$/.test(inputId)) {
+      return NextResponse.json(
+        { message: "Informe o ID numérico do flow ou do template (Meta)." },
+        { status: 400 },
+      );
+    }
 
-    const resolved = await resolveMetaTemplatesClient({
+    const resolved = await listMetaTemplatesClients({
       organizationId: session.user.organizationId,
       isSuperAdmin: session.user.isSuperAdmin,
     });
     if (!resolved.ok) return resolved.response;
 
+    // Canal indicado primeiro; depois as demais WABAs da org.
+    const sources = [...resolved.sources].sort(
+      (a, b2) => Number(b2.channelId === channelId) - Number(a.channelId === channelId),
+    );
+
     try {
+      let match: { flowId: string; client: (typeof sources)[number]["client"] } | null = null;
+      const triedWaba = new Set<string>();
+      for (const s of sources) {
+        const waba = s.client.wabaId;
+        if (waba && triedWaba.has(waba)) continue;
+        if (waba) triedWaba.add(waba);
+        const r = await resolveMetaFlowIdFromInput(s.client, inputId);
+        if (r) {
+          match = { flowId: r.flowId, client: s.client };
+          break;
+        }
+      }
+      if (!match) {
+        return NextResponse.json(
+          {
+            message: `ID ${inputId} não encontrado como flow nem como template nas contas WhatsApp Business conectadas.`,
+          },
+          { status: 404 },
+        );
+      }
+
       const result = await importFlowFromMeta(
         session.user.organizationId!,
-        metaFlowId,
-        resolved.client,
+        match.flowId,
+        match.client,
       );
       const row = await getFlowDefinitionById(result.id);
       return NextResponse.json({

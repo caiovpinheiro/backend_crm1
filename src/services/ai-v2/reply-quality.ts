@@ -23,6 +23,7 @@
  * Nenhum domínio de cliente: rubrica e prompts genéricos, conversas como dado.
  */
 
+import { vocabularyOf } from "@/lib/ai-v2/vocabulary";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
@@ -773,7 +774,7 @@ async function executeQualityRun(args: {
       const at = new Date(t.createdAt);
       const config = configAt(versions, at, args.config);
       const sources = turnSources({ config, snapshot: t, at, reply: t.reply, messageModels: modelsFor(config, t.themeId) });
-      const checkArgs = { model: args.model, apiKey: args.apiKey, reply: t.reply, sources, clientTexts: [t.inboundText], citableValues: citableValuesOf(t) };
+      const checkArgs = { model: args.model, apiKey: args.apiKey, reply: t.reply, sources, clientTexts: [t.inboundText], citableValues: citableValuesOf(t), verifiableTerms: vocabularyOf(config).verifiableTerms, cardEquivalents: vocabularyOf(config).cardEquivalents };
       let out = await checkClaimsWithModel(checkArgs);
       if (!out.ok) out = await checkClaimsWithModel(checkArgs);
       inputTokens += out.inputTokens;

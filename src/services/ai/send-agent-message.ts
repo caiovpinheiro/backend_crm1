@@ -36,6 +36,7 @@ import { createConversationEvent } from "@/services/conversation-events";
 import { rewriteMismatchedDaypartWish } from "@/lib/daypart-wish";
 import { cache } from "@/lib/cache";
 import { getLogger } from "@/lib/logger";
+import { isProactiveSendHeldError } from "@/lib/proactive-send-guard";
 
 /**
  * Confirma que a conversa ainda está com um agente IA ativo e que
@@ -193,6 +194,13 @@ export async function sendAgentMessage(args: {
    */
   bypassDuplicateGuard?: boolean;
   /**
+   * Confirmação de comando de teste (`#reset`): sai mesmo que a última
+   * mensagem ao cliente tenha sido de uma pessoa. Sem isto o `#reset total`
+   * reiniciava tudo e não confirmava no WhatsApp (28/11, ticket com "kj" da
+   * equipe como última saída).
+   */
+  bypassHumanReplyGuard?: boolean;
+  /**
    * Trechos que o anti-spam não conta ao comparar (fecho configurado, igual
    * de propósito em várias respostas).
    */
@@ -297,7 +305,7 @@ export async function sendAgentMessage(args: {
     if (!auth.ok) {
       return { status: "skipped", reason: auth.reason };
     }
-  } else {
+  } else if (!args.bypassHumanReplyGuard) {
     // Ainda bloqueia se humano já assumiu e respondeu nesta conversa.
     const lastOut = await prisma.message.findFirst({
       where: {
@@ -430,6 +438,8 @@ export async function sendAgentMessage(args: {
         externalId = send.messages?.[0]?.id ?? null;
         sentInteractive = true;
       } catch (err) {
+        // Kill switch (E0.1): retido não vira texto nem rascunho.
+        if (isProactiveSendHeldError(err)) throw err;
         // Recusado (janela, formato): as opções seguem numeradas no texto.
         log.warn(
           { conv: args.conversationId, err },
@@ -448,6 +458,8 @@ export async function sendAgentMessage(args: {
         );
         externalId = send.messages?.[0]?.id ?? null;
       } catch (err) {
+        // Kill switch (E0.1): retido não vira rascunho; a origem retém.
+        if (isProactiveSendHeldError(err)) throw err;
         log.error(
           { conv: args.conversationId, err },
           "[ai-send] envio autônomo falhou. Gravando rascunho.",

@@ -122,11 +122,14 @@ export async function GET(request: Request) {
             ...row,
             hasButtons: analysis.hasButtons,
             buttonTypes: analysis.buttonTypes,
+            buttons: analysis.buttons,
             hasVariables: analysis.hasVariables,
             flowAction: analysis.flowAction,
             flowId: analysis.flowId,
             headerFormat: analysis.headerFormat,
             headerPreview: analysis.headerText ?? "",
+            // O config guarda o corpo cortado; o da Graph é o aprovado inteiro.
+            bodyPreview: analysis.bodyText?.trim() ? analysis.bodyText : row.bodyPreview,
           };
         })
         .filter((row): row is NonNullable<typeof row> => row != null);

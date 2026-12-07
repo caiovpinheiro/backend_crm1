@@ -78,6 +78,7 @@ import { ensureInboundAiAttendance } from "@/services/ai-v2/first-attendance";
 import { ensureOpenDealForContact, findExistingContactOnPhone } from "@/services/auto-deals";
 import { sanitizeContactName } from "@/lib/display-name";
 import { getLogger } from "@/lib/logger";
+import { lerCodigo, limparTexto } from "@/lib/meta-webhook/site-ref";
 import { maskPhone } from "@/lib/pii-mask";
 import { isRetiredMetaPhoneNumberId } from "@/lib/channels/retired-whatsapp";
 
@@ -92,6 +93,8 @@ import { processIncomingMessage as processSalesbotMessage, contactHasPausedAutom
 import { logEvent, logMessageFailed, logMessageRead } from "@/services/activity-log";
 import { metaErrorReason, isMetaNonConversationErrorCode } from "@/lib/meta-whatsapp/error-catalog";
 import { notifyInboundMessage } from "@/lib/web-push";
+import { parseButtonReplyId } from "@/services/product-message-buttons";
+import { handleProductButtonClick } from "@/services/product-button-click";
 import {
   handleMessagingWebhookPost,
   processMessagingWebhookPayload,
@@ -109,6 +112,8 @@ import {
   isStatusWriteBufferEnabled,
 } from "@/lib/status-write-buffer";
 import {
+  flowResponseFingerprint,
+  flowResponseFingerprintFromContent,
   formatWhatsappFlowResponse,
   parseWhatsappFlowResponsePayload,
 } from "@/lib/meta-whatsapp/parse-flow-response";
@@ -160,6 +165,51 @@ function isDuplicate(waMessageId: string): boolean {
   if (recentlyProcessed.has(waMessageId)) return true;
   recentlyProcessed.set(waMessageId, now);
   return false;
+}
+
+/**
+ * Resposta de Flow repetida: mesma conversa + mesmos valores em pouco tempo.
+ * A Meta já entregou UMA submissão como duas mensagens (wamids e chaves
+ * diferentes, mesmos valores) — o `isDuplicate`/unique por wamid não pega.
+ * O mapa local cobre as duas chegando em paralelo no mesmo processo; a busca
+ * no banco cobre processos/réplicas diferentes.
+ */
+const FLOW_DUP_WINDOW_MS = 15 * 60_000;
+const recentFlowResponses = new Map<string, { at: number; wamid: string }>();
+
+async function findDuplicateFlowResponse(args: {
+  conversationId: string;
+  waMessageId: string;
+  flowPayload: Record<string, unknown>;
+  at: Date;
+}): Promise<string | null> {
+  const fp = flowResponseFingerprint(args.flowPayload);
+  if (!fp) return null;
+
+  const now = Date.now();
+  for (const [k, v] of recentFlowResponses) {
+    if (now - v.at > FLOW_DUP_WINDOW_MS) recentFlowResponses.delete(k);
+  }
+  const localKey = `${args.conversationId}\u0002${fp}`;
+  const seen = recentFlowResponses.get(localKey);
+  // Mesmo wamid = reentrega da Meta (o unique por wamid cuida); não é cópia.
+  if (seen && seen.wamid !== args.waMessageId) return seen.wamid;
+  if (!seen) recentFlowResponses.set(localKey, { at: now, wamid: args.waMessageId });
+
+  const recent = await prisma.message.findMany({
+    where: {
+      conversationId: args.conversationId,
+      direction: "in",
+      createdAt: { gte: new Date(args.at.getTime() - FLOW_DUP_WINDOW_MS) },
+      content: { contains: "Resposta do formul" },
+      NOT: { externalId: args.waMessageId },
+    },
+    select: { externalId: true, content: true },
+    orderBy: { createdAt: "desc" },
+    take: 20,
+  });
+  const dup = recent.find((m) => flowResponseFingerprintFromContent(m.content ?? "") === fp);
+  return dup ? dup.externalId ?? "(sem wamid)" : null;
 }
 
 // ── Helpers ──────────────────────────────────────
@@ -1106,7 +1156,16 @@ async function findOrCreateConversation(
   contactId: string,
   phoneNumberId?: string,
   opening?: { content?: string | null; messageType?: string | null },
+  opts?: {
+    /**
+     * Clique em botão de mensagem de produto (`pm:`): não emite
+     * `conversation_created` (boas-vindas) nem entrega o ticket ao 1º
+     * atendimento IA; a distribuição humana fica adiada para depois do clique.
+     */
+    productButtonClick?: boolean;
+  },
 ) {
+  const productButtonClick = opts?.productButtonClick === true;
   const targetChannel = await findChannelByPhoneNumberId(phoneNumberId);
   const targetChannelId = targetChannel?.id ?? null;
 
@@ -1134,7 +1193,7 @@ async function findOrCreateConversation(
     });
 
   const existing = await findOnAccount(targetChannelId);
-  const deferDistribution = await contactHasPausedAutomation(contactId);
+  const deferDistribution = productButtonClick || (await contactHasPausedAutomation(contactId));
   if (existing) {
     if (!deferDistribution) {
       await maybeDistributeNewInboundTicket({
@@ -1283,6 +1342,8 @@ type ParsedMessage = {
   catalogOrder: WhatsappOrderSnapshot | null;
   /** Contatos do payload `type=contacts`. Não cria Contact no CRM. */
   sharedContacts: SharedContact[] | null;
+  /** Código de rastreio invisível do site (ver site-ref.ts); null se não houver. */
+  siteRef: string | null;
 };
 
 function fallbackUnknownInteractive(
@@ -1551,11 +1612,16 @@ function parseMessage(message: Record<string, unknown>): ParsedMessage | null {
   let flowToken: string | null = null;
   let catalogOrder: WhatsappOrderSnapshot | null = null;
   let sharedContacts: SharedContact[] | null = null;
+  let siteRef: string | null = null;
 
   switch (type) {
     case "text": {
       const t = obj(message.text);
-      text = str(t.body);
+      // Lê o ref do texto CRU (antes de qualquer trim/limpeza) e guarda o
+      // texto sem os caracteres invisíveis do código.
+      const cru = typeof t.body === "string" ? t.body : "";
+      siteRef = lerCodigo(cru);
+      text = limparTexto(cru);
       break;
     }
     case "image": {
@@ -1639,6 +1705,7 @@ function parseMessage(message: Record<string, unknown>): ParsedMessage | null {
         flowToken: null,
         catalogOrder: null,
         sharedContacts: null,
+        siteRef: null,
       };
     }
     case "interactive": {
@@ -1725,6 +1792,7 @@ function parseMessage(message: Record<string, unknown>): ParsedMessage | null {
     flowToken,
     catalogOrder,
     sharedContacts,
+    siteRef,
   };
 }
 
@@ -3183,8 +3251,17 @@ export async function processMetaWebhookPayload(
           } catch (err) {
             log.warn("Falha ao salvar referral de anúncio (não-fatal):", err);
           }
-          const pausedReply = await reopenPausedAutomationConversation(contact.id);
-          const campaignReply = pausedReply
+          // Clique em botão de produto: responde no ticket do canal que
+          // recebeu o clique. Não reabre o ticket da automação pausada nem
+          // o da campanha (podem ser de outro canal).
+          const isProductButtonClick =
+            parsed.type !== "system" &&
+            parsed.interactiveKind === "button_reply" &&
+            parseButtonReplyId(parsed.interactiveButtonId) !== null;
+          const pausedReply = isProductButtonClick
+            ? null
+            : await reopenPausedAutomationConversation(contact.id);
+          const campaignReply = pausedReply || isProductButtonClick
             ? null
             : await reopenCampaignReplyConversation(
                 contact.id,
@@ -3218,6 +3295,7 @@ export async function processMetaWebhookPayload(
                 contact.id,
                 phoneNumberId || undefined,
                 { content: parsed.text, messageType: parsed.type },
+                isProductButtonClick ? { productButtonClick: true } : undefined,
               );
 
           let mediaUrl = parsed.mediaUrl;
@@ -3276,6 +3354,28 @@ export async function processMetaWebhookPayload(
             continue;
           }
 
+          if (!echoOut && parsed.flowPayload && Object.keys(parsed.flowPayload).length > 0) {
+            const dupOf = await findDuplicateFlowResponse({
+              conversationId: conversation.id,
+              waMessageId: parsed.waMessageId,
+              flowPayload: parsed.flowPayload,
+              at: parsed.timestamp,
+            }).catch((err) => {
+              log.warn("[whatsapp-flow] falha ao checar resposta repetida (segue gravando):", err);
+              return null;
+            });
+            if (dupOf) {
+              log.warn("[whatsapp-flow] resposta de flow repetida ignorada", {
+                conversationId: conversation.id,
+                wamid: parsed.waMessageId,
+                duplicateOf: dupOf,
+                keys: Object.keys(parsed.flowPayload),
+                flowToken: parsed.flowToken,
+              });
+              continue;
+            }
+          }
+
           // `createMessageDedup` fica FORA da transação de propósito: o
           // P2002 aborta a tx no Postgres, então engolir o erro dentro do
           // callback deixaria o COMMIT em estado inválido. Aqui a tx faz
@@ -3303,6 +3403,7 @@ export async function processMetaWebhookPayload(
                 channelId: conversation.channelId ?? undefined,
                 content: parsed.text,
                 direction: isSystemMessage ? "system" : echoOut ? "out" : "in",
+                ...(parsed.siteRef ? { siteRef: parsed.siteRef } : {}),
                 messageType: inboundMsgType,
                 externalId: parsed.waMessageId,
                 senderName: isSystemMessage || echoOut
@@ -3466,6 +3567,16 @@ export async function processMetaWebhookPayload(
                 channelRef: conversation.channelId
                   ? { id: conversation.channelId, provider: "META_CLOUD_API" }
                   : null,
+                // DocumentPicker/PhotoPicker: mesmo download da mídia inbound
+                // (token do número que recebeu, storage da org).
+                resolveMedia: (m) =>
+                  downloadAndSaveMedia(
+                    m.id,
+                    m.mimeType,
+                    conversation.organizationId,
+                    phoneNumberId || undefined,
+                    m.fileName,
+                  ),
               });
               if (flowApply.alerts.length > 0) {
                 log.warn("[whatsapp-flow] alertas na aplicação", {
@@ -3640,6 +3751,53 @@ export async function processMetaWebhookPayload(
               log.debug("Falha ao enviar push (não-fatal):", err),
             );
 
+            // Clique em botão da mensagem de produto (`pm:<botão>:<produto>:<negócio>`):
+            // a mensagem já foi gravada, contada como não lida, publicada e
+            // notificada acima. A ação do botão responde ao cliente; IA,
+            // salesbot/automação pausada, `message_received` e o agente de IA
+            // não devem tratar o clique como mensagem nova.
+            if (isProductButtonClick) {
+              const click = await handleProductButtonClick({
+                organizationId: conversation.organizationId,
+                conversationId: conversation.id,
+                contactId: contact.id,
+                replyId: parsed.interactiveButtonId as string,
+                buttonTitle: parsed.interactiveButtonTitle ?? null,
+              }).catch((err) => {
+                log.error("Falha ao tratar clique em botão de produto:", err);
+                return null;
+              });
+              // Distribuição adiada (sempre, para clique `pm:`): roda depois do
+              // clique, com o departamento que o botão possa ter gravado, e
+              // nunca entrega ao 1º atendimento IA. "Mover fila" já distribuiu
+              // no departamento novo: não distribui de novo.
+              const movedQueue = Boolean(click?.actionsRun?.includes("move_queue"));
+              if (
+                !movedQueue &&
+                "deferDistribution" in conversation &&
+                conversation.deferDistribution &&
+                !("suppressInboundAutomations" in conversation && conversation.suppressInboundAutomations)
+              ) {
+                await maybeDistributeNewInboundTicket({
+                  conversationId: conversation.id,
+                  contactId: contact.id,
+                  assignedToId: conversation.assignedToId ?? null,
+                  skipAiFirstAttendance: true,
+                }).catch((err) => log.warn("Falha ao distribuir após clique em botão de produto:", err));
+              }
+              log.info(
+                {
+                  event: "skip_ai_inbound",
+                  conversationId: conversation.id,
+                  messageId: msgCreated.id,
+                  reason: "product_button",
+                  messageType: inboundMsgType,
+                },
+                "[ai-turn] skip_ai_inbound",
+              );
+              continue;
+            }
+
             if (
               !("suppressInboundAutomations" in conversation && conversation.suppressInboundAutomations) &&
               // Voltou de um atendimento de pessoa: a equipe atende, não a IA.
@@ -3719,6 +3877,7 @@ export async function processMetaWebhookPayload(
                     phoneNumberId,
                     waMessageId: parsed.waMessageId,
                     metaWebhookEventId,
+                    siteRef: parsed.siteRef,
                     ...(parsed.flowPayload
                       ? {
                           flowResponse: parsed.flowPayload,

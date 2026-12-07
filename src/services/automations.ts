@@ -7,6 +7,7 @@ export type { AutomationJobContext } from "@/lib/queue";
 import { prisma } from "@/lib/prisma";
 import { getOrgIdOrThrow } from "@/lib/request-context";
 import { normalizeActivityScheduleConfig } from "@/lib/activity-schedule-trigger";
+import { matchTagRoute, readTagRoutes } from "@/lib/automation-tag-routes";
 import { normalizeHoursBeforeExpiry } from "@/services/whatsapp-session-expiry";
 import {
   findFirstMessageStepIndex,
@@ -36,7 +37,10 @@ export const AUTOMATION_TRIGGER_TYPES = [
   "attendance_closing",
   "whatsapp_session_expiring",
   "activity_scheduled",
+  "activity_created",
   "lead_distributed",
+  "custom_field_filled",
+  "product_sent",
 ] as const;
 
 export type AutomationTriggerType = (typeof AUTOMATION_TRIGGER_TYPES)[number];
@@ -217,6 +221,9 @@ export function evaluateTrigger(
       return true;
     }
     case "tag_added": {
+      // Vários caminhos: dispara se a tag adicionada é uma das da lista.
+      const routes = readTagRoutes(cfg);
+      if (routes.length > 0) return matchTagRoute(routes, data) !== null;
       const tagId = readString(cfg, "tagId");
       const tagName = readString(cfg, "tagName");
       const dataTagId = readString(data, "tagId");
@@ -224,6 +231,20 @@ export function evaluateTrigger(
       if (tagId && dataTagId && dataTagId !== tagId) return false;
       if (tagName && dataTagName && dataTagName.toLowerCase() !== tagName.toLowerCase()) return false;
       return true;
+    }
+    case "custom_field_filled": {
+      const field = (readString(cfg, "field") ?? "").trim();
+      if (!field) return false;
+      const entity = readString(cfg, "entity") === "contact" ? "contact" : "deal";
+      if (readString(data, "entity") !== entity) return false;
+      if (readString(data, "field") !== field) return false;
+      if (readString(cfg, "mode") === "first_time" && data.firstTime !== true) return false;
+      return true;
+    }
+    case "product_sent": {
+      const productId = (readString(cfg, "productId") ?? "").trim();
+      if (!productId) return true;
+      return readString(data, "productId") === productId;
     }
     case "lead_score_reached": {
       const threshold = readNumber(cfg, "threshold") ?? readNumber(cfg, "minScore");
@@ -366,6 +387,21 @@ export function evaluateTrigger(
       return normalizeHoursBeforeExpiry(cfg.hoursBeforeExpiry) !== null;
     case "activity_scheduled":
       return normalizeActivityScheduleConfig(cfg) !== null;
+    case "activity_created": {
+      // Tarefa criada num negócio. Filtros opcionais: pipeline, estágio
+      // atual do negócio e tipo da tarefa.
+      const pipelineId = readString(cfg, "pipelineId");
+      const dataPipelineId = readString(data, "pipelineId");
+      if (pipelineId && dataPipelineId !== pipelineId) return false;
+      const stageIds = readTriggerStageIds(cfg);
+      const dataStageId = readString(data, "stageId");
+      if (stageIds.length > 0 && (!dataStageId || !stageIds.includes(dataStageId))) return false;
+      const activityType = readString(cfg, "activityType");
+      if (activityType && readString(data, "activityType") !== activityType.toUpperCase()) {
+        return false;
+      }
+      return true;
+    }
     case "lead_distributed": {
       // Disparado pelo motor quando um HUMAN assume vindo de IA/sem dono
       // (inclui conversas que já tiveram resposta humana). Filtro opcional por depto.

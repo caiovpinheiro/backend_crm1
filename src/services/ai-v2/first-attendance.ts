@@ -9,12 +9,20 @@
  * Herança de responsável antigo que nunca falou nesta conversa não segura:
  * a IA assume. Regras genéricas; nada de funil, campanha ou intenção de
  * produto — isso é configuração de cada agente.
+ *
+ * Assumir a conversa não tira o dono humano de nada: o contato só passa ao
+ * agente quando está sem dono ou com dono IA, e só o negócio em escopo (o
+ * mesmo que o motor carrega no contexto) pode mudar, nas mesmas condições
+ * e sem outro negócio aberto disputando. Troca real de dono grava o evento
+ * na mesma transação.
  */
 
 import { isRetiredWhatsAppChannel } from "@/lib/channels/retired-whatsapp";
 import { getLogger } from "@/lib/logger";
 import { getOrgSetting } from "@/lib/org-settings";
-import { prisma } from "@/lib/prisma";
+import { prisma, type ScopedTx } from "@/lib/prisma";
+import { withOrg } from "@/lib/prisma-helpers";
+import { runLogEvent } from "@/services/activity-log";
 import { isAiAttendanceEnabled, releaseAiAssigneeIfDisabled } from "@/services/ai/attendance-gate";
 import { isContactAllowedForAi } from "@/services/ai/phone-allowlist";
 import { conversationHandedOffToHuman, pickAgentForConversation } from "@/services/ai-v2/agent-resolver";
@@ -36,6 +44,36 @@ async function isFirstAttendanceEnabled(): Promise<boolean> {
   } catch {
     return true;
   }
+}
+
+/** Origem gravada nos eventos de troca de dono feitos aqui. */
+const VIA = "first_attendance";
+
+type OwnerRef = { id: string; name: string | null; type: string } | null;
+
+/** Sem dono ou com dono IA: o 1º atendimento pode passar ao agente. */
+const ownerReplaceable = (owner: OwnerRef) => owner == null || owner.type === "AI";
+
+const ownerJson = (o: { id: string; name: string | null } | null) => (o ? { id: o.id, name: o.name ?? o.id } : null);
+
+/**
+ * Negócio em escopo: o mesmo critério de `loadV2Context` — negócios do
+ * contato fora de perdido, mais recente por `updatedAt`; com
+ * `dealSelection: "ask"` e mais de um, o motor pergunta ao cliente, então
+ * não há negócio em escopo. Só negócio aberto troca de dono.
+ */
+async function scopeDealForOwnership(tx: ScopedTx, contactId: string, dealSelection: unknown) {
+  const rows = await tx.deal.findMany({
+    where: { contactId, status: { not: "LOST" } },
+    orderBy: { updatedAt: "desc" },
+    take: 5,
+    select: { id: true, status: true, ownerId: true, owner: { select: { id: true, name: true, type: true } } },
+  });
+  if (rows.length === 0) return { deal: null, reason: "no_deal" as const };
+  if (dealSelection === "ask" && rows.length > 1) return { deal: null, reason: "ask_mode" as const };
+  const deal = rows[0];
+  if (deal.status !== "OPEN") return { deal: null, reason: "scope_deal_not_open" as const };
+  return { deal, reason: null };
 }
 
 /**
@@ -167,7 +205,7 @@ export async function tryAssignFirstAttendanceAi(args: {
 
   const agents = await prisma.user.findMany({
     where: { organizationId: conv.organizationId, type: "AI", aiAgentConfig: { is: { active: true, engine: "simple" } } },
-    select: { id: true, aiAgentConfig: { select: { id: true, simpleConfig: true } } },
+    select: { id: true, name: true, aiAgentConfig: { select: { id: true, simpleConfig: true } } },
     orderBy: { createdAt: "asc" },
   });
   const agent = pickAgentForConversation(agents, conv.channelId ?? null, conv.contact?.phone ?? null);
@@ -176,12 +214,94 @@ export async function tryAssignFirstAttendanceAi(args: {
     return null;
   }
 
-  await prisma.$transaction(async (tx) => {
+  const orgId = conv.organizationId;
+  const agentRef = { id: agent.id, name: agent.name ?? null };
+  const actor = { type: "AI", label: agent.name ?? "Agente de IA", ref: agent.id } as const;
+  const dealSelection = (agent.aiAgentConfig?.simpleConfig as { dealSelection?: unknown } | null | undefined)?.dealSelection;
+
+  const outcome = await prisma.$transaction(async (tx) => {
+    // A conversa sempre vai para o agente.
     await tx.conversation.update({ where: { id: conv.id }, data: { assignedToId: agent.id }, select: { id: true } });
-    await tx.contact.update({ where: { id: contactId }, data: { assignedToId: agent.id }, select: { id: true } });
-    await tx.deal.updateMany({ where: { contactId, status: "OPEN" }, data: { ownerId: agent.id } });
+
+    // Contato: só sem dono ou com dono IA. Dono humano fica.
+    const contact = await tx.contact.findUnique({
+      where: { id: contactId },
+      select: { name: true, assignedToId: true, assignedTo: { select: { id: true, name: true, type: true } } },
+    });
+    let contactChanged = false;
+    if (contact && contact.assignedToId !== agent.id && ownerReplaceable(contact.assignedTo ?? null)) {
+      await tx.contact.update({ where: { id: contactId }, data: { assignedToId: agent.id }, select: { id: true } });
+      await runLogEvent(tx, {
+        type: "CONTACT_OWNER_CHANGED",
+        entityType: "CONTACT",
+        entityId: contactId,
+        entityLabel: contact.name ?? null,
+        contactId,
+        field: "assignedToId",
+        oldValue: contact.assignedTo?.name ?? contact.assignedToId ?? null,
+        newValue: agentRef.name ?? agent.id,
+        meta: { from: ownerJson(contact.assignedTo ?? null), to: ownerJson(agentRef), via: VIA, conversationId: conv.id },
+        actor,
+        organizationId: orgId,
+      });
+      contactChanged = true;
+    }
+
+    // Negócio: só o em escopo, sem dono ou com dono IA, e sem outro aberto
+    // do contato também sem dono ou com dono IA (ambíguo: nenhum muda).
+    const scope = await scopeDealForOwnership(tx, contactId, dealSelection);
+    let dealChanged: string | null = null;
+    let dealSkip: string | null = scope.reason;
+    const deal = scope.deal;
+    if (deal) {
+      const owner = deal.owner ?? null;
+      if (deal.ownerId === agent.id) {
+        dealSkip = "already_agent";
+      } else if (!ownerReplaceable(owner)) {
+        dealSkip = "human_owner";
+      } else {
+        const rival = await tx.deal.findFirst({
+          where: { contactId, status: "OPEN", id: { not: deal.id }, OR: [{ ownerId: null }, { owner: { type: "AI" } }] },
+          select: { id: true },
+        });
+        if (rival) {
+          dealSkip = "ambiguous";
+        } else {
+          await tx.deal.update({ where: { id: deal.id }, data: { ownerId: agent.id }, select: { id: true } });
+          const meta = { from: ownerJson(owner), to: ownerJson(agentRef), via: VIA, conversationId: conv.id };
+          await tx.dealEvent.create({ data: withOrg({ dealId: deal.id, userId: null, type: "OWNER_CHANGED", meta }, orgId) });
+          await runLogEvent(tx, {
+            type: "OWNER_CHANGED",
+            entityType: "DEAL",
+            entityId: deal.id,
+            dealId: deal.id,
+            contactId,
+            field: "ownerId",
+            oldValue: owner?.name ?? owner?.id ?? null,
+            newValue: agentRef.name ?? agent.id,
+            meta,
+            actor,
+            organizationId: orgId,
+          });
+          dealChanged = deal.id;
+          dealSkip = null;
+        }
+      }
+    }
+    return { contactChanged, dealChanged, dealSkip, dealId: deal?.id ?? null };
   });
-  logAi("first_attendance_assigned", { conversationId: conv.id, contactId, aiUserId: agent.id });
+
+  if (outcome.dealSkip === "ambiguous") {
+    logAi("first_attendance_deal_owner_skip_ambiguous", { conversationId: conv.id, contactId, dealId: outcome.dealId, aiUserId: agent.id });
+  }
+  logAi("first_attendance_assigned", {
+    conversationId: conv.id,
+    contactId,
+    aiUserId: agent.id,
+    contactOwnerChanged: outcome.contactChanged,
+    dealOwnerChanged: outcome.dealChanged,
+    dealOwnerSkip: outcome.dealSkip,
+  });
   return agent.id;
 }
 

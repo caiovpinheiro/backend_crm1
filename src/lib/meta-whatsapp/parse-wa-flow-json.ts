@@ -1,6 +1,14 @@
 /**
  * Converte Flow JSON da Meta (v4–v7) para telas/campos do CRM.
  * Suporta Form wrapper, múltiplas telas, Footer payload e componentes aninhados (If, etc.).
+ *
+ * Flows de várias telas: a tela 1 manda as respostas para a tela 2 via
+ * `navigate` (`payload: { nome: "${form.nome}" }`) e a última tela devolve
+ * tudo no `complete` (`payload: { nome: "${data.nome}", arquivo: "${form.arquivo}" }`).
+ * Os `${data.*}` são REPASSE de respostas de telas anteriores, não perguntas
+ * novas — antes viravam campos duplicados na última tela. Agora cada pergunta
+ * aparece uma vez, na tela do componente, com a chave que chega no webhook
+ * (a do `complete`).
  */
 
 import type { CrmFlowScreenInput } from "@/lib/meta-whatsapp/build-static-wa-flow-json";
@@ -15,6 +23,12 @@ const INPUT_COMPONENT_TYPES = new Set([
   "OptIn",
   "ChipsSelector",
 ]);
+
+/** Componentes de upload: a resposta é uma lista de mídias (id/file_name/mime_type). */
+const FILE_COMPONENT_TYPES: Record<string, string> = {
+  DocumentPicker: "DOCUMENT",
+  PhotoPicker: "PHOTO",
+};
 
 function obj(v: unknown): Record<string, unknown> {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
@@ -51,12 +65,6 @@ function mapInputTypeFromMeta(componentType: string, inputType: string): string 
   return "TEXT";
 }
 
-function extractFieldKeyFromPayloadValue(v: unknown): string | null {
-  if (typeof v !== "string") return null;
-  const m = v.match(/\$\{form\.([a-zA-Z0-9_]+)\}/);
-  return m?.[1] ?? null;
-}
-
 type ParsedField = {
   fieldKey: string;
   label: string;
@@ -65,49 +73,49 @@ type ParsedField = {
   options: string[];
 };
 
-function collectFieldsFromPayload(payload: Record<string, unknown>): ParsedField[] {
-  const out: ParsedField[] = [];
-  for (const [key, val] of Object.entries(payload)) {
-    if (key === "flow_token" || key.startsWith("__")) continue;
-    const fromForm = extractFieldKeyFromPayloadValue(val);
-    const fieldKey = (fromForm ?? key).replace(/[^a-zA-Z0-9_]/g, "_");
-    if (!fieldKey) continue;
-    out.push({
-      fieldKey,
-      label: fieldKey.replace(/_/g, " "),
-      fieldType: "TEXT",
-      required: false,
-      options: [],
-    });
-  }
-  return out;
+type ComponentField = ParsedField & {
+  /** `name` do componente no JSON da Meta. */
+  name: string;
+  /** Chave com que a resposta chega no webhook (payload do `complete`). */
+  responseKey: string | null;
+};
+
+function sanitizeKey(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_]/g, "_");
 }
 
-function parseComponentToField(component: Record<string, unknown>): ParsedField | null {
+function parseComponentToField(component: Record<string, unknown>): ComponentField | null {
   const type = str(component.type);
-  if (!INPUT_COMPONENT_TYPES.has(type)) return null;
+  const fileType = FILE_COMPONENT_TYPES[type];
+  if (!INPUT_COMPONENT_TYPES.has(type) && !fileType) return null;
 
   const name = str(component.name);
   if (!name) return null;
 
-  const fieldKey = name.replace(/[^a-zA-Z0-9_]/g, "_");
+  const fieldKey = sanitizeKey(name);
   const label =
     str(component.label) ||
     str(component.description) ||
     str(component["alt-text"]) ||
     fieldKey.replace(/_/g, " ");
 
+  const minUploads = Number(
+    component["min-uploaded-documents"] ?? component["min-uploaded-photos"] ?? 0,
+  );
+
   return {
+    name,
+    responseKey: null,
     fieldKey,
     label: label.slice(0, 120),
-    fieldType: mapInputTypeFromMeta(type, str(component["input-type"]) || type),
-    required: Boolean(component.required),
-    options: parseDataSourceOptions(component),
+    fieldType: fileType ?? mapInputTypeFromMeta(type, str(component["input-type"]) || type),
+    required: Boolean(component.required) || (Number.isFinite(minUploads) && minUploads > 0),
+    options: fileType ? [] : parseDataSourceOptions(component),
   };
 }
 
 /** Percorre árvore de componentes (Form, If, layout, etc.). */
-function walkComponents(nodes: unknown[], acc: ParsedField[]): void {
+function walkComponents(nodes: unknown[], acc: ComponentField[]): void {
   for (const raw of nodes) {
     const node = obj(raw);
     const type = str(node.type);
@@ -133,7 +141,7 @@ function walkComponents(nodes: unknown[], acc: ParsedField[]): void {
 
     const field = parseComponentToField(node);
     if (field) {
-      const exists = acc.some((f) => f.fieldKey === field.fieldKey);
+      const exists = acc.some((f) => f.name === field.name);
       if (!exists) acc.push(field);
     }
 
@@ -144,38 +152,43 @@ function walkComponents(nodes: unknown[], acc: ParsedField[]): void {
   }
 }
 
-function collectFooterPayloadFields(screen: Record<string, unknown>): ParsedField[] {
-  const layout = obj(screen.layout);
-  const children = arr(layout.children);
-  const fromFooter: ParsedField[] = [];
+type FlowAction = {
+  screenId: string;
+  name: string;
+  /** Tela de destino (só `navigate`). */
+  next: string | null;
+  payload: Record<string, unknown>;
+};
 
-  const scan = (nodes: unknown[]) => {
-    for (const raw of nodes) {
-      const node = obj(raw);
-      if (str(node.type) === "Footer") {
-        const action = obj(node["on-click-action"]);
-        const payload = obj(action.payload);
-        for (const f of collectFieldsFromPayload(payload)) {
-          if (!fromFooter.some((x) => x.fieldKey === f.fieldKey)) fromFooter.push(f);
-        }
-      }
-      walkComponents(arr(node.children), []);
-      for (const nested of [arr(node.children), arr(obj(node).then), arr(obj(node).else)]) {
-        if (nested.length) scan(nested);
-      }
+/** Todas as ações (`on-click-action`, `on-select-action`, ...) de uma tela, em qualquer profundidade. */
+function collectActions(screenId: string, node: unknown, acc: FlowAction[]): void {
+  if (Array.isArray(node)) {
+    for (const n of node) collectActions(screenId, n, acc);
+    return;
+  }
+  if (!node || typeof node !== "object") return;
+  for (const [key, val] of Object.entries(node as Record<string, unknown>)) {
+    if (/^on-[a-z-]*action$/.test(key) && val && typeof val === "object" && !Array.isArray(val)) {
+      const action = val as Record<string, unknown>;
+      acc.push({
+        screenId,
+        name: str(action.name),
+        next: str(obj(action.next).name) || null,
+        payload: obj(action.payload),
+      });
     }
-  };
-
-  scan(children);
-  return fromFooter;
+    if (val && typeof val === "object") collectActions(screenId, val, acc);
+  }
 }
 
-function mergeFieldLabels(primary: ParsedField[], footerHints: ParsedField[]): ParsedField[] {
-  const labelByKey = new Map(footerHints.map((f) => [f.fieldKey, f.label]));
-  return primary.map((f) => ({
-    ...f,
-    label: f.label !== f.fieldKey.replace(/_/g, " ") ? f.label : labelByKey.get(f.fieldKey) ?? f.label,
-  }));
+type PayloadRef = { kind: "form" | "data"; screen: string | null; key: string };
+
+/** `${form.x}`, `${data.x}`, `${screen.TELA.form.x}`, `${screen.TELA.data.x}`. */
+function parsePayloadRef(v: unknown): PayloadRef | null {
+  if (typeof v !== "string") return null;
+  const m = v.match(/\$\{(?:screen\.([A-Za-z0-9_]+)\.)?(form|data)\.([A-Za-z0-9_]+)\}/);
+  if (!m) return null;
+  return { kind: m[2] as "form" | "data", screen: m[1] ?? null, key: m[3]! };
 }
 
 /**
@@ -184,37 +197,95 @@ function mergeFieldLabels(primary: ParsedField[], footerHints: ParsedField[]): P
 export function parseWaFlowJsonToCrmScreens(
   flowJson: Record<string, unknown>,
 ): CrmFlowScreenInput[] {
-  const metaScreens = arr(flowJson.screens);
-  const result: CrmFlowScreenInput[] = [];
+  const metaScreens = arr(flowJson.screens).map(obj);
 
-  for (const rawScreen of metaScreens) {
-    const sc = obj(rawScreen);
-    const layout = obj(sc.layout);
-    const children = arr(layout.children);
+  const screens = metaScreens.map((sc, idx) => {
+    const id = str(sc.id) || `SCREEN_${idx}`;
+    const fields: ComponentField[] = [];
+    walkComponents(arr(obj(sc.layout).children), fields);
+    const actions: FlowAction[] = [];
+    collectActions(id, sc.layout, actions);
+    return { id, title: str(sc.title) || str(sc.id) || "Formulário", fields, actions };
+  });
 
-    const screenTitle = str(sc.title) || str(sc.id) || "Formulário";
-    const fields: ParsedField[] = [];
+  const byId = new Map(screens.map((s) => [s.id, s]));
+  const allActions = screens.flatMap((s) => s.actions);
 
-    walkComponents(children, fields);
-
-    const footerFields = collectFooterPayloadFields(sc);
-    for (const ff of footerFields) {
-      if (!fields.some((f) => f.fieldKey === ff.fieldKey)) {
-        fields.push(ff);
+  /** Segue `${data.x}` de volta até o componente que gerou a resposta. */
+  const resolveRef = (ref: PayloadRef, screenId: string, depth = 0): ComponentField | null => {
+    if (depth > 20) return null;
+    const sid = ref.screen ?? screenId;
+    if (ref.kind === "form") {
+      const own = byId.get(sid)?.fields.find((f) => f.name === ref.key);
+      if (own) return own;
+      for (const s of screens) {
+        const f = s.fields.find((x) => x.name === ref.key);
+        if (f) return f;
       }
+      return null;
     }
-
-    if (fields.length === 0 && footerFields.length > 0) {
-      fields.push(...footerFields);
+    for (const a of allActions) {
+      if (a.name !== "navigate" || a.next !== sid) continue;
+      if (!(ref.key in a.payload)) continue;
+      const inner = parsePayloadRef(a.payload[ref.key]);
+      if (!inner) continue;
+      const found = resolveRef(inner, a.screenId, depth + 1);
+      if (found) return found;
     }
+    return null;
+  };
 
+  // Chaves do `complete` = chaves da resposta no webhook. Referências a
+  // componentes renomeiam o campo; o resto (constantes, dados de endpoint)
+  // vira campo extra na tela do `complete`, como antes.
+  const extrasByScreen = new Map<string, ParsedField[]>();
+  for (const a of allActions) {
+    if (a.name !== "complete") continue;
+    for (const [key, val] of Object.entries(a.payload)) {
+      if (key === "flow_token" || key.startsWith("__")) continue;
+      const ref = parsePayloadRef(val);
+      const field = ref ? resolveRef(ref, a.screenId) : null;
+      if (field) {
+        if (!field.responseKey) field.responseKey = key;
+        continue;
+      }
+      const fieldKey = sanitizeKey(ref?.kind === "form" ? ref.key : key);
+      if (!fieldKey) continue;
+      const list = extrasByScreen.get(a.screenId) ?? [];
+      list.push({
+        fieldKey,
+        label: fieldKey.replace(/_/g, " "),
+        fieldType: "TEXT",
+        required: false,
+        options: [],
+      });
+      extrasByScreen.set(a.screenId, list);
+    }
+  }
+
+  const seen = new Set<string>();
+  const result: CrmFlowScreenInput[] = [];
+  for (const s of screens) {
+    const fields: ParsedField[] = [];
+    const candidates: ParsedField[] = [
+      ...s.fields.map((f) => ({
+        fieldKey: sanitizeKey(f.responseKey ?? f.name),
+        label: f.label,
+        fieldType: f.fieldType,
+        required: f.required,
+        options: f.options,
+      })),
+      ...(extrasByScreen.get(s.id) ?? []),
+    ];
+    for (const f of candidates) {
+      if (!f.fieldKey || seen.has(f.fieldKey)) continue;
+      seen.add(f.fieldKey);
+      fields.push(f);
+    }
     if (fields.length === 0) continue;
-
-    const merged = mergeFieldLabels(fields, footerFields);
-
     result.push({
-      title: screenTitle.slice(0, 80),
-      fields: merged.map((f) => ({
+      title: s.title.slice(0, 80),
+      fields: fields.map((f) => ({
         fieldKey: f.fieldKey,
         label: f.label,
         fieldType: f.fieldType,
@@ -226,30 +297,6 @@ export function parseWaFlowJsonToCrmScreens(
 
   if (result.length > 0) {
     return result;
-  }
-
-  // Fallback: extrair só dos payloads de Footer em todas as telas
-  const allFooter: ParsedField[] = [];
-  for (const rawScreen of metaScreens) {
-    const sc = obj(rawScreen);
-    for (const f of collectFooterPayloadFields(sc)) {
-      if (!allFooter.some((x) => x.fieldKey === f.fieldKey)) allFooter.push(f);
-    }
-  }
-
-  if (allFooter.length > 0) {
-    return [
-      {
-        title: "Formulário",
-        fields: allFooter.map((f) => ({
-          fieldKey: f.fieldKey,
-          label: f.label,
-          fieldType: f.fieldType,
-          required: f.required,
-          options: f.options,
-        })),
-      },
-    ];
   }
 
   return [

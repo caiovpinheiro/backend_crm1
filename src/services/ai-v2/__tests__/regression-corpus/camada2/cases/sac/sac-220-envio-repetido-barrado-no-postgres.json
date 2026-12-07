@@ -1,0 +1,12 @@
+{
+  "id": "sac-220-envio-repetido-barrado-no-postgres",
+  "layer": 2,
+  "operation": "sac",
+  "title": "Resposta e mensagem de saída barradas por repetição: transfere pela saída do assunto (Postgres real)",
+  "replays": "sac-020-envio-repetido-barrado",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}
