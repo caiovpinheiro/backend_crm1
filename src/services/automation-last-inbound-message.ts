@@ -8,14 +8,19 @@
  * Notas internas e mensagens enviadas (agente/bot) são ignoradas.
  * Sem mensagem → string vazia.
  *
+ * `{{conversation.lastInboundMessageRef}}` traz, em campo separado, o código
+ * de rastreio do site dessa mesma mensagem (`messages.site_ref`). Só sai no
+ * webhook: o chat do consultor mostra apenas o texto limpo. Sem ref → vazio.
+ *
  * Mantenha alinhado com o grupo "Conversa" em
  * `frontend: src/lib/automation-webhook-variables.ts`.
  */
 import { prisma } from "@/lib/prisma";
 
 export const LAST_INBOUND_MESSAGE_KEY = "lastInboundMessage";
+export const LAST_INBOUND_MESSAGE_REF_KEY = "lastInboundMessageRef";
 
-/** Algum template do passo cita a última mensagem recebida? Evita a query em todo webhook. */
+/** Algum template do passo cita a última mensagem recebida (ou o ref dela)? Evita a query em todo webhook. */
 export function webhookUsesLastInboundMessage(cfg: Record<string, unknown>): boolean {
   try {
     return JSON.stringify(cfg).includes(LAST_INBOUND_MESSAGE_KEY);
@@ -27,20 +32,20 @@ export function webhookUsesLastInboundMessage(cfg: Record<string, unknown>): boo
 export async function loadLastInboundMessage(
   conversationId: string | null | undefined,
   contactId: string | null | undefined,
-): Promise<string> {
-  if (!conversationId && !contactId) return "";
+): Promise<{ text: string; siteRef: string }> {
+  if (!conversationId && !contactId) return { text: "", siteRef: "" };
   const where = conversationId
     ? { conversationId, direction: "in", isPrivate: false }
     : { conversation: { contactId: contactId as string }, direction: "in", isPrivate: false };
   const msg = await prisma.message.findFirst({
     where,
     orderBy: { createdAt: "desc" },
-    select: { content: true },
+    select: { content: true, siteRef: true },
   });
-  return msg?.content ?? "";
+  return { text: msg?.content ?? "", siteRef: msg?.siteRef ?? "" };
 }
 
-/** Injeta `lastInboundMessage` dentro de `root.conversation` (cria o objeto se não houver conversa). */
+/** Injeta `lastInboundMessage` e `lastInboundMessageRef` em `root.conversation` (cria o objeto se não houver conversa). */
 export async function withLastInboundMessage(
   root: Record<string, unknown>,
   contactId: string | null | undefined,
@@ -50,6 +55,10 @@ export async function withLastInboundMessage(
       ? (root.conversation as Record<string, unknown>)
       : null;
   const conversationId = typeof conv?.id === "string" ? conv.id : null;
-  const text = await loadLastInboundMessage(conversationId, contactId);
-  root.conversation = { ...(conv ?? {}), [LAST_INBOUND_MESSAGE_KEY]: text };
+  const { text, siteRef } = await loadLastInboundMessage(conversationId, contactId);
+  root.conversation = {
+    ...(conv ?? {}),
+    [LAST_INBOUND_MESSAGE_KEY]: text,
+    [LAST_INBOUND_MESSAGE_REF_KEY]: siteRef,
+  };
 }
