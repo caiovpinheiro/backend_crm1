@@ -18,6 +18,10 @@ import {
   webhookUsesActivityCompany,
 } from "@/services/automation-activity-company";
 import { webhookUsesOwnerNames, withOwnerNames } from "@/services/automation-owner-names";
+import {
+  webhookUsesLastInboundMessage,
+  withLastInboundMessage,
+} from "@/services/automation-last-inbound-message";
 import { matchTagRoute, readTagRoutes } from "@/lib/automation-tag-routes";
 import { logAutomationRoute } from "@/lib/automation-route-log";
 import { rewriteStorageUrlsForWebhook, toPublicMediaUrl } from "@/lib/public-media-url";
@@ -5172,6 +5176,7 @@ export async function executeStep(
         ...(webhookUsesActivityCompany(cfg) ? await loadActivityCompanyForWebhook(rt.data) : {}),
       };
       if (webhookUsesOwnerNames(cfg)) Object.assign(root, await withOwnerNames(root));
+      if (webhookUsesLastInboundMessage(cfg)) await withLastInboundMessage(root, rt.contactId);
 
       const h = new Headers({ "Content-Type": "application/json" });
       for (const [k, v] of headerEntries) {
