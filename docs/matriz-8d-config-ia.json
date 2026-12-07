@@ -10542,6 +10542,7 @@
     "src/lib/webchat/tracking/__tests__/panel.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
+    "src/services/__tests__/automation-last-inbound-message.test.ts",
     "src/services/__tests__/automation-template-url-button.test.ts",
     "src/services/__tests__/automation-webchat-no-whatsapp.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
