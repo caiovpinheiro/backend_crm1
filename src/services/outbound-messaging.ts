@@ -1049,7 +1049,7 @@ export async function sendFlowToConversation(args: {
     };
   }
 
-  const body = (args.body?.trim() || `Preencha o formulário: ${flow.name}`).slice(0, 1024);
+  const body = (args.body?.trim() || "Preencha o formulário abaixo.").slice(0, 1024);
   const flowCta = args.flowCta?.trim() || "Abrir formulário";
   const header = args.header?.trim() || null;
   if (header && header.length > 60) {
