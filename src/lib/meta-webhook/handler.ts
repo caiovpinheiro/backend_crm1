@@ -3487,6 +3487,16 @@ export async function processMetaWebhookPayload(
                 channelRef: conversation.channelId
                   ? { id: conversation.channelId, provider: "META_CLOUD_API" }
                   : null,
+                // DocumentPicker/PhotoPicker: mesmo download da mídia inbound
+                // (token do número que recebeu, storage da org).
+                resolveMedia: (m) =>
+                  downloadAndSaveMedia(
+                    m.id,
+                    m.mimeType,
+                    conversation.organizationId,
+                    phoneNumberId || undefined,
+                    m.fileName,
+                  ),
               });
               if (flowApply.alerts.length > 0) {
                 log.warn("[whatsapp-flow] alertas na aplicação", {

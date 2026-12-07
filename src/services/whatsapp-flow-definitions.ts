@@ -882,14 +882,23 @@ export async function syncFlowFieldsFromMeta(
     string,
     FlowDefinitionInputScreen["fields"][number]["mapping"]
   >();
+  // Fallback por rótulo: a chave de um campo pode mudar entre versões do
+  // parser (ex.: passou a usar a chave do `complete` da última tela).
+  const mappingByLabel = new Map<
+    string,
+    FlowDefinitionInputScreen["fields"][number]["mapping"]
+  >();
   for (const sc of existing.screens) {
     for (const f of sc.fields) {
       if (!f.mapping) continue;
-      mappingByKey.set(f.fieldKey.trim(), {
+      const m = {
         targetKind: f.mapping.targetKind,
         nativeKey: f.mapping.nativeKey,
         customFieldId: f.mapping.customFieldId,
-      });
+      };
+      mappingByKey.set(f.fieldKey.trim(), m);
+      const labelKey = f.label.trim().toLowerCase();
+      if (labelKey && !mappingByLabel.has(labelKey)) mappingByLabel.set(labelKey, m);
     }
   }
 
@@ -919,7 +928,8 @@ export async function syncFlowFieldsFromMeta(
             sortOrder: fOrder,
           },
         });
-        const m = mappingByKey.get(fieldKey);
+        const m =
+          mappingByKey.get(fieldKey) ?? mappingByLabel.get(f.label.trim().toLowerCase());
         if (isAllowedMappingTarget(m)) {
           await tx.whatsappFlowFieldMapping.create({
             data: {

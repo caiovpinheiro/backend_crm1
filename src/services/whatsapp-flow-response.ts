@@ -59,6 +59,46 @@ type FlowFieldWithMapping = {
   } | null;
 };
 
+export type FlowMediaItem = { id: string; mimeType: string | null; fileName: string | null };
+
+/** Resolve uma mídia do Flow (id da Graph) para URL no storage do CRM. */
+export type FlowMediaResolver = (media: FlowMediaItem) => Promise<string | null>;
+
+const FILE_FIELD_TYPES = new Set(["DOCUMENT", "PHOTO"]);
+
+/**
+ * Resposta de DocumentPicker/PhotoPicker: lista de
+ * `{ id, mime_type, file_name, sha256 }` (às vezes `media_id`).
+ */
+export function extractFlowMediaItems(raw: unknown): FlowMediaItem[] | null {
+  let v = raw;
+  if (typeof v === "string") {
+    const t = v.trim();
+    if (!t.startsWith("[") && !t.startsWith("{")) return null;
+    try {
+      v = JSON.parse(t);
+    } catch {
+      return null;
+    }
+  }
+  const list = Array.isArray(v) ? v : v && typeof v === "object" ? [v] : [];
+  const out: FlowMediaItem[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as Record<string, unknown>;
+    const id = String(o.id ?? o.media_id ?? "").trim();
+    if (!id) continue;
+    const mime = String(o.mime_type ?? o.mimeType ?? "").trim();
+    const name = String(o.file_name ?? o.fileName ?? "").trim();
+    // Sem mime/nome não dá para afirmar que é mídia (pode ser um objeto qualquer).
+    if (!mime && !name) continue;
+    out.push({ id, mimeType: mime || null, fileName: name || null });
+  }
+  return out.length > 0 ? out : null;
+}
+
+export type FlowStoredDocument = { url: string; name: string; mimeType: string | null };
+
 function normalizeStringValue(v: unknown): string {
   if (v === null || v === undefined) return "";
   if (typeof v === "boolean") return v ? "Sim" : "Não";
@@ -338,6 +378,8 @@ export async function applyWhatsappFlowResponseToContact(params: {
   flowMetaName?: string | null;
   flowToken?: string | null;
   channelRef?: { id: string; provider: string } | null;
+  /** Baixa mídias de DocumentPicker/PhotoPicker. Sem ele, só o JSON cru é gravado. */
+  resolveMedia?: FlowMediaResolver;
 }): Promise<FlowApplyResult> {
   const result: FlowApplyResult = {
     flowDefinitionId: null,
@@ -391,8 +433,44 @@ export async function applyWhatsappFlowResponseToContact(params: {
   }
 
   for (const [responseKey, raw] of Object.entries(params.flowPayload)) {
-    const rawValue = normalizeStringValue(raw);
+    let rawValue = normalizeStringValue(raw);
     const fieldDef = findFieldDefinition(allFields, responseKey);
+
+    // Arquivos (DocumentPicker/PhotoPicker): baixa da Meta e grava as URLs do
+    // storage do CRM. Custom field DOCUMENT guarda `[{url,name,mimeType}]`
+    // (o front mostra o preview); outros tipos recebem só as URLs.
+    const mediaItems =
+      fieldDef?.mapping && (FILE_FIELD_TYPES.has(fieldDef.fieldType.toUpperCase()) || Array.isArray(raw))
+        ? extractFlowMediaItems(raw)
+        : null;
+    if (fieldDef?.mapping && mediaItems) {
+      const docs: FlowStoredDocument[] = [];
+      for (const m of mediaItems) {
+        let url: string | null = null;
+        try {
+          url = params.resolveMedia ? await params.resolveMedia(m) : null;
+        } catch (err) {
+          log.warn("[whatsapp-flow] falha ao baixar mídia do flow", {
+            mediaId: m.id,
+            err: err instanceof Error ? err.message : String(err),
+          });
+        }
+        if (url) docs.push({ url, name: m.fileName ?? "arquivo", mimeType: m.mimeType });
+      }
+      if (docs.length === 0) {
+        result.invalid.push({
+          fieldKey: fieldDef.fieldKey,
+          label: fieldDef.label,
+          error: "Não foi possível baixar o(s) arquivo(s) enviado(s) no flow.",
+        });
+        continue;
+      }
+      const targetType = fieldDef.mapping.customField?.type;
+      rawValue =
+        fieldDef.mapping.targetKind === "CUSTOM_FIELD" && targetType === "DOCUMENT"
+          ? JSON.stringify(docs)
+          : docs.map((d) => d.url).join(", ");
+    }
 
     if (!fieldDef) {
       result.skipped.push({

@@ -1550,6 +1550,9 @@ enum CustomFieldType {
   URL
   EMAIL
   PHONE
+  /// Arquivo(s) enviados pelo lead (ex.: DocumentPicker de WhatsApp Flow).
+  /// Valor = JSON `[{ url, name, mimeType }]`; o front mostra o preview.
+  DOCUMENT
 }
 
 model ContactCustomFieldValue {
