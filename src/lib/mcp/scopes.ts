@@ -21,13 +21,14 @@ export const MCP_SCOPES = [
   "custom_fields:read",
   "audio:read",
   "tracking:read",
+  "logs:read",
 ] as const;
 
 export type McpScope = (typeof MCP_SCOPES)[number];
 
 /**
  * Escopos que a org libera sem configurar nada. Os recursos novos
- * (eventos, fila, campos personalizados, transcrição de áudio) ficam de fora:
+ * (eventos, fila, campos personalizados, áudio, rastreio, logs) ficam de fora:
  * o admin liga um a um em /settings/mcp.
  */
 export const MCP_DEFAULT_ORG_SCOPES: readonly McpScope[] = [
@@ -80,6 +81,10 @@ export const MCP_SCOPE_INFO: Record<McpScope, { label: string; description: stri
     label: "Rastreio de campanhas",
     description: "UTMs, campanha e anúncio de origem dos leads (só gestores e administradores).",
   },
+  "logs:read": {
+    label: "Logs do CRM",
+    description: "Eventos (quem fez o quê), estatísticas, chamadas e uso do sistema por usuário (só gestores e administradores).",
+  },
   "audio:read": {
     label: "Transcrição de áudios",
     description: "Texto transcrito dos áudios das conversas, quando existir.",
@@ -96,7 +101,11 @@ export type McpToolName =
   | "get_campaign_results"
   | "get_pipeline_metrics"
   | "get_conversation_events"
-  | "get_queue_status";
+  | "get_queue_status"
+  | "list_activity_log"
+  | "get_activity_stats"
+  | "list_calls"
+  | "get_system_usage";
 
 export const MCP_TOOL_REQUIREMENTS: Record<
   McpToolName,
@@ -112,6 +121,12 @@ export const MCP_TOOL_REQUIREMENTS: Record<
   get_pipeline_metrics: { scope: "metrics:read", permissions: ["report:view", "pipeline:view"] },
   get_conversation_events: { scope: "events:read", permissions: ["conversation:view"] },
   get_queue_status: { scope: "queue:read", permissions: ["conversation:view", "report:view"] },
+  // Logs: só gestor/admin (checado na ferramenta, igual a `requireManager` da tela).
+  list_activity_log: { scope: "logs:read", permissions: [] },
+  get_activity_stats: { scope: "logs:read", permissions: [] },
+  // + `call:view` (ou liberação por usuário), checado na ferramenta como na rota.
+  list_calls: { scope: "logs:read", permissions: [] },
+  get_system_usage: { scope: "logs:read", permissions: [] },
 };
 
 export function isMcpScope(value: string): value is McpScope {

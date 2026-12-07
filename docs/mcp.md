@@ -62,6 +62,10 @@ O contexto Prisma roda com `isSuperAdmin: false` — nem super-admin atravessa o
 | `get_team_performance` | `team:read` | `report:view` + papel gestor/admin | `getPainelTeam` + `getPainelService(attendants)` + `getDashboard.byOwner` |
 | `get_campaign_results` | `campaigns:read` | `campaign:view` | `getCampaigns` / `getCampaignStats` |
 | `get_pipeline_metrics` | `metrics:read` | `report:view` + `pipeline:view` | `getDashboard.funnel` |
+| `list_activity_log` | `logs:read` | gestor/admin (como `requireManager`) | consulta de `GET /api/activity-feed` |
+| `get_activity_stats` | `logs:read` | gestor/admin | `loadActivityFeedStats` (`/api/activity-feed/stats`) |
+| `list_calls` | `logs:read` | gestor/admin + `call:view` (ou liberação por usuário) | `listCalls` + `getCallsStats` |
+| `get_system_usage` | `logs:read` | gestor/admin | `getSystemActivityAggregate` (`/api/logs/system-usage`) |
 
 **Operador x gestor/admin.** Admin e gestor (papel legado `ADMIN`/`MANAGER`, ou admin pelo
 authz) recebem o que já veem no CRM. Qualquer outro usuário (operador) recebe pelo MCP só o
@@ -90,6 +94,7 @@ personalizados não saem. Páginas: máx. 50 itens.
 | `queue:read` | `get_queue_status` | **desligado** |
 | `custom_fields:read` | campos personalizados em `list_leads`/`get_lead` (só os da lista da org) | **desligado** |
 | `audio:read` | transcrição de áudio em `get_conversation_messages` | **desligado** |
+| `logs:read` | `list_activity_log`, `get_activity_stats`, `list_calls`, `get_system_usage` (tela Logs) — **só admin e gestor** | **desligado** |
 | `tracking:read` | rastreio (UTM/campanha/anúncio) em `list_leads`/`get_lead`, filtros de rastreio e `byCampaign`/`byAd` em `get_sales_metrics` — **só admin e gestor** | **desligado** |
 
 Escopo desligado: a ferramenta responde erro ("Esta conexão não tem a permissão…"); nos
@@ -152,6 +157,24 @@ reconecta o assistente para consentir o recurso novo.
   `(sem campanha)`) e por anúncio (nome Meta → título → `utm_content` → `(sem anúncio)`),
   com `deals`, `open`, `won`, `lost`, `wonValue`, `conversion` — mesmas travas de funil,
   etapa e dono do painel.
+
+- **Logs (`logs:read`)** — as quatro abas da tela **Logs** (`src/lib/mcp/tools-logs.ts`),
+  **só admin e gestor** (operador recebe erro mesmo com o escopo ligado):
+  - `list_activity_log` (Eventos): mais recente primeiro, cursor (`occurredAt` + id). Filtros
+    `entityTypes`, `actorTypes` (`pessoa`, `ia`, `automacao`, `integracao`, `sistema`),
+    `types`, `actorUserId` (`me`), `dealId`, `contactId`, `conversationId`, `from`/`to`,
+    `search` e mudança de etapa (`pipelineId`, `stageFromId`, `stageToId`). Cada item: tipo,
+    entidade, ator, campo e valor antes/depois, etapas com nome e funil, tabulação,
+    departamento, canal, origem e motivo. **Nunca** sai o `meta` cru (prévias de mensagem,
+    nota interna, comentário) nem o antes/depois de eventos de mensagem/nota/comentário.
+    Telefone/e-mail em valores e rótulos seguem o toggle de PII.
+  - `get_activity_stats` (Estatísticas): total, por ator, por entidade, 20 tipos mais
+    frequentes, por dia (dividido por ator) e por hora; máx. 366 dias.
+  - `list_calls` (Chamadas): direção, status, número da outra ponta (mascarado salvo PII),
+    contato, atendente, negócio, horários, duração, `hasRecording` (a URL da gravação não
+    sai) e o resumo do recorte.
+  - `get_system_usage` (Uso do sistema): por usuário, ativo agora, último uso, minutos,
+    sessões, média e interações (sem e-mail); padrão hoje.
 
 ### Proteções
 
