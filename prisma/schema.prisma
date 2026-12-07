@@ -3439,6 +3439,9 @@ model Message {
   channelRef       Channel?                @relation(fields: [channelId], references: [id], onDelete: SetNull)
   /// Produto enviado por esta mensagem (gatilho product_sent). Sem FK: o id é validado na org ao gravar.
   productId        String?                 @map("product_id")
+  /// Código de rastreio (ref) invisível que o site põe no começo do texto
+  /// (WhatsApp Cloud API). Lido do texto cru no webhook; o `content` fica limpo.
+  siteRef          String?                 @map("site_ref")
   createdAt        DateTime                @default(now())
 
   favoritedBy FavoriteMessage[]

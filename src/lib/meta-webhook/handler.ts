@@ -78,6 +78,12 @@ import { ensureInboundAiAttendance } from "@/services/ai-v2/first-attendance";
 import { ensureOpenDealForContact, findExistingContactOnPhone } from "@/services/auto-deals";
 import { sanitizeContactName } from "@/lib/display-name";
 import { getLogger } from "@/lib/logger";
+import {
+  extractInboundSiteRefs,
+  lerCodigo,
+  limparTexto,
+  sendInboundSiteRefsToN8n,
+} from "@/lib/meta-webhook/site-ref";
 import { maskPhone } from "@/lib/pii-mask";
 import { isRetiredMetaPhoneNumberId } from "@/lib/channels/retired-whatsapp";
 
@@ -1341,6 +1347,8 @@ type ParsedMessage = {
   catalogOrder: WhatsappOrderSnapshot | null;
   /** Contatos do payload `type=contacts`. Não cria Contact no CRM. */
   sharedContacts: SharedContact[] | null;
+  /** Código de rastreio invisível do site (ver site-ref.ts); null se não houver. */
+  siteRef: string | null;
 };
 
 function fallbackUnknownInteractive(
@@ -1609,11 +1617,16 @@ function parseMessage(message: Record<string, unknown>): ParsedMessage | null {
   let flowToken: string | null = null;
   let catalogOrder: WhatsappOrderSnapshot | null = null;
   let sharedContacts: SharedContact[] | null = null;
+  let siteRef: string | null = null;
 
   switch (type) {
     case "text": {
       const t = obj(message.text);
-      text = str(t.body);
+      // Lê o ref do texto CRU (antes de qualquer trim/limpeza) e guarda o
+      // texto sem os caracteres invisíveis do código.
+      const cru = typeof t.body === "string" ? t.body : "";
+      siteRef = lerCodigo(cru);
+      text = limparTexto(cru);
       break;
     }
     case "image": {
@@ -1697,6 +1710,7 @@ function parseMessage(message: Record<string, unknown>): ParsedMessage | null {
         flowToken: null,
         catalogOrder: null,
         sharedContacts: null,
+        siteRef: null,
       };
     }
     case "interactive": {
@@ -1783,6 +1797,7 @@ function parseMessage(message: Record<string, unknown>): ParsedMessage | null {
     flowToken,
     catalogOrder,
     sharedContacts,
+    siteRef,
   };
 }
 
@@ -2822,6 +2837,21 @@ async function executePostBody(
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
+  // Ref invisível do site: lido do texto CRU assim que o webhook chega —
+  // antes de gravar no banco e de qualquer limpeza — e enviado ao n8n com
+  // telefone, id, horário e texto limpo. Não bloqueia a resposta à Meta.
+  try {
+    const siteRefs = extractInboundSiteRefs(body);
+    if (siteRefs.length > 0) {
+      void sendInboundSiteRefsToN8n(siteRefs, {
+        organizationId: scope?.organizationId ?? null,
+        phoneNumberId: extractFirstPhoneNumberId(body),
+      });
+    }
+  } catch (err) {
+    log.warn("Falha ao extrair ref do site (não-fatal):", err);
+  }
+
   // Auditoria: persistir TODOS os POSTs Meta com payload bruto integral.
   // Linkamos depois com automation_logs via context.data.metaWebhookEventId
   // para exibir o JSON original do webhook na UI da automação.
@@ -3393,6 +3423,7 @@ export async function processMetaWebhookPayload(
                 channelId: conversation.channelId ?? undefined,
                 content: parsed.text,
                 direction: isSystemMessage ? "system" : echoOut ? "out" : "in",
+                ...(parsed.siteRef ? { siteRef: parsed.siteRef } : {}),
                 messageType: inboundMsgType,
                 externalId: parsed.waMessageId,
                 senderName: isSystemMessage || echoOut
@@ -3866,6 +3897,7 @@ export async function processMetaWebhookPayload(
                     phoneNumberId,
                     waMessageId: parsed.waMessageId,
                     metaWebhookEventId,
+                    siteRef: parsed.siteRef,
                     ...(parsed.flowPayload
                       ? {
                           flowResponse: parsed.flowPayload,
