@@ -78,12 +78,7 @@ import { ensureInboundAiAttendance } from "@/services/ai-v2/first-attendance";
 import { ensureOpenDealForContact, findExistingContactOnPhone } from "@/services/auto-deals";
 import { sanitizeContactName } from "@/lib/display-name";
 import { getLogger } from "@/lib/logger";
-import {
-  extractInboundSiteRefs,
-  lerCodigo,
-  limparTexto,
-  sendInboundSiteRefsToN8n,
-} from "@/lib/meta-webhook/site-ref";
+import { lerCodigo, limparTexto } from "@/lib/meta-webhook/site-ref";
 import { maskPhone } from "@/lib/pii-mask";
 import { isRetiredMetaPhoneNumberId } from "@/lib/channels/retired-whatsapp";
 
@@ -2835,21 +2830,6 @@ async function executePostBody(
     body = JSON.parse(rawBody) as Record<string, unknown>;
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
-  }
-
-  // Ref invisível do site: lido do texto CRU assim que o webhook chega —
-  // antes de gravar no banco e de qualquer limpeza — e enviado ao n8n com
-  // telefone, id, horário e texto limpo. Não bloqueia a resposta à Meta.
-  try {
-    const siteRefs = extractInboundSiteRefs(body);
-    if (siteRefs.length > 0) {
-      void sendInboundSiteRefsToN8n(siteRefs, {
-        organizationId: scope?.organizationId ?? null,
-        phoneNumberId: extractFirstPhoneNumberId(body),
-      });
-    }
-  } catch (err) {
-    log.warn("Falha ao extrair ref do site (não-fatal):", err);
   }
 
   // Auditoria: persistir TODOS os POSTs Meta com payload bruto integral.
