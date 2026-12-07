@@ -13,10 +13,11 @@
  *
  * `lerCodigo` e `limparTexto` são as funções fornecidas pelo time do site:
  * NÃO mudar a lógica.
+ *
+ * Vale para todas as orgs (roda no handler comum do webhook da Cloud API).
+ * O ref é gravado em `messages.site_ref` e só sai pelo passo "Enviar
+ * webhook" das automações (`{{conversation.lastInboundMessageRef}}`).
  */
-import { getLogger } from "@/lib/logger";
-
-const log = getLogger("meta-webhook-site-ref");
 
 const cod = (n: number) => String.fromCharCode(n);
 const ZW = [0x200b, 0x200c, 0x200d, 0x2060].map(cod);
@@ -43,90 +44,4 @@ export function lerCodigo(texto: unknown): string | null {
 
 export function limparTexto(texto: string): string {
   return [...texto].filter((c) => !INVIS.includes(c)).join("").trim();
-}
-
-/** O que vai para o n8n por mensagem recebida. */
-export type InboundSiteRef = {
-  ref: string | null;
-  telefone: string;
-  messageId: string;
-  timestamp: string;
-  texto: string;
-};
-
-function obj(v: unknown): Record<string, unknown> {
-  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
-}
-function arr(v: unknown): unknown[] {
-  return Array.isArray(v) ? v : [];
-}
-
-/**
- * Lê o ref de cada mensagem recebida direto do payload CRU da Meta
- * (`entry[].changes[].value.messages[]`, field `messages`). Texto de
- * mensagens `text` vem de `text.body`; mídias usam a legenda (`caption`).
- */
-export function extractInboundSiteRefs(body: Record<string, unknown>): InboundSiteRef[] {
-  if (body.object !== "whatsapp_business_account") return [];
-  const out: InboundSiteRef[] = [];
-  for (const entry of arr(body.entry)) {
-    for (const change of arr(obj(entry).changes)) {
-      const ch = obj(change);
-      if (ch.field !== "messages") continue;
-      for (const msg of arr(obj(ch.value).messages)) {
-        const m = obj(msg);
-        const type = typeof m.type === "string" ? m.type : "";
-        if (type === "system" || type === "reaction") continue;
-        const id = typeof m.id === "string" ? m.id : "";
-        const from = typeof m.from === "string" ? m.from : "";
-        if (!id || !from) continue;
-        // Texto CRU — sem trim/normalize antes do lerCodigo.
-        const cru = type === "text" ? obj(m.text).body : obj(m[type]).caption;
-        const texto = typeof cru === "string" ? cru : "";
-        out.push({
-          ref: lerCodigo(texto),
-          telefone: from,
-          messageId: id,
-          timestamp: typeof m.timestamp === "string" ? m.timestamp : String(m.timestamp ?? ""),
-          texto: limparTexto(texto),
-        });
-      }
-    }
-  }
-  return out;
-}
-
-const N8N_TIMEOUT_MS = 5_000;
-
-/**
- * POST de cada mensagem recebida para o n8n (`N8N_INBOUND_MESSAGE_WEBHOOK_URL`).
- * Sem a variável configurada não faz nada. Nunca lança: falha só gera log,
- * para não derrubar o webhook da Meta. O `messageId` permite o n8n deduplicar
- * reentregas da Meta.
- */
-export async function sendInboundSiteRefsToN8n(
-  items: InboundSiteRef[],
-  opts: { organizationId?: string | null; phoneNumberId?: string | null } = {},
-): Promise<void> {
-  const url = process.env.N8N_INBOUND_MESSAGE_WEBHOOK_URL?.trim();
-  if (!url || items.length === 0) return;
-  await Promise.all(
-    items.map(async (item) => {
-      try {
-        const res = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            ...item,
-            organizationId: opts.organizationId ?? null,
-            phoneNumberId: opts.phoneNumberId ?? null,
-          }),
-          signal: AbortSignal.timeout(N8N_TIMEOUT_MS),
-        });
-        if (!res.ok) log.warn(`n8n respondeu HTTP ${res.status} para ${item.messageId}`);
-      } catch (err) {
-        log.warn(`Falha ao enviar ref ao n8n (${item.messageId}):`, err);
-      }
-    }),
-  );
 }
