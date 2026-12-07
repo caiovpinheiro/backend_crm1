@@ -37,6 +37,14 @@ import {
   getTeamPerformance,
   listConversations,
 } from "@/lib/mcp/tools-conversations";
+import {
+  getActivityStats,
+  getSystemUsage,
+  listActivityLog,
+  listCallsTool,
+  LOG_ACTOR_TYPES,
+  LOG_ENTITY_TYPES,
+} from "@/lib/mcp/tools-logs";
 import { consumeRateLimit } from "@/lib/rate-limit";
 import { runWithContext } from "@/lib/request-context";
 import type { McpPrincipal } from "@/services/mcp/oauth";
@@ -335,6 +343,66 @@ export function buildMcpServer(principal: McpPrincipal): McpServer {
     "Agora, por departamento: conversas aguardando resposta (e quantas sem responsável), espera mais antiga em minutos e atendentes online. Agregado, sem dados pessoais. Restrito a gestores e administradores.",
     {},
     (env) => getQueueStatus(env),
+  );
+
+  // ── Logs do CRM (escopo logs:read; só gestor/admin) ──────────────────
+  reg(
+    "list_activity_log",
+    "Log de eventos do CRM",
+    "Log de atividade da organização (aba Eventos da tela Logs), do mais recente para o mais antigo: quem fez o quê (pessoa, ia, automacao, integracao, sistema) em negócios, contatos, conversas, mensagens, tarefas, notas, etiquetas e automações. Traz tipo do evento (ex.: STAGE_CHANGED, OWNER_CHANGED, CONTACT_FIELD_CHANGED, CONVERSATION_CLOSED, AUTOMATION_EXECUTED, MESSAGE_SENT), entidade, ator, campo e valor antes/depois, etapa de origem/destino, tabulação e departamento. O texto de mensagens, notas e comentários não sai (use get_conversation_messages). Filtros de data aceitam YYYY-MM-DD (dia inteiro, Brasília) ou ISO-8601. Para descobrir os tipos mais comuns, use get_activity_stats. Paginação por cursor: repita com nextCursor até hasMore=false. Restrito a gestores e administradores.",
+    {
+      entityTypes: z.array(z.enum(LOG_ENTITY_TYPES)).max(LOG_ENTITY_TYPES.length).optional(),
+      actorTypes: z.array(z.enum(LOG_ACTOR_TYPES)).max(LOG_ACTOR_TYPES.length).optional(),
+      types: z.array(z.string().max(60)).max(30).optional().describe("Tipos de evento, ex.: STAGE_CHANGED, OWNER_CHANGED."),
+      actorUserId: id.optional().describe("Quem fez: ID do usuário ou 'me'."),
+      dealId: id.optional(),
+      contactId: id.optional(),
+      conversationId: id.optional(),
+      from: dateArg,
+      to: dateArg,
+      search: z.string().max(100).optional().describe("Busca no rótulo da entidade, no ator ou no tipo."),
+      pipelineId: id.optional().describe("Mudanças de etapa neste funil (força STAGE_CHANGED)."),
+      stageFromId: id.optional().describe("Mudanças de etapa saindo desta etapa."),
+      stageToId: id.optional().describe("Mudanças de etapa entrando nesta etapa."),
+      cursor: z.string().max(500).optional(),
+      limit: z.number().int().min(1).max(100).optional(),
+    },
+    (env, args) => listActivityLog(env, args),
+  );
+
+  reg(
+    "get_activity_stats",
+    "Estatísticas do log",
+    "Volume do log de atividade no período (aba Estatísticas): total, por tipo de ator, por entidade, os 20 tipos de evento mais frequentes, por dia (com divisão por ator) e por hora do dia (Brasília). Aceita period/startDate/endDate ou from/to (YYYY-MM-DD ou ISO). Máximo de 366 dias. Restrito a gestores e administradores.",
+    { ...periodShape, from: dateArg, to: dateArg },
+    (env, args) => getActivityStats(env, args),
+  );
+
+  reg(
+    "list_calls",
+    "Chamadas",
+    "Histórico de ligações (aba Chamadas): direção, status, número da outra ponta, contato, atendente, negócio, início, atendimento, fim e duração, mais o resumo do recorte (total, recebidas, feitas, atendidas, completadas). Não traz a gravação, só se ela existe. Restrito a gestores e administradores com acesso às chamadas.",
+    {
+      direction: z.enum(["INBOUND", "OUTBOUND"]).optional(),
+      status: z.enum(["RINGING", "ANSWERED", "COMPLETED", "MISSED", "BUSY", "FAILED"]).optional(),
+      contactId: id.optional(),
+      search: z.string().max(100).optional().describe("Nome do contato ou dígitos do telefone."),
+      dateFrom: day.optional(),
+      dateTo: day.optional(),
+      sortBy: z.enum(["startedAt", "durationSeconds"]).optional(),
+      order: z.enum(["asc", "desc"]).optional(),
+      page: z.number().int().min(1).max(500).optional(),
+      perPage: z.number().int().min(1).max(50).optional(),
+    },
+    (env, args) => listCallsTool(env, args),
+  );
+
+  reg(
+    "get_system_usage",
+    "Uso do sistema",
+    "Uso real do CRM por usuário no período (aba Uso do sistema): se está ativo agora, último uso, minutos de uso, sessões, duração média da sessão e interações. Padrão: hoje. Restrito a gestores e administradores.",
+    { ...periodShape },
+    (env, args) => getSystemUsage(env, args),
   );
 
   return server;
