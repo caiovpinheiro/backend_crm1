@@ -5033,7 +5033,7 @@ export async function executeStep(
           throw classified;
         }
       } else if (flow) {
-        const bodyRaw = readString(cfg, "body")?.trim() || `Preencha o formulário: ${flow.name}`;
+        const bodyRaw = readString(cfg, "body")?.trim() || "Preencha o formulário abaixo.";
         const body = await interpolateMessageVariables(bodyRaw, rt, flowVars);
         const ctaRaw = readString(cfg, "flowCta")?.trim() || "Abrir formulário";
         const flowCta = await interpolateMessageVariables(ctaRaw, rt, flowVars);
