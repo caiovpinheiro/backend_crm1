@@ -10542,6 +10542,7 @@
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
     "src/lib/meta-whatsapp/__tests__/clone-message-templates-flows.test.ts",
+    "src/lib/meta-whatsapp/__tests__/resolve-flow-for-waba.test.ts",
     "src/lib/meta-whatsapp/client-proactive-guard.test.ts",
     "src/lib/realtime-contract.test.ts",
     "src/lib/safe-fetch.test.ts",
