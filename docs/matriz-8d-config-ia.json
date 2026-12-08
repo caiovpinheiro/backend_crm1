@@ -173,6 +173,7 @@
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
+    "src/lib/meta-whatsapp/__tests__/clone-message-templates-flows.test.ts",
     "src/lib/meta-whatsapp/__tests__/flow-response-fingerprint.test.ts",
     "src/lib/meta-whatsapp/__tests__/parse-wa-flow-json.test.ts",
     "src/lib/meta-whatsapp/__tests__/template-chat-content.test.ts",
@@ -377,6 +378,7 @@
     "src/app/api/conversations/query-count.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
+    "src/lib/meta-whatsapp/__tests__/clone-message-templates-flows.test.ts",
     "src/lib/meta-whatsapp/__tests__/flow-response-fingerprint.test.ts",
     "src/lib/meta-whatsapp/__tests__/parse-wa-flow-json.test.ts",
     "src/lib/proactive-send-coverage.test.ts",
@@ -10528,6 +10530,7 @@
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
+    "src/lib/meta-whatsapp/__tests__/clone-message-templates-flows.test.ts",
     "src/lib/meta-whatsapp/client-proactive-guard.test.ts",
     "src/lib/realtime-contract.test.ts",
     "src/lib/safe-fetch.test.ts",
@@ -10998,6 +11001,7 @@
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
+    "src/lib/meta-whatsapp/__tests__/clone-message-templates-flows.test.ts",
     "src/lib/meta-whatsapp/client-proactive-guard.test.ts",
     "src/lib/org-rate-limit.test.ts",
     "src/lib/realtime-contract.test.ts",
@@ -12949,6 +12953,7 @@
     "src/app/api/meta/whatsapp/call-permission-templates/route.test.ts",
     "src/app/api/product-messages/__tests__/buttons.test.ts",
     "src/lib/cache/version-invalidation.test.ts",
+    "src/lib/meta-whatsapp/__tests__/clone-message-templates-flows.test.ts",
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts"
@@ -12981,6 +12986,7 @@
    "testes": [
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/app/api/meta/whatsapp/call-permission-templates/route.test.ts",
+    "src/lib/meta-whatsapp/__tests__/clone-message-templates-flows.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts"
    ],
@@ -13668,6 +13674,7 @@
     "src/app/api/meta/whatsapp/call-permission-templates/route.test.ts",
     "src/app/api/product-messages/__tests__/buttons.test.ts",
     "src/lib/cache/version-invalidation.test.ts",
+    "src/lib/meta-whatsapp/__tests__/clone-message-templates-flows.test.ts",
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts"
@@ -13700,6 +13707,7 @@
    "testes": [
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/app/api/meta/whatsapp/call-permission-templates/route.test.ts",
+    "src/lib/meta-whatsapp/__tests__/clone-message-templates-flows.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts"
    ],
@@ -16224,6 +16232,7 @@
     "src/app/api/conversations/query-count.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
+    "src/lib/meta-whatsapp/__tests__/clone-message-templates-flows.test.ts",
     "src/lib/meta-whatsapp/__tests__/flow-response-fingerprint.test.ts",
     "src/lib/meta-whatsapp/__tests__/parse-wa-flow-json.test.ts",
     "src/lib/proactive-send-coverage.test.ts",
