@@ -84,7 +84,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 
 | Escopo | Campo | Situação | 1 | 2 | 5 | Leitores (papéis) |
 |---|---|---|---|---|---|---|
-| config | `name` | vivo | Sim | Sim | Sim | route.ts, route.ts +28 (decisao) |
+| config | `name` | vivo | Sim | Sim | Sim | route.ts, route.ts +29 (decisao) |
 | config | `flow` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
 | config | `channelIds` | vivo | Sim | Sim | Sim | automation-workflow.ts (decisao) |
 | config | `model` | vivo | Sim | Sim | Sim | route.ts, route.ts +16 (decisao/log/prompt) |
@@ -321,7 +321,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `notices[].themeIds` | vivo | Sim | Sim | Sim | notices.ts (decisao) |
 | config | `notices[].when` | vivo | Sim | Sim | Sim | notices.ts, rules.ts (decisao) |
 | config | `notices[].holdTransfers` | vivo | Sim | Sim | Sim | notices.ts (decisao) |
-| config | `calendar.events[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +6 (decisao/log/prompt) |
+| config | `calendar.events[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +7 (decisao/log/prompt) |
 | config | `calendar.events[].start` | vivo | Sim | Sim | Sim | calendar-import.ts (decisao) |
 | config | `calendar.events[].end` | vivo | Sim | Sim | Sim | calendar-import.ts (decisao) |
 | config | `calendar.events[].title` | vivo | Sim | Sim | Sim | calendar-import.ts, llm.ts (decisao/prompt) |

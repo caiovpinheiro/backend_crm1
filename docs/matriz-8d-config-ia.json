@@ -39,6 +39,7 @@
     "src/lib/ai-v2/vocabulary.ts",
     "src/lib/automation-workflow.ts",
     "src/lib/contact-avatar-fallback.ts",
+    "src/lib/mcp/tools-logs.ts",
     "src/lib/mcp/tools.ts",
     "src/lib/perf/report.ts",
     "src/scripts/backfill-deals-for-contacts.ts",
@@ -168,6 +169,7 @@
     "src/lib/import-file-guard.test.ts",
     "src/lib/import-planilhas.test.ts",
     "src/lib/mcp/mcp-conversations.integration.test.ts",
+    "src/lib/mcp/mcp-logs.integration.test.ts",
     "src/lib/mcp/mcp-tracking.integration.test.ts",
     "src/lib/mcp/mcp.integration.test.ts",
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
@@ -1025,6 +1027,7 @@
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
     "src/lib/conversation-access.test.ts",
     "src/lib/mcp/mcp-conversations.integration.test.ts",
+    "src/lib/mcp/mcp-logs.integration.test.ts",
     "src/lib/mcp/mcp-tracking.integration.test.ts",
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
     "src/lib/webchat/__tests__/identify-signed.test.ts",
@@ -1108,6 +1111,7 @@
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
     "src/lib/field-layout.test.ts",
     "src/lib/mcp/mcp-conversations.integration.test.ts",
+    "src/lib/mcp/mcp-logs.integration.test.ts",
     "src/lib/webchat/s2s/__tests__/ingress.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-move-stage-realtime.test.ts",
@@ -1317,6 +1321,7 @@
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
     "src/lib/entity-presence.test.ts",
     "src/lib/mcp/mcp-conversations.integration.test.ts",
+    "src/lib/mcp/mcp-logs.integration.test.ts",
     "src/lib/mcp/mcp-tracking.integration.test.ts",
     "src/lib/webchat/__tests__/identify-signed.test.ts",
     "src/services/__tests__/activity-alerts.test.ts",
@@ -1399,6 +1404,7 @@
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
     "src/lib/field-layout.test.ts",
     "src/lib/mcp/mcp-conversations.integration.test.ts",
+    "src/lib/mcp/mcp-logs.integration.test.ts",
     "src/lib/webchat/s2s/__tests__/ingress.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-move-stage-realtime.test.ts",
@@ -5075,6 +5081,7 @@
    ],
    "testes": [
     "src/lib/mcp/mcp-conversations.integration.test.ts",
+    "src/lib/mcp/mcp-logs.integration.test.ts",
     "src/lib/mcp/mcp-tracking.integration.test.ts",
     "src/lib/mcp/mcp.integration.test.ts",
     "src/lib/mcp/oauth-unit.test.ts",
@@ -5094,7 +5101,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/mcp/mcp-conversations.integration.test.ts, src/lib/mcp/mcp-tracking.integration.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/mcp/mcp-conversations.integration.test.ts, src/lib/mcp/mcp-logs.integration.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -5322,6 +5329,7 @@
     "decisao"
    ],
    "testes": [
+    "src/lib/mcp/mcp-logs.integration.test.ts",
     "src/lib/mcp/mcp.integration.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
@@ -5334,7 +5342,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/mcp/mcp.integration.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/mcp/mcp-logs.integration.test.ts, src/lib/mcp/mcp.integration.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -10072,6 +10080,7 @@
     "src/app/api/deals/[id]/timeline/route.ts",
     "src/app/api/webhooks/stripe/route.ts",
     "src/lib/mcp/tools-conversations.ts",
+    "src/lib/mcp/tools-logs.ts",
     "src/lib/webchat/tracking/panel.ts",
     "src/services/ai-v2/actions-report.ts",
     "src/services/ai-v2/llm.ts",
@@ -16750,6 +16759,7 @@
     "src/lib/auth/session-revocation.test.ts",
     "src/lib/background-mode.test.ts",
     "src/lib/cache/message-versions.test.ts",
+    "src/lib/mcp/mcp-logs.integration.test.ts",
     "src/lib/meta-whatsapp/client-proactive-guard.test.ts",
     "src/lib/phone.test.ts",
     "src/lib/proactive-send-guard.test.ts",
