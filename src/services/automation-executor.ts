@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { resolveFlowIdForClient } from "@/lib/meta-whatsapp/resolve-flow-for-waba";
 import {
   Prisma,
   type ActivityType,
@@ -4802,11 +4803,17 @@ export async function executeStep(
               );
             }
           }
+          const flowIdForChannel = await resolveFlowIdForClient({
+            organizationId: (await resolveRuntimeOrgId(rt)) ?? "",
+            metaFlowId: flow.metaFlowId,
+            target: flowMetaClient,
+          });
+          awaitingMetaFlowId = flowIdForChannel;
           const sendResult = await flowMetaClient.sendInteractiveFlow(
             to,
             body,
             {
-              flowId: flow.metaFlowId,
+              flowId: flowIdForChannel,
               flowCta,
               flowToken,
               flowAction: "navigate",
