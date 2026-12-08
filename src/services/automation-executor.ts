@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { resolveFlowIdForClient } from "@/lib/meta-whatsapp/resolve-flow-for-waba";
+import { sendFlowWithWabaFallback } from "@/lib/meta-whatsapp/resolve-flow-for-waba";
 import {
   Prisma,
   type ActivityType,
@@ -4803,25 +4803,23 @@ export async function executeStep(
               );
             }
           }
-          const flowIdForChannel = await resolveFlowIdForClient({
-            organizationId: (await resolveRuntimeOrgId(rt)) ?? "",
-            metaFlowId: flow.metaFlowId,
-            target: flowMetaClient,
-          });
-          awaitingMetaFlowId = flowIdForChannel;
-          const sendResult = await flowMetaClient.sendInteractiveFlow(
-            to,
-            body,
+          const { result: sendResult, flowId: sentFlowId } = await sendFlowWithWabaFallback(
             {
-              flowId: flowIdForChannel,
-              flowCta,
-              flowToken,
-              flowAction: "navigate",
+              organizationId: (await resolveRuntimeOrgId(rt)) ?? "",
+              metaFlowId: flow.metaFlowId,
+              target: flowMetaClient,
             },
-            header,
-            footer,
-            recipient,
+            (flowId) =>
+              flowMetaClient.sendInteractiveFlow(
+                to,
+                body,
+                { flowId, flowCta, flowToken, flowAction: "navigate" },
+                header,
+                footer,
+                recipient,
+              ),
           );
+          awaitingMetaFlowId = sentFlowId;
           externalId = sendResult.messages?.[0]?.id ?? null;
         } catch (sendErr) {
           const classified = classifyMetaSendFailure(sendErr) ?? toMetaSendFailure(sendErr);
