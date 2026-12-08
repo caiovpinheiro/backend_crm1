@@ -163,6 +163,23 @@ export function fakeIoredisModule(state: FakeRedisState) {
       ops.set(dirtyKey!, "1", "PX", Number(dirtyMs));
       return Math.max(0, ops.pttl(claimKey!));
     },
+    // Contagem de fila: grava e solta a trava se ainda é do dono (-1 = não é).
+    // Contagem igual à anterior mantém a versão; senão, INCR.
+    "distq-store": ([lockKey, valueKey, versionKey], [token, updatedAt, counts, ttlMs]) => {
+      if (ops.get(lockKey!) !== token) return -1;
+      const prev = /^(\d+)\|\d+\|([\s\S]*)$/.exec(ops.get(valueKey!) ?? "");
+      const version = prev && prev[2] === counts ? Number(prev[1]) : ops.incrby(versionKey!, 1);
+      ops.set(valueKey!, `${version}|${updatedAt}|${counts}`, "PX", Number(ttlMs));
+      ops.del(lockKey!);
+      return version;
+    },
+    // Solta a trava do dono ou a marca como `failed` por PX ms.
+    "distq-settle": ([lockKey], [token, failedMs]) => {
+      if (ops.get(lockKey!) !== token) return 0;
+      if (Number(failedMs) > 0) ops.set(lockKey!, "failed", "PX", Number(failedMs));
+      else ops.del(lockKey!);
+      return 1;
+    },
     // Teto de ping por usuário: INCR + PEXPIRE na 1ª; -1 = cabe, senão PTTL.
     "presence-ping-user-cap": ([key], [windowMs, max]) => {
       const n = ops.incrby(key!, 1);

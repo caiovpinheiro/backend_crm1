@@ -25,6 +25,10 @@ import { processDistributionStuckInboundJob } from "@/jobs/distribution/stuck-in
 import { truncateErrorMessage } from "@/jobs/leads/_update-progress";
 import { prismaBase } from "@/lib/prisma-base";
 import { runWithContext } from "@/lib/request-context";
+import {
+  QUEUE_COMPARE_EVERY_MS,
+  runQueueCountComparison,
+} from "@/services/distribution/queue-count-compare";
 import { installGracefulShutdown } from "@/workers/graceful-shutdown";
 
 const log = getLogger("worker.distribution");
@@ -170,6 +174,14 @@ export async function startDistributionWorker() {
   }, 60_000);
   if (typeof leadsScopeTimer.unref === "function") leadsScopeTimer.unref();
 
+  // Contagem de fila antiga × SQL, para as orgs com a tela da Distribuição aberta.
+  const queueCompareTimer = setInterval(() => {
+    void runQueueCountComparison().catch((err) => {
+      log.warn({ err: truncateErrorMessage(err) }, "comparação da contagem de fila falhou");
+    });
+  }, QUEUE_COMPARE_EVERY_MS);
+  if (typeof queueCompareTimer.unref === "function") queueCompareTimer.unref();
+
   log.info(
     {
       drainConcurrency,
@@ -189,6 +201,7 @@ export async function startDistributionWorker() {
         name: "bullmq",
         run: () => {
           clearInterval(leadsScopeTimer);
+          clearInterval(queueCompareTimer);
           return Promise.all([drainWorker.close(), executeWorker.close()]);
         },
       },

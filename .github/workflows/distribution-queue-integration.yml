@@ -1,0 +1,72 @@
+name: Distribution queue integration
+
+# Contagem de fila antiga × SQL, 2 processos e snapshot da comparação, com
+# Postgres e Redis efêmeros do runner (schema por `prisma db push`). Só CI:
+# sem build, sem deploy, sem segredo. Nenhum dado real.
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+concurrency:
+  group: distribution-queue-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  distribution-queue:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: crm_distq_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d crm_distq_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/crm_distq_test
+      DISTQ_REDIS_URL: redis://localhost:6379
+      DISTQ_SYNTHETIC_DB: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Schema no Postgres efêmero
+        run: npx prisma db push --skip-generate --accept-data-loss
+      - name: Contagem de fila
+        run: |
+          set -o pipefail
+          DISTQ_REPORT="$RUNNER_TEMP/distq.txt" npx vitest run --reporter=verbose src/services/distribution/__tests__/queue-count.integration.test.ts 2>&1 | tee /tmp/distq.log
+          # Pulado não é validado.
+          if grep -qE "skipped" /tmp/distq.log; then exit 1; fi
+      - name: Resumo
+        if: always()
+        run: |
+          {
+            echo "### Contagem de fila"
+            echo '```'
+            grep -E "Test Files|Tests  " /tmp/distq.log | tail -2 || true
+            if [ -f "$RUNNER_TEMP/distq.txt" ]; then cat "$RUNNER_TEMP/distq.txt"; fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
