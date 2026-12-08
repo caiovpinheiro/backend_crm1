@@ -59,7 +59,7 @@ const run = (c: ReturnType<typeof clients>) =>
   });
 
 const flowIdSent = (c: ReturnType<typeof clients>, name: string) => {
-  const call = c.target.createMessageTemplate.mock.calls.find(([p]) => p.name === name)![0] as {
+  const call = c.target.createMessageTemplate.mock.calls.find(([p]) => p.name === name)![0] as unknown as {
     components: Array<{ type: string; buttons?: Array<{ flow_id: string }> }>;
   };
   return call.components.find((x) => x.type === "BUTTONS")!.buttons![0]!.flow_id;
