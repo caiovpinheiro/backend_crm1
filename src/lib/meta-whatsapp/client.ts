@@ -1696,6 +1696,13 @@ export class MetaWhatsAppClient {
     return parsed as Record<string, unknown>;
   }
 
+  /** Publica um flow em DRAFT (`POST /{flow-id}/publish`). */
+  async publishFlow(flowGraphId: string): Promise<unknown> {
+    const id = flowGraphId.trim();
+    if (!id) throw new Error("Meta: ID do Flow inválido.");
+    return this.graphFetch(`${id}/publish`, { method: "POST", maxAttempts: 1 });
+  }
+
   /** Apaga flow em estado DRAFT. */
   async deleteFlow(flowGraphId: string): Promise<unknown> {
     const id = flowGraphId.trim();
