@@ -15,6 +15,7 @@
  * service testável fora do runtime de rota.
  */
 
+import { resolveFlowIdForClient } from "@/lib/meta-whatsapp/resolve-flow-for-waba";
 import { randomUUID } from "node:crypto";
 import type { NextResponse } from "next/server";
 
@@ -1157,11 +1158,16 @@ export async function sendFlowToConversation(args: {
   let externalId: string | null = null;
   let sendError: string | undefined;
   try {
+    const flowIdForChannel = await resolveFlowIdForClient({
+      organizationId: conv.organizationId ?? args.actor.organizationId ?? "",
+      metaFlowId: flow.metaFlowId,
+      target: metaClient,
+    });
     const result = await metaClient.sendInteractiveFlow(
       to,
       body,
       {
-        flowId: flow.metaFlowId,
+        flowId: flowIdForChannel,
         flowCta,
         flowToken,
         flowAction: "navigate",
