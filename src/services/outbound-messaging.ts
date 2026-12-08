@@ -21,7 +21,10 @@ import type { NextResponse } from "next/server";
 
 import { requireChannelScope } from "@/lib/authz/resource-policy";
 import { getContactWhatsAppTargets } from "@/lib/contact-whatsapp-target";
-import type { TemplateVariableInput } from "@/lib/meta-whatsapp/build-template-components";
+import {
+  templateVariablesFromSendComponents,
+  type TemplateVariableInput,
+} from "@/lib/meta-whatsapp/build-template-components";
 import { metaClientFromConfig } from "@/lib/meta-whatsapp/client";
 import { enqueueMetaOutbound } from "@/lib/queue";
 import { touchChatLastMessageAt } from "@/lib/conversation-last-message";
@@ -1441,12 +1444,20 @@ export async function sendTemplateToConversation(
   // gravado no chat sai do template aprovado na Graph, para a bolha mostrar
   // o mesmo que o lead recebe. Sem Graph, fica o preview.
   if (templateGraphId) {
+    // A UI manda só `components` + `bodyPreview` pronto, sem `templateVariables`:
+    // sem tirar as variáveis dos `components`, o corpo da Graph ficava com
+    // `{{1}}` no chat enquanto o lead recebia o texto preenchido.
+    const chatVariables = args.templateVariables?.length
+      ? args.templateVariables
+      : templateVariablesFromSendComponents(
+          Array.isArray(args.components) ? args.components : undefined,
+        );
     try {
       const raw = await metaClient.getMessageTemplateByGraphId(templateGraphId);
       const full = templateChatContentFromGraph(raw, {
         templateName,
         category: templateCategory,
-        variables: args.templateVariables,
+        variables: chatVariables,
       });
       if (full) content = full;
     } catch (err) {
