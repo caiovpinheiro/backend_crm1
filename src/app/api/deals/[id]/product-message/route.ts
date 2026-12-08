@@ -43,6 +43,41 @@ const SESSION_CLOSED_BODY = {
 const num = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isFinite(v) ? v : undefined;
 
+/**
+ * Com mais de um ticket aberto, o produto sai pelo que tem a janela de 24h
+ * aberta (o da última mensagem do cliente), não pelo atualizado por último.
+ * Comercial Cruzeiro #105680: o cliente respondeu no Comercial, o ticket do
+ * Comercial 2 (calado desde 10/11) tinha `updatedAt` mais novo e o envio
+ * voltava "Sessão de 24h encerrada". Nenhuma janela aberta: ordem original.
+ */
+async function preferOpenSession(
+  contactId: string,
+  active: { id: string; channelId: string | null }[],
+): Promise<{ id: string; channelId: string | null }[]> {
+  if (active.length < 2) return active;
+  const sessions = await Promise.all(
+    active.map((c) =>
+      c.channelId
+        ? getContactChannelSession(contactId, c.channelId, { conversationId: c.id }).catch(
+            () => null,
+          )
+        : null,
+    ),
+  );
+  let best = -1;
+  let bestAt = 0;
+  sessions.forEach((s, i) => {
+    if (!s?.active || !s.lastInboundAt) return;
+    const at = s.lastInboundAt.getTime();
+    if (best < 0 || at > bestAt) {
+      best = i;
+      bestAt = at;
+    }
+  });
+  if (best <= 0) return active;
+  return [active[best], ...active.filter((_, i) => i !== best)];
+}
+
 export async function POST(request: Request, ctx: Ctx) {
   const authResult = await authenticateApiRequest(request);
   if (!authResult.ok) return authResult.response;
@@ -155,7 +190,10 @@ export async function POST(request: Request, ctx: Ctx) {
           select: { id: true, channelId: true },
           take: 5,
         });
-    const choice = pickDealSendConversation({ channelId: requestedChannelId, active });
+    const choice = pickDealSendConversation({
+      channelId: requestedChannelId,
+      active: await preferOpenSession(deal.contactId, active),
+    });
     // Sem ticket reaproveitável: confere a janela de 24h ANTES de abrir um ticket,
     // senão um 409 deixaria um ticket OPEN vazio e sem responsável.
     if (choice.action !== "reuse" && !authResult.viaToken) {

@@ -145,6 +145,39 @@ describe("POST /api/deals/:id/product-message", () => {
     expect(m.send).not.toHaveBeenCalled();
   });
 
+  it("dois tickets abertos: usa o da janela de 24h aberta, não o atualizado por último", async () => {
+    // Comercial Cruzeiro #105680: o ticket do Comercial 2 (cliente calado desde
+    // 10/11) foi atualizado depois do ticket do Comercial, onde ela respondeu hoje.
+    m.prisma.conversation.findMany.mockResolvedValue([
+      { id: "c-comercial2", channelId: "ch-c2" },
+      { id: "c-comercial", channelId: "ch-c1" },
+    ]);
+    m.getContactChannelSession.mockImplementation(async (_ct: string, ch: string) =>
+      ch === "ch-c1"
+        ? { active: true, lastInboundAt: new Date(Date.now() - 60_000) }
+        : { active: false, lastInboundAt: new Date("2026-11-10T14:48:53Z") },
+    );
+    await POST(req({ productId: "p1" }), ctx);
+    expect(m.pick).toHaveBeenCalledWith({
+      channelId: null,
+      active: [
+        { id: "c-comercial", channelId: "ch-c1" },
+        { id: "c-comercial2", channelId: "ch-c2" },
+      ],
+    });
+  });
+
+  it("dois tickets abertos e nenhuma janela aberta: mantém a ordem por atualização", async () => {
+    const active = [
+      { id: "c-a", channelId: "ch-a" },
+      { id: "c-b", channelId: "ch-b" },
+    ];
+    m.prisma.conversation.findMany.mockResolvedValue(active);
+    m.getContactChannelSession.mockResolvedValue({ active: false, lastInboundAt: null });
+    await POST(req({ productId: "p1" }), ctx);
+    expect(m.pick).toHaveBeenCalledWith({ channelId: null, active });
+  });
+
   it("canal Baileys: sent:false CHANNEL_UNSUPPORTED", async () => {
     m.getConversationLite.mockResolvedValue({ id: "c1", channelRef: { provider: "BAILEYS_MD" } });
     const res = await POST(req({ productId: "p1" }), ctx);
