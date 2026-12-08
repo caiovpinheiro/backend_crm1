@@ -3,7 +3,7 @@
  * Nenhum domínio de cliente.
  */
 
-import { resolveFlowIdForClient } from "@/lib/meta-whatsapp/resolve-flow-for-waba";
+import { sendFlowWithWabaFallback } from "@/lib/meta-whatsapp/resolve-flow-for-waba";
 import { toWhatsAppText } from "./reply-format";
 import { touchConversationLastMessageAt } from "@/lib/conversation-last-message";
 import { botOutboundReplyMark } from "@/lib/conversation-reply-marking";
@@ -702,18 +702,17 @@ async function executeSendWhatsappFlowScoped(action: V2Action, ctx: V2ActionCont
 
     let externalId: string | null = null;
     try {
-      const flowIdForChannel = await resolveFlowIdForClient({
-        organizationId: ctx.organizationId,
-        metaFlowId: flow.metaFlowId,
-        target: metaClient,
-      });
-      const res = await metaClient.sendInteractiveFlow(
-        target.to,
-        body,
-        { flowId: flowIdForChannel, flowCta, flowToken, flowAction: "navigate" },
-        undefined,
-        undefined,
-        target.recipient,
+      const { result: res } = await sendFlowWithWabaFallback(
+        { organizationId: ctx.organizationId, metaFlowId: flow.metaFlowId, target: metaClient },
+        (flowId) =>
+          metaClient.sendInteractiveFlow(
+            target.to,
+            body,
+            { flowId, flowCta, flowToken, flowAction: "navigate" },
+            undefined,
+            undefined,
+            target.recipient,
+          ),
       );
       externalId = res?.messages?.[0]?.id ?? null;
       if (externalId) {

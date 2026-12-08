@@ -1,5 +1,5 @@
 import { getLogger } from "@/lib/logger";
-import type { MetaWhatsAppClient } from "./client";
+import { isMetaGraphError, type MetaWhatsAppClient } from "./client";
 import { createFlowCloner } from "./clone-message-templates";
 import { listMetaTemplatesClients } from "./resolve-templates-client";
 
@@ -91,4 +91,41 @@ export async function resolveFlowIdForClient(
 
 export function __clearFlowForWabaCache(): void {
   cache.clear();
+}
+
+/** Erro da Meta para parâmetro inválido — é o que vem quando o flow não é da WABA do número. */
+function isInvalidFlowParamError(err: unknown): boolean {
+  return isMetaGraphError(err) && err.code === 131009;
+}
+
+/**
+ * Envia o flow com o ID salvo no CRM, exatamente como sempre foi. Só se a Meta
+ * recusar com 131009 (flow de outra WABA) procura a cópia na WABA do canal e
+ * tenta de novo. Antes a tradução acontecia ANTES de enviar e trocava flows
+ * que funcionavam (ex.: importados do Meta, que não aparecem em /{waba}/flows)
+ * por outro flow de mesmo nome — e a resposta desse outro não voltava ao CRM.
+ */
+export async function sendFlowWithWabaFallback<T>(
+  params: { organizationId: string; metaFlowId: string; target: MetaWhatsAppClient },
+  send: (flowId: string) => Promise<T>,
+  deps: ResolveFlowForWabaDeps = {},
+): Promise<{ result: T; flowId: string }> {
+  try {
+    return { result: await send(params.metaFlowId), flowId: params.metaFlowId };
+  } catch (err) {
+    if (!isInvalidFlowParamError(err)) throw err;
+    let alt: string;
+    try {
+      alt = await resolveFlowIdForClient(params, deps);
+    } catch (resolveErr) {
+      log.warn("[whatsapp-flow] 131009 e não deu para achar o flow na WABA do canal", {
+        organizationId: params.organizationId,
+        metaFlowId: params.metaFlowId,
+        error: resolveErr instanceof Error ? resolveErr.message : String(resolveErr),
+      });
+      throw err;
+    }
+    if (!alt || alt === params.metaFlowId) throw err;
+    return { result: await send(alt), flowId: alt };
+  }
 }

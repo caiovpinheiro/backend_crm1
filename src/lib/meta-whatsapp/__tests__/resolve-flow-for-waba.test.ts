@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MetaWhatsAppClient } from "../client";
-import { __clearFlowForWabaCache, resolveFlowIdForClient } from "../resolve-flow-for-waba";
+import { MetaGraphError } from "../client";
+import {
+  __clearFlowForWabaCache,
+  resolveFlowIdForClient,
+  sendFlowWithWabaFallback,
+} from "../resolve-flow-for-waba";
 
 vi.mock("../resolve-templates-client", () => ({
   listMetaTemplatesClients: vi.fn(async () => ({ ok: true, sources: [] })),
@@ -72,5 +77,58 @@ describe("resolveFlowIdForClient", () => {
         { listSources: async () => [fakeClient("waba-c", [])] },
       ),
     ).resolves.toBe("f1");
+  });
+});
+
+function metaError(code: number) {
+  return new MetaGraphError({
+    httpStatus: 400,
+    path: "123/messages",
+    payload: { message: `erro ${code}`, code },
+  });
+}
+
+describe("sendFlowWithWabaFallback", () => {
+  beforeEach(() => __clearFlowForWabaCache());
+
+  it("envia com o ID salvo e não consulta a lista de flows quando a Meta aceita", async () => {
+    // Flow importado do Meta não aparece em /{waba}/flows: não pode ser trocado.
+    const target = fakeClient("waba-a", [{ id: "outro", name: "flow", status: "PUBLISHED" }]);
+    const send = vi.fn(async (id: string) => ({ id }));
+    const out = await sendFlowWithWabaFallback(
+      { organizationId: "org", metaFlowId: "f1", target },
+      send,
+      { listSources: vi.fn() },
+    );
+    expect(out).toEqual({ result: { id: "f1" }, flowId: "f1" });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(target.listAllFlows).not.toHaveBeenCalled();
+  });
+
+  it("com 131009 usa a cópia do flow na WABA do canal", async () => {
+    const source = fakeClient("waba-a", [{ id: "f1", name: "inscricao", status: "PUBLISHED" }]);
+    const target = fakeClient("waba-b", [{ id: "f2", name: "inscricao", status: "PUBLISHED" }]);
+    const send = vi.fn(async (id: string) => {
+      if (id === "f1") throw metaError(131009);
+      return { id };
+    });
+    const out = await sendFlowWithWabaFallback(
+      { organizationId: "org", metaFlowId: "f1", target },
+      send,
+      { listSources: async () => [source] },
+    );
+    expect(out.flowId).toBe("f2");
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("outros erros da Meta sobem sem tentar trocar o flow", async () => {
+    const target = fakeClient("waba-b", []);
+    const send = vi.fn(async () => {
+      throw metaError(131047);
+    });
+    await expect(
+      sendFlowWithWabaFallback({ organizationId: "org", metaFlowId: "f1", target }, send),
+    ).rejects.toThrow("erro 131047");
+    expect(target.listAllFlows).not.toHaveBeenCalled();
   });
 });
