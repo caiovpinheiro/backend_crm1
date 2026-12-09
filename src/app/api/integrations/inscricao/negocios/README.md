@@ -84,3 +84,39 @@ da organização do token.
 - Negócio de outra organização ou inexistente: `404`. Sem produtos: `produtos: []`.
 
 Código: `src/services/inscricao-produtos.ts`.
+
+## Documentos dos campos do negócio (somente leitura)
+
+O formulário do WhatsApp (Flow) grava o arquivo anexado (foto ou PDF, ex.: o
+boletim do ENEM) num campo personalizado do tipo `DOCUMENT`, do negócio ou do
+contato. O serviço de inscrição lê esses arquivos para extrair as notas.
+
+`GET /api/integrations/inscricao/negocios/:dealId/documentos` — permissões
+`deal:view` + `contact:view`.
+
+```json
+{
+  "dealId": "cuid",
+  "documentos": [
+    {
+      "id": "n-<campoId>-0",
+      "origem": "negocio",
+      "campo": { "id": "cuid", "nome": "enem_notas", "rotulo": "Enem Notas" },
+      "nome": "boletim.pdf",
+      "mimeType": "application/pdf",
+      "tamanhoBytes": 2048
+    }
+  ]
+}
+```
+
+`GET /api/integrations/inscricao/negocios/:dealId/documentos/:id/arquivo` — os
+bytes do documento (`Content-Type` do arquivo).
+
+- Só campos `DOCUMENT` do negócio (`n-…`) e do contato dele (`c-…`).
+- Só arquivos do storage da própria organização, no bucket `inbound-media`, com
+  MIME de imagem ou PDF. Nenhuma URL externa é seguida.
+- Id desconhecido ou de outro negócio: `404`. Acima de 15 MB: `413`.
+- Cada download grava um AuditLog (`integration:inscricao-documentos`), sem dado pessoal.
+
+Código: `src/services/inscricao-documentos.ts`.
