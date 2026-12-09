@@ -97,6 +97,7 @@
     "src/app/api/integrations/__tests__/harness.ts",
     "src/app/api/integrations/__tests__/routes.test.ts",
     "src/app/api/integrations/inscricao/negocios/__tests__/anexos-routes.test.ts",
+    "src/app/api/integrations/inscricao/negocios/__tests__/documentos-routes.test.ts",
     "src/app/api/integrations/inscricao/negocios/__tests__/produtos-route.test.ts",
     "src/app/api/integrations/inscricao/notify-managers/route.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
@@ -1039,6 +1040,7 @@
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
     "src/app/api/integrations/__tests__/harness.ts",
     "src/app/api/integrations/inscricao/negocios/__tests__/anexos-routes.test.ts",
+    "src/app/api/integrations/inscricao/negocios/__tests__/documentos-routes.test.ts",
     "src/app/api/pipelines/[id]/board/route.test.ts",
     "src/app/api/public/webchat/__tests__/routes.test.ts",
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
@@ -1123,6 +1125,7 @@
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
     "src/app/api/deals/[id]/route.stage-move.test.ts",
     "src/app/api/deals/[id]/route.test.ts",
+    "src/app/api/integrations/inscricao/negocios/__tests__/documentos-routes.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/app/api/pipelines/[id]/board/route.test.ts",
     "src/lib/__tests__/auth-helpers.test.ts",
@@ -1189,6 +1192,7 @@
     "src/app/api/integrations/__tests__/harness.ts",
     "src/app/api/integrations/__tests__/routes.test.ts",
     "src/app/api/integrations/inscricao/negocios/__tests__/anexos-routes.test.ts",
+    "src/app/api/integrations/inscricao/negocios/__tests__/documentos-routes.test.ts",
     "src/app/api/integrations/inscricao/negocios/__tests__/produtos-route.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/app/api/pipelines/[id]/board/route.test.ts",
@@ -1334,6 +1338,7 @@
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
     "src/app/api/deals/[id]/messages/route.proactive.test.ts",
     "src/app/api/integrations/inscricao/negocios/__tests__/anexos-routes.test.ts",
+    "src/app/api/integrations/inscricao/negocios/__tests__/documentos-routes.test.ts",
     "src/app/api/me/bootstrap/v2.test.ts",
     "src/app/api/pipelines/[id]/board/route.test.ts",
     "src/app/api/public/webchat/__tests__/routes.test.ts",
@@ -1419,6 +1424,7 @@
     "src/app/api/deals/[id]/product-message/__tests__/route.test.ts",
     "src/app/api/deals/[id]/route.stage-move.test.ts",
     "src/app/api/deals/[id]/route.test.ts",
+    "src/app/api/integrations/inscricao/negocios/__tests__/documentos-routes.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/app/api/pipelines/[id]/board/route.test.ts",
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
@@ -1483,6 +1489,7 @@
    ],
    "testes": [
     "src/app/api/integrations/inscricao/negocios/__tests__/anexos-routes.test.ts",
+    "src/app/api/integrations/inscricao/negocios/__tests__/documentos-routes.test.ts",
     "src/app/api/integrations/inscricao/negocios/__tests__/produtos-route.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/app/api/me/bootstrap/route.test.ts",
@@ -1510,7 +1517,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/integrations/inscricao/negocios/__tests__/anexos-routes.test.ts, src/app/api/integrations/inscricao/negocios/__tests__/produtos-route.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/integrations/inscricao/negocios/__tests__/anexos-routes.test.ts, src/app/api/integrations/inscricao/negocios/__tests__/documentos-routes.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -6506,6 +6513,7 @@
     "src/app/api/ai-agents-v2/[id]/review/[runId]/route.test.ts",
     "src/app/api/conversations/[id]/attachments/route.test.ts",
     "src/app/api/integrations/inscricao/negocios/__tests__/anexos-routes.test.ts",
+    "src/app/api/integrations/inscricao/negocios/__tests__/documentos-routes.test.ts",
     "src/app/api/storage/[...path]/route.test.ts",
     "src/app/api/whatsapp-groups/[id]/media/__tests__/route.test.ts",
     "src/jobs/whatsapp/__tests__/meta-attach-media-id.test.ts",
@@ -6756,6 +6764,7 @@
    "testes": [
     "src/app/api/conversations/[id]/attachments/route.test.ts",
     "src/app/api/integrations/inscricao/negocios/__tests__/anexos-routes.test.ts",
+    "src/app/api/integrations/inscricao/negocios/__tests__/documentos-routes.test.ts",
     "src/app/api/storage/[...path]/route.test.ts",
     "src/lib/meta-referral.test.ts",
     "src/lib/meta-whatsapp/__tests__/client-interactive-header.test.ts",
