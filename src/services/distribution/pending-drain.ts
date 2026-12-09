@@ -40,6 +40,7 @@ import {
   explainEmptyDrain,
   getDrainState,
   getWaitingQueueWhere,
+  listPendingOwnershipModes,
   listRequestedPendingSources,
   hasRemainingCapacityInScope,
   liveFreeCapacityForUser,
@@ -234,6 +235,8 @@ export async function processPendingDistributionQueue(opts: {
     }
 
     const requestedSources = await listRequestedPendingSources();
+    // Modo de propriedade do destino que mandou cada conversa para a espera.
+    const ownershipModes = await listPendingOwnershipModes();
     const requestedPendingIds = [...requestedSources.keys()];
     if (requestedPendingIds && requestedPendingIds.length === 0) {
       debugInfo(
@@ -406,8 +409,9 @@ export async function processPendingDistributionQueue(opts: {
         try {
           const requested = requestedSources.get(it.id);
           if (!requested) continue;
+          const queuedOwnership = ownershipModes.get(it.id);
           const result = await executeDistribution({
-            dealId: null,
+            dealId: queuedOwnership?.dealId ?? null,
             contactId: it.contactId,
             conversationId: it.id,
             distributionType: null,
@@ -415,6 +419,7 @@ export async function processPendingDistributionQueue(opts: {
             departmentId: it.departmentId,
             reassign: true,
             allowOrgWideFallback: false,
+            ...(queuedOwnership ? { ownershipMode: queuedOwnership.mode } : {}),
           });
           debugWarn(
             "[DBG-e46688 retry] executeDistribution",
