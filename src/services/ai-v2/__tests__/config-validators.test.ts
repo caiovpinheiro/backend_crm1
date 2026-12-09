@@ -550,6 +550,33 @@ describe("vocabulário do negócio", () => {
   });
 });
 
+describe("modo de propriedade por destino", () => {
+  const withDest = (d: Record<string, unknown>) => data({ agents: [agent("a", { config: { channelIds: ["ch-1"], handoff: { defaultDestination: d } } })] });
+
+  it("sem modo: nenhum achado novo", () => {
+    expect(codes(withDest({ type: "user", id: "u-1" }))).toEqual([]);
+  });
+
+  it("take_over destaca em qualquer destino; mais forte para agente de IA", () => {
+    expect(find(withDest({ type: "department", id: DEPT, ownership: "take_over" }), "dono_assume_tudo")).toHaveLength(1);
+    expect(find(withDest({ type: "user", id: "u-1", ownership: "take_over" }), "dono_assume_tudo")).toHaveLength(1);
+    const ai = find(withDest({ type: "ai_agent", id: "a-2", ownership: "take_over" }), "dono_assume_tudo_para_ia");
+    expect(ai).toHaveLength(1);
+    expect(ai[0]).toMatchObject({ severity: "avisa", path: "handoff.defaultDestination.ownership" });
+    // Nomes da tela e o aviso de que TODAS as conversas do contato também passam.
+    expect(ai[0].message).toContain("Assumir tudo");
+    expect(ai[0].message).toContain("Assumir só se não houver dono humano");
+    expect(ai[0].message).toContain("TODAS as conversas do contato");
+    expect(find(withDest({ type: "user", id: "u-1", ownership: "take_over" }), "dono_assume_tudo")[0].message).toContain("inclusive as que outra pessoa está atendendo");
+  });
+
+  it("os outros modos não geram aviso de troca de dono humano", () => {
+    for (const ownership of ["conversation_only", "take_over_unless_human"]) {
+      expect(codes(withDest({ type: "ai_agent", id: "a-2", ownership }))).not.toContain("dono_assume_tudo_para_ia");
+    }
+  });
+});
+
 describe("distribuição do departamento e o que transferir", () => {
   it("padrão e opções coerentes não geram achado", () => {
     const d = data({ agents: [agent("a", { config: { channelIds: ["ch-1"], handoff: { defaultDestination: { type: "department", id: DEPT }, departmentDistribution: "department", transferScope: "conversation_only" } } })] });

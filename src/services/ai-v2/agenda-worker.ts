@@ -779,7 +779,7 @@ async function handleNoTemplate(row: AgendaRow, config: V2AgentConfig, label: st
         contactId: row.contactId,
         dealId: row.dealId ?? undefined,
         destination: config.handoff.defaultDestination,
-        ...handoffRoutingOptions(config),
+        ...handoffRoutingOptions(config, config.handoff.defaultDestination),
         moveToStageId: config.handoff?.moveToStageId,
       });
       await upsertV2ConversationState({ organizationId: row.organizationId, conversationId: row.conversationId, agentId: row.agentId, owner: "pessoa" });
@@ -838,7 +838,7 @@ async function runEndAction(
         contactId: row.contactId,
         dealId: row.dealId ?? undefined,
         destination,
-        ...handoffRoutingOptions(config),
+        ...handoffRoutingOptions(config, destination),
         moveToStageId: config.handoff?.moveToStageId,
       });
       await upsertV2ConversationState({ organizationId: row.organizationId, conversationId: row.conversationId, agentId: row.agentId, owner: "pessoa" });

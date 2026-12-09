@@ -41,6 +41,8 @@ import {
   logConversationAssigneeChanges,
 } from "@/services/deals";
 import { resolveKeepDealOwner } from "../deal-owner-scope";
+import { assignScopedUnlessHumanTx } from "../ownership-apply";
+import { resolveOwnershipPlan, type OwnershipMode, type OwnershipPlan } from "../ownership-mode";
 import { hasOrganizationWidget } from "@/services/organization-widgets";
 
 import {
@@ -104,6 +106,12 @@ export interface ExecuteLeadsDistributionInput {
    * true/false vence `Department.keepDealOwner`; ausente = vale o departamento.
    */
   keepDealOwner?: boolean | null;
+  /**
+   * Modo de propriedade explícito do destino (repasse da IA). Ausente = o
+   * caminho de sempre. Presente, vale mais que `keepDealOwner` e a conversa
+   * que uma pessoa já assumiu não é redistribuída (`DONO_PRESERVADO`).
+   */
+  ownershipMode?: OwnershipMode | null;
   /**
    * O passo da automação escolheu Por Leads explicitamente. Com a org usando
    * outro modo, ignora o interruptor do Por Leads da aba Distribuição.
@@ -456,12 +464,25 @@ export async function executeLeadsDistribution(
 
   // "Manter dono do negócio" do departamento da conversa: o sorteado atende
   // só a conversa; negócio e contato ficam com o dono humano de antes.
-  const keepDealOwner = await resolveKeepDealOwner({
-    conversationId: target.conversationId,
-    contactId: target.contactId,
-    dealId: target.dealId,
-    override: input.keepDealOwner,
-  });
+  let ownershipPlan: OwnershipPlan | null = null;
+  let keepDealOwner: boolean;
+  if (input.ownershipMode) {
+    ownershipPlan = await resolveOwnershipPlan({
+      mode: input.ownershipMode,
+      conversationId: target.conversationId,
+      contactId: target.contactId,
+      dealId: target.dealId,
+      departmentId: undefined,
+    });
+    keepDealOwner = ownershipPlan !== "take_over";
+  } else {
+    keepDealOwner = await resolveKeepDealOwner({
+      conversationId: target.conversationId,
+      contactId: target.contactId,
+      dealId: target.dealId,
+      override: input.keepDealOwner,
+    });
+  }
   const convBefore =
     keepDealOwner && target.conversationId
       ? await prisma.conversation.findUnique({
@@ -473,6 +494,9 @@ export async function executeLeadsDistribution(
           },
         })
       : null;
+
+  // Negócio em escopo que o `take_over_unless_human` trocou de fato (gatilho depois do commit).
+  let scopedDealChange: { dealId: string; contactId: string | null; fromOwnerId: string | null } | null = null;
 
   let txOutcome:
     | {
@@ -533,7 +557,8 @@ export async function executeLeadsDistribution(
           conversationId: target.conversationId,
           userId: slot.userId,
           via: "leads",
-          overwrite: true,
+          // Modo explícito: compare-and-set, quem já é de uma pessoa não é redistribuído.
+          overwrite: !input.ownershipMode,
         });
       } else if (target.dealId) {
         claimed = await claimDealAssignmentTx(tx, {
@@ -583,6 +608,20 @@ export async function executeLeadsDistribution(
         };
         await recordExecution(orgId, execId, result, null, tx);
         return { kind: "DONO_PRESERVADO", ownerId, ownerName };
+      }
+
+      // `take_over_unless_human`: contato e negócio em escopo só se sem dono ou com dono IA.
+      scopedDealChange = null;
+      if (ownershipPlan === "unless_human" && input.ownershipMode) {
+        const scoped = await assignScopedUnlessHumanTx(tx, {
+          userId: slot.userId,
+          userName: slot.userName ?? null,
+          contactId: target.contactId,
+          dealId: target.dealId,
+          organizationId: orgId,
+          meta: { origin: "ai_handoff", ownership: input.ownershipMode, plan: ownershipPlan, conversationId: target.conversationId ?? "" },
+        });
+        scopedDealChange = scoped.dealChanged;
       }
 
       // Cluster inteiro: deals OPEN (+ deal explícito), contato e conversas.
@@ -747,6 +786,19 @@ export async function executeLeadsDistribution(
         toName: slot.userName ?? null,
       },
     ]).catch((e) => log.warn({ err: e }, "[leads] ASSIGNEE_CHANGED falhou"));
+  }
+
+  // `take_over_unless_human`: o negócio em escopo mudou de dono de fato. Não duplica o gatilho abaixo (que só roda sem `keepDealOwner`).
+  const scopedChange = scopedDealChange as { dealId: string; contactId: string | null; fromOwnerId: string | null } | null;
+  if (scopedChange) {
+    const { fireTrigger } = await import("@/services/automation-triggers");
+    fireTrigger("agent_changed", {
+      dealId: scopedChange.dealId,
+      contactId: scopedChange.contactId ?? undefined,
+      data: { fromOwnerId: scopedChange.fromOwnerId, toOwnerId: slot.userId },
+    }).catch((err) =>
+      log.warn({ err: err instanceof Error ? err.message : err }, "[leads] fireTrigger agent_changed"),
+    );
   }
 
   if (!keepDealOwner && target.dealId && fromOwnerId !== slot.userId) {

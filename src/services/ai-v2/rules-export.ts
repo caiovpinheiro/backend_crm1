@@ -141,7 +141,20 @@ const DEPARTMENT_DISTRIBUTION_TEXT = {
   tag_only: "só marca o departamento, sem distribuir",
 } as const;
 
+const OWNERSHIP_TEXT = {
+  follow_department: "Seguir o departamento (“manter dono do negócio”)",
+  conversation_only: "Só atender (só a conversa; negócio e contato ficam com o dono atual)",
+  take_over: "Assumir tudo (conversa, contato, todos os negócios abertos e todas as conversas do contato, inclusive de dono humano)",
+  take_over_unless_human: "Assumir só se não houver dono humano (a conversa sempre; contato e negócio em escopo só se sem dono ou com dono IA; dono humano nunca é trocado)",
+} as const;
+
 function destinationText(d: V2Destination | undefined, names: V2ExportNames): string {
+  const base = destinationBaseText(d, names);
+  // Sem modo de propriedade (o comum) o texto é o de sempre.
+  return d?.ownership ? `${base} · leva: ${OWNERSHIP_TEXT[d.ownership]}` : base;
+}
+
+function destinationBaseText(d: V2Destination | undefined, names: V2ExportNames): string {
   if (!d?.type) return "destino padrão";
   const id = d.id ?? "";
   switch (d.type) {
