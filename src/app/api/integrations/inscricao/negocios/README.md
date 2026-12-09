@@ -56,3 +56,31 @@ URL é seguida, então não há SSRF.
 token. Sem nome, telefone nem conteúdo.
 
 Código: `src/services/inscricao-anexos.ts`.
+
+## Produtos do negócio (curso exato)
+
+`GET /api/integrations/inscricao/negocios/:dealId/produtos` — permissões
+`deal:view` + `product:view`, mesma autenticação (só token de API).
+
+O card manda o curso como texto livre ("Educação Física"), que pode bater com
+mais de um curso da loja (licenciatura, bacharelado, semipresencial). O produto
+do negócio diz qual: o serviço de inscrição usa o nome, o SKU e o grau para achar
+o curso certo. **Somente leitura** de `DealProduct`, `Product` e `CourseConfig`
+da organização do token.
+
+```json
+{
+  "dealId": "…",
+  "produtos": [
+    { "id": "<dealProductId>", "produtoId": "…", "nome": "Educação Física", "sku": "3276",
+      "tipo": "COURSE", "ativo": true, "quantidade": 1, "adicionadoEm": "2026-12-09T11:00:00.000Z",
+      "curso": { "nivel": "GRADUATION", "modalidade": "HYBRID", "grau": "Licenciatura", "semestre": 8 } }
+  ]
+}
+```
+
+- Ordem: a em que os produtos foram adicionados ao negócio.
+- `curso` é `null` para produto sem configuração de curso; `grau` e `sku` vazios saem `null`.
+- Negócio de outra organização ou inexistente: `404`. Sem produtos: `produtos: []`.
+
+Código: `src/services/inscricao-produtos.ts`.
