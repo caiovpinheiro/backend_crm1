@@ -1283,6 +1283,14 @@ export type SendTemplateArgs = {
 };
 
 /**
+ * A consulta ao corpo do template na Graph roda antes de gravar/enfileirar,
+ * com o agente esperando. Sem limite curto, uma Graph lenta seguraria o envio
+ * até ~63 s (20 s x 3 tentativas + backoff). Falhou ou estourou: cai no
+ * `bodyPreview` e o envio segue.
+ */
+const TEMPLATE_GRAPH_LOOKUP_OPTS = { maxAttempts: 1, timeoutMs: 4_000 } as const;
+
+/**
  * Envia template aprovado da WABA na conversa.
  *
  * Produção: valida + persiste `pending` + enfileira `meta-outbound`
@@ -1457,7 +1465,10 @@ export async function sendTemplateToConversation(
           Array.isArray(args.components) ? args.components : undefined,
         );
     try {
-      const raw = await metaClient.getMessageTemplateByGraphId(templateGraphId);
+      const raw = await metaClient.getMessageTemplateByGraphId(
+        templateGraphId,
+        TEMPLATE_GRAPH_LOOKUP_OPTS,
+      );
       const full = templateChatContentFromGraph(raw, {
         templateName,
         category: templateCategory,

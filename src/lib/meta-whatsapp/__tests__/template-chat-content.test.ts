@@ -61,4 +61,37 @@ describe("templateChatContentFromGraph", () => {
       templateChatContentFromGraph({ components: [] }, { templateName: "t", category: null, variables: [] }),
     ).toBeNull();
   });
+
+  it("grava o rodapé em itálico entre o corpo e os botões", () => {
+    const out = templateChatContentFromGraph(
+      {
+        components: [
+          { type: "BODY", text: "Corpo" },
+          { type: "FOOTER", text: "Responda SAIR para parar" },
+          { type: "BUTTONS", buttons: [{ type: "QUICK_REPLY", text: "Quero" }] },
+        ],
+      },
+      { templateName: "t", category: null, variables: [] },
+    );
+    expect(out).toBe("Corpo\n\n_Responda SAIR para parar_\n\n[Botões: Quero]");
+  });
+
+  it("botão sem texto não entra no marcador; só ele (sem corpo) devolve null", () => {
+    const withBody = templateChatContentFromGraph(
+      {
+        components: [
+          { type: "BODY", text: "Corpo" },
+          { type: "BUTTONS", buttons: [{ type: "QUICK_REPLY" }, { type: "QUICK_REPLY", text: "Sim" }] },
+        ],
+      },
+      { templateName: "t", category: null, variables: [] },
+    );
+    expect(withBody).toBe("Corpo\n\n[Botões: Sim]");
+
+    const onlyBlankButton = templateChatContentFromGraph(
+      { components: [{ type: "BUTTONS", buttons: [{ type: "QUICK_REPLY" }] }] },
+      { templateName: "t", category: null, variables: [] },
+    );
+    expect(onlyBlankButton).toBeNull();
+  });
 });
