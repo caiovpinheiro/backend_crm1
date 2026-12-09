@@ -494,3 +494,93 @@ describe("1º atendimento: dono do contato e do negócio", () => {
     expect(dealOwner("d-1")).toBeNull();
   });
 });
+
+describe("1º atendimento: entry.firstAttendanceOwnership", () => {
+  const db = () => mocks.state.db;
+  const run = () => tryAssignFirstAttendanceAi({ conversationId: "conv-1", contactId: "ct-1" });
+  const dealOwner = (id: string) => db().deals.find((d) => d.id === id)?.ownerId;
+  // Três nichos fictícios: o comportamento não depende de nome de área nem de produto.
+  const NICHOS = ["Clínica Sorriso Azul", "Escola de Idiomas Horizonte", "Oficina Roda Livre"];
+  const agentWith = (nome: string, entry?: unknown) => [{
+    id: "ai-1",
+    name: nome,
+    aiAgentConfig: { id: "agent-1", simpleConfig: entry === undefined ? {} : { entry } },
+  }];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.state.db = freshDb();
+    mocks.aiEnabled.mockResolvedValue(true);
+    mocks.handedOff.mockResolvedValue(false);
+    mocks.assignedHere.mockResolvedValue(false);
+    mocks.activeContexts.mockResolvedValue([]);
+    mocks.orgSetting.mockResolvedValue(null);
+    mocks.idleInbound.mockResolvedValue(false);
+    mocks.allowed.mockResolvedValue(true);
+    mocks.keepHuman.mockResolvedValue(null);
+    mocks.retired.mockReturnValue(false);
+    mocks.pickAgent.mockImplementation((agents: Array<{ id: string }>) => agents[0] ?? null);
+    mocks.convFindUnique.mockResolvedValue(conv());
+    mocks.pendingFindFirst.mockResolvedValue(null);
+  });
+
+  it.each(NICHOS)("%s: ausente, take_unowned e valor desconhecido dão o mesmo resultado (negócio sem dono passa ao agente, com evento)", async (nome) => {
+    const resultados: unknown[] = [];
+    for (const entry of [undefined, {}, { firstAttendanceOwnership: "take_unowned" }, { firstAttendanceOwnership: "valor-que-nao-existe" }, { firstAttendanceOwnership: 7 }]) {
+      mocks.state.db = freshDb();
+      mocks.state.db.deals = [{ id: "d-1", status: "OPEN", ownerId: null, updatedAt: 1 }];
+      mocks.userFindMany.mockResolvedValue(agentWith(nome, entry));
+      expect(await run()).toBe("ai-1");
+      resultados.push({
+        conversa: db().conversation.assignedToId,
+        contato: db().contact.assignedToId,
+        negocio: dealOwner("d-1"),
+        eventosNegocio: db().dealEvents.length,
+        eventosAtividade: db().activityEvents.length,
+      });
+    }
+    for (const r of resultados) expect(r).toEqual(resultados[0]);
+    expect(resultados[0]).toEqual({ conversa: "ai-1", contato: "ai-1", negocio: "ai-1", eventosNegocio: 1, eventosAtividade: 2 });
+  });
+
+  it.each(NICHOS)("%s: conversation_only leva só a conversa; contato e negócio sem dono ficam sem dono e nada é gravado neles", async (nome) => {
+    db().deals = [{ id: "d-1", status: "OPEN", ownerId: null, updatedAt: 1 }];
+    mocks.userFindMany.mockResolvedValue(agentWith(nome, { firstAttendanceOwnership: "conversation_only" }));
+    expect(await run()).toBe("ai-1");
+    expect(db().conversation.assignedToId).toBe("ai-1");
+    expect(db().contact.assignedToId).toBeNull();
+    expect(dealOwner("d-1")).toBeNull();
+    expect(mocks.tx.contact.update).not.toHaveBeenCalled();
+    expect(mocks.tx.deal.update).not.toHaveBeenCalled();
+    expect(db().dealEvents).toHaveLength(0);
+    expect(db().activityEvents).toHaveLength(0);
+  });
+
+  it("conversation_only com dono IA antigo no contato e no negócio: também não troca", async () => {
+    db().contact.assignedToId = "ai-old";
+    db().deals = [{ id: "d-1", status: "OPEN", ownerId: "ai-old", updatedAt: 1 }];
+    mocks.userFindMany.mockResolvedValue(agentWith("Escola de Idiomas Horizonte", { firstAttendanceOwnership: "conversation_only" }));
+    expect(await run()).toBe("ai-1");
+    expect(db().contact.assignedToId).toBe("ai-old");
+    expect(dealOwner("d-1")).toBe("ai-old");
+  });
+
+  it("dono humano nunca sai, em nenhum dos dois modos", async () => {
+    for (const entry of [undefined, { firstAttendanceOwnership: "conversation_only" }]) {
+      mocks.state.db = freshDb();
+      db().contact.assignedToId = "h-1";
+      db().deals = [{ id: "d-1", status: "OPEN", ownerId: "h-1", updatedAt: 1 }];
+      mocks.userFindMany.mockResolvedValue(agentWith("Oficina Roda Livre", entry));
+      expect(await run()).toBe("ai-1");
+      expect(db().contact.assignedToId).toBe("h-1");
+      expect(dealOwner("d-1")).toBe("h-1");
+    }
+  });
+
+  it("as demais proteções do 1º atendimento seguem valendo com conversation_only (humano que já falou fica com a conversa)", async () => {
+    mocks.userFindMany.mockResolvedValue(agentWith("Clínica Sorriso Azul", { firstAttendanceOwnership: "conversation_only" }));
+    mocks.convFindUnique.mockResolvedValue(conv({ assignedToId: "h-1", assignedTo: { type: "HUMAN" }, hasHumanReply: true }));
+    expect(await run()).toBeNull();
+    expect(mocks.tx.conversation.update).not.toHaveBeenCalled();
+  });
+});
