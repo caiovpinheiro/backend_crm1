@@ -123,6 +123,34 @@ async function dispatch(job: Job<ContactImportPayload>): Promise<void> {
   }
 }
 
+/**
+ * Falha DEFINITIVA do job (esgotou `attempts`): fecha o BulkOperation como
+ * FAILED. Sem isso a operação ficava PROCESSING para sempre e o guard de
+ * "1 import ativo por org" (M6) bloqueava novos imports da org.
+ * Em falha com retry pendente não faz nada — o BullMQ reentrega o job.
+ */
+export async function finalizeOperationOnFinalFailure(
+  job: Pick<Job<ContactImportPayload>, "data" | "attemptsMade" | "opts"> | undefined,
+  err: unknown,
+): Promise<void> {
+  if (!job?.data?.operationId || !job.data.organizationId) return;
+  const maxAttempts = job.opts?.attempts ?? 1;
+  if (job.attemptsMade < maxAttempts) return;
+  const reason = err instanceof Error ? err.message : String(err);
+  try {
+    await markOperationFailed(
+      job.data.operationId,
+      job.data.organizationId,
+      `Importação interrompida após ${job.attemptsMade} tentativa(s): ${reason}`,
+    );
+  } catch (markErr) {
+    log.error(
+      { operationId: job.data.operationId, err: truncateErrorMessage(markErr) },
+      "Falha ao marcar BulkOperation como FAILED após falha definitiva do job",
+    );
+  }
+}
+
 export function startEtlWorker() {
   // Default 2 (era 1): imports de orgs distintas tocam linhas disjuntas
   // (org-scoped), então o lock_timeout=3s do pool de import (max=4) raramente
@@ -156,6 +184,7 @@ export function startEtlWorker() {
   });
 
   worker.on("failed", (job, err) => {
+    void finalizeOperationOnFinalFailure(job, err);
     log.error(
       {
         operationId: job?.data.operationId,
