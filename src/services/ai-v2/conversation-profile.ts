@@ -224,6 +224,20 @@ export function promisesConfirmation(reply: string, noSourceMessage?: string, pr
 }
 
 /**
+ * A resposta traz o aviso de transferência configurado (a primeira frase de
+ * uma das mensagens de "chamar a equipe"): o cliente entende que alguém vem.
+ * Sem acento, caixa ou pontuação; frase com menos de 4 palavras não conta.
+ */
+export function announcesHandoff(reply: string, announcements: Array<string | null | undefined>): boolean {
+  const norm = (s: string) => ` ${s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+  const text = norm(reply);
+  return announcements.some((a) => {
+    const key = norm((a ?? "").trim().split(/(?<=[.!?])\s+|\n+/)[0] ?? "");
+    return key.trim().split(" ").length >= 4 && text.includes(key);
+  });
+}
+
+/**
  * Resposta automática de empresa ("Agradecemos seu contato! Em breve
  * retornaremos", "Esta é uma mensagem automática"): não é lead nem pedido.
  * Duas marcas, ou uma explícita de "mensagem automática". Pergunta direta

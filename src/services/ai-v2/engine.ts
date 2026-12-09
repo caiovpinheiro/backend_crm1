@@ -48,7 +48,7 @@ import { NONSENSE_LIMIT_REASON } from "./limits";
 import { applyV2Tabulation } from "./tabulation";
 import { withoutChoiceQuestionAfterSteps, applyReplyEnding, asksClient, classifyReply, effectiveReplyEnding, isGreetingOnlyReply, replyEndingButtons, replyEndingPhrases, withoutReplyEndings } from "./reply-ending";
 import { hasSearchableQuestion, isNearDuplicateReply, knowledgeChunkTexts, lookupResultTexts, repeatFallback } from "./ground-reply";
-import { isAutomatedBusinessReply, productCardSlot, promisesConfirmation, splitReplyBubbles, withoutRepeatedQuestion } from "./conversation-profile";
+import { announcesHandoff, isAutomatedBusinessReply, productCardSlot, promisesConfirmation, splitReplyBubbles, withoutRepeatedQuestion } from "./conversation-profile";
 import { voiceModelInfo } from "./voice-provider";
 import { loadPriorV2Summary, summaryEnabled, updateRunningSummary, writeV2Summary, SUMMARY_MESSAGE_TYPE } from "./summary";
 import { looksLikeSystemError, saysTriedAndFailed } from "./retry-signal";
@@ -1036,6 +1036,9 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       traceStep("limites", "Contador de repetição zerado: a mensagem é a mesma que o agente anterior recebeu, não uma repetição do cliente");
     }
   }
+  // Pedido de atendente repassado só vale na cópia da transferência: mensagem
+  // nova do cliente o descarta.
+  if (!handedByAnotherAgent && counters.humanRequestForwarded) counters.humanRequestForwarded = undefined;
   // Mensagem nova do cliente (não a cópia de uma transferência): o contador
   // de transferências entre IAs volta a zero. Ele barra LOOP — agentes se
   // passando a conversa no mesmo turno —, não a cadeia legítima de um
@@ -1720,6 +1723,17 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       await handoffAndReply(resolved, orgId, contactId, loadedContext, input, config, stateRow, versionId, renderMessage(config.handoff.message, vars, defaultFormatter()), counters, themeId);
       return { handoff: true, closed: false };
     }
+  }
+  // O agente anterior recebeu pedido explícito de atendente e o destino dele
+  // era este agente de IA. Atender aqui trocava a pessoa pedida por outra IA,
+  // que respondia e encerrava por inatividade: segue para a equipe deste
+  // agente, com o assunto (destino IA de novo repassa o pedido adiante).
+  if (handedByAnotherAgent && counters.humanRequestForwarded) {
+    counters.humanRequestForwarded = undefined;
+    noteV2Fact("handoffCause", "human_request", { keepFirst: true });
+    traceStep("transferência", "Pedido de atendente repassado pelo agente anterior → transfere direto para a equipe");
+    await handoffAndReply(resolved, orgId, contactId, loadedContext, input, config, stateRow, versionId, renderMessage(config.handoff.message, vars, defaultFormatter()), counters, themeId);
+    return { handoff: true, closed: false };
   }
   // Depois de uma orientação (passo a passo, mensagem pronta, material), o
   // cliente diz que já tentou e não deu certo — ou clica em "preciso de
@@ -3195,6 +3209,25 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   }
   if (stallPending && sentReply) counters.stalledExchanges = (counters.stalledExchanges ?? 0) + 1;
 
+  // A resposta trouxe o aviso de transferência configurado ("vou chamar
+  // alguém da equipe…") e o turno não transferia — assunto sem a ferramenta
+  // de transferência, por exemplo. O cliente esperava alguém que não vinha e
+  // a conversa acabava encerrada por inatividade. Faz valer o que foi dito:
+  // transfere, sem repetir o aviso (ver `explanationCloses`).
+  const announcedHandoff = !!sentReply && !anyHandoff && !anyClose && !waitingInQueue &&
+    announcesHandoff(sentReply, [
+      config.handoff.message,
+      config.handoff.defaultDestination?.message,
+      activeTheme?.handoffDestination?.message,
+      requestedDestination?.message,
+    ].map((m) => (m?.trim() ? renderMessage(m, vars, defaultFormatter()) : "")));
+  if (announcedHandoff) {
+    traceStep("ações", "A resposta anunciou a transferência e o turno não transferia → transfere de verdade");
+    anyHandoff = true;
+    llmOutput.handoff = true;
+    noteV2Fact("handoffCause", "announced", { keepFirst: true });
+  }
+
   // Prometeu confirmar ("isso eu te confirmo aqui") sem transferir: a dúvida
   // vira nota para a equipe. Antes a promessa ficava sem dono.
   if (sentReply && !anyHandoff && !anyClose && promisesConfirmation(sentReply, noSourceReplyMessage(config), vocabularyOf(config).processSteps)
@@ -3345,8 +3378,10 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     // o aviso logo depois ("Já te retorno por aqui") dobrava o texto.
     // Só a promessa de retorno dispensa o aviso. Resposta que só termina em
     // pergunta ("…por lá, tá?") transferia sem avisar a passagem.
-    const explanationCloses = !!sentReply && !queuedMsg && promisesReturn(sentReply);
-    if (explanationCloses) traceStep("transferência", "A resposta já diz que a equipe/o agente retorna → transfere sem o aviso");
+    const explanationCloses = !!sentReply && !queuedMsg && (promisesReturn(sentReply) || announcedHandoff);
+    if (explanationCloses) traceStep("transferência", announcedHandoff
+      ? "A resposta já trouxe o aviso de transferência → transfere sem repeti-lo"
+      : "A resposta já diz que a equipe/o agente retorna → transfere sem o aviso");
     const sent = await performHandoff(
       requestedDestination ?? activeTheme?.handoffDestination,
       explanationCloses
@@ -3508,6 +3543,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     if (destination.type === "ai_agent") {
       counters.aiTransferCount += 1;
       rememberChainAgent(counters, resolved!.agentConfigId);
+      // Pedido explícito de atendente indo para outra IA: ela repassa à equipe.
+      if (peekV2Fact("handoffCause") === "human_request") counters.humanRequestForwarded = true;
     }
     const tabulation = await applyV2Tabulation({ config, theme: getV2ThemeById(config, themeId), moment: "transfer", organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved!.agentConfigId, destinationType: destination.type });
     await summarizeBeforeHandoff(destination, tabulation);
@@ -3753,6 +3790,8 @@ async function handoffAndReply(
   if (fallbackDestination.type === "ai_agent") {
     counters.aiTransferCount += 1;
     rememberChainAgent(counters, resolved.agentConfigId);
+    // Pedido explícito de atendente indo para outra IA: ela repassa à equipe.
+    if (peekV2Fact("handoffCause") === "human_request") counters.humanRequestForwarded = true;
   }
   traceStep("transferência", `Transferido para ${fallbackDestination.type}${fallbackDestination.id ? ` (${fallbackDestination.id})` : ""}`);
   const tabulation = await applyV2Tabulation({ config, theme: getV2ThemeById(config, themeId), moment: "transfer", organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved!.agentConfigId, destinationType: fallbackDestination.type });
