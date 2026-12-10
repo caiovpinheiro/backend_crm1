@@ -78,6 +78,8 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai-v2/agent-task.ts` | `withAgentTaskLock` | cru | — | só pg_advisory_xact_lock(hashtext($1)); não lê nem grava tabela de nenhuma organização. |
 | `src/services/ai-v2/agents.ts` | `loadV2AgentPublishSnapshot` | cru | `ai_agent_configs` | filtra a linha do agente por id e "organizationId" (parâmetros $1 e $2). |
 | `src/services/ai-v2/agents.ts` | `publishV2AgentVersion` | cru | `ai_agent_configs` | trava a linha do agente filtrando por id e "organizationId" (parâmetros $1 e $2). |
+| `src/services/ai-v2/inactivity.ts` | `releaseIdleReservation` | cru | `ai_simple_conversation_states` | devolve counters.idleFollowUp por conversationId (id único da conversa), só se a reserva ainda for esta; params ligados. |
+| `src/services/ai-v2/inactivity.ts` | `reserveIdleSend` | cru | `ai_simple_conversation_states` | UPDATE por conversationId (id único da conversa, vem do retrato da própria passada) só em counters.idleFollowUp; params ligados. |
 | `src/services/ai-v2/publish-guard.ts` | `crossOrgReferenceFindings` | cru | — | a consulta é feita justamente para achar linha de OUTRA organização ("organizationId" IS DISTINCT FROM $2); só devolve id e tabela. |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | SET TRANSACTION READ ONLY, sem dado de cliente |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | catálogo (to_regclass), nome de tabela constante do registro |
