@@ -140,15 +140,22 @@ describe("planos quando o destino não tem quem atenda", () => {
     expect(out.fact).toEqual({ policy: "keep_ai", reason: "no_one_online", outcome: "keep_ai", destinationType: "department" });
   });
 
-  it("keep_ai: respeita limits.maxAiTransfers (sem laço) e depois transfere do jeito de sempre", async () => {
-    const cfg = baseConfig({ mode: "keep_ai" }, { maxAiTransfers: 2 });
-    const counters: { noDestinationKept?: number } = {};
-    const kinds: string[] = [];
-    for (let i = 0; i < 5; i++) {
+  it("keep_ai: mantém uma vez só; com o aviso já enviado transfere do jeito de sempre", async () => {
+    const cfg = baseConfig({ mode: "keep_ai" }, { maxAiTransfers: 50 });
+    const counters: { noDestinationKept?: number; noDestinationNoticeSent?: boolean } = {};
+    const first = await applyNoDestinationPolicy({ config: cfg, planned: dept, conversationId: "c", allowKeepAi: true, counters }, deps);
+    expect(first.decision.kind).toBe("keep_ai");
+    // Quem chama marca o aviso só quando ele saiu.
+    counters.noDestinationNoticeSent = true;
+    for (let i = 0; i < 3; i++) {
       const out = await applyNoDestinationPolicy({ config: cfg, planned: dept, conversationId: "c", allowKeepAi: true, counters }, deps);
-      kinds.push(out.decision.kind);
+      expect(out.decision.kind).toBe("proceed");
     }
-    expect(kinds).toEqual(["keep_ai", "keep_ai", "proceed", "keep_ai", "keep_ai"]);
+    expect(counters.noDestinationKept).toBe(0);
+  });
+
+  it("keep_ai: o texto padrão não promete registro nem prazo", () => {
+    expect(DEFAULT_NO_DESTINATION_NOTICE.toLowerCase()).not.toContain("registrei");
   });
 
   it("keep_ai fora do caminho do modelo não mantém: transfere como sempre", async () => {
@@ -178,7 +185,9 @@ describe("planos quando o destino não tem quem atenda", () => {
     const counters: { noDestinationNoticeSent?: boolean } = {};
     const first = await applyNoDestinationPolicy({ config: cfg, planned: dept, conversationId: "c", allowKeepAi: true, counters }, deps);
     expect(first.decision).toEqual({ kind: "queue_notice", notice: "Seu pedido foi anotado pela equipe." });
-    expect(counters.noDestinationNoticeSent).toBe(true);
+    // Quem envia marca o aviso só quando ele saiu: o gate não marca sozinho.
+    expect(counters.noDestinationNoticeSent).toBeUndefined();
+    counters.noDestinationNoticeSent = true;
     const second = await applyNoDestinationPolicy({ config: cfg, planned: dept, conversationId: "c", allowKeepAi: true, counters }, deps);
     expect(second.decision).toEqual({ kind: "proceed" });
   });

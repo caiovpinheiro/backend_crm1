@@ -7,9 +7,11 @@
  * ao consultar nunca impede a transferência (vale o comportamento de sempre).
  *
  * Planos (`handoff.noDestination.mode`):
- *  - keep_ai: a IA segue com a conversa e avisa, em texto neutro, que o
- *    pedido ficou registrado. Limitado por `limits.maxAiTransfers` seguidas;
- *    depois disso transfere do jeito de sempre (sem laço).
+ *  - keep_ai: a IA segue com a conversa e avisa, em texto neutro e sem
+ *    promessa, que entendeu o pedido. Só vale para a transferência decidida
+ *    pelo modelo, e o aviso sai uma vez por conversa; na vez seguinte (ou se o
+ *    aviso não sair) transfere do jeito de sempre (sem laço). A conversa
+ *    continua com a IA, fora da fila: nada é registrado para a equipe.
  *  - fallback_department: troca o destino por outro configurado (uma troca
  *    só, nunca encadeia; nunca para agente de IA). Se o outro também não
  *    tem quem atenda, segue o destino original.
@@ -28,13 +30,13 @@ export type NoDestinationMode = (typeof NO_DESTINATION_MODES)[number];
 
 /** Aviso neutro padrão: sem prazo, sem promessa de resultado. */
 export const DEFAULT_NO_DESTINATION_NOTICE =
-  "Registrei o seu pedido e a equipe vai ver. Se quiser, pode me contar mais detalhes por aqui.";
+  "Entendi o seu pedido. Se quiser, pode me contar mais detalhes por aqui.";
 
 /** Mesmo teto do aviso de cobertura. */
 export const NO_DESTINATION_NOTICE_MAX_CHARS = 300;
 
-/** Padrão do teto quando a config não traz `limits.maxAiTransfers`. */
-const DEFAULT_MAX_KEEPS = 3;
+/** Vezes seguidas em que a IA pode manter a conversa em vez de transferir. */
+const MAX_KEEPS = 1;
 
 export type ReadinessReason =
   | "ready"
@@ -76,7 +78,7 @@ export function isValidFallbackDestination(d: V2Destination | undefined | null):
 
 /** Política da config. Ausente, "off" ou inválida = null = comportamento de sempre. */
 export function readNoDestinationPolicy(
-  config: Pick<V2AgentConfig, "handoff"> & { limits?: Partial<V2AgentConfig["limits"]> },
+  config: Pick<V2AgentConfig, "handoff">,
 ): NoDestinationPolicy | null {
   const raw = config.handoff?.noDestination;
   if (!raw) return null;
@@ -85,13 +87,12 @@ export function readNoDestinationPolicy(
   const fallbackDestination = isValidFallbackDestination(raw.fallbackDestination) ? raw.fallbackDestination : undefined;
   // Sem alternativa válida o plano não tem como agir: fica como estava.
   if (mode === "fallback_department" && !fallbackDestination) return null;
-  const cap = config.limits?.maxAiTransfers;
   return {
     mode,
     ...(fallbackDestination ? { fallbackDestination } : {}),
     notice: noDestinationNotice(raw.notice),
     requireOnline: raw.requireOnline !== false,
-    maxKeeps: typeof cap === "number" && Number.isFinite(cap) && cap >= 0 ? Math.floor(cap) : DEFAULT_MAX_KEEPS,
+    maxKeeps: MAX_KEEPS,
   };
 }
 
@@ -198,7 +199,7 @@ export interface DecideInput {
   allowKeepAi: boolean;
   /** Vezes seguidas em que a IA já manteve a conversa sem transferir. */
   keptCount: number;
-  /** O aviso da fila já saiu nesta conversa. */
+  /** O aviso (da fila ou de "a IA segue") já saiu nesta conversa. */
   noticeAlreadySent: boolean;
   /** Só quando o plano é fallback_department: o alternativo tem quem atenda? */
   fallbackReadiness?: ReadinessResult;
@@ -208,7 +209,7 @@ export function decideNoDestination(input: DecideInput): NoDestinationDecision {
   const { policy, readiness } = input;
   if (!policy || readiness.ready) return { kind: "proceed" };
   if (policy.mode === "keep_ai") {
-    if (!input.allowKeepAi || input.keptCount >= policy.maxKeeps) return { kind: "proceed" };
+    if (!input.allowKeepAi || input.noticeAlreadySent || input.keptCount >= policy.maxKeeps) return { kind: "proceed" };
     return { kind: "keep_ai", notice: policy.notice };
   }
   if (policy.mode === "fallback_department") {
@@ -217,7 +218,7 @@ export function decideNoDestination(input: DecideInput): NoDestinationDecision {
     }
     return { kind: "proceed" };
   }
-  // queue_with_notice: o aviso sai uma vez por conversa.
+  // queue_with_notice: o aviso sai uma vez por conversa (quem envia marca `noDestinationNoticeSent`).
   if (input.noticeAlreadySent) return { kind: "proceed" };
   return { kind: "queue_notice", notice: policy.notice };
 }
@@ -252,7 +253,7 @@ export function buildReadinessFact(
 // ---------------------------------------------------------------------------
 
 export interface ApplyInput {
-  config: Pick<V2AgentConfig, "handoff"> & { limits?: Partial<V2AgentConfig["limits"]> };
+  config: Pick<V2AgentConfig, "handoff">;
   planned: V2Destination;
   conversationId: string;
   allowKeepAi: boolean;
@@ -266,7 +267,8 @@ export interface ApplyOutcome {
 
 /**
  * Confere o destino planejado e decide. Sem política: devolve `proceed` sem
- * tocar no banco. Atualiza os contadores da conversa (quem chama grava).
+ * tocar no banco. Atualiza o contador de manutenções (quem chama grava e marca
+ * `noDestinationNoticeSent` só quando o aviso de fato saiu).
  */
 export async function applyNoDestinationPolicy(input: ApplyInput, deps: ReadinessDeps): Promise<ApplyOutcome> {
   const policy = readNoDestinationPolicy(input.config);
@@ -286,7 +288,6 @@ export async function applyNoDestinationPolicy(input: ApplyInput, deps: Readines
   });
   if (decision.kind === "keep_ai") input.counters.noDestinationKept = (input.counters.noDestinationKept ?? 0) + 1;
   else input.counters.noDestinationKept = 0;
-  if (decision.kind === "queue_notice") input.counters.noDestinationNoticeSent = true;
   return { decision, fact: buildReadinessFact(policy, input.planned, readiness, decision, fallbackReadiness) };
 }
 
@@ -301,11 +302,12 @@ export async function gateHandoffDestination(input: ApplyInput, organizationId: 
 
 /** Consultas reais (Prisma e Distribuição). Importadas sob demanda: sem política não carrega nada. */
 export async function defaultReadinessDeps(organizationId: string): Promise<ReadinessDeps> {
-  const [{ prisma }, { getDistributionResponsibles }, { isAssigneeCurrentlyEligible }, { isRuleMemberAvailable }] = await Promise.all([
+  const [{ prisma }, { getDistributionResponsibles }, { isAssigneeCurrentlyEligible }, { isRuleMemberAvailable }, { isDistributionEnabled }] = await Promise.all([
     import("@/lib/prisma"),
     import("@/services/distribution/responsibles"),
     import("@/services/distribution/assignee-eligibility"),
     import("./handoff"),
+    import("@/services/distribution/enabled"),
   ]);
   const p = prisma as any;
   return {
@@ -315,10 +317,20 @@ export async function defaultReadinessDeps(organizationId: string): Promise<Read
       return row?.departmentId ?? null;
     },
     departmentMembers: async (departmentId) => {
+      const dept = await p.department.findFirst({ where: { id: departmentId, organizationId }, select: { distributionEnabled: true, distributionMode: true } });
       const views = await getDistributionResponsibles({ departmentIds: [departmentId] });
-      return views
-        .filter((v) => v.departments.some((d) => d.id === departmentId))
-        .map((v) => ({ userId: v.userId, eligible: v.eligible, blockedReasons: v.blockedReasons }));
+      const inDept = views.filter((v) => v.departments.some((d) => d.id === departmentId));
+      // Fila manual, outro modo de entrada ou Distribuição desligada: quem atende não é
+      // escolhido pela elegibilidade da Distribuição, então não dá para julgar = pronto.
+      const cannotJudge = !dept || dept.distributionEnabled !== true || dept.distributionMode !== "smart" || !(await isDistributionEnabled());
+      // Pessoa sem cadastro na Distribuição: o padrão dela (fila 0) a marcaria como cheia/offline à toa.
+      const registered = cannotJudge || inDept.length === 0
+        ? new Set<string>()
+        : new Set<string>((await p.distributionResponsible.findMany({ where: { userId: { in: inDept.map((v) => v.userId) } }, select: { userId: true } })).map((r: { userId: string }) => r.userId));
+      return inDept.map((v) =>
+        cannotJudge || !registered.has(v.userId)
+          ? { userId: v.userId, eligible: true, blockedReasons: [] }
+          : { userId: v.userId, eligible: v.eligible, blockedReasons: v.blockedReasons });
     },
     userUsable: async (id) => Boolean(await p.user.findFirst({ where: { id, organizationId, isErased: false }, select: { id: true } })),
     userEligible: async (id) => {

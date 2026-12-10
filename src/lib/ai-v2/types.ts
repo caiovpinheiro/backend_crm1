@@ -597,7 +597,8 @@ export interface V2HandoffConfig {
    * conferir se há quem atenda. Com plano: confere o destino na hora de
    * transferir (existe? tem gente elegível, online e no expediente?) e, se não
    * tiver, aplica o plano. "keep_ai": a IA segue na conversa e avisa que o
-   * pedido ficou registrado (até `limits.maxAiTransfers` vezes seguidas).
+   * pedido foi entendido, uma vez por conversa e só na transferência decidida
+   * pelo modelo (a conversa fica com a IA, fora da fila; na vez seguinte transfere).
    * "fallback_department": usa `fallbackDestination` (uma troca só, nunca
    * agente de IA). "queue_with_notice": transfere para a fila e manda, uma
    * vez, o aviso neutro (`notice`, sem prazo nem promessa).

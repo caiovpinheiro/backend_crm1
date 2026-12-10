@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 396 | 347 | 45 | 4 | 0 |
+| Configuração (`normalizeV2Config`) | 396 | 346 | 46 | 4 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -33,6 +33,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 | config | `fallback.humanRequest.message` | morto | Mensagem do pedido de atendente via fallback nunca é lida. | **ligar** | Ou ligar, ou remover por duplicar handoff.message e systemMessages.humanRequestAsk. Decisão de produto. | Entrega de configuração (trilha A), junto com o validador |
 | config | `limits.silenceMinutes` | morto | Minutos de silêncio nunca são lidos. | **remover** | Sem mecanismo correspondente; nonsenseAction cobre o caso. Remover da tela e do schema (aceitar valor antigo). | Entrega de configuração (trilha A), junto com o validador |
 | config | `limits.loopDetectionWindowMinutes` | morto | A janela de 60 min de detecção de loop não existe; o loop é contado sem janela. | **ligar** | Sem janela, conversas longas acumulam contagem e disparam falso loop. | Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada |
+| config | `limits.maxAiTransfers` | morto | Legado: o próprio comentário do schema diz que não tem efeito desde a detecção de ciclo. | **remover** | Substituído por resolveHandoffDestination. Manter só a aceitação do valor antigo. | Entrega de configuração (trilha A), junto com o validador |
 | config | `closure.shortReplyMessage` | morto | Legado: closure.ts diz que não vale mais. | **remover** | Substituído por closure.postCloseMessages. Remover da tela. | Entrega de configuração (trilha A), junto com o validador |
 | config | `media.maxDurationSeconds` | morto | Limite de duração de mídia não é aplicado. | **ligar** | Limite configurável sem efeito deixa o custo de transcrição sem teto. | Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada |
 | config | `media.maxSizeBytes` | morto | Limite de tamanho de mídia não é aplicado. | **ligar** | Mesmo caso de maxDurationSeconds. | Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada |
@@ -187,7 +188,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `handoff.noDestination.mode` | vivo | Sim | Sim | Sim | handoff-readiness.ts (decisao) |
 | config | `handoff.noDestination.fallbackDestination.type` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
 | config | `handoff.noDestination.fallbackDestination.id` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
-| config | `handoff.noDestination.notice` | vivo | Sim | Sim | Sim | engine.ts, handoff-readiness.ts (decisao) |
+| config | `handoff.noDestination.notice` | vivo | Sim | Sim | Sim | engine.ts, handoff-readiness.ts +1 (decisao) |
 | config | `handoff.noDestination.requireOnline` | vivo | Sim | Sim | Sim | handoff-readiness.ts (decisao) |
 | config | `handoff.departmentDistribution` | vivo | Sim | Sim | Sim | handoff-options.ts, handoff.ts (decisao) |
 | config | `handoff.transferScope` | vivo | Sim | Sim | Sim | handoff-options.ts (decisao) |
@@ -222,7 +223,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `limits.silenceMinutes` | morto | Sim | Não | Não | nenhum |
 | config | `limits.loopDetectionWindowMinutes` | morto | Sim | Não | Não | nenhum |
 | config | `limits.maxLoopCount` | vivo | Sim | Sim | Sim | limits.ts (decisao) |
-| config | `limits.maxAiTransfers` | vivo | Sim | Sim | Sim | handoff-readiness.ts (decisao) |
+| config | `limits.maxAiTransfers` | morto | Sim | Não | Não | nenhum |
 | config | `media.audio.action` | vivo | Sim | Sim | Sim | engine.ts, media-turn.ts (decisao) |
 | config | `media.audio.askTextMessage` | vivo | Sim | Sim | Sim | media.ts (decisao) |
 | config | `media.audio.handoffMessage` | vivo | Sim | Sim | Sim | media.ts (decisao) |
