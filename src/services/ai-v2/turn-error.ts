@@ -44,14 +44,32 @@ export function toolErrorCode(toolName: string): string {
   return TOOL_NAME_RE.test(toolName) ? `tool_error:${toolName}` : "tool_error:unknown";
 }
 
-/** Anota o erro do turno; o primeiro vale (a causa, não a consequência). */
-export function noteTurnError(code: string): void {
+/** Fato do turno com a primeira falha que encerrou o turno (resposta não saiu). */
+export const TURN_ERROR_TERMINAL_FACT = "turnErrorTerminal";
+/** Fato do turno com a primeira falha recuperada (o turno seguiu normal). */
+export const TURN_DEGRADED_FACT = "turnDegraded";
+
+/**
+ * Anota o erro do turno; o primeiro vale (a causa, não a consequência).
+ * `terminal`: falha que encerrou o turno (chamada principal ao modelo, envio);
+ * vale sobre as demais, mesmo que tenham vindo antes.
+ */
+export function noteTurnError(code: string, opts?: { terminal?: boolean }): void {
   if (!isTurnErrorCode(code)) return;
-  noteV2Fact(TURN_ERROR_FACT, code, { keepFirst: true });
+  noteV2Fact(opts?.terminal ? TURN_ERROR_TERMINAL_FACT : TURN_ERROR_FACT, code, { keepFirst: true });
+}
+
+/**
+ * Falha recuperada (pré-busca, revisão, reescrita): o turno respondeu.
+ * Fica no rastro, não na coluna `error`.
+ */
+export function noteTurnDegraded(code: string): void {
+  if (!isTurnErrorCode(code)) return;
+  noteV2Fact(TURN_DEGRADED_FACT, code, { keepFirst: true });
 }
 
 export function peekTurnError(): string | undefined {
-  const v = peekV2Fact(TURN_ERROR_FACT);
+  const v = peekV2Fact(TURN_ERROR_TERMINAL_FACT) ?? peekV2Fact(TURN_ERROR_FACT);
   return isTurnErrorCode(v) ? v : undefined;
 }
 
@@ -95,6 +113,8 @@ export function resolveTurnErrorCode(args: {
   facts?: Record<string, unknown>;
 }): string | null {
   if (args.error) return isTurnErrorCode(args.error) ? args.error : engineCode(args.error);
+  const terminal = args.facts?.[TURN_ERROR_TERMINAL_FACT];
+  if (isTurnErrorCode(terminal)) return terminal;
   const noted = args.facts?.[TURN_ERROR_FACT];
   if (isTurnErrorCode(noted)) return noted;
   const cause = args.facts?.handoffCause;

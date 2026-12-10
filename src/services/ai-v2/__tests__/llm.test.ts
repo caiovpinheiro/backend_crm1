@@ -2465,7 +2465,7 @@ describe("código de erro do turno (ferramenta e base)", () => {
     expect(code).toBe("kb_error");
   });
 
-  it("falha da pré-busca na base: kb_error e o turno segue", async () => {
+  it("falha da pré-busca na base: o turno segue e a coluna de erro fica vazia (recuperada)", async () => {
     (searchV2Knowledge as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("pgvector fora"));
     (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Oi", handoff: false, concluded: false, reason: "x", actions: [], collected: {} })));
     const config = baseConfig({ allowedKnowledgeDocIds: ["doc-1"] } as Partial<V2AgentConfig>);
@@ -2474,17 +2474,31 @@ describe("código de erro do turno (ferramenta e base)", () => {
       const r = await callV2LLM({ agentId: "agent-1", config, context: { ...ctxEmpty, fields: config.contextFields }, userMessage: "minha empresa pediu um comprovante de vínculo", stage: "active" });
       reply = r.output.reply;
     });
-    expect(code).toBe("kb_error");
+    expect(code).toBeUndefined();
     expect(reply).toBe("Oi");
   });
 
-  it("chamada final sem ferramentas que falha: llm_timeout ou llm_error pelo tipo do erro", async () => {
+  it("chamada final sem ferramentas que falha (recuperada): sem erro do turno", async () => {
     (searchV2Products as ReturnType<typeof vi.fn>).mockResolvedValue({ total: 0, products: [] });
     (generateWithTools as ReturnType<typeof vi.fn>)
       .mockResolvedValueOnce({ ...makeLLMResponse("", [{ toolName: "search_products", args: { query: "a" }, result: { total: 0, products: [] } }]), finishReason: "tool-calls" })
       .mockRejectedValueOnce(Object.assign(new Error("x"), { name: "TimeoutError" }))
       .mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Oi", handoff: false, concluded: false, reason: "x", actions: [], collected: {} })));
     const code = await noted(() => callV2LLM({ agentId: "agent-1", config: baseConfig(), context: { ...ctxEmpty, fields: baseConfig().contextFields }, userMessage: "quero ver planos", stage: "active" }));
-    expect(code).toBe("llm_timeout");
+    expect(code).toBeUndefined();
+  });
+
+  it("pré-busca falha e depois o modelo falha: vale o código do modelo", async () => {
+    const { runWithV2Trace } = await import("../trace");
+    const { noteTurnDegraded, noteTurnError, resolveTurnErrorCode, peekTurnError } = await import("../turn-error");
+    const out = runWithV2Trace(async () => {
+      noteTurnDegraded("kb_error");
+      noteTurnError("tool_error:search_products");
+      noteTurnError("llm_timeout", { terminal: true });
+      return peekTurnError();
+    });
+    expect(await out).toBe("llm_timeout");
+    expect(resolveTurnErrorCode({ facts: { turnError: "kb_error", turnErrorTerminal: "llm_timeout" } })).toBe("llm_timeout");
+    expect(resolveTurnErrorCode({ facts: { turnDegraded: "kb_error" } })).toBeNull();
   });
 });

@@ -38,6 +38,7 @@ const mocks = vi.hoisted(() => ({
   notifyStage: vi.fn(async () => undefined),
   sendFollowUpMedia: vi.fn(async (_args: Record<string, unknown>) => 1),
   publishNewMessage: vi.fn(),
+  simpleHandoff: vi.fn(async (_args?: unknown): Promise<undefined> => undefined),
   touchLastMessage: vi.fn(async () => undefined),
 }));
 
@@ -74,7 +75,7 @@ vi.mock("@/lib/meta-whatsapp/client", () => ({ metaClientFromConfig: mocks.metaC
 vi.mock("@/services/whatsapp-flow-definitions", () => ({ getPublishedFlowForSend: (id: string) => mocks.getFlow(id) }));
 vi.mock("@/lib/contact-whatsapp-target", () => ({ getContactWhatsAppTargets: (id: string) => mocks.getTargets(id) }));
 vi.mock("@/lib/meta-whatsapp/enrich-template-flow", () => ({ enrichTemplateComponentsForFlowSend: mocks.enrichTemplate }));
-vi.mock("../handoff", () => ({ simpleHandoff: vi.fn(async () => undefined), leadsHandoffOption: () => undefined }));
+vi.mock("../handoff", () => ({ simpleHandoff: mocks.simpleHandoff, leadsHandoffOption: () => undefined }));
 vi.mock("@/services/automation-triggers", () => ({ notifyDealStageChanged: mocks.notifyStage }));
 vi.mock("../sent-materials", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../sent-materials")>()),
@@ -573,5 +574,37 @@ describe("código de erro do turno nas ações e no envio", () => {
     expect(created).toBe("tool_error:start_survey");
     mocks.sendAgentMessage.mockRejectedValueOnce(new Error("falha"));
     expect(await notedError(() => executeV2Actions([{ type: "send_message", text: "Oi" } as V2Action], ctx() as never))).toBe("send_failed");
+  });
+
+  it("executor que captura a própria falha (handoff, escrita no CRM): anota tool_error:<tipo>", async () => {
+    mocks.simpleHandoff.mockRejectedValueOnce(new Error("fila fora"));
+    expect(await notedError(() => executeV2Actions([{ type: "handoff" } as V2Action], ctx() as never))).toBe("tool_error:handoff");
+    mocks.createDeal.mockRejectedValueOnce(new Error("db"));
+    expect(await notedError(() => executeV2Actions([{ type: "create_deal" } as V2Action], ctx() as never))).toBe("tool_error:create_deal");
+    mocks.updateDeal.mockRejectedValueOnce(new Error("db"));
+    expect(await notedError(() => executeV2Actions([{ type: "update_field", entity: "deal", field: "value", value: 1 } as V2Action], ctx() as never))).toBe("tool_error:update_field");
+    // Resultado devolvido não muda: continua ok:false com a mensagem no rastro.
+    mocks.simpleHandoff.mockRejectedValueOnce(new Error("fila fora"));
+    const r = await executeV2Actions([{ type: "handoff" } as V2Action], ctx() as never);
+    expect(r.results[0]).toMatchObject({ ok: false, error: "fila fora" });
+    // Falha de validação (sem exceção) não é erro do turno.
+    expect(await notedError(() => executeV2Actions([{ type: "add_tag" } as V2Action], ctx() as never))).toBeUndefined();
+  });
+
+  it("template e flow que falham no Graph: send_failed", async () => {
+    mocks.killSwitch = null;
+    mocks.settingFindFirst.mockResolvedValue(null);
+    mocks.conversationFindUnique.mockResolvedValue({ organizationId: "org-1", channelRef: { config: { token: "x" } } });
+    mocks.metaClient.mockReturnValue({ configured: true, sendTemplate: vi.fn(async () => { throw new Error("graph 500"); }) });
+    mocks.contactFindUnique.mockResolvedValue({ phone: "5511988887777" });
+    mocks.tplConfigFindFirst.mockResolvedValue({ id: "tpl-1", metaTemplateId: "123", bodyPreview: "Olá", category: "UTILITY" });
+    expect(await notedError(() => executeV2Actions([{ type: "send_whatsapp_template", templateName: "boas_vindas" } as V2Action], ctx() as never))).toBe("send_failed");
+
+    mocks.getFlow.mockResolvedValue({ id: "f-1", name: "F", metaFlowId: "meta-1" });
+    mocks.conversationFindUnique.mockResolvedValue({ organizationId: "org-1", channel: "whatsapp", channelId: "ch-1", contactId: "contact-1", channelRef: { id: "ch-1", config: { token: "x" }, provider: "META_CLOUD_API" } });
+    mocks.metaClient.mockReturnValue({ configured: true, sendInteractiveFlow: vi.fn(async () => { throw new Error("graph 500"); }) });
+    mocks.getTargets.mockResolvedValue({ to: "5511999999999", recipient: "5511999999999" });
+    mocks.flowScreenFindFirst.mockResolvedValue({ title: "Tela" });
+    expect(await notedError(() => executeV2Actions([{ type: "send_whatsapp_flow", flowId: "f-1" } as V2Action], ctx({ config: config({ allowedFlowIds: ["f-1"] }) }) as never))).toBe("send_failed");
   });
 });

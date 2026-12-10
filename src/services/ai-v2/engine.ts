@@ -3775,7 +3775,7 @@ async function callLLMWithTheme(
       conversationTexts: previousMessages.map((m) => m.content),
     };
   } catch (err) {
-    noteTurnError(classifyLlmError(err));
+    noteTurnError(classifyLlmError(err), { terminal: true });
     return {
       prompt: err instanceof Error ? err.message : String(err),
       inputTokens: 0,
