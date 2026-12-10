@@ -46,36 +46,51 @@ export type DiscoveryScope = {
 };
 
 /**
- * Conversas ainda SEM episódio aberto, com mensagem do cliente esperando há
- * pelo menos a menor espera. Índices: `conversations_open_lastInboundAt_idx`
- * (org, lastInboundAt) parcial em OPEN; `messages (conversationId, authorType,
- * createdAt)` para a resposta humana; `coverage_episodes_conv_anchor_cycle_key`
- * (prefixo conversationId) para o anti-join.
+ * Conversas ainda SEM episódio aberto, cuja ÂNCORA (1ª mensagem do cliente
+ * depois da última saída humana) já tem pelo menos a menor espera. O critério
+ * é a âncora, NÃO a última mensagem do cliente: quem insiste com intervalos
+ * menores que X (a última mensagem sempre "nova") entra X minutos depois da
+ * primeira, como a regra pura (`coverageClockStart`) calcula.
+ * Índices: `conversations_open_lastInboundAt_idx` (org, lastInboundAt) parcial
+ * em OPEN, para o recorte de retrospecto; `messages (conversationId,
+ * authorType, createdAt)` para a última saída humana (lateral `lh`);
+ * `messages (conversationId, createdAt)` para a âncora (lateral `an`, 1ª
+ * entrada depois de `lh`); `coverage_episodes_conv_anchor_cycle_key` (prefixo
+ * conversationId) para o anti-join. `lastInboundAt` só limita o retrospecto.
  */
-export async function listDiscoveryCandidates(db: RawDb, now: Date, s: DiscoveryScope): Promise<string[]> {
-  // raw-sql-revisado: varredura do worker, uma org por vez ($1 = organizationId do laço); só leitura, devolve ids.
-  const rows = await db.$queryRawUnsafe<Array<{ id: string }>>(
-    `SELECT c."id"
+/** Texto da consulta de descoberta (exportado para o teste de EXPLAIN). */
+export const DISCOVERY_SQL = `SELECT c."id"
        FROM "conversations" c
        LEFT JOIN "users" u ON u."id" = c."assignedToId"
        LEFT JOIN "ai_simple_conversation_states" st ON st."conversationId" = c."id"
+       LEFT JOIN LATERAL (
+         SELECT h."createdAt" FROM "messages" h
+          WHERE h."conversationId" = c."id" AND ${HUMAN_OUT("h")}
+          ORDER BY h."createdAt" DESC LIMIT 1
+       ) lh ON true
+       JOIN LATERAL (
+         SELECT m."createdAt" FROM "messages" m
+          WHERE m."conversationId" = c."id" AND m."direction" = 'in'
+            AND (lh."createdAt" IS NULL OR m."createdAt" > lh."createdAt")
+          ORDER BY m."createdAt" ASC LIMIT 1
+       ) an ON true
       WHERE c."organizationId" = $1
         AND c."status" = 'OPEN'
-        AND c."lastInboundAt" <= ($2::timestamp - make_interval(mins => $3::int))
+        AND an."createdAt" <= ($2::timestamp - make_interval(mins => $3::int))
         AND c."lastInboundAt" >= ($2::timestamp - make_interval(hours => $4::int))
         AND ( ($5::boolean AND u."type" = 'HUMAN')
            OR ($6::boolean AND c."assignedToId" IS NULL AND st."owner" = 'pessoa') )
         AND ($7::text[] IS NULL OR c."departmentId" = ANY($7::text[]))
         AND ($8::text[] IS NULL OR c."channelId" = ANY($8::text[]))
         AND NOT EXISTS (
-          SELECT 1 FROM "messages" h
-           WHERE h."conversationId" = c."id" AND ${HUMAN_OUT("h")} AND h."createdAt" > c."lastInboundAt")
-        AND NOT EXISTS (
           SELECT 1 FROM "${EPISODES_TABLE}" e
            WHERE e."conversationId" = c."id"
              AND (e."endedAt" IS NULL OR e."lastInboundSeenAt" >= c."lastInboundAt"))
-      ORDER BY c."lastInboundAt" ASC
-      LIMIT $9::int`,
+      ORDER BY an."createdAt" ASC
+      LIMIT $9::int`;
+
+export function discoveryParams(now: Date, s: DiscoveryScope): unknown[] {
+  return [
     s.organizationId,
     now.toISOString(),
     s.minWaitMinutes,
@@ -85,7 +100,12 @@ export async function listDiscoveryCandidates(db: RawDb, now: Date, s: Discovery
     s.departmentIds,
     s.channelIds,
     s.limit,
-  );
+  ];
+}
+
+export async function listDiscoveryCandidates(db: RawDb, now: Date, s: DiscoveryScope): Promise<string[]> {
+  // raw-sql-revisado: varredura do worker, uma org por vez ($1 = organizationId do laço); só leitura, devolve ids.
+  const rows = await db.$queryRawUnsafe<Array<{ id: string }>>(DISCOVERY_SQL, ...discoveryParams(now, s));
   return rows.map((r) => r.id);
 }
 

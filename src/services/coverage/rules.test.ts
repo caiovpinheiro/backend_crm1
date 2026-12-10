@@ -443,6 +443,21 @@ describe("grupo de controle", () => {
       expect(b).toBeLessThan(100);
     }
   });
+  it("balde FIXADO para ids fixos (trocar a semente ou o algoritmo quebra este teste)", () => {
+    // Se isto falhar, a atribuição ao grupo de controle mudou para conversas
+    // já medidas: não "conserte" o número, volte a semente (HOLDOUT_SALT).
+    expect({
+      "conv-1": holdoutBucket("conv-1"),
+      "conv-2": holdoutBucket("conv-2"),
+      "conv-0-x": holdoutBucket("conv-0-x"),
+      abc123: holdoutBucket("abc123"),
+      cmqx0000000000000000aaaa: holdoutBucket("cmqx0000000000000000aaaa"),
+    }).toEqual({ "conv-1": 14, "conv-2": 49, "conv-0-x": 83, abc123: 58, cmqx0000000000000000aaaa: 85 });
+    expect(isInHoldout("conv-1", 15)).toBe(true);
+    expect(isInHoldout("conv-1", 14)).toBe(false);
+    expect(isInHoldout("conv-2", 50)).toBe(true);
+    expect(isInHoldout("conv-2", 49)).toBe(false);
+  });
   it("proporção próxima do percentual pedido", () => {
     for (const pct of [5, 15, 30]) {
       const n = ids.filter((id) => isInHoldout(id, pct)).length;
@@ -578,5 +593,22 @@ describe("relógio só corre dentro da janela da regra (windowOpenSince)", () =>
   it("always ignora windowOpenSince", () => {
     const c = cfg({ when: "always", waitMinutes: 30 });
     expect(reason(c, base({ businessOpen: null, windowOpenSince: open08 }), open08)).toBe("eligible");
+  });
+});
+
+describe("defesas da regra pura", () => {
+  it("data inválida (NaN) em anchorAt ou lastInboundAt = sem mensagem pendente", () => {
+    const bad = new Date("não é data");
+    expect(reason(cfg(), st({ anchorAt: bad }))).toBe("no_pending_customer_message");
+    expect(reason(cfg(), st({ lastInboundAt: bad }))).toBe("no_pending_customer_message");
+    expect(reason(cfg(), st({ anchorAt: bad, lastInboundAt: bad }))).toBe("no_pending_customer_message");
+  });
+  it("modo 'active' é recusado mesmo sem passar pelo parser", () => {
+    const c = { ...cfg(), mode: "active" as const };
+    expect(decideHumanWaitCoverage(c, st(), NOW)).toMatchObject({ kind: "not_eligible", reason: "disabled" });
+    expect(decideHumanWaitCoverage({ ...c, mode: "bogus" as never }, st(), NOW)).toMatchObject({ kind: "not_eligible", reason: "disabled" });
+  });
+  it("shadow segue elegível (controle)", () => {
+    expect(reason(cfg(), st())).toBe("eligible");
   });
 });

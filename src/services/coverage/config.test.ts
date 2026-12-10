@@ -284,6 +284,52 @@ describe("texto ao cliente", () => {
   ])("recusa promessa: %s", (t) => {
     expect(notifyTextProblems(t).join()).toMatch(/promete/);
   });
+  it.each([
+    "Em cinco minutos retornamos.",
+    "Em uma hora alguém responde.",
+    "Em meia hora falamos.",
+    "Nos próximos minutos você terá retorno.",
+    "Ainda hoje resolvemos.",
+    "Hoje mesmo respondemos.",
+    "Num instante estamos aí.",
+    "Em um instante falamos.",
+    "Respondemos rapidamente.",
+    "Responderemos logo.",
+    "Retornamos o mais rápido possível.",
+    "Brevemente retornamos.",
+    "Em minutos alguém aparece.",
+    "Retorno até amanhã.",
+    "Retorno até o fim do dia.",
+    "Retorno até o final do dia.",
+    "Atendemos sem demora.",
+    "Em 5 minutos voltamos.",
+    "Em 10min voltamos.",
+    "Em 2 horas voltamos.",
+    "Respondemos em dois dias.",
+    "Nas próximas horas retornamos.",
+    "EM CINCO MINUTOS retornamos.",
+  ])("recusa promessa ampliada: %s", (t) => {
+    expect(notifyTextProblems(t).join()).toMatch(/promete/);
+  });
+  it.each([
+    "Em\u00a0instantes retornamos.",
+    "Em\u2009breve retornamos.",
+    "Em\u202fcinco\u00a0minutos retornamos.",
+    "Em\u3000breve retornamos.",
+    "Em  \t breve retornamos.",
+    "Em\u200b breve retornamos.",
+    "Em\ufeff breve retornamos.",
+    "Em inst\u200bantes retornamos.",
+    "imedi\u2060ato",
+    "Em bre\u00adve retornamos.",
+    "Em breve retornamos.",
+    "Em cinco\u200d minutos retornamos.",
+  ])("espaços especiais e invisíveis não escondem a promessa: %j", (t) => {
+    expect(notifyTextProblems(t).join()).toMatch(/promete/);
+  });
+  it("texto neutro com espaço especial continua aceito", () => {
+    expect(notifyTextProblems("Recebemos\u00a0sua mensagem.\u200b A pessoa continua com você.")).toEqual([]);
+  });
   it.each(["Sobre sua matrícula", "Dúvida do curso", "Olá, aluno", "Sua bolsa", "Seu lead", "Fale com o consultor"])(
     "recusa termo de produto: %s",
     (t) => {
