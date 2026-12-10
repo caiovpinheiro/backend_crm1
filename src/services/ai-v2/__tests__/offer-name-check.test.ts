@@ -48,6 +48,21 @@ describe("unsupportedOfferNames", () => {
   });
 });
 
+describe("catálogo: igualdade e termo dentro do nome", () => {
+  it("nome inventado que estende um nome real é marcado", () => {
+    expect(check("Temos pós em Administração Hospitalar.", { catalogNames: ["Administração"] })).toEqual(["Administração Hospitalar"]);
+    expect(check("Temos graduação em Enfermagem Obstétrica e Direito Digital", { catalogNames: ["Enfermagem", "Direito"] })).toEqual(["Enfermagem Obstétrica", "Direito Digital"]);
+  });
+  it("candidato contido no nome do catálogo não marca", () => {
+    expect(check("Temos pós em Gestão Beta.", { catalogNames: ["Gestão Beta Avançada"] })).toEqual([]);
+  });
+  it("termo que abre o nome do catálogo não gera candidato", () => {
+    expect(check("O curso Curso Alfa está ok.")).toEqual([]);
+    expect(check("Veja o Curso Alfa EAD.")).toEqual([]);
+    expect(check("Temos pós em Gestão Beta e o Curso Alfa.")).toEqual(["Gestão Beta"]);
+  });
+});
+
 describe("claimCheckSystem", () => {
   it("só muda o texto com offerNameCheck ligado", () => {
     expect(claimCheckSystem()).toContain("recurso ou serviço que existe");

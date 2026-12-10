@@ -333,7 +333,7 @@ export interface V2Vocabulary {
   processSteps: string[];
   /**
    * Termos que introduzem o nome de uma oferta da organização ("curso", "pós em").
-   * Alimentam a checagem `offerNameCheck`; vazio = a checagem fica inerte, mesmo em "flag".
+   * Alimentam a checagem `offerNameCheck`; vazio = nenhum nome é marcado, mesmo em "flag" (o prompt da checagem por modelo ainda muda).
    */
   offerTerms: string[];
   /** Nomes que `offerNameCheck` nunca marca (exceções). */

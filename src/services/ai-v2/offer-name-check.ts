@@ -6,8 +6,15 @@
  * não existe no catálogo permitido, nas fontes, no que o cliente escreveu nem
  * em `offerNameIgnore`, a frase entra na conferência como afirmação sem fonte.
  *
- * O motor não traz lista de termos: sem `offerTerms` a checagem é inerte, mesmo
- * com `offerNameCheck: "flag"`.
+ * O motor não traz lista de termos: sem `offerTerms` nenhum nome é marcado,
+ * mesmo com `offerNameCheck: "flag"` (a regra fixa fica inerte, mas o prompt da
+ * checagem por modelo passa a dizer "produto ou oferta").
+ *
+ * Comparação com o catálogo: o candidato vale se for igual a um nome do
+ * catálogo ou contido nele; um candidato que estende o nome é marcado. Termo
+ * que cai dentro de uma ocorrência de nome do catálogo não introduz candidato.
+ * Se a consulta do catálogo falha, a lista chega vazia e, com "flag", todo nome
+ * após um termo é marcado.
  */
 
 import { foldTerm } from "@/lib/ai-v2/vocabulary";
@@ -112,7 +119,9 @@ export function unsupportedOfferNames(input: OfferNameCheckInput): string[] {
   const factText = padded(input.sources.map(foldOfferName).join(" | "));
   const clientText = padded(input.clientTexts.map(foldOfferName).join(" | "));
 
-  const inCatalog = (c: string) => catalog.some((n) => n === c || padded(n).includes(padded(c)) || padded(c).includes(padded(n)));
+  // Igual a um nome do catálogo ou contido nele; candidato que ESTENDE o nome ("Administração Hospitalar") não vale.
+  const inCatalog = (c: string) => catalog.some((n) => n === c || padded(n).includes(padded(c)));
+  const catalogWords = catalog.map((n) => n.split(" "));
   const ignored = (c: string) => ignore.some((n) => n === c || padded(c).includes(padded(n)));
   const known = (c: string) => inCatalog(c) || ignored(c) || factText.includes(padded(c)) || clientText.includes(padded(c));
 
@@ -135,7 +144,18 @@ export function unsupportedOfferNames(input: OfferNameCheckInput): string[] {
   for (const sentence of sentencesOf(input.reply)) {
     const tokens = tokenize(sentence);
     const candidates: Array<{ text: string; start: number; end: number }> = [];
+    // Intervalos de tokens ocupados por um nome do catálogo: um termo que cai
+    // dentro deles ("Curso" em "Curso Alfa") é parte do nome, não introdução.
+    const inCatalogSpan = new Array<boolean>(tokens.length).fill(false);
+    for (const words of catalogWords) {
+      for (let a = 0; a + words.length <= tokens.length; a++) {
+        if (words.every((w, k) => tokens[a + k].folded === w && (k === 0 || !breaks(tokens[a + k].gap)))) {
+          for (let k = 0; k < words.length; k++) inCatalogSpan[a + k] = true;
+        }
+      }
+    }
     for (let i = 0; i < tokens.length; i++) {
+      if (inCatalogSpan[i]) continue;
       let p = termEndAt(tokens, i, terms);
       if (p < 0) continue;
       if (p < tokens.length && !breaks(tokens[p].gap) && INTRO_CONNECTORS.has(tokens[p].folded)) p++;
