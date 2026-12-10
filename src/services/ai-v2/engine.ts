@@ -175,6 +175,11 @@ export type V2TurnInput = {
   userMessage: string;
   messageType?: string;
   turnId?: string;
+  /**
+   * Organização do turno. Permite gravar `engine_conversation_not_found` em
+   * `ai_inbound_skips` mesmo quando a conversa não existe mais.
+   */
+  organizationId?: string | null;
   /** Mensagens do cliente neste turno (áudio/imagem viram texto a partir delas). */
   messageIds?: string[];
   /** Tentativas anteriores deste turno (0 = primeira). */
@@ -805,7 +810,7 @@ async function logTurnWithoutResponse(input: V2TurnInput, error: string): Promis
   const agentId = conv?.assignedTo?.aiAgentConfig?.id;
   if (!conv || !agentId) {
     recordAiInboundSkip({
-      organizationId: conv?.organizationId ?? null,
+      organizationId: conv?.organizationId ?? input.organizationId ?? null,
       conversationId: input.conversationId,
       reason: engineSkipReason(error),
       detail: { turnId: input.turnId ?? null },

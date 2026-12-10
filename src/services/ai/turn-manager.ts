@@ -71,7 +71,37 @@ export type InboundTurnInput = {
   channel: TurnChannel;
   /** Quando false, não agenda (ex.: mensagem de sistema). */
   eligible?: boolean;
+  /** Organização do chamador, quando já a tem (poupa a consulta ao gravar skips). */
+  organizationId?: string | null;
 };
+
+/** Motivo estruturado (`ai_inbound_skips`) de mensagem que não virou turno. */
+function recordInboundSkip(input: InboundTurnInput, reason: string): void {
+  recordAiInboundSkip({
+    organizationId: input.organizationId ?? null,
+    conversationId: input.conversationId,
+    contactId: input.contactId,
+    messageId: input.messageId ?? null,
+    reason,
+  });
+}
+
+/**
+ * Sem agente v2: só registra quando a conversa não é de pessoa (conversa de
+ * pessoa sem IA é o esperado e não deve gerar linha).
+ */
+async function recordNoV2AgentSkip(input: InboundTurnInput): Promise<void> {
+  try {
+    const conv = await prismaBase.conversation.findUnique({
+      where: { id: input.conversationId },
+      select: { assignedTo: { select: { type: true } } },
+    });
+    if (conv?.assignedTo?.type === "HUMAN") return;
+    recordInboundSkip(input, "no_v2_agent");
+  } catch {
+    /* best-effort */
+  }
+}
 
 function logTurn(event: string, payload: Record<string, unknown>) {
   log.info({ event, ...payload }, `[ai-turn] ${event}`);
@@ -448,6 +478,7 @@ export async function onInboundMessageForAi(
           conversationId: input.conversationId,
           contactId: input.contactId,
         });
+        recordInboundSkip(input, "idle_inbound");
         return;
       }
     } catch (e) {
@@ -457,6 +488,7 @@ export async function onInboundMessageForAi(
 
   if (input.eligible === false) {
     logTurn("skip_ineligible", { conversationId: input.conversationId, messageId: input.messageId ?? null });
+    recordInboundSkip(input, "ineligible");
     return;
   }
   if (!input.userMessage?.trim() && !input.messageId) {
@@ -475,6 +507,7 @@ export async function onInboundMessageForAi(
         conversationId: input.conversationId,
         contactId: input.contactId,
       });
+      recordInboundSkip(input, "allowlist");
       return;
     }
   } catch (e) {
@@ -486,7 +519,10 @@ export async function onInboundMessageForAi(
     input.conversationId,
   );
   // Sem agente v2 para a conversa, não há quem responder.
-  if (!simpleAgent) return;
+  if (!simpleAgent) {
+    void recordNoV2AgentSkip(input);
+    return;
+  }
 
   // Claim por messageId (webhook repetido / multi-pod). Continua sendo o
   // mesmo claim Redis do debounce antigo: barra o reprocessamento ANTES
@@ -495,7 +531,10 @@ export async function onInboundMessageForAi(
   if (!claimed) return;
 
   const appended = await appendToOpenTurn(input);
-  if (!appended) return;
+  if (!appended) {
+    recordInboundSkip(input, "append_to_turn_none");
+    return;
+  }
 
   armFastPath(appended.turnId, appended.dueAt);
   // Todo processo que ingere inbound também varre. O claim atômico torna a
@@ -1064,6 +1103,7 @@ async function runTurnInner(turn: RunnableTurn): Promise<void> {
             userMessage: text,
             messageType: await lastMessageType(turn.organizationId, messageIds),
             turnId: turn.id,
+            organizationId: turn.organizationId,
             messageIds,
             // Nova tentativa depois de falha: o motor não responde de novo se a
             // anterior já respondeu. Posse: turno retomado pelo sweeper (passou

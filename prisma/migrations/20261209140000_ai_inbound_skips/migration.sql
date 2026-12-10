@@ -12,3 +12,4 @@ CREATE TABLE IF NOT EXISTS "ai_inbound_skips" (
 );
 CREATE INDEX IF NOT EXISTS "ai_inbound_skips_organizationId_createdAt_idx" ON "ai_inbound_skips"("organizationId", "createdAt");
 CREATE INDEX IF NOT EXISTS "ai_inbound_skips_conversationId_idx" ON "ai_inbound_skips"("conversationId");
+CREATE INDEX IF NOT EXISTS "ai_inbound_skips_createdAt_idx" ON "ai_inbound_skips"("createdAt");

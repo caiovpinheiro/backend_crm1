@@ -178,6 +178,7 @@ describe("processWebchatInbound", () => {
     expect(mocks.fireTrigger).toHaveBeenCalledWith("message_received", expect.anything());
     // Turno de IA aberto com o canal webchat (a resposta sai pelo widget).
     expect(mocks.onAi).toHaveBeenCalledWith({
+      organizationId: "org-1",
       conversationId: "conv-1",
       contactId: "ct-1",
       messageId: "msg-1",

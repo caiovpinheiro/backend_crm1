@@ -2814,7 +2814,8 @@ export async function executeStep(
 
       const to = recipients.join(", ");
       log.debug(
-        `Enviando e-mail: contato=${rt.contactId ?? "—"} de=${account.email} para=${to} assunto="${subject.slice(0, 60)}"`,
+        { contactId: rt.contactId ?? null, accountId: account.id, recipientCount: recipients.length, subjectLength: subject.length },
+        "Enviando e-mail",
       );
       try {
         await sendEmail({
@@ -4122,7 +4123,10 @@ export async function executeStep(
         cfgRecipient || rt.contact?.whatsappBsuid?.trim() || undefined;
       const templateName = readString(cfg, "templateName");
       const langCode = readString(cfg, "languageCode") ?? "pt_BR";
-      log.debug(`Enviando template "${templateName}" (${langCode}) → ${to ?? recipient ?? "—"}`);
+      log.debug(
+        { contactId: rt.contactId ?? null, hasTemplateName: !!templateName, langCode, hasPhone: !!to, hasBsuid: !!recipient },
+        "Enviando template",
+      );
       if (!templateName) {
         throw new Error(
           `send_whatsapp_template: templateName obrigatório; to=${to ?? "—"} bsuid=${recipient ?? "—"} templateName=(vazio)`,

@@ -7569,5 +7569,6 @@ model AiInboundSkip {
 
   @@index([organizationId, createdAt])
   @@index([conversationId])
+  @@index([createdAt])
   @@map("ai_inbound_skips")
 }

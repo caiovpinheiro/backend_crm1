@@ -334,8 +334,12 @@ vi.mock("@/lib/org-settings", () => ({
   getOrgSettingBool: vi.fn(async () => false),
 }));
 
+const inboundSkip = vi.hoisted(() => ({ record: vi.fn() }));
+vi.mock("@/services/ai-v2/inbound-skip", () => ({ recordAiInboundSkip: inboundSkip.record }));
+
+const allowlist = vi.hoisted(() => ({ allowed: true }));
 vi.mock("@/services/ai/phone-allowlist", () => ({
-  isContactAllowedForAi: vi.fn(async () => true),
+  isContactAllowedForAi: vi.fn(async () => allowlist.allowed),
   normalizePhoneDigits: (p: string) => p.replace(/\D/g, ""),
   phoneMatchesAllowlist: (p: string, set: Set<string>) => set.has(p.replace(/\D/g, "")),
 }));
@@ -1071,5 +1075,46 @@ describe("entrypoint de ingestão", () => {
     });
 
     expect(turns.size).toBe(0);
+  });
+});
+
+describe("saídas silenciosas gravam o motivo com a mensagem", () => {
+  beforeEach(() => {
+    inboundSkip.record.mockClear();
+    allowlist.allowed = true;
+  });
+  const input = {
+    organizationId: ORG,
+    conversationId: CONV,
+    contactId: CONTACT,
+    messageId: "m1",
+    userMessage: "Oi",
+    channel: "meta" as const,
+  };
+
+  it("inelegível", async () => {
+    await onInboundMessageForAi({ ...input, eligible: false });
+    expect(inboundSkip.record).toHaveBeenCalledWith(expect.objectContaining({
+      organizationId: ORG, conversationId: CONV, messageId: "m1", reason: "ineligible",
+    }));
+  });
+
+  it("fora da allowlist", async () => {
+    allowlist.allowed = false;
+    await onInboundMessageForAi(input);
+    expect(inboundSkip.record).toHaveBeenCalledWith(expect.objectContaining({ messageId: "m1", reason: "allowlist" }));
+  });
+
+  it("sem agente v2 (responsável de IA sem motor v2): grava; conversa de pessoa: não grava", async () => {
+    setConversation(CONV, { organizationId: ORG, assignedToId: "ai-9", assignedTo: { id: "ai-9", type: "AI", aiAgentConfig: { id: "a", engine: "legacy", active: true } } });
+    await onInboundMessageForAi(input);
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    expect(inboundSkip.record).toHaveBeenCalledWith(expect.objectContaining({ messageId: "m1", reason: "no_v2_agent" }));
+
+    inboundSkip.record.mockClear();
+    setConversation(CONV, { organizationId: ORG, assignedToId: "h-1", assignedTo: { id: "h-1", type: "HUMAN", aiAgentConfig: null } });
+    await onInboundMessageForAi(input);
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    expect(inboundSkip.record).not.toHaveBeenCalled();
   });
 });

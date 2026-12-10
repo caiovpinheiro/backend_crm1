@@ -75,18 +75,75 @@ describe("engineSkipReason", () => {
   });
 });
 
+/**
+ * Devolve as chamadas `log.*(...)` que interpolam ou passam dado pessoal
+ * (telefone, jid, e-mail, nome do contato, texto de mensagem). Booleanos
+ * (`!!x`), tamanhos (`x.length`) e `maskPhone(...)` são permitidos.
+ */
+function forbiddenLogCalls(src: string): string[] {
+  const out: string[] = [];
+  const re = /\blog\.(trace|debug|info|warn|error)\(/g;
+  const forbidden =
+    /\b(phone|oldPhone|newPhone|normalizedOld|jid|to|email|recipient|contactName|userMessage|text|content|body|subject|contact\.name|parsed\.text)\b/;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(src))) {
+    let i = m.index + m[0].length;
+    let depth = 1;
+    while (depth && i < src.length) {
+      if (src[i] === "(") depth++;
+      else if (src[i] === ")") depth--;
+      i++;
+    }
+    const call = src.slice(m.index, i);
+    const code = call
+      .replace(/maskPhone\([^)]*\)/g, "")
+      .replace(/!{1,2}\s*[\w.?]+/g, "")
+      .replace(/[\w.?]+\s+\?\s/g, " ")
+      .replace(/Boolean\([^)]*\)/g, "")
+      .replace(/(?:\w+\([^()]*\)|[\w.?]+)\.length\b/g, "")
+      .replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, '""')
+      .replace(/`(?:[^`\\]|\\.)*`/g, (t) => (t.match(/\$\{[^}]*\}/g) ?? []).join(" "))
+      .replace(/\b\w+\s*:(?!:)/g, " ");
+    if (forbidden.test(code)) {
+      const line = src.slice(0, m.index).split("\n").length;
+      out.push(`${line}: ${call.split("\n")[0]!.trim()}`);
+    }
+  }
+  return out;
+}
+
 describe("logs de entrada sem dado pessoal", () => {
   const files = [
     "src/lib/meta-webhook/handler.ts",
+    "src/lib/meta-webhook/messaging-handler.ts",
     "src/workers/baileys/message-handler.ts",
+    "src/lib/webchat/inbound.ts",
     "src/services/automation-executor.ts",
+    "src/services/ai-v2/first-attendance.ts",
+    "src/services/ai-v2/inbound-skip.ts",
+    "src/services/ai/turn-manager.ts",
+    "src/services/post-close-return.ts",
   ];
-  it.each(files)("%s não loga nome nem trecho de mensagem", (f) => {
-    const src = readFileSync(f, "utf8");
-    expect(src).not.toMatch(/log\.\w+\(`Mensagem de \$\{contact\.name\}/);
-    expect(src).not.toMatch(/log\.\w+\([^\n]*parsed\.text\.substring/);
-    expect(src).not.toMatch(/log\.debug\(`Enviando WhatsApp[^\n]*destino=/);
-    expect(src).not.toMatch(/log\.debug\(`Pergunta ao contato[^\n]*slice/);
-    expect(src).not.toMatch(/log\.debug\(`Avatar atualizado: \$\{contact\.name\}/);
+  it.each(files)("%s não loga telefone, jid, e-mail, nome nem texto", (f) => {
+    expect(forbiddenLogCalls(readFileSync(f, "utf8"))).toEqual([]);
+  });
+
+  it("o detector barra linhas proibidas (prova de que o teste falha)", () => {
+    const bad = [
+      "log.info(`Troca: ${oldPhone} → ${newPhone}`);",
+      "log.debug(`foto de ${jid}`);",
+      "log.debug({ to }, 'envio');",
+      "log.warn(`já existe para ${input.email}`);",
+      "log.info(`Mensagem de ${contact.name}`);",
+      "log.debug({ jid }, 'x');",
+      "log.info({ text: parsed.text }, 'x');",
+    ];
+    for (const line of bad) expect(forbiddenLogCalls(line), line).toHaveLength(1);
+    const ok = [
+      "log.info({ contactId, hadOldPhone: !!oldPhone, hasNewPhone: !!newPhone }, 'Contato trocou de número');",
+      "log.info({ textLength: parsed.text?.length ?? 0 }, 'Mensagem recebida');",
+      "log.info({ phone: maskPhone(phone) }, 'x');",
+    ];
+    for (const line of ok) expect(forbiddenLogCalls(line), line).toEqual([]);
   });
 });

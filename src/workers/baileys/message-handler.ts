@@ -233,8 +233,8 @@ async function syncContactAvatar(
     const code = (err as { output?: { statusCode?: number } })?.output?.statusCode;
     if (code !== 401 && code !== 404) {
       log.debug(
-        `Falha ao obter foto de perfil (HTTP ${code ?? "?"}) para ${jid}:`,
-        (err as Error).message,
+        { status: code ?? null, err: (err as Error).message },
+        "Falha ao obter foto de perfil",
       );
     }
     return;
@@ -403,7 +403,11 @@ async function findOrCreateConversation(
         messageType: opening?.messageType,
       }),
     });
-    return { ...created, returnToHuman };
+    return {
+      ...created,
+      returnToHuman,
+      previousConversationId: postClose?.kind === "return_to_human" ? postClose.conversation.id : null,
+    };
   } catch (err) {
     // Corrida no mesmo número: o indice unico parcial rejeita o 2o
     // create com P2002. Reusa o vencedor desta conta.
@@ -931,6 +935,7 @@ export async function handleBaileysMessage(
         "[ai-turn] skip_ai_inbound",
       );
       recordAiInboundSkip({
+        organizationId: contact.organizationId,
         conversationId: conversation.id,
         contactId: contact.id,
         messageId: msgCreated.id,
@@ -950,10 +955,20 @@ export async function handleBaileysMessage(
 
     try {
       // Voltou de um atendimento de pessoa: a equipe atende, não a IA.
-      if (!("returnToHuman" in conversation && conversation.returnToHuman)) {
+      if ("returnToHuman" in conversation && conversation.returnToHuman) {
+        recordAiInboundSkip({
+          organizationId: contact.organizationId,
+          conversationId: conversation.id,
+          contactId: contact.id,
+          messageId: msgCreated.id,
+          reason: "post_close_return_to_human",
+          detail: { previousConversationId: "previousConversationId" in conversation ? conversation.previousConversationId : null },
+        });
+      } else {
         await ensureInboundAiAttendance({
           conversationId: conversation.id,
           contactId: contact.id,
+          messageId: msgCreated.id,
         });
       }
     } catch (err) {
@@ -987,6 +1002,7 @@ export async function handleBaileysMessage(
 
     if (parsed.text) {
       void onInboundMessageForAi({
+        organizationId: contact.organizationId,
         conversationId: conversation.id,
         contactId: contact.id,
         messageId: msgCreated.id,
@@ -995,6 +1011,7 @@ export async function handleBaileysMessage(
       });
     } else {
       recordAiInboundSkip({
+        organizationId: contact.organizationId,
         conversationId: conversation.id,
         contactId: contact.id,
         messageId: msgCreated.id,

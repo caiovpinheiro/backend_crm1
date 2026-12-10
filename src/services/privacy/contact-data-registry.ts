@@ -261,7 +261,7 @@ export const CONTACT_DATA_REGISTRY: readonly RegistryEntry[] = [
     keys: { contactId: "sem_fk", conversationId: "sem_fk" },
     dataClass: "operacional",
     deletion: "nao_alcanca",
-    retention: prov("createdAt"),
+    retention: { column: "createdAt", days: 90, status: "declarado" },
     note: "Só códigos e ids; nunca texto de cliente.",
   },
   {

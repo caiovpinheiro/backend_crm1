@@ -11232,6 +11232,7 @@
     "src/services/ai-v2/__tests__/grounding-sources.test.ts",
     "src/services/ai-v2/__tests__/handoff-golden-master.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
+    "src/services/ai-v2/__tests__/inbound-skip.test.ts",
     "src/services/ai-v2/__tests__/media-understanding.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/contract.ts",
     "src/services/ai-v2/__tests__/regression-corpus/corpus.test.ts",
@@ -11481,6 +11482,7 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/inbound-skip.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts"
    ],
    "1_existencia": {
@@ -11489,7 +11491,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/llm.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/inbound-skip.test.ts, src/services/ai-v2/__tests__/llm.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Parcial",
@@ -17019,6 +17021,7 @@
     "src/services/ai-v2/__tests__/engine-support.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/feedback.test.ts",
+    "src/services/ai-v2/__tests__/first-attendance.test.ts",
     "src/services/ai-v2/__tests__/ground-reply.test.ts",
     "src/services/ai-v2/__tests__/grounding-sources.test.ts",
     "src/services/ai-v2/__tests__/grounding.test.ts",
@@ -17044,6 +17047,7 @@
     "src/services/ai-v2/__tests__/voice.test.ts",
     "src/services/ai/__tests__/send-agent-media.test.ts",
     "src/services/ai/__tests__/send-agent-message-webchat.test.ts",
+    "src/services/ai/__tests__/turn-manager.test.ts",
     "src/services/calls.webhook.test.ts",
     "src/services/db-retention.test.ts",
     "src/services/deal-stage-snapshot-sweeper.test.ts",

@@ -681,6 +681,7 @@ async function processEvent(
 
   if (content?.trim()) {
     void onInboundMessageForAi({
+      organizationId: hit.organizationId,
       conversationId: conversation.id,
       contactId: contact.id,
       messageId: msgCreated.id,
@@ -689,6 +690,7 @@ async function processEvent(
     });
   } else {
     recordAiInboundSkip({
+      organizationId: hit.organizationId,
       conversationId: conversation.id,
       contactId: contact.id,
       messageId: msgCreated.id,

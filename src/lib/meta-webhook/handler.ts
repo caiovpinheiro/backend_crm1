@@ -1280,7 +1280,12 @@ async function findOrCreateConversation(
         }),
       });
     }
-    return { ...created, deferDistribution, returnToHuman };
+    return {
+      ...created,
+      deferDistribution,
+      returnToHuman,
+      previousConversationId: postClose?.kind === "return_to_human" ? postClose.conversation.id : null,
+    };
   } catch (err) {
     // Corrida: dois webhooks/mensagens simultaneos do mesmo numero. O
     // indice unico parcial rejeita o 2o create com P2002 — reusa o
@@ -1460,14 +1465,14 @@ function parseInteractiveBlock(inter: Record<string, unknown>): {
     log.info("[whatsapp-flow] nfm_reply recebido", {
       keys: Object.keys(nfm),
       name: str(nfm.name) || null,
-      body: str(nfm.body) || null,
+      bodyLength: str(nfm.body).length,
       response_json_type: typeof nfm.response_json,
-      response_json_preview:
+      responseJsonLength:
         typeof nfm.response_json === "string"
-          ? nfm.response_json.slice(0, 500)
+          ? nfm.response_json.length
           : nfm.response_json
-            ? JSON.stringify(nfm.response_json).slice(0, 500)
-            : null,
+            ? JSON.stringify(nfm.response_json).length
+            : 0,
     });
     const parsedFlow = parseWhatsappFlowResponsePayload(nfm);
     if (parsedFlow) {
@@ -1493,14 +1498,14 @@ function parseInteractiveBlock(inter: Record<string, unknown>): {
     log.info("[whatsapp-flow] flow_reply recebido", {
       keys: Object.keys(flowReply),
       name: str(flowReply.name) || null,
-      body: str(flowReply.body) || null,
+      bodyLength: str(flowReply.body).length,
       response_json_type: typeof flowReply.response_json,
-      response_json_preview:
+      responseJsonLength:
         typeof flowReply.response_json === "string"
-          ? flowReply.response_json.slice(0, 500)
+          ? flowReply.response_json.length
           : flowReply.response_json
-            ? JSON.stringify(flowReply.response_json).slice(0, 500)
-            : null,
+            ? JSON.stringify(flowReply.response_json).length
+            : 0,
     });
     const parsedFlow = parseWhatsappFlowResponsePayload(flowReply);
     if (parsedFlow) {
@@ -3146,7 +3151,8 @@ export async function processMetaWebhookPayload(
                   whatsappUsername: byOld.whatsappUsername ?? null,
                 };
                 log.info(
-                  `Troca de número: contato antigo ${byOld.id} localizado pelo oldPhone ${normalizedOld} → novo ${sysEvent.newPhone ?? "?"}`,
+                  { contactId: byOld.id, hasNewPhone: !!sysEvent.newPhone },
+                  "Troca de número: contato antigo localizado pelo telefone anterior",
                 );
               }
             }
@@ -3162,7 +3168,8 @@ export async function processMetaWebhookPayload(
             }
             if (!contact) {
               log.warn(
-                `Ignorando system user_changed_number: não foi possível localizar contato antigo (old=${sysEvent.oldPhone ?? "?"} new=${sysEvent.newPhone ?? "?"} bsuid=${fromUserId || "?"})`,
+                { hadOldPhone: !!sysEvent.oldPhone, hasNewPhone: !!sysEvent.newPhone, hasBsuid: !!fromUserId },
+                "Ignorando system user_changed_number: não foi possível localizar contato antigo",
               );
               continue;
             }
@@ -3815,6 +3822,16 @@ export async function processMetaWebhookPayload(
               continue;
             }
 
+            if ("returnToHuman" in conversation && conversation.returnToHuman) {
+              recordAiInboundSkip({
+                organizationId: conversation.organizationId,
+                conversationId: conversation.id,
+                contactId: contact.id,
+                messageId: msgCreated.id,
+                reason: "post_close_return_to_human",
+                detail: { previousConversationId: (conversation as { previousConversationId?: string | null }).previousConversationId ?? null },
+              });
+            }
             if (
               !("suppressInboundAutomations" in conversation && conversation.suppressInboundAutomations) &&
               // Voltou de um atendimento de pessoa: a equipe atende, não a IA.
@@ -3826,6 +3843,7 @@ export async function processMetaWebhookPayload(
                 conversationId: conversation.id,
                 contactId: contact.id,
                 userMessage: parsed.text,
+                messageId: msgCreated.id,
               });
             } catch (err) {
               log.error("Falha no ensureInboundAiAttendance:", err);
@@ -3918,6 +3936,7 @@ export async function processMetaWebhookPayload(
             // silenciar a IA aí deixava a mensagem sem nenhuma resposta.
             if (!isSystemMessage && parsed.text && !salesbotReplied) {
               void onInboundMessageForAi({
+                organizationId: conversation.organizationId,
                 conversationId: conversation.id,
                 contactId: contact.id,
                 messageId: msgCreated.id,
