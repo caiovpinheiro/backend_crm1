@@ -2226,6 +2226,20 @@ describe("conferência: frase mista e resposta de reserva sem linha crua do cart
     expect(systems.some((sys) => sys.includes("A pessoa perguntou o valor"))).toBe(false);
   });
 
+  it("a reescrita da conferência deixou só um fragmento: sai a reserva da conferência, nunca o fragmento", async () => {
+    const reply = "Seu cadastro já foi aprovado e o boleto compensa na hora.";
+    (generateWithTools as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply, reason: "Respondeu", actions: [] })))
+      .mockResolvedValueOnce(makeLLMResponse('{"unsupported": ["Seu cadastro já foi aprovado e o boleto compensa na hora"]}'))
+      .mockResolvedValueOnce(makeLLMResponse('{"unsupported": ["Seu cadastro já foi aprovado e o boleto compensa na hora"]}'))
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply: "Não temos, mas;", reason: "Reescreveu", actions: [] })))
+      .mockResolvedValue(makeLLMResponse('{"unsupported": []}'));
+    const c = cfg({ fallback: { noSource: { message: "Isso eu te confirmo, tá?" } } } as Partial<V2AgentConfig>);
+    const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: question, stage: "active", previousMessages: history });
+    expect(r.output.reply).toBe("Isso eu te confirmo, tá?");
+    expect(r.output.handoff).toBeFalsy();
+  });
+
   it("a conferência cortou tudo e transferiu: a reserva não cola a linha crua do cartão", async () => {
     const reply = "Seu cadastro já foi aprovado e o boleto compensa na hora.";
     (generateWithTools as ReturnType<typeof vi.fn>)

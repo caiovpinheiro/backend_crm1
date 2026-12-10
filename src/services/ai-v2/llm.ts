@@ -57,7 +57,7 @@ import { MAIN_SOURCE_SIMILARITY, WEAK_MATCH_SIMILARITY, knowledgeMinSimilarity }
 import { checkClaimsWithModel, clientDocumentTexts, sameClaim, worthClaimCheck } from "./claim-check";
 import { activeNotices, noticesForTurn, noticesPromptSection } from "./notices";
 import { brHolidayName, isBrazilTimezone, nextBrBusinessDay } from "@/lib/br-holidays";
-import { contentStems, isMutilated, onlyKeptSentences, prescribedReplyMatching, trimDroppedAPart, trimDroppedTheAnswer, trimUnsupportedSentences } from "./reply-trim";
+import { contentStems, isMutilated, isUsableReply, onlyKeptSentences, prescribedReplyMatching, trimDroppedAPart, trimDroppedTheAnswer, tidyTrimmedReply, trimUnsupportedSentences } from "./reply-trim";
 import { MATERIAL_ATTACHMENT_LIMITS, attachmentsForDocs, attachmentsPromptSection } from "./material-attachments";
 import { humanRequestTerms } from "@/lib/ai-v2/config";
 import { defaultV2Counters } from "./limits";
@@ -2956,6 +2956,25 @@ export async function callV2LLM(args: {
         if (closing && !closingFlagged && r.output.reply.trim() && !v?.onlyFallback && !v?.replyCleared && !endsWithStep(r.output.reply)) {
           r.output.reply = `${r.output.reply.trim()} ${closing}`.trim();
           traceStep("verificação", `A conferência tinha tirado o passo final — volta: "${closing}"`);
+        }
+        // Depois do corte a resposta precisa ficar de pé: pontuação e conector
+        // órfãos saem, frase repetida também; se o que sobra não é resposta
+        // (vazio, só a linha "Por escrito:", fragmento), vale a reserva da
+        // conferência — nunca o fragmento, e sem transferir só por isso.
+        if (!fallbackOutputs.has(r.output) && !v?.replyCleared && !(v as { prescribed?: boolean } | undefined)?.prescribed) {
+          const tidy = tidyTrimmedReply(r.output.reply);
+          if (isUsableReply(tidy)) {
+            if (tidy !== r.output.reply) {
+              traceStep("verificação", "Depois do corte, pontuação e conector órfãos arrumados");
+              r.output.reply = tidy;
+            }
+          } else {
+            const reserve = noSourceReplyMessage(args.config) || GROUNDING_FALLBACK_DEFAULT;
+            traceStep("verificação", "O que sobrou do corte não é uma resposta (vazio ou fragmento) → sai a reserva da conferência, sem transferir");
+            noteV2Fact("verification", { ...(v ?? {}), onlyFallback: true, fragmentDiscarded: true });
+            r.output = { ...r.output, reply: reserve, speech: undefined, attachments: [] };
+            fallbackOutputs.add(r.output);
+          }
         }
       }
       // "Por que respondeu isso?" descrevia a resposta do modelo antes da

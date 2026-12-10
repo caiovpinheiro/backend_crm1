@@ -14,6 +14,7 @@ import { prismaBase } from "@/lib/prisma-base";
 import { decryptSecret, encryptSecret } from "@/lib/secret-crypto";
 
 import type { V2Counters } from "./limits";
+import { isUsableReply } from "./reply-trim";
 import { traceStep } from "./trace";
 import { VoiceProviderError, voiceModelInfo, voiceProviderFor } from "./voice-provider";
 import { generateWithTools } from "@/services/ai/provider";
@@ -105,6 +106,10 @@ export function voiceCompanionLine(config: V2AgentConfig, replyText: string): st
   const mode = config.voice?.companionLine ?? "always";
   if (mode === "off") return null;
   if (mode === "data" && writtenData(stripAudioTags(replyText)).length === 0) return null;
+  // "Por escrito:" só acompanha um corpo: resposta que é só dado solto (a
+  // conferência cortou o resto) não ganha a linha sozinha.
+  const plain = stripAudioTags(replyText);
+  if (writtenData(plain).length > 0 && !isUsableReply(plain)) return null;
   return voiceCompanionText(config, replyText);
 }
 

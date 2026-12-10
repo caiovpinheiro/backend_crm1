@@ -2998,8 +2998,11 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // Terminar em "?" não basta: resposta que informa (valor, explicação) e
   // fecha com pergunta avança a conversa — a regra de venda manda fechar
   // quase toda resposta assim, e o limite transferia conversa de venda.
+  // A reserva da conferência (resposta cortada que não ficou de pé) não é
+  // troca sem avanço: não conta para o limite nem transfere por ele.
+  const conferenceReserve = (peekV2Fact("verification") as { fragmentDiscarded?: boolean } | undefined)?.fragmentDiscarded === true;
   const probingOnly =
-    !anyHandoff && !anyClose && !stopLimits.blocksReply && replyText.trim().length > 0 &&
+    !anyHandoff && !anyClose && !stopLimits.blocksReply && replyText.trim().length > 0 && !conferenceReserve &&
     (askOptions.length > 0 || coreReply.trimEnd().endsWith("?")) &&
     !hasContentBeyondQuestion(coreReply) &&
     classifyReply(coreReply) !== "procedure" &&
@@ -3032,7 +3035,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     } else {
       stallPending = true;
     }
-  } else if (!probingOnly) {
+  } else if (!probingOnly && !conferenceReserve) {
     counters.stalledExchanges = 0;
   }
   const asksSomething = !anyHandoff && !anyClose && !stopLimits.blocksReply && isTriageQuestion;
