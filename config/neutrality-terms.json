@@ -295,6 +295,13 @@
       "prazo": "2027-10-31"
     },
     {
+      "arquivo": "src/services/ai-v2/handoff-readiness.ts",
+      "termo": "lead",
+      "max": 3,
+      "justificativa": "Identificador tecnico ja persistido (chave de config handoff.leads, valor do modo de distribuicao do departamento e nome do modulo de repasse) lido para conferir o mesmo recorte que o repasse usa. Renomear exige migracao de dados; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
+    },
+    {
       "arquivo": "src/services/ai-v2/leads-handoff.ts",
       "termo": "lead",
       "max": 3,

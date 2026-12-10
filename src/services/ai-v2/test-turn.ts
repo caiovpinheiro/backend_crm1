@@ -20,6 +20,7 @@ import { isGreetingOnlyMessage, keepOpenOnNewRequest } from "./closure";
 import { isShortAckText } from "@/lib/ai-agents/tabulation-classify-policy";
 import { applyBoldPolicy, toWhatsAppText } from "./reply-format";
 import { isConfusionMessage, rephraseAfterConfusion } from "./confusion";
+import { gateHandoffDestination, noDestinationNotice, readNoDestinationPolicy } from "./handoff-readiness";
 import { applyNoSourceGuard, conditionalHandoff, explanationClosesTurn, handoffExplanation, promisesReturn, noSourceReplyMessage, type V2PrefetchFact } from "./no-source";
 import { applyReplyEnding, effectiveReplyEnding, replyEndingButtons } from "./reply-ending";
 import { buildV2Interactive, matchPendingOption, optionsFromAgentMessage } from "./interactive";
@@ -822,6 +823,7 @@ export async function simulateV2Turn(
       ? "Conversa já passada para a equipe nesta conversa → não transfere de novo; responde"
       : "Conversa já passada para a equipe nesta conversa → não transfere de novo; só o aviso de fila");
   }
+  let handoffDestinationOverride: V2Destination | null = null;
   if (handoff) {
     // Mesma mensagem que a produção manda: "sem material" quando citava algo
     // sem fonte, senão a do destino do assunto, senão a padrão.
@@ -831,12 +833,42 @@ export async function simulateV2Turn(
     const noSourceOnly = cause === "no_source";
     let explanation = noSourceOnly ? "" : handoffExplanation(output.reply);
     const verificationCut = cause === "verification" || (peekV2Fact("verification") as { forcedHandoff?: boolean } | undefined)?.forcedHandoff === true;
-    if (!explanation && verificationCut && !noSourceOnly) explanation = renderMessage(systemMessage(config, "verificationHandoffAck"), vars, defaultFormatter());
+    let explanationIsAck = false;
+    if (!explanation && verificationCut && !noSourceOnly) explanationIsAck = true;
+    if (explanationIsAck) explanation = renderMessage(systemMessage(config, "verificationHandoffAck"), vars, defaultFormatter());
     reply = renderMessage(activeTheme?.handoffDestination?.message?.trim() || config.handoff.message, vars, defaultFormatter());
     if (explanation) reply = promisesReturn(explanation) ? explanation : `${explanation}\n\n${reply}`;
     // Fora do horário, a produção acrescenta o aviso de horário à mensagem de transferência.
     const hoursNote = outsideHoursNote(config);
     if (hoursNote) reply = `${reply}\n\n${hoursNote}`;
+    // Transferência sem destino (opcional), como na produção. Sem plano nada é consultado.
+    if (organizationId && readNoDestinationPolicy(config)) {
+      try {
+        const reqDest = (output.actions.find((a) => a.type === "handoff") as { destination?: V2Destination } | undefined)?.destination;
+        const planned: V2Destination = reqDest && typeof reqDest === "object" && typeof reqDest.type === "string"
+          ? reqDest
+          : activeTheme?.handoffDestination ?? config.handoff.defaultDestination ?? { type: "department" };
+        const policyNotice = noDestinationNotice(config.handoff.noDestination?.notice);
+        const noticeSent = history.some((h) => h.role === "assistant" && h.content.includes(policyNotice));
+        const counters = { noDestinationNoticeSent: noticeSent };
+        const gate = await gateHandoffDestination({ config, planned, conversationId: "", allowKeepAi: cause === "model" && !(explanation && (promisesReturn(explanation) || explanationIsAck)), counters }, organizationId);
+        if (gate.fact) noteV2Fact("handoffReadiness", gate.fact);
+        if (gate.decision.kind === "redirect") {
+          traceStep("transferência", `Destino sem quem atenda (${gate.fact?.reason}) → destino alternativo configurado (${gate.decision.destination.type})`);
+          handoffDestinationOverride = gate.decision.destination;
+        } else if (gate.decision.kind === "keep_ai") {
+          traceStep("transferência", `Destino sem quem atenda (${gate.fact?.reason}) → a IA segue com a conversa e avisa que entendeu o pedido (uma vez)`);
+          handoff = false;
+          // Igual à produção: a explicação sai antes, depois o aviso neutro.
+          reply = explanation ? `${explanation}\n\n${gate.decision.notice}` : gate.decision.notice;
+        } else if (gate.decision.kind === "queue_notice") {
+          traceStep("transferência", `Destino sem quem atenda (${gate.fact?.reason}) → fila com aviso neutro (uma vez)`);
+          reply = hoursNote ? `${gate.decision.notice}\n\n${hoursNote}` : gate.decision.notice;
+        }
+      } catch {
+        // Falha na conferência nunca muda a transferência.
+      }
+    }
   } else if (closed && config.closure.goodbyeMessage) {
     reply = renderMessage(config.closure.goodbyeMessage, vars, defaultFormatter());
   } else {
@@ -909,9 +941,9 @@ export async function simulateV2Turn(
 
   const requestedDest = (output.actions.find((a) => a.type === "handoff") as { destination?: V2Destination } | undefined)?.destination;
   const handoffDestination: V2Destination | null = handoff
-    ? requestedDest && typeof requestedDest === "object" && typeof requestedDest.type === "string"
+    ? handoffDestinationOverride ?? (requestedDest && typeof requestedDest === "object" && typeof requestedDest.type === "string"
       ? requestedDest
-      : activeTheme?.handoffDestination ?? config.handoff.defaultDestination ?? null
+      : activeTheme?.handoffDestination ?? config.handoff.defaultDestination ?? null)
     : null;
 
   // Extrai chunks do RAG dos toolCalls.
