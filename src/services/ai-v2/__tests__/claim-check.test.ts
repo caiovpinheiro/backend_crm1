@@ -213,3 +213,23 @@ describe("frase mista: fica marcada só a oração sem fonte", () => {
     expect(system).toContain("liste só a parte sem fonte");
   });
 });
+
+describe("claimFoundInSources: URL inteira colada a marcação", () => {
+  const url = "https://portal.exemplo.test/area-do-aluno/financeiro/login";
+  const src = [`Para pagar a fatura, acesse ${url} e entre com seu acesso.`];
+  const lead = "Para pagar a fatura, acesse";
+  it.each([
+    ["negrito", `*${url}*.`],
+    ["itálico", `_${url}_.`],
+    ["tachado", `~${url}~.`],
+    ["código", `\`${url}\`.`],
+    ["colchete", `[${url}].`],
+  ])("URL inteira em %s vale", (_n, wrapped) => {
+    expect(claimFoundInSources(`${lead} ${wrapped}`, src)).toBe(true);
+  });
+  it("prefixo de URL em negrito continua barrado", () => {
+    const s = ["Acesse https://portal.exemplo.test/area-do-aluno/financeiro/login para pagar."];
+    expect(claimFoundInSources("Acesse *https://portal.exemplo.test/area*", s)).toBe(false);
+    expect(claimFoundInSources("Acesse *https://portal.exemplo.test/area-do-aluno*.", s)).toBe(false);
+  });
+});

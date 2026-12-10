@@ -420,7 +420,7 @@ function urlInText(text: string, url: string): boolean {
 
 export function claimFoundInSources(claim: string, sources: string[]): boolean {
   // Com URL na afirmação, a cópia literal só vale em fonte que tem a URL inteira (prefixo de URL não vale).
-  const claimUrls = [...foldText(claim).matchAll(/https?:\/\/[^\s"'<>)]+/g)].map((m) => m[0].replace(/[.,;:!?]+$/, ""));
+  const claimUrls = [...foldText(claim).matchAll(/https?:\/\/[^\s"'<>)\]*`]+/g)].map((m) => m[0].replace(/[.,;:!?_~]+$/, ""));
   if (copiedFromSources(claim, claimUrls.length ? sources.filter((s) => claimUrls.every((u) => urlInText(foldText(s), u))) : sources)) return true;
   // Marcação com mais de uma frase ("Depois disso, sua conta fica pronta.
   // Pelo celular, use o aplicativo."): cada frase pode vir de um trecho
@@ -428,7 +428,7 @@ export function claimFoundInSources(claim: string, sources: string[]): boolean {
   const parts = claim.split(/(?<=[.!?])\s+/).filter((p) => contentWordsOf(foldText(p)).length > 0 || /https?:\/\//i.test(p));
   if (parts.length > 1) return parts.every((p) => claimFoundInSources(p, sources));
   const c = foldText(claim);
-  const urls = [...c.matchAll(/https?:\/\/[^\s"'<>)]+/g)].map((m) => m[0].replace(/[.,;:!?]+$/, ""));
+  const urls = [...c.matchAll(/https?:\/\/[^\s"'<>)\]*`]+/g)].map((m) => m[0].replace(/[.,;:!?_~]+$/, ""));
   const words = contentWordsOf(c);
   const negated = /\b(?:nao|nunca|sem|nem|nenhum|nenhuma|gratis|gratuit\w*|isent\w*)\b/.test(c);
   const plain = (source: string) => foldText(source).replace(/[*_~`"“”]/g, "").replace(/\s+/g, " ");
