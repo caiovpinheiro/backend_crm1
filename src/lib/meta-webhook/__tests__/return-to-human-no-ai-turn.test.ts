@@ -135,7 +135,9 @@ vi.mock("@/services/automation-context", () => ({
   processIncomingMessage: mocks.processSalesbotMessage,
   contactHasPausedAutomation: mocks.contactHasPausedAutomation,
   pausedAutomationConversationId: mocks.pausedAutomationConversationId,
+  pausedAutomationWaitIsStaleRelease: async () => false,
 }));
+vi.mock("@/services/ai-v2/inbound-skip", () => ({ recordAiInboundSkip: vi.fn() }));
 vi.mock("@/services/activity-log", () => ({
   logEvent: vi.fn(async () => {}),
   logMessageFailed: vi.fn(),
