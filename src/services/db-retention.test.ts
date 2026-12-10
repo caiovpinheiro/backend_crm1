@@ -256,7 +256,7 @@ describe("texto dos turnos da IA (ai_simple_turn_text)", () => {
   const key = "ai_simple_turn_text";
 
   it("desligado por padrão: sem a variável o alvo não existe e nada roda", async () => {
-    for (const v of [undefined, "", "  ", "abc", "0", "-5"]) {
+    for (const v of [undefined, "", "  ", "abc", "0", "-5", "7abc", "7.5"]) {
       if (v === undefined) delete process.env.DB_RETENTION_AI_TURN_TEXT_DAYS;
       else process.env.DB_RETENTION_AI_TURN_TEXT_DAYS = v;
       expect(retentionTargets().some((t) => t.key === key)).toBe(false);
@@ -300,9 +300,13 @@ describe("texto dos turnos da IA (ai_simple_turn_text)", () => {
       expect(sql).toContain(`"reply" = NULL`);
       expect(sql).toContain(`"llmOutput" = NULL`);
       expect(sql).toContain("LIMIT 5000");
-      // Só o texto: nenhuma métrica, id ou fato estrutural no SET.
+      // Antes de anular, grava o sinal estrutural (replied/reason/textScrubbedAt) no snapshot.
+      expect(sql).toContain(`'replied', COALESCE(btrim("reply") <> '', false)`);
+      expect(sql).toContain(`'reason', "llmOutput"->'reason'`);
+      expect(sql).toContain(`'textScrubbedAt'`);
+      // Só o texto e o sinal: nenhuma métrica, id ou ação no SET.
       const set = sql.slice(sql.indexOf(" SET "), sql.indexOf(" WHERE "));
-      for (const col of ["contextSnapshot", "executedActions", "discardedActions", "inputTokens", "outputTokens", "latencyMs", "handoff", "feedback", "error"]) {
+      for (const col of ["executedActions", "discardedActions", "inputTokens", "outputTokens", "latencyMs", "handoff", "feedback", "error"]) {
         expect(set).not.toContain(`"${col}"`);
       }
     }
@@ -313,8 +317,10 @@ describe("texto dos turnos da IA (ai_simple_turn_text)", () => {
     batchSizes = [1];
     await runDbRetention({ apply: true, only: [key] });
     const sql = sqlCalls(h.executeRaw)[0]!;
-    expect(sql).toContain(`"prompt" <> 'reset'`);
+    expect(sql).toContain(`"prompt" <> 'reset' AND "prompt" NOT LIKE 'reset total%'`);
     expect(sql).toContain(`"feedback" IS NULL`);
+    expect(sql).toContain(`NOT EXISTS (SELECT 1 FROM "ai_simple_turn_logs" "f" WHERE "f"."conversationId" = "ai_simple_turn_logs"."conversationId" AND "f"."feedback" IS NOT NULL)`);
+    for (const m of ["inactivity", "scheduled_send", "followup", "media ask_text", "media not understood", "notice"]) expect(sql).toContain(`'${m}'`);
     expect(sql).toContain(`NOT EXISTS (SELECT 1 FROM "ai_simple_turn_logs" "n" WHERE "n"."conversationId" = "ai_simple_turn_logs"."conversationId" AND "n"."createdAt" >= $1)`);
     // Predicado idêntico ao do índice parcial (idempotência e uso do índice).
     expect(sql).toContain(`("inboundText" <> '' OR "reply" IS NOT NULL OR "llmOutput" IS NOT NULL)`);

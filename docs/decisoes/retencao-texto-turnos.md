@@ -16,12 +16,13 @@ linhas mais antigas que N dias, em lotes de 5 mil, e **mantém a linha**: ids, m
 | `inboundText` | `''` (coluna NOT NULL) |
 | `reply` | `NULL` |
 | `llmOutput` | `NULL` |
-| `prompt` | `''`, exceto marcador estrutural do motor (`rule`, `welcome`, `handoff`, `reset`...) |
+| `prompt` | `''`, exceto marcador estrutural do motor (`rule`, `welcome`, `handoff`, `reset`, `inactivity`, `scheduled_send`, `followup`, `media ask_text`, `notice`...) |
+| `contextSnapshot` | ganha `replied` (houve resposta), `reason` (motivo da decisão) e `textScrubbedAt`, gravados antes de anular; o resto fica |
 
 ## Como liga (desligado por padrão)
 
 - `DB_RETENTION_AI_TURN_TEXT_DAYS` vazia ou ausente: o alvo não existe; nada roda.
-- Preenchida (mínimo 7; valor menor é elevado a 7; não numérica = desligado): o alvo passa a
+- Preenchida (mínimo 7; valor menor é elevado a 7; só inteiro puro: `7abc`, `7.5` ou não numérica = desligado): o alvo passa a
   existir na rota `/api/cron/db-retention` (`?only=ai_simple_turn_text`, dry-run por GET) e
   entra sozinho na lista do job diário do worker.
 - Exige o índice parcial `ai_simple_turn_logs_text_pending_idx` (migração
@@ -42,7 +43,9 @@ linhas mais antigas que N dias, em lotes de 5 mil, e **mantém a linha**: ids, m
 |---|---|
 | Revisão de configuração (`config-review`) | ignora (`inboundText <> ''`) |
 | Qualidade da resposta (`reply-quality`) | ignora (exige `reply` e `llmOutput`) |
-| Auditoria, relatório de ações, decisão, linhagem | usam chaves estruturais do `contextSnapshot`/`executedActions`; texto some da amostra |
+| Auditoria (`audit`) | `sentSomething` usa `contextSnapshot.replied` quando `reply` foi anulado: sem falso "resposta_descartada"/"transferencia_em_cadeia" |
+| Relatório de ações | "Respondeu" e a conta de falha usam `replied`; o motivo da decisão cai para `contextSnapshot.reason`; o texto da resposta sai vazio |
+| Decisão, linhagem | usam chaves estruturais do `contextSnapshot`/`executedActions`; texto some da amostra |
 | Extração de feedback | fatos estruturais permanecem; campos de texto saem vazios |
 | Testar agora / conversas de teste | janela padrão de 7 dias, protegida pela regra da conversa recente |
 | Replay (`ai_simple_replay_items`) | tabela própria, não é tocada |

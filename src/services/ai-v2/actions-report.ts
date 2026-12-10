@@ -129,6 +129,8 @@ type Row = {
   handoff: boolean;
   error: string | null;
   prompt: string;
+  /** `contextSnapshot.replied`: sinal gravado pela retenção de texto antes de anular `reply`. */
+  replied?: string | null;
   executedActions: unknown;
   discardedActions: unknown;
   facts: Record<string, unknown> | null;
@@ -183,12 +185,13 @@ async function loadRows(
   await ensureV2AgentSchema().catch(() => undefined);
   // Na tela, só as partes pequenas do contexto; o rastro vem só na exportação.
   const diagnostics = withDiagnostics
-    ? `l."contextSnapshot"->'trace' AS "trace", l."llmOutput"->>'reason' AS "reason", l."latencyMs", l."inputTokens", l."outputTokens",`
+    ? `l."contextSnapshot"->'trace' AS "trace", COALESCE(l."llmOutput"->>'reason', l."contextSnapshot"->>'reason') AS "reason", l."latencyMs", l."inputTokens", l."outputTokens",`
     : "";
   const rows = await db.$queryRawUnsafe<Row[]>(
     `SELECT l."id", l."conversationId", l."createdAt", l."inboundText", l."reply", l."handoff", l."error", l."prompt",
             l."executedActions", l."discardedActions", ${diagnostics}
             l."contextSnapshot"->'facts' AS "facts",
+            l."contextSnapshot"->>'replied' AS "replied",
             l."contextSnapshot"->>'themeId' AS "themeId",
             l."contextSnapshot"->>'closed' AS "closed",
             l."contextSnapshot"->>'appliedRuleId' AS "appliedRuleId",
@@ -299,7 +302,8 @@ export function eventsFromRows(
       out.push({ ...base, id: `${r.id}:${n++}`, type, status, detail, ...extra });
 
     // Na transferência a resposta é o aviso ao cliente: vai no detalhe dela.
-    if (r.reply && !r.handoff) push("reply", "ok", clip(r.reply, 2000));
+    const replied = !!r.reply || r.replied === "true";
+    if (replied && !r.handoff) push("reply", "ok", r.reply ? clip(r.reply, 2000) : "");
     for (const x of asArray(r.executedActions)) {
       const res = asRecord(x);
       const a = asRecord(res.action);
@@ -333,7 +337,7 @@ export function eventsFromRows(
       push("tabulate_conversation", "ok", `${tab.name} (${origin})`);
     }
     if (r.closed === "true") push("close", "ok", "");
-    if (r.error && !r.reply && !r.handoff) push("failure", "failed", clip(r.error, 200));
+    if (r.error && !replied && !r.handoff) push("failure", "failed", clip(r.error, 200));
   }
   return out;
 }

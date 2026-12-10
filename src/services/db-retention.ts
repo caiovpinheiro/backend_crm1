@@ -110,7 +110,8 @@ function envDays(name: string, fallback: number): number {
  */
 const TURN_PROMPT_MARKERS = [
   "reset", "rule", "welcome", "identification", "confirmation", "deferral",
-  "media handoff", "handoff", "queued", "repeat_click",
+  "media handoff", "media ask_text", "media not understood", "notice",
+  "handoff", "queued", "repeat_click", "inactivity", "scheduled_send", "followup",
 ] as const;
 
 const TURN_TBL = `"ai_simple_turn_logs"`;
@@ -118,13 +119,27 @@ const TURN_TBL = `"ai_simple_turn_logs"`;
 const TURN_HAS_TEXT = `("inboundText" <> '' OR "reply" IS NOT NULL OR "llmOutput" IS NOT NULL)`;
 const TURN_TEXT_WHERE = [
   TURN_HAS_TEXT,
-  `"prompt" <> 'reset'`,
+  // `reset` (e `reset total {json}`) é marca lida por lastV2ResetAt e pelo reset total.
+  `"prompt" <> 'reset' AND "prompt" NOT LIKE 'reset total%'`,
   `"feedback" IS NULL`,
   // Conversa com turno dentro da janela: sessão recente, o motor ainda lê o histórico.
   `NOT EXISTS (SELECT 1 FROM ${TURN_TBL} "n" WHERE "n"."conversationId" = ${TURN_TBL}."conversationId" AND "n"."createdAt" >= $1)`,
+  // Conversa com feedback marcado: os turnos vizinhos dão o contexto da extração/diagnóstico.
+  `NOT EXISTS (SELECT 1 FROM ${TURN_TBL} "f" WHERE "f"."conversationId" = ${TURN_TBL}."conversationId" AND "f"."feedback" IS NOT NULL)`,
 ].join(" AND ");
+/**
+ * Sinais estruturais gravados ANTES de anular `reply`/`llmOutput` (auditoria e
+ * relatório de ações os usam no lugar do texto): `replied` (houve resposta),
+ * `reason` (motivo da decisão) e `textScrubbedAt`. Só na 1ª anulação.
+ */
+const TURN_SCRUB_SNAPSHOT =
+  `"contextSnapshot" = CASE WHEN "contextSnapshot"->'textScrubbedAt' IS NULL THEN ` +
+  `COALESCE("contextSnapshot", '{}'::jsonb) || jsonb_build_object(` +
+  `'textScrubbedAt', to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), ` +
+  `'replied', COALESCE(btrim("reply") <> '', false), ` +
+  `'reason', "llmOutput"->'reason') ELSE "contextSnapshot" END`;
 const TURN_TEXT_SCRUB =
-  `"inboundText" = '', "reply" = NULL, "llmOutput" = NULL, ` +
+  `${TURN_SCRUB_SNAPSHOT}, "inboundText" = '', "reply" = NULL, "llmOutput" = NULL, ` +
   `"prompt" = CASE WHEN "prompt" IN (${TURN_PROMPT_MARKERS.map((m) => `'${m}'`).join(", ")}) THEN "prompt" ELSE '' END`;
 
 export function retentionTargets(): RetentionTarget[] {
