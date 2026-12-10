@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => {
     touchInbound: vi.fn(),
     maybeDistribute: vi.fn(),
     emitConversationCreated: vi.fn(),
+    recordSkip: vi.fn(),
   };
 });
 
@@ -114,6 +115,7 @@ vi.mock("@/services/meta-ad-resolver", mocks.empty);
 vi.mock("@/services/ai/turn-manager", () => ({
   onInboundMessageForAi: mocks.onInboundMessageForAi,
 }));
+vi.mock("@/services/ai-v2/inbound-skip", () => ({ recordAiInboundSkip: mocks.recordSkip }));
 vi.mock("@/services/post-close-return", () => ({ resolvePostCloseInbound: async () => null }));
 vi.mock("@/services/ai-v2/first-attendance", () => ({
   ensureInboundAiAttendance: mocks.ensureInboundAiAttendance,
@@ -280,6 +282,26 @@ describe("webhook Meta — texto: quem fala depois do salesbot", () => {
     await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
     expect(firedMessageReceived()).toBe(0);
     expect(mocks.onInboundMessageForAi).not.toHaveBeenCalled();
+  });
+
+  it("espera consumida pelo fluxo (replied=true): exatamente [automation_replied] em ai_inbound_skips", async () => {
+    mocks.processSalesbotMessage.mockResolvedValue({ handled: true, replied: true });
+    await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+    expect(mocks.recordSkip.mock.calls.map((c) => c[0].reason)).toEqual(["automation_replied"]);
+  });
+
+  it("fluxo consumiu mas ficou calado (keptSilent): grava automation_consumed_silent, nunca automation_replied", async () => {
+    mocks.processSalesbotMessage.mockResolvedValue({ handled: true, replied: true, keptSilent: true });
+    await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+    expect(mocks.recordSkip.mock.calls.map((c) => c[0].reason)).toEqual(["automation_consumed_silent"]);
+    expect(mocks.onInboundMessageForAi).not.toHaveBeenCalled();
+  });
+
+  it("espera solta e a IA faz o turno: 0 linhas em ai_inbound_skips", async () => {
+    mocks.processSalesbotMessage.mockResolvedValue({ handled: false, replied: false });
+    await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+    expect(mocks.onInboundMessageForAi).toHaveBeenCalledTimes(1);
+    expect(mocks.recordSkip).not.toHaveBeenCalled();
   });
 
   it("salesbot lança erro: a mensagem não fica sem IA nem sem gatilho", async () => {

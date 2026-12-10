@@ -3866,6 +3866,7 @@ export async function processMetaWebhookPayload(
             }
 
             let salesbotReplied = false;
+            let salesbotKeptSilent = false;
             let salesbotHandled = false;
             // Mensagem devolvida pela espera (consumiu sem falar): o gatilho
             // "mensagem recebida" não dispara a automação de origem de novo.
@@ -3896,6 +3897,7 @@ export async function processMetaWebhookPayload(
                 messageType: inboundMsgType,
               });
               salesbotReplied = Boolean(salesbotResult?.replied);
+              salesbotKeptSilent = Boolean(salesbotResult?.keptSilent);
               salesbotHandled = Boolean(salesbotResult?.handled);
               // Só a espera silenciosa pula a automação de origem; na espera
               // velha ela deve poder disparar na conversa nova.
@@ -4022,7 +4024,7 @@ export async function processMetaWebhookPayload(
                   event: "skip_ai_inbound",
                   conversationId: conversation.id,
                   messageId: msgCreated.id,
-                  reason: isSystemMessage ? "system_message" : !parsed.text ? "no_text" : "automation_replied",
+                  reason: isSystemMessage ? "system_message" : !parsed.text ? "no_text" : salesbotKeptSilent ? "automation_consumed_silent" : "automation_replied",
                   messageType: inboundMsgType,
                 },
                 "[ai-turn] skip_ai_inbound",
@@ -4032,7 +4034,7 @@ export async function processMetaWebhookPayload(
                 conversationId: conversation.id,
                 contactId: contact.id,
                 messageId: msgCreated.id,
-                reason: isSystemMessage ? "system_message" : !parsed.text ? "no_text" : "automation_replied",
+                reason: isSystemMessage ? "system_message" : !parsed.text ? "no_text" : salesbotKeptSilent ? "automation_consumed_silent" : "automation_replied",
                 detail: { messageType: inboundMsgType },
               });
             }

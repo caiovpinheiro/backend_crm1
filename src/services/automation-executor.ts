@@ -1827,14 +1827,15 @@ function inboundEventPayload(
     typeof data.channelId === "string" && data.channelId.trim()
       ? data.channelId.trim()
       : undefined;
-  const content =
+  // Só o tamanho: o texto do cliente não vai para `automation_logs`.
+  const contentLength =
     typeof data.content === "string" && data.content.trim()
-      ? data.content.slice(0, 200)
+      ? data.content.length
       : undefined;
   return {
     evento: event,
     event,
-    ...(content ? { mensagem: content } : {}),
+    ...(contentLength ? { mensagemTamanho: contentLength } : {}),
     ...(data.channel ? { canal: data.channel } : {}),
     ...(channelId ? { channelId } : {}),
     ...extra,
@@ -6348,13 +6349,6 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
 
   const humanize = readHumanizeSettings(automation.triggerConfig);
 
-  const contact = context.contactId
-    ? await prisma.contact.findUnique({ where: { id: context.contactId }, select: { name: true, phone: true } })
-    : null;
-  const contactLabel = contact
-    ? `${contact.name ?? "Contato"}${contact.phone ? ` (${contact.phone})` : ""}`
-    : "—";
-
   const contextData = typeof context.data === "object" && context.data !== null
     ? context.data as Record<string, unknown>
     : {};
@@ -6435,11 +6429,8 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
     contactId: context.contactId,
     dealId: context.dealId,
     status: "STARTED",
-    message: `${contactLabel} — ${triggerTypeLabel(context.event)}`,
-    payload: inboundEventPayload(context.event, contextData, {
-      contato: contact?.name ?? "Contato",
-      ...(contact?.phone ? { telefone: contact.phone } : {}),
-    }),
+    message: triggerTypeLabel(context.event),
+    payload: inboundEventPayload(context.event, contextData),
     metaWebhookEventId,
   });
 
@@ -6736,8 +6727,8 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
     dealId: rt.dealId,
     status,
     message: stepsFailed > 0
-      ? `${contactLabel} — finalizada com erros (${automation.steps.length} passos)`
-      : `${contactLabel} — finalizada com sucesso (${automation.steps.length} passos)`,
+      ? `Finalizada com erros (${automation.steps.length} passos)`
+      : `Finalizada com sucesso (${automation.steps.length} passos)`,
     payload: inboundEventPayload(context.event, contextData),
     metaWebhookEventId,
   });
@@ -6856,9 +6847,6 @@ export async function continueFromStep(
 
   const contact = await prisma.contact.findUnique({ where: { id: contactId } });
   if (!contact) return;
-  const contactLabel = contact
-    ? `${contact.name ?? "Contato"}${contact.phone ? ` (${contact.phone})` : ""}`
-    : contactId;
 
   const dealInclude = {
     stage: { select: { name: true, pipelineId: true, pipeline: { select: { name: true } } } },
@@ -6982,7 +6970,7 @@ export async function continueFromStep(
     contactId,
     dealId: deal?.id,
     status: "STARTED",
-    message: `${contactLabel} — continuando fluxo`,
+    message: "Continuando fluxo",
     payload: inboundEventPayload("continue", {
       ...(contChannelId ? { channelId: contChannelId } : {}),
     }),
@@ -7192,7 +7180,7 @@ export async function continueFromStep(
     contactId,
     dealId: deal?.id,
     status: "COMPLETED",
-    message: `${contactLabel} — finalizada com sucesso`,
+    message: "Finalizada com sucesso",
     payload: inboundEventPayload("continue", {
       ...(contChannelId ? { channelId: contChannelId } : {}),
     }),

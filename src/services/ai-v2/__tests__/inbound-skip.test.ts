@@ -127,7 +127,7 @@ function forbiddenLogCalls(src: string): string[] {
   const out: string[] = [];
   const re = /\blog\.(trace|debug|info|warn|error)\(/g;
   const forbidden =
-    /\b(phone|oldPhone|newPhone|normalizedOld|jid|to|email|recipient|contactName|userMessage|text|content|body|subject|contact\.name|parsed\.text)\b|\b(?:contact|rt\.contact|ctx\.contact|conv\.contact)\b(?!\??\.(?:id|Id)\b)/;
+    /\b(phone|oldPhone|newPhone|normalizedOld|jid|to|email|recipient|contactName|userMessage|messageContent|text|content|body|subject|contact\.name|parsed\.text)\b|\b(?:contact|rt\.contact|ctx\.contact|conv\.contact)\b(?!\??\.(?:id|Id)\b)/;
   let m: RegExpExecArray | null;
   while ((m = re.exec(src))) {
     let i = m.index + m[0].length;
@@ -144,8 +144,8 @@ function forbiddenLogCalls(src: string): string[] {
       .replace(/[\w.?]+\s+\?\s/g, " ")
       .replace(/Boolean\([^)]*\)/g, "")
       .replace(/(?:\w+\([^()]*\)|[\w.?]+)\.length\b/g, "")
-      .replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, '""')
       .replace(/`(?:[^`\\]|\\.)*`/g, (t) => (t.match(/\$\{[^}]*\}/g) ?? []).join(" "))
+      .replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, '""')
       .replace(/([{,]\s*)\w+\s*:(?!:)/g, "$1 ");
     if (forbidden.test(code)) {
       const line = src.slice(0, m.index).split("\n").length;
@@ -162,6 +162,7 @@ describe("logs de entrada sem dado pessoal", () => {
     "src/workers/baileys/message-handler.ts",
     "src/lib/webchat/inbound.ts",
     "src/services/automation-executor.ts",
+    "src/services/automation-context.ts",
     "src/services/ai-v2/first-attendance.ts",
     "src/services/ai-v2/inbound-skip.ts",
     "src/services/ai/turn-manager.ts",
@@ -186,6 +187,8 @@ describe("logs de entrada sem dado pessoal", () => {
       "log.info({ contact }, 'x');",
       "log.error({ payload: rt.contact }, 'x');",
       "log.debug({ c: contact }, 'x');",
+      'log.debug(`msg="${messageContent.slice(0, 40)}"`);',
+      'log.info(`nenhum botão ("${messageContent}")`);',
     ];
     for (const line of bad) expect(forbiddenLogCalls(line), line).toHaveLength(1);
     const ok = [
@@ -194,6 +197,7 @@ describe("logs de entrada sem dado pessoal", () => {
       "log.info({ phone: maskPhone(phone) }, 'x');",
       "log.info({ hasPhone: phone ? true : false }, 'x');",
       "log.info({ contactId: contact?.id ?? null }, 'x');",
+      "log.debug(`msgLen=${messageContent.length}`);",
     ];
     for (const line of ok) expect(forbiddenLogCalls(line), line).toEqual([]);
   });

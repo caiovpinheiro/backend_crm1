@@ -1312,6 +1312,13 @@ export type SalesbotProcessResult = {
    * ficar em silêncio: o webhook não entrega a conversa ao 1º atendimento IA.
    */
   routed?: boolean;
+  /**
+   * `replied: true` (a IA fica quieta), mas o fluxo não falou nada com o
+   * cliente nesta mensagem (espera mantida, menu solto em silêncio, espera já
+   * resolvida). Só observabilidade: o webhook grava `automation_consumed_silent`
+   * em vez de `automation_replied`.
+   */
+  keptSilent?: boolean;
   automationId?: string;
   contextId?: string;
 };
@@ -1682,7 +1689,7 @@ export async function processIncomingMessage(
       .catch(() => false));
 
   log.debug(
-    `processIncomingMessage contactId=${contactId} contexts=${activeContexts.length} msg="${messageContent.slice(0, 40)}"`,
+    `processIncomingMessage contactId=${contactId} contexts=${activeContexts.length} msgLen=${messageContent.length}`,
   );
 
   let sawInFlightPlainSend = false;
@@ -1831,6 +1838,7 @@ export async function processIncomingMessage(
         replied: true,
         consumed: true,
         outcome: "kept_silent",
+        keptSilent: true,
         automationId: ctx.automationId,
         contextId: ctx.id,
       };
@@ -1976,6 +1984,7 @@ export async function processIncomingMessage(
         return {
           handled: true,
           replied: true,
+          keptSilent: true,
           automationId: ctx.automationId,
           contextId: ctx.id,
         };
@@ -2056,7 +2065,7 @@ export async function processIncomingMessage(
         log.info(
           `send_whatsapp_flow já resolvido (webhook duplicado ou timeout) — auto=${ctx.automation.name} ctx=${ctx.id}`,
         );
-        return { handled: true, replied: true, automationId: ctx.automationId, contextId: ctx.id };
+        return { handled: true, replied: true, keptSilent: true, automationId: ctx.automationId, contextId: ctx.id };
       }
       delete variables[AWAITING_FLOW_VAR];
       if (flowDecision === "else") {
@@ -2196,6 +2205,7 @@ export async function processIncomingMessage(
           return {
             handled: true,
             replied: stayForMedia,
+            keptSilent: stayForMedia || undefined,
             automationId: ctx.automationId,
             contextId: ctx.id,
           };
@@ -2226,12 +2236,13 @@ export async function processIncomingMessage(
               (await isClosingProtocolEnabled())
             ) {
               log.info(
-                `inbound ocioso sem match de botão ("${messageContent.slice(0, 40)}") — auto=${ctx.automation.name} solta o menu sem elseGoto`,
+                `inbound ocioso sem match de botão (msgLen=${messageContent.length}) — auto=${ctx.automation.name} solta o menu sem elseGoto`,
               );
               await cancelContext(ctx.id);
               return {
                 handled: true,
                 replied: true,
+                keptSilent: true,
                 automationId: ctx.automationId,
                 contextId: ctx.id,
               };
@@ -2239,7 +2250,7 @@ export async function processIncomingMessage(
             nextStepId = elseGoto;
             routeKey = "else";
             log.info(
-              `nenhum botão matched ("${messageContent}") — auto=${ctx.automation.name} → fallback elseGotoStepId step=${nextStepId}`,
+              `nenhum botão matched (msgLen=${messageContent.length}) — auto=${ctx.automation.name} → fallback elseGotoStepId step=${nextStepId}`,
             );
           } else if (hasExplicitEdges(config)) {
             // Menu/template com botões: cliente digitou texto livre em vez
@@ -2247,7 +2258,7 @@ export async function processIncomingMessage(
             // conversa permanecia em Automação (ex.: "Bom dia, tudo bem?").
             // Handoff: encerra o robô para o ticket cair em Entrada.
             log.info(
-              `processIncomingMessage handoff — texto livre sem match de botão ("${messageContent.slice(0, 40)}") auto=${ctx.automation.name} step=${currentStep.id}`,
+              `processIncomingMessage handoff — texto livre sem match de botão (msgLen=${messageContent.length}) auto=${ctx.automation.name} step=${currentStep.id}`,
             );
             await cancelContext(ctx.id);
             // Handoff: o robô saiu de cena SEM responder o aluno — a IA/o
@@ -2261,7 +2272,7 @@ export async function processIncomingMessage(
           } else {
             nextStepId = linearFallbackStepId(ctx.automation.steps, ctx.currentStepId);
             log.info(
-              `nenhum botão matched ("${messageContent}") + sem elseGotoStepId — auto=${ctx.automation.name} → fallback linear step=${nextStepId ?? "(fim)"}`,
+              `nenhum botão matched (msgLen=${messageContent.length}) + sem elseGotoStepId — auto=${ctx.automation.name} → fallback linear step=${nextStepId ?? "(fim)"}`,
             );
           }
         }
@@ -2411,7 +2422,7 @@ export async function processIncomingMessage(
   }
 
   if (deferredUnmatchedFlowReply) {
-    return { handled: true, replied: true };
+    return { handled: true, replied: true, keptSilent: true };
   }
 
   log.debug(`nenhum contexto interativo encontrado pra contato=${contactId}`);

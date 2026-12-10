@@ -49,8 +49,12 @@ const RECORDABLE_SKIPS = new Set([
   "first_attendance_skip_allowlist",
   "first_attendance_skip_retired_channel",
   "first_attendance_skip_channel_off",
-  "first_attendance_skip_automation_waiting",
 ]);
+
+// `first_attendance_skip_automation_waiting` é provisório: roda ANTES do
+// salesbot e, se a espera for consumida, o handler grava `automation_replied`
+// (ou `automation_consumed_silent`); se for solta e a IA fizer o turno, não há
+// skip nenhum. Por isso só vai para o log (logAi), nunca para `ai_inbound_skips`.
 
 /**
  * Grava o motivo só quando a chamada vem do caminho de mensagem recebida

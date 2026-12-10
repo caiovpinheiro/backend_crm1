@@ -956,7 +956,7 @@ export async function fireTrigger(  event: string,
                     evento: event,
                     activeContextId: activeCtx.id,
                     ...(typeof skipData.content === "string" && skipData.content
-                      ? { mensagem: skipData.content.slice(0, 200) }
+                      ? { mensagemTamanho: skipData.content.length }
                       : {}),
                     ...(skipData.channel ? { canal: skipData.channel } : {}),
                     ...(typeof skipData.channelId === "string" && skipData.channelId
