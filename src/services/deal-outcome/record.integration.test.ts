@@ -93,9 +93,13 @@ describe.skipIf(!LOCAL)("desfecho ligado à conversa (Postgres local de teste)",
     await msg(w, c.id, { authorType: "bot", aiAgentUserId: w.aiId, createdAt: new Date(Date.now() - 9 * DAY) });
     await msg(w, c.id, { authorType: "bot", createdAt: new Date(Date.now() - 8 * DAY), messageType: "event:transfer" });
     await msg(w, c.id, { authorType: "human", isPrivate: true, messageType: "note", createdAt: new Date(Date.now() - 7 * DAY) });
-    await msg(w, c.id, { authorType: "human", createdAt: new Date(Date.now() - 3 * DAY) });
+    const last = await msg(w, c.id, { authorType: "human", createdAt: new Date(Date.now() - 3 * DAY) });
     await db.activityEvent.create({
-      data: { organizationId: w.orgId, type: "MESSAGE_SENT", entityType: "MESSAGE", entityId: "m1", conversationId: c.id, actorType: "HUMAN", actorUserId: w.humanId, occurredAt: new Date(Date.now() - 3 * DAY) },
+      data: { organizationId: w.orgId, type: "MESSAGE_SENT", entityType: "MESSAGE", entityId: last.id, conversationId: c.id, actorType: "HUMAN", actorUserId: w.humanId, occurredAt: new Date(Date.now() - 3 * DAY) },
+    });
+    // Evento humano MAIS NOVO de outra mensagem (nota/mensagem fora da atribuição): não pode ser escolhido.
+    await db.activityEvent.create({
+      data: { organizationId: w.orgId, type: "MESSAGE_SENT", entityType: "MESSAGE", entityId: "outra-mensagem", conversationId: c.id, actorType: "HUMAN", actorUserId: w.aiId, occurredAt: new Date(Date.now() - 1 * DAY) },
     });
     // Depois do fechamento (automação pós-venda, atraso da fila): não entra na atribuição.
     await msg(w, c.id, { authorType: "bot", createdAt: new Date(Date.now() + 5 * 60_000) });
@@ -120,6 +124,7 @@ describe.skipIf(!LOCAL)("desfecho ligado à conversa (Postgres local de teste)",
       firstAttendantId: w.aiId,
       lastAttendantKind: "human",
       lastAttendantId: w.humanId,
+      lastAttendantIdSource: "event",
       aiOutCount: 1,
       humanOutCount: 1,
       botOutCount: 0,
