@@ -59,6 +59,23 @@ describe("destino pessoa e recorte por leads: pessoa sem cadastro não é julgad
     expect((await user()).reason).toBe("no_one_online");
   });
 
+  it.each(["PRE_LUNCH", "PRE_END"])("sem cadastro, online, dentro do expediente: %s do padrão da Distribuição não bloqueia", async (motivo) => {
+    mocks.getDistributionResponsibles.mockResolvedValue([view({ blockedReasons: [motivo, "QUEUE_LIMIT_REACHED"] })]);
+    expect(await user()).toEqual({ ready: true, reason: "ready" });
+    expect(await user(true)).toEqual({ ready: true, reason: "ready" });
+  });
+
+  it.each(["PRE_LUNCH", "PRE_END"])("com cadastro: %s continua bloqueando", async (motivo) => {
+    mocks.distributionResponsible.findFirst.mockResolvedValue({ userId: "u1" });
+    mocks.getDistributionResponsibles.mockResolvedValue([view({ blockedReasons: [motivo] })]);
+    expect((await user()).ready).toBe(false);
+  });
+
+  it("sem cadastro, PRE_END e fora do expediente: continua bloqueada", async () => {
+    mocks.getDistributionResponsibles.mockResolvedValue([view({ blockedReasons: ["PRE_END", "OUTSIDE_WORKING_HOURS"] })]);
+    expect((await user()).ready).toBe(false);
+  });
+
   it("com cadastro e fila cheia: pronto por padrão; sem quem atenda só com a opção ligada", async () => {
     mocks.distributionResponsible.findFirst.mockResolvedValue({ userId: "u1" });
     mocks.getDistributionResponsibles.mockResolvedValue([view()]);

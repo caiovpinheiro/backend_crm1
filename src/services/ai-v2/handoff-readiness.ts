@@ -432,12 +432,13 @@ export async function defaultReadinessDeps(organizationId: string): Promise<Read
       // Fora do módulo de Distribuição ou erro na consulta: não dá para julgar, vale como pronto.
       if (r.reason === "NOT_IN_DISTRIBUTION" || r.reason === "ELIGIBILITY_CHECK_FAILED") return { eligible: true, reasons: [] };
       let reasons = r.blockedReasons ?? (r.reason ? [r.reason] : []);
-      if (!r.eligible && (reasons.includes("QUEUE_LIMIT_REACHED") || reasons.includes("OFFLINE"))) {
+      if (!r.eligible && (reasons.includes("QUEUE_LIMIT_REACHED") || reasons.includes("OFFLINE") || reasons.includes("PRE_LUNCH") || reasons.includes("PRE_END"))) {
         // Sem cadastro na Distribuição os padrões (fila 0, sem presença = OFFLINE) marcariam a pessoa à toa.
         // Fila não vale; presença só bloqueia com registro explícito (como isAgentAvailable). Expediente continua valendo.
         const registered = await p.distributionResponsible.findFirst({ where: { userId: id }, select: { userId: true } });
         if (!registered) {
-          reasons = reasons.filter((x) => x !== "QUEUE_LIMIT_REACHED");
+          // PRE_LUNCH/PRE_END vêm de preLunchStopMinutes, padrão do cadastro da Distribuição: só existem lá.
+          reasons = reasons.filter((x) => x !== "QUEUE_LIMIT_REACHED" && x !== "PRE_LUNCH" && x !== "PRE_END");
           if (reasons.includes("OFFLINE")) {
             const presence = await p.agentStatus.findFirst({ where: { userId: id }, select: { status: true } });
             if (!presence) reasons = reasons.filter((x) => x !== "OFFLINE");
