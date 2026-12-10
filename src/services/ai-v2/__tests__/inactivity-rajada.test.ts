@@ -119,6 +119,34 @@ describe("rajada de lembrete (incidente 10/12)", () => {
     await processIdleV2(NOW);
     await processIdleV2(NOW);
     expect(mocks.send).toHaveBeenCalledTimes(2);
+    // Segunda reserva vencida: sem terceira tentativa.
+    const old2 = mocks.state.get("conv-1") as { claim: { at: string } };
+    mocks.state.set("conv-1", { ...old2, claim: { ...old2.claim, at: new Date(Date.now() - 10 * 60_000).toISOString() } });
+    await processIdleV2(NOW);
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+  });
+
+  it("3 passadas com a reserva vencida: 2 envios no total (lembrete que lança depois de entregue)", async () => {
+    mocks.send.mockRejectedValue(new Error("message.create falhou"));
+    mocks.queryRaw.mockImplementation(async () => [row({ idle_follow_up: mocks.state.get("conv-1") ?? null })]);
+    for (let i = 0; i < 3; i++) {
+      await processIdleV2(NOW);
+      const cur = mocks.state.get("conv-1") as { claim: { at: string } } | undefined;
+      if (cur) mocks.state.set("conv-1", { ...cur, claim: { ...cur.claim, at: new Date(Date.now() - 10 * 60_000).toISOString() } });
+    }
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+  });
+
+  it("encerramento: closeState falha sempre; o texto de encerramento sai 1 vez e há no máximo 2 tentativas", async () => {
+    mocks.closeState.mockRejectedValue(new Error("closeState falhou"));
+    mocks.queryRaw.mockImplementation(async () => [closeRow({ idle_follow_up: mocks.state.get("conv-1") ?? null })]);
+    for (let i = 0; i < 4; i++) {
+      await processIdleV2(NOW);
+      const cur = mocks.state.get("conv-1") as { claim: { at: string } } | undefined;
+      if (cur) mocks.state.set("conv-1", { ...cur, claim: { ...cur.claim, at: new Date(Date.now() - 10 * 60_000).toISOString() } });
+    }
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(mocks.closeState).toHaveBeenCalledTimes(2);
   });
 
   it("envio que lança erro: reserva fica e não há rajada", async () => {
