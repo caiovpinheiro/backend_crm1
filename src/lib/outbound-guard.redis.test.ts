@@ -42,7 +42,14 @@ const h = vi.hoisted(() => {
         zadd: (k: string, s: number, m: string) => (ops.push(() => zsets.set(k, [...(zsets.get(k) ?? []), { s, m }])), chain),
         zremrangebyscore: (k: string, _a: string, max: number) => (ops.push(() => zsets.set(k, (zsets.get(k) ?? []).filter((e) => e.s > max))), chain),
         pexpire: () => (ops.push(() => 1), chain),
-        zrange: (k: string, a: number, b: number) => (ops.push(() => (zsets.get(k) ?? []).slice(a, b + 1).map((e) => e.m)), chain),
+        // Índices do Redis: negativos contam do fim (-1 = último); fim inclusivo.
+        zrange: (k: string, a: number, b: number) =>
+          (ops.push(() => {
+            const arr = zsets.get(k) ?? [];
+            const from = a < 0 ? Math.max(arr.length + a, 0) : a;
+            const to = b < 0 ? arr.length + b + 1 : b + 1;
+            return arr.slice(from, to).map((e) => e.m);
+          }), chain),
         async exec() {
           if (state.down) throw new Error("ECONNRESET");
           return ops.map((o) => [null, o()]);
@@ -68,7 +75,7 @@ vi.mock("@/lib/prisma-base", () => ({ prismaBase: { organizationSetting: { findF
 const logSpy = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn() }));
 vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: logSpy.warn, error: logSpy.error, debug: vi.fn() }) }));
 
-import { __resetOutboundGuardForTests, fingerprintMetaBody, guardedOutboundSend, isOutboundGuardBlockedError } from "./outbound-guard";
+import { __resetOutboundGuardForTests, fingerprintMetaBody, guardedOutboundSend, guardStoreOp, isOutboundGuardBlockedError } from "./outbound-guard";
 import { runWithContext } from "./request-context";
 
 const body = (to: string, t: string) => JSON.stringify({ to, type: "text", text: { body: t } });
@@ -88,6 +95,16 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("Redis da trava", () => {
+  it("leitura da janela com mais de 500 membros vê os mais NOVOS", async () => {
+    let last: string[] = [];
+    for (let i = 0; i < 600; i++) {
+      last = await guardStoreOp("t", (st) => st.record("br:org-1", `m${i}`, 1_000_000 + i, 60_000, 500));
+    }
+    expect(last).toHaveLength(500);
+    expect(last[0]).toBe("m100");
+    expect(last[499]).toBe("m599");
+  });
+
   it("disjuntor: duplicata de IA conta cheia, de automação é fraca, de campanha não registra", async () => {
     const sendAs = (type: "AI" | "AUTOMATION", to: string) =>
       (
@@ -95,13 +112,20 @@ describe("Redis da trava", () => {
           guardedOutboundSend({ point: "meta", channelKey: "c", fingerprint: fingerprintMetaBody(body(to, "igual")) }, async () => undefined),
         ) as Promise<void>
       ).catch(() => undefined);
+    const phones = { AI: ["5511900000010", "5511900000011"], AUTOMATION: ["5511900000012", "5511900000013"] } as const;
     for (const t of ["AI", "AUTOMATION"] as const) {
-      await sendAs(t, "5511900000010");
-      await sendAs(t, "5511900000011".replace("11", t === "AI" ? "11" : "12"));
-      await sendAs(t, "5511900000010");
-      await sendAs(t, "5511900000011".replace("11", t === "AI" ? "11" : "12"));
+      const [a, b] = phones[t];
+      await sendAs(t, a);
+      await sendAs(t, b);
+      await sendAs(t, a);
+      await sendAs(t, b);
     }
-    expect(h.registered.map((r) => [r.origin, r.weakDuplicate] as const)).toEqual(expect.arrayContaining([["ai", false], ["automation", true]]));
+    expect(h.registered.map((r) => [r.origin, r.weakDuplicate] as const)).toEqual([
+      ["ai", false],
+      ["ai", false],
+      ["automation", true],
+      ["automation", true],
+    ]);
     h.registered.length = 0;
     const { withProactiveSendScope } = await import("./proactive-send-guard");
     await withProactiveSendScope("campaign", async () => {

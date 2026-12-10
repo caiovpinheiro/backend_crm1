@@ -89,10 +89,13 @@ async function conversationOrganizationId(conversationId: string): Promise<strin
 
 /** Autor carimbado no enfileiramento (ausente = humano, job anterior à trava). */
 function withGuardSender<T>(
-  data: { outboundSender?: OutboundSender; organizationId: string },
+  data: { outboundSender?: OutboundSender; outboundOrigin?: string; organizationId: string },
   fn: () => Promise<T>,
 ): Promise<T> {
-  return withOutboundGuardScope({ sender: data.outboundSender ?? "human", organizationId: data.organizationId }, fn);
+  return withOutboundGuardScope(
+    { sender: data.outboundSender ?? "human", organizationId: data.organizationId, origin: data.outboundOrigin },
+    fn,
+  );
 }
 
 /**

@@ -580,3 +580,87 @@ describe("duplicata por telefone repetido no público não aciona o disjuntor", 
     expect(h.push).not.toHaveBeenCalled();
   });
 });
+
+describe("origem restaurada na fila e origens desconhecidas", () => {
+  const dupInTenConversations = async (run: (to: string, copy: number, sent: string[]) => Promise<unknown>) => {
+    const sent: string[] = [];
+    for (let i = 0; i < 10; i++) {
+      const to = `55119850000${String(i).padStart(2, "0")}`;
+      for (let copy = 0; copy < 2; copy++) await run(to, copy, sent).catch(() => undefined);
+    }
+    return sent;
+  };
+  const raw = (to: string, sent: string[]) =>
+    guardedOutboundSend({ point: "baileys", channelKey: "chan-1", fingerprint: fingerprintMetaBody(text(to, "Oi, posso ajudar?")) }, async () => {
+      sent.push(to);
+    });
+
+  it("resposta de IA via fila Baileys (sem contexto de ator, origem carimbada) com 1 duplicata em 10 conversas aciona", async () => {
+    await dupInTenConversations((to, _c, sent) =>
+      withOutboundGuardScope({ sender: "nonhuman", organizationId: "org-1", origin: "ai" }, () => raw(to, sent)),
+    );
+    expect(h.audits).toHaveLength(1);
+    expect(h.push).toHaveBeenCalledTimes(1);
+  });
+
+  it("31 cópias numa conversa via fila Baileys voltam a contar como antes (aciona)", async () => {
+    for (let i = 0; i < 31; i++) {
+      await withOutboundGuardScope({ sender: "nonhuman", organizationId: "org-1", origin: "ai" }, () => raw("5511985100001", [])).catch(() => undefined);
+    }
+    expect(h.audits).toHaveLength(1);
+  });
+
+  it("origem unknown (job sem carimbo, sem ator) é forte: 1 duplicata em 10 conversas aciona", async () => {
+    await dupInTenConversations((to, _c, sent) =>
+      withOutboundGuardScope({ sender: "nonhuman", organizationId: "org-1" }, () => raw(to, sent)),
+    );
+    expect(h.audits).toHaveLength(1);
+  });
+
+  it("origem system (consumidor Meta em withSystemContext) é forte: 1 duplicata em 10 conversas aciona", async () => {
+    const { send } = makeSender();
+    await dupInTenConversations((to) => send("org-1", "SYSTEM", to, "Oi, posso ajudar?"));
+    expect(h.audits).toHaveLength(1);
+  });
+
+  it("agent_template, agent_flow e missed_call_offer são fortes", async () => {
+    const { send } = makeSender();
+    for (const origin of ["agent_template", "agent_flow", "missed_call_offer"] as const) {
+      __resetOutboundGuardForTests();
+      __setOutboundGuardStoreForTests(createMemoryGuardStore());
+      h.audits.length = 0;
+      h.settings.clear();
+      await dupInTenConversations((to) => withProactiveSendScope(origin, () => send("org-1", "AI", to, `Oi ${origin}`), "org-1"));
+      expect(h.audits, origin).toHaveLength(1);
+    }
+  });
+
+  it("campanha AUTOMATION (campaign_trigger): 10 telefones x 3 cópias não aciona e as cópias são retidas", async () => {
+    const { sent, send } = makeSender();
+    const rejected: unknown[] = [];
+    for (let i = 0; i < 10; i++) {
+      const to = `55119860000${String(i).padStart(2, "0")}`;
+      for (let copy = 0; copy < 3; copy++) {
+        await withOutboundGuardScope({ campaignTrigger: true }, () =>
+          withProactiveSendScope("automation", () => send("org-1", "AUTOMATION", to, "Promoção"), "org-1"),
+        ).catch((e) => rejected.push(e));
+      }
+    }
+    expect(sent).toHaveLength(10);
+    expect(rejected).toHaveLength(20);
+    expect(rejected[0]).toMatchObject({ reason: "duplicate", origin: "campaign" });
+    expect(h.audits).toHaveLength(0);
+    expect(h.push).not.toHaveBeenCalled();
+  });
+
+  it("origem carimbada vence o ator do consumidor; campanha por automação carimba campaign", async () => {
+    const { outboundOriginMark } = await import("./outbound-guard-scope");
+    await as("org-1", "SYSTEM", () => withOutboundGuardScope({ origin: "ai" }, async () => expect(outboundOriginMark()).toBe("ai")));
+    await as("org-1", "AUTOMATION", () =>
+      withOutboundGuardScope({ campaignTrigger: true }, () =>
+        withProactiveSendScope("automation", async () => expect(outboundOriginMark()).toBe("campaign"), "org-1"),
+      ),
+    );
+    await as("org-1", "AI", async () => expect(outboundOriginMark()).toBe("ai"));
+  });
+});

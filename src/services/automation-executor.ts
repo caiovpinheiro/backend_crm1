@@ -175,7 +175,7 @@ import {
 } from "@/services/whatsapp-conversation";
 import { activeConversationOnAccountWhere } from "@/services/conversations";
 import { noteMessageChange, noteMessageRowChange } from "@/lib/cache/message-versions";
-import { isOutboundGuardBlockedError } from "@/lib/outbound-guard-scope";
+import { isOutboundGuardBlockedError, withOutboundGuardScope } from "@/lib/outbound-guard-scope";
 import { isWebchatChannelRef, isWebchatConversation } from "@/lib/webchat/outbound-guard";
 import { webhookHeaderEntries } from "@/lib/webhook-headers";
 
@@ -2677,7 +2677,11 @@ export async function runStepWithProactiveGuard(args: {
   const gate = await checkProactiveSend({ organizationId, origin });
   if (!gate.allowed) return holdAutomationStep(args, gate, origin, organizationId);
   try {
-    return await withProactiveSendScope(origin, args.run, organizationId);
+    // Execução disparada por campanha: duplicata conta como "campaign" na trava.
+    const run = () => withProactiveSendScope(origin, args.run, organizationId);
+    return await (args.event === "campaign_trigger" || args.rt.event === "campaign_trigger"
+      ? withOutboundGuardScope({ campaignTrigger: true }, run)
+      : run());
   } catch (err) {
     if (!isProactiveSendHeldError(err)) throw err;
     // O provedor recusou: retém. Se a chave já foi retirada nesse meio, a

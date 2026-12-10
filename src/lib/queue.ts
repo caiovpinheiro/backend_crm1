@@ -4,7 +4,7 @@ import IORedis from "ioredis";
 import { resolveAutomationExecution } from "@/lib/background-mode";
 import { debugInfo } from "@/lib/debug-log";
 import { getLogger } from "@/lib/logger";
-import { outboundSenderMark, type OutboundSender } from "@/lib/outbound-guard-scope";
+import { outboundOriginMark, outboundSenderMark, type OutboundSender } from "@/lib/outbound-guard-scope";
 import { PROACTIVE_GUARD_VERSION, proactivePayloadMark, type ProactivePayloadMark } from "@/lib/proactive-send-guard";
 
 const log = getLogger("queue");
@@ -142,6 +142,12 @@ export type BaileysOutboundPayload = {
    * Ausente = job anterior a este campo: tratado como humano (isento).
    */
   outboundSender?: OutboundSender;
+  /**
+   * Origem real do envio para a trava de última milha (ai, campaign...). O
+   * consumidor perde o contexto de ator; sem este carimbo ele veria
+   * "unknown"/"system". Ausente = job anterior: origem desconhecida (forte).
+   */
+  outboundOrigin?: string;
 };
 
 /** Mensagem do WhatsApp a citar/reagir: id + quem mandou (grupo exige participant). */
@@ -232,6 +238,12 @@ export type MetaAttachPayload = {
    * Ausente = job anterior a este campo: tratado como humano (isento).
    */
   outboundSender?: OutboundSender;
+  /**
+   * Origem real do envio para a trava de última milha (ai, campaign...). O
+   * consumidor perde o contexto de ator; sem este carimbo ele veria
+   * "unknown"/"system". Ausente = job anterior: origem desconhecida (forte).
+   */
+  outboundOrigin?: string;
 };
 
 /** Campos extras quando o job envia template Meta (mesma fila `meta-outbound`). */
@@ -281,6 +293,12 @@ export type MetaOutboundPayload = {
    * Ausente = job anterior a este campo: tratado como humano (isento).
    */
   outboundSender?: OutboundSender;
+  /**
+   * Origem real do envio para a trava de última milha (ai, campaign...). O
+   * consumidor perde o contexto de ator; sem este carimbo ele veria
+   * "unknown"/"system". Ausente = job anterior: origem desconhecida (forte).
+   */
+  outboundOrigin?: string;
 };
 
 export function isMetaOutboundTemplate(
@@ -726,6 +744,7 @@ export async function enqueueBaileysOutbound(
     // Trava de última milha: o consumidor perde o contexto, então o autor
     // (humano ou não) segue carimbado no payload.
     outboundSender: payload.outboundSender ?? outboundSenderMark(),
+    outboundOrigin: payload.outboundOrigin ?? outboundOriginMark(),
   };
   const job = await queue.add("send", payload, {
     attempts: 4,
@@ -1046,6 +1065,7 @@ export async function enqueueMetaAttach(payload: MetaAttachPayload) {
     // Trava de última milha: o consumidor perde o contexto, então o autor
     // (humano ou não) segue carimbado no payload.
     outboundSender: payload.outboundSender ?? outboundSenderMark(),
+    outboundOrigin: payload.outboundOrigin ?? outboundOriginMark(),
   };
   try {
     return await queue.add("process", payload, {
@@ -1101,6 +1121,7 @@ export async function enqueueMetaOutbound(payload: MetaOutboundPayload) {
     // Trava de última milha: o consumidor perde o contexto, então o autor
     // (humano ou não) segue carimbado no payload.
     outboundSender: payload.outboundSender ?? outboundSenderMark(),
+    outboundOrigin: payload.outboundOrigin ?? outboundOriginMark(),
   };
   try {
     return await queue.add("process", payload, {

@@ -142,7 +142,7 @@ export function baileysOutboundProcessor(manager: BaileysManager) {
       },
       () =>
         withOutboundGuardScope(
-          { sender: job.data.outboundSender ?? "human" },
+          { sender: job.data.outboundSender ?? "human", origin: job.data.outboundOrigin },
           () => processBaileysOutbound(manager, job),
         ),
     );

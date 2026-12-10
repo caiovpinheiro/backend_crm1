@@ -27,6 +27,13 @@ export type OutboundGuardScope = {
   sender?: OutboundSender;
   /** Org canônica (consumidor de fila sem contexto de requisição). */
   organizationId?: string | null;
+  /** Origem carimbada no enfileiramento (consumidor de fila sem contexto de ator). */
+  origin?: string;
+  /**
+   * Execução de automação disparada por campanha (`campaign_trigger`): o envio
+   * conta como "campaign" (duplicata retida, sem registrar no disjuntor).
+   */
+  campaignTrigger?: boolean;
 };
 
 const globalForScope = globalThis as unknown as { __outboundGuardScope?: AsyncLocalStorage<OutboundGuardScope> };
@@ -36,7 +43,8 @@ globalForScope.__outboundGuardScope = scopeStorage;
 
 /** Roda `fn` com autor/org declarados (consumidores de fila). */
 export function withOutboundGuardScope<T>(scope: OutboundGuardScope, fn: () => T | Promise<T>): Promise<T> {
-  return scopeStorage.run(scope, async () => fn());
+  // Mescla com o escopo externo (escopo interno vence campo a campo).
+  return scopeStorage.run({ ...scopeStorage.getStore(), ...scope }, async () => fn());
 }
 
 /** Carimbo do autor para o payload da fila, lido do contexto no enfileiramento. */
@@ -57,7 +65,15 @@ export function resolveOutboundSender(): OutboundSender {
   return actor === "HUMAN" ? "human" : "nonhuman";
 }
 
+/** Carimbo da origem real para o payload da fila, lido do contexto no enfileiramento. */
+export function outboundOriginMark(): string {
+  return resolveOutboundOrigin();
+}
+
 export function resolveOutboundOrigin(): string {
+  const declared = scopeStorage.getStore();
+  if (declared?.origin) return declared.origin;
+  if (declared?.campaignTrigger) return "campaign";
   const proactive = currentProactiveSendScope();
   if (proactive) return proactive.origin;
   try {

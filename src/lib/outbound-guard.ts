@@ -260,8 +260,20 @@ const KEY_PREFIX = "outbound-guard:";
  */
 export const PROACTIVE_CAP_ORIGINS: ReadonlySet<string> = new Set(["inactivity", "agenda"]);
 
-/** Origens cuja duplicata conta para o disjuntor desde a 1ª (ver `block`). */
-export const STRONG_DUPLICATE_ORIGINS: ReadonlySet<string> = new Set(["inactivity", "agenda", "ai"]);
+/**
+ * Origens de envio em massa legítimo, cuja duplicata é "fraca" (só pesa com 2+
+ * do mesmo assunto; ver `block`). Todas as demais (inactivity, agenda, ai,
+ * agent_template, agent_flow, missed_call_offer, unknown, system...) são fortes:
+ * contam para o disjuntor desde a 1ª duplicata.
+ */
+export const WEAK_DUPLICATE_ORIGINS: ReadonlySet<string> = new Set([
+  "automation",
+  "automation_email",
+  "api_external",
+  "stakeholder_notify",
+  "group_send",
+  "scheduled_message",
+]);
 
 type RedisLike = NonNullable<ReturnType<typeof getCacheClient>>;
 
@@ -284,7 +296,7 @@ function createRedisGuardStore(client: RedisLike): GuardStore {
         .zadd(k, nowMs, `${nowMs}-${randomUUID()}|${member}`)
         .zremrangebyscore(k, "-inf", nowMs - windowMs)
         .pexpire(k, windowMs)
-        .zrange(k, 0, limit - 1)
+        .zrange(k, -limit, -1)
         .exec();
       const range = res?.[3]?.[1];
       return Array.isArray(range) ? range.map((m) => String(m).split("|").slice(1).join("|")) : [];
@@ -614,7 +626,7 @@ async function block(
   // é "fraca": só pesa quando o MESMO assunto acumula 2+ duplicatas (3ª cópia em
   // diante), o que separa laço de lista com telefone repetido. Inatividade, agenda
   // e IA (origem do incidente) contam desde a 1ª duplicata.
-  const weakDuplicate = reason === "duplicate" && !STRONG_DUPLICATE_ORIGINS.has(ctx.origin);
+  const weakDuplicate = reason === "duplicate" && WEAK_DUPLICATE_ORIGINS.has(ctx.origin);
   if (ctx.orgId && countsForBreaker) {
     try {
       const { registerOutboundBlock } = await import("@/lib/outbound-guard-breaker");
