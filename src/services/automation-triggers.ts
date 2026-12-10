@@ -27,6 +27,11 @@ import {
   hasIntegrationWebhooks,
 } from "@/services/integration-webhooks";
 import { getLogger } from "@/lib/logger";
+import {
+  automationSendsMessage,
+  type FireTriggerResult,
+  type SendingPolicy,
+} from "@/services/ai/automation-precedence";
 
 const log = getLogger("automation-triggers");
 
@@ -792,15 +797,23 @@ async function listActiveAutomationsForTrigger(event: string) {
 }
 
 export async function fireTrigger(  event: string,
-  context: { contactId?: string; dealId?: string; data?: unknown; depth?: number }
-): Promise<void> {
+  context: {
+    contactId?: string;
+    dealId?: string;
+    data?: unknown;
+    depth?: number;
+    /** Precedência IA x automação (só `message_received`). Ausente = comportamento de sempre. */
+    sendingPolicy?: SendingPolicy;
+  }
+): Promise<FireTriggerResult> {
+  const result: FireTriggerResult = { enqueued: 0, sendingEnqueued: 0, suppressedSending: 0 };
   // Fast-path: org sem webhook e sem automação neste evento — não paga
   // findMany de hooks, fetch HTTP, lista de automações nem enrich.
   const [hasWebhooks, hasAutomations] = await Promise.all([
     hasIntegrationWebhooks(event),
     hasActiveAutomations(event),
   ]);
-  if (!hasWebhooks && !hasAutomations) return;
+  if (!hasWebhooks && !hasAutomations) return result;
 
   // n8n / integrações: dispara mesmo se não houver automação interna
   // e mesmo quando o inbound está em atendimento humano.
@@ -817,7 +830,7 @@ export async function fireTrigger(  event: string,
     });
   }
 
-  if (!hasAutomations) return;
+  if (!hasAutomations) return result;
 
   // Ack/obrigado não dispara fluxo sem filtro de etapa (menu, template).
   // Gatilho "mensagem recebida na etapa X" roda mesmo assim: o card
@@ -838,7 +851,7 @@ export async function fireTrigger(  event: string,
             { event, contact: context.contactId ?? "-" },
             "[fireTrigger] skip — inbound ocioso (ack/obrigado/confirmação)",
           );
-          return;
+          return result;
         }
         idleInbound = true;
       }
@@ -860,10 +873,10 @@ export async function fireTrigger(  event: string,
     automations = await listActiveAutomationsForTrigger(event);
   } catch (dbErr) {
     log.error({ err: dbErr }, "[fireTrigger] DB error");
-    return;
+    return result;
   }
 
-  if (automations.length === 0) return;
+  if (automations.length === 0) return result;
 
   const baseContext: AutomationJobContext = {
     contactId: context.contactId,
@@ -1001,7 +1014,39 @@ export async function fireTrigger(  event: string,
           }
         }
 
+        // Precedência IA x automação: só quando a org configurou (`sendingPolicy`).
+        let sends = false;
+        if (context.sendingPolicy && event === "message_received") {
+          sends = await automationSendsMessage(automation.id);
+          if (sends && context.sendingPolicy === "suppress") {
+            result.suppressedSending += 1;
+            log.info(
+              { automationName: automation.name, event, precedence: "ai_first" },
+              "[fireTrigger] skip — IA responde primeiro (automação com envio)",
+            );
+            try {
+              await prisma.automationLog.create({
+                data: withOrgFromCtx({
+                  automationId: automation.id,
+                  contactId: enriched.contactId ?? null,
+                  dealId: enriched.dealId ?? null,
+                  stepId: null,
+                  stepType: null,
+                  status: "SKIPPED",
+                  message: "Precedência: IA responde primeiro (automation_precedence)",
+                  payload: { event, evento: event, reason: "automation_precedence", precedence: "ai_first" },
+                }),
+              });
+            } catch {
+              /* best-effort */
+            }
+            continue;
+          }
+        }
+
         await enqueueAutomation(automation.id, { ...enriched, event });
+        result.enqueued += 1;
+        if (sends) result.sendingEnqueued += 1;
         log.info({ automationName: automation.name, event }, "[fireTrigger] automação disparada");
       }
     } catch (err) {
@@ -1011,6 +1056,7 @@ export async function fireTrigger(  event: string,
       );
     }
   }
+  return result;
 }
 
 /**

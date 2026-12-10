@@ -29,11 +29,15 @@ const mocks = vi.hoisted(() => {
       },
     },
     recordRef: vi.fn(async () => ({ id: "ref-1", created: true })),
+    recordSkip: vi.fn(),
+    prismaBase: {} as Record<string, unknown>,
   };
 });
 
 vi.mock("@/lib/logger", () => ({ getLogger: () => mocks.logger }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+vi.mock("@/lib/prisma-base", () => ({ prismaBase: mocks.prismaBase }));
+vi.mock("@/services/ai-v2/inbound-skip", () => ({ recordAiInboundSkip: mocks.recordSkip }));
 vi.mock("@/lib/prisma-helpers", () => ({ withOrgFromCtx: (d: unknown) => d }));
 vi.mock("@/lib/message-dedup", () => ({
   createMessageDedup: async (fn: () => Promise<unknown>) => (mocks.dedup.lose ? null : fn()),
@@ -76,6 +80,7 @@ vi.mock("@/services/distribution", () => ({
 }));
 
 import { processWebchatInbound, webchatExternalId } from "@/lib/webchat/inbound";
+import { resetAutomationPrecedenceCache } from "@/services/ai/automation-precedence";
 import type { WebchatSessionRow } from "@/lib/webchat/session";
 
 function session(over: Partial<WebchatSessionRow> = {}): WebchatSessionRow {
@@ -102,6 +107,8 @@ const NOW = new Date("2026-10-17T12:00:00.000Z");
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetAutomationPrecedenceCache();
+  delete mocks.prismaBase.organizationSetting;
   mocks.dedup.lose = false;
   mocks.prisma.message.findFirst.mockResolvedValue(null);
   mocks.prisma.contact.findUnique.mockResolvedValue(null);
@@ -337,5 +344,49 @@ describe("processWebchatInbound", () => {
     expect(mocks.prisma.conversation.create).not.toHaveBeenCalled();
     expect(mocks.fireTrigger).not.toHaveBeenCalledWith("contact_created", expect.anything());
     expect(mocks.publishNewMessage).toHaveBeenCalledWith(expect.objectContaining({ assignedToId: "u-1" }));
+  });
+});
+
+describe("processWebchatInbound — precedência IA x automação", () => {
+  const send = () =>
+    processWebchatInbound({
+      organizationId: "org-1",
+      channelId: "ch-1",
+      session: session(),
+      clientMessageId: "cp",
+      content: "pergunta do visitante",
+      now: NOW,
+    });
+  const mode = (value: string) => {
+    mocks.prismaBase.organizationSetting = { findFirst: vi.fn(async () => ({ value })) };
+  };
+
+  it("padrão: gatilho sem política e IA abre turno", async () => {
+    await send();
+    const call = mocks.fireTrigger.mock.calls.find((c) => (c as unknown[])[0] === "message_received") as unknown[];
+    expect(call[1]).not.toHaveProperty("sendingPolicy");
+    expect(mocks.onAi).toHaveBeenCalledTimes(1);
+    expect(mocks.recordSkip).not.toHaveBeenCalled();
+  });
+
+  it("automation_first com automação de envio: IA cede e o motivo fica registrado", async () => {
+    mode("automation_first");
+    mocks.fireTrigger.mockImplementation((async (ev: string) =>
+      ev === "message_received" ? { enqueued: 1, sendingEnqueued: 1, suppressedSending: 0 } : undefined) as never);
+    await send();
+    expect(mocks.onAi).not.toHaveBeenCalled();
+    expect(mocks.recordSkip).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: "automation_precedence", conversationId: "conv-1", messageId: "msg-1" }),
+    );
+    expect(JSON.stringify(mocks.recordSkip.mock.calls)).not.toContain("pergunta do visitante");
+  });
+
+  it("automation_first com automação só de etiqueta: IA abre turno", async () => {
+    mode("automation_first");
+    mocks.fireTrigger.mockImplementation((async (ev: string) =>
+      ev === "message_received" ? { enqueued: 1, sendingEnqueued: 0, suppressedSending: 0 } : undefined) as never);
+    await send();
+    expect(mocks.onAi).toHaveBeenCalledTimes(1);
+    expect(mocks.recordSkip).not.toHaveBeenCalled();
   });
 });

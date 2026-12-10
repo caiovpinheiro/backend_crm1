@@ -121,6 +121,10 @@ O motor de agentes de IA é um runtime LLM multi-tenant acoplado ao CRM. Ele rec
 
 ## 4. Fluxos típicos
 
+### 4.0 Precedência IA x automação (`ai.automationPrecedence`)
+
+Chave por organização em `organization_settings`. Sem valor = `both` (IA e gatilho `message_received` seguem cada um por conta própria). `ai_first`: com agente de IA que vai responder, automações `message_received` com passo de envio (lista fechada em `MESSAGE_SENDING_STEP_TYPES`) não disparam; as de etiqueta/mover/atribuir seguem. `automation_first`: se uma automação com envio disparou, a IA não abre turno e `ai_inbound_skips` recebe `automation_precedence`. Vale igual em Meta, Baileys, Messenger/Instagram e webchat (`fireMessageReceivedWithPrecedence`). Código em `src/services/ai/automation-precedence.ts`.
+
 ### 4.1 Inbound normal (modo legado / AI_TURN_MANAGER=0)
 
 ```
