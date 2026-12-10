@@ -162,6 +162,9 @@ describe("trilha e operação", () => {
     expect(decisionOperationOf({ conversationProfile: "sales" })).toEqual({ key: "sales", basis: "explicit_profile" });
     expect(decisionOperationOf({})).toEqual({ key: "support", basis: "missing_profile_defaulted" });
     expect(decisionOperationOf(null)).toEqual({ key: "unresolved", basis: "unresolved" });
+    expect(decisionOperationOf({ conversationProfile: "retention", profileGuide: "Escute." })).toEqual({ key: "custom:retention", basis: "explicit_profile" });
+    expect(buildV2DecisionRecord(base({ facts: { decisionOperation: { key: "custom:retention", basis: "explicit_profile" } } }))).toMatchObject({ operation: "custom:retention", track: null });
+    expect(buildV2DecisionRecord(base({ facts: { decisionOperation: { key: "custom:Texto livre com espaço", basis: "explicit_profile" } } }))).toMatchObject({ operation: "unresolved", track: null });
     expect(buildV2DecisionRecord(base({ facts: { decisionOperation: { key: "collections", basis: "explicit_profile" } } }))).toMatchObject({ track: "B" });
     expect(buildV2DecisionRecord(base({ facts: { decisionOperation: { key: "support", basis: "missing_profile_defaulted" } } }))).toMatchObject({ track: "A", operationBasis: "missing_profile_defaulted" });
     expect(buildV2DecisionRecord(base({ facts: {} }))).toMatchObject({ track: null, operation: "unresolved", operationBasis: "unresolved" });
@@ -199,7 +202,8 @@ function assertNoFreeText(d: V2DecisionRecord) {
   one(["complete", "build_failed"], d.status, "status");
   one(["decision_point", "log_write"], d.decidedAtBasis, "decidedAtBasis");
   if (d.track !== null) one(["A", "B"], d.track, "track");
-  one(DECISION_OPERATIONS, d.operation, "operation");
+  if (d.operation.startsWith("custom:")) expect(d.operation).toMatch(/^custom:[a-z][a-z0-9_-]{1,39}$/);
+  else one(DECISION_OPERATIONS, d.operation, "operation");
   one(DECISION_OPERATION_BASES, d.operationBasis, "operationBasis");
   one(DECISION_DECIDED_BY, d.decidedBy, "decidedBy");
   if (d.handoffCause !== null) one(DECISION_HANDOFF_CAUSES, d.handoffCause, "handoffCause");

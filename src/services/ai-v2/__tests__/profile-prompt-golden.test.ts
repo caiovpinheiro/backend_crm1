@@ -88,7 +88,9 @@ const CASES: Array<[string, Partial<V2AgentConfig>]> = [
   ["support", { conversationProfile: "support" }],
   ["sales", { conversationProfile: "sales" }],
   ["collections", { conversationProfile: "collections" }],
-  ["aftercare", { conversationProfile: "aftercare" }],
+  ["aftercare com memória própria", { conversationProfile: "aftercare", personMemory: [{ key: "pedido", label: "Número do pedido" }] }],
+  ["collections com memória própria", { conversationProfile: "collections", personMemory: [{ key: "pedido", label: "Número do pedido" }] }],
+  ["aftercare sem memória (novo)", { conversationProfile: "aftercare" }],
   ["sales com memória própria e balões", { conversationProfile: "sales", personMemory: [{ key: "pedido", label: "Número do pedido" }], replyBubbles: "split" }],
 ];
 
@@ -127,6 +129,14 @@ describe("igualdade do prompt por perfil (golden da main)", () => {
   }
 
   const golden = JSON.parse(fs.readFileSync(GOLDEN, "utf8")) as Record<string, string>;
+  it("aftercare sem memória não promete memória; com memória mantém a frase", async () => {
+    const without = await promptOf({ conversationProfile: "aftercare" });
+    expect(without).not.toContain("não fazer repetir a história");
+    expect(without).toContain("acolha reclamação antes de resolver");
+    const withMemory = await promptOf({ conversationProfile: "aftercare", personMemory: [{ key: "pedido", label: "Número do pedido" }] });
+    expect(withMemory).toContain("não fazer repetir a história");
+  });
+
   for (const [name, o] of CASES) {
     it(`prompt igual ao da main: ${name}`, async () => {
       expect(sha(await promptOf(o))).toBe(golden[name]);

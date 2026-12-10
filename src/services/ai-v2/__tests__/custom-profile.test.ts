@@ -48,7 +48,7 @@ describe("perfil personalizado (configuração)", () => {
   });
 
   it("registro de decisão: população própria, não suporte", () => {
-    expect(decisionOperationOf(custom)).toEqual({ key: "custom", basis: "explicit_profile" });
+    expect(decisionOperationOf(custom)).toEqual({ key: `custom:${custom.conversationProfile}`, basis: "explicit_profile" });
     expect(decisionOperationOf({ conversationProfile: "retention" })).toEqual({ key: "support", basis: "missing_profile_defaulted" });
   });
 });
