@@ -8,24 +8,24 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 516 | 93 |
-| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 251 | 25 |
+| `src/` inteiro | 517 | 94 |
+| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 252 | 26 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
-| org_no_texto | 279 | 112 |
+| org_no_texto | 280 | 113 |
 | sem_org_no_texto | 119 | 76 |
 | catalogo_ou_ddl | 118 | 63 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 516 |
+| cru | 517 |
 
 | Método | Chamadas |
 |---|---|
 | $queryRaw | 173 |
 | $executeRawUnsafe | 159 |
-| $queryRawUnsafe | 144 |
+| $queryRawUnsafe | 145 |
 | $executeRaw | 40 |
 
 ### Fonte dos identificadores (consultas sem org no texto)
@@ -78,6 +78,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai-v2/agent-task.ts` | `withAgentTaskLock` | cru | — | só pg_advisory_xact_lock(hashtext($1)); não lê nem grava tabela de nenhuma organização. |
 | `src/services/ai-v2/agents.ts` | `loadV2AgentPublishSnapshot` | cru | `ai_agent_configs` | filtra a linha do agente por id e "organizationId" (parâmetros $1 e $2). |
 | `src/services/ai-v2/agents.ts` | `publishV2AgentVersion` | cru | `ai_agent_configs` | trava a linha do agente filtrando por id e "organizationId" (parâmetros $1 e $2). |
+| `src/services/ai-v2/decision-report.ts` | `getDecisionReport` | cru | `ai_simple_turn_logs` | chaves de decisão e de versão do log de turno de um agente, organização como parâmetro ligado ($1), sem texto |
 | `src/services/ai-v2/lineage-report.ts` | `getLineageReport` | cru | `agentId`, `ai_simple_turn_logs` | agregado por dia sobre chaves de linhagem do log de turno, organização como parâmetro ligado ($1), sem texto |
 | `src/services/ai-v2/publish-guard.ts` | `crossOrgReferenceFindings` | cru | — | a consulta é feita justamente para achar linha de OUTRA organização ("organizationId" IS DISTINCT FROM $2); só devolve id e tabela. |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | SET TRANSACTION READ ONLY, sem dado de cliente |
@@ -132,6 +133,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai-v2/agents.ts` | 4 | 3 | 1 | 0 | sim |
 | `src/services/ai-v2/audit.ts` | 5 | 2 | 3 | 0 | sim |
 | `src/services/ai-v2/config-review.ts` | 14 | 8 | 4 | 2 | sim |
+| `src/services/ai-v2/decision-report.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/ai-v2/ensure-schema.ts` | 18 | 0 | 0 | 18 | sim |
 | `src/services/ai-v2/feedback.ts` | 23 | 11 | 6 | 6 | sim |
 | `src/services/ai-v2/inactivity.ts` | 5 | 1 | 4 | 0 | sim |

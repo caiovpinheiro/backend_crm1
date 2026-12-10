@@ -4226,3 +4226,200 @@ describe("linhagem do turno (E1.1)", () => {
     expect(facts.loadedVersion).toMatchObject({ versionId: "ver-1-1", match: "exact" });
   });
 });
+
+describe("registro de decisão (E1.4)", () => {
+  const decisions: Array<Record<string, any>> = [];
+  const out = (o: Partial<V2LLMOutput>) => ({
+    output: {
+      reply: "Resposta.",
+      confirmed: null,
+      handoff: false,
+      concluded: false,
+      outOfScope: false,
+      sentiment: "neutral",
+      collected: {},
+      reason: "motivo",
+      actions: [],
+      ...o,
+    } as V2LLMOutput,
+    inputTokens: 10,
+    outputTokens: 5,
+    latencyMs: 100,
+    toolCalls: [],
+    governorStats: { totalCalls: 0, replays: 0, denials: 0, limitHit: false },
+  });
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    decisions.length = 0;
+    const { takeV2Facts } = await import("../trace");
+    const { buildV2DecisionRecordSafe } = await import("../decision-record");
+    // Igual à gravação real (log.ts): monta o registro com os fatos do turno e os argumentos do log.
+    mocks.logTurn.mockImplementation(async (args: any) => {
+      decisions.push(buildV2DecisionRecordSafe({ ...args, facts: takeV2Facts() ?? {} }) as Record<string, any>);
+    });
+    mocks.versionFindFirst.mockResolvedValue(null);
+    mocks.resolveAgent.mockResolvedValue({ userId: "user-1", agentConfigId: "agent-1", wasAssigned: false });
+    mocks.prismaConversationFindUnique.mockResolvedValue({ contactId: "contact-1", organizationId: "org-1" });
+    mocks.loadBridge.mockResolvedValue({ variables: {} });
+    mocks.mapBridgeVars.mockReturnValue({});
+    mocks.executeActions.mockImplementation(async (actions: Array<{ type: string }>) => ({ results: actions.map((a) => ({ action: a, ok: true })), anyHandoff: false, anyClose: false }));
+    mocks.sendText.mockResolvedValue({ sent: true });
+    mocks.simpleHandoff.mockResolvedValue(undefined);
+    mocks.upsertState.mockResolvedValue(undefined);
+    mocks.attendanceEnabled.mockResolvedValue(true);
+    mocks.findInherited.mockResolvedValue(null);
+    mocks.writeSummary.mockResolvedValue(null);
+    mocks.loadPriorSummary.mockResolvedValue(null);
+    mocks.appliedRules.mockResolvedValue(new Set());
+    mocks.updateRunningSummary.mockResolvedValue(null);
+    mocks.messageFindMany.mockResolvedValue([]);
+    mocks.getState.mockResolvedValue(makeState("active"));
+    mocks.loadContext.mockResolvedValue({ contact: { name: "Pessoa" }, deals: [{ id: "deal-1" }], selectedDeal: { id: "deal-1" }, dealId: "deal-1" });
+  });
+
+  const run = async (text: string) => {
+    const { processV2Turn } = await import("../engine");
+    return processV2Turn({ conversationId: "conv-1", channel: "meta", userMessage: text });
+  };
+  const themed = (allowedTools: string[]) =>
+    baseConfig({
+      themes: [{ id: "tema-1", name: "Tema", instructions: "x", when: ["produto"], examples: [], allowedTools, allowedKnowledgeDocIds: [], allowedMessageModelIds: [], knowledgeDocIds: [], messageModelIds: [] } as any],
+    });
+
+  it("caminho do modelo: elegíveis, ação descartada com código e camada, escolha depois da política, propensão desconhecida", async () => {
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: themed(["add_tag"]), active: true, organizationId: "org-1" });
+    mocks.getState.mockResolvedValue({ ...makeState("active"), themeId: "tema-1" });
+    mocks.callLLM.mockResolvedValue(out({ reply: "Vou registrar.", actions: [{ type: "add_tag", tag: "x" }, { type: "send_product", productId: "p1" }] as any }));
+
+    const result = await run("quero o produto");
+
+    const d = decisions.at(-1)!;
+    expect(result.sentReply).toBe("Vou registrar.");
+    expect(d.status).toBe("complete");
+    expect(d.decidedBy).toBe("model");
+    expect(d.modelInfluenced).toBe(true);
+    expect(d.propensity).toEqual({ kind: "unknown", value: null });
+    expect(d.eligible.actions).toEqual(expect.arrayContaining(["add_tag", "close_conversation", "handoff"]));
+    expect(d.eligible.actions).not.toContain("send_product");
+    expect(d.eligible.strategies).toEqual(["reply", "handoff", "close"]);
+    expect(d.discarded).toEqual([{ kind: "action", type: "send_product", reason: "tool_not_allowed", layer: "config_policy" }]);
+    expect(d.chosen).toEqual({ strategy: "reply", actions: ["add_tag"] });
+    expect(d.execution).toEqual({ failedActions: [] });
+    expect(d.decidedAtBasis).toBe("decision_point");
+    expect(d.track).toBe("A");
+    expect(d.operation).toBe("support");
+    expect(d.operationBasis).toBe("missing_profile_defaulted");
+    expect(d.observations.map((o: any) => `${o.key}:${o.origin}`)).toEqual(expect.arrayContaining(["crm_contact:fact", "crm_deal:fact", "model_assessment:hypothesis"]));
+  });
+
+  it("ação escolhida que falha na execução continua escolhida; a falha vai para execution", async () => {
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: themed(["add_tag"]), active: true, organizationId: "org-1" });
+    mocks.getState.mockResolvedValue({ ...makeState("active"), themeId: "tema-1" });
+    mocks.executeActions.mockImplementation(async (actions: Array<{ type: string }>) => ({ results: actions.map((a) => ({ action: a, ok: false, error: "integração fora" })), anyHandoff: false, anyClose: false }));
+    mocks.callLLM.mockResolvedValue(out({ reply: "Feito.", actions: [{ type: "add_tag", tag: "x" }] as any }));
+
+    await run("marca aí");
+
+    const d = decisions.at(-1)!;
+    expect(d.chosen.actions).toEqual(["add_tag"]);
+    expect(d.execution.failedActions).toEqual(["add_tag"]);
+  });
+
+  it("modelo pede transferência e o motor desfaz (cliente confuso): descarte de estratégia registrado, propensão desconhecida", async () => {
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: baseConfig(), active: true, organizationId: "org-1" });
+    mocks.callLLM.mockResolvedValue(out({ reply: "Vou transferir.", handoff: true }));
+
+    const result = await run("não entendi");
+
+    const d = decisions.at(-1)!;
+    expect(result.handoff).toBe(false);
+    expect(d.chosen.strategy).toBe("reply");
+    expect(d.discarded).toContainEqual({ kind: "strategy", type: "handoff", reason: "confusion_rephrase", layer: "engine_policy" });
+    expect(d.decidedBy).toBe("model");
+    expect(d.modelInfluenced).toBe(true);
+    expect(d.propensity.kind).toBe("unknown");
+  });
+
+  it("sentimento por palavras-chave força a transferência: política do motor, determinística, com a observação", async () => {
+    const config = baseConfig({ sentiment: { enabled: true, threshold: "any", action: "handoff" } } as Partial<V2AgentConfig>);
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true, organizationId: "org-1" });
+    mocks.callLLM.mockResolvedValue(out({ reply: "Seu pedido saiu hoje." }));
+
+    const result = await run("isso está péssimo");
+
+    const d = decisions.at(-1)!;
+    expect(result.handoff).toBe(true);
+    expect(d.handoffCause).toBe("sentiment");
+    expect(d.decidedBy).toBe("engine_policy");
+    expect(d.modelInfluenced).toBe(false);
+    expect(d.propensity).toEqual({ kind: "deterministic", value: 1 });
+    expect(d.observations).toContainEqual({ key: "sentiment", origin: "inference", source: "keywords", independentOfReply: true, ref: "angry" });
+    // A resposta que o modelo propôs foi trocada pela transferência: fica como descarte de estratégia.
+    expect(d.discarded).toContainEqual({ kind: "strategy", type: "reply", reason: "sentiment_handoff", layer: "engine_policy" });
+  });
+
+  it("detecção de sentimento desligada não grava observação de sentimento", async () => {
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: baseConfig(), active: true, organizationId: "org-1" });
+    mocks.callLLM.mockResolvedValue(out({ reply: "Ok." }));
+    await run("isso está péssimo");
+    expect(decisions.at(-1)!.observations.map((o: any) => o.key)).not.toContain("sentiment");
+  });
+
+  it("regra configurada sem modelo: decidida pela regra, determinística, elegíveis não avaliados", async () => {
+    const config = baseConfig({
+      rules: [{ id: "regra-vip", name: "VIP", order: 1, conditions: [{ type: "contact_tag", values: ["VIP"] }], actions: [{ type: "send_message", message: "Atendimento VIP." }] } as any],
+    });
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true, organizationId: "org-1" });
+    mocks.loadContext.mockResolvedValue({ contact: { Nome: "Pessoa" }, contactRaw: { name: "Pessoa", tags: ["VIP"] }, deals: [], selectedDeal: null, dealId: undefined });
+
+    await run("Oi");
+
+    expect(mocks.callLLM).not.toHaveBeenCalled();
+    const d = decisions.at(-1)!;
+    expect(d.decidedBy).toBe("rule");
+    expect(d.appliedRuleId).toBe("regra-vip");
+    expect(d.propensity).toEqual({ kind: "deterministic", value: 1 });
+    expect(d.eligible).toBeNull();
+    expect(d.modelInfluenced).toBe(false);
+    expect(d.decidedAtBasis).toBe("log_write");
+  });
+
+  it("perfil de venda declarado vai para a trilha B com base explícita", async () => {
+    const config = baseConfig({ conversationProfile: "sales" } as Partial<V2AgentConfig>);
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true, organizationId: "org-1" });
+    mocks.callLLM.mockResolvedValue(out({ reply: "Claro." }));
+    await run("quero saber mais");
+    expect(decisions.at(-1)).toMatchObject({ track: "B", operation: "sales", operationBasis: "explicit_profile" });
+  });
+
+  it("o registro não muda o turno: mesma resposta, mesmas ações e mesma transferência com ou sem as anotações", async () => {
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: themed(["add_tag"]), active: true, organizationId: "org-1" });
+    mocks.getState.mockResolvedValue({ ...makeState("active"), themeId: "tema-1" });
+    mocks.callLLM.mockResolvedValue(out({ reply: "Vou registrar.", actions: [{ type: "add_tag", tag: "x" }, { type: "send_product", productId: "p1" }] as any }));
+    const first = await run("quero o produto");
+    const sentFirst = mocks.sendText.mock.calls.map((c) => c[0].text);
+    const execFirst = mocks.executeActions.mock.calls.map((c) => c[0]);
+
+    // Mesmo turno com as anotações do registro neutralizadas.
+    const rec = await import("../decision-record");
+    const spies = [
+      vi.spyOn(rec, "noteDecisionDiscard").mockImplementation(() => undefined),
+      vi.spyOn(rec, "noteDecisionEligible").mockImplementation(() => undefined),
+      vi.spyOn(rec, "noteDecisionMoment").mockImplementation(() => undefined),
+      vi.spyOn(rec, "noteDecisionObservation").mockImplementation(() => undefined),
+      vi.spyOn(rec, "noteDecisionOperation").mockImplementation(() => undefined),
+    ];
+    mocks.sendText.mockClear();
+    mocks.executeActions.mockClear();
+    const second = await run("quero o produto");
+    spies.forEach((s) => s.mockRestore());
+
+    // As anotações foram mesmo neutralizadas no segundo turno.
+    expect(decisions.at(0)!.eligible).not.toBeNull();
+    expect(decisions.at(-1)!.eligible).toBeNull();
+    expect(second).toEqual(first);
+    expect(mocks.sendText.mock.calls.map((c) => c[0].text)).toEqual(sentFirst);
+    expect(mocks.executeActions.mock.calls.map((c) => c[0])).toEqual(execFirst);
+  });
+});
