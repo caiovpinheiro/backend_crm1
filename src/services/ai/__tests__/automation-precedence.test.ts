@@ -94,6 +94,11 @@ describe("política de precedência", () => {
   const VALID: Record<string, Record<string, unknown>> = {
     send_whatsapp_message: { content: "oi" },
     question: { content: "oi?" },
+    send_whatsapp_template: { templateName: "t" },
+    send_whatsapp_media: { mediaUrl: "https://x/y.png" },
+    send_whatsapp_interactive: { body: "b", buttons: [{ id: "1", title: "ok" }] },
+    send_whatsapp_list: { body: "b" },
+    send_whatsapp_flow: { templateName: "f" },
     add_tag: { tagName: "t" },
     set_variable: { name: "v" },
     create_conversation_note: { content: "n" },
@@ -137,23 +142,29 @@ describe("política de precedência", () => {
     expect(hasImmediateSend([st("a", "add_tag", { nextStepId: "b" }), st("b", "add_tag", { nextStepId: "a" })])).toBe(false);
   });
 
-  it("hasImmediateSend: passos que abortam por padrão não são passagem", () => {
+  it("hasImmediateSend: passos que podem abortar não são passagem", () => {
     const s = st("s", SEND);
-    expect(hasImmediateSend([st("m", "move_stage", { stageId: "x" }), s])).toBe(false);
-    expect(hasImmediateSend([st("m", "move_to_stage", { stageId: "x", continueIfNoDeal: true }), s])).toBe(true);
-    expect(hasImmediateSend([st("m", "move_stage", { continueIfNoDeal: true }), s])).toBe(false);
-    expect(hasImmediateSend([st("u", "update_field", { entity: "deal", field: "title" }), s])).toBe(false);
-    expect(hasImmediateSend([st("u", "update_field", { entity: "contact", field: "name" }), s])).toBe(true);
-    expect(hasImmediateSend([st("u", "update_field", { field: "name" }), s])).toBe(true);
+    // etapa com campos obrigatórios ou apagada aborta: move_stage fica fora da passagem
+    expect(hasImmediateSend([st("m", "move_stage", { stageId: "x", continueIfNoDeal: true }), s])).toBe(false);
+    expect(hasImmediateSend([st("m", "move_to_stage", { stageId: "x", continueIfNoDeal: true }), s])).toBe(false);
+    // usuário apagado aborta: create_activity fora da passagem
+    expect(hasImmediateSend([st("c", "create_activity", { title: "t", userId: "u1" }), s])).toBe(false);
+    expect(hasImmediateSend([st("u", "update_field", { entity: "deal", field: "title", value: "x" }), s])).toBe(false);
+    expect(hasImmediateSend([st("u", "update_field", { entity: "contact", field: "name", value: "x" }), s])).toBe(true);
+    expect(hasImmediateSend([st("u", "update_field", { field: "name", value: "x" }), s])).toBe(true);
+    expect(hasImmediateSend([st("u", "update_field", { field: "email", value: null }), s])).toBe(true);
+    expect(hasImmediateSend([st("u", "update_field", { field: "lifecycleStage", value: "LEAD" }), s])).toBe(true);
+    expect(hasImmediateSend([st("u", "update_field", { field: "lifecycleStage", value: "xx" }), s])).toBe(false);
+    // campo personalizado (pode ter sido apagado) ou sem valor: não conta
+    expect(hasImmediateSend([st("u", "update_field", { field: "campo_apagado", value: "x" }), s])).toBe(false);
+    expect(hasImmediateSend([st("u", "update_field", { field: "name" }), s])).toBe(false);
     expect(hasImmediateSend([st("u", "update_field", { entity: "contact" }), s])).toBe(false);
-    expect(hasImmediateSend([st("c", "create_activity", { title: "t" }), s])).toBe(false);
-    expect(hasImmediateSend([st("c", "create_activity", { title: "t", userId: "u1" }), s])).toBe(true);
   });
 
   it("hasImmediateSend: envio que o executor não entrega não conta", () => {
     const only = (t: string) => st("s", t, { channelScope: "selected", channelIds: ["A"] });
-    for (const t of ["send_whatsapp_message", "send_whatsapp_template", "send_whatsapp_media", "send_whatsapp_interactive", "send_whatsapp_list", "send_whatsapp_flow", "send_product", "question"]) {
-      const step = t === "question" ? { ...only(t), config: { ...only(t).config, content: "oi" } } : only(t);
+    for (const t of ["send_whatsapp_message", "send_whatsapp_template", "send_whatsapp_media", "send_whatsapp_interactive", "send_whatsapp_list", "send_whatsapp_flow", "question"]) {
+      const step = only(t);
       expect(hasImmediateSend([step], { conversationChannelId: "B" })).toBe(false);
       expect(hasImmediateSend([step], { conversationChannelId: "A" })).toBe(true);
       expect(hasImmediateSend([step])).toBe(true);
@@ -162,6 +173,24 @@ describe("política de precedência", () => {
     expect(hasImmediateSend([bare("q", "question")])).toBe(false);
     expect(hasImmediateSend([{ id: "q", type: "question", config: { content: "  " } }])).toBe(false);
     expect(hasImmediateSend([{ id: "q", type: "question", config: { message: "oi" } }])).toBe(true);
+    // `content` vazio tem prioridade sobre `message` (o executor usa `??`)
+    expect(hasImmediateSend([{ id: "q", type: "question", config: { content: "", message: "oi" } }])).toBe(false);
+  });
+
+  it("hasImmediateSend: envio sem campo obrigatório, para outro número ou sem texto fixo não conta", () => {
+    for (const t of ["send_whatsapp_media", "send_whatsapp_interactive", "send_whatsapp_list", "send_whatsapp_template", "send_whatsapp_flow", "send_product"]) {
+      expect(hasImmediateSend([bare("s", t)])).toBe(false);
+    }
+    expect(hasImmediateSend([st("s", "send_whatsapp_interactive", { buttons: [] })])).toBe(false);
+    expect(hasImmediateSend([st("s", "send_product", { productId: "p" })])).toBe(false);
+    for (const t of ["send_whatsapp_template", "send_whatsapp_media", "send_whatsapp_interactive", "send_whatsapp_list", "send_whatsapp_flow"]) {
+      expect(hasImmediateSend([st("s", t)])).toBe(true);
+      expect(hasImmediateSend([st("s", t, { phone: "5511999999999" })])).toBe(false);
+      expect(hasImmediateSend([st("s", t, { recipient: "x" })])).toBe(false);
+    }
+    expect(hasImmediateSend([st("s", SEND, { content: "{{lastResponse}}" })])).toBe(false);
+    expect(hasImmediateSend([st("s", SEND, { content: "oi {{contact.name}}" })])).toBe(true);
+    expect(hasImmediateSend([st("a", "create_conversation_note", { content: "{{lastResponse}}" }), st("s", SEND)])).toBe(false);
   });
 
   it("hasImmediateSend: passagem/envio com configuração que o executor rejeita não conta", () => {

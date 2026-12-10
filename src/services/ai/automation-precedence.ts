@@ -102,17 +102,16 @@ export async function readAutomationPrecedence(organizationId: string | null | u
  * (condição, horário, atraso, espera, ramificação, transferência, desvio...) encerra a
  * busca: dali em diante o envio não é garantido nesta mensagem.
  * Alguns abortam o fluxo por padrão; ver `passThroughNeverAborts`.
+ * Ficam de fora `move_stage`/`move_to_stage` (etapa com campos obrigatórios ou apagada
+ * aborta) e `create_activity` (usuário apagado aborta): não dá para garantir só pela config.
  */
 export const IMMEDIATE_PASS_THROUGH_STEP_TYPES: readonly string[] = [
   "add_tag",
   "remove_tag",
   "update_field",
   "update_lead_score",
-  "create_activity",
   "create_conversation_note",
   "set_variable",
-  "move_stage",
-  "move_to_stage",
 ];
 
 export type PrecedenceStep = { id: string; type: string; config?: unknown };
@@ -127,50 +126,81 @@ function nonEmptyString(v: unknown): boolean {
 }
 
 /**
- * O passo de passagem, com esta configuração, segue adiante mesmo sem negócio/usuário?
- * Espelha os `throw` do executor: `move_stage` sem negócio aborta salvo `continueIfNoDeal`;
- * `update_field` de negócio sem negócio aborta (campo de contato não); `create_activity`
- * sem usuário definido depende de achar outro usuário. Dúvida = não conta (a IA responde).
- */
-/**
  * O passo de envio, neste canal, entrega de fato? Espelha o executor: `question` sem texto só
  * pausa (não envia); passo restrito a outros canais lança em `resolveOutboundChannelId`.
  * Dúvida = não conta.
  */
 function sendStepDelivers(step: PrecedenceStep, conversationChannelId: string | null | undefined): boolean {
   const cfg = cfgOf(step);
-  if (step.type === "question" && !nonEmptyString(cfg.content) && !nonEmptyString(cfg.message)) return false;
-  if (step.type === "send_whatsapp_message") {
-    // Sem texto o executor lança; com `phone` próprio envia a outro número, não ao cliente.
-    if (!nonEmptyString(cfg.content) || nonEmptyString(cfg.phone)) return false;
+  // Número ou destinatário próprio: o executor envia a outro (ex.: aviso ao vendedor), não ao cliente.
+  if (nonEmptyString(cfg.phone) || nonEmptyString(cfg.recipient)) return false;
+  switch (step.type) {
+    case "question": {
+      // `content` string (mesmo vazia) tem prioridade sobre `message`, como `readString(content) ?? readString(message)`.
+      const text = typeof cfg.content === "string" ? cfg.content : cfg.message;
+      if (!hasLiteralText(text)) return false;
+      break;
+    }
+    case "send_whatsapp_message":
+      if (!hasLiteralText(cfg.content)) return false;
+      break;
+    case "send_whatsapp_media":
+      if (!nonEmptyString(cfg.mediaUrl)) return false;
+      break;
+    case "send_whatsapp_interactive":
+      if (!nonEmptyString(cfg.body) || !Array.isArray(cfg.buttons) || cfg.buttons.length === 0) return false;
+      break;
+    case "send_whatsapp_list":
+      if (!nonEmptyString(cfg.body)) return false;
+      break;
+    case "send_whatsapp_template":
+      if (!nonEmptyString(cfg.templateName)) return false;
+      break;
+    case "send_whatsapp_flow":
+      if (!nonEmptyString(cfg.templateName) && !nonEmptyString(cfg.flowDefinitionId)) return false;
+      break;
+    default:
+      // `send_product` e desconhecidos: produto apagado lança e não dá para checar aqui. Dúvida = não conta.
+      return false;
   }
   const allowed = readStepAllowedChannelIds(cfg);
   if (allowed && conversationChannelId && !allowed.includes(conversationChannelId)) return false;
   return true;
 }
 
-const ACTIVITY_TYPE_VALUES: readonly string[] = ["CALL", "EMAIL", "MEETING", "TASK", "NOTE", "WHATSAPP", "OTHER"];
+/** Há texto fixo fora dos `{{…}}`? Texto só de variável pode ficar vazio na interpolação e o executor lança. */
+function hasLiteralText(v: unknown): boolean {
+  return typeof v === "string" && v.replace(/\{\{[\s\S]*?\}\}/g, "").trim() !== "";
+}
 
+/** Campos padrão do contato que o `update_field` grava sem depender de campo personalizado. */
+const CONTACT_STRING_FIELDS: readonly string[] = ["name", "email", "phone", "source"];
+const LIFECYCLE_STAGE_VALUES: readonly string[] = ["SUBSCRIBER", "LEAD", "MQL", "SQL", "OPPORTUNITY", "CUSTOMER", "EVANGELIST", "OTHER"];
+
+/**
+ * O passo de passagem, com esta configuração, segue adiante mesmo sem negócio/usuário?
+ * Espelha os `throw` do executor. `update_field` só de contato, com campo padrão e valor
+ * válido (campo personalizado pode ter sido apagado e lança); `create_conversation_note`
+ * precisa de texto fixo. Dúvida = não conta (a IA responde).
+ */
 function passThroughNeverAborts(step: PrecedenceStep): boolean {
   const cfg = cfgOf(step);
   switch (step.type) {
-    case "move_stage":
-    case "move_to_stage":
-      return cfg.continueIfNoDeal === true && (nonEmptyString(cfg.stageId) || nonEmptyString(cfg.value));
     case "update_field": {
       const entity = typeof cfg.entity === "string" && cfg.entity ? cfg.entity : "contact";
-      return entity !== "deal" && nonEmptyString(cfg.field);
-    }
-    case "create_activity": {
-      const type = typeof cfg.type === "string" && cfg.type.trim() ? cfg.type.trim() : "TASK";
-      return nonEmptyString(cfg.userId) && nonEmptyString(cfg.title) && ACTIVITY_TYPE_VALUES.includes(type);
+      if (entity !== "contact" || typeof cfg.field !== "string") return false;
+      if (CONTACT_STRING_FIELDS.includes(cfg.field)) {
+        return typeof cfg.value === "string" || (cfg.field !== "name" && cfg.value === null);
+      }
+      if (cfg.field === "lifecycleStage") return typeof cfg.value === "string" && LIFECYCLE_STAGE_VALUES.includes(cfg.value);
+      return false;
     }
     case "add_tag":
       return nonEmptyString(cfg.tagId) || nonEmptyString(cfg.tagName);
     case "set_variable":
       return nonEmptyString(cfg["name"]) || nonEmptyString(cfg["variableName"]);
     case "create_conversation_note":
-      return nonEmptyString(cfg.content);
+      return hasLiteralText(cfg.content);
     default:
       return true;
   }
