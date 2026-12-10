@@ -3000,7 +3000,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // quase toda resposta assim, e o limite transferia conversa de venda.
   // A reserva da conferência (resposta cortada que não ficou de pé) não é
   // troca sem avanço: não conta para o limite nem transfere por ele.
-  const conferenceReserve = (peekV2Fact("verification") as { fragmentDiscarded?: boolean } | undefined)?.fragmentDiscarded === true;
+  const conferenceFact = peekV2Fact("verification") as { fragmentDiscarded?: boolean; onlyFallback?: boolean } | undefined;
+  const conferenceReserve = conferenceFact?.fragmentDiscarded === true || conferenceFact?.onlyFallback === true;
   const probingOnly =
     !anyHandoff && !anyClose && !stopLimits.blocksReply && replyText.trim().length > 0 && !conferenceReserve &&
     (askOptions.length > 0 || coreReply.trimEnd().endsWith("?")) &&

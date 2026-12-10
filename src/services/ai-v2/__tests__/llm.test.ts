@@ -1324,6 +1324,29 @@ describe("escopo e repetição", () => {
     expect(r.output.handoff).toBe(false);
   });
 
+  it("reescrita pelo modelo deixa fragmento: o passo final com a oração marcada não volta nem duplica", async () => {
+    const original = "Boa pergunta! No boleto a compensação é imediata, mas o cartão leva dois dias; isso te ajuda?";
+    let checks = 0;
+    (generateWithTools as ReturnType<typeof vi.fn>).mockImplementation(async (a: { system?: string; tools?: unknown }) => {
+      if (String(a.system).includes("sustentada pelas fontes")) {
+        checks += 1;
+        return makeLLMResponse(checks <= 2 ? '{"unsupported": ["a compensação é imediata"]}' : '{"unsupported": []}');
+      }
+      if (!String(a.system).includes("# REVISÃO")) return makeLLMResponse(JSON.stringify({ reply: original, actions: [] }));
+      if (String(a.system).includes("# REVISÃO")) return makeLLMResponse(JSON.stringify({ reply: "Boa pergunta! Não tenho o prazo do boleto aqui, mas; isso te ajuda.", actions: [] }));
+      return makeLLMResponse('{"unsupported": []}');
+    });
+    const r = await runWithV2Trace(() => callV2LLM({
+      agentId: "agent-1", config: baseConfig({ groundingCheck: "model" } as Partial<V2AgentConfig>),
+      context: { contact: null, deals: [], selectedDeal: null, fields: baseConfig().contextFields },
+      userMessage: "e o boleto, compensa na hora?", stage: "active",
+    }));
+    expect(r.output.reply).not.toContain("compensação é imediata");
+    expect(r.output.reply.match(/isso te ajuda/gi)?.length ?? 0).toBeLessThanOrEqual(1);
+    expect(r.output.reply).not.toMatch(/mas;/);
+    expect(r.output.reply).toBe("Boa pergunta! Não tenho o prazo do boleto aqui; isso te ajuda.");
+  });
+
   it("link citado fora dos trechos lidos: achado num material liberado ou em domínio liberado, não é barrado", async () => {
     (knowledgeChunksContaining as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
       { docId: "d1", docTitle: "Acesso ao painel", content: "Para entrar, use o endereço https://painel.exemplo.com/entrar com o seu e-mail cadastrado." },

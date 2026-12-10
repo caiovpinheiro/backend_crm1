@@ -25,7 +25,7 @@ const CONTINUATION_START = /^(?:se|caso|depois|em seguida|ent[ãa]o|assim|tamb[�
 const LIST_ITEM = /^\s*(?:\d+[.)]|\d️?⃣|(?:passo|etapa)\s+\d+\s*[:.)-]|[-•*▪➡👉✅📌]️?)\s*/iu;
 const URL_RE = /https?:\/\/[^\s"'<>)\]]+/g;
 /** Fim de frase, ou link seguido de espaço e maiúscula (link não termina com ponto). */
-const SENTENCE_BOUNDARY = /(?<=[.!?])\s+|(?<=https?:\/\/[^\s]+)\s+(?=\p{Lu})/u;
+const SENTENCE_BOUNDARY = /(?<=[.!?])(?<!(?:^|[^\p{L}])(?:[Ss]rs?|[Ss]ra|[Ss]rta|[Dd]ra?|[Pp]rofa?|[Aa]v|[Ee]xmo|[Ee]xma)\.)\s+|(?<=https?:\/\/[^\s]+)\s+(?=\p{Lu})/u;
 /** Oração de causa no começo ("Como ele é necessário para seguir, …"). */
 const CAUSAL_START = /^(?:como|j[áa] que|uma vez que|visto que|dado que|pois|porque)\s+/i;
 /** Oração que sozinha não é frase: finalidade, condição, tempo ("Para o primeiro acesso, …"). */

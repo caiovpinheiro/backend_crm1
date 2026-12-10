@@ -87,3 +87,8 @@ describe("falsos positivos da normalização", () => {
   });
 });
 
+describe("abreviação não quebra a frase", () => {
+  it("\"Sr.\" não é fim de frase no dedupe", () => {
+    expect(tidyTrimmedReply("Sr. João vai te atender. Sr. João vai te atender amanhã.")).toBe("Sr. João vai te atender amanhã.");
+  });
+});

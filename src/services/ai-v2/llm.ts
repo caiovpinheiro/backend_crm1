@@ -1773,6 +1773,8 @@ export async function callV2LLM(args: {
   const fallbackOutputs = new WeakSet<object>();
   /** Novas tentativas da política `regenerate_once` neste turno (teto: 1). */
   let policyRegenerations = 0;
+  /** Textos que a conferência marcou como sem fonte (não o rótulo): o passo final colado de volta não pode trazê-los. */
+  const conferenceFlagged: string[] = [];
   const prefetchCalls: Array<{ toolName: string; args: unknown; result: unknown }> = prefetch.chunks.length > 0
     ? [{ toolName: "knowledge_search", args: { query: prefetch.query, prefetch: true }, result: { query: prefetch.query, chunks: prefetch.chunks } }]
     : [];
@@ -2473,6 +2475,7 @@ export async function callV2LLM(args: {
       traceStep("verificação", `Tempo verbal corrigido: ${t.why}`);
     }
     let output = r.output;
+    conferenceFlagged.length = 0;
     let flags = unsupportedOf(output.reply, output.reason);
     // A checagem por modelo já leu as frases que sobram? Depois dela, o
     // corte não precisa de nova checagem (só das regras fixas).
@@ -2482,6 +2485,7 @@ export async function callV2LLM(args: {
       modelChecked = true;
     }
     if (flags.length === 0) return;
+    conferenceFlagged.push(...textsOf(flags));
     const firstLabels = labelsOf(flags);
     const firstList = firstLabels.join(", ");
     noteV2Fact("verification", { unsupported: firstLabels, rewritten: false, forcedHandoff: false });
@@ -2597,6 +2601,7 @@ export async function callV2LLM(args: {
       removedTexts.push(...trimmed.removed);
       output = candidate;
       flags = still;
+      conferenceFlagged.push(...textsOf(still));
     }
     if (flags.length === 0) {
       noteVerification({ unsupported: firstLabels, rewritten: true, trimmed: removedTexts, forcedHandoff: false });
@@ -2976,11 +2981,26 @@ export async function callV2LLM(args: {
         // escondia o fragmento.
         const closing = closingStepOf(replyBefore);
         const vNow = peekV2Fact("verification") as { unsupported?: string[]; trimmed?: string[]; onlyFallback?: boolean; replyCleared?: boolean } | undefined;
-        const flagged = [...(vNow?.trimmed ?? []), ...(vNow?.unsupported ?? [])].map((t) => t.replace(/^"|"$/g, "").replace(/\s*\(.*\)\s*$/, "").trim()).filter(Boolean);
-        const closingFlagged = closing && flagged.some((f) => closing.includes(f) || f.includes(closing));
-        if (closing && !closingFlagged && r.output.reply.trim() && !vNow?.onlyFallback && !vNow?.replyCleared && !endsWithStep(r.output.reply)) {
-          r.output.reply = `${r.output.reply.trim()} ${closing}`.trim();
-          traceStep("verificação", `A conferência tinha tirado o passo final — volta: "${closing}"`);
+        // Rótulo '"X" (afirmação…)': o parêntese sai antes das aspas.
+        const flagged = [
+          ...conferenceFlagged,
+          ...[...(vNow?.trimmed ?? []), ...(vNow?.unsupported ?? [])].map((t) => t.replace(/\s*\([^()]*\)\s*$/, "").trim().replace(/^"+|"+$/g, "").trim()),
+        ].filter(Boolean);
+        const foldStep = (t: string) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{N}$%]+/gu, " ").trim();
+        const closingFold = closing ? foldStep(closing) : "";
+        const closingFlagged = !!closing && flagged.some((f) => {
+          const ff = foldStep(f);
+          return !!ff && (closingFold.includes(ff) || ff.includes(closingFold));
+        });
+        const closingCovered = !!closing && closingFold.length > 0 && foldStep(r.output.reply).includes(closingFold);
+        if (closing && !closingFlagged && !closingCovered && r.output.reply.trim() && !vNow?.onlyFallback && !vNow?.replyCleared && !endsWithStep(r.output.reply)) {
+          // Depois da recolagem, repetição e fragmento são checados de novo.
+          let joined = `${r.output.reply.trim()} ${closing}`.trim();
+          if (conferenceCut) joined = tidyTrimmedReply(joined);
+          if (isUsableReply(joined, replyBefore)) {
+            r.output.reply = joined;
+            traceStep("verificação", `A conferência tinha tirado o passo final — volta: "${closing}"`);
+          }
         }
       }
       // "Por que respondeu isso?" descrevia a resposta do modelo antes da
