@@ -43,6 +43,14 @@ export const WAIT_CACHE_TTL_SEC = 45;
 /** Tempo máximo para consultar; passou disso, transfere sem previsão. */
 export const WAIT_QUERY_TIMEOUT_MS = 800;
 
+/** A oferta só vale por este tempo: depois, "2" ou "Chamar depois" voltam a ser texto comum. */
+export const WAIT_OFFER_TTL_MS = 12 * 60 * 60 * 1000;
+
+export function waitOfferFresh(offer: { at: string }, now: Date = new Date()): boolean {
+  const t = Date.parse(offer.at);
+  return Number.isFinite(t) && now.getTime() - t < WAIT_OFFER_TTL_MS;
+}
+
 export interface WaitEstimatePolicy {
   mode: Exclude<WaitEstimateMode, "off">;
   thresholdMinutes: number;
@@ -172,7 +180,9 @@ export function rangeLabel(minutes: number, maxMinutes: number, overMax = false)
     return `entre ${lower} e ${lower + 10} min`;
   }
   const lower = Math.floor(m / 30) * 30;
-  return `entre ${lower} e ${lower + 30} min`;
+  const upper = Math.min(lower + 30, maxMinutes);
+  // Sem faixa acima do teto: no limite exato vira "cerca de".
+  return upper > lower ? `entre ${lower} e ${upper} min` : `cerca de ${maxMinutes} min`;
 }
 
 export function computeEstimate(
@@ -396,18 +406,20 @@ export async function defaultWaitEstimateDeps(organizationId: string, config: V2
   }
 
   async function pendingInDepartment(departmentId: string): Promise<string[]> {
+    // Primeiro as conversas abertas do departamento, depois as pendências delas:
+    // a pendência não tem relação com a conversa, e cortar a org inteira antes subconta.
+    const inDept: Array<{ id: string }> = await p.conversation.findMany({
+      where: { organizationId, departmentId, status: "OPEN" },
+      select: { id: true },
+      take: WAIT_QUEUE_CAP,
+    });
+    if (inDept.length === 0) return [];
     const pending: Array<{ conversationId: string | null }> = await p.distributionPending.findMany({
-      where: { organizationId, status: "PENDING", conversationId: { not: null } },
+      where: { organizationId, status: "PENDING", conversationId: { in: inDept.map((c) => c.id) } },
       select: { conversationId: true },
       take: WAIT_QUEUE_CAP,
     });
-    const ids = pending.map((r) => r.conversationId).filter((x): x is string => !!x);
-    if (ids.length === 0) return [];
-    const inDept: Array<{ id: string }> = await p.conversation.findMany({
-      where: { organizationId, id: { in: ids }, departmentId, status: "OPEN" },
-      select: { id: true },
-    });
-    return inDept.map((c) => c.id);
+    return pending.map((r) => r.conversationId).filter((x): x is string => !!x);
   }
 
   /** Respostas humanas depois de cada distribuição bem-sucedida no destino. Devolve os atrasos em ms. */
@@ -443,7 +455,7 @@ export async function defaultWaitEstimateDeps(organizationId: string, config: V2
 
   async function members(destination: V2Destination, departmentId: string | null): Promise<{ agents: number; userIds: string[] | null }> {
     if (destination.type === "department") {
-      if (!departmentId) return { agents: 0, userIds: null };
+      if (!departmentId) throw new Error("destination_unresolved");
       const scope = readRoutingScopeInput(config);
       if (scope && destination.id && readiness.scopeMembers) {
         const ids = await readiness.scopeMembers(departmentId, scope);
@@ -464,7 +476,8 @@ export async function defaultWaitEstimateDeps(organizationId: string, config: V2
     }
     // distribution_rule
     const ids = destination.id ? await readiness.ruleMembers(destination.id) : null;
-    if (!ids) return { agents: 0, userIds: [] };
+    // Regra inexistente ou de outra organização: sem previsão (não é "ninguém disponível").
+    if (!ids) throw new Error("destination_not_in_org");
     let n = 0;
     for (const id of ids) if (await readiness.agentAvailable(id)) n += 1;
     return { agents: n, userIds: ids };
@@ -484,7 +497,7 @@ export async function defaultWaitEstimateDeps(organizationId: string, config: V2
     let ahead = 0;
     let logWhere: Record<string, unknown>;
     if (destination.type === "department") {
-      if (!departmentId) return { ahead: 0, agents: 0, samples: 0, medianDelayMin: null, median7dMin: null };
+      if (!departmentId) throw new Error("destination_unresolved");
       ahead = await countAhead(
         { departmentId, OR: [{ assignedToId: null }, { assignedTo: { type: "HUMAN" } }] },
         await pendingInDepartment(departmentId),
@@ -495,7 +508,8 @@ export async function defaultWaitEstimateDeps(organizationId: string, config: V2
       logWhere = { selectedUserId: destination.id };
     } else {
       const ids = team.userIds ?? [];
-      if (ids.length === 0) return { ahead: 0, agents: 0, samples: 0, medianDelayMin: null, median7dMin: null };
+      // Regra sem membros: não há destino para calcular.
+      if (ids.length === 0) throw new Error("destination_unresolved");
       ahead = await countAhead({ assignedToId: { in: ids } });
       logWhere = { selectedUserId: { in: ids } };
     }

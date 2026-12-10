@@ -353,17 +353,24 @@ describe("previsão de espera no motor", () => {
       expect(waitMocks.gate.mock.calls[0][0].destination).toEqual({ type: "department", id: "dep-2" });
     });
 
-    it("não repete a oferta (counters.waitOffer) e nunca para agente de IA", async () => {
+    it("não repete a oferta no mesmo ciclo (ainda na fila)", async () => {
       setConfig(withWait({ mode: "always" }));
-      mocks.getState.mockResolvedValue(makeState("active", "agente", { waitOffer: { at: "2026-12-10T10:00:00Z", labels: ["Quero aguardar", "Chamar depois"], state: "busy", answered: "wait" } }));
+      mocks.resolveAgent.mockResolvedValue({ userId: "user-1", agentConfigId: "agent-1", wasAssigned: false, queueOnly: true });
+      mocks.getState.mockResolvedValue(makeState("active", "pessoa", { waitOffer: { at: new Date().toISOString(), labels: ["Quero aguardar", "Chamar depois"], state: "busy", answered: "wait" } }));
       await run("Quero falar com humano");
-      // a política decide por já ter oferecido: aviso de sempre
-      expect(sentTexts()[0].text).toBe("Vou transferir.");
+      expect(sentTexts().every((t) => !t.text.includes("Você quer aguardar"))).toBe(true);
+    });
+
+    it("novo ciclo: a IA retomou (fora da fila), a oferta antiga é zerada e a nova sai", async () => {
+      setConfig(withWait({ mode: "always" }));
+      mocks.getState.mockResolvedValue(makeState("active", "agente", { waitOffer: { at: new Date().toISOString(), labels: ["Quero aguardar", "Chamar depois"], state: "busy", answered: "wait" } }));
+      await run("Quero falar com humano");
+      expect(sentTexts()[0].text).toContain("Você quer aguardar");
     });
   });
 
   describe("resposta do cliente na fila", () => {
-    const offered = { waitOffer: { at: "2026-12-10T10:00:00Z", labels: ["Quero aguardar", "Chamar depois"], minutes: 20, state: "busy" } };
+    const offered = { waitOffer: { at: new Date().toISOString(), labels: ["Quero aguardar", "Chamar depois"], minutes: 20, state: "busy" } };
     function inQueue(cfg: V2AgentConfig, counters: Record<string, unknown> = offered) {
       setConfig(cfg);
       mocks.resolveAgent.mockResolvedValue({ userId: "user-1", agentConfigId: "agent-1", wasAssigned: false, queueOnly: true });
@@ -408,6 +415,7 @@ describe("previsão de espera no motor", () => {
     });
 
     it("chamar depois + close: tabula, cancela a espera, despede e encerra", async () => {
+      waitMocks.later.mockResolvedValue({ tabulated: true });
       inQueue(withWait({ mode: "always", laterAction: "close", laterTabulationId: "tab-1" }));
       const r = await run("Chamar depois");
       expect(waitMocks.later).toHaveBeenCalledWith(expect.objectContaining({ action: "close", tabulationId: "tab-1" }));
@@ -416,6 +424,28 @@ describe("previsão de espera no motor", () => {
       expect(r.closed).toBe(true);
       // a despedida sai antes de encerrar
       expect(mocks.sendText.mock.invocationCallOrder[0]).toBeLessThan(mocks.resolveInline.mock.invocationCallOrder[0]);
+    });
+
+    it("close com tabulação não aplicada (ok:false): mantém na fila", async () => {
+      waitMocks.later.mockResolvedValue({ tabulated: false });
+      inQueue(withWait({ mode: "always", laterAction: "close", laterTabulationId: "tab-1" }));
+      const r = await run("Chamar depois");
+      expect(r.closed).toBe(false);
+      expect(mocks.resolveInline).not.toHaveBeenCalled();
+      expect(sentTexts()[0].text).toContain("lugar na fila foi mantido");
+    });
+
+    it("oferta velha (fora da validade): '2' vira texto comum, não escolha", async () => {
+      inQueue(withWait({ mode: "always", laterAction: "close", laterTabulationId: "tab-1" }), { waitOffer: { ...offered.waitOffer, at: "2020-01-01T00:00:00Z" } });
+      const r = await run("2");
+      expect(waitMocks.later).not.toHaveBeenCalled();
+      expect(r.closed).toBe(false);
+    });
+
+    it("callback_task usa o destino planejado guardado na oferta", async () => {
+      inQueue(withWait({ mode: "always", laterAction: "callback_task" }), { waitOffer: { ...offered.waitOffer, planned: { type: "department", id: "dep-9" } } });
+      await run("Chamar depois");
+      expect(waitMocks.later).toHaveBeenCalledWith(expect.objectContaining({ destination: { type: "department", id: "dep-9" } }));
     });
 
     it("close com falha nos efeitos: mantém na fila (nunca encerra às cegas)", async () => {

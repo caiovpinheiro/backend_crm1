@@ -65,7 +65,7 @@ import { simpleHandoff } from "./handoff";
 import { gateHandoffDestination } from "./handoff-readiness";
 import {
   buildWaitEstimateFact, buildWaitMessage, decideWaitOffer, gateWaitEstimate, readWaitEstimatePolicy, runLaterEffects,
-  waitChoiceOf, waitChoiceReply, waitOfferNote, writeWaitNote,
+  waitChoiceOf, waitChoiceReply, waitOfferFresh, waitOfferNote, writeWaitNote,
 } from "./wait-estimate";
 import { destinationFromModel, handoffRoutingOptions, handoffSummaryReason } from "./handoff-options";
 import { loadWebchatAiContextBlock } from "@/lib/webchat/ai-context";
@@ -990,7 +990,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
         postCloseWindowEndAt: inherited.postCloseWindowEndAt ?? null,
         closeReason: inherited.closeReason ?? null,
         selectedDealId: inherited.selectedDealId ?? null,
-        counters: parseV2Counters(inherited.counters),
+        counters: { ...parseV2Counters(inherited.counters), waitOffer: undefined },
         collectedVariables: (inherited.collectedVariables as Record<string, unknown> | null) ?? {},
         versionId: inherited.versionId ?? agent.versionId ?? null,
       });
@@ -1119,6 +1119,9 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     traceStep("fila", "Conversa não está mais na fila esperando a equipe → nada a fazer");
     return { handoff: false, closed: false };
   }
+  // A oferta de espera vale por ciclo de transferência: sem fila (a IA retomou,
+  // a conversa encerrou ou é um ticket novo) ou velha demais, ela é zerada.
+  if (counters.waitOffer && (!waitingInQueue || !waitOfferFresh(counters.waitOffer))) counters.waitOffer = undefined;
   if (waitingInQueue) traceStep("fila", resolved?.queueOnly
     ? `Cliente escreveu com a conversa na fila, sem responsável → "${queueMode === "notify" ? "só avisar" : "responder enquanto espera"}"`
     : `Conversa transferida voltou ao agente com o cliente na fila → "${queueMode === "notify" ? "só avisar" : "responder"}"`);
@@ -1317,14 +1320,15 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     const action = waitChoice === "later" ? (wePolicy?.laterAction ?? "keep_queue") : "keep_queue";
     traceStep("previsão", `Cliente respondeu à previsão: ${waitChoice === "wait" ? "aguardar" : `chamar depois (${action})`}`);
     noteV2Fact("waitEstimateChoice", { choice: waitChoice, action: waitChoice === "later" ? action : null, state: queuedOffer.state });
+    const offerDestination = (queuedOffer.planned as V2Destination | undefined) ?? config.handoff.defaultDestination;
     const effects = waitChoice === "later" && action !== "keep_queue"
       ? await runLaterEffects({
           action, organizationId: orgId, conversationId: input.conversationId, contactId, agentUserId: resolved!.userId,
-          destination: config.handoff.defaultDestination, tabulationId: wePolicy?.laterTabulationId,
+          destination: offerDestination, tabulationId: wePolicy?.laterTabulationId,
         })
       : {};
-    // Encerrar só com tudo certo; senão mantém na fila (nunca encerra às cegas).
-    const closing = action === "close" && waitChoice === "later" && !effects.error;
+    // Encerrar só com tudo certo (tabulação aplicada incluída); senão mantém na fila.
+    const closing = action === "close" && waitChoice === "later" && !effects.error && effects.tabulated === true;
     const effective = action === "close" && !closing ? "keep_queue" : action;
     const reply = waitChoiceReply(waitChoice, effective);
     const res = await sendV2TextMessage({
@@ -1335,7 +1339,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     counters.waitOffer = { ...queuedOffer, answered: waitChoice };
     await writeWaitNote({ organizationId: orgId, conversationId: input.conversationId, content: `Cliente respondeu à previsão de espera. Escolha: ${waitChoice === "wait" ? "aguardar" : `chamar depois (${effective === "close" ? "atendimento encerrado" : effective === "callback_task" ? "tarefa de retorno criada" : "segue na fila"})`}.` });
     if (closing) {
-      await closeState(orgId, input.conversationId, resolved!.agentConfigId, undefined, config, versionId, "resolved", contactId, {}, null);
+      await closeState(orgId, input.conversationId, resolved!.agentConfigId, loadedContext.dealId, config, versionId, "resolved", contactId, (stateRow?.collectedVariables as Record<string, unknown> | null) ?? {}, null);
     } else {
       await releaseToQueue(input.conversationId);
       await upsertV2ConversationState({ organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId, owner: "pessoa", counters: counters as V2Counters, versionId });
@@ -3452,7 +3456,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       }
     }
     // Já estava na fila: o aviso é o de fila (a transferência de novo só redistribui).
-    const queuedMsg = waitingInQueue ? queuedMessageFor(config.handoff.queuedMessage, isWithinV2BusinessHours(config), systemMessage(config, "queueOutsideHours")) : "";
+    const queuedMsg = waitingInQueue && !counters.waitOffer ? queuedMessageFor(config.handoff.queuedMessage, isWithinV2BusinessHours(config), systemMessage(config, "queueOutsideHours")) : "";
     const handoffNote = queuedMsg;
     const hoursNote = outsideHoursNote(config);
     // A explicação que saiu já fecha com pergunta ou já diz que retorna:
@@ -3672,6 +3676,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
               labels: built ? built.labels : [],
               ...(waitOffer.result.minutes !== undefined ? { minutes: waitOffer.result.minutes } : {}),
               state: waitOffer.result.state,
+              planned: { type: planned.type, ...(planned.id ? { id: planned.id } : {}) },
             };
             traceStep("previsão", `Previsão enviada (${waitOffer.result.state}${waitOffer.result.range ? `: ${waitOffer.result.range}` : ""}) no lugar do aviso de transferência`);
             await writeWaitNote({ organizationId: orgId, conversationId: input.conversationId, content: waitOfferNote(waitOffer.result) });

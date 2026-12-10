@@ -41,7 +41,7 @@ export interface V2Counters {
    * conversa (uma vez só). `labels` são os dois botões, separados de
    * `pendingOptions`; `answered` marca a escolha do cliente.
    */
-  waitOffer?: { at: string; labels: string[]; minutes?: number; state: "busy" | "unknown" | "closed"; answered?: "wait" | "later" };
+  waitOffer?: { at: string; labels: string[]; minutes?: number; state: "busy" | "unknown" | "closed"; answered?: "wait" | "later"; planned?: { type: string; id?: string } };
   /** Agente de IA que passou esta conversa para o atual — não devolver para ele (ping-pong). */
   receivedFromAgentId?: string;
   /** Áudio: o cliente aceitou ou recusou receber resposta por voz. */
@@ -78,6 +78,8 @@ function parseWaitOffer(raw: unknown): Pick<V2Counters, "waitOffer"> {
   const labels = Array.isArray(o.labels) ? o.labels.filter((x): x is string => typeof x === "string").slice(0, 2) : [];
   const state = o.state === "busy" || o.state === "unknown" || o.state === "closed" ? o.state : null;
   if (!state || typeof o.at !== "string") return {};
+  const pl = o.planned && typeof o.planned === "object" ? (o.planned as Record<string, unknown>) : null;
+  const planned = pl && typeof pl.type === "string" ? { type: pl.type, ...(typeof pl.id === "string" && pl.id ? { id: pl.id } : {}) } : null;
   return {
     waitOffer: {
       at: o.at,
@@ -85,6 +87,7 @@ function parseWaitOffer(raw: unknown): Pick<V2Counters, "waitOffer"> {
       ...(Number.isFinite(Number(o.minutes)) && o.minutes !== null && o.minutes !== undefined ? { minutes: Number(o.minutes) } : {}),
       state,
       ...(o.answered === "wait" || o.answered === "later" ? { answered: o.answered } : {}),
+      ...(planned ? { planned } : {}),
     },
   };
 }

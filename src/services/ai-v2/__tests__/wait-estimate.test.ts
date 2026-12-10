@@ -137,6 +137,8 @@ describe("faixas", () => {
     [60, 120, false, "entre 60 e 90 min"],
     [100, 120, false, "entre 90 e 120 min"],
     [120, 120, true, "mais de 120 min"],
+    [120, 120, false, "cerca de 120 min"],
+    [110, 120, false, "entre 90 e 120 min"],
   ])("%i min (máx %i, acima=%s) → %s", (m, max, over, expected) => {
     expect(rangeLabel(m, max, over)).toBe(expected);
   });
@@ -290,7 +292,7 @@ describe("consultas reais (multi-tenant)", () => {
     mocks.distributionResponsible.findMany.mockResolvedValue([{ userId: "u1" }, { userId: "u2" }, { userId: "u3" }]);
     mocks.getDistributionResponsibles.mockResolvedValue([view("u1"), view("u2", { eligible: false, blockedReasons: ["QUEUE_LIMIT_REACHED"] }), view("u3", { eligible: false, blockedReasons: ["OFFLINE"] })]);
     mocks.conversation.findMany.mockResolvedValue([{ id: "c1" }, { id: "c2" }]);
-    mocks.distributionPending.findMany.mockResolvedValue([{ conversationId: "c2" }, { conversationId: "c3" }]);
+    mocks.distributionPending.findMany.mockResolvedValue([{ conversationId: "c2" }]);
     mocks.distributionLog.findMany.mockResolvedValue([]);
     mocks.message.findMany.mockResolvedValue([]);
     vi.doMock("@/lib/cache", () => ({ cache: { wrap: noCache } }));
@@ -309,7 +311,7 @@ describe("consultas reais (multi-tenant)", () => {
   it("à frente = conversas do departamento + pendências do destino, sem contar duas vezes; disponíveis = elegíveis ou só fila cheia", async () => {
     const deps = await defaultWaitEstimateDeps("org-1", cfg());
     const r = await estimateWait({ config: cfg(), destination: { type: "department", id: "dep-1" } }, policy, deps);
-    // c1, c2 da conversa + c2, c3 das pendências (c3 também precisa estar no departamento: o mock devolve c1,c2 → só c2 conta) → c1, c2
+    // c1, c2 da conversa + c2 da pendência (filtrada pelo departamento no banco) → c1, c2
     expect(r?.ahead).toBe(2);
     expect(r?.agents).toBe(2);
   });
@@ -338,11 +340,17 @@ describe("consultas reais (multi-tenant)", () => {
     expect(mocks.distributionLog.findMany.mock.calls[0][0].where).toMatchObject({ success: true, departmentId: "dep-1" });
   });
 
-  it("destino pessoa: fila é a dela; destino regra sem membros = unknown", async () => {
+  it("destino pessoa: fila é a dela; destino que não resolve = sem previsão (null)", async () => {
     mocks.department.findFirst.mockResolvedValue({ distributionEnabled: true, distributionMode: "smart" });
     const deps = await defaultWaitEstimateDeps("org-1", cfg());
     // regra inexistente na org → erro de destino → sem previsão
     const r = await estimateWait({ config: cfg(), destination: { type: "distribution_rule", id: "r1" } }, policy, deps);
-    expect(r?.state ?? "none").not.toBe("busy");
+    expect(r).toBeNull();
+  });
+
+  it("departamento sem id e sem departamento na conversa: sem previsão (não vira unknown)", async () => {
+    const deps = await defaultWaitEstimateDeps("org-1", cfg());
+    const r = await estimateWait({ config: cfg(), destination: { type: "department" } }, policy, deps);
+    expect(r).toBeNull();
   });
 });
