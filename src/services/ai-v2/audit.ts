@@ -55,6 +55,8 @@ export type AuditTurn = {
   handoff: boolean;
   error: string | null;
   closed: string | null;
+  /** `contextSnapshot.replied` gravado pela retenção de texto antes de anular `reply`. */
+  replied?: string | null;
   executedActions: unknown;
   discardedActions: unknown;
   trace: unknown;
@@ -124,7 +126,7 @@ function noReplyReason(turn: AuditTurn): string | null {
   return null;
 }
 function sentSomething(turn: AuditTurn): boolean {
-  if (turn.reply?.trim()) return true;
+  if (turn.reply?.trim() || turn.replied === "true") return true;
   return asArray(turn.executedActions).some((r) => {
     const x = r as { ok?: unknown; action?: { type?: unknown } };
     return x?.ok === true && typeof x.action?.type === "string" && SEND_ACTIONS.has(x.action.type);
@@ -247,7 +249,7 @@ export async function getEngineAudit(args: { organizationId: string; agentId: st
   await ensureV2AgentSchema().catch(() => undefined);
   const turns = await db.$queryRawUnsafe<AuditTurn[]>(
     `SELECT l."id", l."conversationId", l."agentId", l."createdAt", l."inboundText", l."reply", l."handoff", l."error",
-            l."executedActions", l."discardedActions", l."contextSnapshot"->'trace' AS "trace", l."contextSnapshot"->>'closed' AS "closed"
+            l."executedActions", l."discardedActions", l."contextSnapshot"->'trace' AS "trace", l."contextSnapshot"->>'closed' AS "closed", l."contextSnapshot"->>'replied' AS "replied"
        FROM "ai_simple_turn_logs" l
       WHERE l."organizationId"=$1 AND l."agentId"=$2 AND l."createdAt" >= $3 AND l."createdAt" < $4
       ORDER BY l."createdAt" ASC
@@ -261,7 +263,7 @@ export async function getEngineAudit(args: { organizationId: string; agentId: st
   const [allTurns, conversations, messages] = await Promise.all([
     db.$queryRawUnsafe<AuditTurn[]>(
       `SELECT l."id", l."conversationId", l."agentId", l."createdAt", l."inboundText", l."reply", l."handoff", l."error",
-              l."executedActions", l."discardedActions", l."contextSnapshot"->'trace' AS "trace", l."contextSnapshot"->>'closed' AS "closed"
+              l."executedActions", l."discardedActions", l."contextSnapshot"->'trace' AS "trace", l."contextSnapshot"->>'closed' AS "closed", l."contextSnapshot"->>'replied' AS "replied"
          FROM "ai_simple_turn_logs" l
         WHERE l."organizationId"=$1 AND l."conversationId" = ANY($2::text[]) AND l."createdAt" >= $3 AND l."createdAt" < $4
         ORDER BY l."createdAt" ASC LIMIT ${MAX_TURNS * 2}`,

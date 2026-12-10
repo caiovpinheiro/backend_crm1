@@ -135,4 +135,14 @@ describe("relatório de ações", () => {
     const tab = events.find((e) => e.type === "tabulate_conversation");
     expect(tab?.detail).toBe("Resolvido (escolhida pelo agente)");
   });
+
+  it("turno com texto anulado pela retenção: usa o sinal estrutural `replied`, não vira falha", () => {
+    const base = { reply: null, inboundText: "", prompt: "", replied: "true", error: "x" };
+    const ev = eventsFromRows([row(base) as never], config, names);
+    expect(ev.map((e) => e.type)).toEqual(["reply"]);
+    expect(ev[0]!.status).toBe("ok");
+    // Sem resposta e com erro continua sendo falha.
+    const fail = eventsFromRows([row({ ...base, replied: "false" }) as never], config, names);
+    expect(fail.map((e) => e.type)).toEqual(["failure"]);
+  });
 });

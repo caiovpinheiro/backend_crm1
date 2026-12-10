@@ -4915,6 +4915,7 @@
     "src/services/ai-v2/__tests__/unit.test.ts",
     "src/services/ai/__tests__/self-department-route.test.ts",
     "src/services/ai/__tests__/stuck-inbound-sweep.test.ts",
+    "src/services/db-retention.test.ts",
     "src/services/distribution/__tests__/golden-master-queue.test.ts",
     "src/services/distribution/__tests__/leads-engine.test.ts"
    ],
@@ -6638,6 +6639,7 @@
     "src/services/ai-v2/__tests__/unit.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts",
     "src/services/ai/__tests__/send-agent-media.test.ts",
+    "src/services/db-retention.test.ts",
     "src/workers/baileys/__tests__/group-media.test.ts"
    ],
    "1_existencia": {
@@ -12639,7 +12641,8 @@
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
     "src/services/ai-v2/__tests__/summary-state-io.test.ts",
-    "src/services/ai-v2/__tests__/summary.test.ts"
+    "src/services/ai-v2/__tests__/summary.test.ts",
+    "src/services/db-retention.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -16515,6 +16518,7 @@
     "src/services/ai-v2/__tests__/voice.test.ts",
     "src/services/ai/__tests__/provider-prompt-cache.test.ts",
     "src/services/ai/__tests__/send-agent-message-webchat.test.ts",
+    "src/services/db-retention.test.ts",
     "src/services/distribution/__tests__/assignee-department-scope.test.ts",
     "src/test-setup/inbox-fixture.ts"
    ],
@@ -16874,6 +16878,7 @@
     "src/services/ai-v2/__tests__/unit.test.ts",
     "src/services/ai/__tests__/self-department-route.test.ts",
     "src/services/ai/__tests__/stuck-inbound-sweep.test.ts",
+    "src/services/db-retention.test.ts",
     "src/services/distribution/__tests__/golden-master-queue.test.ts",
     "src/services/distribution/__tests__/leads-engine.test.ts"
    ],
