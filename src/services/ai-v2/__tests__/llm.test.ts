@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { callV2LLM, buildV2ToolSet, knowledgePrefetchQuery, schedulingConfirmationSentences } from "../llm";
 import { generateWithTools } from "@/services/ai/provider";
+import { runWithV2Trace } from "../trace";
 import { buildV2ProductCard } from "../product-card";
 import { getAgentApiKey } from "@/services/ai/agent-key";
 import {
@@ -1323,6 +1324,29 @@ describe("escopo e repetição", () => {
     expect(r.output.handoff).toBe(false);
   });
 
+  it("reescrita pelo modelo deixa fragmento: o passo final com a oração marcada não volta nem duplica", async () => {
+    const original = "Boa pergunta! No boleto a compensação é imediata, mas o cartão leva dois dias; isso te ajuda?";
+    let checks = 0;
+    (generateWithTools as ReturnType<typeof vi.fn>).mockImplementation(async (a: { system?: string; tools?: unknown }) => {
+      if (String(a.system).includes("sustentada pelas fontes")) {
+        checks += 1;
+        return makeLLMResponse(checks <= 2 ? '{"unsupported": ["a compensação é imediata"]}' : '{"unsupported": []}');
+      }
+      if (!String(a.system).includes("# REVISÃO")) return makeLLMResponse(JSON.stringify({ reply: original, actions: [] }));
+      if (String(a.system).includes("# REVISÃO")) return makeLLMResponse(JSON.stringify({ reply: "Boa pergunta! Não tenho o prazo do boleto aqui, mas; isso te ajuda.", actions: [] }));
+      return makeLLMResponse('{"unsupported": []}');
+    });
+    const r = await runWithV2Trace(() => callV2LLM({
+      agentId: "agent-1", config: baseConfig({ groundingCheck: "model" } as Partial<V2AgentConfig>),
+      context: { contact: null, deals: [], selectedDeal: null, fields: baseConfig().contextFields },
+      userMessage: "e o boleto, compensa na hora?", stage: "active",
+    }));
+    expect(r.output.reply).not.toContain("compensação é imediata");
+    expect(r.output.reply.match(/isso te ajuda/gi)?.length ?? 0).toBeLessThanOrEqual(1);
+    expect(r.output.reply).not.toMatch(/mas;/);
+    expect(r.output.reply).toBe("Boa pergunta! Não tenho o prazo do boleto aqui; isso te ajuda.");
+  });
+
   it("link citado fora dos trechos lidos: achado num material liberado ou em domínio liberado, não é barrado", async () => {
     (knowledgeChunksContaining as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
       { docId: "d1", docTitle: "Acesso ao painel", content: "Para entrar, use o endereço https://painel.exemplo.com/entrar com o seu e-mail cadastrado." },
@@ -2224,6 +2248,59 @@ describe("conferência: frase mista e resposta de reserva sem linha crua do cart
     // Nenhuma nova geração "de preço": só a resposta e as duas leituras do checador.
     const systems = (generateWithTools as ReturnType<typeof vi.fn>).mock.calls.map((call) => String(call[0].system ?? ""));
     expect(systems.some((sys) => sys.includes("A pessoa perguntou o valor"))).toBe(false);
+  });
+
+  it("a reescrita da conferência deixou só um fragmento: sai a reserva da conferência, nunca o fragmento", async () => {
+    const reply = "Seu cadastro já foi aprovado e o boleto compensa na hora.";
+    (generateWithTools as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply, reason: "Respondeu", actions: [] })))
+      .mockResolvedValueOnce(makeLLMResponse('{"unsupported": ["Seu cadastro já foi aprovado e o boleto compensa na hora"]}'))
+      .mockResolvedValueOnce(makeLLMResponse('{"unsupported": ["Seu cadastro já foi aprovado e o boleto compensa na hora"]}'))
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply: "Seu cadastro está aprov…", reason: "Reescreveu", actions: [] })))
+      .mockResolvedValue(makeLLMResponse('{"unsupported": []}'));
+    const c = cfg({ fallback: { noSource: { message: "Isso eu te confirmo, tá?" } } } as Partial<V2AgentConfig>);
+    const r = await runWithV2Trace(() => callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: question, stage: "active", previousMessages: history }));
+    expect(r.output.reply).toBe("Isso eu te confirmo, tá?");
+    expect(r.output.handoff).toBeFalsy();
+  });
+
+  it("a reescrita deixou só o rótulo \"Por escrito:\" (o arrumo troca o ':' por '.'): sai a reserva", async () => {
+    const reply = "A mensalidade fica R$ 250,00 no boleto.\nPor escrito: R$ 250,00";
+    (generateWithTools as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply, reason: "Respondeu", actions: [] })))
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply: "Por escrito:", reason: "Reescreveu", actions: [] })))
+      .mockResolvedValue(makeLLMResponse('{"unsupported": []}'));
+    const c = cfg({ fallback: { noSource: { message: "Isso eu te confirmo, tá?" } } } as Partial<V2AgentConfig>);
+    const r = await runWithV2Trace(() => callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: question, stage: "active", previousMessages: history }));
+    expect(r.output.reply).not.toMatch(/^Por escrito\.?$/);
+    expect(r.output.reply).toBe("Isso eu te confirmo, tá?");
+    expect(r.output.handoff).toBeFalsy();
+  });
+
+  it("a reescrita tirou o valor mas deixou o rótulo \"Por escrito:\": o rótulo vazio não vai ao cliente", async () => {
+    const reply = "O frete para sua cidade fica R$ 35,00.\nPor escrito: R$ 35,00";
+    (generateWithTools as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply, reason: "Respondeu", actions: [] })))
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply: "Não tenho o valor do frete aqui.\nPor escrito:", reason: "Reescreveu", actions: [] })))
+      .mockResolvedValue(makeLLMResponse('{"unsupported": []}'));
+    const c = cfg({ fallback: { noSource: { message: "Isso eu te confirmo, tá?" } } } as Partial<V2AgentConfig>);
+    const r = await runWithV2Trace(() => callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "Quanto tempo leva a entrega?", stage: "active", previousMessages: history }));
+    expect(r.output.reply).toBe("Não tenho o valor do frete aqui.");
+    expect(r.output.handoff).toBeFalsy();
+  });
+
+  it("a resposta original fechava com pergunta: o fragmento também não sai, com o passo final colado", async () => {
+    const reply = "Seu cadastro já foi aprovado e o boleto compensa na hora. Quer seguir assim?";
+    (generateWithTools as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply, reason: "Respondeu", actions: [] })))
+      .mockResolvedValueOnce(makeLLMResponse('{"unsupported": ["Seu cadastro já foi aprovado e o boleto compensa na hora"]}'))
+      .mockResolvedValueOnce(makeLLMResponse('{"unsupported": ["Seu cadastro já foi aprovado e o boleto compensa na hora"]}'))
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply: "Seu cadastro está aprov…", reason: "Reescreveu", actions: [] })))
+      .mockResolvedValue(makeLLMResponse('{"unsupported": []}'));
+    const c = cfg({ fallback: { noSource: { message: "Isso eu te confirmo, tá?" } } } as Partial<V2AgentConfig>);
+    const r = await runWithV2Trace(() => callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: question, stage: "active", previousMessages: history }));
+    expect(r.output.reply).toBe("Isso eu te confirmo, tá?");
+    expect(r.output.handoff).toBeFalsy();
   });
 
   it("a conferência cortou tudo e transferiu: a reserva não cola a linha crua do cartão", async () => {

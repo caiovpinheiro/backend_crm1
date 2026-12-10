@@ -17165,6 +17165,7 @@
     "src/services/ai-v2/__tests__/checker-round3.test.ts",
     "src/services/ai-v2/__tests__/claim-check-budget.test.ts",
     "src/services/ai-v2/__tests__/claim-check.test.ts",
+    "src/services/ai-v2/__tests__/conference-fragment.test.ts",
     "src/services/ai-v2/__tests__/dangling-clause.test.ts",
     "src/services/ai-v2/__tests__/decision-record.test.ts",
     "src/services/ai-v2/__tests__/decision-report.test.ts",
