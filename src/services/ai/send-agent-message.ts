@@ -124,7 +124,7 @@ function sleep(ms: number): Promise<void> {
 
 export type SendAgentMessageResult =
   | { status: "sent"; messageId: string }
-  | { status: "draft"; messageId: string }
+  | { status: "draft"; messageId: string; reason?: string }
   | { status: "skipped"; reason: string };
 
 /**
@@ -366,7 +366,7 @@ export async function sendAgentMessage(args: {
       select: { phone: true },
     });
     if (!contact?.phone) {
-      return saveDraft(args.conversationId, args.agentUserId, text);
+      return saveDraft(args.conversationId, args.agentUserId, text, "no_target");
     }
 
     // ── Comportamento humano: typing + read ANTES de enviar ─────
@@ -464,7 +464,7 @@ export async function sendAgentMessage(args: {
           { conv: args.conversationId, err },
           "[ai-send] envio autônomo falhou. Gravando rascunho.",
         );
-        return saveDraft(args.conversationId, args.agentUserId, text);
+        return saveDraft(args.conversationId, args.agentUserId, text, "provider_failed");
       }
     }
     const savedContent = sentInteractive && iv ? iv.displayContent : text;
@@ -519,7 +519,7 @@ export async function sendAgentMessage(args: {
       const channelId = conv?.channelId ?? conv?.channelRef?.id ?? null;
       const target = conv?.waJid || contact?.phone || null;
       if (!channelId || !target) {
-        return saveDraft(args.conversationId, args.agentUserId, text);
+        return saveDraft(args.conversationId, args.agentUserId, text, "no_target");
       }
 
       if (!args.bypassAssigneeCheck) {
@@ -584,7 +584,7 @@ export async function sendAgentMessage(args: {
         { conv: args.conversationId, err: err instanceof Error ? err.message : err },
         "[ai-send] Baileys send falhou",
       );
-      return saveDraft(args.conversationId, args.agentUserId, text);
+      return saveDraft(args.conversationId, args.agentUserId, text, "provider_failed");
     }
   }
 
@@ -595,6 +595,7 @@ async function saveDraft(
   conversationId: string,
   agentUserId: string,
   text: string,
+  reason?: string,
 ): Promise<SendAgentMessageResult> {
   const saved = await prisma.message.create({
     data: withOrgFromCtx({
@@ -627,7 +628,8 @@ async function saveDraft(
     dedupeStartsWith: ["Agente IA sugeriu"],
     dedupeWindowMs: 60_000,
   });
-  return { status: "draft", messageId: saved.id };
+  // reason só nas falhas reais de envio (provedor/destino); modo sugestão e replay ficam sem.
+  return { status: "draft", messageId: saved.id, ...(reason ? { reason } : {}) };
 }
 
 /**

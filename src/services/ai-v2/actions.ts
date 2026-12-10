@@ -1210,6 +1210,8 @@ export async function sendV2TextMessage(args: {
     if (isSendFailureReason(result.reason)) noteTurnError("send_failed", { terminal: true });
     return { sent: false, reason: result.reason };
   }
+  // Rascunho de fallback: o provedor falhou ou faltou destino; o cliente não recebe nada.
+  if (result?.status === "draft" && isSendFailureReason(result.reason)) noteTurnError("send_failed", { terminal: true });
   traceStep("resposta", `${result?.status === "draft" ? "Salva como rascunho (modo sugestão)" : "Enviada"}: "${preview}"`);
   return { sent: true };
 }

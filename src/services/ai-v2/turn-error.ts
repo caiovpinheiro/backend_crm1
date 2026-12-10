@@ -74,7 +74,7 @@ export function peekTurnError(): string | undefined {
 }
 
 /** Motivo técnico do envio barrado (canal fora do ar…). Barreiras de propósito (repetição, pessoa assumiu) não contam. */
-const SEND_FAILURE_REASONS = new Set(["channel_not_connected", "phone_allowlist_error"]);
+const SEND_FAILURE_REASONS = new Set(["channel_not_connected", "phone_allowlist_error", "provider_failed", "no_target"]);
 export function isSendFailureReason(reason: string | undefined): boolean {
   return !!reason && SEND_FAILURE_REASONS.has(reason);
 }

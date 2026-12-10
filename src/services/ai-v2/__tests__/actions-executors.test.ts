@@ -560,6 +560,15 @@ describe("código de erro do turno nas ações e no envio", () => {
     expect(await notedError(send)).toBe("send_failed");
   });
 
+  it("rascunho de fallback (provedor falhou ou sem destino): send_failed; modo sugestão e replay não", async () => {
+    for (const reason of ["provider_failed", "no_target"]) {
+      mocks.sendAgentMessage.mockResolvedValueOnce({ status: "draft", reason });
+      expect(await notedError(send)).toBe("send_failed");
+    }
+    mocks.sendAgentMessage.mockResolvedValueOnce({ status: "draft" });
+    expect(await notedError(send)).toBeUndefined();
+  });
+
   it("barreira de propósito (repetição, pessoa assumiu, mensagem nova) não é falha de envio", async () => {
     for (const reason of ["near_duplicate", "human_last_outbound", "superseded"]) {
       mocks.sendAgentMessage.mockResolvedValueOnce({ status: "skipped", reason });
