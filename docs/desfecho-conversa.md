@@ -48,7 +48,7 @@ da requisição. Sem a variável, o comportamento do produto é o de hoje.
 ## Relatório
 
 `scripts/reports/desfecho-por-atendimento.sql` (só leitura): taxa de ganho entre negócios decididos, por
-org, origem do contato e quem atendeu, com um desfecho por negócio (o último; negócio reaberto sai) (e por primeiro/último atendente). Por padrão só entram decisões individuais
+org, canal e quem atendeu, com um desfecho por negócio (o último; negócio reaberto sai) (e por primeiro/último atendente). Por padrão só entram decisões individuais
 (`source = 'status_changed'`): lote e automação fecham em rajada (em produção, mais da metade dos perdidos e quase
 todos os ganhos saíram em rajadas de 20 ou mais por minuto) e distorcem a taxa. Para incluí-los, edite `sources` na
 CTE `params`. A comparação é sempre dentro da mesma org e origem. É correlação, não causa.
