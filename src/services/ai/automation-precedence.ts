@@ -203,7 +203,7 @@ function passThroughNeverAborts(step: PrecedenceStep): boolean {
       return nonEmptyString(cfg.tagId) || nonEmptyString(cfg.tagName);
     case "set_variable": {
       // Como o executor: `readString(name) ?? readString(variableName)`; `name` string (mesmo vazia) vence.
-      const n = typeof cfg.name === "string" ? cfg.name : cfg.variableName;
+      const n = typeof cfg["name"] === "string" ? cfg["name"] : cfg["variableName"];
       return typeof n === "string" && n !== "";
     }
     case "create_conversation_note":
