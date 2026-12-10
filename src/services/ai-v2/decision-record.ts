@@ -24,6 +24,7 @@
  */
 
 import { noteV2Fact, peekV2Fact } from "./trace";
+import { PROFILE_ID_PATTERN } from "@/lib/ai-v2/profile-presets";
 import { CONVERSATION_PROFILES, customProfileOf } from "./conversation-profile";
 import type { V2ActionType, V2AgentConfig } from "@/lib/ai-v2/types";
 
@@ -113,21 +114,25 @@ export const TRACK_BY_CONVERSATION_PROFILE: Record<string, DecisionTrack> = {
   collections: "B",
 };
 
-export const DECISION_OPERATIONS = [...CONVERSATION_PROFILES, "custom", "unresolved"] as const;
+export const DECISION_OPERATIONS = [...CONVERSATION_PROFILES, "unresolved"] as const;
 /**
  * - `explicit_profile`: a configuração declara o perfil.
  * - `missing_profile_defaulted`: sem perfil; o motor trata como suporte. População própria.
  * - `unresolved`: não deu para ler a configuração.
  */
 export const DECISION_OPERATION_BASES = ["explicit_profile", "missing_profile_defaulted", "unresolved"] as const;
-export type DecisionOperation = { key: (typeof DECISION_OPERATIONS)[number]; basis: (typeof DECISION_OPERATION_BASES)[number] };
+/** Perfil personalizado: `custom:<id>`, com o id livre da configuração (já limitado a PROFILE_ID_PATTERN). */
+export type DecisionOperationKey = (typeof DECISION_OPERATIONS)[number] | `custom:${string}`;
+const CUSTOM_OPERATION_RE = /^custom:[a-z][a-z0-9_-]{1,39}$/;
+export type DecisionOperation = { key: DecisionOperationKey; basis: (typeof DECISION_OPERATION_BASES)[number] };
 
 export function decisionOperationOf(config: Pick<V2AgentConfig, "conversationProfile" | "profileGuide" | "profileLabel"> | null | undefined): DecisionOperation {
   if (!config) return { key: "unresolved", basis: "unresolved" };
   const p = config.conversationProfile;
   if (p && (CONVERSATION_PROFILES as readonly string[]).includes(p)) return { key: p as DecisionOperation["key"], basis: "explicit_profile" };
   // Perfil personalizado (id livre com guia): população própria, não "suporte".
-  if (customProfileOf(config)) return { key: "custom", basis: "explicit_profile" };
+  const custom = customProfileOf(config);
+  if (custom && PROFILE_ID_PATTERN.test(custom.id)) return { key: `custom:${custom.id}`, basis: "explicit_profile" };
   return { key: "support", basis: "missing_profile_defaulted" };
 }
 
@@ -252,7 +257,7 @@ export type V2DecisionRecord = {
   /** `decision_point`: anotado onde o desfecho foi fixado; `log_write`: aproximado pela gravação. */
   decidedAtBasis: "decision_point" | "log_write";
   track: DecisionTrack | null;
-  operation: DecisionOperation["key"];
+  operation: DecisionOperationKey;
   operationBasis: DecisionOperation["basis"];
   decidedBy: DecisionDecidedBy;
   /** A saída do modelo influenciou o desfecho (mesmo que outra camada o tenha fixado por último). */
@@ -459,7 +464,8 @@ export function buildV2DecisionRecord(input: DecisionInput): V2DecisionRecord {
   if (input.llmOutput != null) add({ key: "model_assessment", origin: "hypothesis", source: "model", independentOfReply: false });
 
   const op = asRecord(f.decisionOperation);
-  const operation = inCatalog(DECISION_OPERATIONS, op.key, "unresolved");
+  const operation: DecisionOperationKey =
+    typeof op.key === "string" && CUSTOM_OPERATION_RE.test(op.key) ? (op.key as DecisionOperationKey) : inCatalog(DECISION_OPERATIONS, op.key, "unresolved");
   const operationBasis = operation === "unresolved" ? "unresolved" : inCatalog(DECISION_OPERATION_BASES, op.basis, "unresolved");
   const notedAt = typeof f.decisionAt === "string" && !Number.isNaN(Date.parse(f.decisionAt)) ? new Date(f.decisionAt).toISOString() : null;
 

@@ -254,7 +254,14 @@
     {
       "arquivo": "src/services/ai-v2/conversation-profile.ts",
       "termo": "consultor",
-      "max": 2,
+      "max": 1,
+      "justificativa": "Texto ao cliente/prompt fixo no codigo citando o papel humano como 'consultor'. Migrar para vocabulario configuravel (rotulo do papel humano, padrao neutro 'atendente') e remover do codigo.",
+      "prazo": "2027-03-31"
+    },
+    {
+      "arquivo": "src/lib/ai-v2/profile-presets.ts",
+      "termo": "consultor",
+      "max": 1,
       "justificativa": "Texto ao cliente/prompt fixo no codigo citando o papel humano como 'consultor'. Migrar para vocabulario configuravel (rotulo do papel humano, padrao neutro 'atendente') e remover do codigo.",
       "prazo": "2027-03-31"
     },

@@ -5,7 +5,7 @@
  */
 
 import type { V2AgentConfig } from "@/lib/ai-v2/types";
-import { BUILTIN_PROFILE_IDS, isBuiltinProfileId } from "@/lib/ai-v2/profile-presets";
+import { BUILTIN_PROFILE_IDS, BUILTIN_PROFILE_PRESETS, isBuiltinProfileId, renderPresetGuide } from "@/lib/ai-v2/profile-presets";
 import { foldTerm, termsRegex } from "@/lib/ai-v2/vocabulary";
 
 export type V2ConversationProfile = (typeof BUILTIN_PROFILE_IDS)[number];
@@ -33,46 +33,23 @@ export function customProfileOf(config: Pick<V2AgentConfig, "conversationProfile
 }
 
 /**
- * Como conversar em cada finalidade. Só jeito de conduzir a conversa: fatos
- * (preço, prazo, condição) continuam vindo das fontes e da conferência.
+ * Perfil resolvido, embutido ou personalizado, pelo mesmo caminho: id, rótulo
+ * e guia. Só jeito de conduzir a conversa: fatos (preço, prazo, condição)
+ * continuam vindo das fontes e da conferência. "support" não tem guia.
  */
-const PROFILE_GUIDES: Record<Exclude<V2ConversationProfile, "support">, string> = {
-  sales: [
-    "Você está ajudando a pessoa a tomar uma decisão com segurança, como um consultor que se importa com ela.",
-    "Antes de informar, mostre em meia frase que entendeu o que ela disse, com as palavras dela.",
-    "Use o que ela já contou (motivo, momento, objeção, preferência) para personalizar a resposta, e não pergunte de novo o que ela já disse.",
-    "Pode comentar com entusiasmo a escolha dela, sem inventar característica do produto ou serviço.",
-    "Objeção ou dúvida: acolha primeiro, depois responda o ponto que pesa. Se a pessoa disser que vai pensar ou que está comparando, respeite, mostre que é normal e deixe a porta aberta; não pressione.",
-    "Proponha o próximo passo quando ela reagir bem ou não tiver mais dúvida. Uma pergunta por vez, e nem toda mensagem precisa terminar em pergunta.",
-  ].join("\n"),
-  collections: [
-    "Você está tratando um valor em aberto com respeito e firmeza.",
-    "Reconheça a situação da pessoa sem julgamento e sem constranger.",
-    "Valores, prazos, juros e acordos só como estão nas fontes; ofereça as opções que elas trazem.",
-    "Nunca ameace, não exponha a pessoa e não crie urgência que as fontes não sustentem.",
-    "Feche cada passo com o que a pessoa precisa fazer agora.",
-  ].join("\n"),
-  aftercare: [
-    "Você está cuidando de quem já é cliente: o objetivo é que a pessoa se sinta bem atendida.",
-    "Mostre interesse genuíno em como está a experiência dela e acolha reclamação antes de resolver.",
-    "Use o que ela já contou para não fazer repetir a história.",
-    "Comemore com ela o que deu certo; quando algo não está nas fontes, diga com naturalidade que vai confirmar.",
-  ].join("\n"),
-};
-
-const PROFILE_LABELS: Record<Exclude<V2ConversationProfile, "support">, string> = {
-  sales: "venda consultiva",
-  collections: "cobrança",
-  aftercare: "pós-venda",
-};
+export function resolvedProfileOf(config: Pick<V2AgentConfig, "conversationProfile" | "profileGuide" | "profileLabel" | "personMemory">): V2CustomProfile | null {
+  const custom = customProfileOf(config);
+  if (custom) return custom;
+  const profile = conversationProfileOf(config);
+  if (profile === "support") return null;
+  const preset = BUILTIN_PROFILE_PRESETS[profile];
+  return { id: preset.id, label: preset.label, guide: renderPresetGuide(preset, memoryFieldsOf(config).length > 0) };
+}
 
 /** Bloco do prompt com o jeito de conversar do perfil (vazio no "support"). */
-export function profilePromptSection(config: Pick<V2AgentConfig, "conversationProfile" | "profileGuide" | "profileLabel">): string {
-  const custom = customProfileOf(config);
-  if (custom) return `# Jeito de conversar (${custom.label})\n${custom.guide}`;
-  const profile = conversationProfileOf(config);
-  if (profile === "support") return "";
-  return `# Jeito de conversar (${PROFILE_LABELS[profile]})\n${PROFILE_GUIDES[profile]}`;
+export function profilePromptSection(config: Pick<V2AgentConfig, "conversationProfile" | "profileGuide" | "profileLabel" | "personMemory">): string {
+  const p = resolvedProfileOf(config);
+  return p ? `# Jeito de conversar (${p.label})\n${p.guide}` : "";
 }
 
 /**
