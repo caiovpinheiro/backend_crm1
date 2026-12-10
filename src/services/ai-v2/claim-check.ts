@@ -9,7 +9,7 @@
 
 import { generateWithTools } from "@/services/ai/provider";
 import { getLogger } from "@/lib/logger";
-import { foldTerm, termsRegex } from "@/lib/ai-v2/vocabulary";
+import { displayTerms, foldTerm, termsRegex } from "@/lib/ai-v2/vocabulary";
 import { isUrlAllowed } from "./output-guard";
 import { noteV2Fact, peekV2Fact, traceStep } from "./trace";
 
@@ -793,6 +793,18 @@ export function narrowUnsupportedClaim(claim: string, check: { fromClient: (clau
 }
 
 /** Afirmações sem fonte segundo o modelo auxiliar. Falha ou demora: lista vazia. */
+/**
+ * Com `offerNameCheck: "flag"` o prompt inclui produto e oferta (com os termos de
+ * oferta da organização, `vocabulary.offerTerms`) entre o que existe ou não; sem
+ * ele, o texto é o de sempre. O motor não traz palavra de ramo: ela vem da config.
+ */
+export function claimCheckSystem(offerTerms?: string[]): string {
+  if (!offerTerms) return CLAIM_CHECK_SYSTEM;
+  const terms = displayTerms(offerTerms);
+  const what = terms.length > 0 ? `oferta (${terms.join(", ")})` : "oferta";
+  return CLAIM_CHECK_SYSTEM.replace("recurso ou serviço que existe", `recurso, serviço, produto ou ${what} que existe`);
+}
+
 export async function checkClaimsWithModel(args: {
   model: string;
   apiKey: string;
@@ -818,6 +830,8 @@ export async function checkClaimsWithModel(args: {
   evidenceShare?: number;
   /** Domínios liberados do agente: link neles conta como fonte do link. */
   allowedDomains?: string[];
+  /** `offerNameCheck` = "flag": termos de oferta da organização; o prompt fala também de produto e oferta. */
+  offerTerms?: string[];
 }): Promise<{ unsupported: string[]; inputTokens: number; outputTokens: number; ok: boolean }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -825,7 +839,7 @@ export async function checkClaimsWithModel(args: {
       generateWithTools({
         model: args.model,
         apiKey: args.apiKey,
-        system: CLAIM_CHECK_SYSTEM,
+        system: claimCheckSystem(args.offerTerms),
         messages: [{ role: "user", content: buildClaimCheckInput(args) }] as any,
         tools: {},
         temperature: 0,

@@ -522,3 +522,28 @@ export async function listV2MessageModels(args: {
     models: filtered,
   };
 }
+
+const productNamesCache = new Map<string, { at: number; names: string[] }>();
+const PRODUCT_NAMES_TTL_MS = 60_000;
+
+/**
+ * Nomes dos produtos ativos (os permitidos, ou todos da organização sem lista),
+ * para a conferência de nome de oferta. Cache curto por organização e lista:
+ * não há consulta nova a cada turno.
+ */
+export async function listV2ProductNames(args: { allowedIds?: string[] } = {}): Promise<string[]> {
+  const orgId = getOrgIdOrThrow();
+  const allowedIds = Array.isArray(args.allowedIds) && args.allowedIds.length > 0 ? [...args.allowedIds].sort() : null;
+  const key = `${orgId}|${allowedIds ? allowedIds.join(",") : "*"}`;
+  const hit = productNamesCache.get(key);
+  if (hit && Date.now() - hit.at < PRODUCT_NAMES_TTL_MS) return hit.names;
+  const rows: Array<{ name: string }> = await prisma.product.findMany({
+    where: { organizationId: orgId, isActive: true, ...(allowedIds ? { id: { in: allowedIds } } : {}) },
+    select: { name: true },
+    take: 2000,
+  });
+  const names = rows.map((r) => r.name).filter((n) => n && n.trim());
+  if (productNamesCache.size > 200) productNamesCache.clear();
+  productNamesCache.set(key, { at: Date.now(), names });
+  return names;
+}

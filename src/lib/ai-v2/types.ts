@@ -331,6 +331,13 @@ export interface V2Vocabulary {
   cardEquivalents: string[][];
   /** Etapas do processo: "a gente confirma na <etapa>" adia para o processo, não promete retorno. */
   processSteps: string[];
+  /**
+   * Termos que introduzem o nome de uma oferta da organização ("curso", "pós em").
+   * Alimentam a checagem `offerNameCheck`; vazio = a checagem fica inerte, mesmo em "flag".
+   */
+  offerTerms: string[];
+  /** Nomes que `offerNameCheck` nunca marca (exceções). */
+  offerNameIgnore: string[];
 }
 
 export type V2VoiceModel = "eleven_flash_v2_5" | "eleven_multilingual_v2" | "eleven_v3";
@@ -993,6 +1000,14 @@ export interface V2AgentConfig {
    * modelo para cada afirmação, além das regras; "rules" só as regras fixas.
    */
   groundingCheck?: "model" | "rules";
+  /**
+   * Nome de oferta inventado: "off" (padrão) não confere; "flag" marca como
+   * afirmação sem fonte o nome (2 a 5 palavras com inicial maiúscula) citado logo
+   * após um termo de `vocabulary.offerTerms` que não está no catálogo permitido,
+   * nas fontes, no texto do cliente nem em `vocabulary.offerNameIgnore`. Sem
+   * `offerTerms` a checagem não faz nada.
+   */
+  offerNameCheck?: "off" | "flag";
   /**
    * Só quando as fontes passam do limite da checagem por modelo: fatia do
    * limite (0,1 a 0,9; padrão 0,5) reservada à evidência do turno (materiais

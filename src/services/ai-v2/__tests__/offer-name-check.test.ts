@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+
+import { unsupportedOfferNames } from "../offer-name-check";
+import { claimCheckSystem } from "../claim-check";
+
+const base = { offerTerms: ["curso", "pós em", "graduação em"], catalogNames: ["Curso Alfa"], sources: [] as string[], clientTexts: [] as string[] };
+const check = (reply: string, over: Partial<Parameters<typeof unsupportedOfferNames>[0]> = {}) => unsupportedOfferNames({ ...base, reply, ...over });
+
+describe("unsupportedOfferNames", () => {
+  it("marca os dois nomes fora do catálogo", () => {
+    expect(check("Temos pós em Gestão Beta e Saúde Gama.")).toEqual(["Gestão Beta", "Saúde Gama"]);
+  });
+  it("lista com vírgula também", () => {
+    expect(check("Temos graduação em Gestão Beta, Saúde Gama.")).toEqual(["Gestão Beta", "Saúde Gama"]);
+  });
+  it("nome do catálogo não marca (caixa, acento e espaços normalizados)", () => {
+    expect(check("O curso de Curso Alfa é ótimo.")).toEqual([]);
+    expect(check("Temos o curso  CURSO ALFA!")).toEqual([]);
+  });
+  it("palavra comum, sem sequência com maiúscula, não marca", () => {
+    expect(check("Na área de gestão temos opções, inclusive curso de gestão.")).toEqual([]);
+  });
+  it("nome que o cliente escreveu não marca", () => {
+    expect(check("Não temos o curso Engenharia Delta.", { clientTexts: ["vocês têm Engenharia Delta?"] })).toEqual([]);
+    expect(check("Não temos o curso Engenharia Delta.")).toEqual(["Engenharia Delta"]);
+  });
+  it("nome junto de outra instituição presente em fonte não marca", () => {
+    const sources = ["Parceria com a Instituição Ômega para extensão."];
+    expect(check("Há pós em Ergonomia Zeta da Instituição Ômega.", { sources })).toEqual([]);
+    expect(check("Há pós em Ergonomia Zeta da Instituição Ômega.")).toEqual(["Ergonomia Zeta da Instituição Ômega"]);
+    expect(check("Há pós em Ergonomia Zeta.", { sources })).toEqual(["Ergonomia Zeta"]);
+  });
+  it("nome só na base de conhecimento não marca", () => {
+    expect(check("Temos o curso Ergonomia Zeta.", { sources: ["Material: Ergonomia Zeta, 40h."] })).toEqual([]);
+  });
+  it("offerNameIgnore não marca", () => {
+    expect(check("Temos pós em Gestão Beta.", { ignore: ["gestão beta"] })).toEqual([]);
+  });
+  it("offerTerms vazio: nada marca", () => {
+    expect(check("Temos pós em Gestão Beta e Saúde Gama.", { offerTerms: [] })).toEqual([]);
+  });
+});
+
+describe("claimCheckSystem", () => {
+  it("só muda o texto com offerNameCheck ligado", () => {
+    expect(claimCheckSystem()).toContain("recurso ou serviço que existe");
+    expect(claimCheckSystem(["pós em*", "pós em"])).toContain("recurso, serviço, produto ou oferta (pós em) que existe");
+    expect(claimCheckSystem([])).toContain("recurso, serviço, produto ou oferta que existe");
+  });
+});

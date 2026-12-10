@@ -19,6 +19,8 @@ describe("vocabulary", () => {
       verifiableTerms: [],
       cardEquivalents: [],
       processSteps: [],
+      offerTerms: [],
+      offerNameIgnore: [],
     });
     expect(vocabularyOf(null).priceTerms).toEqual([]);
   });
@@ -70,6 +72,8 @@ describe("vocabulary", () => {
       verifiableTerms: [],
       cardEquivalents: [["grátis", "sem custo"]],
       processSteps: ["cadastro"],
+      offerTerms: [],
+      offerNameIgnore: [],
     });
     // Campo ruim não apaga o resto: nome longo é cortado, lista inválida vira vazia.
     const messy = normalizeV2Config({

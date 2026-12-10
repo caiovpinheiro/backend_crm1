@@ -2213,7 +2213,7 @@ describe("conferência: frase mista e resposta de reserva sem linha crua do cart
       groundingCheck: "model",
       globalRules: [RULE],
       productPolicy: { enabled: true, sendCard: true },
-      vocabulary: { productIgnoreWords: [], productCategories: [], priceTerms: ["parcela"], conditionTerms: [], verifiableTerms: [], cardEquivalents: [], processSteps: [] },
+      vocabulary: { productIgnoreWords: [], productCategories: [], priceTerms: ["parcela"], conditionTerms: [], verifiableTerms: [], cardEquivalents: [], processSteps: [], offerTerms: [], offerNameIgnore: [] },
       ...o,
     } as Partial<V2AgentConfig>);
   const ctx = (c: V2AgentConfig) => ({ contact: null, deals: [], selectedDeal: null, fields: c.contextFields });
@@ -2342,6 +2342,8 @@ const CRUZEIRO_VOCAB: NonNullable<V2AgentConfig["vocabulary"]> = {
   verifiableTerms: [],
   cardEquivalents: [],
   processSteps: [],
+  offerTerms: [],
+  offerNameIgnore: [],
 };
 
 describe("cartão de categoria diferente da pedida (vocabulário do agente)", () => {

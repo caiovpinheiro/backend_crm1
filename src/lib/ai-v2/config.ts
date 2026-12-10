@@ -98,6 +98,8 @@ const vocabularySchema = z.preprocess(
       z.array(termListSchema),
     ).transform((groups) => groups.filter((g) => g.length >= 2)),
     processSteps: termListSchema,
+    offerTerms: termListSchema,
+    offerNameIgnore: termListSchema,
   }).optional(),
 );
 
@@ -708,6 +710,10 @@ export const v2AgentConfigSchema = z.object({
   // "model" (padrão): além das regras, um modelo confere cada afirmação da
   // resposta contra os materiais. "rules": só as regras fixas.
   groundingCheck: z.enum(["model", "rules"]).optional(),
+  // Nome de oferta inventado: "off" (padrão) não confere; "flag" marca o nome
+  // citado após um termo de vocabulary.offerTerms que não está no catálogo, nas
+  // fontes nem no texto do cliente. Sem offerTerms, inerte.
+  offerNameCheck: z.enum(["off", "flag"]).optional(),
   // Fatia do limite de fontes da checagem por modelo reservada à evidência do
   // turno quando as fontes passam do limite (padrão 0,5). Cabendo, sem efeito.
   groundingEvidenceShare: z.number().min(0.1).max(0.9).optional(),
