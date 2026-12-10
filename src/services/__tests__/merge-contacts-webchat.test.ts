@@ -95,4 +95,16 @@ describe("mergeContacts × webchat", () => {
     await mergeContacts("ct-keep", "ct-rm");
     expect(h.calls.filter((c) => c.op === "contact.update")).toEqual([]);
   });
+
+  it("desfecho do negócio acompanha o contato que fica, antes do delete", async () => {
+    h.contacts.set("ct-keep", { id: "ct-keep", webchatVisitorId: null });
+    h.contacts.set("ct-rm", { id: "ct-rm", webchatVisitorId: null });
+    await mergeContacts("ct-keep", "ct-rm");
+    expect(h.calls).toContainEqual({
+      op: "dealConversationOutcome.updateMany",
+      args: { where: { contactId: "ct-rm" }, data: { contactId: "ct-keep" } },
+    });
+    const ops = h.calls.map((c) => c.op);
+    expect(ops.indexOf("dealConversationOutcome.updateMany")).toBeLessThan(ops.indexOf("contact.delete"));
+  });
 });

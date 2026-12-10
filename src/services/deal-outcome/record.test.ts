@@ -117,6 +117,23 @@ describe("recordDealOutcome", () => {
     expect(create.mock.calls[0][0].skipDuplicates).toBe(true);
   });
 
+  it("limita mensagens, eventos e conversas ao instante do fechamento", async () => {
+    const { db, raw } = fakeDb();
+    await recordDealOutcome({ dealId: "d1", outcome: "WON" }, db, {} as unknown as NodeJS.ProcessEnv);
+    const r = raw as unknown as {
+      conversation: { findMany: { mock: { calls: [{ where: Record<string, unknown> }][] } } };
+      message: { findFirst: { mock: { calls: [{ where: Record<string, unknown> }][] } }; groupBy: { mock: { calls: [{ where: Record<string, unknown> }][] } } };
+      activityEvent: { findFirst: { mock: { calls: [{ where: Record<string, unknown> }][] } } };
+    };
+    expect(r.conversation.findMany.mock.calls[0][0].where.createdAt).toEqual({ lte: T });
+    for (const c of [...r.message.findFirst.mock.calls, ...r.message.groupBy.mock.calls]) {
+      expect(c[0].where.createdAt).toEqual({ lte: T });
+    }
+    for (const c of r.activityEvent.findFirst.mock.calls) {
+      expect(c[0].where.occurredAt).toEqual({ lte: T });
+    }
+  });
+
   it("nunca lê texto: nenhuma consulta seleciona content/nome/telefone", async () => {
     const { db, raw } = fakeDb();
     await recordDealOutcome({ dealId: "d1", outcome: "WON" }, db, {} as NodeJS.ProcessEnv);

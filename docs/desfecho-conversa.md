@@ -25,6 +25,9 @@ Onde o status muda de fato, sempre depois do commit, com `source` por caminho:
 Mais de um gancho para o mesmo fechamento é seguro (unique por negócio, resultado e instante). A gravação é
 best-effort, em fila própria com concorrência 1 e leituras em série (no máximo 1 conexão do pool por processo),
 fora do caminho da requisição. Se falhar, só vira log. O negócio não muda.
+A atribuição é ancorada no fechamento (`closedAt`): só contam conversas criadas, mensagens e eventos até esse instante,
+então o resultado não depende do atraso da fila. Ao mesclar contatos, as linhas do duplicado passam para o contato que
+fica (a cascata só vale na exclusão do contato).
 Etapa "de conversão" além de Ganho/Perdido não existe no modelo (só `Stage.isWon/isLost`); ficou fora.
 
 ## Configuração

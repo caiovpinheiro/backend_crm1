@@ -51,8 +51,14 @@ export type RecordDealOutcomeResult =
 type Db = typeof prismaBase;
 
 /** Saída de chat visível: não privada, não nota/evento/reação, não falha. */
-function outboundChatWhere(organizationId: string, conversationId: string): Prisma.MessageWhereInput {
+function outboundChatWhere(
+  organizationId: string,
+  conversationId: string,
+  outcomeAt: Date,
+): Prisma.MessageWhereInput {
   return {
+    // Só o que existia até o fechamento: o resultado não depende do atraso da fila.
+    createdAt: { lte: outcomeAt },
     organizationId,
     conversationId,
     direction: "out",
@@ -108,6 +114,7 @@ export async function recordDealOutcome(
         where: {
           organizationId: orgId,
           contactId: deal.contactId,
+          createdAt: { lte: outcomeAt },
           OR: [
             { status: { not: "RESOLVED" } },
             { closedAt: { gte: cutoff } },
@@ -132,7 +139,7 @@ export async function recordDealOutcome(
     const counts = { ai: 0, human: 0, bot: 0 };
 
     if (conv) {
-      const where = outboundChatWhere(orgId, conv.id);
+      const where = outboundChatWhere(orgId, conv.id, outcomeAt);
       const sel = { authorType: true, aiAgentUserId: true, createdAt: true } as const;
       // Em série: cada gravação segura no máximo 1 conexão por vez (pools de worker são pequenos).
       const first = await db.message.findFirst({ where, orderBy: { createdAt: "asc" }, select: sel });
@@ -160,6 +167,7 @@ export async function recordDealOutcome(
           type: "MESSAGE_SENT",
           actorType: "HUMAN" as const,
           actorUserId: { not: null },
+          occurredAt: { lte: outcomeAt },
         };
         const evSel = { actorUserId: true } as const;
         const evFirst =
