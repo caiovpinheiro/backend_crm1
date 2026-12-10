@@ -32,6 +32,10 @@ export interface V2Counters {
   noticesShown?: string[];
   /** Perguntou "o que você precisa?" ao pedido de atendente; a próxima mensagem transfere. */
   humanRequestPending?: boolean;
+  /** Transferência sem destino: vezes seguidas em que a IA manteve a conversa em vez de transferir. */
+  noDestinationKept?: number;
+  /** Transferência sem destino: o aviso da fila já foi dito nesta conversa. */
+  noDestinationNoticeSent?: boolean;
   /** Agente de IA que passou esta conversa para o atual — não devolver para ele (ping-pong). */
   receivedFromAgentId?: string;
   /** O agente anterior passou um pedido explícito de atendente para este (IA): transferir para a equipe, não atender. */
@@ -84,6 +88,8 @@ export function parseV2Counters(raw: unknown): V2Counters {
     ...(r.humanRequestOffered === true ? { humanRequestOffered: true } : {}),
     ...(Array.isArray(r.noticesShown) ? { noticesShown: r.noticesShown.filter((x): x is string => typeof x === "string") } : {}),
     ...(r.humanRequestPending === true ? { humanRequestPending: true } : {}),
+    ...(Number(r.noDestinationKept) > 0 ? { noDestinationKept: Number(r.noDestinationKept) } : {}),
+    ...(r.noDestinationNoticeSent === true ? { noDestinationNoticeSent: true } : {}),
     ...(typeof r.receivedFromAgentId === "string" && r.receivedFromAgentId ? { receivedFromAgentId: r.receivedFromAgentId } : {}),
     ...(r.humanRequestForwarded === true ? { humanRequestForwarded: true } : {}),
     ...(r.voiceConsent === "granted" || r.voiceConsent === "denied" ? { voiceConsent: r.voiceConsent } : {}),

@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 388 | 338 | 46 | 4 | 0 |
+| Configuração (`normalizeV2Config`) | 397 | 347 | 46 | 4 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -114,12 +114,13 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `entry.automationVariablesMapping` | vivo | Sim | Sim | Sim | automation-bridge.ts (decisao) |
 | config | `entry.maxAttempts` | vivo | Sim | Sim | Sim | diagnose.ts, engine.ts (decisao/log) |
 | config | `entry.onAiTransfer` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
-| config | `themes[].id` | vivo | Sim | Sim | Sim | route.ts, message-model-mode.ts +19 (decisao/log/prompt) |
+| config | `entry.firstAttendanceOwnership` | vivo | Sim | Sim | Sim | first-attendance.ts (decisao) |
+| config | `themes[].id` | vivo | Sim | Sim | Sim | route.ts, message-model-mode.ts +20 (decisao/log/prompt) |
 | config | `themes[].name` | vivo | Sim | Sim | Sim | route.ts, action-policy.ts +14 (decisao/log/prompt) |
 | config | `themes[].when` | vivo | Sim | Sim | Sim | diagnose.ts, feedback.ts +4 (decisao/log) |
 | config | `themes[].examples` | vivo | Sim | Sim | Sim | diagnose.ts, listen-extract.ts +3 (decisao/log) |
 | config | `themes[].instructions` | vivo | Sim | Sim | Sim | diagnose.ts, feedback.ts +4 (decisao/log/prompt) |
-| config | `themes[].allowedTools` | vivo | Sim | Sim | Sim | action-policy.ts, diagnose.ts (decisao/log) |
+| config | `themes[].allowedTools` | vivo | Sim | Sim | Sim | action-policy.ts, diagnose.ts +1 (decisao/log) |
 | config | `themes[].allowedKnowledgeDocIds` | vivo | Sim | Sim | Sim | diagnose.ts, llm.ts +1 (decisao/log/prompt) |
 | config | `themes[].allowedMessageModelIds` | vivo | Sim | Sim | Sim | action-policy.ts, reply-quality.ts (decisao/log) |
 | config | `themes[].knowledgeDocIds` | vivo | Sim | Sim | Sim | diagnose.ts, llm.ts +1 (decisao/log/prompt) |
@@ -132,11 +133,11 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `themes[].productPolicy.showLink` | morto | Sim | Não | Não | nenhum |
 | config | `themes[].productPolicy.citableFields` | morto | Sim | Não | Não | nenhum |
 | config | `themes[].productPolicy.allowedProductIds` | vivo | Sim | Sim | Sim | action-policy.ts, actions.ts +1 (decisao/prompt) |
-| config | `themes[].productPolicy.filter` | vivo | Sim | Sim | Sim | action-policy.ts, actions-report.ts +19 (decisao/log/prompt) |
-| config | `themes[].productPolicy.actions` | vivo | Sim | Sim | Sim | diagnose.ts, engine.ts +2 (decisao/log/prompt) |
+| config | `themes[].productPolicy.filter` | vivo | Sim | Sim | Sim | action-policy.ts, actions-report.ts +20 (decisao/log/prompt) |
+| config | `themes[].productPolicy.actions` | vivo | Sim | Sim | Sim | diagnose.ts, engine.ts +3 (decisao/log/prompt) |
 | config | `themes[].productPolicy.sendCard` | vivo | Sim | Sim | Sim | action-policy.ts (decisao) |
 | config | `themes[].productPolicy.priceChannel` | vivo | Sim | Parcial | Sim | actions.ts, llm.ts +1 (decisao/prompt) |
-| config | `themes[].handoffDestination` | vivo | Sim | Sim | Sim | engine.ts, inactivity.ts +2 (decisao/log) |
+| config | `themes[].handoffDestination` | vivo | Sim | Sim | Sim | engine.ts, handoff-options.ts +3 (decisao/log) |
 | config | `themes[].directHandoff` | vivo | Sim | Sim | Sim | engine.ts, test-turn.ts +1 (decisao) |
 | config | `themes[].idle.followUps[].after` | vivo | Sim | Sim | Sim | inactivity.ts (decisao) |
 | config | `themes[].idle.followUps[].mode` | vivo | Sim | Sim | Sim | inactivity.ts (decisao) |
@@ -157,34 +158,40 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `themes[].replyEnding.info.phrases` | vivo | Sim | Sim | Sim | replay.ts, reply-ending.ts +1 (decisao/log) |
 | config | `themes[].replyEnding.info.buttons` | vivo | Sim | Sim | Sim | route.ts, automation-auditor.ts +5 (decisao) |
 | config | `themes[].messageModelMode` | vivo | Sim | Sim | Sim | message-model-mode.ts (decisao) |
-| config | `rules[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +32 (decisao/log/prompt) |
+| config | `rules[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +36 (decisao/log/prompt) |
 | config | `rules[].name` | vivo | Sim | Sim | Sim | route.ts, route.ts +25 (decisao/log/prompt) |
 | config | `rules[].order` | vivo | Sim | Sim | Sim | diagnose.ts, rules.ts (decisao/log) |
-| config | `rules[].enabled` | vivo | Sim | Sim | Sim | route.ts, route.ts +7 (decisao/prompt) |
+| config | `rules[].enabled` | vivo | Sim | Sim | Sim | route.ts, route.ts +13 (decisao/prompt) |
 | config | `rules[].conditions[].type` | vivo | Sim | Sim | Sim | automation-workflow.ts, engine.ts +4 (decisao) |
 | config | `rules[].conditions[].values` | vivo | Sim | Sim | Sim | engine.ts, rules.ts +1 (decisao) |
 | config | `rules[].conditions[].field` | vivo | Sim | Sim | Sim | automation-workflow.ts, rules.ts +1 (decisao) |
 | config | `rules[].conditions[].expected` | vivo | Sim | Parcial | Sim | rules.ts (decisao) |
 | config | `rules[].conditions[].negate` | vivo | Sim | Sim | Sim | rules.ts (decisao) |
-| config | `rules[].actions[].type` | vivo | Sim | Sim | Sim | scan.ts, actions.ts +15 (decisao/log/prompt) |
-| config | `rules[].actions[].message` | vivo | Sim | Sim | Sim | actions.ts, diagnose.ts +5 (decisao/log/prompt) |
+| config | `rules[].actions[].type` | vivo | Sim | Sim | Sim | scan.ts, actions.ts +17 (decisao/log/prompt) |
+| config | `rules[].actions[].message` | vivo | Sim | Sim | Sim | actions.ts, diagnose.ts +6 (decisao/log/prompt) |
 | config | `rules[].actions[].themeId` | vivo | Sim | Sim | Sim | actions.ts, engine.ts +2 (decisao/prompt) |
-| config | `rules[].actions[].destination` | vivo | Sim | Sim | Sim | actions.ts, engine.ts +1 (decisao) |
+| config | `rules[].actions[].destination` | vivo | Sim | Sim | Sim | actions.ts, engine.ts +2 (decisao) |
 | config | `rules[].actions[].tag` | vivo | Sim | Sim | Sim | actions.ts (decisao) |
 | config | `rules[].actions[].variable.key` | morto | Sim | Não | Não | nenhum |
 | config | `rules[].actions[].variable.value` | morto | Sim | Não | Não | nenhum |
 | config | `rules[].actions[].modelId` | vivo | Sim | Sim | Sim | actions.ts, engine.ts +3 (decisao/prompt) |
-| config | `handoff.defaultDestination` | vivo | Sim | Sim | Sim | actions.ts, agenda-worker.ts +4 (decisao/log) |
+| config | `handoff.defaultDestination` | vivo | Sim | Sim | Sim | actions.ts, agenda-worker.ts +5 (decisao/log) |
 | config | `handoff.message` | vivo | Sim | Sim | Sim | closure.ts, diagnose.ts +5 (decisao/log) |
 | config | `handoff.humanRequestKeywords` | vivo | Sim | Sim | Sim | config.ts#funcoes-auxiliares (decisao) |
 | config | `handoff.humanRequestWithSubject` | vivo | Sim | Sim | Sim | engine.ts, test-turn.ts (decisao) |
 | config | `handoff.whileQueued` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
 | config | `handoff.queuedMessage` | vivo | Sim | Sim | Sim | engine.ts, replay.ts +1 (decisao/log) |
 | config | `handoff.moveToStageId` | vivo | Sim | Sim | Sim | actions.ts, agenda-worker.ts +3 (decisao) |
-| config | `handoff.leads.enabled` | vivo | Sim | Sim | Sim | handoff-options.ts, handoff.ts +1 (decisao) |
-| config | `handoff.leads.roleIds` | vivo | Sim | Sim | Sim | handoff.ts (decisao) |
-| config | `handoff.leads.userIds` | vivo | Sim | Sim | Sim | route.ts, tools-conversations.ts +3 (decisao/log) |
-| config | `handoff.departmentDistribution` | vivo | Sim | Sim | Sim | handoff-options.ts, handoff.ts (decisao) |
+| config | `handoff.leads.enabled` | vivo | Sim | Sim | Sim | handoff-options.ts, handoff-readiness.ts +2 (decisao) |
+| config | `handoff.leads.roleIds` | vivo | Sim | Sim | Sim | handoff-readiness.ts, handoff.ts (decisao) |
+| config | `handoff.leads.userIds` | vivo | Sim | Sim | Sim | route.ts, tools-conversations.ts +4 (decisao/log) |
+| config | `handoff.noDestination.mode` | vivo | Sim | Sim | Sim | handoff-readiness.ts (decisao) |
+| config | `handoff.noDestination.fallbackDestination.type` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
+| config | `handoff.noDestination.fallbackDestination.id` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
+| config | `handoff.noDestination.notice` | vivo | Sim | Sim | Sim | engine.ts, handoff-readiness.ts +1 (decisao) |
+| config | `handoff.noDestination.requireOnline` | vivo | Sim | Sim | Sim | handoff-readiness.ts (decisao) |
+| config | `handoff.noDestination.treatFullQueueAsUnavailable` | vivo | Sim | Parcial | Sim | handoff-readiness.ts (decisao) |
+| config | `handoff.departmentDistribution` | vivo | Sim | Sim | Sim | handoff-options.ts, handoff-readiness.ts +1 (decisao) |
 | config | `handoff.transferScope` | vivo | Sim | Sim | Sim | handoff-options.ts (decisao) |
 | config | `closure.summary.enabled` | vivo | Sim | Sim | Sim | summary.ts (decisao) |
 | config | `closure.summary.verbosity` | vivo | Sim | Sim | Sim | summary.ts (decisao) |
@@ -245,7 +252,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `productPolicy.actions` | vivo | Sim | Sim | Sim | llm.ts, test-turn.ts (decisao/prompt) |
 | config | `productPolicy.sendCard` | vivo | Sim | Sim | Sim | action-policy.ts (decisao) |
 | config | `productPolicy.priceChannel` | vivo | Sim | Parcial | Sim | actions.ts, llm.ts +1 (decisao/prompt) |
-| config | `sentiment.enabled` | vivo | Sim | Sim | Sim | sentiment.ts (decisao) |
+| config | `sentiment.enabled` | vivo | Sim | Sim | Sim | engine.ts, sentiment.ts (decisao) |
 | config | `sentiment.threshold` | vivo | Sim | Sim | Sim | sentiment.ts (decisao) |
 | config | `sentiment.action` | parcial | Sim | Parcial | Parcial | engine.ts, test-turn.ts (decisao) |
 | config | `sentiment.notifyUserId` | morto | Sim | Não | Não | nenhum |
@@ -255,7 +262,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `survey.question` | vivo | Sim | Sim | Sim | actions.ts, survey.ts (decisao) |
 | config | `survey.askReason` | morto | Sim | Não | Não | nenhum |
 | config | `survey.maxFrequencyDays` | morto | Sim | Não | Não | nenhum |
-| config | `onboarding.steps[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +20 (decisao) |
+| config | `onboarding.steps[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +21 (decisao) |
 | config | `onboarding.steps[].name` | vivo | Sim | Sim | Sim | automation-templates.ts, graceful-shutdown.ts (decisao) |
 | config | `onboarding.steps[].goal` | vivo | Sim | Sim | Sim | route.ts, route.ts +7 (decisao) |
 | config | `onboarding.steps[].openingMessage` | morto | Sim | Não | Não | nenhum |
@@ -267,7 +274,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `onboarding.steps[].allowedTools` | morto | Sim | Não | Não | nenhum |
 | config | `onboarding.steps[].knowledgeDocIds` | morto | Sim | Não | Não | nenhum |
 | config | `onboarding.steps[].messageModelIds` | morto | Sim | Não | Não | nenhum |
-| config | `onboarding.steps[].handoffOnStuck` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
+| config | `onboarding.steps[].handoffOnStuck` | vivo | Sim | Sim | Sim | engine.ts, handoff-options.ts (decisao) |
 | config | `onboarding.steps[].maxAttempts` | vivo | Sim | Sim | Sim | onboarding.ts (decisao) |
 | config | `onboarding.steps[].reminderHours` | morto | Sim | Não | Não | nenhum |
 | config | `onboarding.onEmptyDeal` | morto | Sim | Não | Não | nenhum |
@@ -291,7 +298,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `allowedKnowledgeDocIds` | vivo | Sim | Sim | Sim | diagnose.ts, themes.ts (decisao/log) |
 | config | `allowedMessageModelIds` | vivo | Sim | Sim | Sim | action-policy.ts, reply-quality.ts (decisao/log) |
 | config | `allowedFlowIds` | vivo | Sim | Sim | Sim | action-policy.ts, actions.ts (decisao) |
-| config | `allowedPhoneNumbers` | vivo | Sim | Sim | Sim | actions-report.ts, agenda-worker.ts +2 (decisao/log) |
+| config | `allowedPhoneNumbers` | vivo | Sim | Sim | Sim | actions-report.ts, agenda-worker.ts +3 (decisao/log) |
 | config | `voice.enabled` | vivo | Sim | Sim | Sim | voice.ts (decisao) |
 | config | `voice.provider` | vivo | Sim | Sim | Sim | route.ts, route.ts +3 (decisao) |
 | config | `voice.voiceId` | vivo | Sim | Sim | Sim | route.ts, voice.ts (decisao) |
@@ -348,7 +355,9 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `messageModelMode` | vivo | Sim | Sim | Sim | message-model-mode.ts (decisao) |
 | config | `groundingCheck` | vivo | Sim | Sim | Parcial | llm.ts (prompt) |
 | config | `groundingFallback` | vivo | Sim | Sim | Sim | no-source.ts (decisao) |
-| config | `conversationProfile` | parcial | Sim | Parcial | Parcial | conversation-profile.ts (prompt) |
+| config | `conversationProfile` | parcial | Sim | Parcial | Parcial | conversation-profile.ts, decision-record.ts +1 (decisao/prompt) |
+| config | `profileGuide` | vivo | Sim | Sim | Sim | conversation-profile.ts, config.ts#funcoes-auxiliares (decisao/prompt) |
+| config | `profileLabel` | vivo | Sim | Sim | Sim | conversation-profile.ts, config.ts#funcoes-auxiliares (decisao/prompt) |
 | config | `personMemory[].key` | vivo | Sim | Sim | Parcial | conversation-profile.ts (prompt) |
 | config | `personMemory[].label` | vivo | Sim | Sim | Parcial | conversation-profile.ts (prompt) |
 | config | `replyBubbles` | vivo | Sim | Sim | Sim | conversation-profile.ts, engine.ts +1 (decisao/prompt) |
@@ -392,9 +401,9 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `scheduling.laterDefaultHours` | vivo | Sim | Sim | Sim | action-policy.ts, agenda.ts (decisao) |
 | config | `scheduling.fallbackMessage` | vivo | Sim | Sim | Sim | agenda-worker.ts (decisao) |
 | config | `scheduling.stopOnStageChange` | vivo | Sim | Sim | Sim | agenda-worker.ts, agenda.ts (decisao) |
-| config | `followUpSequences[].id` | vivo | Sim | Sim | Sim | agenda-worker.ts, agenda.ts +1 (decisao) |
+| config | `followUpSequences[].id` | vivo | Sim | Sim | Sim | agenda-worker.ts, agenda.ts +2 (decisao) |
 | config | `followUpSequences[].name` | vivo | Sim | Sim | Sim | agenda-worker.ts, agenda.ts +1 (decisao) |
-| config | `followUpSequences[].enabled` | vivo | Sim | Sim | Sim | agenda-worker.ts, agenda.ts +1 (decisao) |
+| config | `followUpSequences[].enabled` | vivo | Sim | Sim | Sim | agenda-worker.ts, agenda.ts +2 (decisao) |
 | config | `followUpSequences[].dealStages` | vivo | Sim | Sim | Sim | agenda.ts (decisao) |
 | config | `followUpSequences[].steps[].after` | vivo | Sim | Sim | Sim | agenda.ts, inactivity.ts (decisao) |
 | config | `followUpSequences[].steps[].mode` | vivo | Sim | Sim | Sim | agenda-worker.ts, inactivity.ts (decisao) |
@@ -408,7 +417,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `followUpSequences[].onEnd.after` | vivo | Sim | Sim | Sim | agenda.ts (decisao) |
 | config | `followUpSequences[].onEnd.stageId` | vivo | Sim | Sim | Sim | agenda-worker.ts, agenda.ts +1 (decisao) |
 | config | `followUpSequences[].onEnd.tag` | vivo | Sim | Sim | Sim | agenda-worker.ts (decisao) |
-| config | `followUpSequences[].onEnd.destination` | vivo | Sim | Parcial | Sim | agenda-worker.ts (decisao) |
+| config | `followUpSequences[].onEnd.destination` | vivo | Sim | Parcial | Sim | agenda-worker.ts, handoff-options.ts (decisao) |
 | config | `followUpSequences[].onEnd.message` | vivo | Sim | Sim | Sim | agenda-worker.ts (decisao) |
 | config | `tabulation.enabled` | vivo | Sim | Sim | Sim | tabulation.ts (decisao) |
 | config | `tabulation.when` | vivo | Sim | Sim | Sim | tabulation.ts (decisao) |

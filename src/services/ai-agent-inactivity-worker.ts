@@ -5,7 +5,8 @@
  * configuração de cada agente (motor v2, "Começo e fim › Cliente sem
  * responder"), a agenda do v2 (retomada agendada e follow-up por etapa) e a
  * rede de segurança de inbound parado (conversa com
- * responsável IA sem resposta há muito tempo vai para a distribuição).
+ * responsável IA sem resposta há muito tempo vai para a distribuição) e a
+ * passada de cobertura de espera humana em modo sombra (só grava episódios).
  */
 
 import { enqueueDistributionStuckInbound } from "@/lib/distribution-execute-queue";
@@ -75,5 +76,17 @@ export async function tickOnce(now: Date = new Date()): Promise<void> {
     }
   } catch (err) {
     log.warn({ err: err instanceof Error ? err.message : err }, "[ai-inactivity] enqueue stuck-inbound falhou");
+  }
+
+  // Cobertura de espera humana (modo SOMBRA): só registra episódios, NÃO envia
+  // nada. Sem organização habilitada em sombra, a passada faz uma leitura e sai.
+  // Roda DEPOIS da rede de segurança de inbound parado: um atraso dela
+  // (orçamento de 20 s) não pode atrasar a distribuição.
+  if (process.env.AI_HUMAN_WAIT_COVERAGE_WORKER !== "0") {
+    await import("@/services/coverage/shadow/shadow-scan")
+      .then(({ processHumanWaitCoverage }) => processHumanWaitCoverage(now))
+      .catch((err) =>
+        log.warn({ err: err instanceof Error ? err.message : err }, "[ai-inactivity] cobertura (sombra) falhou"),
+      );
   }
 }

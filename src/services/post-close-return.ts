@@ -19,8 +19,9 @@
 
 import { isIdleClosingText, messageHasMedia } from "@/lib/ai-agents/tabulation-classify-policy";
 import { getLogger } from "@/lib/logger";
-import { getOrgSettingOrDefault } from "@/lib/org-settings";
+import { getOrgSettingFor, getOrgSettingOrDefault } from "@/lib/org-settings";
 import { prisma } from "@/lib/prisma";
+import { prismaBase } from "@/lib/prisma-base";
 
 const log = getLogger("post-close-return");
 
@@ -132,5 +133,59 @@ export async function resolvePostCloseInbound(args: {
   } catch (err) {
     log.warn({ err: err instanceof Error ? err.message : String(err) }, "[pós-encerramento] decisão falhou; caminho normal");
     return null;
+  }
+}
+
+/**
+ * O ticket ainda é "retorno ao humano"? Deriva de dado persistido, sem coluna
+ * nova: o ticket (WhatsApp) foi aberto pela mensagem do cliente (1ª mensagem
+ * recebida), dentro da janela contada do encerramento de um atendimento em que
+ * uma pessoa respondeu. O estado dura até alguém assumir com um agente de IA
+ * ou o ticket encerrar: resposta de pessoa não o libera (responder não dá
+ * dono ao ticket) e o prazo só decide se o ticket nasceu como retorno, não
+ * quando a IA pode assumir. Ticket de origem nossa (automação, campanha,
+ * operador) ou com agente de IA como responsável segue o caminho normal.
+ * Nunca lança: na dúvida, `false`.
+ */
+export async function isReturnToHumanTicket(conversationId: string): Promise<boolean> {
+  try {
+    const conv = await prismaBase.conversation.findUnique({
+      where: { id: conversationId },
+      select: {
+        organizationId: true,
+        contactId: true,
+        channel: true,
+        channelId: true,
+        status: true,
+        createdAt: true,
+        assignedTo: { select: { type: true } },
+        messages: { orderBy: { createdAt: "asc" }, take: 1, select: { direction: true } },
+      },
+    });
+    if (!conv || conv.status === "RESOLVED" || conv.channel !== "whatsapp") return false;
+    if (conv.assignedTo?.type === "AI") return false;
+    if (conv.messages[0]?.direction !== "in") return false;
+    const raw = await getOrgSettingFor(conv.organizationId, POST_CLOSE_RETURN_TO_HUMAN_MINUTES_KEY);
+    const parsed = Number.parseInt(String(raw ?? "").trim(), 10);
+    const minutes = Number.isFinite(parsed) ? Math.max(0, parsed) : POST_CLOSE_RETURN_TO_HUMAN_MINUTES_DEFAULT;
+    if (minutes <= 0) return false;
+    const prev = await prismaBase.conversation.findFirst({
+      where: {
+        id: { not: conversationId },
+        organizationId: conv.organizationId,
+        contactId: conv.contactId,
+        channel: conv.channel,
+        status: "RESOLVED",
+        closedAt: { not: null, lte: conv.createdAt },
+        ...(conv.channelId ? { channelId: conv.channelId } : {}),
+      },
+      orderBy: { closedAt: "desc" },
+      select: { closedAt: true, hasHumanReply: true },
+    });
+    if (!prev?.closedAt || !prev.hasHumanReply) return false;
+    return conv.createdAt.getTime() - prev.closedAt.getTime() <= minutes * 60_000;
+  } catch (err) {
+    log.warn({ err: err instanceof Error ? err.message : String(err) }, "[pós-encerramento] estado de retorno ao humano falhou; caminho normal");
+    return false;
   }
 }

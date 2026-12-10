@@ -21,7 +21,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { assertDeclared } from "./assertions";
 import { classifyCaseDiffs, formatReport, type ExpectedDiff, type FieldDiff } from "./compare";
-import { PLAN_OPERATIONS, corpusCaseSchema, type CorpusCase, type DecisionRecord, type TurnExpect } from "./contract";
+import { OPERATIONS, PLAN_OPERATIONS, corpusCaseSchema, type CorpusCase, type DecisionRecord, type TurnExpect } from "./contract";
 
 // --- troca das bordas do motor ---------------------------------------------
 
@@ -54,6 +54,12 @@ vi.mock("@/lib/prisma-base", async () => ({
   prismaBase: (await import("./harness")).session.db.client,
   isPgPoolTimeoutError: () => false,
   withPgPoolRetry: <T,>(fn: () => Promise<T>) => fn(),
+}));
+
+// Observabilidade best-effort: não faz parte do contrato do corpus.
+vi.mock("../../inbound-skip", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../inbound-skip")>()),
+  recordAiInboundSkip: () => undefined,
 }));
 
 vi.mock("../../context", async (importOriginal) => ({
@@ -238,6 +244,8 @@ describe("corpus de regressão determinística (E1.0)", () => {
       ["memoria:", (e) => !!e.collectedKeys || !!e.promptSections],
       ["custo:", (e) => e.handoff !== undefined || !!e.modelCalls],
       ["cadeia:", (e) => (e.handoff !== undefined && e.handoff !== false) || !!e.steps],
+      ["propriedade:", (e) => !!e.handoffRouting],
+      ["pesquisa:", (e) => !!e.executedActions],
       ["destino:", (e) => typeof e.handoff === "object" && !!e.handoff.destination],
     ];
     const missing: string[] = [];
@@ -254,6 +262,8 @@ describe("corpus de regressão determinística (E1.0)", () => {
     const ops = new Set(CASES.map((c) => c.operation));
     for (const op of PLAN_OPERATIONS) expect(ops.has(op), `operação do plano sem caso: ${op}`).toBe(true);
     expect(ops.has("comercial"), "trilha B (comercial) sem caso").toBe(true);
+    // Toda operação do contrato (inclusive as acrescentadas depois do plano E1.0) tem caso.
+    for (const op of OPERATIONS) expect(ops.has(op), `operação sem caso: ${op}`).toBe(true);
     expect(new Set(CASES.map((c) => c.id)).size, "ids repetidos").toBe(CASES.length);
   });
 

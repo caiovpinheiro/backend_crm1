@@ -3,6 +3,7 @@
  * Nenhum domínio de cliente.
  */
 
+import { engineSkipReason, recordAiInboundSkip } from "@/services/ai-v2/inbound-skip";
 import { vocabularyOf } from "@/lib/ai-v2/vocabulary";
 import { prisma } from "@/lib/prisma";
 import { normalizeV2Config } from "@/lib/ai-v2/config";
@@ -39,6 +40,8 @@ import { executeV2Actions, sendV2TextMessage, applyV2ClosureFieldUpdates, v2Huma
 import { findInheritablePostCloseState, getV2ConversationState, upsertV2ConversationState } from "./state";
 import { isCourtesyOnly, scheduleReplyNote } from "./agenda";
 import { logV2Turn } from "./log";
+import { resolveLoadedVersion, turnSourceOf } from "./version-lineage";
+import { noteDecisionDiscard, noteDecisionEligible, noteDecisionMoment, noteDecisionObservation, noteDecisionOperation } from "./decision-record";
 import { noteV2Fact, peekV2Fact, runWithV2Trace, traceStep, v2TraceWasLogged } from "./trace";
 import { evaluateV2StopLimits, parseV2Counters, shouldStopStalled, type V2Counters } from "./limits";
 import { answerToPostCloseQuestion, classifyPostCloseMessage, getPostCloseBehavior, isGreetingOnlyMessage, keepOpenOnNewRequest, postCloseHandoffMessage, postCloseQuestion, postCloseShortReply, isExplicitResolution } from "./closure";
@@ -58,7 +61,8 @@ import { MESSAGE_MODEL_MIN_COVERAGE, MESSAGE_MODEL_REPEATED, announcesSending, i
 import { attachmentsBlockedByResend } from "./material-attachments";
 import { buildV2Interactive, matchPendingOption, type V2InteractivePayload } from "./interactive";
 import { simpleHandoff } from "./handoff";
-import { handoffRoutingOptions, handoffSummaryReason } from "./handoff-options";
+import { gateHandoffDestination } from "./handoff-readiness";
+import { destinationFromModel, handoffRoutingOptions, handoffSummaryReason } from "./handoff-options";
 import { loadWebchatAiContextBlock } from "@/lib/webchat/ai-context";
 import { formatCampaignDispatchBlock, hydrateOutboundTemplateContent, loadLastCampaignDispatchContext } from "@/services/ai/campaign-context";
 import { pickQueueNotice, queuedMessageFor } from "./queue-notice";
@@ -124,7 +128,7 @@ function rememberChainAgent(counters: V2Counters, agentId: string): void {
   counters.chainAgentIds = [...new Set([...(counters.chainAgentIds ?? []), agentId])];
 }
 
-function resolveHandoffDestination(
+export function resolveHandoffDestination(
   config: V2AgentConfig,
   destination: V2Destination,
   counters: V2Counters,
@@ -172,6 +176,11 @@ export type V2TurnInput = {
   userMessage: string;
   messageType?: string;
   turnId?: string;
+  /**
+   * Organização do turno. Permite gravar `engine_conversation_not_found` em
+   * `ai_inbound_skips` mesmo quando a conversa não existe mais.
+   */
+  organizationId?: string | null;
   /** Mensagens do cliente neste turno (áudio/imagem viram texto a partir delas). */
   messageIds?: string[];
   /** Tentativas anteriores deste turno (0 = primeira). */
@@ -261,19 +270,21 @@ function prismaToOwner(raw: string): V2Owner {
   return "agente";
 }
 
-async function loadAgentConfig(agentConfigId: string): Promise<{ config: V2AgentConfig; active: boolean; versionId?: string } | null> {
+async function loadAgentConfig(agentConfigId: string): Promise<{ config: V2AgentConfig; active: boolean; versionId?: string; rawConfig: unknown; organizationId?: string } | null> {
   const row = await (prisma as unknown as {
     aIAgentConfig: {
-      findUnique: (args: { where: { id: string }; select: { simpleConfig: boolean; id: boolean; active: boolean } }) => Promise<{ id: string; simpleConfig: unknown; active: boolean } | null>;
+      findUnique: (args: { where: { id: string }; select: { simpleConfig: boolean; id: boolean; active: boolean; organizationId: boolean } }) => Promise<{ id: string; simpleConfig: unknown; active: boolean; organizationId?: string } | null>;
     };
   }).aIAgentConfig.findUnique({
     where: { id: agentConfigId },
-    select: { id: true, simpleConfig: true, active: true },
+    select: { id: true, simpleConfig: true, active: true, organizationId: true },
   });
   if (!row || !row.simpleConfig) return null;
   try {
     const config = normalizeV2Config(row.simpleConfig);
-    return { config, active: row.active ?? true, versionId: row.id };
+    // `versionId` é o campo antigo (id do agente), mantido para quem já o lê.
+    // A versão publicada realmente carregada vai em `facts.loadedVersion`.
+    return { config, active: row.active ?? true, versionId: row.id, rawConfig: row.simpleConfig, organizationId: row.organizationId };
   } catch (err) {
     log.error({ err }, "[ai-v2] invalid config");
     return null;
@@ -798,7 +809,15 @@ async function logTurnWithoutResponse(input: V2TurnInput, error: string): Promis
     select: { organizationId: true, assignedTo: { select: { aiAgentConfig: { select: { id: true } } } } },
   });
   const agentId = conv?.assignedTo?.aiAgentConfig?.id;
-  if (!conv || !agentId) return;
+  if (!conv || !agentId) {
+    recordAiInboundSkip({
+      organizationId: conv?.organizationId ?? input.organizationId ?? null,
+      conversationId: input.conversationId,
+      reason: engineSkipReason(error),
+      detail: { turnId: input.turnId ?? null },
+    });
+    return;
+  }
   await logV2Turn({
     organizationId: conv.organizationId,
     conversationId: input.conversationId,
@@ -844,6 +863,18 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     return { handoff: false, closed: false, error: "Agent inactive" };
   }
   const config = agent.config;
+  // Linhagem (E1.1): a versão publicada que ESTE turno carregou, do agente que
+  // responde agora — nunca a do estado da conversa, que fica presa ao primeiro
+  // agente depois de uma transferência e a conversas antigas. E o rótulo de
+  // produção ou teste, anotado antes de qualquer saída antecipada.
+  noteV2Fact("source", turnSourceOf(config));
+  noteDecisionOperation(config);
+  noteV2Fact("loadedVersion", await resolveLoadedVersion({
+    agentId: resolved.agentConfigId,
+    organizationId: agent.organizationId,
+    rawConfig: agent.rawConfig,
+    basis: "loaded_in_turn",
+  }));
   void import("@/services/ai/knowledge-docs")
     .then(({ healLegacyKnowledgeDocs }) => healLegacyKnowledgeDocs(resolved.agentConfigId))
     .catch(() => undefined);
@@ -872,7 +903,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     return { handoff: false, closed: false, error: "Phone number not in allowed test list" };
   }
   // Fase de teste (lista de números) = conversa de teste; sem lista, produção.
-  noteV2Fact("source", (config.allowedPhoneNumbers ?? []).length > 0 ? "test" : "production");
+  // O rótulo (`facts.source`) já foi anotado logo depois da carga do agente.
 
   // Resolver org pela conversa
   const convOrg = await (prisma as unknown as {
@@ -975,6 +1006,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     chosenOption = chosen;
     if (chosen) {
       traceStep("opções", `Cliente escolheu a opção "${chosen}"`);
+      noteDecisionObservation({ key: "option_click", origin: "fact", source: "client_input", independentOfReply: true });
       if (chosen !== input.userMessage.trim()) input = { ...input, userMessage: chosen };
     }
   }
@@ -1631,7 +1663,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       dealId: loadedContext.dealId,
       destination: mediaDestination,
       turnId: input.turnId,
-      ...handoffRoutingOptions(config),
+      ...handoffRoutingOptions(config, mediaDestination),
       moveToStageId: config.handoff?.moveToStageId,
     });
     await upsertV2ConversationState({
@@ -1787,6 +1819,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   let executedActions: V2ActionResult[] = [];
   let discardedActions: V2Action[] = [];
   let anyHandoff = false;
+  // Transferência sem destino: a IA manteve a conversa em vez de transferir (quem chama não marca "pessoa").
+  let handoffKeptWithAi = false;
   let anyClose = false;
   // Memória da conversa: o que já foi coletado em turnos anteriores +
   // variáveis da automação de origem (estas têm precedência).
@@ -2489,30 +2523,37 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       wantsHandoff = true;
       noteModelHandoff();
       const dest = (a as { destination?: V2Destination }).destination;
-      if (dest && typeof dest === "object" && typeof dest.type === "string") requestedDestination = dest;
+      // `ownership` que o modelo traga é descartado: o modo vem só da configuração.
+      if (dest && typeof dest === "object" && typeof dest.type === "string") requestedDestination = destinationFromModel(config, dest);
       continue;
     }
     if (!allowedTools.has(a.type) || !actionValueAllowed(config, a)) {
       discardedActions.push(a);
+      noteDecisionDiscard({ kind: "action", type: a.type, reason: allowedTools.has(a.type) ? "value_not_allowed" : "tool_not_allowed", layer: "config_policy" });
       continue;
     }
     // Modelo fora da lista liberada = o LLM inventou/escolheu um modelo que
     // o operador não autorizou para este agente/assunto.
     if (a.type === "send_message_model" && !allowedModelIds.includes(String((a as { modelId?: unknown }).modelId ?? ""))) {
       discardedActions.push(a);
+      noteDecisionDiscard({ kind: "action", type: a.type, reason: "message_model_not_allowed", layer: "config_policy" });
       continue;
     }
     if (a.type === "send_whatsapp_flow" && !allowedFlowIds.includes(String((a as { flowId?: unknown }).flowId ?? ""))) {
       discardedActions.push(a);
+      noteDecisionDiscard({ kind: "action", type: a.type, reason: "flow_not_allowed", layer: "config_policy" });
       continue;
     }
     // Cartão de produto fora da lista liberada no catálogo do agente.
     if (a.type === "send_product" && !productAllowedByPolicy(config, String((a as { productId?: unknown }).productId ?? ""))) {
       discardedActions.push(a);
+      noteDecisionDiscard({ kind: "action", type: a.type, reason: "product_not_allowed", layer: "config_policy" });
       continue;
     }
     allowedActions.push(a);
   }
+  // Registro de decisão (E1.4): o que a política permitia neste turno.
+  noteDecisionEligible([...allowedTools, "handoff"], allowedTools.has("close_conversation") ? ["reply", "handoff", "close"] : ["reply", "handoff"]);
 
   if (discardedActions.length > 0) {
     traceStep("ações", `Descartadas (fora do permitido neste assunto/config): ${discardedActions.map((a) => a.type).join(", ")}`);
@@ -2532,6 +2573,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     llmOutput.handoff = false;
     llmOutput.reply = rephraseAfterConfusion(lastAgentMessage, config);
     traceStep("resposta", "Cliente mostrou que não entendeu → refaz a pergunta em vez de transferir");
+    noteDecisionDiscard({ kind: "strategy", type: "handoff", reason: "confusion_rephrase", layer: "engine_policy" });
   }
 
   // "Se continuar divergente, encaminho": a resposta condiciona a
@@ -2544,6 +2586,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     llmOutput.handoff = false;
     conditionalWait = true;
     traceStep("transferência", "A resposta condiciona a transferência (“se … encaminho”) → espera o cliente responder");
+    noteDecisionDiscard({ kind: "strategy", type: "handoff", reason: "conditional_handoff_wait", layer: "engine_policy" });
   }
   // Pediu pessoa com o assunto e a configuração é "tentar resolver antes":
   // o modelo respondia E transferia no mesmo turno (passo a passo seguido
@@ -2559,14 +2602,18 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       counters.humanRequestOffered = true;
       humanRequestOffer = true;
       traceStep("transferência", "Pediu pessoa com o assunto: respondeu primeiro e ofereceu a equipe se não resolver → não transfere agora");
+      noteDecisionDiscard({ kind: "strategy", type: "handoff", reason: "human_request_offer", layer: "engine_policy" });
     }
   }
 
   // Sentimento
   const sentiment = detectV2Sentiment(config, input.userMessage);
+  // Só com a detecção ligada: desligada, o "neutro" é valor fixo, não observação.
+  if (config.sentiment.enabled) noteDecisionObservation({ key: "sentiment", origin: "inference", source: "keywords", independentOfReply: true, ref: sentiment });
   if (shouldActOnSentiment(config, sentiment)) {
     // "Notificar e continuar" e "Apenas registrar" também transferiam.
     if (config.sentiment.action === "handoff") {
+      if (!wantsHandoff) noteDecisionDiscard({ kind: "strategy", type: "reply", reason: "sentiment_handoff", layer: "engine_policy" });
       wantsHandoff = true;
       noteV2Fact("handoffCause", "sentiment", { keepFirst: true });
       traceStep("sentimento", `Cliente classificado como "${sentiment}" → transferência`);
@@ -2638,9 +2685,14 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   }
   if (guard.warnings.length > 0) traceStep("guarda", guard.warnings.join("; "));
   if (guard.forceHandoff) {
+    if (!wantsHandoff) noteDecisionDiscard({ kind: "strategy", type: "reply", reason: "guard_handoff", layer: "guard" });
     wantsHandoff = true;
     noteV2Fact("handoffCause", "guard", { keepFirst: true });
   }
+
+  // Registro de decisão (E1.4): desfecho e ações deste caminho fixados aqui,
+  // depois da política e das guardas e antes de executar.
+  noteDecisionMoment(allowedActions.map((a) => a.type));
 
   // Executa ações
   const actionCtx = buildActionCtx(resolved!.userId, resolved!.agentConfigId, orgId, config, loadedContext, input, contactId, mapV2AutonomyToPrisma(config.autonomyMode), (v) => { counters.surveyPending = v; });
@@ -3340,7 +3392,9 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     // Vale também quando o modelo já pedia a transferência: a causa registrada
     // fica a dele, mas foi a conferência que cortou a frase.
     const verificationCut = cause === "verification" || (peekV2Fact("verification") as { forcedHandoff?: boolean } | undefined)?.forcedHandoff === true;
+    let explanationIsAck = false;
     if (!explanation && verificationCut && !fallbackOnly && !waitingInQueue) {
+      explanationIsAck = true;
       explanation = renderMessage(systemMessage(config, "verificationHandoffAck"), vars, defaultFormatter());
       traceStep("resposta", "A conferência cortou a resposta inteira → diz que anotou o pedido e que a equipe responde");
     }
@@ -3382,16 +3436,28 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     if (explanationCloses) traceStep("transferência", announcedHandoff
       ? "A resposta já trouxe o aviso de transferência → transfere sem repeti-lo"
       : "A resposta já diz que a equipe/o agente retorna → transfere sem o aviso");
+    // "A IA segue" (transferência sem destino) só vale quando foi o modelo que decidiu
+    // transferir; limite, guarda, humor, pedido de pessoa e falhas transferem como sempre.
+    // Também não vale depois de uma explicação que já promete retorno ("a equipe te responde")
+    // nem do "anotei, a equipe responde" da conferência: manter a IA quebraria a promessa.
+    const keepAiAllowed = cause === "model" && !explanationCloses && !(explanationIsAck && !!sentReply);
     const sent = await performHandoff(
       requestedDestination ?? activeTheme?.handoffDestination,
       explanationCloses
-        ? (hoursNote ? { message: hoursNote } : { skipMessage: true })
+        ? (hoursNote ? { message: hoursNote, allowKeepAi: keepAiAllowed } : { skipMessage: true, allowKeepAi: keepAiAllowed })
         : handoffNote || hoursNote
-          ? { message: [handoffNote || renderMessage((requestedDestination ?? activeTheme?.handoffDestination)?.message?.trim() || config.handoff.message, vars, defaultFormatter()), hoursNote].filter(Boolean).join("\n\n") }
-          : {},
+          ? { message: [handoffNote || renderMessage((requestedDestination ?? activeTheme?.handoffDestination)?.message?.trim() || config.handoff.message, vars, defaultFormatter()), hoursNote].filter(Boolean).join("\n\n"), allowKeepAi: keepAiAllowed }
+          : { allowKeepAi: keepAiAllowed },
     );
     if (sent) sentReply = sentReply ? `${sentReply}\n${sent}`.trim() : sent;
-    owner = "pessoa";
+    if (handoffKeptWithAi) {
+      // Sem quem atenda e com o plano "keep_ai": a conversa continua com a IA.
+      owner = "agente";
+      anyHandoff = false;
+      llmOutput.handoff = false;
+    } else {
+      owner = "pessoa";
+    }
   }
 
   // Encerramento
@@ -3474,10 +3540,36 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
    */
   async function performHandoff(
     requested: V2Destination | undefined,
-    opts: { skipMessage?: boolean; message?: string } = {},
+    opts: { skipMessage?: boolean; message?: string; allowKeepAi?: boolean } = {},
   ): Promise<string | undefined> {
     let sent: string | undefined;
-    const planned = resolveHandoffDestination(config, requested ?? config.handoff.defaultDestination, counters, resolved!.agentConfigId);
+    handoffKeptWithAi = false;
+    let planned = resolveHandoffDestination(config, requested ?? config.handoff.defaultDestination, counters, resolved!.agentConfigId);
+    let queueNoticeText: string | undefined;
+    // Transferência sem destino (opcional): confere se o destino tem quem atenda.
+    // Sem plano configurado não consulta nada e nada muda.
+    const gate = await gateHandoffDestination({ config, planned, conversationId: input.conversationId, allowKeepAi: opts.allowKeepAi === true, counters }, orgId);
+    if (gate.fact) noteV2Fact("handoffReadiness", gate.fact);
+    if (gate.decision.kind === "redirect") {
+      traceStep("transferência", `Destino sem quem atenda (${gate.fact?.reason}) → destino alternativo configurado (${gate.decision.destination.type})`);
+      planned = gate.decision.destination;
+    } else if (gate.decision.kind === "keep_ai") {
+      traceStep("transferência", `Destino sem quem atenda (${gate.fact?.reason}) → a IA segue com a conversa e avisa que entendeu o pedido (uma vez)`);
+      const res = await sendReply(gate.decision.notice, null, { bypassDuplicateGuard: true });
+      if (res.sent) {
+        sent = gate.decision.notice;
+        counters.noDestinationNoticeSent = true;
+        handoffKeptWithAi = true;
+        return sent;
+      }
+      // Sem o aviso a conversa ficaria parada sem o cliente saber: transfere como sempre.
+      counters.noDestinationKept = 0;
+      traceStep("transferência", `Aviso não saiu (${res.reason ?? "motivo desconhecido"}) → transfere como sempre`);
+    } else if (gate.decision.kind === "queue_notice" && !opts.skipMessage) {
+      traceStep("transferência", `Destino sem quem atenda (${gate.fact?.reason}) → fila com aviso neutro (uma vez)`);
+      opts = { ...opts, message: gate.decision.notice };
+      queueNoticeText = gate.decision.notice;
+    }
     // Transferência entre agentes de IA em modo transparente (opção em
     // qualquer um dos dois): o cliente não percebe a troca — sem "vou te
     // passar para…"; o outro agente responde direto.
@@ -3517,8 +3609,10 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       // texto ao transferir, e o cliente ficava sem saber que mudou de mão.
       if (handoffMsg.trim()) {
         const res = await sendReply(handoffMsg, null, { bypassDuplicateGuard: true });
-        if (res.sent) sent = handoffMsg;
-        else traceStep("transferência", `Aviso de transferência não saiu (${res.reason ?? "motivo desconhecido"})`);
+        if (res.sent) {
+          sent = handoffMsg;
+          if (queueNoticeText && handoffMsg.includes(queueNoticeText)) counters.noDestinationNoticeSent = true;
+        } else traceStep("transferência", `Aviso de transferência não saiu (${res.reason ?? "motivo desconhecido"})`);
       }
     } else if (planned.type !== "ai_agent") {
       // Sem aviso de transferência (o anterior ou o atalho já falou), mas o
@@ -3554,7 +3648,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       dealId: loadedContext.dealId,
       destination,
       turnId: input.turnId,
-      ...handoffRoutingOptions(config),
+      ...handoffRoutingOptions(config, destination),
       moveToStageId: config.handoff?.moveToStageId,
     });
     traceStep("transferência", `Transferido para ${destination.type}${destination.id ? ` (${destination.id})` : ""}`);
@@ -3738,7 +3832,21 @@ async function handoffAndReply(
   counters: V2Counters,
   themeId?: string,
 ): Promise<void> {
-  const fallbackDestination = resolveHandoffDestination(config, config.handoff.defaultDestination, counters, resolved.agentConfigId);
+  let fallbackDestination = resolveHandoffDestination(config, config.handoff.defaultDestination, counters, resolved.agentConfigId);
+  let queueNoticeText: string | undefined;
+  // Transferência sem destino (opcional): trocar o destino ou trocar o aviso por
+  // um neutro. Aqui a IA não "mantém" a conversa: o motivo da transferência
+  // (identificação, limite, "tentei e não deu") não some por falta de gente.
+  const gate = await gateHandoffDestination({ config, planned: fallbackDestination, conversationId: input.conversationId, allowKeepAi: false, counters }, orgId);
+  if (gate.fact) noteV2Fact("handoffReadiness", gate.fact);
+  if (gate.decision.kind === "redirect") {
+    traceStep("transferência", `Destino sem quem atenda (${gate.fact?.reason}) → destino alternativo configurado (${gate.decision.destination.type})`);
+    fallbackDestination = gate.decision.destination;
+  } else if (gate.decision.kind === "queue_notice") {
+    traceStep("transferência", `Destino sem quem atenda (${gate.fact?.reason}) → fila com aviso neutro (uma vez)`);
+    message = gate.decision.notice;
+    queueNoticeText = gate.decision.notice;
+  }
   // Mesmas regras do aviso da transferência pedida pelo modelo
   // (performHandoff): a identificação, o teto de custo, o "tentei e não
   // deu" e o pedido de atendente passavam por aqui e avisavam sempre — o
@@ -3774,6 +3882,7 @@ async function handoffAndReply(
         // Aviso de transferência: nunca barrado como repetido.
         bypassDuplicateGuard: true,
       });
+  if (res.sent && queueNoticeText && notice.includes(queueNoticeText)) counters.noDestinationNoticeSent = true;
   // Uma pessoa assumiu a conversa enquanto isso: sem transferência.
   if ((!res.sent && res.reason && HUMAN_TOOK_OVER.has(res.reason)) || !(await assignedToAgent(input.conversationId, resolved.userId))) {
     traceStep("transferência", "Uma pessoa assumiu a conversa durante o turno → sem transferência");
@@ -3802,7 +3911,7 @@ async function handoffAndReply(
     dealId: loadedContext.dealId,
     destination: fallbackDestination,
     turnId: input.turnId,
-    ...handoffRoutingOptions(config),
+    ...handoffRoutingOptions(config, fallbackDestination),
     moveToStageId: config.handoff?.moveToStageId,
   });
   await upsertV2ConversationState({

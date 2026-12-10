@@ -1,0 +1,12 @@
+{
+  "id": "posvenda-204-pedido-de-humano-no-postgres",
+  "layer": 2,
+  "operation": "posvenda",
+  "title": "Pedido de humano pela palavra configurada: transfere para o departamento (Postgres real)",
+  "replays": "posvenda-004-pedido-de-humano",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

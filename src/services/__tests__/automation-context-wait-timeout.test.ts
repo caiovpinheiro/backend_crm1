@@ -223,7 +223,7 @@ describe("processIncomingMessage — wait_for_reply", () => {
       processIncomingMessage("contact-1", "sim, quero", { conversationId: "conv-1" }),
     );
 
-    expect(out).toEqual({ handled: true, replied: true, automationId: "auto-1", contextId: "ctx-1" });
+    expect(out).toMatchObject({ handled: true, replied: true, automationId: "auto-1", contextId: "ctx-1" });
     expect(h.ctx.update).toHaveBeenCalledTimes(1);
     expect(h.ctx.update.mock.calls[0]![0]).toEqual({
       where: { id: "ctx-1" },
@@ -1049,8 +1049,10 @@ describe("send_whatsapp_flow seguido de Aguardar resposta — as quatro saídas 
     const out = await withOrg(ORG, () =>
       processIncomingMessage("contact-1", "oi", { conversationId: "conv-1" }),
     );
-    expect(out.handled).toBe(true);
+    // A mensagem não é da automação: gatilhos e IA seguem no webhook.
+    expect(out).toEqual({ handled: false, replied: false });
     expect(h.ctx.updateMany).not.toHaveBeenCalled();
+    expect(h.ctx.update).not.toHaveBeenCalled();
     expect(h.continueFromStep).not.toHaveBeenCalled();
   });
 
@@ -1058,6 +1060,229 @@ describe("send_whatsapp_flow seguido de Aguardar resposta — as quatro saídas 
     h.ctx.findUnique.mockResolvedValueOnce(dnaCtx());
     await withOrg(ORG, () => processTimeout("ctx-1"));
     expect(h.continueFromStep).toHaveBeenCalledWith("auto-1", "contact-1", "sem-resposta", expect.anything());
+  });
+});
+
+function routedLogs(): Array<Record<string, unknown>> {
+  return h.automationLogCreate.mock.calls
+    .map((c) => (c[0] as { data: Record<string, unknown> }).data)
+    .filter((d) => d.status === "ROUTED");
+}
+
+// Cruzeiro Comercial (dez/26): automações de inscrição com Formulário FLOW e
+// "Outra resposta" vazia. O passo devolvia `handled: true` para qualquer
+// mensagem na espera e o webhook não disparava "mensagem recebida" (a #14
+// rodou em 1 de 103 mensagens) nem chamava a IA.
+describe("Formulário FLOW sem Outra resposta — mensagem comum não é da automação", () => {
+  const STEPS_NO_ELSE: Step[] = [
+    {
+      id: "flow",
+      type: "send_whatsapp_flow",
+      position: 0,
+      config: {
+        __hasExplicitEdges: true,
+        nextStepId: "inscricao",
+        timeoutGotoStepId: "fim",
+        timeoutAction: "goto",
+        timeoutMs: 86_400_000,
+      },
+    },
+    { id: "inscricao", type: "move_stage", position: 1, config: { __hasExplicitEdges: true } },
+    { id: "fim", type: "finish", position: 2, config: {} },
+  ];
+
+  function waitingCtx(over: Record<string, unknown> = {}) {
+    return ctxRow(
+      {
+        currentStepId: "flow",
+        variables: {
+          conversationId: "conv-1",
+          __awaitingFlow: {
+            stepId: "flow",
+            buttonId: "flow",
+            flowToken: "tok-form",
+            gotoStepId: "inscricao",
+            metaFlowId: "111",
+            flowName: "Formulario",
+            conversationId: "conv-1",
+          },
+        },
+        ...over,
+      },
+      STEPS_NO_ELSE,
+    );
+  }
+
+  it("texto na espera não consome; o formulário preenchido depois ainda conclui", async () => {
+    const ctx = waitingCtx();
+    h.ctx.findMany.mockResolvedValueOnce([ctx]);
+    const first = await withOrg(ORG, () =>
+      processIncomingMessage("contact-1", "não achei o botão", { conversationId: "conv-1" }),
+    );
+    expect(first).toEqual({ handled: false, replied: false });
+    // Espera intacta: nada reivindica, avança, cancela ou grava rota.
+    expect(h.ctx.updateMany).not.toHaveBeenCalled();
+    expect(h.ctx.update).not.toHaveBeenCalled();
+    expect(routedLogs()).toEqual([]);
+
+    h.ctx.findMany.mockResolvedValueOnce([ctx]);
+    const second = await withOrg(ORG, () =>
+      processIncomingMessage("contact-1", "Resposta do formulário", {
+        flowReply: true,
+        flowToken: "tok-form",
+        flowPayload: { cpf: "1" },
+        conversationId: "conv-1",
+      }),
+    );
+    expect(second.handled).toBe(true);
+    expect(second.replied).toBe(true);
+    expect(h.ctx.updateMany).toHaveBeenCalledTimes(1);
+    expect(h.continueFromStep).toHaveBeenCalledWith(
+      "auto-1",
+      "contact-1",
+      "inscricao",
+      expect.objectContaining({ flowResponse: { cpf: "1" } }),
+    );
+    expect(routedLogs()).toEqual([expect.objectContaining({ stepId: "flow", message: "next" })]);
+  });
+
+  it("áudio ou foto na espera também não consome", async () => {
+    h.ctx.findMany.mockResolvedValueOnce([waitingCtx()]);
+    const out = await withOrg(ORG, () =>
+      processIncomingMessage("contact-1", "[audio]", { conversationId: "conv-1", messageType: "audio" }),
+    );
+    expect(out).toEqual({ handled: false, replied: false });
+    expect(h.ctx.update).not.toHaveBeenCalled();
+  });
+
+  it("outro fluxo do contato esperando resposta recebe a mensagem", async () => {
+    const other = ctxRow({
+      id: "ctx-2",
+      automationId: "auto-2",
+      automation: { id: "auto-2", name: "Outro", steps: STEPS },
+    });
+    h.ctx.findMany.mockResolvedValueOnce([waitingCtx(), other]);
+    const out = await withOrg(ORG, () =>
+      processIncomingMessage("contact-1", "oi", { conversationId: "conv-1" }),
+    );
+    expect(out).toMatchObject({ handled: true, replied: true, contextId: "ctx-2" });
+    expect(h.continueFromStep).toHaveBeenCalledTimes(1);
+    expect(h.continueFromStep).toHaveBeenCalledWith(
+      "auto-2",
+      "contact-1",
+      "step-next",
+      expect.objectContaining({ resposta: "oi" }),
+    );
+    const touched = h.ctx.update.mock.calls.map((c) => (c[0] as { where: { id: string } }).where.id);
+    expect(touched).not.toContain("ctx-1");
+  });
+
+  it("timer já vencido e ainda não varrido: a mensagem não encerra a espera", async () => {
+    h.ctx.findMany.mockResolvedValueOnce([
+      waitingCtx({ timeoutAt: new Date(NOW.getTime() - 60_000) }),
+    ]);
+    const out = await withOrg(ORG, () =>
+      processIncomingMessage("contact-1", "oi", { conversationId: "conv-1" }),
+    );
+    expect(out).toEqual({ handled: false, replied: false });
+    expect(h.ctx.update).not.toHaveBeenCalled();
+  });
+
+  it("timeout para Finalizar fecha o fluxo e grava a saída timeout", async () => {
+    h.ctx.findUnique.mockResolvedValueOnce(waitingCtx());
+    await withOrg(ORG, () => processTimeout("ctx-1"));
+    expect(h.continueFromStep).not.toHaveBeenCalled();
+    expect(updateData()).toMatchObject({ status: "COMPLETED", currentStepId: null });
+    expect(routedLogs()).toEqual([
+      expect.objectContaining({
+        organizationId: ORG,
+        automationId: "auto-1",
+        stepId: "flow",
+        stepType: "send_whatsapp_flow",
+        message: "timeout",
+      }),
+    ]);
+  });
+});
+
+describe("Formulário FLOW — saídas gravadas para o % do canvas", () => {
+  it("Outra resposta grava a rota else", async () => {
+    h.ctx.findMany.mockResolvedValueOnce([
+      ctxRow(
+        {
+          currentStepId: "flow",
+          variables: {
+            conversationId: "conv-1",
+            __awaitingFlow: { stepId: "flow", buttonId: "flow", flowToken: "tok-form", conversationId: "conv-1" },
+          },
+        },
+        [
+          {
+            id: "flow",
+            type: "send_whatsapp_flow",
+            position: 0,
+            config: { __hasExplicitEdges: true, nextStepId: "ok", elseGotoStepId: "pede-form" },
+          },
+          { id: "ok", type: "move_stage", position: 1, config: { __hasExplicitEdges: true } },
+          { id: "pede-form", type: "send_whatsapp_message", position: 2, config: { __hasExplicitEdges: true } },
+        ],
+      ),
+    ]);
+    const out = await withOrg(ORG, () =>
+      processIncomingMessage("contact-1", "quero falar com alguém", { conversationId: "conv-1" }),
+    );
+    expect(out.handled).toBe(true);
+    expect(h.continueFromStep).toHaveBeenCalledWith("auto-1", "contact-1", "pede-form", expect.anything());
+    expect(routedLogs()).toEqual([
+      expect.objectContaining({ stepId: "flow", stepType: "send_whatsapp_flow", message: "else" }),
+    ]);
+  });
+
+  it("timeout com destino grava a rota timeout", async () => {
+    h.ctx.findUnique.mockResolvedValueOnce(
+      ctxRow(
+        {
+          currentStepId: "flow",
+          variables: {
+            conversationId: "conv-1",
+            __awaitingFlow: { stepId: "flow", buttonId: "flow", flowToken: "tok-form", conversationId: "conv-1" },
+          },
+        },
+        [
+          {
+            id: "flow",
+            type: "send_whatsapp_flow",
+            position: 0,
+            config: { __hasExplicitEdges: true, timeoutGotoStepId: "lembrete", timeoutAction: "goto" },
+          },
+          { id: "lembrete", type: "send_whatsapp_message", position: 1, config: { __hasExplicitEdges: true } },
+        ],
+      ),
+    );
+    await withOrg(ORG, () => processTimeout("ctx-1"));
+    expect(h.continueFromStep).toHaveBeenCalledWith("auto-1", "contact-1", "lembrete", expect.anything());
+    expect(routedLogs()).toEqual([expect.objectContaining({ stepId: "flow", message: "timeout" })]);
+  });
+
+  it("timeout que perdeu a corrida para a resposta não grava rota", async () => {
+    h.ctx.updateMany.mockResolvedValueOnce({ count: 0 });
+    h.ctx.findUnique.mockResolvedValueOnce(
+      ctxRow(
+        { currentStepId: "flow", variables: { conversationId: "conv-1" } },
+        [
+          {
+            id: "flow",
+            type: "send_whatsapp_flow",
+            position: 0,
+            config: { timeoutGotoStepId: "lembrete", timeoutAction: "goto" },
+          },
+          { id: "lembrete", type: "send_whatsapp_message", position: 1, config: {} },
+        ],
+      ),
+    );
+    await withOrg(ORG, () => processTimeout("ctx-1"));
+    expect(h.continueFromStep).not.toHaveBeenCalled();
+    expect(routedLogs()).toEqual([]);
   });
 });
 

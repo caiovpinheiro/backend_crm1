@@ -33,6 +33,9 @@
  *                                   = 300 mil linhas; a tabela ganha ~120
  *                                   mil por dia)
  *   DB_RETENTION_WORKER_PAUSE_MS    pausa entre lotes (250)
+ *   DB_RETENTION_AI_TURN_TEXT_DAYS  dias; PREENCHIDA liga a anulação do texto de
+ *                                   ai_simple_turn_logs (vazia = não roda; ver
+ *                                   db-retention.ts). Entra sozinha na lista.
  *   DB_RETENTION_BACKLOG_COUNT      "1" LIGA a contagem de linhas além do
  *                                   prazo (E0.5a). Default DESLIGADA: chave de
  *                                   ativação, ligada só com ordem do dono.
@@ -52,6 +55,7 @@
 import { cache } from "@/lib/cache";
 import { getLogger } from "@/lib/logger";
 import { runDbRetention, type RetentionRun } from "@/services/db-retention";
+import { AI_TURN_TEXT_KEY, aiTurnTextDays } from "@/services/db-retention-config";
 import { countRetentionBacklog, type BacklogRow } from "@/services/privacy/retention-backlog";
 
 const log = getLogger("db-retention-sweeper");
@@ -87,12 +91,16 @@ export function isDbRetentionWorkerEnabled(): boolean {
 
 function workerTargets(): string[] {
   const raw = process.env.DB_RETENTION_WORKER_TARGETS?.trim();
-  if (!raw) return DEFAULT_TARGETS;
   const list = raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return list.length > 0 ? list : DEFAULT_TARGETS;
+    ? raw
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+  const base = list.length > 0 ? list : DEFAULT_TARGETS;
+  // Uma chave só: preencher DB_RETENTION_AI_TURN_TEXT_DAYS liga a anulação do
+  // texto dos turnos da IA também aqui; vazia, a lista não muda.
+  return aiTurnTextDays() !== null && !base.includes(AI_TURN_TEXT_KEY) ? [...base, AI_TURN_TEXT_KEY] : base;
 }
 
 /** `true` dentro da janela diária (hora UTC configurada + `WINDOW_HOURS`). */
@@ -148,7 +156,12 @@ export async function runDbRetentionTick(now: Date = new Date()): Promise<Retent
     if (t.skipped) {
       log.warn({ ...payload, skipped: t.skipped }, "[db-retention] tabela pulada");
     } else {
-      log.info(payload, `[db-retention] ${t.key}: ${t.deleted} linhas apagadas`);
+      log.info(
+        payload,
+        t.scrubbed
+          ? `[db-retention] ${t.key}: ${t.deleted} linhas com texto anulado`
+          : `[db-retention] ${t.key}: ${t.deleted} linhas apagadas`,
+      );
     }
   }
   const backlog = await logRetentionBacklog();

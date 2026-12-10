@@ -1,0 +1,12 @@
+{
+  "id": "academico-202-pedido-de-atendente-transfere-no-postgres",
+  "layer": 2,
+  "operation": "academico",
+  "title": "Pedido de atendente em acadêmico: transfere para o departamento (Postgres real)",
+  "replays": "academico-002-pedido-de-atendente-transfere",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

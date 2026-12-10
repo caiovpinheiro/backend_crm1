@@ -56,3 +56,39 @@ export async function logAutomationRoute(args: {
     );
   }
 }
+
+export const INBOUND_LOG_STATUS = "INBOUND";
+
+/**
+ * Desfecho da mensagem do cliente numa espera (`released_silent`,
+ * `released_stale` ou `kept_silent`). Telemetria separada de `ROUTED`, que
+ * soma o % por saída no canvas. Sem texto do cliente.
+ */
+export async function logInboundOutcome(args: {
+  organizationId?: string | null;
+  automationId: string;
+  contactId?: string | null;
+  stepId: string;
+  stepType?: string | null;
+  outcome: string;
+}): Promise<void> {
+  const data = {
+    automationId: args.automationId,
+    contactId: args.contactId ?? null,
+    stepId: args.stepId,
+    stepType: args.stepType ?? null,
+    status: INBOUND_LOG_STATUS,
+    message: args.outcome,
+  };
+  try {
+    await prisma.automationLog.create({
+      data: args.organizationId
+        ? { ...data, organizationId: args.organizationId }
+        : withOrgFromCtx(data),
+    });
+  } catch (err) {
+    log.warn(
+      `falha ao gravar desfecho ${args.outcome} — auto=${args.automationId} step=${args.stepId}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}

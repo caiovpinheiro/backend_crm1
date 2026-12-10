@@ -1,0 +1,12 @@
+{
+  "id": "posvenda-202-so-a-conversa-vai-ao-atendente-no-postgres",
+  "layer": 2,
+  "operation": "posvenda",
+  "title": "Pedido de atendente leva só a conversa: o negócio fica com o vendedor (Postgres real)",
+  "replays": "posvenda-002-so-a-conversa-vai-ao-atendente",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

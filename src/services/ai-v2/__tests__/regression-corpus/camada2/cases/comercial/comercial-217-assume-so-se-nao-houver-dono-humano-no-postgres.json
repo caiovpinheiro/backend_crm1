@@ -1,0 +1,12 @@
+{
+  "id": "comercial-217-assume-so-se-nao-houver-dono-humano-no-postgres",
+  "layer": 2,
+  "operation": "comercial",
+  "title": "Destino take_over_unless_human: o modo vai com a transferência (Postgres real)",
+  "replays": "comercial-017-assume-so-se-nao-houver-dono-humano",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

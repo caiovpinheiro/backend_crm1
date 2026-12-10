@@ -1,0 +1,12 @@
+{
+  "id": "cobranca-202-pedido-de-atendente-transfere-no-postgres",
+  "layer": 2,
+  "operation": "cobranca",
+  "title": "Pedido de atendente em cobrança: transfere para o departamento (Postgres real)",
+  "replays": "cobranca-002-pedido-de-atendente-transfere",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

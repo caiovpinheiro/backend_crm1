@@ -1,3 +1,9 @@
 {
-  "diffs": []
+  "diffs": [
+    {
+      "case": "recepcao-005-ia-desligada-na-organizacao",
+      "path": "facts.source",
+      "reason": "E1.1/E1.4: o rótulo de produção ou teste passa a ser gravado também quando a IA da organização está desligada (antes ficava sem rótulo). Diferença intencional de registro, sem mudar a decisão do turno."
+    }
+  ]
 }

@@ -9,6 +9,8 @@
  * `loadConfigValidationData`. Nenhum domínio de cliente.
  */
 
+import { isValidFallbackDestination } from "./handoff-readiness";
+import { notifyTextProblems } from "@/services/coverage/config";
 import { NOTICE_DEFAULT_HOURS, noticeInstant, noticeWindow } from "./notices";
 import { prisma } from "@/lib/prisma";
 import { getOrgSettingBool } from "@/lib/org-settings";
@@ -608,6 +610,22 @@ function validateTeamClosures(c: V2AgentConfig, now: Date, add: (f: Omit<Validat
   });
 }
 
+/** Transferência sem destino: plano sem alternativa válida ou aviso com prazo/promessa. */
+export function validateNoDestination(c: V2AgentConfig, add: (f: Omit<ValidationFinding, "agentId">) => void): void {
+  const nd = c.handoff?.noDestination;
+  if (!nd || !nd.mode || nd.mode === "off") return;
+  if (nd.mode === "fallback_department" && !isValidFallbackDestination(nd.fallbackDestination)) {
+    add({ code: "sem_destino_alternativo", severity: "bloqueia", path: "handoff.noDestination.fallbackDestination", message: "O plano \"usar outro destino\" não tem destino alternativo válido (departamento, pessoa ou regra; agente de IA não vale, para evitar laço): o plano não faz nada." });
+  }
+  const notice = nd.notice?.trim();
+  if (notice && nd.mode !== "fallback_department") {
+    const problems = notifyTextProblems(notice);
+    if (problems.length > 0) {
+      add({ code: "aviso_sem_destino_invalido", severity: "bloqueia", path: "handoff.noDestination.notice", message: `O aviso ao cliente (transferência sem destino) não pode ser usado: ${problems.join("; ")}. Vale o texto padrão.` });
+    }
+  }
+}
+
 /** Distribuição do departamento e "o que transferir": opção que nunca é usada. */
 function validateDepartmentHandoff(c: V2AgentConfig, add: (f: Omit<ValidationFinding, "agentId">) => void): void {
   const h = c.handoff;
@@ -624,6 +642,37 @@ function validateDepartmentHandoff(c: V2AgentConfig, add: (f: Omit<ValidationFin
   const anyDepartment = dests.some((d) => d?.type === "department");
   if ((mode !== "org" || scope !== "follow_department") && !anyDepartment) {
     add({ code: "distribuicao_departamento_sem_departamento", severity: "avisa", path: "handoff.departmentDistribution", message: "A distribuição do departamento e o \"o que transferir\" só valem quando o destino é um departamento, e nenhum destino deste agente é." });
+  }
+}
+
+/**
+ * Modo de propriedade por destino. `take_over` troca o dono do contato e de
+ * todos os negócios abertos, de qualquer destino: aviso na publicação. Mais
+ * forte quando o destino é um agente de IA, porque pode trocar dono humano
+ * por IA (o modo `take_over_unless_human` nunca troca dono humano).
+ */
+function validateDestinationOwnership(c: V2AgentConfig, add: (f: Omit<ValidationFinding, "agentId">) => void): void {
+  for (const ref of listDestinations(c)) {
+    const mode = ref.d.ownership;
+    if (!mode) continue;
+    const kind = DESTINATION_KIND[ref.d.type] ?? ref.d.type;
+    if (mode === "take_over") {
+      add({
+        code: ref.d.type === "ai_agent" ? "dono_assume_tudo_para_ia" : "dono_assume_tudo",
+        severity: "avisa",
+        path: `${ref.path}.ownership`,
+        message: ref.d.type === "ai_agent"
+          ? `${q(ref.label)}: o destino é ${kind} e o modo é "Assumir tudo". Isso passa o contato e todos os negócios abertos para o agente, inclusive os que têm dono humano, e TODAS as conversas do contato também passam para ele, inclusive as que outra pessoa está atendendo. Para nunca trocar dono humano, use "Assumir só se não houver dono humano".`
+          : `${q(ref.label)}: o modo "Assumir tudo" troca o dono do contato e de todos os negócios abertos (${kind} de destino), inclusive de dono humano, e TODAS as conversas do contato também passam para quem recebe, inclusive as que outra pessoa está atendendo.`,
+      });
+    }
+    if (mode === "follow_department" && ref.d.type !== "department") {
+      add({ code: "dono_segue_departamento_sem_departamento", severity: "avisa", path: `${ref.path}.ownership`, message: `${q(ref.label)}: "Seguir o departamento" num destino que é ${kind} usa o departamento da conversa no momento da transferência.` });
+    }
+  }
+  const scope = c.handoff?.transferScope;
+  if (scope && scope !== "follow_department" && c.handoff?.defaultDestination?.ownership && c.handoff.defaultDestination.type === "department") {
+    add({ code: "dono_do_destino_vence_o_que_transferir", severity: "avisa", path: "handoff.defaultDestination.ownership", message: "O destino padrão tem modo de propriedade próprio: ele vale mais que \"o que transferir\" do agente." });
   }
 }
 
@@ -923,6 +972,8 @@ export function validateAgentConfig(agentId: string, data: ConfigValidationData)
   validateTeamClosures(agent.config, data.now ?? new Date(), add);
   validateFollowUps(agent.config, add);
   validateDepartmentHandoff(agent.config, add);
+  validateNoDestination(agent.config, add);
+  validateDestinationOwnership(agent.config, add);
   validateAgenda(agent.config, add);
   validateVocabulary(agent.config, add);
   validateFields(agent.config, add);

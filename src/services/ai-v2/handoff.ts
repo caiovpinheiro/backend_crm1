@@ -7,12 +7,21 @@ import { prisma } from "@/lib/prisma";
 import { distributionSkipNote } from "@/lib/automation-workflow";
 import { getOrgIdOrThrow } from "@/lib/request-context";
 import { executeDistribution } from "@/services/distribution";
+import { assignWithOwnership } from "@/services/distribution/ownership-apply";
+import { resolveOwnershipPlan } from "@/services/distribution/ownership-mode";
 import { isAgentAvailable } from "@/services/lead-distribution";
 import type { V2AgentConfig, V2Destination, V2DepartmentDistribution } from "@/lib/ai-v2/types";
+import type { OwnershipMode } from "@/lib/ownership-modes";
 import { traceStep } from "./trace";
 import { getLogger } from "@/lib/logger";
 
 const log = getLogger("ai-v2.handoff");
+
+/** Mesma checagem de presença e expediente que a regra de distribuição usa ao escolher o membro. */
+export const isRuleMemberAvailable = isAgentAvailable;
+
+/** Origem gravada nos eventos de troca de dono feitos pelo repasse da IA com modo explícito. */
+const HANDOFF_ORIGIN = "ai_handoff";
 
 export type HandoffArgs = {
   conversationId: string;
@@ -35,6 +44,11 @@ export type HandoffArgs = {
    * contato ficam com o dono humano). Ausente/null = segue o departamento.
    */
   keepDealOwner?: boolean | null;
+  /**
+   * Modo de propriedade do destino efetivo (só da configuração). Ausente =
+   * caminho de sempre, byte a byte. Presente, vale mais que `keepDealOwner`.
+   */
+  ownership?: OwnershipMode;
 };
 
 /** Opção da config. Desligada ou ausente = este agente não muda o repasse. */
@@ -122,8 +136,70 @@ async function releaseFromAi(conversationId: string): Promise<void> {
   });
 }
 
+/**
+ * Com modo explícito, o destino tem de existir na organização e estar ativo.
+ * Falha cai no caminho de falha de sempre (`releaseFromAi`): ninguém muda de dono.
+ */
+async function assertExplicitDestinationUsable(destination: V2Destination): Promise<void> {
+  const organizationId = getOrgIdOrThrow();
+  const p = prisma as any;
+  const activeUser = async (userId: string) =>
+    Boolean(await p.user.findFirst({ where: { id: userId, organizationId, isErased: false }, select: { id: true } }));
+  if (destination.type === "department") {
+    // Sem id é "departamento da conversa", como sempre; com id, só o da própria organização.
+    if (destination.id && !(await p.department.findFirst({ where: { id: destination.id, organizationId }, select: { id: true } }))) {
+      throw new Error("Departamento de destino não existe nesta organização");
+    }
+    return;
+  }
+  if (destination.type === "user") {
+    if (!destination.id || !(await activeUser(destination.id))) throw new Error("Usuário de destino não existe, é de outra organização ou foi removido");
+    return;
+  }
+  if (destination.type === "ai_agent") {
+    const agent = destination.id
+      ? await p.aIAgentConfig.findFirst({ where: { id: destination.id, organizationId }, select: { userId: true, active: true } })
+      : null;
+    if (!agent?.userId || agent.active === false || !(await activeUser(agent.userId))) {
+      throw new Error("Agente de IA de destino não existe, é de outra organização ou está desligado");
+    }
+    return;
+  }
+  if (destination.type === "distribution_rule") {
+    const rule = destination.id
+      ? await p.distributionRule.findFirst({ where: { id: destination.id, organizationId, isActive: true }, select: { id: true } })
+      : null;
+    if (!rule) throw new Error("Regra de distribuição de destino não existe, é de outra organização ou está desligada");
+  }
+}
+
+/** Entrega a conversa a alguém pelo modo explícito do destino (conversa, contato e negócio conforme o modo). */
+async function assignWithMode(args: HandoffArgs, userId: string): Promise<void> {
+  const mode = args.ownership!;
+  const plan = await resolveOwnershipPlan({
+    mode,
+    conversationId: args.conversationId,
+    contactId: args.contactId ?? null,
+    dealId: args.dealId ?? null,
+    departmentId: undefined,
+  });
+  const res = await assignWithOwnership({
+    plan,
+    mode,
+    conversationId: args.conversationId,
+    userId,
+    contactId: args.contactId ?? null,
+    dealId: args.dealId ?? null,
+    origin: HANDOFF_ORIGIN,
+  });
+  if (res.status === "kept_human") {
+    traceStep("transferência", "Uma pessoa já assumiu a conversa → nada foi sobrescrito");
+  }
+}
+
 async function routeHandoff(args: HandoffArgs): Promise<void> {
   const destination = args.destination;
+  if (args.ownership) await assertExplicitDestinationUsable(destination);
 
   if (destination.type === "department") {
     if (args.leads?.enabled) {
@@ -152,7 +228,9 @@ async function routeHandoff(args: HandoffArgs): Promise<void> {
       // Mesma escolha do passo "Executar distribuição" da automação: o modo
       // vale por si, sem depender do interruptor de outro modo da org.
       ...(mode === "department" ? { explicitStepMode: true } : {}),
-      ...(args.keepDealOwner != null ? { keepDealOwner: args.keepDealOwner } : {}),
+      ...(args.ownership
+        ? { ownershipMode: args.ownership }
+        : args.keepDealOwner != null ? { keepDealOwner: args.keepDealOwner } : {}),
     });
     if (mode === "department") {
       traceStep("transferência", result.success
@@ -164,7 +242,8 @@ async function routeHandoff(args: HandoffArgs): Promise<void> {
 
   if (destination.type === "user") {
     if (!destination.id) throw new Error("Handoff para usuário sem id");
-    await assignConversation(args.conversationId, destination.id);
+    if (args.ownership) await assignWithMode(args, destination.id);
+    else await assignConversation(args.conversationId, destination.id);
     return;
   }
 
@@ -179,7 +258,8 @@ async function routeHandoff(args: HandoffArgs): Promise<void> {
     // desligado: quem responde depois não é o agente que se esperava.
     if (agent.engine !== "simple") traceStep("transferência", `Atenção: o agente de destino (${destination.id}) usa o motor antigo — é ele que vai responder`);
     if (agent.active === false) traceStep("transferência", `Atenção: o agente de destino (${destination.id}) está desligado — ninguém vai responder`);
-    await assignConversation(args.conversationId, agent.userId);
+    if (args.ownership) await assignWithMode(args, agent.userId);
+    else await assignConversation(args.conversationId, agent.userId);
     return;
   }
 
@@ -195,10 +275,12 @@ async function routeHandoff(args: HandoffArgs): Promise<void> {
         triggerSource: "AI_AGENT",
         reassign: true,
         allowOrgWideFallback: false,
+        ...(args.ownership ? { ownershipMode: args.ownership } : {}),
       });
       return;
     }
-    await assignConversation(args.conversationId, userId);
+    if (args.ownership) await assignWithMode(args, userId);
+    else await assignConversation(args.conversationId, userId);
     return;
   }
 
@@ -210,6 +292,7 @@ async function routeHandoff(args: HandoffArgs): Promise<void> {
     triggerSource: "AI_AGENT",
     reassign: true,
     allowOrgWideFallback: false,
+    ...(args.ownership ? { ownershipMode: args.ownership } : {}),
   });
 }
 
@@ -307,6 +390,7 @@ async function routeLeadsDepartment(args: HandoffArgs, departmentId: string | nu
     reassign: true,
     onlyUserIds,
     pendingScope: scope,
+    ...(args.ownership ? { ownershipMode: args.ownership } : {}),
   });
   if (result.success) {
     traceStep("transferência", `Por leads: ${result.selectedUserName ?? result.selectedUserId} no departamento ${departmentId}`);

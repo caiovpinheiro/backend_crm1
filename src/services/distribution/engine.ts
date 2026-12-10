@@ -42,6 +42,8 @@ import {
   shouldKeepAssigneeInAttendance,
 } from "./assignee-eligibility";
 import { assignConversationOnly, resolveKeepDealOwner } from "./deal-owner-scope";
+import { assignWithOwnership } from "./ownership-apply";
+import { resolveOwnershipPlan, type OwnershipMode, type OwnershipPlan } from "./ownership-mode";
 import type { DistributionBlockReason } from "./eligibility";
 import {
   getDistributionResponsibles,
@@ -119,6 +121,13 @@ export interface ExecuteDistributionInput {
    * departamento. Ver `deal-owner-scope.ts`.
    */
   keepDealOwner?: boolean | null;
+  /**
+   * Modo de propriedade explícito do destino (repasse da IA e fila de espera).
+   * Ausente = o caminho de sempre, byte a byte. Presente, vale mais que
+   * `keepDealOwner` e pede o compare-and-set: conversa que já é de uma pessoa
+   * não é sobrescrita. Ver `ownership-mode.ts`.
+   */
+  ownershipMode?: OwnershipMode | null;
   /**
    * O passo da automação escolheu o modo Inteligente explicitamente.
    * Com a org usando outro modo (ex.: Por Leads), o passo fica independente
@@ -317,9 +326,21 @@ async function enqueuePending(input: ExecuteDistributionInput): Promise<void> {
           ? { dealId: hydrated.dealId }
           : { contactId: hydrated.contactId }),
       },
-      select: { id: true, attempts: true, triggerSource: true },
+      select: { id: true, attempts: true, triggerSource: true, conversationId: true, ownershipMode: true },
     });
     if (existing) {
+      // Modo guardado por um repasse antigo não decide sobre a escolha de agora:
+      // decisão explícita de pessoa (manual ou "só a conversa"/"levar tudo" escolhido)
+      // ou pendência que passa a apontar para OUTRA conversa limpa o modo. Nova
+      // tentativa da drenagem da mesma conversa preserva.
+      const personDecision =
+        hydrated.triggerSource === "MANUAL" || typeof hydrated.keepDealOwner === "boolean";
+      const otherConversation =
+        !!hydrated.conversationId &&
+        !!existing.conversationId &&
+        existing.conversationId !== hydrated.conversationId;
+      const clearOldMode =
+        !hydrated.ownershipMode && !!existing.ownershipMode && (personDecision || otherConversation);
       await prisma.distributionPending.update({
         where: { id: existing.id },
         data: {
@@ -333,6 +354,12 @@ async function enqueuePending(input: ExecuteDistributionInput): Promise<void> {
           ...(hydrated.conversationId
             ? { conversationId: hydrated.conversationId }
             : {}),
+          // O modo explícito vai junto para a fila; ausente não apaga o que já está.
+          ...(hydrated.ownershipMode
+            ? { ownershipMode: hydrated.ownershipMode }
+            : clearOldMode
+              ? { ownershipMode: null }
+              : {}),
         },
       });
     } else {
@@ -347,6 +374,9 @@ async function enqueuePending(input: ExecuteDistributionInput): Promise<void> {
           status: "PENDING",
           attempts: 1,
           lastAttemptAt: new Date(),
+          ...(hydrated.ownershipMode
+            ? { ownershipMode: hydrated.ownershipMode }
+            : {}),
         },
       });
     }
@@ -385,6 +415,38 @@ async function resolvePendingFor(
     });
   } catch (e) {
     log.error({ err: e }, "[distribution] falha ao resolver pendência");
+  }
+}
+
+/** Sai da fila como resolvido: uma pessoa já responde pela conversa (modo explícito). */
+async function resolvePendingForConversation(conversationId: string, userId: string): Promise<void> {
+  try {
+    await prisma.distributionPending.updateMany({
+      where: { conversationId, status: "PENDING" },
+      data: { status: "RESOLVED", resolvedUserId: userId, resolvedAt: new Date() },
+    });
+  } catch (e) {
+    log.error({ err: e }, "[distribution] falha ao resolver pendência da conversa");
+  }
+}
+
+/**
+ * `take_over_unless_human` na espera: o dono IA (nunca o humano) sai do
+ * contato e do negócio em escopo, como o motor já faz para a IA no
+ * responsável único. Dono humano fica.
+ */
+export async function clearAiOwnersInScope(args: { contactId: string | null; dealId: string | null }): Promise<void> {
+  if (args.contactId) {
+    await prisma.contact.updateMany({
+      where: { id: args.contactId, assignedTo: { type: "AI" } },
+      data: { assignedToId: null },
+    });
+  }
+  if (args.dealId) {
+    await prisma.deal.updateMany({
+      where: { id: args.dealId, owner: { type: "AI" } },
+      data: { ownerId: null, assignedVia: null },
+    });
   }
 }
 
@@ -435,7 +497,7 @@ async function emitDistributionEvent(
         where: {
           type: "LEAD_DISTRIBUTION_FAILED",
           conversationId,
-          createdAt: { gte: new Date(Date.now() - LOG_COALESCE_WINDOW_MS) },
+          occurredAt: { gte: new Date(Date.now() - LOG_COALESCE_WINDOW_MS) },
         },
         select: { id: true },
       });
@@ -751,22 +813,59 @@ export async function executeDistribution(
     }
   }
 
+  // Modo explícito: a conversa que uma pessoa assumiu enquanto esperava (ou
+  // durante o repasse) não é sobrescrita. O item sai da fila como resolvido.
+  if (
+    input.ownershipMode &&
+    input.conversationId &&
+    preAssignSnap?.assignedToId &&
+    preAssignSnap.assigneeType === "HUMAN"
+  ) {
+    await resolvePendingForConversation(input.conversationId, preAssignSnap.assignedToId);
+    await writeLog(input, true, "KEPT_HUMAN_ATTENDING", preAssignSnap.assignedToId, []);
+    return {
+      success: true,
+      reason: "ASSIGNED",
+      selectedUserId: preAssignSnap.assignedToId,
+      selectedUserName: null,
+      evaluated: [],
+    };
+  }
+
   // "Manter dono do negócio" (departamento ou modal do inbox): decidido
   // ANTES de qualquer limpeza — o reassign abaixo apagaria o dono. Com ele,
   // o motor troca só o responsável da conversa (ver `deal-owner-scope.ts`).
-  const keepDealOwner = await resolveKeepDealOwner({
-    conversationId: input.conversationId,
-    contactId: input.contactId ?? preAssignSnap?.contactId ?? null,
-    dealId: input.dealId ?? null,
-    departmentId: explicitDeptIds[0] ?? preAssignSnap?.departmentId ?? null,
-    override: input.keepDealOwner,
-  });
+  // Com modo explícito, o plano vem do modo: só a conversa (conversation_only,
+  // unless_human) ou o responsável único (take_over).
+  let ownershipPlan: OwnershipPlan | null = null;
+  let keepDealOwner: boolean;
+  if (input.ownershipMode) {
+    ownershipPlan = await resolveOwnershipPlan({
+      mode: input.ownershipMode,
+      conversationId: input.conversationId,
+      contactId: input.contactId ?? preAssignSnap?.contactId ?? null,
+      dealId: input.dealId ?? null,
+      departmentId: explicitDeptIds[0] ?? preAssignSnap?.departmentId ?? null,
+    });
+    keepDealOwner = ownershipPlan !== "take_over";
+  } else {
+    keepDealOwner = await resolveKeepDealOwner({
+      conversationId: input.conversationId,
+      contactId: input.contactId ?? preAssignSnap?.contactId ?? null,
+      dealId: input.dealId ?? null,
+      departmentId: explicitDeptIds[0] ?? preAssignSnap?.departmentId ?? null,
+      override: input.keepDealOwner,
+    });
+  }
   const clearForRedistribution = async (args: {
     conversationId: string;
     contactId: string;
   }) => {
     if (keepDealOwner) {
       await assignConversationOnly({ conversationId: args.conversationId, userId: null });
+      if (ownershipPlan === "unless_human") {
+        await clearAiOwnersInScope({ contactId: args.contactId, dealId: input.dealId ?? null });
+      }
       return;
     }
     await clearOwnershipForRedistribution(args);
@@ -1023,6 +1122,11 @@ export async function executeDistribution(
           });
         }
       });
+      if (ownershipPlan === "unless_human") {
+        await clearAiOwnersInScope({ contactId, dealId: input.dealId ?? null });
+      }
+    } else if (contactId && keepDealOwner && ownershipPlan === "unless_human") {
+      await clearAiOwnersInScope({ contactId, dealId: input.dealId ?? null });
     } else if (contactId && !keepDealOwner) {
       // A conversa já chegou sem responsável — o handoff acadêmico limpa
       // `assignedToId` antes de chamar o motor. Nesse caminho contato/deal
@@ -1161,7 +1265,30 @@ export async function executeDistribution(
   // aparece "Sem responsável" no pipeline. assignDealOwner já propaga para
   // contato e conversas; sem deal aberto, propagamos direto.
   let assignedDealId: string | null = input.dealId ?? null;
-  if (keepDealOwner && input.conversationId) {
+  if (ownershipPlan && input.conversationId) {
+    // Modo explícito: um caminho só, com compare-and-set na conversa e o
+    // evento de cada troca na mesma transação.
+    const applied = await assignWithOwnership({
+      plan: ownershipPlan,
+      mode: input.ownershipMode!,
+      conversationId: input.conversationId,
+      userId: selected.userId,
+      contactId: input.contactId ?? preAssignSnap?.contactId ?? null,
+      dealId: input.dealId ?? null,
+      origin: input.triggerSource === "AI_AGENT" ? "ai_handoff" : "distribution",
+    });
+    if (applied.status === "kept_human" && applied.humanUserId) {
+      await resolvePendingForConversation(input.conversationId, applied.humanUserId);
+      await writeLog(input, true, "KEPT_HUMAN_ATTENDING", applied.humanUserId, evaluated);
+      return {
+        success: true,
+        reason: "ASSIGNED",
+        selectedUserId: applied.humanUserId,
+        selectedUserName: null,
+        evaluated,
+      };
+    }
+  } else if (keepDealOwner && input.conversationId) {
     // "Manter dono do negócio": o escolhido atende só a conversa; negócio
     // e contato continuam com o dono humano de antes.
     await assignConversationOnly({

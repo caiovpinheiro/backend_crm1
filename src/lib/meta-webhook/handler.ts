@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { recordAiInboundSkip } from "@/services/ai-v2/inbound-skip";
 import { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
@@ -72,6 +73,7 @@ import {
 } from "@/services/whatsapp-call-consent-webhook";
 import { fireTrigger, buildMessageTriggerData, emitConversationCreated, openingMessageTriggerExtra } from "@/services/automation-triggers";
 import { resolveAdAndPersistAsync } from "@/services/meta-ad-resolver";
+import { aiTurnSkipReason, resolveReturnToHuman } from "@/services/ai/inbound-turn-gate";
 import { onInboundMessageForAi } from "@/services/ai/turn-manager";
 import { resolvePostCloseInbound } from "@/services/post-close-return";
 import { ensureInboundAiAttendance } from "@/services/ai-v2/first-attendance";
@@ -89,7 +91,7 @@ void META_WEBHOOK_BUILD_MARKER;
 
 const log = getLogger("meta-webhook");
 import { processMetaWhatsappCallsWebhook } from "@/services/meta-whatsapp-calls-webhook";
-import { processIncomingMessage as processSalesbotMessage, contactHasPausedAutomation, pausedAutomationConversationId } from "@/services/automation-context";
+import { processIncomingMessage as processSalesbotMessage, contactHasPausedAutomation, pausedAutomationConversationId, pausedAutomationWaitIsStaleRelease } from "@/services/automation-context";
 import { logEvent, logMessageFailed, logMessageRead } from "@/services/activity-log";
 import { metaErrorReason, isMetaNonConversationErrorCode } from "@/lib/meta-whatsapp/error-catalog";
 import { notifyInboundMessage } from "@/lib/web-push";
@@ -412,7 +414,7 @@ async function applyContactPhoneChange(params: {
     // SSE é best-effort — log do banco já está consistente.
   }
 
-  log.info(`Contato ${contactId} trocou de número: ${oldPhone ?? "?"} → ${newPhone ?? "?"}`);
+  log.info({ contactId, hadOldPhone: !!oldPhone, hasNewPhone: !!newPhone }, "Contato trocou de número");
 
   return { updatedPhone: contactUpdates.phone ?? currentPhone, logged: true };
 }
@@ -1279,7 +1281,12 @@ async function findOrCreateConversation(
         }),
       });
     }
-    return { ...created, deferDistribution, returnToHuman };
+    return {
+      ...created,
+      deferDistribution,
+      returnToHuman,
+      previousConversationId: postClose?.kind === "return_to_human" ? postClose.conversation.id : null,
+    };
   } catch (err) {
     // Corrida: dois webhooks/mensagens simultaneos do mesmo numero. O
     // indice unico parcial rejeita o 2o create com P2002 — reusa o
@@ -1459,14 +1466,14 @@ function parseInteractiveBlock(inter: Record<string, unknown>): {
     log.info("[whatsapp-flow] nfm_reply recebido", {
       keys: Object.keys(nfm),
       name: str(nfm.name) || null,
-      body: str(nfm.body) || null,
+      bodyLength: str(nfm.body).length,
       response_json_type: typeof nfm.response_json,
-      response_json_preview:
+      responseJsonLength:
         typeof nfm.response_json === "string"
-          ? nfm.response_json.slice(0, 500)
+          ? nfm.response_json.length
           : nfm.response_json
-            ? JSON.stringify(nfm.response_json).slice(0, 500)
-            : null,
+            ? JSON.stringify(nfm.response_json).length
+            : 0,
     });
     const parsedFlow = parseWhatsappFlowResponsePayload(nfm);
     if (parsedFlow) {
@@ -1492,14 +1499,14 @@ function parseInteractiveBlock(inter: Record<string, unknown>): {
     log.info("[whatsapp-flow] flow_reply recebido", {
       keys: Object.keys(flowReply),
       name: str(flowReply.name) || null,
-      body: str(flowReply.body) || null,
+      bodyLength: str(flowReply.body).length,
       response_json_type: typeof flowReply.response_json,
-      response_json_preview:
+      responseJsonLength:
         typeof flowReply.response_json === "string"
-          ? flowReply.response_json.slice(0, 500)
+          ? flowReply.response_json.length
           : flowReply.response_json
-            ? JSON.stringify(flowReply.response_json).slice(0, 500)
-            : null,
+            ? JSON.stringify(flowReply.response_json).length
+            : 0,
     });
     const parsedFlow = parseWhatsappFlowResponsePayload(flowReply);
     if (parsedFlow) {
@@ -3145,7 +3152,8 @@ export async function processMetaWebhookPayload(
                   whatsappUsername: byOld.whatsappUsername ?? null,
                 };
                 log.info(
-                  `Troca de número: contato antigo ${byOld.id} localizado pelo oldPhone ${normalizedOld} → novo ${sysEvent.newPhone ?? "?"}`,
+                  { contactId: byOld.id, hasNewPhone: !!sysEvent.newPhone },
+                  "Troca de número: contato antigo localizado pelo telefone anterior",
                 );
               }
             }
@@ -3161,7 +3169,8 @@ export async function processMetaWebhookPayload(
             }
             if (!contact) {
               log.warn(
-                `Ignorando system user_changed_number: não foi possível localizar contato antigo (old=${sysEvent.oldPhone ?? "?"} new=${sysEvent.newPhone ?? "?"} bsuid=${fromUserId || "?"})`,
+                { hadOldPhone: !!sysEvent.oldPhone, hasNewPhone: !!sysEvent.newPhone, hasBsuid: !!fromUserId },
+                "Ignorando system user_changed_number: não foi possível localizar contato antigo",
               );
               continue;
             }
@@ -3258,9 +3267,24 @@ export async function processMetaWebhookPayload(
             parsed.type !== "system" &&
             parsed.interactiveKind === "button_reply" &&
             parseButtonReplyId(parsed.interactiveButtonId) !== null;
-          const pausedReply = isProductButtonClick
-            ? null
-            : await reopenPausedAutomationConversation(contact.id);
+          // Espera PAUSADA velha (conversa vinculada encerrada por pessoa depois de
+          // armar) com política "release": não reabre a conversa (isso zeraria o
+          // closedAt e a espera nunca pareceria velha). A mensagem segue para a
+          // conversa atual e o salesbot devolve a espera (released_stale).
+          const pausedWaitIsStale =
+            isProductButtonClick || parsed.type === "system"
+              ? false
+              : await pausedAutomationWaitIsStaleRelease(contact.id, {
+                  interactiveId: parsed.interactiveButtonId,
+                  flowReply:
+                    parsed.interactiveKind === "nfm_reply" ||
+                    parsed.interactiveKind === "flow_reply" ||
+                    Boolean(parsed.flowPayload && Object.keys(parsed.flowPayload).length > 0),
+                });
+          const pausedReply =
+            isProductButtonClick || pausedWaitIsStale
+              ? null
+              : await reopenPausedAutomationConversation(contact.id);
           const campaignReply = pausedReply || isProductButtonClick
             ? null
             : await reopenCampaignReplyConversation(
@@ -3604,7 +3628,7 @@ export async function processMetaWebhookPayload(
               where: { id: conversation.id },
               data: { updatedAt: new Date() },
             }).catch(() => {});
-            log.debug(`Mensagem de sistema WhatsApp: ${parsed.text.substring(0, 120)}`);
+            log.debug({ conversationId: conversation.id, textLength: parsed.text?.length ?? 0 }, "Mensagem de sistema WhatsApp");
 
             // Detecta troca de número (`user_changed_number`) e: atualiza
             // o telefone do contato, grava o log auditável e dispara SSE.
@@ -3738,6 +3762,14 @@ export async function processMetaWebhookPayload(
                 },
                 "[ai-turn] skip_ai_inbound",
               );
+              recordAiInboundSkip({
+                organizationId: conversation.organizationId,
+                conversationId: conversation.id,
+                contactId: contact.id,
+                messageId: msgCreated.id,
+                reason: "post_close_courtesy",
+                detail: { messageType: inboundMsgType },
+              });
               continue;
             }
 
@@ -3795,13 +3827,35 @@ export async function processMetaWebhookPayload(
                 },
                 "[ai-turn] skip_ai_inbound",
               );
+              recordAiInboundSkip({
+                organizationId: conversation.organizationId,
+                conversationId: conversation.id,
+                contactId: contact.id,
+                messageId: msgCreated.id,
+                reason: "product_button",
+                detail: { messageType: inboundMsgType },
+              });
               continue;
             }
 
+            // Voltou de um atendimento de pessoa (1ª mensagem ou as seguintes do
+            // ticket, até um agente de IA assumir ou o ticket encerrar): a equipe atende.
+            // O motivo é registrado aqui, uma vez; o turno de IA abaixo não o repete.
+            const returnToHuman = await resolveReturnToHuman(conversation);
+            // Sem texto ou de sistema, o motivo é registrado uma vez, pelo turno abaixo.
+            if (returnToHuman && parsed.text && !isSystemMessage) {
+              recordAiInboundSkip({
+                organizationId: conversation.organizationId,
+                conversationId: conversation.id,
+                contactId: contact.id,
+                messageId: msgCreated.id,
+                reason: "post_close_return_to_human",
+                detail: { previousConversationId: (conversation as { previousConversationId?: string | null }).previousConversationId ?? null },
+              });
+            }
             if (
               !("suppressInboundAutomations" in conversation && conversation.suppressInboundAutomations) &&
-              // Voltou de um atendimento de pessoa: a equipe atende, não a IA.
-              !("returnToHuman" in conversation && conversation.returnToHuman)
+              !returnToHuman
             ) {
             // 1º atendimento IA ANTES do salesbot/INICIO-PIPE (allowlist).
             try {
@@ -3809,6 +3863,7 @@ export async function processMetaWebhookPayload(
                 conversationId: conversation.id,
                 contactId: contact.id,
                 userMessage: parsed.text,
+                messageId: msgCreated.id,
               });
             } catch (err) {
               log.error("Falha no ensureInboundAiAttendance:", err);
@@ -3816,7 +3871,17 @@ export async function processMetaWebhookPayload(
             }
 
             let salesbotReplied = false;
+            let salesbotKeptSilent = false;
             let salesbotHandled = false;
+            // Mensagem devolvida pela espera (consumiu sem falar): o gatilho
+            // "mensagem recebida" não dispara a automação de origem de novo.
+            let releasedFromAutomationId: string | undefined;
+            // Responsável depois do salesbot (o fluxo pode ter atribuído) e se
+            // o fluxo rodou passo de roteamento (não entrega à IA depois).
+            let assignedToIdAfterBot = conversation.assignedToId ?? null;
+            let flowRouted = false;
+            // 1º atendimento IA (espera velha) já atribuiu ou distribuiu.
+            let distributedByAttendance = false;
             try {
               const isFlowReply =
                 parsed.interactiveKind === "nfm_reply" ||
@@ -3837,7 +3902,49 @@ export async function processMetaWebhookPayload(
                 messageType: inboundMsgType,
               });
               salesbotReplied = Boolean(salesbotResult?.replied);
+              salesbotKeptSilent = Boolean(salesbotResult?.keptSilent);
               salesbotHandled = Boolean(salesbotResult?.handled);
+              // Só a espera silenciosa pula a automação de origem; na espera
+              // velha ela deve poder disparar na conversa nova.
+              if (salesbotResult?.outcome === "released_silent") {
+                releasedFromAutomationId = salesbotResult.automationId;
+                flowRouted = Boolean(salesbotResult.routed);
+              }
+              // Espera velha encerrada: a conversa nova ainda não teve a
+              // abertura da IA (o contexto ativo a pulou). Agora sem contexto.
+              // Roda ANTES da releitura do responsável: pode atribuir a IA ou
+              // já distribuir (IA desligada); a distribuição adiada não repete.
+              if (
+                salesbotResult?.outcome === "released_stale" &&
+                !("suppressInboundAutomations" in conversation && conversation.suppressInboundAutomations) &&
+                !("returnToHuman" in conversation && conversation.returnToHuman)
+              ) {
+                try {
+                  const aiAssignee = await ensureInboundAiAttendance({
+                    conversationId: conversation.id,
+                    contactId: contact.id,
+                    userMessage: parsed.text,
+                    messageId: msgCreated.id,
+                    onDistributed: () => {
+                      distributedByAttendance = true;
+                    },
+                  });
+                  if (aiAssignee) distributedByAttendance = true;
+                } catch (err) {
+                  log.error("Falha no ensureInboundAiAttendance (espera velha):", err);
+                }
+              }
+              if (
+                salesbotResult?.outcome === "released_silent" ||
+                salesbotResult?.outcome === "released_stale"
+              ) {
+                // assignedVia é relido dentro de maybeDistributeNewInboundTicket.
+                const fresh = await prisma.conversation.findUnique({
+                  where: { id: conversation.id },
+                  select: { assignedToId: true },
+                });
+                if (fresh) assignedToIdAfterBot = fresh.assignedToId ?? null;
+              }
             } catch (err) {
               log.error("Falha no salesbot:", err);
             }
@@ -3855,12 +3962,14 @@ export async function processMetaWebhookPayload(
               "deferDistribution" in conversation &&
               conversation.deferDistribution &&
               !automationOwnsReply &&
-              !buttonCountsAsMessage
+              !buttonCountsAsMessage &&
+              !distributedByAttendance
             ) {
               await maybeDistributeNewInboundTicket({
                 conversationId: conversation.id,
                 contactId: contact.id,
-                assignedToId: conversation.assignedToId ?? null,
+                assignedToId: assignedToIdAfterBot,
+                ...(flowRouted ? { skipAiFirstAttendance: true } : {}),
               }).catch((err) => log.warn("Falha ao distribuir após automação:", err));
             }
 
@@ -3878,6 +3987,7 @@ export async function processMetaWebhookPayload(
                     waMessageId: parsed.waMessageId,
                     metaWebhookEventId,
                     siteRef: parsed.siteRef,
+                    ...(releasedFromAutomationId ? { releasedFromAutomationId } : {}),
                     ...(parsed.flowPayload
                       ? {
                           flowResponse: parsed.flowPayload,
@@ -3899,13 +4009,24 @@ export async function processMetaWebhookPayload(
             // pergunta pro agente. Mas quando ele só encerrou o robô (handoff
             // por texto livre / ponteiro morto) ninguém falou com o cliente:
             // silenciar a IA aí deixava a mensagem sem nenhuma resposta.
-            if (!isSystemMessage && parsed.text && !salesbotReplied) {
+            const aiSkipReason = aiTurnSkipReason({
+              isSystemMessage,
+              hasText: Boolean(parsed.text),
+              returnToHuman,
+              automationReplied: salesbotReplied,
+              automationKeptSilent: salesbotKeptSilent,
+            });
+            if (!aiSkipReason) {
               void onInboundMessageForAi({
+                organizationId: conversation.organizationId,
                 conversationId: conversation.id,
                 contactId: contact.id,
                 messageId: msgCreated.id,
                 userMessage: parsed.text,
                 channel: "meta",
+                // Fluxo rodou passo de roteamento e ficou em silêncio: a IA não
+                // assume (o resolvedor atribuiria a conversa a ela).
+                ...(flowRouted ? { eligible: false } : {}),
               });
             } else {
               // Sem isto a mensagem ficava sem resposta e sem nenhum rastro
@@ -3915,14 +4036,22 @@ export async function processMetaWebhookPayload(
                   event: "skip_ai_inbound",
                   conversationId: conversation.id,
                   messageId: msgCreated.id,
-                  reason: isSystemMessage ? "system_message" : !parsed.text ? "no_text" : "automation_replied",
+                  reason: aiSkipReason,
                   messageType: inboundMsgType,
                 },
                 "[ai-turn] skip_ai_inbound",
               );
+              if (aiSkipReason !== "post_close_return_to_human") recordAiInboundSkip({
+                organizationId: conversation.organizationId,
+                conversationId: conversation.id,
+                contactId: contact.id,
+                messageId: msgCreated.id,
+                reason: aiSkipReason,
+                detail: { messageType: inboundMsgType },
+              });
             }
 
-            log.info(`Mensagem de ${contact.name}: ${parsed.text.substring(0, 60)}`);
+            log.info({ conversationId: conversation.id, contactId: contact.id, messageId: msgCreated.id, textLength: parsed.text?.length ?? 0 }, "Mensagem recebida");
           }
         } catch (err) {
           log.error("Erro ao processar mensagem:", err);

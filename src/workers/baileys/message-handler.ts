@@ -1,4 +1,5 @@
 import type { WAMessage, WASocket } from "@whiskeysockets/baileys";
+import { recordAiInboundSkip } from "@/services/ai-v2/inbound-skip";
 import { downloadMediaMessage, getContentType } from "@whiskeysockets/baileys";
 import crypto from "crypto";
 
@@ -16,6 +17,7 @@ import {
 } from "@/services/conversations";
 import { maybeDistributeNewInboundTicket } from "@/services/distribution";
 import { inheritContactAssigneeForNewTicket } from "@/services/ai/attendance-gate";
+import { aiTurnSkipReason, resolveReturnToHuman } from "@/services/ai/inbound-turn-gate";
 import { onInboundMessageForAi } from "@/services/ai/turn-manager";
 import { resolvePostCloseInbound } from "@/services/post-close-return";
 import { ensureInboundAiAttendance } from "@/services/ai-v2/first-attendance";
@@ -232,8 +234,8 @@ async function syncContactAvatar(
     const code = (err as { output?: { statusCode?: number } })?.output?.statusCode;
     if (code !== 401 && code !== 404) {
       log.debug(
-        `Falha ao obter foto de perfil (HTTP ${code ?? "?"}) para ${jid}:`,
-        (err as Error).message,
+        { status: code ?? null, err: (err as Error).message },
+        "Falha ao obter foto de perfil",
       );
     }
     return;
@@ -254,7 +256,7 @@ async function syncContactAvatar(
       },
     );
     if (!res.ok) {
-      log.debug(`Falha ao baixar avatar (HTTP ${res.status}) para ${jid}`);
+      log.debug({ status: res.status }, "Falha ao baixar avatar");
       return;
     }
     if (buffer.length === 0) return;
@@ -282,9 +284,9 @@ async function syncContactAvatar(
       avatarUrl: newUrl,
     });
 
-    log.debug(`Avatar atualizado: ${contact.name} (${contact.id})`);
+    log.debug({ contactId: contact.id }, "Avatar atualizado");
   } catch (err) {
-    log.debug(`Erro ao salvar avatar de ${jid}:`, (err as Error).message);
+    log.debug({ err: (err as Error).message }, "Erro ao salvar avatar");
   }
 }
 
@@ -402,7 +404,11 @@ async function findOrCreateConversation(
         messageType: opening?.messageType,
       }),
     });
-    return { ...created, returnToHuman };
+    return {
+      ...created,
+      returnToHuman,
+      previousConversationId: postClose?.kind === "return_to_human" ? postClose.conversation.id : null,
+    };
   } catch (err) {
     // Corrida no mesmo número: o indice unico parcial rejeita o 2o
     // create com P2002. Reusa o vencedor desta conta.
@@ -929,6 +935,14 @@ export async function handleBaileysMessage(
         { event: "skip_ai_inbound", conversationId: conversation.id, messageId: msgCreated.id, reason: "post_close_courtesy", messageType: parsed.messageType },
         "[ai-turn] skip_ai_inbound",
       );
+      recordAiInboundSkip({
+        organizationId: contact.organizationId,
+        conversationId: conversation.id,
+        contactId: contact.id,
+        messageId: msgCreated.id,
+        reason: "post_close_courtesy",
+        detail: { messageType: parsed.messageType },
+      });
       return;
     }
 
@@ -940,12 +954,25 @@ export async function handleBaileysMessage(
       channel: "WhatsApp",
     }).catch((err) => log.debug("Falha ao enviar push (não-fatal):", err));
 
+    // Voltou de um atendimento de pessoa (1ª mensagem ou as seguintes do
+    // ticket, até um agente de IA assumir ou o ticket encerrar): a equipe atende, não a IA.
+    // O motivo é registrado aqui, uma vez; o turno de IA abaixo não o repete.
+    const returnToHuman = await resolveReturnToHuman(conversation);
     try {
-      // Voltou de um atendimento de pessoa: a equipe atende, não a IA.
-      if (!("returnToHuman" in conversation && conversation.returnToHuman)) {
+      if (returnToHuman && parsed.text) {
+        recordAiInboundSkip({
+          organizationId: contact.organizationId,
+          conversationId: conversation.id,
+          contactId: contact.id,
+          messageId: msgCreated.id,
+          reason: "post_close_return_to_human",
+          detail: { previousConversationId: "previousConversationId" in conversation ? conversation.previousConversationId : null },
+        });
+      } else if (!returnToHuman) {
         await ensureInboundAiAttendance({
           conversationId: conversation.id,
           contactId: contact.id,
+          messageId: msgCreated.id,
         });
       }
     } catch (err) {
@@ -977,17 +1004,31 @@ export async function handleBaileysMessage(
       log.error("Falha ao disparar gatilho message_received:", err);
     }
 
-    if (parsed.text) {
+    const aiSkipReason = aiTurnSkipReason({
+      hasText: Boolean(parsed.text),
+      returnToHuman,
+    });
+    if (!aiSkipReason) {
       void onInboundMessageForAi({
+        organizationId: contact.organizationId,
         conversationId: conversation.id,
         contactId: contact.id,
         messageId: msgCreated.id,
         userMessage: parsed.text,
         channel: "baileys",
       });
+    } else if (aiSkipReason !== "post_close_return_to_human") {
+      recordAiInboundSkip({
+        organizationId: contact.organizationId,
+        conversationId: conversation.id,
+        contactId: contact.id,
+        messageId: msgCreated.id,
+        reason: aiSkipReason,
+        detail: { messageType: parsed.messageType },
+      });
     }
 
-    log.info(`Mensagem de ${contact.name}: ${parsed.text.substring(0, 60)}`);
+    log.info({ conversationId: conversation.id, contactId: contact.id, messageId: msgCreated.id, textLength: parsed.text?.length ?? 0 }, "Mensagem recebida");
   } catch (err) {
     log.error("Erro ao processar mensagem:", err);
   }

@@ -429,6 +429,7 @@ export async function processWebchatInbound(args: {
   // widget (`sendAgentMessage` grava a `out` como o composer); anexos e
   // envios da Meta seguem recusados para conversa webchat (outbound-guard).
   void onInboundMessageForAi({
+    organizationId: organizationId,
     conversationId: conversation.id,
     contactId: contact.id,
     messageId: msgCreated.id,

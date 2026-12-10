@@ -99,4 +99,19 @@ describe("auditoria do motor — defeitos objetivos por conversa", () => {
     expect(out.withDefects).toBe(2);
     expect(out.engineIndex).toBe(50);
   });
+
+  it("turno com texto anulado pela retenção não vira resposta_descartada nem cadeia (usa `replied`)", () => {
+    const trace = [{ step: "resposta", detail: "a pergunta não sai" }];
+    const mk = (replied: string | null) =>
+      auditFromData({
+        agentId: "agent-1",
+        turns: [turn({ conversationId: "c1", createdAt: at("17:01"), reply: null, inboundText: "", replied, trace })],
+        messages: [],
+        conversations: [conv("c1")],
+      });
+    expect(mk("true").byFlag.resposta_descartada ?? 0).toBe(0);
+    expect(mk("true").engineIndex).toBe(100);
+    // Sem o sinal (turno que de fato não respondeu) o achado continua.
+    expect(mk(null).byFlag.resposta_descartada).toBe(1);
+  });
 });

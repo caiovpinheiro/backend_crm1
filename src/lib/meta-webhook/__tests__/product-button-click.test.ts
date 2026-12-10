@@ -114,7 +114,10 @@ vi.mock("@/services/meta-ad-resolver", mocks.empty);
 vi.mock("@/services/ai/turn-manager", () => ({
   onInboundMessageForAi: mocks.onInboundMessageForAi,
 }));
-vi.mock("@/services/post-close-return", () => ({ resolvePostCloseInbound: async () => null }));
+vi.mock("@/services/post-close-return", () => ({
+  resolvePostCloseInbound: async () => null,
+  isReturnToHumanTicket: async () => false,
+}));
 vi.mock("@/services/ai-v2/first-attendance", () => ({
   ensureInboundAiAttendance: mocks.ensureInboundAiAttendance,
 }));
@@ -130,6 +133,7 @@ vi.mock("@/services/automation-context", () => ({
   processIncomingMessage: mocks.processSalesbotMessage,
   contactHasPausedAutomation: mocks.contactHasPausedAutomation,
   pausedAutomationConversationId: mocks.pausedAutomationConversationId,
+  pausedAutomationWaitIsStaleRelease: async () => false,
 }));
 vi.mock("@/services/activity-log", () => ({
   logEvent: vi.fn(async () => {}),

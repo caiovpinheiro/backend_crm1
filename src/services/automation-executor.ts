@@ -87,6 +87,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
 import { getOrgIdOrNull, getRequestContext, runWithActor } from "@/lib/request-context";
+import { ROUTING_STEP_TYPES, SILENT_STEP_TYPES } from "@/services/automation-silent-steps";
 import { touchConversationLastMessageAt } from "@/lib/conversation-last-message";
 import { botOutboundReplyMark } from "@/lib/conversation-reply-marking";
 import type { AutomationJobPayload } from "@/lib/queue";
@@ -1826,14 +1827,15 @@ function inboundEventPayload(
     typeof data.channelId === "string" && data.channelId.trim()
       ? data.channelId.trim()
       : undefined;
-  const content =
+  // Só o tamanho: o texto do cliente não vai para `automation_logs`.
+  const contentLength =
     typeof data.content === "string" && data.content.trim()
-      ? data.content.slice(0, 200)
+      ? data.content.length
       : undefined;
   return {
     evento: event,
     event,
-    ...(content ? { mensagem: content } : {}),
+    ...(contentLength ? { mensagemTamanho: contentLength } : {}),
     ...(data.channel ? { canal: data.channel } : {}),
     ...(channelId ? { channelId } : {}),
     ...extra,
@@ -2814,7 +2816,8 @@ export async function executeStep(
 
       const to = recipients.join(", ");
       log.debug(
-        `Enviando e-mail: contato=${rt.contactId ?? "—"} de=${account.email} para=${to} assunto="${subject.slice(0, 60)}"`,
+        { contactId: rt.contactId ?? null, accountId: account.id, recipientCount: recipients.length, subjectLength: subject.length },
+        "Enviando e-mail",
       );
       try {
         await sendEmail({
@@ -3858,7 +3861,7 @@ export async function executeStep(
         ? await interpolateMessageVariables(contentRaw, rt, vars)
         : contentRaw;
 
-      log.debug(`Enviando WhatsApp: contato=${rt.contactId ?? "—"} destino=${to ?? recipient ?? "—"} texto="${content?.slice(0, 60) ?? "(vazio)"}"`);
+      log.debug({ contactId: rt.contactId ?? null, textLength: content?.length ?? 0 }, "Enviando WhatsApp");
 
       if (!content) {
         throw new Error("send_whatsapp_message: content obrigatório (mensagem vazia)");
@@ -4122,10 +4125,13 @@ export async function executeStep(
         cfgRecipient || rt.contact?.whatsappBsuid?.trim() || undefined;
       const templateName = readString(cfg, "templateName");
       const langCode = readString(cfg, "languageCode") ?? "pt_BR";
-      log.debug(`Enviando template "${templateName}" (${langCode}) → ${to ?? recipient ?? "—"}`);
+      log.debug(
+        { contactId: rt.contactId ?? null, hasTemplateName: !!templateName, langCode, hasPhone: !!to, hasBsuid: !!recipient },
+        "Enviando template",
+      );
       if (!templateName) {
         throw new Error(
-          `send_whatsapp_template: templateName obrigatório; to=${to ?? "—"} bsuid=${recipient ?? "—"} templateName=(vazio)`,
+          `send_whatsapp_template: templateName obrigatório; hasPhone=${!!to} hasBsuid=${!!recipient}`,
         );
       }
       if (!to && !recipient) {
@@ -5558,7 +5564,7 @@ export async function executeStep(
     case "question": {
       if (!rt.contactId) throw new Error("question: contactId ausente");
       const content = readString(cfg, "content") ?? readString(cfg, "message") ?? "";
-      log.debug(`Pergunta ao contato ${rt.contactId}: "${content.slice(0, 60)}"`);
+      log.debug({ contactId: rt.contactId, textLength: content.length }, "Pergunta ao contato");
       if (content) {
         const phoneRaw = rt.contact?.phone ?? "";
         const digits = phoneRaw.replace(/\D/g, "");
@@ -6343,13 +6349,6 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
 
   const humanize = readHumanizeSettings(automation.triggerConfig);
 
-  const contact = context.contactId
-    ? await prisma.contact.findUnique({ where: { id: context.contactId }, select: { name: true, phone: true } })
-    : null;
-  const contactLabel = contact
-    ? `${contact.name ?? "Contato"}${contact.phone ? ` (${contact.phone})` : ""}`
-    : "—";
-
   const contextData = typeof context.data === "object" && context.data !== null
     ? context.data as Record<string, unknown>
     : {};
@@ -6430,11 +6429,8 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
     contactId: context.contactId,
     dealId: context.dealId,
     status: "STARTED",
-    message: `${contactLabel} — ${triggerTypeLabel(context.event)}`,
-    payload: inboundEventPayload(context.event, contextData, {
-      contato: contact?.name ?? "Contato",
-      ...(contact?.phone ? { telefone: contact.phone } : {}),
-    }),
+    message: triggerTypeLabel(context.event),
+    payload: inboundEventPayload(context.event, contextData),
     metaWebhookEventId,
   });
 
@@ -6731,8 +6727,8 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
     dealId: rt.dealId,
     status,
     message: stepsFailed > 0
-      ? `${contactLabel} — finalizada com erros (${automation.steps.length} passos)`
-      : `${contactLabel} — finalizada com sucesso (${automation.steps.length} passos)`,
+      ? `Finalizada com erros (${automation.steps.length} passos)`
+      : `Finalizada com sucesso (${automation.steps.length} passos)`,
     payload: inboundEventPayload(context.event, contextData),
     metaWebhookEventId,
   });
@@ -6823,12 +6819,21 @@ const STEP_TYPE_LABELS: Record<string, string> = {
   execute_distribution: "Executar distribuição",
 };
 
+export type ContinueFromStepResult = {
+  /** Ids dos passos executados com sucesso (ou retidos). */
+  executed: string[];
+  /** Algum passo fora de SILENT_STEP_TYPES terminou com SUCCESS ou HELD. */
+  talked: boolean;
+  /** Algum passo de atribuição/departamento/distribuição foi executado. */
+  routed: boolean;
+};
+
 export async function continueFromStep(
   automationId: string,
   contactId: string,
   fromStepId: string,
   variables: Record<string, unknown>
-): Promise<void> {
+): Promise<ContinueFromStepResult | void> {
   const automation = await prisma.automation.findUnique({
     where: { id: automationId },
     include: { steps: { orderBy: { position: "asc" } } },
@@ -6842,9 +6847,6 @@ export async function continueFromStep(
 
   const contact = await prisma.contact.findUnique({ where: { id: contactId } });
   if (!contact) return;
-  const contactLabel = contact
-    ? `${contact.name ?? "Contato"}${contact.phone ? ` (${contact.phone})` : ""}`
-    : contactId;
 
   const dealInclude = {
     stage: { select: { name: true, pipelineId: true, pipeline: { select: { name: true } } } },
@@ -6968,13 +6970,16 @@ export async function continueFromStep(
     contactId,
     dealId: deal?.id,
     status: "STARTED",
-    message: `${contactLabel} — continuando fluxo`,
+    message: "Continuando fluxo",
     payload: inboundEventPayload("continue", {
       ...(contChannelId ? { channelId: contChannelId } : {}),
     }),
   });
 
   // Continuacao tambem roda como AUTOMATION (mesmo motivo do runAutomationInline).
+  const contExecuted: string[] = [];
+  let contTalked = false;
+  let contRouted = false;
   await runWithActor(
     { type: "AUTOMATION", label: automation.name, ref: automation.id },
     async () => {
@@ -7029,8 +7034,13 @@ export async function continueFromStep(
           status: result.proactiveExpired ? "HELD_EXPIRED" : "HELD",
           message: `${stepLabel} — ${result.note ?? "retido pelo kill switch"}`,
         });
+        contExecuted.push(step.id);
+        if (!SILENT_STEP_TYPES.has(step.type)) contTalked = true;
         break;
       }
+      contExecuted.push(step.id);
+      if (!SILENT_STEP_TYPES.has(step.type)) contTalked = true;
+      if (ROUTING_STEP_TYPES.has(step.type)) contRouted = true;
       if (result.setVariable) {
         flowVariables = { ...flowVariables, [result.setVariable.name]: result.setVariable.value };
         rt.data = { ...rt.data, ...flowVariables };
@@ -7082,6 +7092,9 @@ export async function continueFromStep(
         break;
       }
     } catch (err) {
+      // Passo que pode falar e caiu no catch: pode ter enviado antes de
+      // falhar, então conta como "falou" (legado: a mensagem não é devolvida).
+      if (!SILENT_STEP_TYPES.has(step.type)) contTalked = true;
       const msg = err instanceof Error ? err.message : String(err);
       const baseCfgForFail = step.config as Record<string, unknown>;
       const sendFail =
@@ -7167,7 +7180,7 @@ export async function continueFromStep(
     contactId,
     dealId: deal?.id,
     status: "COMPLETED",
-    message: `${contactLabel} — finalizada com sucesso`,
+    message: "Finalizada com sucesso",
     payload: inboundEventPayload("continue", {
       ...(contChannelId ? { channelId: contChannelId } : {}),
     }),
@@ -7194,4 +7207,5 @@ export async function continueFromStep(
   }
     },
   );
+  return { executed: contExecuted, talked: contTalked, routed: contRouted };
 }

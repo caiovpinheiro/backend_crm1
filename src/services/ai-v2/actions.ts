@@ -31,7 +31,7 @@ import { renderMessage, defaultFormatter } from "@/lib/ai-v2/message-render";
 import { recordV2KnowledgeGap } from "./onboarding";
 import { buildSurveyMessage, recordSurveyResponse } from "./survey";
 import { simpleHandoff } from "./handoff";
-import { handoffRoutingOptions } from "./handoff-options";
+import { destinationFromModel, handoffRoutingOptions } from "./handoff-options";
 import type { V2LoadedContext } from "./context";
 import { traceStep } from "./trace";
 import { noteMessageChange } from "@/lib/cache/message-versions";
@@ -73,14 +73,17 @@ export interface V2ActionContext {
 }
 
 async function executeHandoff(action: V2Action, ctx: V2ActionContext): Promise<V2ActionResult> {
-  const destination = (action.destination ?? ctx.config.handoff.defaultDestination) as V2Destination;
+  // `ownership` vindo da saída do modelo é descartado; vale o do destino igual na configuração.
+  const destination = (action.destination
+    ? destinationFromModel(ctx.config, action.destination as V2Destination)
+    : ctx.config.handoff.defaultDestination) as V2Destination;
   try {
     await simpleHandoff({
       conversationId: ctx.conversationId,
       contactId: ctx.contactId,
       dealId: ctx.dealId,
       destination,
-      ...handoffRoutingOptions(ctx.config),
+      ...handoffRoutingOptions(ctx.config, destination),
       moveToStageId: ctx.config.handoff?.moveToStageId,
     });
     return { action, ok: true };

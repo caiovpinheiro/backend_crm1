@@ -124,7 +124,7 @@ export const CONTACT_DATA_REGISTRY: readonly RegistryEntry[] = [
     [
       ["activity_events", { contactId: "cascade", conversationId: "cascade" }, "operacional", "Particionada; FK no pai."],
       ["ai_simple_conversation_states", { conversationId: "cascade" }, "conteudo", "FK declarada no schema (E0.11) e na migração."],
-      ["ai_simple_turn_logs", { conversationId: "cascade" }, "conteudo", "FK declarada no schema (E0.11) e na migração."],
+      ["ai_simple_turn_logs", { conversationId: "cascade" }, "conteudo", "FK declarada no schema (E0.11) e na migração. Texto (inboundText, prompt, reply, llmOutput) anulável por tempo, DESLIGADO: DB_RETENTION_AI_TURN_TEXT_DAYS (docs/decisoes/retencao-texto-turnos.md). A linha segue o prazo provisório."],
       ["automation_contexts", { contactId: "cascade" }, "operacional"],
       ["campaign_recipients", { contactId: "cascade" }, "operacional"],
       ["contact_custom_field_values", { contactId: "cascade" }, "identificacao"],
@@ -154,6 +154,16 @@ export const CONTACT_DATA_REGISTRY: readonly RegistryEntry[] = [
       ...(note ? { note } : {}),
     }),
   ),
+  {
+    table: "conversation_coverage_episodes",
+    origin: "prisma",
+    category: "com_fk",
+    keys: { conversationId: "cascade" },
+    dataClass: "operacional",
+    deletion: "cascata",
+    retention: { column: "createdAt", days: 120, status: "declarado" },
+    note: "Cobertura de espera humana (sombra): só ids, contadores e códigos; nunca texto de cliente. Retenção padrão de 120 dias, configurável por DB_RETENTION_COVERAGE_EPISODES_DAYS.",
+  },
   {
     table: "automation_session_expiry_claims",
     origin: "prisma",
@@ -253,6 +263,16 @@ export const CONTACT_DATA_REGISTRY: readonly RegistryEntry[] = [
     deletion: "nao_alcanca",
     retention: { column: "createdAt", days: 120, status: "declarado" },
     note: "ai_agent_messages cai em cascata com o run.",
+  },
+  {
+    table: "ai_inbound_skips",
+    origin: "prisma",
+    category: "sem_fk",
+    keys: { contactId: "sem_fk", conversationId: "sem_fk" },
+    dataClass: "operacional",
+    deletion: "nao_alcanca",
+    retention: { column: "createdAt", days: 90, status: "declarado" },
+    note: "Só códigos e ids; nunca texto de cliente.",
   },
   {
     table: "ai_agent_survey_responses",

@@ -86,6 +86,7 @@ vi.mock("../pending-shared", () => ({
   listRequestedPendingConversationIds: async () => [],
   listRequestedPendingSources: async () =>
     new Map([["conv_ai", "AUTOMATION"]]),
+  listPendingOwnershipModes: async () => new Map(),
   hasRemainingCapacityInScope: () => true,
   liveFreeCapacityForUser: () => 1,
   logCooldownSkip: vi.fn(),

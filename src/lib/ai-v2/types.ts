@@ -3,6 +3,8 @@
  * Nenhum domínio de cliente aqui: nomes genéricos e configuração declarativa.
  */
 
+import type { OwnershipMode } from "@/lib/ownership-modes";
+
 export type V2Owner = "pessoa" | "automation" | "agente" | "ninguem";
 
 export type V2Stage =
@@ -263,9 +265,21 @@ export interface V2TabulationConfig {
   instructions?: string;
 }
 
+/**
+ * O que a transferência leva ao entregar a conversa a um destino. Ausente =
+ * o comportamento de sempre (não é o mesmo que "follow_department").
+ *  - follow_department: o departamento efetivo decide (`keepDealOwner` e dono humano → só a conversa; senão `take_over`).
+ *  - conversation_only: só o responsável da conversa.
+ *  - take_over: conversa, contato e negócios abertos (responsável único).
+ *  - take_over_unless_human: conversa sempre; contato e negócio em escopo só se sem dono ou com dono IA.
+ */
+export type V2OwnershipMode = OwnershipMode;
+
 export interface V2Destination {
   type: "department" | "distribution_rule" | "user" | "ai_agent" | "automation";
   id?: string;
+  /** Modo de propriedade deste destino. Só a configuração define; a saída do modelo é descartada. */
+  ownership?: V2OwnershipMode;
   /** Mensagem específica deste destino; se omitida, usa a mensagem padrão. */
   message?: string;
 }
@@ -493,6 +507,13 @@ export interface V2EntryConfig {
    * segue o atendimento sem se apresentar, como se fosse o mesmo assistente.
    */
   onAiTransfer?: "present" | "continue";
+  /**
+   * 1º atendimento (conversa que chega sem responsável): "take_unowned"
+   * (ausente = padrão) leva também o contato e o negócio em escopo quando
+   * estão sem dono ou com dono IA; "conversation_only" leva só a conversa.
+   * Nunca tira dono humano.
+   */
+  firstAttendanceOwnership?: "take_unowned" | "conversation_only";
   /** Se a mensagem de abertura está habilitada. */
   openingEnabled?: boolean;
   /** Mensagem de abertura na primeira mensagem do cliente. */
@@ -571,6 +592,26 @@ export interface V2HandoffConfig {
    * Com "Distribuição por leads" ligada, vale o por leads (esta opção não entra).
    */
   departmentDistribution?: V2DepartmentDistribution;
+  /**
+   * Transferência sem destino. Ausente (padrão) = transfere como sempre, sem
+   * conferir se há quem atenda. Com plano: confere o destino na hora de
+   * transferir (existe? tem gente elegível, online e no expediente?) e, se não
+   * tiver, aplica o plano. "keep_ai": a IA segue na conversa e avisa que o
+   * pedido foi entendido, uma vez por conversa e só na transferência decidida
+   * pelo modelo (a conversa fica com a IA, fora da fila; na vez seguinte transfere).
+   * "fallback_department": usa `fallbackDestination` (uma troca só, nunca
+   * agente de IA). "queue_with_notice": transfere para a fila e manda, uma
+   * vez, o aviso neutro (`notice`, sem prazo nem promessa).
+   */
+  noDestination?: {
+    mode?: "off" | "keep_ai" | "fallback_department" | "queue_with_notice";
+    fallbackDestination?: Pick<V2Destination, "type" | "id">;
+    notice?: string;
+    /** false = só conferir se existe e tem membros (sem olhar presença nem expediente). Padrão true. */
+    requireOnline?: boolean;
+    /** true = fila cheia conta como "sem quem atenda". Padrão false (a fila esvazia quando abre vaga). */
+    treatFullQueueAsUnavailable?: boolean;
+  };
   /**
    * O que a transferência leva. "follow_department" (padrão): vale o
    * "manter dono do negócio" do departamento. "conversation_only": troca só o
@@ -902,8 +943,16 @@ export interface V2AgentConfig {
   groundingFallback?: "handoff" | "answer";
   /** Frase de "vou confirmar" usada pelo groundingFallback="answer". */
   groundingFallbackMessage?: string;
-  /** Finalidade da conversa (venda, cobrança, pós-venda); padrão "support". */
-  conversationProfile?: "support" | "sales" | "collections" | "aftercare";
+  /**
+   * Finalidade da conversa; padrão "support". Embutidos: "support", "sales",
+   * "collections", "aftercare". Qualquer outro id (ex.: "retention") é perfil
+   * personalizado e só vale com `profileGuide`.
+   */
+  conversationProfile?: string;
+  /** Texto do guia de conversa do perfil personalizado (ignorado nos embutidos). */
+  profileGuide?: string;
+  /** Nome do perfil personalizado no título do bloco do prompt (padrão: o id). */
+  profileLabel?: string;
   /** O que guardar do que a pessoa conta; vazio no perfil "sales" usa a lista padrão. */
   personMemory?: Array<{ key: string; label: string }>;
   /** "split": até 3 mensagens curtas por resposta; padrão "single". */

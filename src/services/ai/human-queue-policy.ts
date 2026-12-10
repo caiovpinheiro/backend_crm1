@@ -15,7 +15,28 @@ import {
 } from "@/lib/business-hours";
 
 /** Campos de política de fila que este módulo lê (configuração por agente). */
+/**
+ * Fonte do expediente que decide a FILA humana (distribuição). Opt-in:
+ * ausente/inválido = 'legacy' (horário fixo de sempre).
+ */
+export const QUEUE_WINDOW_SOURCES = [
+  "legacy",
+  "inbox_policy",
+  "agent_business_hours",
+] as const;
+export type QueueWindowSource = (typeof QUEUE_WINDOW_SOURCES)[number];
+
+/** Validação da chave: qualquer valor fora da lista vira 'legacy'. */
+export function normalizeQueueWindowSource(v: unknown): QueueWindowSource {
+  return typeof v === "string" &&
+    (QUEUE_WINDOW_SOURCES as readonly string[]).includes(v)
+    ? (v as QueueWindowSource)
+    : "legacy";
+}
+
 export type InboxPolicy = {
+  /// Opt-in da fonte do expediente na decisão de fila. Ausente = 'legacy'.
+  queueWindowSource?: QueueWindowSource | null;
   handoffMessage?: string | null;
   humanAttendanceHours?: BusinessHoursConfig | null;
   humanAttendancePreEndMinutes?: number | null;
@@ -78,18 +99,46 @@ export function humanQueueContextFromAgent(input: {
   };
 }
 
+/**
+ * PADRÃO LEGADO do expediente humano — o único lugar do código onde o
+ * horário fixo mora. Vale SÓ quando nada está configurado (nem
+ * `inboxPolicy.humanAttendanceHours`, nem `businessHours` do agente). Foi o
+ * horário que já estava em produção; não remover sem decisão do dono.
+ * Horário configurado só substitui este padrão quando o agente tem
+ * `inboxPolicy.queueWindowSource` explícito (opt-in); sem a chave, vale
+ * este padrão mesmo que haja horários preenchidos.
+ */
+export const LEGACY_HUMAN_ATTENDANCE_DEFAULT = {
+  timezone: "America/Sao_Paulo",
+  /** Segunda a sexta (hora cheia). */
+  weekdayStartHour: 8,
+  weekdayEndHour: 19,
+  /** Sábado (hora cheia). */
+  saturdayStartHour: 9,
+  saturdayEndHour: 16,
+  /** Minutos de pausa na fila antes da saída (não oferece lead perto do fim). */
+  preEndMinutes: 30,
+} as const;
+
 /** Fuso default quando o agente não configura horário. */
-export const HUMAN_ATTENDANCE_DEFAULT_TZ = "America/Sao_Paulo";
+export const HUMAN_ATTENDANCE_DEFAULT_TZ =
+  LEGACY_HUMAN_ATTENDANCE_DEFAULT.timezone;
 
 /** Fim oficial do expediente em dias úteis (hora cheia). */
-export const HUMAN_ATTENDANCE_END_HOUR = 19;
+export const HUMAN_ATTENDANCE_END_HOUR =
+  LEGACY_HUMAN_ATTENDANCE_DEFAULT.weekdayEndHour;
 /** Fim oficial do expediente no sábado (hora cheia). */
-export const HUMAN_ATTENDANCE_SATURDAY_END_HOUR = 16;
+export const HUMAN_ATTENDANCE_SATURDAY_END_HOUR =
+  LEGACY_HUMAN_ATTENDANCE_DEFAULT.saturdayEndHour;
 /** Minutos de pausa na fila antes da saída (não oferece lead perto do fim). */
-export const HUMAN_ATTENDANCE_PRE_END_MINUTES = 30;
+export const HUMAN_ATTENDANCE_PRE_END_MINUTES =
+  LEGACY_HUMAN_ATTENDANCE_DEFAULT.preEndMinutes;
 
 const HOURS_FOOTER_TEXT =
-  "segunda a sexta das 8h às 19h e sábado das 9h às 16h";
+  `segunda a sexta das ${LEGACY_HUMAN_ATTENDANCE_DEFAULT.weekdayStartHour}h ` +
+  `às ${LEGACY_HUMAN_ATTENDANCE_DEFAULT.weekdayEndHour}h e sábado das ` +
+  `${LEGACY_HUMAN_ATTENDANCE_DEFAULT.saturdayStartHour}h às ` +
+  `${LEGACY_HUMAN_ATTENDANCE_DEFAULT.saturdayEndHour}h`;
 
 /** Aceita o `businessHours` cru (compatibilidade) ou o contexto completo. */
 type HoursArg = BusinessHoursConfig | HumanQueueContext | null | undefined;
@@ -117,14 +166,23 @@ function hhmmToMin(v: string): number {
   return Number(h) * 60 + Number(m);
 }
 
+const LEGACY_WEEKDAY_SLOT: DaySlot = {
+  startMin: LEGACY_HUMAN_ATTENDANCE_DEFAULT.weekdayStartHour * 60,
+  endMin: LEGACY_HUMAN_ATTENDANCE_DEFAULT.weekdayEndHour * 60,
+};
+const LEGACY_SATURDAY_SLOT: DaySlot = {
+  startMin: LEGACY_HUMAN_ATTENDANCE_DEFAULT.saturdayStartHour * 60,
+  endMin: LEGACY_HUMAN_ATTENDANCE_DEFAULT.saturdayEndHour * 60,
+};
+
 const DEFAULT_DAYS: DaySlot[][] = [
   [],
-  [{ startMin: 8 * 60, endMin: HUMAN_ATTENDANCE_END_HOUR * 60 }],
-  [{ startMin: 8 * 60, endMin: HUMAN_ATTENDANCE_END_HOUR * 60 }],
-  [{ startMin: 8 * 60, endMin: HUMAN_ATTENDANCE_END_HOUR * 60 }],
-  [{ startMin: 8 * 60, endMin: HUMAN_ATTENDANCE_END_HOUR * 60 }],
-  [{ startMin: 8 * 60, endMin: HUMAN_ATTENDANCE_END_HOUR * 60 }],
-  [{ startMin: 9 * 60, endMin: HUMAN_ATTENDANCE_SATURDAY_END_HOUR * 60 }],
+  [LEGACY_WEEKDAY_SLOT],
+  [LEGACY_WEEKDAY_SLOT],
+  [LEGACY_WEEKDAY_SLOT],
+  [LEGACY_WEEKDAY_SLOT],
+  [LEGACY_WEEKDAY_SLOT],
+  [LEGACY_SATURDAY_SLOT],
 ];
 
 /**

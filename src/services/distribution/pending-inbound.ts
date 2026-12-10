@@ -8,7 +8,7 @@ import { getOrgIdOrNull } from "@/lib/request-context";
 import { hasOrganizationWidget } from "@/services/organization-widgets";
 import { isAiAttendanceEnabled } from "@/services/ai/attendance-gate";
 import { tryAssignFirstAttendanceAi } from "@/services/ai-v2/first-attendance";
-import { isHumanAttendanceWindowOpen } from "@/services/ai/human-queue-policy";
+import { isHumanWindowOpenForConversation } from "@/services/distribution/human-window";
 import { isRetiredWhatsAppChannel } from "@/lib/channels/retired-whatsapp";
 import {
   clearOwnershipForRedistribution,
@@ -342,7 +342,7 @@ export async function maybeDistributeNewInboundTicket(input: {
         // Fora do expediente a IA pode falar, mas o lead entra na espera
         // para distribuir quando o primeiro consultor ficar elegível.
         if (
-          !isHumanAttendanceWindowOpen() &&
+          !(await isHumanWindowOpenForConversation(assignee)) &&
           (await systemInboundMayDistribute(
             input.conversationId,
             input.contactId,
@@ -497,7 +497,7 @@ export async function maybeDistributeNewInboundTicket(input: {
         }),
       );
       if (
-        !isHumanAttendanceWindowOpen() &&
+        !(await isHumanWindowOpenForConversation(aiUserId)) &&
         (await systemInboundMayDistribute(
           input.conversationId,
           input.contactId,

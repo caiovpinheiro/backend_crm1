@@ -1,0 +1,56 @@
+[
+  {
+    "outcome": "handoff",
+    "sentMessages": 1,
+    "handoff": {
+      "cause": "rule",
+      "destination": {
+        "type": "distribution_rule",
+        "id": "regra-vendedores"
+      }
+    },
+    "closed": false,
+    "error": null,
+    "executedActions": [],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [],
+      "discarded": []
+    },
+    "tools": [],
+    "offeredTools": null,
+    "lookups": [],
+    "guards": [],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "regra",
+      "transferência"
+    ],
+    "stage": "active",
+    "owner": "pessoa",
+    "profile": "sales",
+    "promptSections": null,
+    "collectedKeys": [],
+    "onboarding": null,
+    "appliedRuleId": "regra-fechar-hoje",
+    "themeId": null,
+    "modelCalls": [],
+    "defaultedCalls": [],
+    "facts": {
+      "handoffCause": "rule",
+      "source": "production"
+    },
+    "effects": {
+      "handoffCalls": 1,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.update"
+      ]
+    },
+    "unscriptedCalls": []
+  }
+]

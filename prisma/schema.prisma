@@ -208,6 +208,7 @@ model Organization {
   whatsAppGroupMessages    WhatsAppGroupMessage[]
   aiSimpleConversationStates AISimpleConversationState[]
   aiSimpleTurnLogs         AISimpleTurnLog[]
+  coverageEpisodes         ConversationCoverageEpisode[]
 
   @@index([status])
   @@map("organizations")
@@ -3275,6 +3276,7 @@ model Conversation {
   scheduledMessages      ScheduledMessage[]
   activityEvents         ActivityEvent[]
   webchatRefs            WebchatConversationRef[]
+  coverageEpisodes       ConversationCoverageEpisode[]
 
   whatsappCallConsentStatus    WhatsappCallConsentStatus @default(NONE)
   whatsappCallConsentUpdatedAt DateTime?
@@ -4463,6 +4465,10 @@ model DistributionPending {
   /// Preenchido quando RESOLVED (responsavel que recebeu).
   resolvedUserId   String?
   resolvedAt       DateTime?
+  /// Modo de propriedade do destino que mandou a conversa para a fila
+  /// (follow_department | conversation_only | take_over | take_over_unless_human).
+  /// Nulo = espera de sempre. Só aditivo; valor desconhecido lido como nulo.
+  ownershipMode    String?
   createdAt        DateTime     @default(now())
   updatedAt        DateTime     @updatedAt
 
@@ -5523,6 +5529,10 @@ model AIAgentConfig {
   /// carrega este campo em vez de `simpleConfig`. Publicar copia o
   /// rascunho para `simpleConfig` e cria uma versão.
   draftConfig Json?
+
+  /// Contador do rascunho: o salvamento com versão esperada devolve 409 se mudou.
+  /// Antes só existia no DDL de tempo de execução (`ensureV2AgentSchema`).
+  draftVersion Int @default(0)
 
   /// Template de origem (Onda 3). Dual-write com `archetype` enquanto
   /// o FE/migração não abandonam o enum legado.
@@ -7549,4 +7559,74 @@ model WebchatConversationRef {
   @@unique([conversationId, ref])
   @@index([organizationId, ref])
   @@map("webchat_conversation_refs")
+}
+
+/// Motivo estruturado de toda mensagem recebida que NÃO gerou turno de IA.
+/// Só códigos e ids (nunca texto de cliente). Gravação best-effort.
+model AiInboundSkip {
+  id             String   @id @default(cuid())
+  organizationId String
+  conversationId String
+  contactId      String?
+  messageId      String?
+  reason         String
+  detail         Json?
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([conversationId])
+  @@index([createdAt])
+  @@map("ai_inbound_skips")
+}
+
+/// Cobertura de espera humana (modo SOMBRA): um registro por conversa+âncora.
+/// SÓ ids, contadores, códigos e horários — nenhum texto de cliente. Não envia
+/// nada: registra o que a regra teria feito (ou o grupo de controle).
+/// Retenção: DB_RETENTION_COVERAGE_EPISODES_DAYS (120). Índices parciais na migração.
+model ConversationCoverageEpisode {
+  id                  String       @id @default(cuid())
+  organizationId      String
+  organization        Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  conversationId      String
+  conversation        Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  /// Primeira mensagem do cliente depois da última saída humana (id, sem texto).
+  anchorMessageId     String
+  anchorAt            DateTime
+  /// 0 = primeiro episódio da âncora; +1 a cada novo episódio depois de `expired`.
+  cycle               Int          @default(0)
+  departmentId        String?
+  channelId           String?
+  ownerKind           String
+  ruleId              String?
+  configRevision      Int          @default(0)
+  mode                String       @default("shadow")
+  /// treatment | control | none (bloqueado antes do sorteio).
+  arm                 String       @default("none")
+  holdoutBucket       Int?
+  /// would_act | control | blocked.
+  outcome             String
+  blockReason         String?
+  plannedActions      String[]     @default([])
+  droppedActions      String[]     @default([])
+  priorOutboundOrigin String?
+  pendingInboundCount Int          @default(0)
+  waitMinutes         Int?
+  /// anchorAt + espera da regra: instante em que a cobertura agiria.
+  dueAt               DateTime?
+  lastInboundSeenAt   DateTime
+  /// Primeira vez em que o resultado virou would_act/control.
+  firstActAt          DateTime?
+  humanRepliedAt      DateTime?
+  endedAt             DateTime?
+  /// human_replied | conversation_closed | owner_changed | expired.
+  endReason           String?
+  nextReviewAt        DateTime?
+  evaluations         Int          @default(1)
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+
+  @@unique([conversationId, anchorMessageId, cycle], map: "coverage_episodes_conv_anchor_cycle_key")
+  @@index([organizationId, createdAt])
+  @@index([createdAt])
+  @@map("conversation_coverage_episodes")
 }
