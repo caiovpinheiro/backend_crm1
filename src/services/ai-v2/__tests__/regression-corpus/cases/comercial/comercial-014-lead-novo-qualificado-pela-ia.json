@@ -1,0 +1,142 @@
+{
+  "id": "comercial-014-lead-novo-qualificado-pela-ia",
+  "layer": 1,
+  "operation": "comercial",
+  "agent": "Comercial Exemplo",
+  "title": "Contato novo: a IA qualifica, guarda os dados e avança a etapa",
+  "covers": [
+    "venda:lead-qualificado",
+    "memoria:qualificacao",
+    "acao:move_stage"
+  ],
+  "agentConfig": {
+    "tone": "Consultivo",
+    "conversationProfile": "sales",
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "create_deal"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "distribution_rule",
+        "id": "regra-vendedores"
+      },
+      "message": "Vou chamar um consultor.",
+      "humanRequestKeywords": [
+        "vendedor"
+      ]
+    },
+    "groundingCheck": "rules",
+    "enabledTools": [
+      "move_stage",
+      "add_tag"
+    ],
+    "actionOptions": {
+      "tags": [
+        "qualificado"
+      ],
+      "stageIds": [
+        "etapa-qualificado"
+      ]
+    },
+    "contextFields": {
+      "contact": [
+        {
+          "key": "cidade",
+          "label": "Cidade",
+          "permissions": [
+            "read",
+            "write"
+          ]
+        },
+        {
+          "key": "interesse",
+          "label": "Interesse",
+          "permissions": [
+            "read",
+            "write"
+          ]
+        }
+      ],
+      "deal": []
+    }
+  },
+  "crm": {
+    "contact": null,
+    "deals": []
+  },
+  "history": [],
+  "turns": [
+    {
+      "message": "Oi, quero saber mais sobre o serviço",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Claro! De qual cidade você fala e o que procura?",
+              "collected": {
+                "interesse": "conhecer o serviço"
+              },
+              "reason": "primeiro contato"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "handoff": false,
+        "collectedKeys": {
+          "includes": [
+            "interesse"
+          ]
+        },
+        "promptSections": {
+          "includes": [
+            "# Jeito de conversar (venda consultiva)"
+          ]
+        }
+      }
+    },
+    {
+      "message": "Sou de uma cidade do interior e quero para a minha empresa",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Perfeito, vou registrar e seguir com a proposta.",
+              "collected": {
+                "cidade": "interior",
+                "porte": "empresa"
+              },
+              "actions": [
+                {
+                  "type": "move_stage",
+                  "stageId": "etapa-qualificado"
+                },
+                {
+                  "type": "add_tag",
+                  "tag": "qualificado"
+                }
+              ],
+              "reason": "qualificado"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "handoff": false,
+        "executedActions": [
+          "move_stage",
+          "add_tag"
+        ],
+        "collectedKeys": {
+          "includes": [
+            "interesse",
+            "cidade"
+          ]
+        }
+      }
+    }
+  ]
+}

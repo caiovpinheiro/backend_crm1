@@ -238,6 +238,8 @@ describe("corpus de regressão determinística (E1.0)", () => {
       ["memoria:", (e) => !!e.collectedKeys || !!e.promptSections],
       ["custo:", (e) => e.handoff !== undefined || !!e.modelCalls],
       ["cadeia:", (e) => (e.handoff !== undefined && e.handoff !== false) || !!e.steps],
+      ["propriedade:", (e) => !!e.handoffRouting],
+      ["pesquisa:", (e) => !!e.executedActions],
       ["destino:", (e) => typeof e.handoff === "object" && !!e.handoff.destination],
     ];
     const missing: string[] = [];
@@ -254,6 +256,8 @@ describe("corpus de regressão determinística (E1.0)", () => {
     const ops = new Set(CASES.map((c) => c.operation));
     for (const op of PLAN_OPERATIONS) expect(ops.has(op), `operação do plano sem caso: ${op}`).toBe(true);
     expect(ops.has("comercial"), "trilha B (comercial) sem caso").toBe(true);
+    // Operações de pós-venda, acadêmico e cobrança (fora do plano E1.0, acrescentadas depois).
+    for (const op of ["posvenda", "academico", "cobranca"]) expect(ops.has(op as never), `operação sem caso: ${op}`).toBe(true);
     expect(new Set(CASES.map((c) => c.id)).size, "ids repetidos").toBe(CASES.length);
   });
 

@@ -1,0 +1,12 @@
+{
+  "id": "comercial-214-lead-novo-qualificado-pela-ia-no-postgres",
+  "layer": 2,
+  "operation": "comercial",
+  "title": "Contato novo: a IA qualifica, guarda os dados e avança a etapa (Postgres real)",
+  "replays": "comercial-014-lead-novo-qualificado-pela-ia",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

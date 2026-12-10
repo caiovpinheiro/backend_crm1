@@ -1,0 +1,12 @@
+{
+  "id": "cobranca-204-duvida-e-depois-pedido-de-humano-no-postgres",
+  "layer": 2,
+  "operation": "cobranca",
+  "title": "Dúvida respondida e, no turno seguinte, pedido de humano em cobrança (Postgres real)",
+  "replays": "cobranca-004-duvida-e-depois-pedido-de-humano",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

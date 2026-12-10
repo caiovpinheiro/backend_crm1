@@ -1,0 +1,12 @@
+{
+  "id": "cobranca-203-fora-de-escopo-transfere-no-postgres",
+  "layer": 2,
+  "operation": "cobranca",
+  "title": "Assunto fora de escopo em cobrança: o agente transfere (Postgres real)",
+  "replays": "cobranca-003-fora-de-escopo-transfere",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

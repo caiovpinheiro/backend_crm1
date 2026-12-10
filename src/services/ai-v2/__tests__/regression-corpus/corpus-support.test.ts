@@ -91,10 +91,10 @@ describe("cobertura por camada e por operação", () => {
 
   it("imprime a cobertura por camada, por operação e por componente", () => {
     process.stdout.write(`\nCobertura por camada e operação:\n${formatLayerCoverage(rows)}\n\nComponentes da camada 2:\n${formatComponentCoverage(layer2)}\n\n`);
-    expect(rows.length).toBe(18);
+    expect(rows.length).toBe(27);
   });
 
-  it("camada 1: as seis operações cobertas, com todos os cenários representativos", () => {
+  it("camada 1: as nove operações cobertas, com todos os cenários representativos", () => {
     const l1 = rows.filter((r) => r.layer === 1);
     expect(l1.filter((r) => r.status !== "coberta").map((r) => `${r.operation}: faltam ${r.missing.join(", ")}`)).toEqual([]);
   });
@@ -202,7 +202,7 @@ describe("contrato do caso: o que ele recusa", () => {
     expect(corpusCaseSchema.safeParse({ ...valid, extra: 1 }).success).toBe(false);
     expect(corpusCaseSchema.safeParse({ ...valid, id: "SAC 1" }).success).toBe(false);
     expect(corpusCaseSchema.safeParse({ ...valid, turns: [{ message: "Oi", expect: {} }] }).success).toBe(false);
-    expect(corpusCaseSchema.safeParse({ ...valid, operation: "cobranca" }).success).toBe(false);
+    expect(corpusCaseSchema.safeParse({ ...valid, operation: "operacao-inexistente" }).success).toBe(false);
     expect(corpusCaseSchema.safeParse({ ...valid, turns: [{ message: "Oi", expect: { outcome: "reply", textoDaResposta: "x" } }] }).success).toBe(false);
   });
 

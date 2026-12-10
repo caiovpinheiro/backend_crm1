@@ -1,0 +1,12 @@
+{
+  "id": "posvenda-203-destino-so-conversa-vence-o-escopo-no-postgres",
+  "layer": 2,
+  "operation": "posvenda",
+  "title": "Destino com modo só a conversa: o modo do destino é o que a transferência leva (Postgres real)",
+  "replays": "posvenda-003-destino-so-conversa-vence-o-escopo",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

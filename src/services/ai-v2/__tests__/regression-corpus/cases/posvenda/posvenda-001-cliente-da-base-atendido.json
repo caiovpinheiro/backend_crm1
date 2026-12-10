@@ -1,0 +1,111 @@
+{
+  "id": "posvenda-001-cliente-da-base-atendido",
+  "layer": 1,
+  "operation": "posvenda",
+  "agent": "Pós-venda Exemplo",
+  "title": "Cliente da base com negócio ganho é atendido com a base de conhecimento",
+  "covers": [
+    "atendimento:cliente-da-base",
+    "ferramenta:knowledge_search"
+  ],
+  "agentConfig": {
+    "tone": "Cordial e atencioso",
+    "globalRules": [
+      "Responda só com o que estiver nas fontes."
+    ],
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "ask_identification"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "department",
+        "id": "depto-relacionamento"
+      },
+      "message": "Vou chamar alguém da equipe.",
+      "humanRequestKeywords": [
+        "atendente",
+        "humano"
+      ]
+    },
+    "groundingCheck": "rules",
+    "enabledTools": [
+      "knowledge_search"
+    ],
+    "conversationProfile": "aftercare"
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Pedido Exemplo",
+        "status": "won"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [
+    {
+      "from": "cliente",
+      "text": "Oi, preciso de ajuda",
+      "minutesAgo": 6
+    },
+    {
+      "from": "agente",
+      "text": "Claro! Como posso ajudar?",
+      "minutesAgo": 5
+    }
+  ],
+  "turns": [
+    {
+      "message": "Como faço para trocar o produto que comprei?",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "A troca pode ser pedida em até 7 dias após o recebimento.",
+              "reason": "base"
+            },
+            "toolCalls": [
+              {
+                "toolName": "knowledge_search",
+                "args": {
+                  "query": "prazo de troca"
+                },
+                "result": {
+                  "chunks": [
+                    {
+                      "title": "Troca",
+                      "content": "A troca pode ser pedida em até 7 dias após o recebimento."
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "handoff": false,
+        "tools": [
+          "knowledge_search"
+        ],
+        "stage": "active",
+        "owner": "agente",
+        "promptSections": {
+          "includes": [
+            "# Escopo",
+            "# Jeito de conversar (pós-venda)"
+          ]
+        }
+      }
+    }
+  ]
+}

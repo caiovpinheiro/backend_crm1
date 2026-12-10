@@ -25,7 +25,7 @@ import { z } from "zod";
  * comercial é a trilha B (objetivo), pela diretriz do dono de 30/11: valida
  * estratégia e fechamento mesmo sem tráfego.
  */
-export const OPERATIONS = ["sac", "triagem", "recepcao", "retencao", "acolhimento", "comercial"] as const;
+export const OPERATIONS = ["sac", "triagem", "recepcao", "retencao", "acolhimento", "comercial", "posvenda", "academico", "cobranca"] as const;
 export const PLAN_OPERATIONS = ["acolhimento", "recepcao", "retencao", "sac", "triagem"] as const;
 
 /**
@@ -173,6 +173,8 @@ export const turnExpectSchema = z
       })
       .strict()
       .optional(),
+    /** O que a transferência levou: modo de propriedade do destino e/ou "só a conversa" (negócio fica com o dono). */
+    handoffRouting: z.object({ ownership: z.string().nullable().optional(), keepDealOwner: z.boolean().nullable().optional() }).strict().optional(),
     appliedRuleId: z.string().nullable().optional(),
     themeId: z.string().nullable().optional(),
     /** Sequência exata dos tipos de chamada ao modelo. */
@@ -331,6 +333,11 @@ export type DecisionRecord = {
   effects: { handoffCalls: number; dealsCreated: number; distributions: number; dbWrites: string[] };
   /** Chamadas ao modelo sem roteiro (o caso falha quando houver). */
   unscriptedCalls: string[];
+  /**
+   * O que a última transferência levou, pela configuração: `ownership` (modo de propriedade do destino) e
+   * `keepDealOwner` (só a conversa muda; o negócio fica com o dono atual). Ausente quando a configuração não define nenhum.
+   */
+  handoffRouting?: { ownership: string | null; keepDealOwner: boolean | null };
 };
 
 /**

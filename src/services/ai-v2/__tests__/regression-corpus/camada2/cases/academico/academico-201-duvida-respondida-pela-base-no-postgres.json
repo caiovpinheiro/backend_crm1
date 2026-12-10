@@ -1,0 +1,12 @@
+{
+  "id": "academico-201-duvida-respondida-pela-base-no-postgres",
+  "layer": 2,
+  "operation": "academico",
+  "title": "Dúvida de acadêmico respondida com a base de conhecimento (Postgres real)",
+  "replays": "academico-001-duvida-respondida-pela-base",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

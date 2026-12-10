@@ -1,0 +1,12 @@
+{
+  "id": "posvenda-208-pesquisa-de-satisfacao-no-postgres",
+  "layer": 2,
+  "operation": "posvenda",
+  "title": "Depois de resolver, envia a pesquisa e registra a nota (Postgres real)",
+  "replays": "posvenda-008-pesquisa-de-satisfacao",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

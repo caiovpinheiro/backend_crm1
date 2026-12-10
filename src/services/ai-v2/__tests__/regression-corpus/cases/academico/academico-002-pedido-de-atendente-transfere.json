@@ -1,0 +1,90 @@
+{
+  "id": "academico-002-pedido-de-atendente-transfere",
+  "layer": 1,
+  "operation": "academico",
+  "agent": "Acadêmico Exemplo",
+  "title": "Pedido de atendente em acadêmico: transfere para o departamento",
+  "covers": [
+    "transferencia:human_request",
+    "destino:department"
+  ],
+  "agentConfig": {
+    "tone": "Cordial e claro",
+    "globalRules": [
+      "Responda só com o que estiver nas fontes."
+    ],
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "ask_identification"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "department",
+        "id": "depto-secretaria"
+      },
+      "message": "Vou chamar alguém da equipe.",
+      "humanRequestKeywords": [
+        "atendente",
+        "humano"
+      ]
+    },
+    "groundingCheck": "rules",
+    "enabledTools": [
+      "knowledge_search"
+    ],
+    "conversationProfile": "support"
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Pedido Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [
+    {
+      "from": "cliente",
+      "text": "Oi, preciso de ajuda",
+      "minutesAgo": 6
+    },
+    {
+      "from": "agente",
+      "text": "Claro! Como posso ajudar?",
+      "minutesAgo": 5
+    }
+  ],
+  "turns": [
+    {
+      "message": "Quero falar com um atendente",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Vou chamar alguém da equipe.",
+              "handoff": true,
+              "reason": "pediu atendente"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "handoff",
+        "handoff": {
+          "cause": "human_request",
+          "destination": {
+            "type": "department",
+            "id": "depto-secretaria"
+          }
+        }
+      }
+    }
+  ]
+}

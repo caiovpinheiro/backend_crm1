@@ -1,0 +1,12 @@
+{
+  "id": "comercial-215-passagem-a-vendedor-por-regra-no-postgres",
+  "layer": 2,
+  "operation": "comercial",
+  "title": "Regra de passagem: cliente diz que quer fechar hoje e vai para o vendedor (Postgres real)",
+  "replays": "comercial-015-passagem-a-vendedor-por-regra",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

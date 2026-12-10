@@ -12,8 +12,8 @@ Cada caso declara a camada a que pertence (`layer`). **Componente simulado não 
 
 | Camada | O que roda de verdade | O que é simulado | Onde roda | Situação |
 |---|---|---|---|---|
-| **1. Determinística** (`cases/`, 80 casos) | O motor inteiro sobre um banco em memória: decisão, guardas, política de ações, assunto, regras, limites, estado, resolvedor de agente, teto de custo e leitura do resumo anterior | O modelo (roteirizado), o banco (em memória), o envio ao canal, o executor de ações, a transferência, a distribuição, a escrita do resumo e o cadastro (`loadV2Context`) | Todo `npm test`, inclusive no CI | Ativa |
-| **2. Integração** (`camada2/cases/`, 80 casos) | O mesmo motor sobre um **Postgres local temporário**, com o Prisma real, escopo por organização, `withSystemContext` (como o worker), estado, resolvedor, teto de custo, leitura do resumo e resolução de destino entre agentes | O modelo, o envio, o executor, a distribuição, a escrita do resumo, a continuação do turno no agente de destino, a fila (Redis/BullMQ) e o cadastro | Só com `CORPUS_PG_URL` apontando para localhost. **O CI não tem Postgres**: lá a camada 2 aparece como pulada | Ativa localmente; pendente no CI |
+| **1. Determinística** (`cases/`, 102 casos) | O motor inteiro sobre um banco em memória: decisão, guardas, política de ações, assunto, regras, limites, estado, resolvedor de agente, teto de custo e leitura do resumo anterior | O modelo (roteirizado), o banco (em memória), o envio ao canal, o executor de ações, a transferência, a distribuição, a escrita do resumo e o cadastro (`loadV2Context`) | Todo `npm test`, inclusive no CI | Ativa |
+| **2. Integração** (`camada2/cases/`, 102 casos) | O mesmo motor sobre um **Postgres local temporário**, com o Prisma real, escopo por organização, `withSystemContext` (como o worker), estado, resolvedor, teto de custo, leitura do resumo e resolução de destino entre agentes | O modelo, o envio, o executor, a distribuição, a escrita do resumo, a continuação do turno no agente de destino, a fila (Redis/BullMQ) e o cadastro | Só com `CORPUS_PG_URL` apontando para localhost. **O CI não tem Postgres**: lá a camada 2 aparece como pulada | Ativa localmente; pendente no CI |
 | **3. Inteligência e efetividade** (`camada3/`) | — | — | Fora do `npm test` (juiz chama modelo; piloto é produção) | Reservada: contrato e pasta prontos, sem caso. Ver `camada3/README.md` |
 
 Cada caso da camada 2 repete um caso da camada 1 e precisa produzir **o mesmo registro de decisão** da referência. Isso testa os componentes reais e, de quebra, prova que o banco em memória da camada 1 se comporta como o Postgres nos caminhos exercitados. Divergência é falha: foi assim que a camada 2 achou dois erros de fidelidade da camada 1, ambos corrigidos (ver "Achados da camada 2").
@@ -31,6 +31,19 @@ Cada caso da camada 2 repete um caso da camada 1 e precisa produzir **o mesmo re
 Não vai para produção. Não altera o motor: a troca das bordas acontece só pelos
 `vi.mock` de `corpus.test.ts`. Nenhum gancho de teste foi acrescentado ao código
 de produção.
+
+## Pós-venda, acadêmico e cobrança
+
+Três operações acrescentadas ao corpus, com agentes de teste genéricos (sem nome de curso, marca ou instituição) e textos de cliente sintéticos. Descrevem o comportamento **atual** do motor; nenhum caso é esperado-falho.
+
+| Operação | Perfil | Casos | O que cobre |
+|---|---|---|---|
+| `posvenda` | `aftercare` | 10 | Cliente da base com negócio ganho atendido; pedido de humano; só a conversa vai ao atendente e o negócio fica com o vendedor (`transferScope` e modo `conversation_only` no destino); retorno depois do encerramento (cortesia, nova demanda com transferência, nova demanda que reabre); encerramento por ação; pesquisa de satisfação (envio e nota); transferência por julgamento do agente |
+| `academico` | `support` | 4 | Dúvida respondida pela base, pedido de atendente, assunto fora de escopo e dúvida seguida de pedido de humano |
+| `cobranca` | `collections` | 4 | Os mesmos quatro cenários |
+| `comercial` (reforço) | `sales` | +4 | Contato novo qualificado pela IA (dados guardados, etapa e etiqueta); passagem ao vendedor por regra e por julgamento do agente; destino `take_over_unless_human` |
+
+O que a transferência levou (modo de propriedade do destino e "só a conversa") entra no registro como `handoffRouting`, **só quando a configuração define algum dos dois**. Sem configuração o registro é o de sempre, então as referências anteriores não mudam. A asserção declarada tem o mesmo nome (`expect.handoffRouting`).
 
 ## Como rodar
 
@@ -62,7 +75,7 @@ Cada caso cria uma organização própria, com ids únicos, e apaga o que criou 
 | `CORPUS_DEBUG=<trecho do id>` | Imprime o registro e o rastro completo dos casos cujo id contém o trecho. |
 | `CORPUS_UPDATE=1` | Regrava `golden/` e esvazia `expected-diffs.json` (veja "Como usar num PR"). |
 
-Tempo: cerca de 1 s para os 80 casos da camada 1 e 3 s para os 80 da camada 2. O relatório imprime o tempo medido.
+Tempo: cerca de 1 s para os 102 casos da camada 1 e 4 s para os 102 da camada 2. O relatório imprime o tempo medido.
 
 ## Arquivos
 
@@ -93,7 +106,7 @@ Um caso é um atendimento sintético com estes campos:
 
 - **Identificação:**
   - `id`, estável, com o prefixo da operação; vira o nome do arquivo de referência;
-  - `operation`: `sac`, `triagem`, `recepcao`, `retencao` e `acolhimento` (trilha A, as cinco do plano) ou `comercial` (trilha B);
+  - `operation`: `sac`, `triagem`, `recepcao`, `retencao` e `acolhimento` (trilha A, as cinco do plano), `comercial` (trilha B) ou `posvenda`, `academico` e `cobranca` (acrescentadas depois do plano; ver "Pós-venda, acadêmico e cobrança");
   - `agent`: nome fictício do agente, que agrupa o relatório;
   - `title`;
   - `covers`: os tipos de decisão que o caso exercita.

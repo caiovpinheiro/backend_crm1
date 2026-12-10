@@ -1,0 +1,97 @@
+{
+  "id": "posvenda-002-so-a-conversa-vai-ao-atendente",
+  "layer": 1,
+  "operation": "posvenda",
+  "agent": "Pós-venda Exemplo",
+  "title": "Pedido de atendente leva só a conversa: o negócio fica com o vendedor",
+  "covers": [
+    "transferencia:human_request",
+    "destino:department",
+    "propriedade:so-conversa"
+  ],
+  "agentConfig": {
+    "tone": "Cordial e atencioso",
+    "globalRules": [
+      "Responda só com o que estiver nas fontes."
+    ],
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "ask_identification"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "department",
+        "id": "depto-relacionamento"
+      },
+      "message": "Vou chamar alguém da equipe.",
+      "humanRequestKeywords": [
+        "atendente",
+        "humano"
+      ],
+      "transferScope": "conversation_only"
+    },
+    "groundingCheck": "rules",
+    "enabledTools": [
+      "knowledge_search"
+    ],
+    "conversationProfile": "aftercare"
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Pedido Exemplo",
+        "status": "won"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [
+    {
+      "from": "cliente",
+      "text": "Oi, preciso de ajuda",
+      "minutesAgo": 6
+    },
+    {
+      "from": "agente",
+      "text": "Claro! Como posso ajudar?",
+      "minutesAgo": 5
+    }
+  ],
+  "turns": [
+    {
+      "message": "Quero falar com um atendente",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Vou chamar alguém da equipe.",
+              "handoff": true,
+              "reason": "pediu atendente"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "handoff",
+        "handoff": {
+          "cause": "human_request",
+          "destination": {
+            "type": "department",
+            "id": "depto-relacionamento"
+          }
+        },
+        "handoffRouting": {
+          "keepDealOwner": true,
+          "ownership": null
+        }
+      }
+    }
+  ]
+}
