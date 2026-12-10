@@ -87,13 +87,21 @@ jobs:
           set -o pipefail
           npx vitest run --reporter=default --reporter=json --outputFile.json=/tmp/vitest.json 2>&1 | tee /tmp/vitest.log
 
+      # Portão: falha se os testes voltarem a ser pulados em silêncio (teto e lista
+      # de arquivos inteiros pulados em scripts/ci/integration-skip-budget.json).
+      - name: Portão de testes pulados
+        if: ${{ !cancelled() }}
+        run: |
+          test -f /tmp/vitest.json || { echo "sem /tmp/vitest.json: a suíte não gerou relatório"; exit 1; }
+          node scripts/ci/integration-summary.mjs /tmp/vitest.json
+
       - name: Resumo
         if: always()
         run: |
           {
             echo "### Integração com Postgres + Redis"
             echo '```'
-            if [ -f /tmp/vitest.json ]; then node scripts/ci/integration-summary.mjs /tmp/vitest.json; else grep -E "Test Files|Tests  " /tmp/vitest.log | tail -2 || true; fi
+            if [ -f /tmp/vitest.json ]; then node scripts/ci/integration-summary.mjs /tmp/vitest.json || true; else grep -E "Test Files|Tests  " /tmp/vitest.log | tail -2 || true; fi
             echo '```'
             echo "#### Drift schema x migrações (informativo)"
             echo '```'

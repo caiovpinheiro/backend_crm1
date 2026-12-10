@@ -1,0 +1,14 @@
+{
+  "_doc": "Portão do job integration-postgres (scripts/ci/integration-summary.mjs). O job falha se (a) pulados+pendentes > maxSkipped ou (b) algum arquivo de teste inteiro estiver pulado e não constar em allowedSkippedFiles. Mudar este arquivo é decisão revisável em PR: só ABAIXAR o teto ao fechar uma issue; subir exige justificar aqui.",
+  "maxSkipped": 15,
+  "knownSkips": [
+    "src/lib/mcp/mcp-conversations.integration.test.ts: suíte inteira (12 testes), #381 (fixture cria mais de um ticket ativo por contato/canal)",
+    "src/lib/mcp/mcp.integration.test.ts: caso 'as 8 ferramentas respondem...' (1), #380 (campaigns.sendLimit/sendCap sem migração)",
+    "src/services/ai-v2/__tests__/agent-task.integration.test.ts: caso da trava por contato+agente (1), #382 (fixture viola ai_v2_scheduled_sends_one_open_idx)",
+    "1 runIf do gate de SQL cru (só roda com a variável própria do gate)",
+    "1 it.todo (E0.5b) conta à parte, em todo, não em pulados"
+  ],
+  "allowedSkippedFiles": [
+    "src/lib/mcp/mcp-conversations.integration.test.ts"
+  ]
+}
