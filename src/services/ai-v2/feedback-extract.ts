@@ -8,6 +8,7 @@
 import type { V2AgentConfig } from "@/lib/ai-v2/types";
 import { maskSensitive } from "./sensitive";
 import { hasSearchableQuestion } from "./ground-reply";
+import { isSkipTurnError } from "./turn-error";
 
 export type FeedbackSourceType = "turn" | "test_turn" | "replay_point";
 
@@ -180,7 +181,7 @@ export function factsFromTurnLogs(rows: TurnLogRow[], isTest: (conversationId: s
         history.length = 0;
         continue;
       }
-      if (r.error && SKIP_ERRORS.some((e) => r.error!.startsWith(e))) continue;
+      if (r.error && (SKIP_ERRORS.some((e) => r.error!.startsWith(e)) || isSkipTurnError(r.error))) continue;
       const snap = asRecord(r.contextSnapshot);
       const facts = asRecord(snap.facts);
       const llm = asRecord(r.llmOutput);

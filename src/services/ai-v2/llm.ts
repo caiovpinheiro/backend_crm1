@@ -45,6 +45,7 @@ import { describeV2MessageModels, type V2MessageModelSummary } from "./tools";
 import { knowledgeDocIdsFor } from "./themes";
 import { asksBackOwnData, echoesClientText, clientNamesBoundToFacts, hasSearchableQuestion, admittedMissingInstructions, isNearDuplicateReply, repeatFallback, knowledgeChunkTexts, lookupResultTexts, moneyDerivations, percentDerivations, unsupportedFacts, unsupportedFigures, unsupportedHedges, unsupportedMenuPaths, unsupportedQuotedTerms } from "./ground-reply";
 import { noteV2Fact, peekV2Fact, sliceWholeChars, traceStep } from "./trace";
+import { classifyLlmError, noteTurnDegraded, noteTurnError, toolErrorCode } from "./turn-error";
 import { SensitiveVault } from "./sensitive";
 import { boldInstruction, breakInlineSteps } from "./reply-format";
 import { markPastDates, tenseMismatches } from "./dates";
@@ -415,7 +416,10 @@ async function prefetchKnowledge(args: {
       allowedDocIds: docIds,
       limit: PREFETCH_LIMIT,
       minSimilarity: knowledgeMinSimilarity(args.config),
-    }).catch(() => undefined);
+    }).catch(() => {
+      noteTurnDegraded("kb_error");
+      return undefined;
+    });
   // A frase original já busca enquanto a reformulação roda (antes esperava).
   const original = search(query);
   let rewrites: string[] = [];
@@ -459,7 +463,10 @@ async function prefetchKnowledge(args: {
     const priority = priorityDocIds({ theme, allowedDocIds: docIds, titles: args.docTitles ?? new Map(), queries });
     const priorityQuery = queries.find((q) => [...(args.docTitles ?? new Map<string, string>()).entries()].some(([id, t]) => priority.includes(id) && foldTitle(q) === foldTitle(t))) ?? query;
     const prioritySearch = priority.length > 0
-      ? searchV2Knowledge({ agentId: args.agentId, apiKey: args.apiKey, query: priorityQuery, allowedDocIds: priority, limit: PRIORITY_LIMIT, minSimilarity: 0 }).catch(() => undefined)
+      ? searchV2Knowledge({ agentId: args.agentId, apiKey: args.apiKey, query: priorityQuery, allowedDocIds: priority, limit: PRIORITY_LIMIT, minSimilarity: 0 }).catch(() => {
+          noteTurnDegraded("kb_error");
+          return undefined;
+        })
       : Promise.resolve(undefined);
     const [priorityResult, ...results] = await Promise.all([prioritySearch, original, ...extra.map(search)]);
     const priorityChunks: PrefetchedChunk[] = (priorityResult?.chunks ?? []).slice(0, PRIORITY_LIMIT).map((c) => ({ ...c, priority: true }));
@@ -490,6 +497,7 @@ async function prefetchKnowledge(args: {
       best: chunks.length > 0 ? Math.max(...chunks.map((c) => 1 - c.distance)) : null,
     };
   } catch (err) {
+    noteTurnDegraded("kb_error");
     traceStep("base", `Falha ao buscar na base: ${err instanceof Error ? err.message : String(err)}`);
     noteV2Fact("prefetch", { searchable: true, searched: false, reason: "error", docCount: docIds.length, queries: [query], found: 0 });
     log.warn({ err: err instanceof Error ? err.message : err }, "[ai-v2] pré-busca na base falhou");
@@ -648,6 +656,7 @@ export function buildV2ToolSet(args: {
             },
             "[ai-v2] ferramenta falhou",
           );
+          noteTurnError(toolErrorCode(toolName));
           const failure = { ok: false as const, error: msg };
           governor.record(toolName, input, failure);
           return failure;
@@ -1992,6 +2001,7 @@ export async function callV2LLM(args: {
         // Tokens da chamada final entram em `finalized`; os da primeira ficam.
         result = { ...fin, inputTokens: result.inputTokens, outputTokens: result.outputTokens, toolCalls: result.toolCalls, steps: result.steps + fin.steps };
       } catch (err) {
+        noteTurnDegraded(classifyLlmError(err));
         log.warn({ err: err instanceof Error ? err.message : String(err) }, "[ai-v2] resposta final sem ferramentas falhou");
       }
     }
@@ -2592,6 +2602,7 @@ export async function callV2LLM(args: {
         }
       }
     } catch (err) {
+      noteTurnDegraded(classifyLlmError(err));
       log.warn(
         { err: err instanceof Error ? err.message : err },
         "[ai-v2] revisão de termos falhou",
@@ -2678,6 +2689,7 @@ export async function callV2LLM(args: {
         return;
       }
     } catch (err) {
+      noteTurnDegraded(classifyLlmError(err));
       log.warn(
         { err: err instanceof Error ? err.message : err },
         "[ai-v2] reescrita de repetição falhou",
@@ -2759,6 +2771,7 @@ export async function callV2LLM(args: {
         return;
       }
     } catch (err) {
+      noteTurnDegraded(classifyLlmError(err));
       log.warn({ err: err instanceof Error ? err.message : err }, "[ai-v2] nova geração para pergunta de preço falhou");
     }
     r.output = { ...o, reply: catalogPriceSentence(product), handoff: false, actions: (o.actions ?? []).filter((a) => a.type !== "handoff") };

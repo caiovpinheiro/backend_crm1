@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { estimateCostForOrg } from "./model-catalog";
 import type { V2Action, V2CRMContext, V2LLMOutput, V2Owner, V2Stage } from "@/lib/ai-v2/types";
 import type { V2ActionResult } from "./actions";
+import { resolveTurnErrorCode } from "./turn-error";
 import { dropLoneSurrogates, takeV2Facts, takeV2TraceForLog } from "./trace";
 import { ensureV2AgentSchema } from "./ensure-schema";
 import { maskSensitive, maskSensitiveDeep } from "./sensitive";
@@ -41,6 +42,9 @@ export async function logV2Turn(args: {
 }): Promise<void> {
   const trace = takeV2TraceForLog();
   const facts = takeV2Facts() ?? {};
+  // Código do erro do turno (coluna `error`). Lido antes de a causa de
+  // transferência ser descartada e antes de o fato sair do snapshot.
+  const errorCode = resolveTurnErrorCode({ error: args.error, facts: { ...facts, ...(args.handoff ? {} : { handoffCause: undefined }) } });
   // Causa de transferência só vale no turno que transferiu.
   if (!args.handoff) delete facts.handoffCause;
   // Linhagem (E1.1): todo registro sai com rótulo e versão, inclusive os que
@@ -102,7 +106,8 @@ export async function logV2Turn(args: {
       discardedActions: maskSensitiveDeep(args.discardedActions) as unknown as Record<string, unknown>,
       reply: args.reply ? maskSensitive(args.reply).text : null,
       handoff: args.handoff,
-      error: args.error ? maskSensitive(args.error).text : null,
+      // Só código estruturado: nada de texto de cliente nem de exceção.
+      error: errorCode,
       latencyMs: args.latencyMs,
       inputTokens: args.inputTokens,
       outputTokens: args.outputTokens,

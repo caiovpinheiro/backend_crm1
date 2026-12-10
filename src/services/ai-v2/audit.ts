@@ -9,6 +9,7 @@
  * Nenhum domínio de cliente.
  */
 
+import { isLimitTurnError, isSkipTurnError } from "./turn-error";
 import { prismaBase } from "@/lib/prisma-base";
 import { ensureV2AgentSchema } from "./ensure-schema";
 import { isNearDuplicateReply } from "./ground-reply";
@@ -162,8 +163,9 @@ export function auditFromData(input: {
   for (const t of input.turns) {
     const trace = t.trace;
     const reason = noReplyReason(t);
-    const skipped = !!t.error && SKIP_ERRORS.some((e) => t.error!.includes(e));
-    if (t.error && !skipped) add(t.conversationId, "erro_no_turno", t.createdAt, t.error.slice(0, 160));
+    const skipped = !!t.error && (SKIP_ERRORS.some((e) => t.error!.includes(e)) || isSkipTurnError(t.error));
+    // Limite é parada de propósito (não defeito) — só conta como erro o que falhou.
+    if (t.error && !skipped && !isLimitTurnError(t.error)) add(t.conversationId, "erro_no_turno", t.createdAt, t.error.slice(0, 160));
     const transferred = hasStep(trace, /^Transferido para /);
     const intentionalSilence = hasStep(trace, /Transferência em cadeia|modo transparente|Uma pessoa assumiu a conversa|não está mais com o agente/);
     if (transferred && !intentionalSilence) {
@@ -176,7 +178,7 @@ export function auditFromData(input: {
     if (hasStep(trace, /a pergunta não sai|a saudação não sai/) && !sentSomething(t)) {
       add(t.conversationId, "resposta_descartada", t.createdAt, "resposta descartada por mensagem nova do cliente");
     }
-    if (!t.error && !t.handoff && !t.closed && !sentSomething(t) && !transferred) {
+    if ((!t.error || isLimitTurnError(t.error)) && !t.handoff && !t.closed && !sentSomething(t) && !transferred) {
       if (reason !== null && !LEGIT_NO_REPLY.has(reason)) add(t.conversationId, "sem_resposta", t.createdAt, `sem resposta (${reason || "sem motivo"})`);
       else if (reason === null && !hasStep(trace, /Salva como rascunho|modo sugestão|Enviada:|Mensagem pronta|Botões:/) && t.inboundText.trim()) add(t.conversationId, "sem_resposta", t.createdAt, "turno terminou sem resposta");
     }

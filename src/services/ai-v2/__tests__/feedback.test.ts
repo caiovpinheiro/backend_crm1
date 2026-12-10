@@ -145,3 +145,10 @@ describe("fatos do motor", () => {
     expect(mentionsHumanRequest(c, "quero cancelar")).toBe(false);
   });
 });
+
+describe("turno ignorado gravado como código", () => {
+  it.each(["engine_agent_inactive", "engine_phone_not_allowed", "engine_config_invalid", "Agent inactive"])("não vira candidato: %s", (error) => {
+    const facts = factsFromTurnLogs([row({ error, reply: null })], () => false);
+    expect(selectCandidates(facts, config)).toEqual([]);
+  });
+});

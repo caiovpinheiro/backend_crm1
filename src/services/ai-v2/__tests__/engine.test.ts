@@ -2911,6 +2911,21 @@ describe("processV2Turn — correções do motor", () => {
       expect(sentTexts().join(" ")).not.toContain("poderia ajudar você a continuar?");
     });
 
+    it("limite de trocas sem avanço: o log do turno leva o código limit_turns", async () => {
+      const config = baseConfig({ themes: [PROBING_THEME as any], limits: { ...baseConfig().limits, maxStalledExchanges: 2, stalledExchangesAction: "handoff" } } as any);
+      mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+      mocks.getState.mockResolvedValue({ ...makeState("active", "agente", { stalledExchanges: 2 }), themeId: "t-dec" });
+      mocks.callLLM.mockResolvedValue(llmOut({ reply: "A rotina corrida pesa mesmo. Essa flexibilidade poderia ajudar você a continuar?", theme: "t-dec" }));
+      const { takeV2Facts } = await import("../trace");
+      const { resolveTurnErrorCode } = await import("../turn-error");
+      let code: string | null = null;
+      mocks.logTurn.mockImplementation(async (a: { error?: string }) => {
+        code = resolveTurnErrorCode({ error: a.error, facts: takeV2Facts() });
+      });
+      await run("Falta de tempo");
+      expect(code).toBe("limit_turns");
+    });
+
     it("resposta que informa e termina em pergunta não conta como troca sem avanço, nem no limite", async () => {
       const config = baseConfig({ themes: [PROBING_THEME as any], limits: { ...baseConfig().limits, maxStalledExchanges: 2, stalledExchangesAction: "handoff" } } as any);
       mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
@@ -4023,6 +4038,63 @@ describe("processV2Turn — decisões sem cobertura", () => {
     expect(mocks.upsertState.mock.calls.at(-1)![0].owner).toBe("pessoa");
     expect(mocks.logTurn).toHaveBeenCalledWith(expect.objectContaining({ handoff: true }));
   });
+  describe("código de erro do turno (coluna error do log)", () => {
+    async function runCapturing(message: string) {
+      const { takeV2Facts } = await import("../trace");
+      const { resolveTurnErrorCode } = await import("../turn-error");
+      const out: Array<{ code: string | null; facts: Record<string, unknown> }> = [];
+      mocks.logTurn.mockImplementation(async (a: { error?: string }) => {
+        const facts = takeV2Facts() ?? {};
+        out.push({ code: resolveTurnErrorCode({ error: a.error, facts }), facts });
+      });
+      await run(message);
+      return out;
+    }
+
+    it("prazo do modelo estourado: llm_timeout, sem a mensagem da exceção", async () => {
+      setConfig({});
+      mocks.callLLM.mockRejectedValue(new Error("tempo esgotado (60 s) ao falar com 529.982.247-25"));
+      const logs = await runCapturing("oi");
+      expect(logs.at(-1)!.code).toBe("llm_timeout");
+      expect(JSON.stringify(logs.at(-1))).not.toContain("529.982.247-25");
+    });
+
+    it("outra falha do modelo: llm_error", async () => {
+      setConfig({});
+      mocks.callLLM.mockRejectedValue(new Error("500 Internal Server Error"));
+      const logs = await runCapturing("oi");
+      expect(logs.at(-1)!.code).toBe("llm_error");
+    });
+
+    it("teto de tokens do dia: limit_tokens", async () => {
+      setConfig({ dailyTokenCap: 1000 } as Partial<V2AgentConfig>);
+      mocks.costCap.mockResolvedValue({ allowed: false, reason: "Teto diário de tokens atingido" });
+      const logs = await runCapturing("quanto custa?");
+      expect(logs.at(-1)!.code).toBe("limit_tokens");
+    });
+
+    it("limite de chamadas de ferramenta sem resultado: limit_tools", async () => {
+      setConfig({});
+      mocks.loadContext.mockResolvedValue({ contact: null, deals: [], selectedDeal: null, dealId: undefined });
+      mocks.getState.mockResolvedValue(makeState("active"));
+      mocks.callLLM.mockResolvedValue({
+        ...llmOut({ reply: "Certo, entendi." }),
+        toolCalls: [],
+        governorStats: { totalCalls: 5, replays: 0, denials: 5, limitHit: true },
+      });
+      const logs = await runCapturing("Como funciona x?");
+      expect(logs.at(-1)!.code).toBe("limit_tools");
+    });
+
+    it("turno encerrado sem resposta (agente inativo): código engine_*, não o texto do motor", async () => {
+      mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: baseConfig(), active: false });
+      const { resolveTurnErrorCode } = await import("../turn-error");
+      const r = await run("oi");
+      expect(r.error).toBeTruthy();
+      expect(resolveTurnErrorCode({ error: r.error })).toBe("engine_agent_inactive");
+    });
+  });
+
 });
 
 describe("atalho de resposta fixa em mensagem longa com vários pedidos", () => {
@@ -4423,3 +4495,4 @@ describe("registro de decisão (E1.4)", () => {
     expect(mocks.executeActions.mock.calls.map((c) => c[0])).toEqual(execFirst);
   });
 });
+

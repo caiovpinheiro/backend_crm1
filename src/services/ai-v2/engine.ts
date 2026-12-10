@@ -42,6 +42,7 @@ import { isCourtesyOnly, scheduleReplyNote } from "./agenda";
 import { logV2Turn } from "./log";
 import { resolveLoadedVersion, turnSourceOf } from "./version-lineage";
 import { noteDecisionDiscard, noteDecisionEligible, noteDecisionMoment, noteDecisionObservation, noteDecisionOperation } from "./decision-record";
+import { classifyLlmError, noteTurnError } from "./turn-error";
 import { noteV2Fact, peekV2Fact, runWithV2Trace, traceStep, v2TraceWasLogged } from "./trace";
 import { evaluateV2StopLimits, parseV2Counters, shouldStopStalled, type V2Counters } from "./limits";
 import { answerToPostCloseQuestion, classifyPostCloseMessage, getPostCloseBehavior, isGreetingOnlyMessage, keepOpenOnNewRequest, postCloseHandoffMessage, postCloseQuestion, postCloseShortReply, isExplicitResolution } from "./closure";
@@ -2443,6 +2444,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       llmOutput.reply = config.handoff.message;
       llmOutput.reason = "Limite de chamadas de ferramenta atingido sem resultados";
       noteV2Fact("handoffCause", "no_source", { keepFirst: true });
+      noteTurnError("limit_tools");
     }
   }
 
@@ -3773,6 +3775,7 @@ async function callLLMWithTheme(
       conversationTexts: previousMessages.map((m) => m.content),
     };
   } catch (err) {
+    noteTurnError(classifyLlmError(err), { terminal: true });
     return {
       prompt: err instanceof Error ? err.message : String(err),
       inputTokens: 0,
