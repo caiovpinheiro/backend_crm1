@@ -337,6 +337,9 @@ describe.skipIf(!ENABLED)("(b) catálogo PostgreSQL, (c) teste sintético e (e) 
       try {
         // Cache de linhas-pai compartilhado: FK com UNIQUE (ex.: ai_agent_configs.userId) não pode duplicar.
         const row = await insertSynthetic(db, entry.table, overrides, base);
+        // Linha já semeada serve de pai às seguintes (ex.: deal_conversation_outcomes.dealId),
+        // sem inserir um segundo pai com a mesma chave única sintética.
+        if (!base.has(entry.table)) base.set(entry.table, row);
         const { pk } = await tableInfo(db, entry.table);
         // `id` quando existe (PK composta com data não casa como texto, ex.: activity_events).
         const ident = "id" in row ? ["id"] : pk;

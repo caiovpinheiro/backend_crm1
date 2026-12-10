@@ -20,6 +20,7 @@
  *   DB_RETENTION_DISTRIBUTION_LOGS_DAYS (120)
  *   DB_RETENTION_AI_INBOUND_SKIPS_DAYS (90)
  *   DB_RETENTION_COVERAGE_EPISODES_DAYS (120)  — episódios da cobertura de espera humana (só ids)
+ *   DB_RETENTION_DEAL_OUTCOMES_DAYS     (730)  — desfecho do negócio ligado à conversa (só ids)
  *   DB_RETENTION_AI_TURN_TEXT_DAYS      (SEM padrão: vazio = não roda) — ANULA
  *                                       o texto de ai_simple_turn_logs; ver
  *                                       "Texto dos turnos da IA" abaixo
@@ -179,6 +180,14 @@ export function retentionTargets(): RetentionTarget[] {
       column: "createdAt",
       days: envDays("DB_RETENTION_COVERAGE_EPISODES_DAYS", 120),
       requiresIndexOn: [["conversation_coverage_episodes", "createdAt"]],
+    },
+    {
+      // Desfecho do negócio ligado à conversa: só ids, códigos e horários.
+      key: "deal_conversation_outcomes",
+      table: "deal_conversation_outcomes",
+      column: "createdAt",
+      days: envDays("DB_RETENTION_DEAL_OUTCOMES_DAYS", 730),
+      requiresIndexOn: [["deal_conversation_outcomes", "createdAt"]],
     },
     {
       key: "automation_logs",

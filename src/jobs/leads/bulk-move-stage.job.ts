@@ -262,6 +262,7 @@ export async function processBulkMoveStage(
               userId: initiatedByUserId,
               type: "STATUS_CHANGED",
               meta: { from: deal.status, to: syncedStatus },
+              outcomeSource: "bulk",
             });
             if (syncedStatus === "WON") {
               triggers.push(() =>

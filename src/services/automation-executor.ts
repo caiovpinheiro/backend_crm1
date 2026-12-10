@@ -113,6 +113,7 @@ import {
   type ActiveDealMovedRow,
   type DealBoardChange,
 } from "@/services/deals";
+import { noteDealStatusForOutcome } from "@/services/deal-outcome/record";
 import {
   fireTrigger,
   hasActiveAutomations,
@@ -2928,6 +2929,8 @@ export async function executeStep(
         data: { stageId, ...statusPatch },
         select: activeDealMovedSelect,
       });
+      // Etapa Ganho/Perdido muda o status sem STATUS_CHANGED: desfecho aqui (depois do commit).
+      noteDealStatusForOutcome(dealId, currentDeal?.status, updated.status, "automation_move_stage");
       // Só sincroniza Deal.status. NÃO encerrar conversa: fila ≠ funil.
       // Loga STAGE_CHANGED na timeline do negócio (paridade com o move
       // manual/kanban/bulk). Antes o move por automação não registrava o
@@ -3657,6 +3660,7 @@ export async function executeStep(
           let prevStageId: string | null = null;
           let moveContactId: string | null = null;
           let fromPipelineId: string | null = null;
+          let statusBeforeUpdate: string | null = null;
           if (isStageMove) {
             const cur = await prisma.deal.findUnique({
               where: { id: targetDealId },
@@ -3668,6 +3672,7 @@ export async function executeStep(
               },
             });
             prevStageId = cur?.stageId ?? null;
+            statusBeforeUpdate = cur?.status ?? null;
             moveContactId = cur?.contactId ?? null;
             fromPipelineId = cur?.stage?.pipelineId ?? null;
             // Etapa Ganho/Perdido sincroniza Deal.status — mesma regra do
@@ -3690,6 +3695,14 @@ export async function executeStep(
                 select: activeDealMovedSelect,
               })
             : await prisma.deal.update({ where: { id: targetDealId }, data });
+          if (isStageMove) {
+            noteDealStatusForOutcome(
+              targetDealId,
+              statusBeforeUpdate,
+              updated.status,
+              "automation_update_field",
+            );
+          }
           if (isStageMove && prevStageId && prevStageId !== value) {
             void notifyDealStageChanged(targetDealId, prevStageId, value as string, {
               contactId: rt.contactId ?? moveContactId ?? undefined,

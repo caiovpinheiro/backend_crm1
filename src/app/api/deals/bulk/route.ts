@@ -456,7 +456,7 @@ export async function POST(request: Request) {
               },
             }).catch(() => {});
             if ("status" in statusPatch && statusPatch.status && statusPatch.status !== deal.status) {
-              createDealEvent(deal.id, uid, "STATUS_CHANGED", { from: deal.status, to: statusPatch.status }).catch(() => {});
+              createDealEvent(deal.id, uid, "STATUS_CHANGED", { from: deal.status, to: statusPatch.status }, undefined, "bulk").catch(() => {});
               if (statusPatch.status === "WON") {
                 fireTrigger("deal_won", { dealId: deal.id, data: { fromStatus: deal.status } }).catch(() => {});
               } else if (statusPatch.status === "LOST") {
@@ -536,7 +536,7 @@ export async function POST(request: Request) {
         });
         for (const deal of deals) {
           const updated = await markDealWon(deal.id);
-          createDealEvent(deal.id, uid, "STATUS_CHANGED", { from: deal.status, to: "WON" }).catch(() => {});
+          createDealEvent(deal.id, uid, "STATUS_CHANGED", { from: deal.status, to: "WON" }, undefined, "bulk").catch(() => {});
           fireTrigger("deal_won", { dealId: deal.id, data: { fromStatus: deal.status } }).catch(() => {});
           // markDealWon move pro estágio terminal Ganho — dispara também
           // "mudança de fase" pra automações "quando entra na fase X".
@@ -607,7 +607,7 @@ export async function POST(request: Request) {
         }
         for (const deal of deals) {
           const updated = await markDealLost(deal.id, lostReason);
-          createDealEvent(deal.id, uid, "STATUS_CHANGED", { from: deal.status, to: "LOST", lostReason }).catch(() => {});
+          createDealEvent(deal.id, uid, "STATUS_CHANGED", { from: deal.status, to: "LOST", lostReason }, undefined, "bulk").catch(() => {});
           fireTrigger("deal_lost", { dealId: deal.id, data: { fromStatus: deal.status, lostReason } }).catch(() => {});
           // markDealLost move pro estágio terminal Perdido — dispara também
           // "mudança de fase" pra automações "quando entra na fase X".

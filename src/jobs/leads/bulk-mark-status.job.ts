@@ -101,6 +101,7 @@ export async function processBulkMarkStatus(
           dealId: deal.id,
           userId: initiatedByUserId,
           type: "STATUS_CHANGED",
+          outcomeSource: "bulk",
           meta:
             status === "LOST"
               ? { from: deal.status, to: "LOST", lostReason: lostReason ?? "" }

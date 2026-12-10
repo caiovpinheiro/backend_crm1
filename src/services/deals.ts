@@ -12,7 +12,7 @@ import {
   recordBlockedEffect,
 } from "@/services/ai/replay-sandbox";
 import { withOrg, withOrgFromCtx } from "@/lib/prisma-helpers";
-import { getOrgIdOrNull, getOrgIdOrThrow, type ContextActor } from "@/lib/request-context";
+import { getOrgIdOrNull, getOrgIdOrThrow, getRequestContext, type ContextActor } from "@/lib/request-context";
 import {
   publishConversationTimelineUpdated,
   publishDealMoved,
@@ -61,6 +61,7 @@ import {
 } from "@/services/kanban-filters";
 import { NON_CHAT_MESSAGE_TYPES } from "@/lib/conversation-last-message";
 import { getLogger } from "@/lib/logger";
+import { noteDealEventForOutcome, noteDealStatusForOutcome } from "@/services/deal-outcome/record";
 
 const log = getLogger("deals");
 
@@ -151,6 +152,8 @@ export type DealEventInput = {
   userId: string | null;
   type: string;
   meta?: Record<string, unknown>;
+  /** Origem do desfecho (ganho/perda) na telemetria: "bulk" para operação em massa. */
+  outcomeSource?: string;
 };
 
 /**
@@ -213,6 +216,9 @@ export async function createDealEventsMany(
     }
   }
 
+  // Desfecho (ganho/perda) ligado à conversa: telemetria best-effort, fila própria.
+  for (const r of rows) noteDealEventForOutcome(r.input.dealId, r.input.type, r.meta, r.input.outcomeSource, getRequestContext()?.actor?.type);
+
   const LOG_EVENT_CONCURRENCY = 3;
   let cursor = 0;
   const workers = Array.from(
@@ -250,12 +256,16 @@ export function createDealEvent(
    * "por Sistema". Sem override, o `logEvent` usa o ator do contexto.
    */
   actorOverride?: ContextActor,
+  /** Origem do desfecho (ganho/perda) na telemetria: "bulk" para operação em massa. */
+  outcomeSource?: string,
 ) {
   // Mesma origem de automacao gravada no log novo (ver
   // `withAutomationOriginMeta`) — o endpoint da timeline cai no
   // `deal_events` legado quando o deal nao tem activity_events.
   const metaJson = withAutomationOriginMeta(meta);
   const { field, oldValue, newValue } = deriveDealEventColumns(meta);
+  // Desfecho (ganho/perda) ligado à conversa: telemetria best-effort, fila própria.
+  noteDealEventForOutcome(dealId, type, meta, outcomeSource, actorOverride?.type ?? getRequestContext()?.actor?.type);
   // Placeholders do worker (`"system"` via withSystemContext) e ids que
   // não existem em `users` quebram `deal_events_userId_fkey`. Schema
   // permite null — não inventar user.
@@ -1102,6 +1112,7 @@ export async function createDeal(data: CreateDealInput, options?: CreateDealOpti
   const created = await insertNewDeal(prisma, data);
   await invalidateBoardsForPipelines([created.stage?.pipelineId]);
   if (publish) publishDealCreated(created);
+  noteDealStatusForOutcome(created.id, "OPEN", created.status, "created_closed");
   return created;
 }
 
@@ -1308,21 +1319,27 @@ export async function updateDeal(
   let chatAssigneeChanges: ConversationAssigneeChange[] = [];
   let siblingPipelineIds: Array<string | null> = [];
   let siblingIds: string[] = [];
+  let statusBefore: string | null = null;
   const updated = await prisma.$transaction(async (tx) => {
     // Troca de etapa fora do `moveDeal` (importação em modo update, ferramentas
     // de IA, closure do agente v2): mesma sincronização de status do move.
     // Etapa Ganho/Perdido manda sobre o status pedido; em etapa comum a
     // reabertura só vale quando o caller não fixou `status`. Mesma etapa
     // (sem mudança) não mexe no status, como antes.
-    if (data.stageId !== undefined) {
+    // Status de origem do desfecho: lido sempre que o payload mexe em etapa ou status
+    // (null = desconhecido, e o gancho ignora).
+    if (data.stageId !== undefined || data.status !== undefined) {
       const [current, target] = await Promise.all([
         tx.deal.findUnique({ where: { id }, select: { stageId: true, status: true } }),
-        tx.stage.findUnique({
-          where: { id: data.stageId },
-          select: { isWon: true, isLost: true },
-        }),
+        data.stageId === undefined
+          ? Promise.resolve(null)
+          : tx.stage.findUnique({
+              where: { id: data.stageId },
+              select: { isWon: true, isLost: true },
+            }),
       ]);
-      if (current && target && current.stageId !== data.stageId) {
+      statusBefore = current?.status ?? null;
+      if (data.stageId !== undefined && current && target && current.stageId !== data.stageId) {
         const sync = buildStatusSyncPatch(current.status, target, data.lostReason);
         if (target.isWon || target.isLost || data.status === undefined) {
           Object.assign(payload, sync);
@@ -1366,6 +1383,8 @@ export async function updateDeal(
   if (chatAssigneeChanges.length > 0) {
     await logConversationAssigneeChanges(chatAssigneeChanges);
   }
+  // Troca de etapa que fechou o negócio não grava STATUS_CHANGED: desfecho aqui (depois do commit).
+  noteDealStatusForOutcome(updated.id, statusBefore, updated.status, "update_deal");
 
   if (options.publishCard === false) {
     await invalidateBoardsForPipelines([
