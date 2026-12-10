@@ -3456,7 +3456,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       }
     }
     // Já estava na fila: o aviso é o de fila (a transferência de novo só redistribui).
-    const queuedMsg = waitingInQueue && !counters.waitOffer ? queuedMessageFor(config.handoff.queuedMessage, isWithinV2BusinessHours(config), systemMessage(config, "queueOutsideHours")) : "";
+    const queuedMsg = waitingInQueue ? queuedMessageFor(config.handoff.queuedMessage, isWithinV2BusinessHours(config), systemMessage(config, "queueOutsideHours")) : "";
     const handoffNote = queuedMsg;
     const hoursNote = outsideHoursNote(config);
     // A explicação que saiu já fecha com pergunta ou já diz que retorna:
@@ -3564,23 +3564,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
    * destino sem cálculo, abaixo do limite, oferta já feita ou erro: falha aberta).
    */
   async function planWaitOffer(planned: V2Destination) {
-    if (!readWaitEstimatePolicy(config)) return null;
-    try {
-      const gated = await gateWaitEstimate({ config, destination: planned, conversationId: input.conversationId, organizationId: orgId });
-      if (!gated) {
-        traceStep("previsão", "Sem previsão (destino sem cálculo ou consulta falhou) → aviso de transferência de sempre");
-        return null;
-      }
-      const decision = decideWaitOffer(gated.policy, gated.result, !!counters.waitOffer);
-      noteV2Fact("waitEstimate", buildWaitEstimateFact(gated.policy, gated.result, decision.kind));
-      traceStep("previsão", `fila à frente ${gated.result.ahead}, disponíveis ${gated.result.agents}, atendimentos simultâneos ${gated.result.concurrent}, respostas na janela ${gated.result.samples}/${gated.result.windowMinutes} min` +
-        (gated.result.method ? `, método ${gated.result.method}, bruto ${gated.result.raw} min, limitado ${gated.result.minutes} min, faixa "${gated.result.range}"` : `, estado ${gated.result.state}`) +
-        `, origem ${gated.result.origin}${decision.kind === "none" ? ` → sem aviso (${decision.reason})` : ""}`);
-      if (decision.kind === "none") return null;
-      return { result: gated.result, message: buildWaitMessage(gated.policy, decision, gated.result, config) };
-    } catch {
-      return null;
-    }
+    return planWaitOfferFor({ config, input, orgId, counters }, planned);
   }
 
   /**
@@ -3889,6 +3873,30 @@ async function callLLMWithTheme(
   }
 }
 
+async function planWaitOfferFor(
+  ctx: { config: V2AgentConfig; input: V2TurnInput; orgId: string; counters: V2Counters },
+  planned: V2Destination,
+) {
+  const { config, input, orgId, counters } = ctx;
+  if (!readWaitEstimatePolicy(config)) return null;
+  try {
+    const gated = await gateWaitEstimate({ config, destination: planned, conversationId: input.conversationId, organizationId: orgId });
+    if (!gated) {
+      traceStep("previsão", "Sem previsão (destino sem cálculo ou consulta falhou) → aviso de transferência de sempre");
+      return null;
+    }
+    const decision = decideWaitOffer(gated.policy, gated.result, !!counters.waitOffer);
+    noteV2Fact("waitEstimate", buildWaitEstimateFact(gated.policy, gated.result, decision.kind));
+    traceStep("previsão", `fila à frente ${gated.result.ahead}, disponíveis ${gated.result.agents}, atendimentos simultâneos ${gated.result.concurrent}, respostas na janela ${gated.result.samples}/${gated.result.windowMinutes} min` +
+      (gated.result.method ? `, método ${gated.result.method}, bruto ${gated.result.raw} min, limitado ${gated.result.minutes} min, faixa "${gated.result.range}"` : `, estado ${gated.result.state}`) +
+      `, origem ${gated.result.origin}${decision.kind === "none" ? ` → sem aviso (${decision.reason})` : ""}`);
+    if (decision.kind === "none") return null;
+    return { result: gated.result, message: buildWaitMessage(gated.policy, decision, gated.result, config) };
+  } catch {
+    return null;
+  }
+}
+
 async function handoffAndReply(
   resolved: { userId: string; agentConfigId: string },
   orgId: string,
@@ -3938,10 +3946,17 @@ async function handoffAndReply(
   // o horário sai sozinho.
   const hoursOnly = skipNotice && fallbackDestination.type !== "ai_agent" ? outsideHoursNote(config) : "";
   if (hoursOnly) traceStep("transferência", "Fora do horário da equipe: sem aviso de transferência, mas o horário vai ao cliente");
-  const notice = skipNotice ? hoursOnly : withTeamHours(message, config, fallbackDestination.type);
+  // Previsão de espera (opcional, desligada por padrão): mesma regra do
+  // performHandoff, sobre o destino final; com aviso de fila ou sem aviso ela não sai.
+  const waitOffer = queueNoticeText || skipNotice ? null : await planWaitOfferFor({ config, input, orgId, counters }, fallbackDestination);
+  const waitBuilt = waitOffer?.message.labels
+    ? buildV2Interactive(waitOffer.message.text, waitOffer.message.labels, { prompt: systemMessage(config, "optionsPrompt"), button: systemMessage(config, "optionsButton") })
+    : null;
+  const notice = waitOffer ? (waitBuilt ? waitBuilt.fallbackText : waitOffer.message.text) : skipNotice ? hoursOnly : withTeamHours(message, config, fallbackDestination.type);
   const res = !notice
     ? { sent: false as const, reason: undefined as string | undefined }
     : await sendV2TextMessage({
+        ...(waitBuilt ? { interactive: waitBuilt.payload } : {}),
         conversationId: input.conversationId,
         contactId,
         agentUserId: resolved!.userId,
@@ -3953,6 +3968,17 @@ async function handoffAndReply(
         bypassDuplicateGuard: true,
       });
   if (res.sent && queueNoticeText && notice.includes(queueNoticeText)) counters.noDestinationNoticeSent = true;
+  if (res.sent && waitOffer) {
+    counters.waitOffer = {
+      at: new Date().toISOString(),
+      labels: waitBuilt ? waitBuilt.labels : [],
+      ...(waitOffer.result.minutes !== undefined ? { minutes: waitOffer.result.minutes } : {}),
+      state: waitOffer.result.state,
+      planned: { type: fallbackDestination.type, ...(fallbackDestination.id ? { id: fallbackDestination.id } : {}) },
+    };
+    traceStep("previsão", `Previsão enviada (${waitOffer.result.state}${waitOffer.result.range ? `: ${waitOffer.result.range}` : ""}) no lugar do aviso de transferência`);
+    await writeWaitNote({ organizationId: orgId, conversationId: input.conversationId, content: waitOfferNote(waitOffer.result) });
+  }
   // Uma pessoa assumiu a conversa enquanto isso: sem transferência.
   if ((!res.sent && res.reason && HUMAN_TOOK_OVER.has(res.reason)) || !(await assignedToAgent(input.conversationId, resolved.userId))) {
     traceStep("transferência", "Uma pessoa assumiu a conversa durante o turno → sem transferência");

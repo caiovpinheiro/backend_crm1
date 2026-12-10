@@ -316,6 +316,32 @@ describe("previsão de espera no motor", () => {
       expect(mocks.sendText.mock.invocationCallOrder[0]).toBeLessThan(mocks.simpleHandoff.mock.invocationCallOrder[0]);
     });
 
+    it("pedido de pessoa em duas etapas (humanRequestPending): a previsão também sai, com botões e marca no estado", async () => {
+      setConfig(withWait({ mode: "always" }));
+      mocks.getState.mockResolvedValue(makeState("active", "agente", { humanRequestPending: true }));
+      const r = await run("Preciso resolver um problema com a minha conta");
+      expect(r.handoff).toBe(true);
+      expect(mocks.callLLM).not.toHaveBeenCalled();
+      expect(waitMocks.gate).toHaveBeenCalledTimes(1);
+      const sent = sentTexts();
+      expect(sent).toHaveLength(1);
+      expect(sent[0].text).toContain("entre 20 e 30 min");
+      expect(sent[0].interactive?.options.map((o) => o.title)).toEqual(["Quero aguardar", "Chamar depois"]);
+      const saved = mocks.upsertState.mock.calls.map((c) => c[0].counters?.waitOffer).filter(Boolean)[0];
+      expect(saved).toMatchObject({ labels: ["Quero aguardar", "Chamar depois"], state: "busy" });
+      expect(waitMocks.note).toHaveBeenCalledTimes(1);
+      expect(mocks.sendText.mock.invocationCallOrder[0]).toBeLessThan(mocks.simpleHandoff.mock.invocationCallOrder[0]);
+    });
+
+    it("pedido de pessoa em duas etapas com a opção desligada: aviso de sempre", async () => {
+      setConfig(withWait());
+      mocks.getState.mockResolvedValue(makeState("active", "agente", { humanRequestPending: true }));
+      await run("Preciso resolver um problema com a minha conta");
+      expect(waitMocks.gate).not.toHaveBeenCalled();
+      expect(sentTexts()[0].text).toBe("Vou transferir.");
+      expect(sentTexts()[0].interactive ?? null).toBeNull();
+    });
+
     it("abaixo do limite: aviso de sempre", async () => {
       setConfig(withWait({ mode: "above_threshold", thresholdMinutes: 30 }));
       await run("Quero falar com humano");
