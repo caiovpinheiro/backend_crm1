@@ -5528,6 +5528,10 @@ model AIAgentConfig {
   /// rascunho para `simpleConfig` e cria uma versão.
   draftConfig Json?
 
+  /// Contador do rascunho: o salvamento com versão esperada devolve 409 se mudou.
+  /// Antes só existia no DDL de tempo de execução (`ensureV2AgentSchema`).
+  draftVersion Int @default(0)
+
   /// Template de origem (Onda 3). Dual-write com `archetype` enquanto
   /// o FE/migração não abandonam o enum legado.
   templateId String?

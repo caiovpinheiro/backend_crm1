@@ -377,6 +377,8 @@
     "src/test-setup/fake-db.ts",
     "src/test-setup/fake-ownership-db.ts",
     "src/test-setup/inbox-fixture.ts",
+    "src/test-setup/integration-pg-env.test.ts",
+    "src/test-setup/integration-summary.test.ts",
     "src/test-setup/io-probe.ts",
     "src/workers/__tests__/campaign-proactive-kill-switch.test.ts",
     "src/workers/__tests__/send-queues-proactive-retry.test.ts",
