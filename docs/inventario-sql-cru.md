@@ -8,23 +8,23 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 528 | 95 |
-| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 252 | 26 |
+| `src/` inteiro | 530 | 95 |
+| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 254 | 26 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
 | org_no_texto | 284 | 113 |
-| sem_org_no_texto | 125 | 76 |
+| sem_org_no_texto | 127 | 78 |
 | catalogo_ou_ddl | 119 | 63 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 528 |
+| cru | 530 |
 
 | Método | Chamadas |
 |---|---|
 | $queryRaw | 173 |
-| $executeRawUnsafe | 162 |
+| $executeRawUnsafe | 164 |
 | $queryRawUnsafe | 153 |
 | $executeRaw | 40 |
 
@@ -35,9 +35,9 @@ Uma consulta pode ter mais de uma fonte, então a soma passa do total. `outro` =
 | Fonte (heurística) | `src/` | Motor |
 |---|---|---|
 | parametro | 68 | 49 |
-| outro | 64 | 35 |
-| constante | 24 | 14 |
-| derivado_de_consulta | 15 | 11 |
+| outro | 66 | 37 |
+| constante | 26 | 16 |
+| derivado_de_consulta | 17 | 13 |
 | contexto | 14 | 11 |
 | gerado | 9 | 9 |
 | nenhum | 3 | 0 |
@@ -147,7 +147,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai-v2/decision-report.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/ai-v2/ensure-schema.ts` | 18 | 0 | 0 | 18 | sim |
 | `src/services/ai-v2/feedback.ts` | 23 | 11 | 6 | 6 | sim |
-| `src/services/ai-v2/inactivity.ts` | 5 | 1 | 4 | 0 | sim |
+| `src/services/ai-v2/inactivity.ts` | 7 | 1 | 6 | 0 | sim |
 | `src/services/ai-v2/learn.ts` | 15 | 7 | 6 | 2 | sim |
 | `src/services/ai-v2/lineage-report.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/ai-v2/listen.ts` | 46 | 18 | 18 | 10 | sim |
@@ -223,6 +223,8 @@ Motor primeiro (G1 e G2), depois o resto. A linha atual está em `raw-sql-except
 | `src/services/ai-v2/audit.ts` | `getEngineAudit` | SELECT | `conversations` | sim | derivado_de_consulta, outro, parametro |
 | `src/services/ai-v2/audit.ts` | `getEngineAudit` | SELECT | `contacts`, `conversations` | sim | derivado_de_consulta |
 | `src/services/ai-v2/inactivity.ts` | `followUpSequenceCovers` | SELECT | `deals`, `pipelines`, `stages` | sim | parametro |
+| `src/services/ai-v2/inactivity.ts` | `releaseIdleReservation` | UPDATE | `ai_simple_conversation_states` | sim | constante, derivado_de_consulta, outro |
+| `src/services/ai-v2/inactivity.ts` | `reserveIdleSend` | UPDATE | `ai_simple_conversation_states` | sim | constante, derivado_de_consulta, outro |
 | `src/services/ai-v2/inactivity.ts` | `saveProgress` | UPDATE | `ai_simple_conversation_states` | sim | constante, derivado_de_consulta |
 | `src/services/ai-v2/inactivity.ts` | `saveProgress` | SELECT | `messages` | sim | derivado_de_consulta |
 | `src/services/ai-v2/inactivity.ts` | `writeFollowUp` | SELECT | `messages` | sim | parametro |

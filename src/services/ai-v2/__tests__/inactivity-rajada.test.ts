@@ -1,0 +1,123 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * Incidente 10/12: o lembrete de inatividade saía N vezes por conversa
+ * (passadas sobrepostas, retratos velhos, sem reserva antes do envio). Aqui o
+ * banco é simulado com compare-and-set sobre `counters.idleFollowUp`.
+ */
+
+const mocks = vi.hoisted(() => ({
+  state: new Map<string, unknown>(),
+  queryRaw: vi.fn(async (_sql: string, ..._p: unknown[]): Promise<unknown[]> => []),
+  send: vi.fn(async (_a: { conversationId: string; text: string }): Promise<{ sent: boolean }> => ({ sent: true })),
+  closeState: vi.fn(async (..._a: unknown[]) => undefined),
+}));
+
+// Simula o UPDATE condicional (reserva, release e saveProgress) por conversa.
+mocks.executeRaw = async (sql: string, ...p: unknown[]): Promise<number> => {
+  const conv = String(p[0]);
+  if (sql.includes("IS NOT DISTINCT FROM")) {
+    const canon = (v: unknown): string | null => (v === null || v === undefined ? null : JSON.stringify(sortKeys(typeof v === "string" ? JSON.parse(v) : v)));
+    const sortKeys = (o: unknown): unknown => (o && typeof o === "object" && !Array.isArray(o)
+      ? Object.fromEntries(Object.entries(o as Record<string, unknown>).sort(([x], [y]) => x.localeCompare(y)).map(([k, v]) => [k, sortKeys(v)])) : o);
+    const current = mocks.state.has(conv) ? mocks.state.get(conv) : null;
+    if (canon(current) !== canon(p[1])) return 0;
+    if (p[2] === null) mocks.state.delete(conv); else mocks.state.set(conv, JSON.parse(String(p[2])));
+    return 1;
+  }
+  mocks.state.set(conv, JSON.parse(String(p[1])));
+  return 1;
+};
+
+vi.mock("@/services/ai/agent-key", () => ({ tryGetAgentApiKey: async () => "k" }));
+vi.mock("@/services/ai/provider", () => ({ generateWithTools: async () => ({ text: "" }) }));
+vi.mock("@/lib/prisma-base", () => ({ prismaBase: { $queryRawUnsafe: mocks.queryRaw, $executeRawUnsafe: (sql: string, ...p: unknown[]) => mocks.executeRaw(sql, ...p), organizationSetting: { findFirst: async () => null } } }));
+vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
+vi.mock("@/lib/webhook-context", () => ({ withSystemContext: async (_o: string, fn: () => Promise<unknown>) => fn() }));
+vi.mock("../actions", () => ({ sendV2TextMessage: mocks.send, v2HumanBehavior: () => ({ simulateTyping: false }) }));
+vi.mock("../engine", () => ({ closeState: mocks.closeState }));
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+vi.mock("../handoff", () => ({ simpleHandoff: async () => undefined, leadsHandoffOption: () => undefined }));
+vi.mock("../tabulation", () => ({ applyV2Tabulation: async () => null }));
+vi.mock("../summary", () => ({ writeV2Summary: async () => null }));
+vi.mock("../state", () => ({ upsertV2ConversationState: async () => ({}) }));
+vi.mock("../log", () => ({ logV2Turn: async () => undefined }));
+vi.mock("../rules", async (i) => ({ ...(await i<typeof import("../rules")>()), outsideHoursNote: () => "" }));
+
+import { processIdleV2 } from "../inactivity";
+
+const NOW = new Date("2026-03-10T15:00:00.000Z");
+const minutesAgo = (m: number) => new Date(NOW.getTime() - m * 60_000);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const row = (over: Record<string, unknown> = {}) => ({
+  conversation_id: "conv-1", organization_id: "org-1", contact_id: "ct-1", contact_name: "Ana",
+  assigned_to_id: "ai-user-1", agent_config_id: "agent-1",
+  simple_config: { name: "Agente", tone: "Objetivo", autonomyMode: "auto", inactivity: { enabled: true, nudgeAfter: 30, closeAfter: 1440, closeMessage: "Vou encerrar por aqui." } },
+  channel_kind: "meta", theme_id: null, deal_id: null,
+  last_out_content: "Posso ajudar em mais alguma coisa?", last_out_at: minutesAgo(45), last_inbound_at: minutesAgo(50),
+  has_state: true, idle_follow_up: null,
+  ...over,
+});
+const closeRow = (over: Record<string, unknown> = {}) => row({ last_out_at: minutesAgo(1500), last_inbound_at: minutesAgo(60 * 24 - 5), ...over });
+
+describe("rajada de lembrete (incidente 10/12)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.state.clear();
+    mocks.send.mockImplementation(async () => { await sleep(50); return { sent: true }; });
+  });
+
+  it("duas passadas simultâneas com o mesmo retrato: 1 envio por conversa", async () => {
+    mocks.queryRaw.mockResolvedValue([row(), row({ conversation_id: "conv-2" })]);
+    await Promise.all([processIdleV2(NOW), processIdleV2(NOW)]);
+    const byConv = mocks.send.mock.calls.map((c) => c[0].conversationId).sort();
+    expect(byConv).toEqual(["conv-1", "conv-2"]);
+  });
+
+  it("mesma conversa vista em 2 retratos (um velho): 1 envio", async () => {
+    const stale = [row()];
+    mocks.queryRaw.mockResolvedValue(stale);
+    await processIdleV2(NOW);
+    mocks.queryRaw.mockResolvedValue(stale); // retrato velho, anterior ao registro gravado
+    await processIdleV2(NOW);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("mesma conversa duplicada no mesmo retrato: 1 envio", async () => {
+    mocks.queryRaw.mockResolvedValue([row(), row()]);
+    await processIdleV2(NOW);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("encerramento concorrente: mensagem de encerramento 1 vez só", async () => {
+    mocks.queryRaw.mockResolvedValue([closeRow()]);
+    await Promise.all([processIdleV2(NOW), processIdleV2(NOW), processIdleV2(NOW)]);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(mocks.send.mock.calls[0][0].text).toBe("Vou encerrar por aqui.");
+    expect(mocks.closeState).toHaveBeenCalledTimes(1);
+  });
+
+  it("falha de envio: sem rajada nas passadas seguintes; reenvio só depois do prazo", async () => {
+    mocks.send.mockResolvedValue({ sent: false });
+    mocks.queryRaw.mockImplementation(async () => [row({ idle_follow_up: mocks.state.get("conv-1") ?? null })]);
+    await processIdleV2(NOW);
+    await processIdleV2(NOW);
+    await processIdleV2(NOW);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    // Reserva antiga (> 5 min) sem desfecho: um reenvio, e só um.
+    const old = mocks.state.get("conv-1") as { claim: { at: string } };
+    mocks.state.set("conv-1", { ...old, claim: { ...old.claim, at: new Date(Date.now() - 10 * 60_000).toISOString() } });
+    await processIdleV2(NOW);
+    await processIdleV2(NOW);
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+  });
+
+  it("envio que lança erro: reserva fica e não há rajada", async () => {
+    mocks.send.mockRejectedValue(new Error("meta fora"));
+    mocks.queryRaw.mockImplementation(async () => [row({ idle_follow_up: mocks.state.get("conv-1") ?? null })]);
+    await processIdleV2(NOW);
+    await processIdleV2(NOW);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+  });
+});
