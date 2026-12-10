@@ -175,6 +175,7 @@
     "src/lib/mcp/mcp-logs.integration.test.ts",
     "src/lib/mcp/mcp-tracking.integration.test.ts",
     "src/lib/mcp/mcp.integration.test.ts",
+    "src/lib/meta-webhook/__tests__/ai-automation-routing.test.ts",
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
@@ -209,6 +210,7 @@
     "src/scripts/__tests__/replay-qa-simulated.test.ts",
     "src/services/__tests__/activity-alerts.test.ts",
     "src/services/__tests__/activity-comments.test.ts",
+    "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
@@ -400,6 +402,7 @@
    ],
    "testes": [
     "src/app/api/conversations/query-count.test.ts",
+    "src/lib/meta-webhook/__tests__/ai-automation-routing.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
     "src/lib/meta-whatsapp/__tests__/clone-message-templates-flows.test.ts",
@@ -408,6 +411,7 @@
     "src/lib/meta-whatsapp/__tests__/parse-wa-flow-json.test.ts",
     "src/lib/meta-whatsapp/__tests__/resolve-flow-for-waba.test.ts",
     "src/lib/proactive-send-coverage.test.ts",
+    "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-template-url-button.test.ts",
@@ -430,7 +434,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/query-count.test.ts, src/lib/meta-webhook/__tests__/product-button-click.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/query-count.test.ts, src/lib/meta-webhook/__tests__/ai-automation-routing.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -779,6 +783,7 @@
     "src/app/api/integrations/inscricao/notify-managers/route.test.ts",
     "src/lib/meta-whatsapp/__tests__/template-chat-content.test.ts",
     "src/lib/meta-whatsapp/template-header-media-original.test.ts",
+    "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-proactive-kill-switch.test.ts",
@@ -841,6 +846,7 @@
    ],
    "testes": [
     "src/lib/meta-whatsapp/__tests__/template-chat-content.test.ts",
+    "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
@@ -862,7 +868,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/meta-whatsapp/__tests__/template-chat-content.test.ts, src/services/__tests__/automation-context-wait-timeout.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/meta-whatsapp/__tests__/template-chat-content.test.ts, src/services/__tests__/automation-ai-interplay.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -1069,6 +1075,7 @@
     "src/lib/webchat/__tests__/identify-signed.test.ts",
     "src/lib/webhook-headers.test.ts",
     "src/services/__tests__/activity-alerts.test.ts",
+    "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-template-url-button.test.ts",
     "src/services/__tests__/post-close-return.test.ts",
@@ -1261,6 +1268,7 @@
    ],
    "testes": [
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
+    "src/lib/meta-webhook/__tests__/ai-automation-routing.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/services/__tests__/whatsapp-session-expiry-sweeper.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts"
@@ -1271,7 +1279,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/__tests__/field-mask.test.ts, src/lib/meta-webhook/__tests__/product-button-click.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/__tests__/field-mask.test.ts, src/lib/meta-webhook/__tests__/ai-automation-routing.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -1560,6 +1568,7 @@
    ],
    "testes": [
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
+    "src/lib/meta-webhook/__tests__/ai-automation-routing.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts"
    ],
@@ -1569,7 +1578,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/__tests__/field-mask.test.ts, src/lib/meta-webhook/__tests__/product-button-click.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/__tests__/field-mask.test.ts, src/lib/meta-webhook/__tests__/ai-automation-routing.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -1659,6 +1668,7 @@
     "src/lib/__tests__/migrations-encoding.test.ts",
     "src/lib/ai-v2/first-attendance-ownership-config.test.ts",
     "src/lib/cache/version-invalidation.test.ts",
+    "src/lib/meta-webhook/__tests__/ai-automation-routing.test.ts",
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
     "src/lib/meta-webhook/__tests__/messaging-payload.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
@@ -8019,6 +8029,7 @@
    ],
    "testes": [
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
+    "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
@@ -8045,7 +8056,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts, src/services/__tests__/automation-branch-routing.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts, src/services/__tests__/automation-ai-interplay.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -8066,6 +8077,7 @@
    ],
    "testes": [
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
+    "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
@@ -8091,7 +8103,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts, src/services/__tests__/automation-branch-routing.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts, src/services/__tests__/automation-ai-interplay.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -10290,6 +10302,7 @@
     "src/lib/entity-presence.test.ts",
     "src/lib/mcp/mcp-conversations.integration.test.ts",
     "src/lib/mcp/tools-conversations.test.ts",
+    "src/lib/meta-webhook/__tests__/ai-automation-routing.test.ts",
     "src/lib/meta-webhook/__tests__/messaging-payload.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/proactive-send-queue.redis.test.ts",
@@ -10536,6 +10549,7 @@
     "src/lib/meta-whatsapp/template-header-media-original.test.ts",
     "src/lib/restore-attendance.test.ts",
     "src/lib/webchat/__tests__/config.test.ts",
+    "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/board-column-pages.test.ts",
@@ -10611,6 +10625,7 @@
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
     "src/lib/meta-whatsapp/template-header-media-original.test.ts",
     "src/lib/restore-attendance.test.ts",
+    "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/board-column-pages.test.ts",
@@ -10726,6 +10741,7 @@
     "src/lib/mcp/mcp-conversations.integration.test.ts",
     "src/lib/mcp/mcp.integration.test.ts",
     "src/lib/meta-messaging/__tests__/client.test.ts",
+    "src/lib/meta-webhook/__tests__/ai-automation-routing.test.ts",
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
@@ -10744,6 +10760,7 @@
     "src/lib/webchat/__tests__/no-whatsapp.test.ts",
     "src/lib/webchat/s2s/__tests__/ingress.test.ts",
     "src/lib/webchat/tracking/__tests__/panel.test.ts",
+    "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-last-inbound-message.test.ts",
@@ -11116,6 +11133,7 @@
     "src/lib/cache/version-invalidation.test.ts",
     "src/lib/docker-entrypoint.test.ts",
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
+    "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/conversations-list-status.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
@@ -11204,6 +11222,7 @@
     "src/lib/mcp/mcp-conversations.integration.test.ts",
     "src/lib/mcp/mcp.integration.test.ts",
     "src/lib/meta-messaging/__tests__/client.test.ts",
+    "src/lib/meta-webhook/__tests__/ai-automation-routing.test.ts",
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
@@ -11218,6 +11237,7 @@
     "src/lib/webchat/__tests__/inbound.test.ts",
     "src/lib/webchat/__tests__/no-whatsapp.test.ts",
     "src/lib/webchat/tracking/__tests__/panel.test.ts",
+    "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/channels-instagram-manual.test.ts",
     "src/services/__tests__/channels-meta-provision.test.ts",
@@ -13880,6 +13900,7 @@
    ],
    "testes": [
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
+    "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
@@ -13903,7 +13924,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts, src/services/__tests__/automation-context-wait-timeout.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts, src/services/__tests__/automation-ai-interplay.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -14301,6 +14322,7 @@
     "src/lib/ai-agents/__tests__/deferral-direction.test.ts",
     "src/lib/ai-agents/tabulation-classify-policy.test.ts",
     "src/lib/mcp/mcp-conversations.integration.test.ts",
+    "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/conversations-list-keyset.test.ts",
     "src/services/__tests__/tabulation-actor.test.ts",
@@ -16543,6 +16565,7 @@
    ],
    "testes": [
     "src/app/api/conversations/query-count.test.ts",
+    "src/lib/meta-webhook/__tests__/ai-automation-routing.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
     "src/lib/meta-whatsapp/__tests__/clone-message-templates-flows.test.ts",
@@ -16551,6 +16574,7 @@
     "src/lib/meta-whatsapp/__tests__/parse-wa-flow-json.test.ts",
     "src/lib/meta-whatsapp/__tests__/resolve-flow-for-waba.test.ts",
     "src/lib/proactive-send-coverage.test.ts",
+    "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-template-url-button.test.ts",
@@ -16573,7 +16597,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/query-count.test.ts, src/lib/meta-webhook/__tests__/product-button-click.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/query-count.test.ts, src/lib/meta-webhook/__tests__/ai-automation-routing.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Parcial",
