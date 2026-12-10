@@ -3914,6 +3914,9 @@ export async function executeStep(
       let sentContent = content;
       let msgType = "text";
       let outFlowToken: string | null = null;
+      // Id do modelo do fallback: sem ele a mensagem de template ficava sem
+      // `template_config_id` e o agente não achava o texto do disparo.
+      let outTemplateConfigId: string | null = null;
 
       let hardFailure: Error | null = null;
       try {
@@ -3932,9 +3935,10 @@ export async function executeStep(
             try {
               const r = await prisma.whatsAppTemplateConfig.findFirst({
                 where: { metaTemplateName: fallbackTemplate },
-                select: { metaTemplateId: true },
+                select: { id: true, metaTemplateId: true },
               });
               fbGid = r?.metaTemplateId?.trim() || null;
+              outTemplateConfigId = r?.id ?? null;
             } catch {
               /* ignore */
             }
@@ -4003,6 +4007,7 @@ export async function executeStep(
             ...(typeof outFlowToken === "string" && outFlowToken.trim()
               ? { flowToken: outFlowToken.trim() }
               : {}),
+            ...(msgType === "template" && outTemplateConfigId ? { templateConfigId: outTemplateConfigId } : {}),
             ...(resolvedChannelId ? { channelId: resolvedChannelId } : {}),
           }),
         });
@@ -4983,6 +4988,7 @@ export async function executeStep(
       let outboundType: "interactive" | "template" = "interactive";
       let awaitingMetaFlowId = flow?.metaFlowId ?? "";
       let awaitingFlowName = flow?.name ?? "";
+      let flowTemplateConfigId: string | null = null;
 
       if (templateName) {
         const langCode = readString(cfg, "languageCode")?.trim() || "pt_BR";
@@ -4998,6 +5004,7 @@ export async function executeStep(
             label: true,
           },
         });
+        flowTemplateConfigId = tplRow?.id ?? null;
         awaitingMetaFlowId = tplRow?.flowId?.trim() || "";
         awaitingFlowName = tplRow?.label?.trim() || templateName;
         displayContent = buildOutboundTemplateMessageContent(
@@ -5132,6 +5139,7 @@ export async function executeStep(
             externalId,
             sendStatus: "sent",
             flowToken,
+            ...(outboundType === "template" && flowTemplateConfigId ? { templateConfigId: flowTemplateConfigId } : {}),
             ...(flowChannelId ? { channelId: flowChannelId } : {}),
           }),
         });

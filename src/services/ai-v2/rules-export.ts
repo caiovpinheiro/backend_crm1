@@ -80,6 +80,7 @@ const CONDITION: Record<string, string> = {
   no_deal: "Sem negócio",
   survey_received: "Resposta de pesquisa",
   media_kind: "Tipo de mídia",
+  reply_to_template: "Resposta a um modelo enviado",
 };
 const ACTION: Record<string, string> = {
   send_message: "Enviar mensagem",

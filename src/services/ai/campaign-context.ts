@@ -16,11 +16,57 @@ import { parseTemplateMeta } from "@/lib/whatsapp-outbound-template-label";
 const LOOKBACK = 40;
 const MAX_BODY_CHARS = 1800;
 
+/** De onde veio o disparo: campanha, automação, agente de IA ou envio manual. */
+export type DispatchOrigin = "campaign" | "automation" | "agent" | "template";
+
+/** Dados estruturais do disparo achado (nenhum texto de mensagem). */
+export type DispatchMeta = {
+  /** "reply_to": a mensagem que o cliente respondeu; "last_template": o último modelo da conversa. */
+  source: "reply_to" | "last_template";
+  messageId: string;
+  templateConfigId: string | null;
+  origin: DispatchOrigin;
+  sentAt: Date;
+};
+
 export type CampaignDispatchContext = {
   templateName: string;
   campaignLabel: string | null;
   body: string;
+  /** Só vem quando o chamador pede (`withMeta`). */
+  meta?: DispatchMeta;
 };
+
+export type DispatchLookupOptions = {
+  chatOnly?: boolean;
+  /** Mensagem que o cliente respondeu (citação ou botão): vira a fonte primária do disparo. */
+  replyToMessageId?: string | null;
+  /** Aceita o texto gravado na bolha do modelo como corpo quando não é só o rótulo. */
+  allowContentBody?: boolean;
+  withMeta?: boolean;
+};
+
+type OutRow = {
+  id: string;
+  content: string;
+  messageType: string;
+  templateConfigId: string | null;
+  senderName: string | null;
+  createdAt: Date;
+  authorType: string | null;
+  aiAgentUserId: string | null;
+};
+
+const OUT_SELECT = {
+  id: true,
+  content: true,
+  messageType: true,
+  templateConfigId: true,
+  senderName: true,
+  createdAt: true,
+  authorType: true,
+  aiAgentUserId: true,
+} as const;
 
 const STUB_RE =
   /modelo de mensagem enviado ao cliente|nome:\s*\S+|\[campanha:/i;
@@ -32,7 +78,7 @@ function looksLikeTemplateStub(content: string, messageType: string): boolean {
   return STUB_RE.test(t) && t.length < 400;
 }
 
-function parseNameFromContent(content: string): string | null {
+export function parseNameFromContent(content: string): string | null {
   const meta = parseTemplateMeta(content);
   if (meta?.name) return meta.name.trim();
   const camp = content.match(/\[Campanha:\s*(.+?)\]/i);
@@ -215,46 +261,101 @@ async function resolveFromContactTags(
   return null;
 }
 
+function isDispatchRow(m: Pick<OutRow, "messageType" | "templateConfigId" | "senderName" | "content">): boolean {
+  return (
+    m.messageType === "template" ||
+    !!m.templateConfigId ||
+    /^Campanha:/i.test(m.senderName ?? "") ||
+    looksLikeTemplateStub(m.content ?? "", m.messageType)
+  );
+}
+
+export function dispatchOriginOf(m: Pick<OutRow, "senderName" | "authorType" | "aiAgentUserId">): DispatchOrigin {
+  if (/^Campanha:/i.test(m.senderName ?? "")) return "campaign";
+  if (m.aiAgentUserId) return "agent";
+  if (m.authorType === "bot") return "automation";
+  return "template";
+}
+
+/** Texto gravado na bolha que não é só o rótulo do modelo ("Modelo de mensagem enviado… Nome: x"). */
+export function bodyFromStoredContent(content: string): string | null {
+  const t = (content ?? "").trim();
+  if (!t) return null;
+  if (STUB_RE.test(t) && t.length < 400) return null;
+  return t;
+}
+
+function metaOf(m: OutRow, source: DispatchMeta["source"]): DispatchMeta {
+  return {
+    source,
+    messageId: m.id,
+    templateConfigId: m.templateConfigId,
+    origin: dispatchOriginOf(m),
+    sentAt: m.createdAt,
+  };
+}
+
+async function contextOfRow(m: OutRow, allowContentBody: boolean): Promise<CampaignDispatchContext | null> {
+  const name = parseNameFromContent(m.content ?? "") ?? "";
+  const stored = allowContentBody
+    ? bodyFromStoredContent(m.content ?? "")
+    : looksLikeTemplateStub(m.content ?? "", m.messageType)
+      ? null
+      : (m.content ?? "").trim();
+  const body = (await resolveTemplateBody(name, m.templateConfigId)) ?? stored;
+  if (!body) return null;
+  return { templateName: name, campaignLabel: campaignLabelFromSender(m.senderName), body };
+}
+
+/**
+ * A mensagem de saída que o cliente respondeu, se for um modelo/campanha da
+ * MESMA conversa. Qualquer outra coisa (mensagem de texto, de outra
+ * conversa, de entrada) não é disparo.
+ */
+export async function findReplyTargetDispatch(
+  conversationId: string,
+  replyToMessageId: string,
+): Promise<{ row: OutRow; templateName: string | null } | null> {
+  const row = (await prisma.message.findFirst({
+    where: { id: replyToMessageId, conversationId, direction: "out" },
+    select: OUT_SELECT,
+  })) as OutRow | null;
+  if (!row || !isDispatchRow(row)) return null;
+  return { row, templateName: parseNameFromContent(row.content ?? "") };
+}
+
 export async function loadLastCampaignDispatchContext(
   conversationId: string | null,
   contactId?: string | null,
-  opts?: { chatOnly?: boolean },
+  opts?: DispatchLookupOptions,
 ): Promise<CampaignDispatchContext | null> {
   if (!conversationId && !contactId) return null;
+  const allowContentBody = opts?.allowContentBody === true;
+  const attach = (ctx: CampaignDispatchContext, row: OutRow, source: DispatchMeta["source"]): CampaignDispatchContext =>
+    opts?.withMeta ? { ...ctx, meta: metaOf(row, source) } : ctx;
   if (conversationId) {
-  const msgs = await prisma.message.findMany({
-    where: { conversationId, direction: "out" },
-    orderBy: { createdAt: "desc" },
-    take: LOOKBACK,
-    select: {
-      content: true,
-      messageType: true,
-      templateConfigId: true,
-      senderName: true,
-    },
-  });
+    // Fonte primária: a mensagem que o cliente respondeu. Sem corpo achado
+    // ou fora das regras, cai na busca de sempre.
+    if (opts?.replyToMessageId) {
+      const target = await findReplyTargetDispatch(conversationId, opts.replyToMessageId);
+      if (target) {
+        const ctx = await contextOfRow(target.row, allowContentBody);
+        if (ctx) return attach(ctx, target.row, "reply_to");
+      }
+    }
+    const msgs = (await prisma.message.findMany({
+      where: { conversationId, direction: "out" },
+      orderBy: { createdAt: "desc" },
+      take: LOOKBACK,
+      select: OUT_SELECT,
+    })) as OutRow[];
 
-  for (const m of msgs) {
-    const isCampaign =
-      m.messageType === "template" ||
-      !!m.templateConfigId ||
-      /^Campanha:/i.test(m.senderName ?? "") ||
-      looksLikeTemplateStub(m.content ?? "", m.messageType);
-    if (!isCampaign) continue;
-
-    const name = parseNameFromContent(m.content ?? "") ?? "";
-    const body =
-      (await resolveTemplateBody(name, m.templateConfigId)) ??
-      (looksLikeTemplateStub(m.content ?? "", m.messageType)
-        ? null
-        : m.content.trim());
-    if (!body) continue;
-    return {
-      templateName: name,
-      campaignLabel: campaignLabelFromSender(m.senderName),
-      body,
-    };
-  }
+    for (const m of msgs) {
+      if (!isDispatchRow(m)) continue;
+      const ctx = await contextOfRow(m, allowContentBody);
+      if (!ctx) continue;
+      return attach(ctx, m, "last_template");
+    }
   }
   if (opts?.chatOnly) return null;
   if (contactId) {

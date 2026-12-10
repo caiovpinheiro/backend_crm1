@@ -436,6 +436,21 @@ export interface V2Theme {
   replyEnding?: V2ReplyEnding;
 }
 
+export type V2UnsupportedClaimPolicy = "log" | "regenerate_once" | "safe_fallback";
+
+export interface V2DispatchConfig {
+  /**
+   * "last_template" (padrão): o último modelo enviado na conversa.
+   * "reply_to_first": a mensagem a que o cliente respondeu (citação ou botão),
+   * se for um modelo/campanha da mesma conversa; sem ela, o último modelo.
+   */
+  resolveBy?: "last_template" | "reply_to_first";
+  /** Aceita como corpo do disparo o texto gravado na bolha do modelo (quando não é só o rótulo). */
+  allowContentBody?: boolean;
+  /** Grava `facts.dispatch` no turno mesmo com `useDispatchText` desligado. */
+  recordFact?: boolean;
+}
+
 export type V2RuleConditionType =
   | "message_type"
   | "keywords"
@@ -446,7 +461,8 @@ export type V2RuleConditionType =
   | "field_equals"
   | "no_deal"
   | "survey_received"
-  | "media_kind";
+  | "media_kind"
+  | "reply_to_template";
 
 export interface V2RuleCondition {
   type: V2RuleConditionType;
@@ -959,6 +975,19 @@ export interface V2AgentConfig {
   replyBubbles?: "single" | "split";
   /** Lê o texto do último disparo no chat e atende a partir dele. */
   useDispatchText?: boolean;
+  /** Como o motor acha o disparo a que o cliente responde. Ausente = o último modelo da conversa. */
+  dispatch?: V2DispatchConfig;
+  /**
+   * Quando o verificador marca afirmação sem base na resposta: "log" (padrão)
+   * segue o fluxo de sempre (corta a frase, reescreve, responde só com o
+   * conferido ou transfere); "regenerate_once" refaz a resposta uma vez só com
+   * o que está na base; "safe_fallback" troca por uma resposta neutra.
+   */
+  unsupportedClaimPolicy?: V2UnsupportedClaimPolicy;
+  /** Frase neutra do "safe_fallback" (vazio = a frase de "sem fonte" do agente). */
+  unsupportedClaimFallbackMessage?: string;
+  /** O que o "safe_fallback" faz: "message" (padrão) responde a frase neutra; "handoff" transfere. */
+  unsupportedClaimFallbackAction?: "message" | "handoff";
   /**
    * Vocabulário do negócio que o motor usa (busca de produto, pergunta de
    * preço/condição, conferência, categorias). Vazio = comportamento neutro.

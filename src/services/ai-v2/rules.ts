@@ -19,6 +19,11 @@ export type V2RuleEvaluationInput = {
   dealPipelineName?: string;
   withinBusinessHours: boolean;
   surveyReceived?: boolean;
+  /**
+   * Modelo/campanha a que o cliente respondeu (citação ou botão), quando o
+   * motor achou. Ausente ou null = a mensagem não responde a um modelo.
+   */
+  replyToTemplate?: { configId: string | null; name: string | null } | null;
 };
 
 function parseTime(hhmm: string): number {
@@ -302,6 +307,22 @@ export function dealStageMatches(
   return sameText(input.dealStageName, v);
 }
 
+/**
+ * Condição "resposta a um modelo enviado": sem valores, vale para qualquer
+ * modelo; com valores, o id da configuração ou o nome do modelo (sem
+ * diferenciar maiúscula).
+ */
+export function replyToTemplateMatches(
+  values: string[] | undefined,
+  reply: V2RuleEvaluationInput["replyToTemplate"],
+): boolean {
+  if (!reply) return false;
+  const wanted = (values ?? []).map((v) => v.trim().toLowerCase()).filter(Boolean);
+  if (wanted.length === 0) return true;
+  const have = [reply.configId, reply.name].map((v) => v?.trim().toLowerCase()).filter((v): v is string => !!v);
+  return wanted.some((w) => have.includes(w));
+}
+
 function evaluateCondition(
   condition: V2RuleCondition,
   input: V2RuleEvaluationInput,
@@ -340,6 +361,9 @@ function evaluateCondition(
       break;
     case "media_kind":
       result = condition.values?.some((v) => input.mediaKinds?.includes(v)) ?? false;
+      break;
+    case "reply_to_template":
+      result = replyToTemplateMatches(condition.values, input.replyToTemplate);
       break;
   }
   return condition.negate ? !result : result;

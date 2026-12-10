@@ -1771,6 +1771,8 @@ export async function callV2LLM(args: {
   }
   /** Saídas montadas pela conferência com a frase de "sem fonte" (não passam pela reescrita anti-repetição). */
   const fallbackOutputs = new WeakSet<object>();
+  /** Novas tentativas da política `regenerate_once` neste turno (teto: 1). */
+  let policyRegenerations = 0;
   const prefetchCalls: Array<{ toolName: string; args: unknown; result: unknown }> = prefetch.chunks.length > 0
     ? [{ toolName: "knowledge_search", args: { query: prefetch.query, prefetch: true }, result: { query: prefetch.query, chunks: prefetch.chunks } }]
     : [];
@@ -2484,6 +2486,92 @@ export async function callV2LLM(args: {
     const firstList = firstLabels.join(", ");
     noteV2Fact("verification", { unsupported: firstLabels, rewritten: false, forcedHandoff: false });
 
+    // Política do agente para afirmação sem base (`unsupportedClaimPolicy`).
+    // "log" (padrão) é o fluxo de sempre, sem nenhuma chamada nem fato novo.
+    const claimPolicy = args.config.unsupportedClaimPolicy ?? "log";
+    const noteVerification = (v: Record<string, unknown>) => {
+      if (claimPolicy === "log") return noteV2Fact("verification", v);
+      const outcome = typeof v.policyOutcome === "string"
+        ? v.policyOutcome
+        : v.forcedHandoff === true ? "handoff"
+          : v.answeredWithConfirmed === true ? "answered_confirmed"
+            : v.replyCleared === true ? "reply_cleared"
+              : Array.isArray(v.trimmed) && v.trimmed.length > 0 ? "trimmed"
+                : "rewritten";
+      noteV2Fact("verification", { ...v, policy: claimPolicy, regenerations: policyRegenerations, policyOutcome: outcome });
+    };
+    if (claimPolicy === "safe_fallback" && !output.handoff) {
+      // Resposta neutra (ou transferência), sem nova chamada ao modelo.
+      if (args.config.unsupportedClaimFallbackAction === "handoff") {
+        traceStep("verificação", `Resposta cita ${firstList}, que não está no material nem na conversa → política "resposta segura": transfere`);
+        noteVerification({ unsupported: firstLabels, rewritten: false, forcedHandoff: true, policyOutcome: "safe_handoff" });
+        noteV2Fact("handoffCause", "verification", { keepFirst: true });
+        r.output = {
+          ...output,
+          reply: "",
+          speech: undefined,
+          attachments: [],
+          handoff: true,
+          actions: [...output.actions.filter((a) => a.type !== "handoff"), { type: "handoff" }],
+          reason: `Citava ${firstList}, que não está no material.`,
+        };
+        return;
+      }
+      const neutral = args.config.unsupportedClaimFallbackMessage?.trim() || noSourceReplyMessage(args.config) || GROUNDING_FALLBACK_DEFAULT;
+      traceStep("verificação", `Resposta cita ${firstList}, que não está no material nem na conversa → política "resposta segura": sai a frase neutra`);
+      noteVerification({ unsupported: firstLabels, rewritten: false, forcedHandoff: false, onlyFallback: true, policyOutcome: "safe_fallback" });
+      r.output = { ...output, reply: neutral, speech: undefined, attachments: [] };
+      fallbackOutputs.add(r.output);
+      return;
+    }
+    if (claimPolicy === "regenerate_once" && !output.handoff && policyRegenerations < 1) {
+      // Uma nova tentativa só com o que está na base. No máximo uma por turno:
+      // se ainda sobrar afirmação sem base, vale o corte das frases e, sem
+      // nova chamada ao modelo, a saída configurada de sempre.
+      policyRegenerations += 1;
+      const regenList = firstLabels.join(", ");
+      traceStep("verificação", `Resposta cita ${regenList}, que não está no material nem na conversa → política "refazer uma vez"`);
+      try {
+        const regen = await generateWithTools({
+          model: args.config.model,
+          apiKey: chatKey,
+          system: [
+            system,
+            "# REVISÃO",
+            `Sua resposta anterior cita ${regenList}, que não aparece nos trechos da base, nas instruções nem na conversa. Escreva a resposta de novo afirmando SOMENTE o que está nos trechos da base, nas instruções e nos dados do cliente. O que a base não cobre: diga com naturalidade que vai confirmar essa informação; não invente, não estime e não generalize. Mantenha o acolhimento, a resposta ao que tem fonte e o próximo passo. Devolva o JSON completo no formato exigido.`,
+          ].join("\n\n"),
+          messages: [...messages, { role: "assistant", content: JSON.stringify(output) }] as any,
+          temperature: 0,
+          maxOutputTokens: responseLengthToMaxTokens(args.config.responseLength),
+          maxSteps: 1,
+          jsonMode,
+        });
+        r.inputTokens += regen.inputTokens;
+        r.outputTokens += regen.outputTokens;
+        const regenRaw = regen.text.trim().replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim();
+        const regenJson = extractFirstJSONObject(regenRaw);
+        const regenParsed = regenJson ? v2LLMOutputSchema.safeParse(JSON.parse(regenJson)) : undefined;
+        if (regenParsed?.success) {
+          const fresh = regenParsed.data as V2LLMOutput;
+          fresh.reply = renderMessage(fresh.reply, renderVars) ?? fresh.reply;
+          fresh.speech = undefined;
+          if (output.voice === true) fresh.voice = true;
+          let freshFlags = unsupportedOf(fresh.reply, fresh.reason);
+          if (freshFlags.length === 0) freshFlags = await modelClaims(fresh);
+          if (freshFlags.length === 0) {
+            traceStep("verificação", "Nova resposta só com o que está na base → sai essa");
+            noteVerification({ unsupported: firstLabels, rewritten: true, forcedHandoff: false, policyOutcome: "regenerated" });
+            r.output = fresh;
+            return;
+          }
+          traceStep("verificação", `A nova resposta ainda cita ${labelsOf(freshFlags).join(", ")} → segue o corte e a saída de sempre, sem nova chamada ao modelo`);
+        }
+      } catch (err) {
+        log.warn({ err: err instanceof Error ? err.message : err }, "[ai-v2] nova tentativa da conferência falhou");
+      }
+    }
+
+
     // 1) Corte: tira só as frases marcadas, sem nova chamada ao modelo. A
     // reescrita pelo modelo parafraseava a mesma afirmação e o cliente era
     // transferido sem receber a parte certa da resposta. Duas rodadas no
@@ -2511,7 +2599,7 @@ export async function callV2LLM(args: {
       flags = still;
     }
     if (flags.length === 0) {
-      noteV2Fact("verification", { unsupported: firstLabels, rewritten: true, trimmed: removedTexts, forcedHandoff: false });
+      noteVerification({ unsupported: firstLabels, rewritten: true, trimmed: removedTexts, forcedHandoff: false });
       r.output = output;
       return;
     }
@@ -2526,7 +2614,8 @@ export async function callV2LLM(args: {
       "# REVISÃO",
       `Sua resposta anterior cita ${list}, que não aparece nos trechos da base, nas instruções nem na conversa. Tire essas afirmações da resposta e mantenha o resto como está: não as substitua por outra afirmação parecida, por uma generalidade ("pode variar", "depende do caso") nem por algo que também não esteja nas fontes. Use só nomes, passos e caminhos que estão nos trechos. Nome que o cliente citou e que não está nas fontes: não confirme que existe nem atribua a ele data, valor ou regra própria — dê a regra geral e diga que não consegue confirmar esse item. Não monte um passo a passo geral a partir do procedimento de outro serviço nem do que aparece numa imagem. Mantenha a resposta a cada pergunta da mensagem do cliente que tem fonte, o acolhimento e o próximo passo (a pergunta ou o pedido do fim); tirar uma frase não é motivo para deixar outra pergunta sem resposta; pergunta cuja resposta saiu ganha meia frase dizendo que não tem essa informação aqui, nunca fica em silêncio. Mantenha também o acolhimento, as frases do próprio atendimento ("anotei", "já está com a equipe", "te respondo por aqui"), o que as Regras globais escrevem literalmente (telefones, horários, frases entre aspas) e a pergunta ou o passo do fim. Se, sem essas afirmações, não sobra resposta ao que o cliente pediu, diga com naturalidade que não tem essa informação e diga o que as fontes mostram sobre o assunto (o cartão do produto, por exemplo). Transferir segue as instruções do agente: se elas mandam oferecer a equipe antes (perguntar se a pessoa quer que alguém continue), ofereça e não marque handoff; marque handoff=true só se as instruções mandam transferir, se a pessoa já pediu ou aceitou, ou se não há instrução sobre isso e ela precisa da informação para seguir. Nunca transfira por causa de preço de produto que está no cartão. Devolva o JSON completo no formato exigido.`,
     ].join("\n\n");
-    try {
+    // Com a nova tentativa da política já usada, a reescrita não roda (teto de custo).
+    if (policyRegenerations === 0) try {
       const res = await generateWithTools({
         model: args.config.model,
         apiKey: chatKey,
@@ -2586,17 +2675,17 @@ export async function callV2LLM(args: {
             );
             if (prescribed) {
               traceStep("verificação", `A reescrita apagou a resposta; sai a frase da configuração: "${prescribed}"`);
-              noteV2Fact("verification", { unsupported: labelsOf(flags), rewritten: true, forcedHandoff: false, prescribed: true });
+              noteVerification({ unsupported: labelsOf(flags), rewritten: true, forcedHandoff: false, prescribed: true });
               r.output = { ...output, reply: prescribed };
               return;
             }
             traceStep("verificação", "A reescrita apagou a resposta inteira — não pergunta de novo o que o cliente precisa");
-            noteV2Fact("verification", { unsupported: labelsOf(flags), rewritten: true, forcedHandoff: false, replyCleared: true });
+            noteVerification({ unsupported: labelsOf(flags), rewritten: true, forcedHandoff: false, replyCleared: true });
             r.output = { ...output, reply: "" };
             return;
           }
           traceStep("verificação", "Reescrita só com o material");
-          noteV2Fact("verification", { unsupported: labelsOf(flags), rewritten: true, forcedHandoff: false });
+          noteVerification({ unsupported: labelsOf(flags), rewritten: true, forcedHandoff: false });
           r.output = fixed;
           return;
         }
@@ -2620,7 +2709,7 @@ export async function callV2LLM(args: {
       const droppedAnswer = !kept || trimDroppedTheAnswer(userMessage, output.reply, kept);
       const reply = kept ? (droppedAnswer ? `${kept} ${unconfirmed}` : kept) : unconfirmed;
       traceStep("verificação", `A reescrita ainda cita ${list} — responde só com o que foi conferido${droppedAnswer ? " e diz que vai confirmar" : ""}, sem transferir`);
-      noteV2Fact("verification", { unsupported: labelsOf(flags), rewritten: true, trimmed: kept ? [] : undefined, forcedHandoff: false, answeredWithConfirmed: true, ...(kept ? {} : { onlyFallback: true }) });
+      noteVerification({ unsupported: labelsOf(flags), rewritten: true, trimmed: kept ? [] : undefined, forcedHandoff: false, answeredWithConfirmed: true, ...(kept ? {} : { onlyFallback: true }) });
       // Só a frase de "sem fonte": os anexos do material que a resposta
       // apresentava não acompanham (o motor também não põe o fecho).
       r.output = { ...output, reply, speech: undefined, ...(kept ? {} : { attachments: [] }) };
@@ -2635,7 +2724,7 @@ export async function callV2LLM(args: {
     traceStep("verificação", keptForHandoff
       ? "A reescrita ainda cita o que não está no material — sai só o que foi conferido e transfere"
       : "A reescrita ainda cita o que não está no material — transferindo só com o aviso");
-    noteV2Fact("verification", { unsupported: labelsOf(flags), rewritten: false, forcedHandoff: true });
+    noteVerification({ unsupported: labelsOf(flags), rewritten: false, forcedHandoff: true });
     noteV2Fact("handoffCause", "verification", { keepFirst: true });
     r.output = {
       ...output,
