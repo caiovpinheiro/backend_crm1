@@ -639,11 +639,14 @@ export async function runLaterEffects(args: {
         });
         tabulated = res.ok;
       }
-      // Cancela a espera na distribuição: sem isto a conversa encerrada reabriria sozinha.
-      await (prisma as any).distributionPending.updateMany({
-        where: { organizationId: args.organizationId, conversationId: args.conversationId, status: "PENDING" },
-        data: { status: "CANCELLED" },
-      });
+      // Cancela a espera na distribuição só se a conversa vai mesmo encerrar (tabulação aplicada);
+      // senão ela segue na fila e a distribuição precisa continuar valendo.
+      if (tabulated) {
+        await (prisma as any).distributionPending.updateMany({
+          where: { organizationId: args.organizationId, conversationId: args.conversationId, status: "PENDING" },
+          data: { status: "CANCELLED" },
+        });
+      }
       return { tabulated };
     }
     return {};
