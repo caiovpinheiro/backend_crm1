@@ -312,9 +312,9 @@ function contentWordsOf(folded: string): string[] {
 /** URLs escritas nas fontes (host em minúsculas, pathname sem barra final). */
 function sourceUrls(sources: string[]): { host: string; path: string; search: string }[] {
   const out: { host: string; path: string; search: string }[] = [];
-  for (const m of sources.join("\n").matchAll(/https?:\/\/[^\s"'<>)\]]+/gi)) {
+  for (const m of sources.join("\n").matchAll(/https?:\/\/[^\s"'<>)\]*`]+/gi)) {
     try {
-      const u = new URL(m[0].replace(/[.,;:!?]+$/, ""));
+      const u = new URL(m[0].replace(/[.,;:!?_~]+$/, ""));
       out.push({ host: u.hostname.toLowerCase(), path: u.pathname.replace(/\/+$/, ""), search: u.search });
     } catch {
       /* URL malformada nas fontes: ignora */
@@ -330,9 +330,9 @@ function sourceUrls(sources: string[]): { host: string; path: string; search: st
  */
 export function claimBackedByAllowedDomain(claim: string, allowedDomains: string[], sources: string[]): boolean {
   if (allowedDomains.length === 0) return false;
-  const urls = [...claim.matchAll(/https?:\/\/[^\s"'<>)\]]+/gi)].map((m) => m[0].replace(/[.,;:!?]+$/, ""));
+  const urls = [...claim.matchAll(/https?:\/\/[^\s"'<>)\]*`]+/gi)].map((m) => m[0].replace(/[.,;:!?_~]+$/, ""));
   if (urls.length === 0 || !urls.every((u) => isUrlAllowed(u, allowedDomains))) return false;
-  const rest = claim.replace(/https?:\/\/[^\s"'<>)\]]+/gi, " ").replace(/\s+/g, " ").trim();
+  const rest = claim.replace(/https?:\/\/[^\s"'<>)\]*`]+/gi, " ").replace(/\s+/g, " ").trim();
   // Resto com palavra de conteúdo, negação ou número: sempre conferido nas fontes.
   const folded = foldText(rest);
   const substantive = contentWordsOf(folded).length > 0 || /\b(nao|sem|nenhum|nenhuma|nunca|isent[oa]s?|gratuit[oa]s?|gratis)\b/.test(folded) || /\d/.test(folded);
