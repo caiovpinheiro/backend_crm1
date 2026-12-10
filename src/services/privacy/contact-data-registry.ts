@@ -217,11 +217,11 @@ export const CONTACT_DATA_REGISTRY: readonly RegistryEntry[] = [
     table: "deal_conversation_outcomes",
     origin: "prisma",
     category: "com_fk",
-    keys: { contactId: "cascade", conversationId: "cascade" },
+    keys: { contactId: "cascade", conversationId: "set_null" },
     dataClass: "operacional",
     deletion: "cascata",
     retention: { column: "createdAt", days: 730, status: "declarado" },
-    note: "Desfecho do negócio ligado à conversa: só ids, códigos, contadores e horários; nunca texto de cliente (a origem do contato é código normalizado, sem e-mail nem número, e só é gravada se o texto cru se repete em 5 ou mais contatos da org, para não carregar nome). Retenção padrão de 730 dias, configurável por DB_RETENTION_DEAL_OUTCOMES_DAYS.",
+    note: "Desfecho do negócio ligado à conversa: só ids, códigos, contadores e horários; nunca texto de cliente; a origem do contato (Contact.source) não é gravada, por poder conter nome. Retenção padrão de 730 dias, configurável por DB_RETENTION_DEAL_OUTCOMES_DAYS.",
   },
   {
     table: "whatsapp_call_events",

@@ -34,7 +34,6 @@ import {
   pickOutcomeConversation,
   type AttendantKind,
 } from "./classify";
-import { normalizeContactSource, SOURCE_MIN_CONTACTS } from "./source";
 import { dealOutcomeAttributionEnabled, dealOutcomeLookbackDays } from "./config";
 
 const log = getLogger("deal-outcome");
@@ -50,7 +49,7 @@ export type RecordDealOutcomeResult =
   | { recorded: false; reason: "disabled" | "deal_not_found" | "status_mismatch" | "duplicate" | "no_closed_at" | "error" };
 
 type Db = typeof prismaBase;
-/** De onde veio o id humano: event (MESSAGE_SENT da própria mensagem), assignee (responsável atual, só se for pessoa) ou null. */
+/** De onde veio o id humano: event (evento MESSAGE_SENT da própria mensagem), assignee (responsável atual, só se for pessoa) ou null. */
 type AttendantIdSource = "event" | "assignee" | null;
 
 /** Saída de chat visível: não privada, não nota/evento/reação, não falha. */
@@ -103,26 +102,9 @@ export async function recordDealOutcome(
     const lookbackDays = dealOutcomeLookbackDays(env);
     const orgId = deal.organizationId;
 
-    let contactSource: string | null = null;
     let conv: Awaited<ReturnType<typeof loadConversation>> = null;
     let reason: "open" | "closed_in_window" | "none" = "none";
     if (deal.contactId) {
-      const contact = await db.contact.findUnique({
-        where: { id: deal.contactId },
-        select: { source: true },
-      });
-      // Texto livre pode ter nome, e-mail ou telefone: só grava o código normalizado e só se o
-      // valor cru se repete em pelo menos SOURCE_MIN_CONTACTS contatos da org (origem de campanha,
-      // integração ou canal, nunca algo próprio de uma pessoa). Índice (organizationId, source).
-      const code = normalizeContactSource(contact?.source);
-      if (code && contact?.source) {
-        const same = await db.contact.findMany({
-          where: { organizationId: orgId, source: contact.source },
-          select: { id: true },
-          take: SOURCE_MIN_CONTACTS,
-        });
-        if (same.length >= SOURCE_MIN_CONTACTS) contactSource = code;
-      }
       const cutoff = new Date(outcomeAt.getTime() - lookbackDays * 86_400_000);
       const candidates = await db.conversation.findMany({
         where: {
@@ -233,7 +215,6 @@ export async function recordDealOutcome(
           outcome: input.outcome,
           outcomeAt,
           source: input.source ?? "status_changed",
-          contactSource,
           dealOwnerId: deal.ownerId,
           lookbackDays,
           linkReason: reason,

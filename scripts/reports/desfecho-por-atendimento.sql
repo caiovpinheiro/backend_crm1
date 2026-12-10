@@ -13,8 +13,9 @@
 --   - `attendance_kind`: ai_only, human_only, bot_only, ai_then_human, human_then_ai,
 --     mixed (conversa ligada) e none (sem saída de atendente). `unlinked` = o contato
 --     não tinha conversa aberta nem encerrada na janela `lookbackDays`.
---   - PAREADO: a comparação é sempre DENTRO da mesma org e da mesma origem do contato
---     (`contact_source`), nunca entre orgs. Use `n` para julgar: linha com n pequeno
+--   - PAREADO: a comparação é sempre DENTRO da mesma org e do mesmo canal da conversa
+--     (`channel`, código do canal; sem conversa = '(sem canal)'), nunca entre orgs. A origem do contato
+--     (Contact.source) não é gravada nem usada: texto livre pode ter nome de pessoa. Use `n` para julgar: linha com n pequeno
 --     não conclui nada (a coluna `enough` marca n >= min_n).
 --   - `source` (origem do fechamento): por padrão só decisões individuais (`status_changed`).
 --     `bulk` (rota/jobs em lote), `automation` (mark_deal_won/lost), `integration` (token da API
@@ -53,9 +54,9 @@ o AS (
    -- A origem vale para o ÚLTIMO desfecho do negócio (o que define o status atual).
    WHERE l."source" = ANY (p.sources)
 )
--- 1) Por org, origem do contato e resumo do atendimento.
+-- 1) Por org, canal e resumo do atendimento.
 SELECT o."organizationId"                                         AS organization_id,
-       COALESCE(o."contactSource", '(sem origem)')                AS contact_source,
+       COALESCE(o."conversationChannel", '(sem canal)')            AS channel,
        CASE WHEN o."conversationId" IS NULL THEN 'unlinked' ELSE o."attendanceKind" END AS attendance_kind,
        count(*) FILTER (WHERE o."outcome" = 'WON')::int           AS won,
        count(*) FILTER (WHERE o."outcome" = 'LOST')::int          AS lost,
@@ -92,9 +93,9 @@ o AS (
    -- A origem vale para o ÚLTIMO desfecho do negócio (o que define o status atual).
    WHERE l."source" = ANY (p.sources)
 )
--- 2) Por org, quem atendeu PRIMEIRO e quem atendeu POR ÚLTIMO (ai | human | bot | none).
+-- 2) Por org, canal, quem atendeu PRIMEIRO e quem atendeu POR ÚLTIMO (ai | human | bot | none).
 SELECT o."organizationId"                                         AS organization_id,
-       COALESCE(o."contactSource", '(sem origem)')                AS contact_source,
+       COALESCE(o."conversationChannel", '(sem canal)')            AS channel,
        o."firstAttendantKind"                                     AS first_attendant,
        o."lastAttendantKind"                                      AS last_attendant,
        count(*) FILTER (WHERE o."outcome" = 'WON')::int           AS won,

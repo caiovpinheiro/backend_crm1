@@ -7654,7 +7654,7 @@ model DealConversationOutcome {
   contactId             String?
   contact               Contact?      @relation(fields: [contactId], references: [id], onDelete: Cascade)
   conversationId        String?
-  conversation          Conversation? @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  conversation          Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
   pipelineId            String?
   stageId               String?
   dealRole              String?
@@ -7665,8 +7665,6 @@ model DealConversationOutcome {
   /// Código do ponto de escrita: status_changed (decisão individual), bulk (lote/job),
   /// automation (mark_deal_won/lost), update_deal, created_closed, automation_move_stage...
   source                String        @default("status_changed")
-  /// Origem do contato: código normalizado de Contact.source (sem texto livre, e-mail ou número) — par de comparação do relatório.
-  contactSource         String?
   dealOwnerId           String?
   /// Janela (dias) usada para achar a conversa encerrada.
   lookbackDays          Int
@@ -7684,7 +7682,7 @@ model DealConversationOutcome {
   firstAttendantKind    String        @default("none")
   /// Agente de IA (User.id do tipo AI) ou usuário (pessoa); null para robô/ninguém.
   firstAttendantId      String?
-  /// De onde veio o id humano: message | event | assignee | null (sem vínculo confiável).
+  /// De onde veio o id humano: event | assignee | null (sem vínculo confiável).
   firstAttendantIdSource String?
   firstAttendantAt      DateTime?
   lastAttendantKind     String        @default("none")

@@ -74,12 +74,9 @@ CTE `params`. A comparação é sempre dentro da mesma org e origem. É correla�
 
 ## Privacidade
 
-- `contactSource` não guarda o texto de `Contact.source` (já veio com e-mail dentro de parênteses e pode ter nome de
-  pessoa, ex.: "Indicação de <nome>"). Grava só um código normalizado (minúsculas, sem acento, `a-z0-9_`, até 40
-  caracteres); some o trecho entre parênteses/colchetes e grava nulo se sobrar `@`, sequência de 4+ dígitos ou texto de
-  mais de 5 palavras (`normalizeContactSource`). O filtro de texto NÃO reconhece nome; a garantia vem da regra de
-  repetição: o código só é gravado se o valor cru de `Contact.source` se repete em pelo menos 5 contatos da mesma org
-  (`SOURCE_MIN_CONTACTS`, índice `(organizationId, source)`). Origem rara fica nula.
+- A origem do contato (`Contact.source`) NÃO é gravada nem consultada: é texto livre e já veio com e-mail e nome de
+  pessoa (ex.: "Indicação de <nome>"). Nenhum filtro de texto ou regra de repetição garante anonimato, então não há
+  coluna `contactSource`. O relatório compara por org, atendente, `source` do evento e `conversationChannel` (código).
 - Nenhuma coluna da tabela guarda nome, telefone, e-mail ou texto de mensagem. Registro: `contact-data-registry.ts`
-  (`deal_conversation_outcomes`: ids, códigos, contadores e horários; apaga em cascata com o contato; retenção 730 dias).
+  (`deal_conversation_outcomes`: ids, códigos, contadores e horários; apaga em cascata com o contato; a exclusão da conversa mantém a linha (FK `ON DELETE SET NULL`, `conversationId` vira nulo); retenção 730 dias).
 - Mesclar contatos e corrigir contato LID (Baileys) movem as linhas para o contato que fica.

@@ -35,10 +35,6 @@ function fakeDb(over: Record<string, unknown> = {}) {
         stage: { pipelineId: "pl1" },
       }),
     },
-    contact: {
-      findUnique: vi.fn().mockResolvedValue({ source: "site" }),
-      findMany: vi.fn().mockResolvedValue([{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }, { id: "e" }]),
-    },
     user: { findFirst: vi.fn().mockResolvedValue({ id: "u2" }) },
     conversation: {
       findMany: vi.fn().mockResolvedValue([
@@ -106,7 +102,6 @@ describe("recordDealOutcome", () => {
       conversationId: "cv1",
       outcome: "WON",
       outcomeAt: T,
-      contactSource: "site",
       lookbackDays: 14,
       linkReason: "closed_in_window",
       firstAttendantKind: "ai",
@@ -164,17 +159,6 @@ describe("recordDealOutcome", () => {
     });
   });
 
-  it("contactSource: origem rara (só 1 contato) fica nula, mesmo parecendo código", async () => {
-    const { db, create } = fakeDb({
-      contact: {
-        findUnique: vi.fn().mockResolvedValue({ source: "Indicacao de Fulano Silva" }),
-        findMany: vi.fn().mockResolvedValue([{ id: "a" }]),
-      },
-    });
-    await recordDealOutcome({ dealId: "d1", outcome: "WON" }, db, {} as NodeJS.ProcessEnv);
-    expect(create.mock.calls[0][0].data[0].contactSource).toBeNull();
-  });
-
   it("último atendente: responsável que é agente de IA não vira id do humano", async () => {
     const { db, create } = fakeDb({
       message: {
@@ -193,22 +177,11 @@ describe("recordDealOutcome", () => {
     expect(q).toContain('"type":"HUMAN"');
   });
 
-  it("contactSource grava só código normalizado, nunca e-mail ou número", async () => {
-    for (const raw of [
-      "Integração X - disparador (fulano@exemplo.test)",
-      "lead 5511999990000",
-    ]) {
-      const { db, create } = fakeDb({
-        contact: {
-          findUnique: vi.fn().mockResolvedValue({ source: raw }),
-          findMany: vi.fn().mockResolvedValue([{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }, { id: "e" }]),
-        },
-      });
-      await recordDealOutcome({ dealId: "d1", outcome: "WON" }, db, {} as NodeJS.ProcessEnv);
-      const v = create.mock.calls[0][0].data[0].contactSource;
-      expect(v === null || /^[a-z0-9_]+$/.test(v)).toBe(true);
-      expect(String(v)).not.toMatch(/@|\d{4}/);
-    }
+  it("não lê nem grava Contact.source (pode ter nome de pessoa)", async () => {
+    const { db, raw, create } = fakeDb();
+    await recordDealOutcome({ dealId: "d1", outcome: "WON" }, db, {} as NodeJS.ProcessEnv);
+    expect(JSON.stringify(create.mock.calls[0][0].data[0])).not.toContain("contactSource");
+    expect((raw as any).contact).toBeUndefined();
   });
 
   it("nunca lê texto: nenhuma consulta seleciona content/nome/telefone", async () => {
@@ -216,7 +189,6 @@ describe("recordDealOutcome", () => {
     await recordDealOutcome({ dealId: "d1", outcome: "WON" }, db, {} as NodeJS.ProcessEnv);
     const selects = JSON.stringify([
       (raw as any).deal.findUnique.mock.calls,
-      (raw as any).contact.findUnique.mock.calls,
       (raw as any).conversation.findMany.mock.calls,
       (raw as any).conversation.findFirst.mock.calls,
       (raw as any).message.findFirst.mock.calls,

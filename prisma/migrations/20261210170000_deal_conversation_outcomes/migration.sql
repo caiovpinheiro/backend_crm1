@@ -10,7 +10,8 @@
 --
 -- Retenção: DB_RETENTION_DEAL_OUTCOMES_DAYS (padrão 730) em
 -- src/services/db-retention.ts, que exige o índice em "createdAt".
--- Exclusão do negócio/contato/conversa: cascata pelas FKs.
+-- Exclusão do negócio/contato: cascata pelas FKs. Exclusão da conversa: ON DELETE SET NULL
+-- (o desfecho é mantido, só perde o vínculo com a conversa).
 --
 -- As 4 FKs (org, negócio, contato, conversa) tomam trava curta de SHARE ROW
 -- EXCLUSIVE nas tabelas referenciadas ao serem criadas (tabela nova, sem varredura).
@@ -29,7 +30,6 @@ CREATE TABLE IF NOT EXISTS "deal_conversation_outcomes" (
   "outcome" TEXT NOT NULL,
   "outcomeAt" TIMESTAMP(3) NOT NULL,
   "source" TEXT NOT NULL DEFAULT 'status_changed',
-  "contactSource" TEXT,
   "dealOwnerId" TEXT,
   "lookbackDays" INTEGER NOT NULL,
   "linkReason" TEXT NOT NULL,
@@ -89,6 +89,6 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'deal_conversation_outcomes_conversationId_fkey') THEN
     ALTER TABLE "deal_conversation_outcomes"
       ADD CONSTRAINT "deal_conversation_outcomes_conversationId_fkey"
-      FOREIGN KEY ("conversationId") REFERENCES "conversations"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+      FOREIGN KEY ("conversationId") REFERENCES "conversations"("id") ON DELETE SET NULL ON UPDATE CASCADE;
   END IF;
 END$$;

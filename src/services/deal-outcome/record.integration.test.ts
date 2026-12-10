@@ -118,7 +118,6 @@ describe.skipIf(!LOCAL)("desfecho ligado à conversa (Postgres local de teste)",
       organizationId: w.orgId,
       contactId: w.contactId,
       conversationId: c.id,
-      contactSource: null, // "site" tem só 1 contato na org: abaixo do mínimo de repetição
       linkReason: "closed_in_window",
       firstAttendantKind: "ai",
       firstAttendantId: w.aiId,
