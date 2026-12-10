@@ -53,6 +53,7 @@ import {
   fingerprintMetaBody,
   guardedOutboundSend,
   isOutboundGuardBlockedError,
+  noteInboundFromContact,
   OutboundGuardBlockedError,
   parseOutboundGuardConfig,
   reserveOutbound,
@@ -289,6 +290,8 @@ describe("falha do Redis", () => {
       release: async () => undefined,
       slide: async () => true,
       record: async () => [],
+      get: async () => null,
+      bump: async () => 1,
     });
     const { sent, send } = makeSender();
     await send("org-1", "AI", "5511900000050", "oi");
@@ -411,6 +414,53 @@ describe("falso disparo: tráfego legítimo não retém nem aciona o disjuntor",
     await p("b");
     await expect(p("c")).rejects.toMatchObject({ reason: "proactive_cap" });
     expect(sent).toHaveLength(2);
+  });
+});
+
+describe("disjuntor conta teto no escopo proativo (laço de texto variável)", () => {
+  it("inatividade com texto diferente a cada passada: teto proativo em 10 conversas aciona o disjuntor", async () => {
+    const { send } = makeSender();
+    for (let c = 0; c < 10; c++) {
+      const to = `55119600000${String(c).padStart(2, "0")}`;
+      for (let i = 1; i <= 3; i++) {
+        await withProactiveSendScope("inactivity", () => send("org-1", "SYSTEM", to, `texto de LLM ${c}-${i}`), "org-1").catch(() => undefined);
+      }
+    }
+    expect(h.audits).toHaveLength(1);
+    expect(h.push).toHaveBeenCalledTimes(1);
+  });
+
+  it("origem proativa sem teto proativo (agent_flow): teto por conversa dentro do escopo também conta", async () => {
+    const { send } = makeSender();
+    for (let c = 0; c < 10; c++) {
+      const to = `55119700000${String(c).padStart(2, "0")}`;
+      for (let i = 1; i <= 8; i++) {
+        await withProactiveSendScope("agent_flow", () => send("org-1", "AI", to, `v${c}-${i}`), "org-1").catch(() => undefined);
+      }
+    }
+    expect(h.audits).toHaveLength(1);
+  });
+});
+
+describe("época do contato (mensagem recebida zera a duplicata)", () => {
+  it("menu reenviado depois que o contato respondeu sai; sem resposta continua retido", async () => {
+    const { sent, send } = makeSender();
+    await send("org-1", "AUTOMATION", "5511980000001", "Escolha uma opção");
+    await expect(send("org-1", "AUTOMATION", "5511980000001", "Escolha uma opção")).rejects.toMatchObject({ reason: "duplicate" });
+    await noteInboundFromContact({ organizationId: "org-1", recipients: ["+55 (11) 98000-0001"] });
+    await send("org-1", "AUTOMATION", "5511980000001", "Escolha uma opção");
+    expect(sent).toHaveLength(2);
+    await expect(send("org-1", "AUTOMATION", "5511980000001", "Escolha uma opção")).rejects.toMatchObject({ reason: "duplicate" });
+  });
+
+  it("não afeta outra conversa nem outra org, e não zera o teto por conversa", async () => {
+    const { send } = makeSender();
+    await send("org-1", "AUTOMATION", "5511980000002", "oi");
+    await noteInboundFromContact({ organizationId: "org-1", recipients: ["5511980000003"] });
+    await expect(send("org-1", "AUTOMATION", "5511980000002", "oi")).rejects.toMatchObject({ reason: "duplicate" });
+    await noteInboundFromContact({ organizationId: "org-1", recipients: ["5511980000002"] });
+    for (let i = 0; i < 5; i++) await send("org-1", "AUTOMATION", "5511980000002", `x${i}`);
+    await expect(send("org-1", "AUTOMATION", "5511980000002", "y")).rejects.toMatchObject({ reason: "conversation_cap" });
   });
 });
 

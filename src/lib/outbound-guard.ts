@@ -12,13 +12,13 @@
  *
  * Três camadas, nesta ordem, para cada envio não humano:
  * 1. Duplicata: mesma org + destinatário/canal + conteúdo normalizado dentro
- *    de uma janela (padrão 10 min). Reserva atômica (Redis SET NX) ANTES de
+ *    de uma janela (padrão 10 min), zerada quando o contato escreve (época). Reserva atômica (Redis SET NX) ANTES de
  *    enviar; se o envio falha de vez, a chave é liberada.
  * 2. Teto por conversa: no máximo N por janela (padrão 6 em 60 s) e, para
  *    envio proativo (escopo do E0.1), 2 a cada 10 min, só nas origens que repetem lembrete (inatividade, agenda). Janela deslizante,
  *    atômica entre réplicas.
- * 3. Disjuntor por org (`outbound-guard-breaker`): bloqueios de DUPLICATA demais
- *    (em muitas conversas) aciona o kill switch de envio proativo da org. Nunca religa sozinho.
+ * 3. Disjuntor por org (`outbound-guard-breaker`): bloqueios demais (duplicata,
+ *    teto proativo e teto por conversa no escopo proativo) em muitas conversas aciona o kill switch de envio proativo da org. Nunca religa sozinho.
  *
  * Bloqueio = retenção registrada, nunca falha que gere retry: o erro é terminal
  * para o BullMQ (`name` "UnrecoverableError", sem nova tentativa) e a mensagem fica com
@@ -185,11 +185,16 @@ export interface GuardStore {
   slide(key: string, nowMs: number, windowMs: number, max: number): Promise<boolean>;
   /** Registra `member` na janela e devolve os membros dela (até `limit`). */
   record(key: string, member: string, nowMs: number, windowMs: number, limit: number): Promise<string[]>;
+  /** Lê um contador simples (null = ausente). */
+  get(key: string): Promise<string | null>;
+  /** Incrementa um contador com TTL e devolve o novo valor. */
+  bump(key: string, ttlSec: number): Promise<number>;
 }
 
 export function createMemoryGuardStore(now: () => number = () => Date.now()): GuardStore {
   const claims = new Map<string, number>();
   const windows = new Map<string, Array<{ at: number; member: string }>>();
+  const counters = new Map<string, { n: number; exp: number }>();
   const prune = (arr: Array<{ at: number; member: string }>, nowMs: number, windowMs: number) =>
     arr.filter((e) => e.at > nowMs - windowMs);
   return {
@@ -220,6 +225,18 @@ export function createMemoryGuardStore(now: () => number = () => Date.now()): Gu
       arr.push({ at: nowMs, member });
       windows.set(key, arr);
       return arr.slice(-limit).map((e) => e.member);
+    },
+    async get(key) {
+      const c = counters.get(key);
+      return c && c.exp > now() ? String(c.n) : null;
+    },
+    async bump(key, ttlSec) {
+      const t = now();
+      const c = counters.get(key);
+      const n = (c && c.exp > t ? c.n : 0) + 1;
+      counters.set(key, { n, exp: t + ttlSec * 1000 });
+      if (counters.size > 5_000) for (const [k, e] of counters) if (e.exp <= t) counters.delete(k);
+      return n;
     },
   };
 }
@@ -268,6 +285,14 @@ function createRedisGuardStore(client: RedisLike): GuardStore {
         .exec();
       const range = res?.[3]?.[1];
       return Array.isArray(range) ? range.map((m) => String(m).split("|").slice(1).join("|")) : [];
+    },
+    async get(key) {
+      return client.get(KEY_PREFIX + key);
+    },
+    async bump(key, ttlSec) {
+      const k = KEY_PREFIX + key;
+      const res = await client.multi().incr(k).expire(k, ttlSec).exec();
+      return Number(res?.[0]?.[1] ?? 0);
     },
   };
 }
@@ -360,6 +385,44 @@ function digits(s: unknown): string {
 }
 
 export type OutboundFingerprint = { recipient: string; hash: string };
+
+/** Época do contato vive o bastante para cobrir a maior janela de duplicata. */
+const EPOCH_TTL_SEC = 2 * 86_400;
+
+/** Telefone vira só dígitos; id opaco (PSID, conversa) só perde espaços. */
+function epochRecipient(r: string): string {
+  const t = String(r ?? "").trim();
+  return /^[\d+\s()-]+$/.test(t) ? t.replace(/\D/g, "") : t;
+}
+
+function epochKey(ns: string, recipient: string): string {
+  return `e:${ns}:${sha(epochRecipient(recipient)).slice(0, 32)}`;
+}
+
+/**
+ * Chegou mensagem do CONTATO: a conversa andou, então o que o bot disser a
+ * seguir (menu reenviado após opção inválida, "Ok" duas vezes) não é rajada.
+ * Incrementa a "época" do destinatário, que entra no hash de duplicata. Não
+ * zera teto nem disjuntor. Nunca lança (falha abre).
+ */
+export async function noteInboundFromContact(input: {
+  organizationId: string | null | undefined;
+  recipients: Array<string | null | undefined>;
+}): Promise<void> {
+  try {
+    if (isOutboundGuardDisabledByEnv()) return;
+    const ns = input.organizationId ?? "_sem_org";
+    const seen = new Set<string>();
+    for (const r of input.recipients) {
+      const rec = r ? epochRecipient(r) : "";
+      if (!rec || seen.has(rec)) continue;
+      seen.add(rec);
+      await guardStoreOp("epoch_bump", (st) => st.bump(epochKey(ns, rec), EPOCH_TTL_SEC));
+    }
+  } catch {
+    // Trava auxiliar: falha aqui só deixa a duplicata mais estrita, nunca derruba o inbound.
+  }
+}
 
 /**
  * Corpo JSON do Graph `/messages` (Cloud API). `null` = não é mensagem de
@@ -477,12 +540,14 @@ export async function reserveOutbound(input: {
 
     const ns = orgId ?? "_sem_org";
     const subject = sha(`${input.channelKey}\0${input.fingerprint.recipient}`).slice(0, 32);
-    const dupKey = `d:${ns}:${subject}:${input.fingerprint.hash.slice(0, 40)}`;
+    // Época do contato: mensagem dele no meio zera a duplicata (1 GET a mais).
+    const epoch = (await guardStoreOp("epoch_get", (s) => s.get(epochKey(ns, input.fingerprint!.recipient)))) ?? "0";
+    const dupKey = `d:${ns}:${subject}:${epoch}:${input.fingerprint.hash.slice(0, 40)}`;
     const origin = resolveOutboundOrigin();
 
     const claimed = await guardStoreOp("claim", (s) => s.claim(dupKey, cfg.dupWindowSec));
     if (!claimed) {
-      return await block("duplicate", { orgId, subject, origin, point: input.point, cfg });
+      return await block("duplicate", { orgId, subject, origin, point: input.point, cfg, proactive: !!proactive });
     }
     const undo = () => guardStoreOp("release", (s) => s.release(dupKey)).catch(() => undefined);
     const now = Date.now();
@@ -493,13 +558,13 @@ export async function reserveOutbound(input: {
         );
         if (!ok) {
           await undo();
-          return await block("proactive_cap", { orgId, subject, origin, point: input.point, cfg });
+          return await block("proactive_cap", { orgId, subject, origin, point: input.point, cfg, proactive: !!proactive });
         }
       }
       const ok = await guardStoreOp("slide", (s) => s.slide(`cc:${ns}:${subject}`, now, cfg.convWindowSec * 1000, cfg.convMax));
       if (!ok) {
         await undo();
-        return await block("conversation_cap", { orgId, subject, origin, point: input.point, cfg });
+        return await block("conversation_cap", { orgId, subject, origin, point: input.point, cfg, proactive: !!proactive });
       }
     } catch (err) {
       if (!isOutboundGuardBlockedError(err)) await undo();
@@ -524,7 +589,7 @@ export async function reserveOutbound(input: {
 
 async function block(
   reason: OutboundGuardReason,
-  ctx: { orgId: string | null; subject: string; origin: string; point: OutboundPoint; cfg: OutboundGuardConfig },
+  ctx: { orgId: string | null; subject: string; origin: string; point: OutboundPoint; cfg: OutboundGuardConfig; proactive: boolean },
 ): Promise<never> {
   const metric = reason === "duplicate" ? "outbound_guard.bloqueio_duplicata" : "outbound_guard.bloqueio_teto";
   log.warn(
@@ -532,9 +597,12 @@ async function block(
     `[outbound-guard] ${reason === "duplicate" ? "bloqueio_duplicata" : "bloqueio_teto"}: envio retido, não enviado`,
   );
   countMetric(metric, `${ctx.orgId ?? "_sem_org"}:${ctx.origin}`);
-  // Disjuntor conta só duplicata (assinatura da rajada). Teto retém tráfego
-  // legítimo e não pode virar kill switch da org inteira.
-  if (ctx.orgId && reason === "duplicate") {
+  // Disjuntor conta duplicata e teto proativo (laço com texto variável não gera
+  // duplicata) e o teto por conversa DENTRO do escopo proativo. Teto por conversa
+  // em resposta a mensagem recebida fica fora: retém tráfego legítimo e não pode
+  // virar kill switch da org inteira.
+  const countsForBreaker = reason === "duplicate" || reason === "proactive_cap" || (reason === "conversation_cap" && ctx.proactive);
+  if (ctx.orgId && countsForBreaker) {
     try {
       const { registerOutboundBlock } = await import("@/lib/outbound-guard-breaker");
       await registerOutboundBlock({ orgId: ctx.orgId, subject: ctx.subject, reason, origin: ctx.origin, cfg: ctx.cfg });

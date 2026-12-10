@@ -175,6 +175,7 @@ import {
 } from "@/services/whatsapp-conversation";
 import { activeConversationOnAccountWhere } from "@/services/conversations";
 import { noteMessageChange, noteMessageRowChange } from "@/lib/cache/message-versions";
+import { isOutboundGuardBlockedError } from "@/lib/outbound-guard-scope";
 import { isWebchatChannelRef, isWebchatConversation } from "@/lib/webchat/outbound-guard";
 import { webhookHeaderEntries } from "@/lib/webhook-headers";
 
@@ -6664,6 +6665,22 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
       const msg = err instanceof Error ? err.message : String(err);
       log.error(`[${traceId}] Falha no step "${step.type}":`, msg);
 
+      if (isOutboundGuardBlockedError(err)) {
+        // Trava de última milha: retenção, não falha de envio. Sem ramo de
+        // falha e sem contar erro; o fluxo termina e libera o contato.
+        await logStep({
+          automationId,
+          contactId: rt.contactId,
+          dealId: rt.dealId,
+          stepId: step.id,
+          stepType: step.type,
+          status: "SKIPPED",
+          message: `${stepLabel} — ${msg}`,
+          payload: cleanConfig,
+        });
+        break;
+      }
+
       const sendFail =
         META_SEND_FAILURE_STEP_TYPES.has(step.type) ? classifyMetaSendFailure(err) : null;
       const failureGoto = sendFail ? resolveFailureGotoStepId(stepConfig) : null;
@@ -7117,6 +7134,18 @@ export async function continueFromStep(
       // falhar, então conta como "falou" (legado: a mensagem não é devolvida).
       if (!SILENT_STEP_TYPES.has(step.type)) contTalked = true;
       const msg = err instanceof Error ? err.message : String(err);
+      if (isOutboundGuardBlockedError(err)) {
+        await logStep({
+          automationId,
+          contactId,
+          dealId: deal?.id,
+          stepId: step.id,
+          stepType: step.type,
+          status: "SKIPPED",
+          message: `${stepLabel} — ${msg}`,
+        });
+        break;
+      }
       const baseCfgForFail = step.config as Record<string, unknown>;
       const sendFail =
         META_SEND_FAILURE_STEP_TYPES.has(step.type) ? classifyMetaSendFailure(err) : null;

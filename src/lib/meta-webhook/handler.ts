@@ -29,6 +29,7 @@ import {
   wrapChannelLookup,
 } from "@/lib/cache/keys";
 import { touchInbound, warnTouchInboundFailed } from "@/lib/conversation-inbound";
+import { noteInboundFromContact } from "@/lib/outbound-guard";
 import {
   isListChatMessage,
   touchConversationLastMessageAt,
@@ -3726,6 +3727,8 @@ export async function processMetaWebhookPayload(
                 channel: "whatsapp",
               }),
             );
+            // Contato falou: zera a trava de duplicata da conversa (época).
+            await noteInboundFromContact({ organizationId: conversation.organizationId, recipients: [from, fromUserId] });
 
             try {
               publishNewMessage({

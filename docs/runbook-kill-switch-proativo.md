@@ -76,16 +76,16 @@ Reverter o código reabre o P0-3. Não é rollback seguro.
 3. Reverter o código só com **ordem expressa do dono**, depois de conter pelas alavancas antigas (exigem reinício): pausar campanhas, `AI_V2_AGENDA_WORKER=0`, `AI_AGENT_INACTIVITY_WORKER=0`, `SCHEDULED_MESSAGES_WORKER=0`, desativar automações proativas e tokens de API da org.
 
 ## 7. Trava de última milha contra rajada (incidente de 10/12)
-Defesa independente de quem gerou o envio (lembrete, agenda, automação, campanha, IA, retry de fila). Fica nos mesmos pontos do kill switch: Graph/Meta (`meta-whatsapp/client.ts`), Messenger/Instagram (`meta-messaging/client.ts`), Baileys (`baileys-session.ts`) e resposta de agente no webchat. **Só envio não humano**: ator HUMAN e job de fila carimbado `outboundSender: human` ficam fora. Código: `src/lib/outbound-guard.ts` (+ `outbound-guard-scope.ts`, `outbound-guard-breaker.ts`).
+Defesa independente de quem gerou o envio (lembrete, agenda, automação, campanha, IA, retry de fila). Fica nos mesmos pontos do kill switch: Graph/Meta (`meta-whatsapp/client.ts`), Messenger/Instagram (`meta-messaging/client.ts`), Baileys (`baileys-session.ts`) resposta de agente no webchat e e-mail SMTP ao contato (`sendSmtpMail`). **Só envio não humano**: ator HUMAN e job de fila carimbado `outboundSender: human` ficam fora. Código: `src/lib/outbound-guard.ts` (+ `outbound-guard-scope.ts`, `outbound-guard-breaker.ts`).
 
 **Ligada por padrão, de propósito (pedido do dono): é trava de segurança.** Desligar é exceção e fica registrada.
 
 | Camada | Padrão | Retenção |
 |---|---|---|
-| Duplicata | mesma org + canal/destinatário + conteúdo normalizado (texto; modelo = nome+parâmetros; mídia = id/url) em 10 min | `failed` com `sendError` "Retida pela trava de envio…", log `bloqueio_duplicata` |
+| Duplicata | mesma org + canal/destinatário + conteúdo normalizado (texto; modelo = nome+parâmetros; mídia = id/url) em 10 min. **Zera quando o contato escreve** (época do destinatário, incrementada no inbound de WhatsApp Meta, Baileys, Messenger/Instagram e webchat): menu reenviado após opção inválida ou "Ok" repetido numa conversa ativa não é retido | `failed` com `sendError` "Retida pela trava de envio…", log `bloqueio_duplicata` |
 | Teto por conversa | 6 mensagens não humanas em 60 s | log `bloqueio_teto` |
-| Teto proativo | 2 por conversa em 10 min (escopo proativo do E0.1) | idem |
-| Disjuntor por org | 20 bloqueios em 5 min **ou** 10 conversas distintas | aciona `proactive.sendsStopped` (mesma gravação da rota, trilha em `audit_logs` com autor "sistema — disjuntor automático", validade de retenção 1 h), avisa administradores (push + e-mail), **uma vez por rajada**. Nunca religa: retomar é `PUT /api/settings/proactive-sends` por pessoa |
+| Teto proativo | 2 por conversa em 10 min, **só nas origens `inactivity` e `agenda`** (as que repetem lembrete). Automação, `agent_flow`, `agent_template`, `scheduled_message`, grupo, stakeholder e API externa enviam legitimamente mais de 2 ao mesmo destino: para elas valem duplicata e teto por conversa | idem |
+| Disjuntor por org | 20 bloqueios em 5 min **ou** 10 conversas distintas. Contam: duplicata, teto proativo e teto por conversa **dentro do escopo proativo** (pega laço de texto variável, que nunca gera duplicata). **Não contam** o teto por conversa em resposta a mensagem recebida (fora do escopo proativo) | aciona `proactive.sendsStopped` (mesma gravação da rota, trilha em `audit_logs` com autor "sistema — disjuntor automático", validade de retenção 1 h), avisa administradores (push + e-mail), **uma vez por rajada**. Nunca religa: retomar é `PUT /api/settings/proactive-sends` por pessoa |
 
 Retido **nunca** é reenviado depois nem repetido pela fila (erro terminal `UnrecoverableError`); a bolha fica `failed` com o motivo e a conversa não ganha marca de erro. Reserva de duplicata antes de enviar (Redis `SET NX`); envio que falha de vez libera a chave.
 
@@ -96,4 +96,6 @@ Retido **nunca** é reenviado depois nem repetido pela fila (erro terminal `Unre
 
 Métricas (`crm_errors_total`, `scope`, `kind="<org>:<origem>"`): `outbound_guard.bloqueio_duplicata`, `outbound_guard.bloqueio_teto`, `outbound_guard.disjuntor_acionado`, `outbound_guard.redis_falha`, `outbound_guard.falha_interna`.
 
-Fora da trava (decisão registrada): e-mail (SMTP/Mailjet), reação/leitura/"digitando", resposta humana. Mensagem agendada por pessoa roda como sistema + escopo proativo: vale o teto proativo (2 por conversa em 10 min).
+Fora da trava (decisão registrada): e-mail da plataforma (convite, senha; `mail/transport`), reação/leitura/"digitando", resposta humana. E-mail SMTP ao contato **está** na trava (duplicata e teto). Mensagem agendada por pessoa roda como sistema + escopo proativo, mas `scheduled_message` **não** entra no teto proativo: vale duplicata, teto por conversa e, por ser escopo proativo, o disjuntor.
+
+Na automação, envio retido pela trava vira passo `SKIPPED` (não `FAILED`, sem ramo de falha): o fluxo termina e libera o contato.
