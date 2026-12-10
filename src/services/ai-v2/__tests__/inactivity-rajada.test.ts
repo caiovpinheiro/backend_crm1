@@ -30,6 +30,12 @@ mocks.executeRaw = async (sql: string, ...p: unknown[]): Promise<number> => {
   return 1;
 };
 
+const claimed = vi.hoisted(() => new Set<string>());
+vi.mock("@/lib/cache", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/cache")>()),
+  // Cache compartilhado simulado (SET NX): vale entre "réplicas" (módulos recarregados).
+  tryClaim: async (k: string) => (claimed.has(k) ? false : (claimed.add(k), true)),
+}));
 vi.mock("@/services/ai/agent-key", () => ({ tryGetAgentApiKey: async () => "k" }));
 vi.mock("@/services/ai/provider", () => ({ generateWithTools: async () => ({ text: "" }) }));
 vi.mock("@/lib/prisma-base", () => ({ prismaBase: { $queryRawUnsafe: mocks.queryRaw, $executeRawUnsafe: (sql: string, ...p: unknown[]) => mocks.executeRaw(sql, ...p), organizationSetting: { findFirst: async () => null } } }));
@@ -64,6 +70,7 @@ const closeRow = (over: Record<string, unknown> = {}) => row({ last_out_at: minu
 
 describe("rajada de lembrete (incidente 10/12)", () => {
   beforeEach(() => {
+    claimed.clear();
     vi.clearAllMocks();
     mocks.state.clear();
     mocks.send.mockImplementation(async () => { await sleep(50); return { sent: true }; });
@@ -118,6 +125,23 @@ describe("rajada de lembrete (incidente 10/12)", () => {
     mocks.send.mockRejectedValue(new Error("meta fora"));
     mocks.queryRaw.mockImplementation(async () => [row({ idle_follow_up: mocks.state.get("conv-1") ?? null })]);
     await processIdleV2(NOW);
+    await processIdleV2(NOW);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("conversa SEM estado, duas instâncias do módulo (réplicas): 1 envio", async () => {
+    mocks.queryRaw.mockResolvedValue([row({ has_state: false })]);
+    await processIdleV2(NOW);
+    vi.resetModules();
+    // Segunda "réplica": módulo novo, mesmo cache compartilhado (Redis simulado).
+    const { processIdleV2: second } = await import("../inactivity");
+    await second(NOW);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("JSON null em idleFollowUp é reservável", async () => {
+    mocks.state.set("conv-1", null);
+    mocks.queryRaw.mockResolvedValue([row({ idle_follow_up: null })]);
     await processIdleV2(NOW);
     expect(mocks.send).toHaveBeenCalledTimes(1);
   });

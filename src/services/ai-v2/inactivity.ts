@@ -227,6 +227,7 @@ type IdleClaim = { at: string; token: string; step: string };
 
 /** Reserva sem desfecho (envio falhou ou ainda em andamento): só reabre depois disto. */
 const CLAIM_RETRY_MS = 5 * MINUTE;
+const NO_STATE_CLAIM_TTL_SEC = 600;
 
 /** Conversas com envio em andamento neste processo (cobre conversa sem estado gravado). */
 const inFlightConversations = new Set<string>();
@@ -557,7 +558,8 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
       }
     }
     // Reserva sem desfecho recente (envio em andamento em outra passada, ou que
-    // falhou): não repete em rajada; no máximo uma nova tentativa depois do prazo.
+    // falhou): não repete em rajada; nova tentativa a cada 5 min, sem limite de
+    // tentativas (sent:false = nada saiu, então não duplica mensagem ao cliente).
     const pendingClaim = row.idle_follow_up?.claim;
     if (pendingClaim?.at && Date.now() - new Date(pendingClaim.at).getTime() < CLAIM_RETRY_MS) continue;
     // Uma conversa por vez neste processo e reserva atômica no banco ANTES de
@@ -717,12 +719,19 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
 /**
  * Reserva atômica (compare-and-set): grava a reserva só se `idleFollowUp`
  * ainda é o que a passada leu. Retorna true só para quem ganhou (1 linha).
- * Conversa sem estado gravado não tem onde reservar: vale só a guarda em
- * memória do processo (a passada única do worker cobre o resto).
+ * Conversa sem estado gravado reserva no cache compartilhado (SET NX) por
+ * conversa + última mensagem de saída + etapa.
  */
 async function reserveIdleSend(row: IdleRow, step: string, now: Date): Promise<{ ok: boolean; prev: unknown; claimed: unknown }> {
   const prev = row.idle_follow_up ?? null;
-  if (!row.has_state) return { ok: true, prev, claimed: null };
+  if (!row.has_state) {
+    // Sem estado gravado não há onde reservar no banco: reserva por conversa e
+    // pela última mensagem de saída no cache compartilhado (SET NX), valendo
+    // entre processos/réplicas. Sem Redis cai na memória do processo.
+    const { tryClaim } = await import("@/lib/cache");
+    const key = `ai-v2:idle-send:${row.conversation_id}:${new Date(row.last_out_at).toISOString()}:${step}`;
+    return { ok: await tryClaim(key, NO_STATE_CLAIM_TTL_SEC, "1"), prev, claimed: null };
+  }
   if (!db.$executeRawUnsafe) return { ok: false, prev, claimed: null };
   const claimed = { ...(prev ?? {}), claim: { at: new Date().toISOString(), token: `${now.getTime()}-${Math.random().toString(36).slice(2)}`, step } };
   try {
@@ -731,7 +740,7 @@ async function reserveIdleSend(row: IdleRow, step: string, now: Date): Promise<{
       `UPDATE "ai_simple_conversation_states"
           SET "counters" = jsonb_set(COALESCE("counters", '{}'::jsonb), '{idleFollowUp}', $3::jsonb, true)
         WHERE "conversationId" = $1
-          AND ("counters"->'idleFollowUp') IS NOT DISTINCT FROM $2::jsonb`,
+          AND NULLIF("counters"->'idleFollowUp', 'null'::jsonb) IS NOT DISTINCT FROM $2::jsonb`,
       row.conversation_id,
       prev === null ? null : JSON.stringify(prev),
       JSON.stringify(claimed),
@@ -752,7 +761,7 @@ async function releaseIdleReservation(row: IdleRow, r: { prev: unknown; claimed:
       `UPDATE "ai_simple_conversation_states"
           SET "counters" = CASE WHEN $3::jsonb IS NULL THEN COALESCE("counters", '{}'::jsonb) - 'idleFollowUp'
                                 ELSE jsonb_set(COALESCE("counters", '{}'::jsonb), '{idleFollowUp}', $3::jsonb, true) END
-        WHERE "conversationId" = $1 AND ("counters"->'idleFollowUp') IS NOT DISTINCT FROM $2::jsonb`,
+        WHERE "conversationId" = $1 AND NULLIF("counters"->'idleFollowUp', 'null'::jsonb) IS NOT DISTINCT FROM $2::jsonb`,
       row.conversation_id,
       JSON.stringify(r.claimed),
       r.prev === null ? null : JSON.stringify(r.prev),
