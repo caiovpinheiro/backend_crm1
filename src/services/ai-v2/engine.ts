@@ -61,6 +61,7 @@ import { MESSAGE_MODEL_MIN_COVERAGE, MESSAGE_MODEL_REPEATED, announcesSending, i
 import { attachmentsBlockedByResend } from "./material-attachments";
 import { buildV2Interactive, matchPendingOption, type V2InteractivePayload } from "./interactive";
 import { simpleHandoff } from "./handoff";
+import { gateHandoffDestination } from "./handoff-readiness";
 import { destinationFromModel, handoffRoutingOptions, handoffSummaryReason } from "./handoff-options";
 import { loadWebchatAiContextBlock } from "@/lib/webchat/ai-context";
 import { formatCampaignDispatchBlock, hydrateOutboundTemplateContent, loadLastCampaignDispatchContext } from "@/services/ai/campaign-context";
@@ -1804,6 +1805,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   let executedActions: V2ActionResult[] = [];
   let discardedActions: V2Action[] = [];
   let anyHandoff = false;
+  // Transferência sem destino: a IA manteve a conversa em vez de transferir (quem chama não marca "pessoa").
+  let handoffKeptWithAi = false;
   let anyClose = false;
   // Memória da conversa: o que já foi coletado em turnos anteriores +
   // variáveis da automação de origem (estas têm precedência).
@@ -3399,13 +3402,20 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     const sent = await performHandoff(
       requestedDestination ?? activeTheme?.handoffDestination,
       explanationCloses
-        ? (hoursNote ? { message: hoursNote } : { skipMessage: true })
+        ? (hoursNote ? { message: hoursNote, allowKeepAi: true } : { skipMessage: true, allowKeepAi: true })
         : handoffNote || hoursNote
-          ? { message: [handoffNote || renderMessage((requestedDestination ?? activeTheme?.handoffDestination)?.message?.trim() || config.handoff.message, vars, defaultFormatter()), hoursNote].filter(Boolean).join("\n\n") }
-          : {},
+          ? { message: [handoffNote || renderMessage((requestedDestination ?? activeTheme?.handoffDestination)?.message?.trim() || config.handoff.message, vars, defaultFormatter()), hoursNote].filter(Boolean).join("\n\n"), allowKeepAi: true }
+          : { allowKeepAi: true },
     );
     if (sent) sentReply = sentReply ? `${sentReply}\n${sent}`.trim() : sent;
-    owner = "pessoa";
+    if (handoffKeptWithAi) {
+      // Sem quem atenda e com o plano "keep_ai": a conversa continua com a IA.
+      owner = "agente";
+      anyHandoff = false;
+      llmOutput.handoff = false;
+    } else {
+      owner = "pessoa";
+    }
   }
 
   // Encerramento
@@ -3488,10 +3498,29 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
    */
   async function performHandoff(
     requested: V2Destination | undefined,
-    opts: { skipMessage?: boolean; message?: string } = {},
+    opts: { skipMessage?: boolean; message?: string; allowKeepAi?: boolean } = {},
   ): Promise<string | undefined> {
     let sent: string | undefined;
-    const planned = resolveHandoffDestination(config, requested ?? config.handoff.defaultDestination, counters, resolved!.agentConfigId);
+    handoffKeptWithAi = false;
+    let planned = resolveHandoffDestination(config, requested ?? config.handoff.defaultDestination, counters, resolved!.agentConfigId);
+    // Transferência sem destino (opcional): confere se o destino tem quem atenda.
+    // Sem plano configurado não consulta nada e nada muda.
+    const gate = await gateHandoffDestination({ config, planned, conversationId: input.conversationId, allowKeepAi: opts.allowKeepAi === true, counters }, orgId);
+    if (gate.fact) noteV2Fact("handoffReadiness", gate.fact);
+    if (gate.decision.kind === "redirect") {
+      traceStep("transferência", `Destino sem quem atenda (${gate.fact?.reason}) → destino alternativo configurado (${gate.decision.destination.type})`);
+      planned = gate.decision.destination;
+    } else if (gate.decision.kind === "keep_ai") {
+      traceStep("transferência", `Destino sem quem atenda (${gate.fact?.reason}) → a IA segue com a conversa e avisa que o pedido ficou registrado`);
+      const res = await sendReply(gate.decision.notice, null, { bypassDuplicateGuard: true });
+      if (res.sent) sent = gate.decision.notice;
+      else traceStep("transferência", `Aviso de pedido registrado não saiu (${res.reason ?? "motivo desconhecido"})`);
+      handoffKeptWithAi = true;
+      return sent;
+    } else if (gate.decision.kind === "queue_notice" && !opts.skipMessage) {
+      traceStep("transferência", `Destino sem quem atenda (${gate.fact?.reason}) → fila com aviso neutro (uma vez)`);
+      opts = { ...opts, message: gate.decision.notice };
+    }
     // Transferência entre agentes de IA em modo transparente (opção em
     // qualquer um dos dois): o cliente não percebe a troca — sem "vou te
     // passar para…"; o outro agente responde direto.
@@ -3750,7 +3779,19 @@ async function handoffAndReply(
   counters: V2Counters,
   themeId?: string,
 ): Promise<void> {
-  const fallbackDestination = resolveHandoffDestination(config, config.handoff.defaultDestination, counters, resolved.agentConfigId);
+  let fallbackDestination = resolveHandoffDestination(config, config.handoff.defaultDestination, counters, resolved.agentConfigId);
+  // Transferência sem destino (opcional): trocar o destino ou trocar o aviso por
+  // um neutro. Aqui a IA não "mantém" a conversa: o motivo da transferência
+  // (identificação, limite, "tentei e não deu") não some por falta de gente.
+  const gate = await gateHandoffDestination({ config, planned: fallbackDestination, conversationId: input.conversationId, allowKeepAi: false, counters }, orgId);
+  if (gate.fact) noteV2Fact("handoffReadiness", gate.fact);
+  if (gate.decision.kind === "redirect") {
+    traceStep("transferência", `Destino sem quem atenda (${gate.fact?.reason}) → destino alternativo configurado (${gate.decision.destination.type})`);
+    fallbackDestination = gate.decision.destination;
+  } else if (gate.decision.kind === "queue_notice") {
+    traceStep("transferência", `Destino sem quem atenda (${gate.fact?.reason}) → fila com aviso neutro (uma vez)`);
+    message = gate.decision.notice;
+  }
   // Mesmas regras do aviso da transferência pedida pelo modelo
   // (performHandoff): a identificação, o teto de custo, o "tentei e não
   // deu" e o pedido de atendente passavam por aqui e avisavam sempre — o

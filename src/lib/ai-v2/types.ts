@@ -593,6 +593,23 @@ export interface V2HandoffConfig {
    */
   departmentDistribution?: V2DepartmentDistribution;
   /**
+   * Transferência sem destino. Ausente (padrão) = transfere como sempre, sem
+   * conferir se há quem atenda. Com plano: confere o destino na hora de
+   * transferir (existe? tem gente elegível, online e no expediente?) e, se não
+   * tiver, aplica o plano. "keep_ai": a IA segue na conversa e avisa que o
+   * pedido ficou registrado (até `limits.maxAiTransfers` vezes seguidas).
+   * "fallback_department": usa `fallbackDestination` (uma troca só, nunca
+   * agente de IA). "queue_with_notice": transfere para a fila e manda, uma
+   * vez, o aviso neutro (`notice`, sem prazo nem promessa).
+   */
+  noDestination?: {
+    mode?: "off" | "keep_ai" | "fallback_department" | "queue_with_notice";
+    fallbackDestination?: Pick<V2Destination, "type" | "id">;
+    notice?: string;
+    /** false = só conferir se existe e tem membros (sem olhar presença nem expediente). Padrão true. */
+    requireOnline?: boolean;
+  };
+  /**
    * O que a transferência leva. "follow_department" (padrão): vale o
    * "manter dono do negócio" do departamento. "conversation_only": troca só o
    * responsável da conversa; negócio e contato ficam com o dono humano atual.

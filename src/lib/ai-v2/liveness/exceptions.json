@@ -125,16 +125,6 @@
    "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
   },
   {
-   "campo": "limits.maxAiTransfers",
-   "escopo": "config",
-   "tipo": "morto",
-   "motivo": "Legado: o próprio comentário do schema diz que não tem efeito desde a detecção de ciclo.",
-   "evidencia": "config.ts: comentário do campo; nenhum leitor.",
-   "acao": "remover",
-   "justificativa": "Substituído por resolveHandoffDestination. Manter só a aceitação do valor antigo.",
-   "entregaFutura": "Entrega de configuração (trilha A), junto com o validador"
-  },
-  {
    "campo": "closure.shortReplyMessage",
    "escopo": "config",
    "tipo": "morto",
