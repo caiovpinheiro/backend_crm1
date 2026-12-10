@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/services/ai/provider", () => ({ generateWithTools: vi.fn() }));
 
-import { buildClaimCheckInput, claimBackedByProductCard, claimEchoesClient, claimFoundInSources, claimParaphrasesClient, notAFactClaim, parseClaimCheck, worthClaimCheck } from "../claim-check";
+import { buildClaimCheckInput, claimBackedByAllowedDomain, claimBackedByProductCard, claimEchoesClient, claimFoundInSources, claimParaphrasesClient, notAFactClaim, parseClaimCheck, worthClaimCheck } from "../claim-check";
 
 // Vocabulário da Cruzeiro, passado por parâmetro (o motor não tem termo de ramo).
 const VERIFIABLE = ["ead", "semipresencia*", "semestre*", "reconhecid*", "mec", "certificad*", "diploma", "bolsa*", "emprego*", "salario*"];
@@ -211,5 +211,49 @@ describe("frase mista: fica marcada só a oração sem fonte", () => {
     expect(out.unsupported).toEqual(["Seu cadastro já foi aprovado"]);
     const system = String((generateWithTools as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0].system ?? "");
     expect(system).toContain("liste só a parte sem fonte");
+  });
+});
+
+describe("claimFoundInSources: URL inteira colada a marcação", () => {
+  const url = "https://portal.exemplo.test/area-do-aluno/financeiro/login";
+  const src = [`Para pagar a fatura, acesse ${url} e entre com seu acesso.`];
+  const lead = "Para pagar a fatura, acesse";
+  it.each([
+    ["negrito", `*${url}*.`],
+    ["itálico", `_${url}_.`],
+    ["tachado", `~${url}~.`],
+    ["código", `\`${url}\`.`],
+    ["colchete", `[${url}].`],
+  ])("URL inteira em %s vale", (_n, wrapped) => {
+    expect(claimFoundInSources(`${lead} ${wrapped}`, src)).toBe(true);
+  });
+  it("prefixo de URL em negrito continua barrado", () => {
+    const s = ["Acesse https://portal.exemplo.test/area-do-aluno/financeiro/login para pagar."];
+    expect(claimFoundInSources("Acesse *https://portal.exemplo.test/area*", s)).toBe(false);
+    expect(claimFoundInSources("Acesse *https://portal.exemplo.test/area-do-aluno*.", s)).toBe(false);
+  });
+});
+
+describe("claimBackedByAllowedDomain: URL colada a marcação", () => {
+  const dom = ["portal.exemplo.test"];
+  const full = "https://portal.exemplo.test/area-do-aluno/financeiro/login";
+  const src = [`Para pagar a fatura, acesse ${full} e entre.`];
+  const root = "https://portal.exemplo.test";
+  it.each([
+    ["negrito", `*${root}*`],
+    ["negrito com ponto", `*${root}*.`],
+    ["itálico", `_${root}_`],
+    ["código", `\`${root}\``],
+    ["negrito com frase", `Para pagar a fatura, acesse *${root}*.`],
+    ["caminho completo em negrito", `*${full}*`],
+  ])("raiz/caminho liberado em %s vale", (_n, claim) => {
+    expect(claimBackedByAllowedDomain(claim, dom, src)).toBe(true);
+  });
+  it("caminho inventado em negrito não vale", () => {
+    expect(claimBackedByAllowedDomain(`*${root}/inventado*`, dom, src)).toBe(false);
+  });
+  it("subdomínio fora das fontes não vale, com ou sem marcação", () => {
+    expect(claimBackedByAllowedDomain("*https://sub.portal.exemplo.test*", dom, src)).toBe(false);
+    expect(claimBackedByAllowedDomain("https://sub.portal.exemplo.test", dom, src)).toBe(false);
   });
 });

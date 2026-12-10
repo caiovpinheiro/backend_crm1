@@ -28,7 +28,7 @@ export type V2ConfigChange = { path: string; op: "set" | "add" | "remove"; value
  */
 export const PUBLICATION_CONFIG_PATHS = ["allowedPhoneNumbers", "channelIds", "model", "autonomyMode"];
 export const GUARD_CONFIG_PATHS = [
-  "groundingCheck", "groundingFallback",
+  "groundingCheck", "groundingFallback", "groundingEvidenceShare",
   "allowedDomains",
   "productPolicy",
   "costCap", "dailyTokenCap", "toolGovernor",

@@ -4,6 +4,7 @@ import { requireAuth, requirePermission, runInSessionContext } from "@/lib/auth-
 import { getV2Agent } from "@/services/ai-v2/agents";
 import { ensureV2AgentSchema } from "@/services/ai-v2/ensure-schema";
 import { simulateV2Turn } from "@/services/ai-v2/test-turn";
+import { runWithV2Trace } from "@/services/ai-v2/trace";
 import { isModelAvailableForOrg } from "@/services/ai-v2/model-catalog";
 import { getLogger } from "@/lib/logger";
 
@@ -37,16 +38,20 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       const base = agent.draftConfig ?? agent.publishedConfig;
       const otherModel = typeof body.model === "string" && (await isModelAvailableForOrg(r.session.user.organizationId!, body.model)) ? body.model : null;
       const configToTest = otherModel ? { ...base, model: otherModel } : base;
-      const result = await simulateV2Turn(
-        id,
-        configToTest,
-        userMessage,
-        history,
-        r.session.user.organizationId!,
-        contactId,
-        undefined,
-        stage,
-        typeof body.themeId === "string" ? body.themeId : null,
+      // Mesmo rastro da produção (passos e fatos do turno só em memória, sem
+      // gravar log): a justificativa mostra o que a conferência tirou.
+      const result = await runWithV2Trace(() =>
+        simulateV2Turn(
+          id,
+          configToTest,
+          userMessage,
+          history,
+          r.session.user.organizationId!,
+          contactId,
+          undefined,
+          stage,
+          typeof body.themeId === "string" ? body.themeId : null,
+        ),
       );
       return NextResponse.json(result);
     } catch (err) {

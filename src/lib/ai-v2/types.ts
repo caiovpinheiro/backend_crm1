@@ -955,6 +955,13 @@ export interface V2AgentConfig {
    * modelo para cada afirmação, além das regras; "rules" só as regras fixas.
    */
   groundingCheck?: "model" | "rules";
+  /**
+   * Só quando as fontes passam do limite da checagem por modelo: fatia do
+   * limite (0,1 a 0,9; padrão 0,5) reservada à evidência do turno (materiais
+   * recuperados, consultas, catálogo, cartões, contexto do contato), antes das
+   * regras globais longas. Cabendo tudo, não muda nada.
+   */
+  groundingEvidenceShare?: number;
   /** Conferência barrou e a reescrita não resolveu: transfere (padrão) ou responde com o que foi conferido. */
   groundingFallback?: "handoff" | "answer";
   /** Frase de "vou confirmar" usada pelo groundingFallback="answer". */
