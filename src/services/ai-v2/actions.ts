@@ -34,6 +34,7 @@ import { simpleHandoff } from "./handoff";
 import { destinationFromModel, handoffRoutingOptions } from "./handoff-options";
 import type { V2LoadedContext } from "./context";
 import { traceStep } from "./trace";
+import { isSendFailureReason, noteTurnError } from "./turn-error";
 import { noteMessageChange } from "@/lib/cache/message-versions";
 import {
   checkProactiveSend,
@@ -1089,6 +1090,8 @@ export async function executeV2Actions(
       try {
         result = await executor(action, ctx);
       } catch (err) {
+        // Só o código vai ao log do turno; a mensagem fica no resultado (rastro).
+        noteTurnError(action.type.startsWith("send_") ? "send_failed" : `tool_error:${action.type}`);
         result = { action, ok: false, error: err instanceof Error ? err.message : String(err) };
       }
     }
@@ -1175,6 +1178,10 @@ export async function sendV2TextMessage(args: {
     ...(interactive ? { interactive } : {}),
     ...(args.bypassDuplicateGuard ? { bypassDuplicateGuard: true } : {}),
     ...(args.dedupeIgnore && args.dedupeIgnore.length > 0 ? { dedupeIgnore: args.dedupeIgnore } : {}),
+  }).catch((err: unknown) => {
+    // Envio que explodiu (envio retido de propósito não é falha). A falha segue igual.
+    if (!isProactiveSendHeldError(err)) noteTurnError("send_failed");
+    throw err;
   })) as { status?: string; reason?: string } | undefined;
   const preview = text.length > 90 ? `${text.slice(0, 90)}…` : text;
   if (result?.status === "skipped" && result.reason === "superseded") {
@@ -1185,6 +1192,7 @@ export async function sendV2TextMessage(args: {
     // Antes o motor não sabia que o envio foi barrado — o turno parecia ter
     // respondido e o cliente não recebia nada.
     traceStep("resposta", `NÃO enviada (${result.reason ?? "motivo desconhecido"}): "${preview}"`);
+    if (isSendFailureReason(result.reason)) noteTurnError("send_failed");
     return { sent: false, reason: result.reason };
   }
   traceStep("resposta", `${result?.status === "draft" ? "Salva como rascunho (modo sugestão)" : "Enviada"}: "${preview}"`);

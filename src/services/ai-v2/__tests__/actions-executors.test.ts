@@ -525,3 +525,53 @@ describe("template e flow do agente — kill switch de envio proativo (E0.1)", (
     expect(mocks.settingFindFirst).not.toHaveBeenCalled();
   });
 });
+
+describe("código de erro do turno nas ações e no envio", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.sendAgentMessage.mockResolvedValue({ status: "sent" });
+  });
+
+  async function notedError<T>(fn: () => Promise<T>): Promise<string | undefined> {
+    const { runWithV2Trace } = await import("../trace");
+    const { peekTurnError } = await import("../turn-error");
+    return runWithV2Trace(async () => {
+      await fn().catch(() => undefined);
+      return peekTurnError();
+    });
+  }
+  const send = async () => {
+    const { sendV2TextMessage } = await import("../actions");
+    return sendV2TextMessage({ conversationId: "conv-1", contactId: "contact-1", agentUserId: "user-1", text: "Olá", autonomyMode: "AUTONOMOUS" });
+  };
+
+  it("envio que explode: send_failed (e a exceção segue para quem chamou)", async () => {
+    mocks.sendAgentMessage.mockRejectedValueOnce(new Error("socket hang up para 5511999999999"));
+    expect(await notedError(send)).toBe("send_failed");
+    mocks.sendAgentMessage.mockRejectedValueOnce(new Error("x"));
+    await expect(send()).rejects.toThrow("x");
+  });
+
+  it("canal fora do ar ou lista de teste com erro: send_failed", async () => {
+    mocks.sendAgentMessage.mockResolvedValueOnce({ status: "skipped", reason: "channel_not_connected" });
+    expect(await notedError(send)).toBe("send_failed");
+    mocks.sendAgentMessage.mockResolvedValueOnce({ status: "skipped", reason: "phone_allowlist_error" });
+    expect(await notedError(send)).toBe("send_failed");
+  });
+
+  it("barreira de propósito (repetição, pessoa assumiu, mensagem nova) não é falha de envio", async () => {
+    for (const reason of ["near_duplicate", "human_last_outbound", "superseded"]) {
+      mocks.sendAgentMessage.mockResolvedValueOnce({ status: "skipped", reason });
+      expect(await notedError(send)).toBeUndefined();
+    }
+    expect(await notedError(send)).toBeUndefined();
+  });
+
+  it("executor que lança: tool_error:<tipo>; envio que lança: send_failed", async () => {
+    // Configuração ausente faz o executor lançar (a mensagem da exceção não vai ao código).
+    const created = await notedError(() => executeV2Actions([{ type: "start_survey" } as V2Action], ctx({ config: null }) as never));
+    expect(created).toBe("tool_error:start_survey");
+    mocks.sendAgentMessage.mockRejectedValueOnce(new Error("falha"));
+    expect(await notedError(() => executeV2Actions([{ type: "send_message", text: "Oi" } as V2Action], ctx() as never))).toBe("send_failed");
+  });
+});

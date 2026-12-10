@@ -2427,3 +2427,64 @@ describe("produto da conversa com histórico que cita produtos demais (rodada 3,
     expect(r.output.reply).toContain("R$ 173,50");
   });
 });
+
+
+describe("código de erro do turno (ferramenta e base)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  const ctxEmpty = { contact: null, deals: [], selectedDeal: null, fields: { contact: [], deal: [] } };
+
+  async function noted<T>(fn: () => Promise<T>): Promise<string | undefined> {
+    const { runWithV2Trace } = await import("../trace");
+    const { peekTurnError } = await import("../turn-error");
+    return runWithV2Trace(async () => {
+      await fn().catch(() => undefined);
+      return peekTurnError();
+    });
+  }
+
+  it("ferramenta que falha: tool_error:<nome>, sem a mensagem da exceção", async () => {
+    (searchV2Products as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("falha com o cliente 529.982.247-25"));
+    const { tools } = buildV2ToolSet({ config: baseConfig(), context: ctxEmpty, agentId: "agent-1", apiKey: "key" });
+    let result: unknown;
+    const code = await noted(async () => {
+      result = await (tools.search_products!.execute as any)({ query: "a" }, {} as any);
+    });
+    expect(code).toBe("tool_error:search_products");
+    // O resultado devolvido ao modelo não muda.
+    expect(result).toMatchObject({ ok: false });
+  });
+
+  it("falha da ferramenta de base de conhecimento: kb_error", async () => {
+    (searchV2Knowledge as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("pgvector fora"));
+    const { tools } = buildV2ToolSet({ config: baseConfig({ allowedKnowledgeDocIds: ["doc-1"] } as Partial<V2AgentConfig>), context: ctxEmpty, agentId: "agent-1", apiKey: "key" });
+    const code = await noted(async () => {
+      await (tools.knowledge_search!.execute as any)({ query: "como emitir" }, {} as any);
+    });
+    expect(code).toBe("kb_error");
+  });
+
+  it("falha da pré-busca na base: kb_error e o turno segue", async () => {
+    (searchV2Knowledge as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("pgvector fora"));
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Oi", handoff: false, concluded: false, reason: "x", actions: [], collected: {} })));
+    const config = baseConfig({ allowedKnowledgeDocIds: ["doc-1"] } as Partial<V2AgentConfig>);
+    let reply: string | undefined;
+    const code = await noted(async () => {
+      const r = await callV2LLM({ agentId: "agent-1", config, context: { ...ctxEmpty, fields: config.contextFields }, userMessage: "minha empresa pediu um comprovante de vínculo", stage: "active" });
+      reply = r.output.reply;
+    });
+    expect(code).toBe("kb_error");
+    expect(reply).toBe("Oi");
+  });
+
+  it("chamada final sem ferramentas que falha: llm_timeout ou llm_error pelo tipo do erro", async () => {
+    (searchV2Products as ReturnType<typeof vi.fn>).mockResolvedValue({ total: 0, products: [] });
+    (generateWithTools as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce({ ...makeLLMResponse("", [{ toolName: "search_products", args: { query: "a" }, result: { total: 0, products: [] } }]), finishReason: "tool-calls" })
+      .mockRejectedValueOnce(Object.assign(new Error("x"), { name: "TimeoutError" }))
+      .mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Oi", handoff: false, concluded: false, reason: "x", actions: [], collected: {} })));
+    const code = await noted(() => callV2LLM({ agentId: "agent-1", config: baseConfig(), context: { ...ctxEmpty, fields: baseConfig().contextFields }, userMessage: "quero ver planos", stage: "active" }));
+    expect(code).toBe("llm_timeout");
+  });
+});
