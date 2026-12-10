@@ -79,7 +79,7 @@ jobs:
       - name: Drift schema x migrações (informativo)
         continue-on-error: true
         run: |
-          npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script 2>/dev/null \
+          npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script 2>/tmp/drift.err \
             | grep -E "ADD COLUMN|CREATE TABLE" | tee /tmp/drift.log || true
 
       - name: Testes (suíte inteira, sem pular integração)
@@ -98,6 +98,7 @@ jobs:
             echo "#### Drift schema x migrações (informativo)"
             echo '```'
             cat /tmp/drift.log 2>/dev/null || true
+            if [ -s /tmp/drift.err ]; then echo '(erro ao calcular o drift:)'; head -5 /tmp/drift.err; fi
             echo '```'
             echo "#### Migrações"
             echo '```'

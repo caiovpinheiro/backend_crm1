@@ -2,7 +2,7 @@
  * Variável única dos testes de integração com Postgres: `INTEGRATION_PG=1`.
  *
  * Antes, cada teste tinha o seu portão (`CORPUS_PG_URL`, `LINEAGE_PG_URL`,
- * `PRIVACY_SYNTHETIC_DB`, `OWNERSHIP_SYNTHETIC_DB`, `CROSSORG_SYNTHETIC_DB`,
+ * `PRIVACY_SYNTHETIC_DB`, `OWNERSHIP_SYNTHETIC_DB`, `CROSSORG_SYNTHETIC_DB`, `RETORNO_HUMANO_SYNTHETIC_DB`,
  * ou só um `DATABASE_URL` local). Com `INTEGRATION_PG=1` este setup liga todos
  * de uma vez, a partir do `DATABASE_URL` — que PRECISA ser localhost e com
  * nome de banco terminado em `_test` (as mesmas travas do
@@ -15,6 +15,14 @@
  * Compatibilidade: as variáveis antigas continuam valendo e nunca são
  * sobrescritas; sem `INTEGRATION_PG`, o comportamento é o de sempre.
  */
+
+/** Portões `*_SYNTHETIC_DB` ligados por INTEGRATION_PG=1 (um teste novo com portão próprio precisa entrar aqui; há um teste-guarda). */
+export const SYNTHETIC_DB_GATES = [
+  "PRIVACY_SYNTHETIC_DB",
+  "OWNERSHIP_SYNTHETIC_DB",
+  "CROSSORG_SYNTHETIC_DB",
+  "RETORNO_HUMANO_SYNTHETIC_DB",
+] as const;
 
 export function isIntegrationPgSafeUrl(url: string | undefined): boolean {
   if (!url?.trim()) return false;
@@ -36,7 +44,7 @@ export function applyIntegrationPgEnv(env: NodeJS.ProcessEnv = process.env): boo
   };
   set("CORPUS_PG_URL", url!);
   set("LINEAGE_PG_URL", url!);
-  for (const k of ["PRIVACY_SYNTHETIC_DB", "OWNERSHIP_SYNTHETIC_DB", "CROSSORG_SYNTHETIC_DB"]) set(k, "1");
+  for (const k of SYNTHETIC_DB_GATES) set(k, "1");
   return true;
 }
 
