@@ -21,7 +21,7 @@ const agentRow = {
   type: "AI",
   aiAgentConfig: {
     simpleConfig: { name: "x", tone: "t", businessHours: slots("10:00", "12:00") },
-    inboxPolicy: { humanAttendanceHours: slots("10:00", "12:00") },
+    inboxPolicy: { humanAttendanceHours: slots("10:00", "12:00") } as Record<string, unknown>,
     businessHours: slots("10:00", "12:00"),
   },
 };
@@ -67,31 +67,32 @@ vi.mock("@/lib/prisma", () => ({
     },
     department: { findUnique: vi.fn(async () => ({ distributionMode: "smart" })) },
     distributionPending: { findFirst: vi.fn(async () => null), updateMany: vi.fn(async () => ({ count: 0 })) },
-    user: { findUnique: vi.fn(async () => agentRow) },
+    user: { findUnique: vi.fn(async (..._a: unknown[]) => agentRow) },
   },
 }));
 
-import { isHumanAttendanceWindowOpen } from "@/services/ai/human-queue-policy";
+import { prisma } from "@/lib/prisma";
 import { maybeDistributeNewInboundTicket } from "../pending-inbound";
 
 // Instantes (Brasília = UTC-3): quarta 2026-12-09 e sábado 2026-12-12.
 const at = (day: number, h: number, m: number) => new Date(Date.UTC(2026, 11, day, h + 3, m));
-const INSTANTS: Array<[string, Date]> = [
-  ["qua 07:59", at(9, 7, 59)],
-  ["qua 08:00", at(9, 8, 0)],
-  ["qua 11:00 (dentro do legado e do agente)", at(9, 11, 0)],
-  ["qua 14:00 (dentro do legado, fora do agente)", at(9, 14, 0)],
-  ["qua 18:29", at(9, 18, 29)],
-  ["qua 18:30", at(9, 18, 30)],
-  ["qua 18:45", at(9, 18, 45)],
-  ["qua 19:00", at(9, 19, 0)],
-  ["qua 22:00", at(9, 22, 0)],
-  ["sáb 09:00", at(12, 9, 0)],
-  ["sáb 15:29", at(12, 15, 29)],
-  ["sáb 15:30", at(12, 15, 30)],
-  ["sáb 15:45", at(12, 15, 45)],
-  ["sáb 16:00", at(12, 16, 0)],
-  ["dom 12:00", at(13, 12, 0)],
+// Valores literais do main (janela aberta = IA segue; fechada = vai para a fila).
+const INSTANTS: Array<[string, Date, boolean]> = [
+  ["qua 07:59", at(9, 7, 59), false],
+  ["qua 08:00", at(9, 8, 0), true],
+  ["qua 11:00 (dentro do legado e do agente)", at(9, 11, 0), true],
+  ["qua 14:00 (dentro do legado, fora do agente)", at(9, 14, 0), true],
+  ["qua 18:29", at(9, 18, 29), true],
+  ["qua 18:30", at(9, 18, 30), false],
+  ["qua 18:45", at(9, 18, 45), false],
+  ["qua 19:00", at(9, 19, 0), false],
+  ["qua 22:00", at(9, 22, 0), false],
+  ["sáb 09:00", at(12, 9, 0), true],
+  ["sáb 15:29", at(12, 15, 29), true],
+  ["sáb 15:30", at(12, 15, 30), false],
+  ["sáb 15:45", at(12, 15, 45), false],
+  ["sáb 16:00", at(12, 16, 0), false],
+  ["dom 12:00", at(13, 12, 0), false],
 ];
 
 describe("golden master: ramo da IA no inbound pendente sem queueWindowSource", () => {
@@ -103,12 +104,14 @@ describe("golden master: ramo da IA no inbound pendente sem queueWindowSource", 
   });
   afterEach(() => vi.useRealTimers());
 
-  for (const [label, when] of INSTANTS) {
+  for (const [label, when, mainOpen] of INSTANTS) {
     it(`keep_ai_assignee — ${label}: fila igual ao main`, async () => {
       vi.setSystemTime(when);
       await maybeDistributeNewInboundTicket({ conversationId: "c1", contactId: "ct1", assignedToId: "ai1" });
-      expect(ensureWaiting).toHaveBeenCalledTimes(isHumanAttendanceWindowOpen(when) ? 0 : 1);
-      if (!isHumanAttendanceWindowOpen(when)) {
+      expect(prisma.user.findUnique).toHaveBeenCalled();
+      expect((prisma.user.findUnique as ReturnType<typeof vi.fn>).mock.calls[0][0]).toMatchObject({ where: { id: "ai1" } });
+      expect(ensureWaiting).toHaveBeenCalledTimes(mainOpen ? 0 : 1);
+      if (!mainOpen) {
         expect(ensureWaiting).toHaveBeenCalledWith({ conversationId: "c1", contactId: "ct1", triggerSource: "SYSTEM" });
       }
     });
@@ -117,7 +120,20 @@ describe("golden master: ramo da IA no inbound pendente sem queueWindowSource", 
       vi.setSystemTime(when);
       tryAssignFirstAttendanceAi.mockResolvedValue("ai1");
       await maybeDistributeNewInboundTicket({ conversationId: "c1", contactId: "ct1", assignedToId: null });
-      expect(ensureWaiting).toHaveBeenCalledTimes(isHumanAttendanceWindowOpen(when) ? 0 : 1);
+      expect((prisma.user.findUnique as ReturnType<typeof vi.fn>).mock.calls[0][0]).toMatchObject({ where: { id: "ai1" } });
+      expect(ensureWaiting).toHaveBeenCalledTimes(mainOpen ? 0 : 1);
     });
   }
+
+  it("controle positivo: com queueWindowSource='inbox_policy' a janela do agente muda a decisão (qua 14:00)", async () => {
+    const before = agentRow.aiAgentConfig.inboxPolicy;
+    agentRow.aiAgentConfig.inboxPolicy = { queueWindowSource: "inbox_policy", humanAttendanceHours: slots("10:00", "12:00") };
+    try {
+      vi.setSystemTime(at(9, 14, 0));
+      await maybeDistributeNewInboundTicket({ conversationId: "c1", contactId: "ct1", assignedToId: "ai1" });
+      expect(ensureWaiting).toHaveBeenCalledTimes(1);
+    } finally {
+      agentRow.aiAgentConfig.inboxPolicy = before;
+    }
+  });
 });

@@ -104,7 +104,9 @@ export function humanQueueContextFromAgent(input: {
  * horário fixo mora. Vale SÓ quando nada está configurado (nem
  * `inboxPolicy.humanAttendanceHours`, nem `businessHours` do agente). Foi o
  * horário que já estava em produção; não remover sem decisão do dono.
- * Qualquer horário configurado (agente/organização) tem precedência.
+ * Horário configurado só substitui este padrão quando o agente tem
+ * `inboxPolicy.queueWindowSource` explícito (opt-in); sem a chave, vale
+ * este padrão mesmo que haja horários preenchidos.
  */
 export const LEGACY_HUMAN_ATTENDANCE_DEFAULT = {
   timezone: "America/Sao_Paulo",

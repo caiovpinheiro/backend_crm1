@@ -175,6 +175,6 @@ describe("isHumanWindowOpenForConversation (agente já conhecido)", () => {
       if (legacy) open += 1;
       expect(await isHumanWindowOpenForConversation("ai1", d)).toBe(legacy);
     }
-    expect(open).toBeGreaterThan(0);
+    expect(open).toBe(3540);
   });
 });
