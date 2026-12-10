@@ -12,7 +12,8 @@
  *                         automações `message_received` que ENVIAM mensagem ao
  *                         cliente não disparam. As que só etiquetam/movem/atribuem
  *                         seguem. Sem IA elegível, tudo dispara como no padrão.
- *  - `automation_first` : se uma automação `message_received` com envio disparou, a
+ *  - `automation_first` : se uma automação `message_received` com envio ENTREGUE (ver
+ *                         `automationWouldDeliverInConversation`) disparou, a
  *                         IA não abre turno para esta mensagem e o motivo fica em
  *                         `ai_inbound_skips` (`automation_precedence`).
  *
@@ -134,6 +135,43 @@ export async function automationSendsMessage(automationId: string): Promise<bool
       take: 40,
     });
     return hasImmediateSend(rows.map((r) => r.type));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A automação, disparada agora nesta conversa, ENTREGARIA o envio? Espelha o que o executor
+ * (`runAutomationInline`) faz, para o "conta como envio" não calar a IA por uma automação que
+ * o executor descarta:
+ *  - só a API oficial (Meta Cloud) envia pela automação; webchat, Baileys, Messenger e
+ *    Instagram não têm caminho de envio da automação;
+ *  - conversa aberta com agente de IA: o fluxo que fala com o cliente não inicia, salvo se a
+ *    automação ligou `startWhileAiAttends` ou a organização ligou a chave de mesmo nome.
+ * Erro ou dúvida = não entrega (a IA responde; nunca fica sem resposta).
+ */
+export async function automationWouldDeliverInConversation(input: {
+  conversationId: string | null | undefined;
+  triggerConfig: unknown;
+}): Promise<boolean> {
+  try {
+    if (!input.conversationId) return false;
+    const conv = await prismaBase.conversation.findUnique({
+      where: { id: input.conversationId },
+      select: {
+        organizationId: true,
+        status: true,
+        channelRef: { select: { provider: true } },
+        assignedTo: { select: { type: true } },
+      },
+    });
+    if (!conv || conv.channelRef?.provider !== "META_CLOUD_API") return false;
+    const attendedByAi = conv.status !== "RESOLVED" && conv.assignedTo?.type === "AI";
+    if (!attendedByAi) return true;
+    const { automationOptedIntoAiAttendance, START_FLOWS_WHILE_AI_ATTENDS_KEY } = await import("@/lib/automation-workflow");
+    if (automationOptedIntoAiAttendance(input.triggerConfig)) return true;
+    const { getOrgSettingFor, coerceOrgBool } = await import("@/lib/org-settings");
+    return coerceOrgBool(await getOrgSettingFor(conv.organizationId, START_FLOWS_WHILE_AI_ATTENDS_KEY), false);
   } catch {
     return false;
   }

@@ -29,3 +29,10 @@ describe("precedência IA x automação em todos os canais de entrada", () => {
     });
   }
 });
+
+describe("só conta envio que o executor entrega", () => {
+  it("fireTrigger exige automationWouldDeliverInConversation antes de contar envio", () => {
+    const src = readFileSync(path.join(root, "src/services/automation-triggers.ts"), "utf8");
+    expect(src).toContain("automationWouldDeliverInConversation({");
+  });
+});

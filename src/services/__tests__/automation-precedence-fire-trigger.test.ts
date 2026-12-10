@@ -5,7 +5,9 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { enqueueAutomation, prismaMock, stepFindFirst } = vi.hoisted(() => ({
+const { enqueueAutomation, prismaMock, stepFindFirst, convFind, orgSettingFor } = vi.hoisted(() => ({
+  convFind: vi.fn(),
+  orgSettingFor: vi.fn(async (): Promise<string | null> => null),
   enqueueAutomation: vi.fn(async () => undefined),
   stepFindFirst: vi.fn(),
   prismaMock: {
@@ -27,7 +29,10 @@ vi.mock("@/lib/logger", () => ({
   getLogger: () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() }),
 }));
 vi.mock("@/lib/sse-bus", () => ({ sseBus: { publish: vi.fn() } }));
-vi.mock("@/lib/prisma-base", () => ({ prismaBase: { automationStep: { findMany: stepFindFirst } } }));
+vi.mock("@/lib/prisma-base", () => ({
+  prismaBase: { automationStep: { findMany: stepFindFirst }, conversation: { findUnique: convFind } },
+}));
+vi.mock("@/lib/org-settings", async (orig) => ({ ...(await orig<object>()), getOrgSettingFor: orgSettingFor }));
 vi.mock("@/lib/webhook-context", () => ({
   withSystemContext: async (_c: unknown, fn: () => Promise<unknown>) => fn(),
 }));
@@ -42,6 +47,8 @@ const DATA = { channel: "WhatsApp", conversationId: "conv-1", channelId: "ch-1",
 
 beforeEach(() => {
   vi.clearAllMocks();
+  convFind.mockResolvedValue({ organizationId: "org-1", status: "OPEN", channelRef: { provider: "META_CLOUD_API" }, assignedTo: null });
+  orgSettingFor.mockResolvedValue(null);
   resetTriggerExistenceCachesForTests();
   resetWebhookExistsCacheForTests();
   prismaMock.integrationWebhook.findFirst.mockResolvedValue(null);
@@ -108,5 +115,38 @@ describe("fireTrigger message_received com precedência", () => {
     const r = await fireTrigger("stage_changed", { contactId: "c1", data: { fromStageId: "a", toStageId: "b" }, sendingPolicy: "suppress" });
     expect(stepFindFirst).not.toHaveBeenCalled();
     expect(r.suppressedSending).toBe(0);
+  });
+
+  it("detect: conversa com agente de IA e automação sem a opção ligada: executor descarta, não conta", async () => {
+    convFind.mockResolvedValue({ organizationId: "org-1", status: "OPEN", channelRef: { provider: "META_CLOUD_API" }, assignedTo: { type: "AI" } });
+    const r = await fireTrigger("message_received", { contactId: "c1", data: DATA, sendingPolicy: "detect" });
+    expect(r.sendingEnqueued).toBe(0);
+  });
+
+  it("detect: com agente de IA, conta se a automação ligou startWhileAiAttends ou a org ligou a chave", async () => {
+    convFind.mockResolvedValue({ organizationId: "org-1", status: "OPEN", channelRef: { provider: "META_CLOUD_API" }, assignedTo: { type: "AI" } });
+    prismaMock.automation.findMany.mockResolvedValue([
+      { id: "a-envia", name: "Saudação", triggerType: "message_received", triggerConfig: { startWhileAiAttends: true } },
+    ]);
+    expect((await fireTrigger("message_received", { contactId: "c1", data: DATA, sendingPolicy: "detect" })).sendingEnqueued).toBe(1);
+    prismaMock.automation.findMany.mockResolvedValue([
+      { id: "a-envia", name: "Saudação", triggerType: "message_received", triggerConfig: {} },
+    ]);
+    orgSettingFor.mockResolvedValue("true");
+    expect((await fireTrigger("message_received", { contactId: "c1", data: DATA, sendingPolicy: "detect" })).sendingEnqueued).toBe(1);
+  });
+
+  it("detect: canal sem envio por automação (webchat, Baileys, Messenger) não conta", async () => {
+    for (const provider of ["WEBCHAT", "BAILEYS_MD", "META_INSTAGRAM_LOGIN"]) {
+      convFind.mockResolvedValue({ organizationId: "org-1", status: "OPEN", channelRef: { provider }, assignedTo: null });
+      const r = await fireTrigger("message_received", { contactId: "c1", data: DATA, sendingPolicy: "detect" });
+      expect(r.sendingEnqueued).toBe(0);
+    }
+  });
+
+  it("detect: erro ao ler a conversa = não conta", async () => {
+    convFind.mockRejectedValue(new Error("falha simulada"));
+    const r = await fireTrigger("message_received", { contactId: "c1", data: DATA, sendingPolicy: "detect" });
+    expect(r.sendingEnqueued).toBe(0);
   });
 });

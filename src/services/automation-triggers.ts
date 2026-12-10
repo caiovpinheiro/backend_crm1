@@ -29,6 +29,7 @@ import {
 import { getLogger } from "@/lib/logger";
 import {
   automationSendsMessage,
+  automationWouldDeliverInConversation,
   type FireTriggerResult,
   type SendingPolicy,
 } from "@/services/ai/automation-precedence";
@@ -1017,7 +1018,13 @@ export async function fireTrigger(  event: string,
         // Precedência IA x automação: só quando a org configurou (`sendingPolicy`).
         let sends = false;
         if (context.sendingPolicy && event === "message_received") {
-          sends = await automationSendsMessage(automation.id);
+          // Só conta o envio que o executor de fato entrega (canal Meta Cloud e trava de IA).
+          sends =
+            (await automationSendsMessage(automation.id)) &&
+            (await automationWouldDeliverInConversation({
+              conversationId: asRecord(context.data)?.conversationId as string | undefined,
+              triggerConfig: automation.triggerConfig,
+            }));
           if (sends && context.sendingPolicy === "suppress") {
             result.suppressedSending += 1;
             log.info(
