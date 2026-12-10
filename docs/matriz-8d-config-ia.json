@@ -480,7 +480,8 @@
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/publish-guard.test.ts",
     "src/services/coverage/config.test.ts",
-    "src/services/coverage/rules.test.ts"
+    "src/services/coverage/rules.test.ts",
+    "src/services/coverage/shadow/shadow-scan.integration.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
