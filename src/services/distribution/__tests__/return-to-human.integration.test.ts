@@ -174,6 +174,51 @@ describe.skipIf(!ENABLED)("ticket devolvido à equipe no motor de distribuição
     expect(await pending(t.convId)).toHaveLength(0);
   });
 
+  /** Ticket aberto pelo cliente (1ª mensagem recebida) logo após atendimento de pessoa; `withPrev=false` = ticket comum. */
+  async function newReturnTicket(withPrev: boolean) {
+    const t = await newTicket();
+    if (withPrev) {
+      seq += 1;
+      await db.conversation.create({
+        data: {
+          organizationId: ids.org, channel: "whatsapp", number: seq, contactId: t.contactId, status: "RESOLVED",
+          hasHumanReply: true, closedAt: new Date(Date.now() - 60_000), createdAt: new Date(Date.now() - 3_600_000),
+        } as never,
+      });
+    }
+    await db.message.create({
+      data: { organizationId: ids.org, conversationId: t.convId, direction: "in", content: "x", messageType: "text" } as never,
+    });
+    return t;
+  }
+  // Caminho do ticket existente (2ª mensagem em diante), SEM skipAiFirstAttendance: o que o handler chama.
+  const distributeExisting = async (t: { convId: string; contactId: string }) => {
+    const { maybeDistributeNewInboundTicket } = await import("../pending-inbound");
+    await asOrg(() => maybeDistributeNewInboundTicket({ conversationId: t.convId, contactId: t.contactId, assignedToId: null }));
+  };
+
+  it("2ª mensagem do ticket de retorno, sem skip e sem pessoa disponível: a IA não assume o ticket nem o contato", async () => {
+    await setHuman("OFFLINE");
+    const t = await newReturnTicket(true);
+    const { isReturnToHumanTicket } = await import("@/services/post-close-return");
+    expect(await asOrg(() => isReturnToHumanTicket(t.convId))).toBe(true);
+
+    await distributeExisting(t);
+    await distributeExisting(t); // 3ª mensagem
+    expect(await owner(t.convId)).toBeNull();
+    expect(await pending(t.convId)).toHaveLength(0);
+    const contact = await db.contact.findUnique({ where: { id: t.contactId }, select: { assignedToId: true } });
+    expect(contact?.assignedToId ?? null).toBeNull();
+    expect(await asOrg(() => isReturnToHumanTicket(t.convId))).toBe(true);
+  });
+
+  it("controle: ticket comum (sem retorno) na mesma situação, sem skip, é assumido pela IA", async () => {
+    await setHuman("OFFLINE");
+    const t = await newReturnTicket(false);
+    await distributeExisting(t);
+    expect(await owner(t.convId)).toBe(ids.ai);
+  });
+
   it("controle negativo: o mesmo ticket sem dono, entregue ao resolvedor do agente, vira dono = IA", async () => {
     await setHuman("OFFLINE");
     const t = await newTicket();

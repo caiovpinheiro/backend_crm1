@@ -10878,6 +10878,7 @@
     "src/services/api4com/client.test.ts",
     "src/services/calls.webhook.test.ts",
     "src/services/campaign-audience-guard.test.ts",
+    "src/services/distribution/__tests__/return-to-human.integration.test.ts",
     "src/services/meta-ad-resolver-cache.test.ts",
     "src/services/privacy/contact-deletion.integration.test.ts",
     "src/services/privacy/retention-backlog.test.ts",

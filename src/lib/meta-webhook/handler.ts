@@ -3839,7 +3839,7 @@ export async function processMetaWebhookPayload(
             }
 
             // Voltou de um atendimento de pessoa (1ª mensagem ou as seguintes do
-            // ticket, até pessoa responder / janela expirar): a equipe atende.
+            // ticket, até um agente de IA assumir ou o ticket encerrar): a equipe atende.
             // O motivo é registrado aqui, uma vez; o turno de IA abaixo não o repete.
             const returnToHuman = await resolveReturnToHuman(conversation);
             // Sem texto ou de sistema, o motivo é registrado uma vez, pelo turno abaixo.

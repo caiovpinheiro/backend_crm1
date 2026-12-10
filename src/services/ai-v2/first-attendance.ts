@@ -170,6 +170,19 @@ export async function tryAssignFirstAttendanceAi(args: {
     return null;
   }
 
+  // Ticket que voltou de atendimento de pessoa fica com a equipe: a atribuição
+  // automática do 1º atendimento não conta como "agente de IA assumiu". Cobre a
+  // 2ª mensagem em diante, a fila compartilhada e o motor, seja quem for o chamador.
+  try {
+    const { isReturnToHumanTicket } = await import("@/services/post-close-return");
+    if (await isReturnToHumanTicket(args.conversationId)) {
+      logAi("first_attendance_skip_return_to_human", { conversationId: args.conversationId });
+      return null;
+    }
+  } catch (e) {
+    log.error({ err: e }, "[ai-v2] return-to-human check failed");
+  }
+
   // "Ok", "obrigado" soltos não abrem atendimento de IA.
   if (args.userMessage != null && args.userMessage.trim() !== "") {
     try {

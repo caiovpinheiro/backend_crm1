@@ -39,7 +39,7 @@ export function conversationIsReturnToHuman(conversation: object): boolean {
 
 /**
  * Marca da criação (rápida) ou, nas mensagens seguintes do ticket, o estado
- * persistido: vale até uma pessoa responder ou a janela de retorno expirar.
+ * persistido: vale até um agente de IA assumir ou o ticket encerrar.
  */
 export async function resolveReturnToHuman(conversation: { id: string }): Promise<boolean> {
   return conversationIsReturnToHuman(conversation) || (await isReturnToHumanTicket(conversation.id));

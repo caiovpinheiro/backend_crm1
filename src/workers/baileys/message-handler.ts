@@ -955,7 +955,7 @@ export async function handleBaileysMessage(
     }).catch((err) => log.debug("Falha ao enviar push (não-fatal):", err));
 
     // Voltou de um atendimento de pessoa (1ª mensagem ou as seguintes do
-    // ticket, até pessoa responder / janela expirar): a equipe atende, não a IA.
+    // ticket, até um agente de IA assumir ou o ticket encerrar): a equipe atende, não a IA.
     // O motivo é registrado aqui, uma vez; o turno de IA abaixo não o repete.
     const returnToHuman = await resolveReturnToHuman(conversation);
     try {
