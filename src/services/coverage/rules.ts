@@ -69,6 +69,13 @@ export type CoverageConversationState = {
   ownerKind: CoverageOwnerKind;
   /** Conversa reaberta como ticket de retorno ao humano. */
   isReturnToHumanTicket: boolean;
+  /**
+   * Direção da última mensagem. Só informativa: NÃO participa da decisão, pois
+   * saídas de robô, IA, aviso de fila ou da própria cobertura depois da âncora
+   * a viram para "out" sem que o cliente tenha sido atendido (e o aviso (a)
+   * não pode impedir o escalonamento em X2). A decisão usa a âncora e
+   * `humanRepliedAfterAnchor`.
+   */
   lastMessageDirection: "in" | "out" | null;
   /** Primeira mensagem do cliente depois da última saída humana. */
   anchorAt: Date | null;
@@ -77,6 +84,12 @@ export type CoverageConversationState = {
   /** Houve saída humana depois da âncora. */
   humanRepliedAfterAnchor: boolean;
   lastOutboundOrigin: CoverageLastOutboundOrigin;
+  /**
+   * Houve saída NÃO humana (robô, IA, aviso de fila) depois da âncora.
+   * A saída da própria cobertura NÃO conta aqui (senão o aviso (a) bloquearia
+   * o escalonamento em X2). Só tem efeito com `botReplyStopsClock=true`.
+   */
+  nonHumanOutboundAfterAnchor: boolean;
   pendingKind: CoveragePendingKind;
   customerOptedOut: boolean;
   /** Espera de automação em curso (contato com fluxo pausado aguardando). */
@@ -220,7 +233,7 @@ export function decideHumanWaitCoverage(
     return nope("channel_not_allowed", rid);
   }
 
-  if (state.lastMessageDirection !== "in" || !state.anchorAt || !state.lastInboundAt) {
+  if (!state.anchorAt || !state.lastInboundAt) {
     return nope("no_pending_customer_message", rid);
   }
   if (state.humanRepliedAfterAnchor) return nope("human_replied", rid);
@@ -236,7 +249,8 @@ export function decideHumanWaitCoverage(
   if (limits.skipActiveAutomationWait && state.automationWaitActive) return nope("automation_active", rid);
   if (
     limits.botReplyStopsClock &&
-    (state.lastOutboundOrigin === "ai" ||
+    (state.nonHumanOutboundAfterAnchor ||
+      state.lastOutboundOrigin === "ai" ||
       state.lastOutboundOrigin === "automation" ||
       state.lastOutboundOrigin === "queue_notice" ||
       state.lastOutboundOrigin === "coverage")

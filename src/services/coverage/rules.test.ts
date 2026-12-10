@@ -44,6 +44,7 @@ function st(over: Partial<CoverageConversationState> = {}): CoverageConversation
     lastInboundAt: ago(35),
     humanRepliedAfterAnchor: false,
     lastOutboundOrigin: "none",
+    nonHumanOutboundAfterAnchor: false,
     pendingKind: "text",
     customerOptedOut: false,
     automationWaitActive: false,
@@ -101,8 +102,6 @@ describe("estado da conversa", () => {
     expect(reason(cfg(), st({ status }))).toBe("conversation_not_open");
   });
   it("sem mensagem pendente do cliente", () => {
-    expect(reason(cfg(), st({ lastMessageDirection: "out" }))).toBe("no_pending_customer_message");
-    expect(reason(cfg(), st({ lastMessageDirection: null }))).toBe("no_pending_customer_message");
     expect(reason(cfg(), st({ anchorAt: null }))).toBe("no_pending_customer_message");
     expect(reason(cfg(), st({ lastInboundAt: null }))).toBe("no_pending_customer_message");
   });
@@ -273,6 +272,43 @@ describe("automação e robôs", () => {
     ["human", "eligible"],
   ] as const)("com botReplyStopsClock, saída %s => %s", (lastOutboundOrigin, esperado) => {
     expect(reason(cfg({ limits: { botReplyStopsClock: true } }), st({ lastOutboundOrigin }))).toBe(esperado);
+  });
+});
+
+describe("direção da última mensagem não decide", () => {
+  it("robô/IA/fila depois da âncora (direção out) não para o relógio por padrão", () => {
+    expect(
+      reason(cfg(), st({ lastMessageDirection: "out", lastOutboundOrigin: "ai", nonHumanOutboundAfterAnchor: true })),
+    ).toBe("eligible");
+  });
+  it("com botReplyStopsClock, saída não humana depois da âncora bloqueia", () => {
+    const c = cfg({ limits: { botReplyStopsClock: true } });
+    expect(reason(c, st({ lastMessageDirection: "out", nonHumanOutboundAfterAnchor: true }))).toBe("bot_reply_stops_clock");
+    expect(reason(c, st({ lastMessageDirection: "out", nonHumanOutboundAfterAnchor: false }))).toBe("eligible");
+  });
+  it("humano depois da âncora continua bloqueando (qualquer direção)", () => {
+    expect(reason(cfg(), st({ lastMessageDirection: "out", humanRepliedAfterAnchor: true }))).toBe("human_replied");
+  });
+  it("X2 vencido depois do aviso (última mensagem é a saída da cobertura) escala ao supervisor", () => {
+    const c = cfg({
+      rules: [{ id: "r1", notifyCustomer: { enabled: true }, alert: { owner: true, supervisor: true, supervisorAfterMinutes: 60 } }],
+    });
+    const s = st({
+      anchorAt: ago(70),
+      lastInboundAt: ago(70),
+      lastMessageDirection: "out",
+      lastOutboundOrigin: "coverage",
+      existingEpisode: { actionsDone: ["notify_customer", "alert_owner"] },
+    });
+    const d = decideHumanWaitCoverage(c, s, NOW);
+    expect(d.kind).toBe("eligible");
+    if (d.kind === "eligible") expect(d.actions.map((a) => a.kind)).toEqual(["alert_supervisor"]);
+    // mesmo com botReplyStopsClock, a saída da cobertura não conta como "não humana"
+    const c2 = cfg({
+      limits: { botReplyStopsClock: true },
+      rules: [{ id: "r1", notifyCustomer: { enabled: true }, alert: { owner: true, supervisor: true, supervisorAfterMinutes: 60 } }],
+    });
+    expect(reason(c2, st({ ...s, lastOutboundOrigin: "none" }))).toBe("eligible");
   });
 });
 
