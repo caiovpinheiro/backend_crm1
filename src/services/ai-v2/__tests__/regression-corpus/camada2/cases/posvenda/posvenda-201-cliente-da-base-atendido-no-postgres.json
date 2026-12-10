@@ -1,0 +1,12 @@
+{
+  "id": "posvenda-201-cliente-da-base-atendido-no-postgres",
+  "layer": 2,
+  "operation": "posvenda",
+  "title": "Cliente da base com negócio ganho é atendido com a base de conhecimento (Postgres real)",
+  "replays": "posvenda-001-cliente-da-base-atendido",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

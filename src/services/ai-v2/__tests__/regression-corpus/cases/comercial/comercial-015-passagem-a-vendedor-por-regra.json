@@ -1,0 +1,131 @@
+{
+  "id": "comercial-015-passagem-a-vendedor-por-regra",
+  "layer": 1,
+  "operation": "comercial",
+  "agent": "Comercial Exemplo",
+  "title": "Regra de passagem: cliente diz que quer fechar hoje e vai para o vendedor",
+  "covers": [
+    "venda:passagem-por-regra",
+    "transferencia:rule",
+    "destino:distribution_rule"
+  ],
+  "agentConfig": {
+    "tone": "Consultivo",
+    "conversationProfile": "sales",
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "create_deal"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "distribution_rule",
+        "id": "regra-vendedores"
+      },
+      "message": "Vou chamar um consultor.",
+      "humanRequestKeywords": [
+        "vendedor"
+      ]
+    },
+    "groundingCheck": "rules",
+    "enabledTools": [
+      "move_stage",
+      "add_tag"
+    ],
+    "actionOptions": {
+      "tags": [
+        "qualificado"
+      ],
+      "stageIds": [
+        "etapa-qualificado"
+      ]
+    },
+    "contextFields": {
+      "contact": [
+        {
+          "key": "cidade",
+          "label": "Cidade",
+          "permissions": [
+            "read",
+            "write"
+          ]
+        },
+        {
+          "key": "interesse",
+          "label": "Interesse",
+          "permissions": [
+            "read",
+            "write"
+          ]
+        }
+      ],
+      "deal": []
+    },
+    "rules": [
+      {
+        "id": "regra-fechar-hoje",
+        "name": "Quer fechar",
+        "order": 1,
+        "conditions": [
+          {
+            "type": "keywords",
+            "values": [
+              "fechar hoje"
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "type": "handoff",
+            "destination": {
+              "type": "distribution_rule",
+              "id": "regra-vendedores"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Oportunidade Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [
+    {
+      "from": "cliente",
+      "text": "Oi, preciso de ajuda",
+      "minutesAgo": 6
+    },
+    {
+      "from": "agente",
+      "text": "Claro! Como posso ajudar?",
+      "minutesAgo": 5
+    }
+  ],
+  "turns": [
+    {
+      "message": "Quero fechar hoje, pode ser?",
+      "expect": {
+        "outcome": "handoff",
+        "appliedRuleId": "regra-fechar-hoje",
+        "handoff": {
+          "cause": "rule",
+          "destination": {
+            "type": "distribution_rule",
+            "id": "regra-vendedores"
+          }
+        }
+      }
+    }
+  ]
+}

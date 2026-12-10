@@ -1,0 +1,129 @@
+{
+  "id": "cobranca-004-duvida-e-depois-pedido-de-humano",
+  "layer": 1,
+  "operation": "cobranca",
+  "agent": "Cobrança Exemplo",
+  "title": "Dúvida respondida e, no turno seguinte, pedido de humano em cobrança",
+  "covers": [
+    "resposta:modelo",
+    "transferencia:human_request"
+  ],
+  "agentConfig": {
+    "tone": "Respeitoso e objetivo",
+    "globalRules": [
+      "Responda só com o que estiver nas fontes."
+    ],
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "ask_identification"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "department",
+        "id": "depto-financeiro"
+      },
+      "message": "Vou chamar alguém da equipe.",
+      "humanRequestKeywords": [
+        "atendente",
+        "humano"
+      ]
+    },
+    "groundingCheck": "rules",
+    "enabledTools": [
+      "knowledge_search"
+    ],
+    "conversationProfile": "collections"
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Pedido Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [
+    {
+      "from": "cliente",
+      "text": "Oi, preciso de ajuda",
+      "minutesAgo": 6
+    },
+    {
+      "from": "agente",
+      "text": "Claro! Como posso ajudar?",
+      "minutesAgo": 5
+    }
+  ],
+  "turns": [
+    {
+      "message": "Até quando posso pagar a parcela em aberto sem multa?",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "A parcela em aberto pode ser paga sem multa até o dia 10.",
+              "reason": "base"
+            },
+            "toolCalls": [
+              {
+                "toolName": "knowledge_search",
+                "args": {
+                  "query": "prazo sem multa"
+                },
+                "result": {
+                  "chunks": [
+                    {
+                      "title": "Prazos de pagamento",
+                      "content": "A parcela em aberto pode ser paga sem multa até o dia 10."
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "reply",
+        "handoff": false,
+        "tools": [
+          "knowledge_search"
+        ]
+      }
+    },
+    {
+      "message": "Prefiro falar com um humano",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Vou chamar alguém da equipe.",
+              "handoff": true,
+              "reason": "pediu humano"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "handoff",
+        "handoff": {
+          "cause": "human_request",
+          "destination": {
+            "type": "department",
+            "id": "depto-financeiro"
+          }
+        },
+        "modelCalls": [
+          "principal"
+        ]
+      }
+    }
+  ]
+}

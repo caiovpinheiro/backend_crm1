@@ -1,0 +1,12 @@
+{
+  "id": "posvenda-207-encerra-por-acao-no-postgres",
+  "layer": 2,
+  "operation": "posvenda",
+  "title": "Cliente confirma que resolveu: o agente encerra pela ação (Postgres real)",
+  "replays": "posvenda-007-encerra-por-acao",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

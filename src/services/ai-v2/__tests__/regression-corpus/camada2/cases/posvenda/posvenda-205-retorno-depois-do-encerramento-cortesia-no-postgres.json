@@ -1,0 +1,12 @@
+{
+  "id": "posvenda-205-retorno-depois-do-encerramento-cortesia-no-postgres",
+  "layer": 2,
+  "operation": "posvenda",
+  "title": "Cliente agradece depois do encerramento: sem resposta e sem reabrir (Postgres real)",
+  "replays": "posvenda-005-retorno-depois-do-encerramento-cortesia",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

@@ -38,6 +38,11 @@ export function assertDeclared(record: DecisionRecord, exp: TurnExpect, where: s
   for (const s of exp.steps?.excludes ?? []) expect(record.steps, `${where}: etapa do rastro`).not.toContain(s);
   if (exp.stage !== undefined) expect(record.stage, `${where}: etapa da conversa`).toBe(exp.stage);
   if (exp.owner !== undefined) expect(record.owner, `${where}: dono da conversa`).toBe(exp.owner);
+  if (exp.handoffRouting) {
+    const got = record.handoffRouting ?? { ownership: null, keepDealOwner: null };
+    if (exp.handoffRouting.ownership !== undefined) expect(got.ownership, `${where}: modo de propriedade do destino`).toBe(exp.handoffRouting.ownership);
+    if (exp.handoffRouting.keepDealOwner !== undefined) expect(got.keepDealOwner, `${where}: negócio fica com o dono atual`).toBe(exp.handoffRouting.keepDealOwner);
+  }
   if (exp.appliedRuleId !== undefined) expect(record.appliedRuleId, `${where}: regra aplicada`).toBe(exp.appliedRuleId);
   if (exp.themeId !== undefined) expect(record.themeId, `${where}: assunto`).toBe(exp.themeId);
   if (exp.modelCalls) expect(record.modelCalls, `${where}: chamadas ao modelo`).toEqual(exp.modelCalls);

@@ -1,0 +1,12 @@
+{
+  "id": "posvenda-210-retorno-reabre-e-atende-no-postgres",
+  "layer": 2,
+  "operation": "posvenda",
+  "title": "Cliente volta com nova demanda dentro da janela: o atendimento reabre e o agente responde (Postgres real)",
+  "replays": "posvenda-010-retorno-reabre-e-atende",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

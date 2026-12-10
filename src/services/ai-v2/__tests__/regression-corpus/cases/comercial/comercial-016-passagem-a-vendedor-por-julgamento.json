@@ -1,0 +1,125 @@
+{
+  "id": "comercial-016-passagem-a-vendedor-por-julgamento",
+  "layer": 1,
+  "operation": "comercial",
+  "agent": "Comercial Exemplo",
+  "title": "O agente julga que o cliente está pronto e passa ao vendedor",
+  "covers": [
+    "venda:passagem-por-julgamento",
+    "transferencia:model",
+    "destino:distribution_rule"
+  ],
+  "agentConfig": {
+    "tone": "Consultivo",
+    "conversationProfile": "sales",
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "create_deal"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "distribution_rule",
+        "id": "regra-vendedores"
+      },
+      "message": "Vou chamar um consultor.",
+      "humanRequestKeywords": [
+        "vendedor"
+      ]
+    },
+    "groundingCheck": "rules",
+    "enabledTools": [
+      "move_stage",
+      "add_tag"
+    ],
+    "actionOptions": {
+      "tags": [
+        "qualificado"
+      ],
+      "stageIds": [
+        "etapa-qualificado"
+      ]
+    },
+    "contextFields": {
+      "contact": [
+        {
+          "key": "cidade",
+          "label": "Cidade",
+          "permissions": [
+            "read",
+            "write"
+          ]
+        },
+        {
+          "key": "interesse",
+          "label": "Interesse",
+          "permissions": [
+            "read",
+            "write"
+          ]
+        }
+      ],
+      "deal": []
+    }
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Oportunidade Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [
+    {
+      "from": "cliente",
+      "text": "Oi, preciso de ajuda",
+      "minutesAgo": 6
+    },
+    {
+      "from": "agente",
+      "text": "Claro! Como posso ajudar?",
+      "minutesAgo": 5
+    }
+  ],
+  "turns": [
+    {
+      "message": "Já entendi tudo, como faço para contratar com condições especiais?",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Vou chamar um consultor para fechar com você.",
+              "actions": [
+                {
+                  "type": "handoff",
+                  "destination": {
+                    "type": "distribution_rule",
+                    "id": "regra-vendedores"
+                  }
+                }
+              ],
+              "reason": "pronto para fechar"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "handoff",
+        "handoff": {
+          "cause": "model",
+          "destination": {
+            "type": "distribution_rule",
+            "id": "regra-vendedores"
+          }
+        }
+      }
+    }
+  ]
+}

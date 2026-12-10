@@ -1,0 +1,12 @@
+{
+  "id": "comercial-216-passagem-a-vendedor-por-julgamento-no-postgres",
+  "layer": 2,
+  "operation": "comercial",
+  "title": "O agente julga que o cliente está pronto e passa ao vendedor (Postgres real)",
+  "replays": "comercial-016-passagem-a-vendedor-por-julgamento",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

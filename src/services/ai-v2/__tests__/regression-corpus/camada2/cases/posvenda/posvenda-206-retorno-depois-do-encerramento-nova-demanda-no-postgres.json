@@ -1,0 +1,12 @@
+{
+  "id": "posvenda-206-retorno-depois-do-encerramento-nova-demanda-no-postgres",
+  "layer": 2,
+  "operation": "posvenda",
+  "title": "Cliente volta com nova demanda dentro da janela: vai para a equipe (Postgres real)",
+  "replays": "posvenda-006-retorno-depois-do-encerramento-nova-demanda",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}
