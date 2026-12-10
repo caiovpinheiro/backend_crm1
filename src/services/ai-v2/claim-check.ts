@@ -33,6 +33,50 @@ const MAX_SOURCE_CHARS = 45000;
 export const DEFAULT_EVIDENCE_SHARE = 0.5;
 const CUT_NOTICE = "\n[… fonte cortada por tamanho: o restante não foi enviado à conferência]";
 
+const stemsOf = (text: string) => new Set(foldText(text).split(/[^a-z0-9]+/).filter((w) => w.length >= 4 || /^\d+$/.test(w)).map((w) => w.slice(0, 6)));
+
+/**
+ * Fonte fixa que não cabe: em vez do começo, os trechos com mais palavras em
+ * comum com a resposta checada (determinístico, sem chamada ao modelo). Mesmo
+ * total de caracteres; trechos fora de ordem não se juntam (marca "…"). Sem
+ * resposta ou sem nenhuma palavra em comum, vale o começo, como sempre.
+ */
+function excerptByReply(text: string, allow: number, reply?: string): string {
+  const head = text.slice(0, allow);
+  const replyStems = reply ? stemsOf(reply) : new Set<string>();
+  if (replyStems.size === 0) return head;
+  const chunks: { start: number; end: number; score: number }[] = [];
+  for (let pos = 0; pos < text.length;) {
+    const rest = text.slice(pos, pos + 400);
+    const m = /\n+|[.!?;]\s+/.exec(rest);
+    const end = m && m.index + m[0].length < rest.length ? pos + m.index + m[0].length : pos + rest.length;
+    const stems = stemsOf(text.slice(pos, end));
+    chunks.push({ start: pos, end, score: [...stems].filter((w) => replyStems.has(w)).length });
+    pos = end;
+  }
+  if (!chunks.some((c) => c.score > 0)) return head;
+  const SEP = " … ";
+  let left = allow;
+  const picked: typeof chunks = [];
+  const order = [...chunks.keys()].filter((i) => chunks[i].score > 0).sort((a, b) => chunks[b].score - chunks[a].score || a - b);
+  for (const i of order) {
+    const c = chunks[i];
+    if (c.end - c.start + SEP.length <= left) {
+      picked.push(c);
+      left -= c.end - c.start + SEP.length;
+    }
+  }
+  if (picked.length === 0) return head;
+  picked.sort((a, b) => a.start - b.start);
+  let out = "";
+  let prevEnd = -1;
+  for (const c of picked) {
+    out += (prevEnd >= 0 && c.start !== prevEnd ? SEP : "") + text.slice(c.start, c.end);
+    prevEnd = c.end;
+  }
+  return out.slice(0, allow);
+}
+
 type SourceItem = { text: string; evidence: boolean; allow: number };
 
 /**
@@ -43,7 +87,7 @@ type SourceItem = { text: string; evidence: boolean; allow: number };
  */
 export function fitClaimSources(
   sources: string[],
-  opts: { evidence?: string[]; evidenceShare?: number; maxChars?: number } = {},
+  opts: { evidence?: string[]; evidenceShare?: number; maxChars?: number; reply?: string } = {},
 ): { kept: string[]; cutChars: number; cutSources: number; constrained: boolean } {
   const max = opts.maxChars ?? MAX_SOURCE_CHARS;
   const list = sources.map((x) => x.trim()).filter(Boolean);
@@ -100,7 +144,7 @@ export function fitClaimSources(
   for (const it of items) {
     if (it.allow <= 0) continue;
     if (it.allow >= it.text.length) kept.push(it.text);
-    else kept.push(`${it.text.slice(0, it.allow)}${it.evidence ? "…" : CUT_NOTICE}`);
+    else kept.push(it.evidence ? `${it.text.slice(0, it.allow)}…` : `${excerptByReply(it.text, it.allow, opts.reply)}${CUT_NOTICE}`);
   }
   const used = items.reduce((n, i) => n + i.allow, 0);
   return { kept, cutChars: total - used, cutSources: items.filter((i) => i.allow < i.text.length).length, constrained: true };
@@ -175,7 +219,7 @@ export function claimBackedByArithmetic(claim: string, derivedAmounts: string[],
 }
 
 export function buildClaimCheckInput(args: { reply: string; sources: string[]; clientTexts: string[]; agentHistory?: string[]; clientDocuments?: string[]; derivedAmounts?: string[]; evidenceSources?: string[]; evidenceShare?: number }): string {
-  const fit = fitClaimSources(args.sources, { evidence: args.evidenceSources, evidenceShare: args.evidenceShare });
+  const fit = fitClaimSources(args.sources, { evidence: args.evidenceSources, evidenceShare: args.evidenceShare, reply: args.reply });
   const kept = fit.kept;
   // Corte registrado uma vez por turno (as leituras do checador repetem a chamada).
   if (fit.constrained && peekV2Fact("claimSourcesCut") === undefined) {
@@ -243,6 +287,20 @@ function contentWordsOf(folded: string): string[] {
   return folded.replace(/https?:\/\/\S+/g, " ").split(/[^a-z0-9]+/).filter((w) => (w.length >= 4 && !STOP.has(w)) || /^\d+$/.test(w));
 }
 
+/** URLs escritas nas fontes (host em minúsculas, pathname sem barra final). */
+function sourceUrls(sources: string[]): { host: string; path: string; search: string }[] {
+  const out: { host: string; path: string; search: string }[] = [];
+  for (const m of sources.join("\n").matchAll(/https?:\/\/[^\s"'<>)\]]+/gi)) {
+    try {
+      const u = new URL(m[0].replace(/[.,;:!?]+$/, ""));
+      out.push({ host: u.hostname.toLowerCase(), path: u.pathname.replace(/\/+$/, ""), search: u.search });
+    } catch {
+      /* URL malformada nas fontes: ignora */
+    }
+  }
+  return out;
+}
+
 /**
  * Link cujo domínio o operador liberou (`allowedDomains`) é fonte para o link:
  * o endereço não precisa aparecer por extenso num material. O resto da
@@ -250,19 +308,23 @@ function contentWordsOf(folded: string): string[] {
  */
 export function claimBackedByAllowedDomain(claim: string, allowedDomains: string[], sources: string[]): boolean {
   if (allowedDomains.length === 0) return false;
-  const urls = [...claim.matchAll(/https?:\/\/[^\s"'<>)\]]+/g)].map((m) => m[0].replace(/[.,;:!?]+$/, ""));
+  const urls = [...claim.matchAll(/https?:\/\/[^\s"'<>)\]]+/gi)].map((m) => m[0].replace(/[.,;:!?]+$/, ""));
   if (urls.length === 0 || !urls.every((u) => isUrlAllowed(u, allowedDomains))) return false;
-  const rest = claim.replace(/https?:\/\/[^\s"'<>)\]]+/g, " ").replace(/\s+/g, " ").trim();
+  const rest = claim.replace(/https?:\/\/[^\s"'<>)\]]+gi, " ").replace(/\s+/g, " ").trim();
   // Resto com palavra de conteúdo, negação ou número: sempre conferido nas fontes.
   const folded = foldText(rest);
   const substantive = contentWordsOf(folded).length > 0 || /\b(nao|sem|nenhum|nenhuma|nunca|isent[oa]s?|gratuit[oa]s?|gratis)\b/.test(folded) || /\d/.test(folded);
-  // Raiz do domínio, ou caminho que aparece numa fonte: sempre exigido, também com resto sustentado.
-  const corpus = sources.join("\n").toLowerCase();
+  // Raiz: host liberado (exato) ou host de uma URL das fontes. Caminho: precisa
+  // estar numa URL das fontes com o mesmo host e o mesmo pathname.
+  const srcUrls = sourceUrls(sources);
+  const allowedHosts = new Set(allowedDomains.map((d) => d.toLowerCase()));
   const pathOk = urls.every((u) => {
     try {
       const parsed = new URL(u);
-      if (parsed.pathname.replace(/\/+$/, "") === "" && !parsed.search) return true;
-      return corpus.includes(`${parsed.pathname.replace(/\/+$/, "")}${parsed.search}`.toLowerCase());
+      const host = parsed.hostname.toLowerCase();
+      const path = parsed.pathname.replace(/\/+$/, "");
+      if (path === "" && !parsed.search) return allowedHosts.has(host) || srcUrls.some((s) => s.host === host);
+      return srcUrls.some((s) => s.host === host && s.path === path && s.search === parsed.search);
     } catch {
       return false;
     }

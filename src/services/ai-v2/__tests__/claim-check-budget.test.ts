@@ -102,7 +102,7 @@ describe("P2: domínio liberado sustenta o link", () => {
   const domains = ["portal.exemplo.test"];
   it("link na raiz de um domínio liberado não é cortado", () => {
     expect(claimBackedByAllowedDomain("Acesse https://portal.exemplo.test", domains, [])).toBe(true);
-    expect(claimBackedByAllowedDomain("Acesse https://app.portal.exemplo.test/.", domains, [])).toBe(true);
+    expect(claimBackedByAllowedDomain("Acesse https://portal.exemplo.test/.", domains, [])).toBe(true);
   });
   it("domínio fora da lista, ou lista vazia, continua sem fonte", () => {
     expect(claimBackedByAllowedDomain("Acesse https://outro.test/x", domains, [])).toBe(false);
@@ -112,7 +112,7 @@ describe("P2: domínio liberado sustenta o link", () => {
   it("o resto da afirmação continua conferido", () => {
     const claim = "A segunda via custa trinta reais pelo endereço https://portal.exemplo.test/segunda-via";
     expect(claimBackedByAllowedDomain(claim, domains, ["Outra regra qualquer"])).toBe(false);
-    expect(claimBackedByAllowedDomain(claim, domains, ["A segunda via custa trinta reais para quem pede. Caminho: /segunda-via"])).toBe(true);
+    expect(claimBackedByAllowedDomain(claim, domains, ["A segunda via custa trinta reais para quem pede. Link: https://portal.exemplo.test/segunda-via"])).toBe(true);
   });
   it("resto sustentado com caminho inventado não passa", () => {
     const claim = "A segunda via sai pelo portal do aluno https://portal.exemplo.test/rota-inventada-404";
@@ -128,9 +128,42 @@ describe("P2: domínio liberado sustenta o link", () => {
   it("caminho inventado não passa; raiz do domínio ou caminho presente numa fonte passa", () => {
     expect(claimBackedByAllowedDomain("Acesse https://portal.exemplo.test/rota-inventada-404", domains, ["Outra regra"])).toBe(false);
     expect(claimBackedByAllowedDomain("Acesse https://portal.exemplo.test", domains, [])).toBe(true);
-    expect(claimBackedByAllowedDomain("Acesse https://portal.exemplo.test/segunda-via", domains, ["Passo: abra o portal, em /segunda-via"])).toBe(true);
+    expect(claimBackedByAllowedDomain("Acesse https://portal.exemplo.test/segunda-via", domains, ["Passo: abra o portal, em https://portal.exemplo.test/segunda-via/"])).toBe(true);
+  });
+  it("N1: caminho só vale em URL das fontes com o mesmo host e pathname", () => {
+    const src = ["Prazo até 10/12/2026", "Endereços liberados pela empresa (podem ser citados): https://portal.exemplo.test", "https://portal.exemplo.test/area-do-aluno/financeiro/login"];
+    for (const p of ["/login", "/financeiro", "/area", "/portal", "/2026"]) expect(claimBackedByAllowedDomain(`Acesse https://portal.exemplo.test${p}`, domains, src)).toBe(false);
+    expect(claimBackedByAllowedDomain("Acesse https://portal.exemplo.test/area-do-aluno/financeiro/login", domains, src)).toBe(true);
+    expect(claimBackedByAllowedDomain("Acesse HTTPS://Portal.Exemplo.Test/area-do-aluno/financeiro/login/", domains, src)).toBe(true);
+    expect(claimBackedByAllowedDomain("Acesse https://app.portal.exemplo.test/area-do-aluno/financeiro/login", domains, src)).toBe(false);
+  });
+  it("N1: raiz só vale em domínio liberado exato ou host de URL das fontes", () => {
+    expect(claimBackedByAllowedDomain("Acesse https://inventado.portal.exemplo.test", domains, [])).toBe(false);
+    expect(claimBackedByAllowedDomain("Acesse https://Portal.Exemplo.Test/", domains, [])).toBe(true);
+    expect(claimBackedByAllowedDomain("Acesse https://app.portal.exemplo.test", domains, ["Veja https://app.portal.exemplo.test/ajuda"])).toBe(true);
   });
   it("afirmação sem link não é afetada", () => {
     expect(claimBackedByAllowedDomain("A taxa é R$ 30", domains, [])).toBe(false);
+  });
+});
+
+describe("O1: fonte fixa cortada mantém os trechos da resposta", () => {
+  const long = `REGRA LONGA. ${Array.from({ length: 250 }, (_, i) => `Item ${i} descreve algo comum sobre atendimento geral.`).join(" ")} Fato final: a taxa de reembolso parcelado é de quarenta e dois reais. ${Array.from({ length: 30 }, () => "Texto de enchimento qualquer sem relação.").join(" ")}`;
+  const rag = Array.from({ length: 5 }, (_, i) => `Trecho ${i}. ${"y".repeat(4400)}`);
+  const sources = [long, ...Array.from({ length: 9 }, (_, i) => rule(i + 2, 4490)), ...rag];
+  it("o fato do fim aparece quando a resposta fala dele; sem relação, vale o começo", () => {
+    const withReply = fitClaimSources(sources, { evidence: rag, reply: "A taxa de reembolso parcelado é de quarenta e dois reais." });
+    expect(withReply.kept[0]).toContain("Fato final: a taxa de reembolso parcelado");
+    expect(withReply.kept[0]).toContain("fonte cortada por tamanho");
+    const base = fitClaimSources(sources, { evidence: rag });
+    expect(base.kept[0]).not.toContain("Fato final");
+    expect(withReply.kept.join("").length).toBeLessThanOrEqual(base.kept.join("").length);
+    const unrelated = fitClaimSources(sources, { evidence: rag, reply: "Zzzz qqqq wwww." });
+    expect(unrelated.kept).toEqual(base.kept);
+    expect(fitClaimSources(sources, { evidence: rag, reply: "A taxa de reembolso parcelado é de quarenta e dois reais." })).toEqual(withReply);
+  });
+  it("cabendo tudo, a saída é idêntica com ou sem resposta", () => {
+    const small = [rule(1, 3000), "Cartão: x"];
+    expect(fitClaimSources(small, { evidence: ["Cartão: x"], reply: "taxa" })).toEqual(fitClaimSources(small, { evidence: ["Cartão: x"] }));
   });
 });
