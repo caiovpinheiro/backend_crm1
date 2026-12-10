@@ -324,6 +324,62 @@ describe("webhook Meta: mensagem devolvida pela espera", () => {
     expect(mocks.onInboundMessageForAi).toHaveBeenCalledTimes(1);
   });
 
+  const STALE = {
+    handled: false,
+    replied: false,
+    consumed: false,
+    outcome: "released_stale",
+    automationId: "auto-1",
+    contextId: "ctx-1",
+  };
+
+  it("released_stale com IA ligada: IA atribui, responsável relido depois e 1 só distribuição (nenhuma)", async () => {
+    mocks.processSalesbotMessage.mockResolvedValue(STALE);
+    mocks.ensureInboundAiAttendance.mockResolvedValueOnce(null).mockResolvedValueOnce("ai-user");
+    await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+
+    expect(mocks.ensureInboundAiAttendance).toHaveBeenCalledTimes(2);
+    expect(mocks.maybeDistribute).not.toHaveBeenCalled();
+    // Releitura do responsável acontece depois do 1º atendimento IA.
+    const reread = mocks.prisma.conversation.findUnique.mock.invocationCallOrder[0];
+    const lastEnsure = mocks.ensureInboundAiAttendance.mock.invocationCallOrder[1];
+    expect(reread).toBeGreaterThan(lastEnsure);
+  });
+
+  it("released_stale com IA desligada: o 1º atendimento já distribuiu; distribuição adiada não repete", async () => {
+    mocks.processSalesbotMessage.mockResolvedValue(STALE);
+    let call = 0;
+    mocks.ensureInboundAiAttendance.mockImplementation(
+      async (args: { conversationId: string; contactId: string; onDistributed?: () => void }) => {
+        call += 1;
+        if (call === 2) {
+          await mocks.maybeDistribute({
+            conversationId: args.conversationId,
+            contactId: args.contactId,
+            assignedToId: null,
+          });
+          args.onDistributed?.();
+        }
+        return null;
+      },
+    );
+    await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+
+    expect(mocks.maybeDistribute).toHaveBeenCalledTimes(1);
+  });
+
+  it("released_stale com IA ligada mas sem atribuir: distribuição adiada roda 1 vez com responsável relido", async () => {
+    mocks.processSalesbotMessage.mockResolvedValue(STALE);
+    await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+
+    expect(mocks.maybeDistribute).toHaveBeenCalledTimes(1);
+    expect(mocks.maybeDistribute).toHaveBeenCalledWith({
+      conversationId: "conv-1",
+      contactId: "contact-1",
+      assignedToId: "user-flow",
+    });
+  });
+
   it("sem desfecho de liberação (legado): sem releasedFromAutomationId e sem reler a conversa", async () => {
     await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
 

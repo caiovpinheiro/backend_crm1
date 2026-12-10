@@ -3859,6 +3859,8 @@ export async function processMetaWebhookPayload(
             // o fluxo rodou passo de roteamento (não entrega à IA depois).
             let assignedToIdAfterBot = conversation.assignedToId ?? null;
             let flowRouted = false;
+            // 1º atendimento IA (espera velha) já atribuiu ou distribuiu.
+            let distributedByAttendance = false;
             try {
               const isFlowReply =
                 parsed.interactiveKind === "nfm_reply" ||
@@ -3886,6 +3888,29 @@ export async function processMetaWebhookPayload(
                 releasedFromAutomationId = salesbotResult.automationId;
                 flowRouted = Boolean(salesbotResult.routed);
               }
+              // Espera velha encerrada: a conversa nova ainda não teve a
+              // abertura da IA (o contexto ativo a pulou). Agora sem contexto.
+              // Roda ANTES da releitura do responsável: pode atribuir a IA ou
+              // já distribuir (IA desligada); a distribuição adiada não repete.
+              if (
+                salesbotResult?.outcome === "released_stale" &&
+                !("suppressInboundAutomations" in conversation && conversation.suppressInboundAutomations) &&
+                !("returnToHuman" in conversation && conversation.returnToHuman)
+              ) {
+                try {
+                  const aiAssignee = await ensureInboundAiAttendance({
+                    conversationId: conversation.id,
+                    contactId: contact.id,
+                    userMessage: parsed.text,
+                    onDistributed: () => {
+                      distributedByAttendance = true;
+                    },
+                  });
+                  if (aiAssignee) distributedByAttendance = true;
+                } catch (err) {
+                  log.error("Falha no ensureInboundAiAttendance (espera velha):", err);
+                }
+              }
               if (
                 salesbotResult?.outcome === "released_silent" ||
                 salesbotResult?.outcome === "released_stale"
@@ -3896,23 +3921,6 @@ export async function processMetaWebhookPayload(
                   select: { assignedToId: true },
                 });
                 if (fresh) assignedToIdAfterBot = fresh.assignedToId ?? null;
-              }
-              // Espera velha encerrada: a conversa nova ainda não teve a
-              // abertura da IA (o contexto ativo a pulou). Agora sem contexto.
-              if (
-                salesbotResult?.outcome === "released_stale" &&
-                !("suppressInboundAutomations" in conversation && conversation.suppressInboundAutomations) &&
-                !("returnToHuman" in conversation && conversation.returnToHuman)
-              ) {
-                try {
-                  await ensureInboundAiAttendance({
-                    conversationId: conversation.id,
-                    contactId: contact.id,
-                    userMessage: parsed.text,
-                  });
-                } catch (err) {
-                  log.error("Falha no ensureInboundAiAttendance (espera velha):", err);
-                }
               }
             } catch (err) {
               log.error("Falha no salesbot:", err);
@@ -3931,7 +3939,8 @@ export async function processMetaWebhookPayload(
               "deferDistribution" in conversation &&
               conversation.deferDistribution &&
               !automationOwnsReply &&
-              !buttonCountsAsMessage
+              !buttonCountsAsMessage &&
+              !distributedByAttendance
             ) {
               await maybeDistributeNewInboundTicket({
                 conversationId: conversation.id,

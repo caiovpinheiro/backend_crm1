@@ -389,12 +389,15 @@ export async function ensureInboundAiAttendance(args: {
   userMessage?: string | null;
   /** Mensagem recebida que originou a chamada (motivo de skip gravado com ela). */
   messageId?: string | null;
+  /** Chamado quando este caminho já rodou a distribuição (IA desligada). */
+  onDistributed?: () => void;
 }): Promise<string | null> {
   try {
     if (!(await isAiAttendanceEnabled())) {
       await releaseAiAssigneeIfDisabled({ conversationId: args.conversationId, contactId: args.contactId });
       const { maybeDistributeNewInboundTicket } = await import("@/services/distribution");
       await maybeDistributeNewInboundTicket({ conversationId: args.conversationId, contactId: args.contactId, assignedToId: null });
+      args.onDistributed?.();
       return null;
     }
     return await tryAssignFirstAttendanceAi({
