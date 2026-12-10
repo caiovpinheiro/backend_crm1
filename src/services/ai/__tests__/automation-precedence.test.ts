@@ -230,6 +230,17 @@ describe("política de precedência", () => {
     // template: URL de mídia do cabeçalho com variável pode resolver vazia e lançar
     expect(hasImmediateSend([st("t", "send_whatsapp_template", { headerMediaUrl: "{{dealCustomFields.x}}" })])).toBe(false);
     expect(hasImmediateSend([st("t", "send_whatsapp_template", { headerMediaUrl: "https://x/y.png" })])).toBe(true);
+    // template: parâmetro de texto vazio ou com variável pode resolver vazio (botão URL lança; corpo vazio)
+    const tplComp = (text: unknown, sub = "button") => [{ type: sub, ...(sub === "button" ? { sub_type: "url", index: "0" } : {}), parameters: [{ type: "text", text }] }];
+    for (const bad of ["", "   ", "{{dealCustomFields.slug}}", "a-{{x}}"]) {
+      expect(hasImmediateSend([st("t", "send_whatsapp_template", { templateName: "t", components: tplComp(bad) })])).toBe(false);
+      expect(hasImmediateSend([st("t", "send_whatsapp_template", { templateName: "t", components: tplComp(bad, "body") })])).toBe(false);
+    }
+    expect(hasImmediateSend([st("t", "send_whatsapp_template", { templateName: "t", components: [{ type: "body", parameters: [{ type: "text" }] }] })])).toBe(false);
+    expect(hasImmediateSend([st("t", "send_whatsapp_template", { templateName: "t", components: tplComp("abc") })])).toBe(true);
+    expect(hasImmediateSend([st("t", "send_whatsapp_template", { templateName: "t", components: [{ type: "header", parameters: [{ type: "image", image: { link: "https://x/y.png" } }] }] })])).toBe(true);
+    // question: o executor ignora phone/recipient e envia ao contato: conta
+    expect(hasImmediateSend([st("q", "question", { content: "oi", phone: "5511999999999", recipient: "x" })])).toBe(true);
     // flow: só `flowDefinitionId` depende de formulário publicado (consulta ao banco): não conta
     expect(hasImmediateSend([st("f", "send_whatsapp_flow", { templateName: "", flowDefinitionId: "fd" })])).toBe(false);
     expect(hasImmediateSend([st("f", "send_whatsapp_flow", { templateName: "f" })])).toBe(true);

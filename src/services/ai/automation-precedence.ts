@@ -133,7 +133,8 @@ function nonEmptyString(v: unknown): boolean {
 function sendStepDelivers(step: PrecedenceStep, conversationChannelId: string | null | undefined): boolean {
   const cfg = cfgOf(step);
   // Número ou destinatário próprio: o executor envia a outro (ex.: aviso ao vendedor), não ao cliente.
-  if (nonEmptyString(cfg.phone) || nonEmptyString(cfg.recipient)) return false;
+  // `question` fica de fora: o executor ignora `phone`/`recipient` e sempre envia ao contato da conversa.
+  if (step.type !== "question" && (nonEmptyString(cfg.phone) || nonEmptyString(cfg.recipient))) return false;
   switch (step.type) {
     case "question": {
       // `content` string (mesmo vazia) tem prioridade sobre `message`, como `readString(content) ?? readString(message)`.
@@ -159,10 +160,19 @@ function sendStepDelivers(step: PrecedenceStep, conversationChannelId: string | 
       if (!nonEmptyString(cfg.templateName)) return false;
       // URL de mídia do cabeçalho com `{{…}}` que resolve vazia lança (TemplateHeaderMediaError). Dúvida = não conta.
       if (typeof cfg.headerMediaUrl === "string" && cfg.headerMediaUrl.includes("{{")) return false;
+      // Parâmetro de texto (corpo, cabeçalho, botão URL) vazio ou com `{{…}}` pode ficar vazio na interpolação:
+      // o executor lança em `assertTemplateButtonParamsFilled` (botão) e a Meta recusa (corpo). Dúvida = não conta.
+      if (!templateTextParamsFilled(cfg.components)) return false;
+      // NÃO CHECADO (exige Graph/consulta ao template aprovado, e `hasImmediateSend` é síncrona): template com
+      // cabeçalho de mídia sem `headerMediaUrl`. O formato do cabeçalho não está gravado em `WhatsAppTemplateConfig`
+      // nem no passo; só `injectTemplateHeaderMediaComponent` o descobre via Graph. Nesse caso o executor lança e a
+      // IA fica calada; limitação conhecida.
       break;
     case "send_whatsapp_flow":
       // Só com `flowDefinitionId` o executor consulta o formulário publicado na Meta e lança se não houver:
       // não dá para checar aqui. Dúvida = não conta; só vale o template com botão Flow.
+      // NÃO CHECADO: template salvo sem botão Flow (`flowTemplateRowHasFlowButton`) lança no executor, mas a
+      // informação está só em `WhatsAppTemplateConfig` (banco) e `hasImmediateSend` é síncrona e pura; limitação conhecida.
       if (!nonEmptyString(cfg.templateName)) return false;
       break;
     default:
@@ -171,6 +181,29 @@ function sendStepDelivers(step: PrecedenceStep, conversationChannelId: string | 
   }
   const allowed = readStepAllowedChannelIds(cfg);
   if (allowed && conversationChannelId && !allowed.includes(conversationChannelId)) return false;
+  return true;
+}
+
+/**
+ * Todo `components[].parameters[].text` é texto fixo preenchido? Vazio/só espaços ou com `{{` não conta
+ * (resolve vazio e o executor lança em `assertTemplateButtonParamsFilled`). Parâmetro `type: "text"` sem
+ * `text` string também não conta. Parâmetros de mídia/payload/moeda (sem `text`) são ignorados.
+ */
+function templateTextParamsFilled(components: unknown): boolean {
+  if (!Array.isArray(components)) return true;
+  for (const comp of components) {
+    const params = comp !== null && typeof comp === "object" ? (comp as { parameters?: unknown }).parameters : undefined;
+    if (!Array.isArray(params)) continue;
+    for (const p of params) {
+      if (p === null || typeof p !== "object") return false;
+      const { type, text } = p as { type?: unknown; text?: unknown };
+      if (typeof text === "string") {
+        if (text.trim() === "" || text.includes("{{")) return false;
+      } else if (text !== undefined || type === "text") {
+        return false;
+      }
+    }
+  }
   return true;
 }
 
