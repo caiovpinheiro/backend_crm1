@@ -2950,7 +2950,7 @@ export async function callV2LLM(args: {
         // O passo final da resposta (pergunta ou "me avisa por aqui") não some
         // por causa de um corte em outra frase (PRE2-02, PRE4-04, GER-08).
         const closing = closingStepOf(replyBefore);
-        const v = peekV2Fact("verification") as { unsupported?: string[]; trimmed?: string[]; onlyFallback?: boolean; replyCleared?: boolean } | undefined;
+        const v = peekV2Fact("verification") as { unsupported?: string[]; trimmed?: string[]; rewritten?: boolean; onlyFallback?: boolean; replyCleared?: boolean } | undefined;
         const flagged = [...(v?.trimmed ?? []), ...(v?.unsupported ?? [])].map((t) => t.replace(/^"|"$/g, "").replace(/\s*\(.*\)\s*$/, "").trim()).filter(Boolean);
         const closingFlagged = closing && flagged.some((f) => closing.includes(f) || f.includes(closing));
         if (closing && !closingFlagged && r.output.reply.trim() && !v?.onlyFallback && !v?.replyCleared && !endsWithStep(r.output.reply)) {
@@ -2961,7 +2961,10 @@ export async function callV2LLM(args: {
         // órfãos saem, frase repetida também; se o que sobra não é resposta
         // (vazio, só a linha "Por escrito:", fragmento), vale a reserva da
         // conferência — nunca o fragmento, e sem transferir só por isso.
-        if (!fallbackOutputs.has(r.output) && !v?.replyCleared && !(v as { prescribed?: boolean } | undefined)?.prescribed) {
+        // Só quando a conferência cortou ou reescreveu: preço, repetição,
+        // pedido de dado e tempo verbal não passam por aqui.
+        const conferenceCut = v?.rewritten === true || (v?.trimmed?.length ?? 0) > 0;
+        if (conferenceCut && !fallbackOutputs.has(r.output) && !v?.replyCleared && !(v as { prescribed?: boolean } | undefined)?.prescribed) {
           const tidy = tidyTrimmedReply(r.output.reply);
           if (isUsableReply(tidy)) {
             if (tidy !== r.output.reply) {

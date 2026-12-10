@@ -360,7 +360,7 @@ export function isMutilated(original: string, trimmed: string, flagged: string[]
 }
 
 /** Conector que não pode ficar pendurado antes de pontuação ("mas;", "e."). */
-const HANGING = "mas|por[ée]m|contudo|entretanto|todavia|e|ou|pois|porque|ent[ãa]o";
+const HANGING = "mas|por[ée]m|contudo|entretanto|todavia|e|ou|pois|porque";
 const upperFirst = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 /**
@@ -373,10 +373,9 @@ export function tidyTrimmedReply(text: string): string {
   const lines = text.split(/\r?\n/).map((line) => {
     if (LIST_ITEM.test(line)) return line.replace(/\s+$/, "");
     let t = line;
-    // Vírgula/conector logo depois de emoji ("😊, mas posso…"): a frase segue sem eles.
-    t = t.replace(/(\p{Extended_Pictographic}\uFE0F?)\s*[,;:]\s*(?:(?:mas|por[ée]m|e|ou|contudo|ent[ãa]o|pois)\s+)?(?=\p{L})/giu, (_m, emoji: string) => {
-      return `${emoji} `;
-    });
+    // Assinatura do defeito: fim de frase, emoji e vírgula/conector ("! 😊, mas posso…").
+    // Emoji no meio da frase ("café ☕, ou chá") não mexe.
+    t = t.replace(/([.!?]\s*\p{Extended_Pictographic}\uFE0F?)\s*[,;:]\s*(?:(?:mas|por[ée]m|contudo)\s+)?(?=\p{L})/giu, (_m, head: string) => `${head} `);
     // Conector pendurado antes de pontuação: "nome, mas; esse…" / "é isso e."
     t = t.replace(new RegExp(`[,;]?\\s+(?:${HANGING})\\s*(?=[;:.!?]|$)`, "gi"), "");
     // Pontuação dobrada ou solta.
@@ -428,18 +427,19 @@ export function tidyTrimmedReply(text: string): string {
 
 /** Linha de dados que acompanha o áudio ("Por escrito: …"): não é corpo de resposta. */
 const WRITTEN_LINE = /^\s*por escrito\s*:.*$/gim;
-const DANGLING_END = /(?:^|[\s(])(?:e|ou|mas|por[ée]m|que|de|do|da|dos|das|em|no|na|nos|nas|para|pra|com|sem|por|a|o|as|os|um|uma|ao|aos|como|se|pois|porque)$/i;
+/** Conector que não fecha frase: "…, mas." / "…, e!" (letra solta e "como?" não contam). */
+const DANGLING_END = /(?:^|[\s(])(?:e|ou|mas|por[ée]m|pois|porque)$/i;
 
 /**
  * O que sobrou do corte é uma resposta que pode ir ao cliente: tem texto
- * além da linha "Por escrito:", ao menos 3 palavras, não termina em
- * conector/artigo/reticências (fragmento) e não é só dado solto.
+ * além da linha "Por escrito:" e não é fragmento (reticências cortando
+ * palavra, fim em conector, vírgula/ponto e vírgula/dois-pontos soltos).
+ * Resposta curta e completa ("Fica R$ 121,45.") vale.
  */
 export function isUsableReply(text: string): boolean {
   const body = text.replace(WRITTEN_LINE, " ").trim();
   if (!body) return false;
-  const words = body.replace(/\p{Extended_Pictographic}\uFE0F?/gu, " ").split(/\s+/).filter((w) => /[\p{L}]/u.test(w));
-  if (words.length < 3) return false;
+  if (!/[\p{L}\p{N}]/u.test(body.replace(/\p{Extended_Pictographic}\uFE0F?/gu, " "))) return false;
   // Só o fim conta: abertura "Para trocar:" antes de uma lista é normal.
   const last = body.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).at(-1) ?? "";
   const l = last.replace(/\p{Extended_Pictographic}\uFE0F?/gu, "").trim();

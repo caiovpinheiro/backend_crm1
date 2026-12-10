@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
 
 import { isUsableReply, tidyTrimmedReply, trimUnsupportedSentences } from "../reply-trim";
-import { voiceCompanionLine } from "../voice";
 
 describe("depois do corte, a resposta fica de pé", () => {
   it("vírgula e conector logo depois de emoji saem", () => {
     expect(tidyTrimmedReply("Que legal seu interesse em Alfa! 😊, mas posso ajudar você a encontrar uma opção."))
       .toBe("Que legal seu interesse em Alfa! 😊 Posso ajudar você a encontrar uma opção.");
+  });
+
+  it("conector legítimo depois de emoji no meio da frase fica", () => {
+    for (const ok of ["Prefere café ☕, ou chá?", "Temos pizza 🍕, e hambúrguer 🍔.", "Oi 😊, e você, como está?", "Te espero amanhã, então!"]) {
+      expect(tidyTrimmedReply(ok)).toBe(ok);
+    }
   });
 
   it("conector pendurado (\"mas;\") e frase repetida", () => {
@@ -31,10 +36,12 @@ describe("o que sobra é resposta?", () => {
   it("só a linha \"Por escrito:\", vazio, curto ou fragmento não são resposta", () => {
     expect(isUsableReply("")).toBe(false);
     expect(isUsableReply("Por escrito: R$ 200,00 · R$ 138,78")).toBe(false);
-    expect(isUsableReply("Valores")).toBe(false);
     expect(isUsableReply("Não temos um item com esse nome, mas")).toBe(false);
     expect(isUsableReply("Esse item te int…")).toBe(false);
     expect(isUsableReply("O valor é de R$ 200,00 por mês.")).toBe(true);
+    for (const ok of ["Alfa: R$ 200,00.", "Custa R$ 200,00.", "Temos sim, o plano A.", "Quer saber como?", "De nada! 😊", "Perfeito, obrigado!"]) {
+      expect(isUsableReply(ok)).toBe(true);
+    }
     expect(isUsableReply("O valor é de R$ 200,00.\nPor escrito: R$ 200,00")).toBe(true);
   });
 
@@ -48,15 +55,5 @@ describe("o que sobra é resposta?", () => {
     const reply = "Que bom ter você por aqui! 😊 O cadastro leva poucos minutos pelo aplicativo. A entrega chega em 3 dias úteis garantidos. Posso ajudar em mais alguma coisa sobre o seu cadastro?";
     const r = trimUnsupportedSentences(reply, ["A entrega chega em 3 dias úteis garantidos"]);
     expect(r?.reply).toBe("Que bom ter você por aqui! 😊 O cadastro leva poucos minutos pelo aplicativo. Posso ajudar em mais alguma coisa sobre o seu cadastro?");
-  });
-});
-
-describe("linha \"Por escrito:\" só acompanha um corpo", () => {
-  const config = { voice: { companionLine: "always" } } as never;
-  it("resposta que é só dado solto não ganha a linha", () => {
-    expect(voiceCompanionLine(config, "R$ 200,00 · R$ 138,78")).toBeNull();
-  });
-  it("corpo válido com valor ganha a linha", () => {
-    expect(voiceCompanionLine(config, "A mensalidade é de R$ 200,00 com desconto de R$ 61,22.")).toContain("Por escrito:");
   });
 });

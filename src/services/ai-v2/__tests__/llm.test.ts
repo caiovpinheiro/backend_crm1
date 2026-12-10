@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { callV2LLM, buildV2ToolSet, knowledgePrefetchQuery, schedulingConfirmationSentences } from "../llm";
 import { generateWithTools } from "@/services/ai/provider";
+import { runWithV2Trace } from "../trace";
 import { buildV2ProductCard } from "../product-card";
 import { getAgentApiKey } from "@/services/ai/agent-key";
 import {
@@ -2232,10 +2233,10 @@ describe("conferência: frase mista e resposta de reserva sem linha crua do cart
       .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply, reason: "Respondeu", actions: [] })))
       .mockResolvedValueOnce(makeLLMResponse('{"unsupported": ["Seu cadastro já foi aprovado e o boleto compensa na hora"]}'))
       .mockResolvedValueOnce(makeLLMResponse('{"unsupported": ["Seu cadastro já foi aprovado e o boleto compensa na hora"]}'))
-      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply: "Não temos, mas;", reason: "Reescreveu", actions: [] })))
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply: "Seu cadastro está aprov…", reason: "Reescreveu", actions: [] })))
       .mockResolvedValue(makeLLMResponse('{"unsupported": []}'));
     const c = cfg({ fallback: { noSource: { message: "Isso eu te confirmo, tá?" } } } as Partial<V2AgentConfig>);
-    const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: question, stage: "active", previousMessages: history });
+    const r = await runWithV2Trace(() => callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: question, stage: "active", previousMessages: history }));
     expect(r.output.reply).toBe("Isso eu te confirmo, tá?");
     expect(r.output.handoff).toBeFalsy();
   });
