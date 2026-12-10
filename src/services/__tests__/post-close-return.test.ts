@@ -105,7 +105,8 @@ describe("estado persistido de retorno ao humano (isReturnToHumanTicket)", () =>
     channelId: "ch-1",
     status: "OPEN",
     createdAt: minutesAgo(10),
-    hasHumanReply: false,
+    assignedTo: null,
+    messages: [{ direction: "in" }],
     ...o,
   });
   const prev = (o: Record<string, unknown> = {}) => ({ closedAt: minutesAgo(12), hasHumanReply: true, ...o });
@@ -117,43 +118,59 @@ describe("estado persistido de retorno ao humano (isReturnToHumanTicket)", () =>
     mocks.prevFindFirst.mockResolvedValue(prev());
   });
 
-  it("vale para o ticket novo e para qualquer mensagem seguinte dentro da janela", async () => {
-    expect(await isReturnToHumanTicket("conv-1", minutesAgo(10))).toBe(true);
-    expect(await isReturnToHumanTicket("conv-1", minutesAgo(-30))).toBe(true);
+  it("vale para o ticket novo e para qualquer mensagem seguinte, sem expirar por relógio", async () => {
+    expect(await isReturnToHumanTicket("conv-1")).toBe(true);
+    // Ticket aberto no minuto 59 do encerramento segue da equipe depois do minuto 60.
+    mocks.ticketFindUnique.mockResolvedValue(ticket({ createdAt: minutesAgo(1) }));
+    mocks.prevFindFirst.mockResolvedValue(prev({ closedAt: minutesAgo(60) }));
+    expect(await isReturnToHumanTicket("conv-1")).toBe(true);
   });
 
-  it("expira quando a janela, contada do encerramento anterior, acaba", async () => {
-    expect(await isReturnToHumanTicket("conv-1", new Date(NOW.getTime() + 49 * 60_000))).toBe(false);
-  });
-
-  it("janela configurada na org vale (e 0 desliga)", async () => {
-    mocks.settings["conversation.postCloseReturnToHumanMinutes"] = "20";
-    expect(await isReturnToHumanTicket("conv-1", NOW)).toBe(true);
-    expect(await isReturnToHumanTicket("conv-1", new Date(NOW.getTime() + 10 * 60_000))).toBe(false);
-    mocks.settings["conversation.postCloseReturnToHumanMinutes"] = "0";
-    expect(await isReturnToHumanTicket("conv-1", NOW)).toBe(false);
-  });
-
-  it("pessoa respondeu no ticket: deixa de valer", async () => {
-    mocks.ticketFindUnique.mockResolvedValue(ticket({ hasHumanReply: true }));
-    expect(await isReturnToHumanTicket("conv-1", NOW)).toBe(false);
-  });
-
-  it("encerramento anterior sem resposta de pessoa, ou ticket aberto fora da janela: não vale", async () => {
-    mocks.prevFindFirst.mockResolvedValue(prev({ hasHumanReply: false }));
-    expect(await isReturnToHumanTicket("conv-1", NOW)).toBe(false);
+  it("o prazo decide só se o ticket nasceu como retorno (e 0 desliga)", async () => {
     mocks.prevFindFirst.mockResolvedValue(prev({ closedAt: minutesAgo(200) }));
-    expect(await isReturnToHumanTicket("conv-1", NOW)).toBe(false);
+    expect(await isReturnToHumanTicket("conv-1")).toBe(false);
+    mocks.prevFindFirst.mockResolvedValue(prev());
+    mocks.settings["conversation.postCloseReturnToHumanMinutes"] = "0";
+    expect(await isReturnToHumanTicket("conv-1")).toBe(false);
+  });
+
+  it("pessoa respondeu sem assumir: continua da equipe, a IA não assume", async () => {
+    mocks.ticketFindUnique.mockResolvedValue(ticket({ hasHumanReply: true }));
+    expect(await isReturnToHumanTicket("conv-1")).toBe(true);
+  });
+
+  it("dono humano continua valendo; dono agente de IA volta ao caminho normal", async () => {
+    mocks.ticketFindUnique.mockResolvedValue(ticket({ assignedTo: { type: "HUMAN" } }));
+    expect(await isReturnToHumanTicket("conv-1")).toBe(true);
+    mocks.ticketFindUnique.mockResolvedValue(ticket({ assignedTo: { type: "AI" } }));
+    expect(await isReturnToHumanTicket("conv-1")).toBe(false);
+  });
+
+  it("ticket aberto por envio nosso (1ª mensagem de saída ou sem mensagem): caminho normal", async () => {
+    mocks.ticketFindUnique.mockResolvedValue(ticket({ messages: [{ direction: "out" }] }));
+    expect(await isReturnToHumanTicket("conv-1")).toBe(false);
+    mocks.ticketFindUnique.mockResolvedValue(ticket({ messages: [] }));
+    expect(await isReturnToHumanTicket("conv-1")).toBe(false);
+  });
+
+  it("outros canais (webchat, Instagram, Messenger) não entram", async () => {
+    mocks.ticketFindUnique.mockResolvedValue(ticket({ channel: "instagram" }));
+    expect(await isReturnToHumanTicket("conv-1")).toBe(false);
+  });
+
+  it("encerramento anterior sem resposta de pessoa ou inexistente: não vale", async () => {
+    mocks.prevFindFirst.mockResolvedValue(prev({ hasHumanReply: false }));
+    expect(await isReturnToHumanTicket("conv-1")).toBe(false);
     mocks.prevFindFirst.mockResolvedValue(null);
-    expect(await isReturnToHumanTicket("conv-1", NOW)).toBe(false);
+    expect(await isReturnToHumanTicket("conv-1")).toBe(false);
   });
 
   it("ticket encerrado, inexistente ou erro de banco: caminho normal", async () => {
     mocks.ticketFindUnique.mockResolvedValue(ticket({ status: "RESOLVED" }));
-    expect(await isReturnToHumanTicket("conv-1", NOW)).toBe(false);
+    expect(await isReturnToHumanTicket("conv-1")).toBe(false);
     mocks.ticketFindUnique.mockResolvedValue(null);
-    expect(await isReturnToHumanTicket("conv-1", NOW)).toBe(false);
+    expect(await isReturnToHumanTicket("conv-1")).toBe(false);
     mocks.ticketFindUnique.mockRejectedValue(new Error("db"));
-    expect(await isReturnToHumanTicket("conv-1", NOW)).toBe(false);
+    expect(await isReturnToHumanTicket("conv-1")).toBe(false);
   });
 });

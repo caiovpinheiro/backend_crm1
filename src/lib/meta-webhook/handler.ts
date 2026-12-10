@@ -3842,7 +3842,8 @@ export async function processMetaWebhookPayload(
             // ticket, até pessoa responder / janela expirar): a equipe atende.
             // O motivo é registrado aqui, uma vez; o turno de IA abaixo não o repete.
             const returnToHuman = await resolveReturnToHuman(conversation);
-            if (returnToHuman) {
+            // Sem texto ou de sistema, o motivo é registrado uma vez, pelo turno abaixo.
+            if (returnToHuman && parsed.text && !isSystemMessage) {
               recordAiInboundSkip({
                 organizationId: conversation.organizationId,
                 conversationId: conversation.id,

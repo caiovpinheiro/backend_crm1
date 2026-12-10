@@ -959,7 +959,7 @@ export async function handleBaileysMessage(
     // O motivo é registrado aqui, uma vez; o turno de IA abaixo não o repete.
     const returnToHuman = await resolveReturnToHuman(conversation);
     try {
-      if (returnToHuman) {
+      if (returnToHuman && parsed.text) {
         recordAiInboundSkip({
           organizationId: contact.organizationId,
           conversationId: conversation.id,
@@ -968,7 +968,7 @@ export async function handleBaileysMessage(
           reason: "post_close_return_to_human",
           detail: { previousConversationId: "previousConversationId" in conversation ? conversation.previousConversationId : null },
         });
-      } else {
+      } else if (!returnToHuman) {
         await ensureInboundAiAttendance({
           conversationId: conversation.id,
           contactId: contact.id,
