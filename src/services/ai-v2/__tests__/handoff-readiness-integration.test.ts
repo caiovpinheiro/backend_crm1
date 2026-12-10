@@ -82,14 +82,30 @@ describe("conferência real: o que não dá para julgar vale como pronto", () =>
     expect((await run()).ready).toBe(false);
   });
 
-  it("departamento em fila manual, modo leads ou Distribuição desligada: pronto", async () => {
+  it("id explícito segue o caminho real: ignora distributionEnabled=false (distribui pela elegibilidade)", async () => {
     mocks.getDistributionResponsibles.mockResolvedValue([view("u1", { blockedReasons: ["OFFLINE"] })]);
     mocks.distributionResponsible.findMany.mockResolvedValue([{ userId: "u1" }]);
     mocks.department.findFirst.mockResolvedValue({ distributionEnabled: false, distributionMode: "smart" });
-    expect((await run()).ready).toBe(true);
+    expect((await run()).ready).toBe(false);
+  });
+
+  it("sem id (departamento da conversa) o opt-out vale: pronto", async () => {
+    mocks.getDistributionResponsibles.mockResolvedValue([view("u1", { blockedReasons: ["OFFLINE"] })]);
+    mocks.distributionResponsible.findMany.mockResolvedValue([{ userId: "u1" }]);
+    mocks.department.findFirst.mockResolvedValue({ distributionEnabled: false, distributionMode: "smart" });
+    const deps = await defaultReadinessDeps("org-1");
+    deps.conversationDepartmentId = async () => "dep-1";
+    expect((await checkDestinationReadiness({ type: "department" }, { conversationId: "c", requireOnline: true }, deps)).ready).toBe(true);
+  });
+
+  it("modo leads do departamento, só marcar o departamento ou Distribuição da org desligada: pronto", async () => {
+    mocks.getDistributionResponsibles.mockResolvedValue([view("u1", { blockedReasons: ["OFFLINE"] })]);
+    mocks.distributionResponsible.findMany.mockResolvedValue([{ userId: "u1" }]);
     mocks.department.findFirst.mockResolvedValue({ distributionEnabled: true, distributionMode: "leads" });
     expect((await run()).ready).toBe(true);
     mocks.department.findFirst.mockResolvedValue({ distributionEnabled: true, distributionMode: "smart" });
+    const deps = await defaultReadinessDeps("org-1");
+    expect((await checkDestinationReadiness({ type: "department", id: "dep-1" }, { conversationId: "c", requireOnline: true, departmentDistribution: "tag_only" }, deps)).ready).toBe(true);
     mocks.isDistributionEnabled.mockResolvedValue(false);
     expect((await run()).ready).toBe(true);
   });
@@ -131,6 +147,26 @@ describe("gaveta Testar agora segue o plano (paridade com a produção)", () => 
     expect(first.reply).toBe("Entendi o seu pedido, pode seguir por aqui.");
     const again = await sim(cfg, [{ role: "user", content: "oi" }, { role: "assistant", content: first.reply }]);
     expect(again.handoff).toBe(true);
+  });
+
+  it("keep_ai: explicação que já promete retorno → transfere (não quebra a promessa)", async () => {
+    const cfg = config({ mode: "keep_ai" });
+    const { simulateV2Turn } = await import("../test-turn");
+    mocks.callV2LLMTest.mockResolvedValueOnce(llm("Vou chamar a equipe, alguém da equipe te responde por aqui.", true));
+    const r = await simulateV2Turn("agent-1", cfg, "preciso de ajuda com o meu pedido", [], "org-1", undefined, undefined, "active", null, { skipEntry: true });
+    expect(r.handoff).toBe(true);
+    expect(r.reply).not.toContain("pode me contar mais");
+  });
+
+  it("keep_ai: explicação sem promessa sai antes do aviso, como na produção", async () => {
+    const cfg = config({ mode: "keep_ai" });
+    const { simulateV2Turn } = await import("../test-turn");
+    mocks.callV2LLMTest.mockResolvedValueOnce(llm("Esse tipo de pedido precisa de análise.", true));
+    const r = await simulateV2Turn("agent-1", cfg, "preciso de ajuda com o meu pedido", [], "org-1", undefined, undefined, "active", null, { skipEntry: true });
+    if (!r.handoff) {
+      expect(r.reply).toContain("Esse tipo de pedido precisa de análise.");
+      expect(r.reply).toContain("pode me contar mais");
+    }
   });
 
   it("queue_with_notice: transfere com o aviso neutro no lugar da mensagem padrão", async () => {

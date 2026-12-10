@@ -833,7 +833,9 @@ export async function simulateV2Turn(
     const noSourceOnly = cause === "no_source";
     let explanation = noSourceOnly ? "" : handoffExplanation(output.reply);
     const verificationCut = cause === "verification" || (peekV2Fact("verification") as { forcedHandoff?: boolean } | undefined)?.forcedHandoff === true;
-    if (!explanation && verificationCut && !noSourceOnly) explanation = renderMessage(systemMessage(config, "verificationHandoffAck"), vars, defaultFormatter());
+    let explanationIsAck = false;
+    if (!explanation && verificationCut && !noSourceOnly) explanationIsAck = true;
+    if (explanationIsAck) explanation = renderMessage(systemMessage(config, "verificationHandoffAck"), vars, defaultFormatter());
     reply = renderMessage(activeTheme?.handoffDestination?.message?.trim() || config.handoff.message, vars, defaultFormatter());
     if (explanation) reply = promisesReturn(explanation) ? explanation : `${explanation}\n\n${reply}`;
     // Fora do horário, a produção acrescenta o aviso de horário à mensagem de transferência.
@@ -849,7 +851,7 @@ export async function simulateV2Turn(
         const policyNotice = noDestinationNotice(config.handoff.noDestination?.notice);
         const noticeSent = history.some((h) => h.role === "assistant" && h.content.includes(policyNotice));
         const counters = { noDestinationNoticeSent: noticeSent };
-        const gate = await gateHandoffDestination({ config, planned, conversationId: "", allowKeepAi: cause === "model", counters }, organizationId);
+        const gate = await gateHandoffDestination({ config, planned, conversationId: "", allowKeepAi: cause === "model" && !(explanation && (promisesReturn(explanation) || explanationIsAck)), counters }, organizationId);
         if (gate.fact) noteV2Fact("handoffReadiness", gate.fact);
         if (gate.decision.kind === "redirect") {
           traceStep("transferência", `Destino sem quem atenda (${gate.fact?.reason}) → destino alternativo configurado (${gate.decision.destination.type})`);
@@ -857,7 +859,8 @@ export async function simulateV2Turn(
         } else if (gate.decision.kind === "keep_ai") {
           traceStep("transferência", `Destino sem quem atenda (${gate.fact?.reason}) → a IA segue com a conversa e avisa que entendeu o pedido (uma vez)`);
           handoff = false;
-          reply = gate.decision.notice;
+          // Igual à produção: a explicação sai antes, depois o aviso neutro.
+          reply = explanation ? `${explanation}\n\n${gate.decision.notice}` : gate.decision.notice;
         } else if (gate.decision.kind === "queue_notice") {
           traceStep("transferência", `Destino sem quem atenda (${gate.fact?.reason}) → fila com aviso neutro (uma vez)`);
           reply = hoursNote ? `${gate.decision.notice}\n\n${hoursNote}` : gate.decision.notice;

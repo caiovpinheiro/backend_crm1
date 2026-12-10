@@ -110,13 +110,42 @@ export interface MemberView {
 export interface ReadinessDeps {
   departmentExists(departmentId: string): Promise<boolean>;
   conversationDepartmentId(conversationId: string): Promise<string | null>;
-  /** Pessoas do departamento com a elegibilidade da Distribuição. */
-  departmentMembers(departmentId: string): Promise<MemberView[]>;
+  /**
+   * Pessoas do departamento com a elegibilidade da Distribuição. `route` diz como a
+   * transferência de fato roteia (id explícito, modo de distribuição do destino).
+   */
+  departmentMembers(departmentId: string, route?: DepartmentRoute): Promise<MemberView[]>;
+  /**
+   * Modo por leads: quem entra no sorteio do recorte (papéis e lista) do departamento,
+   * com peso e ativo. É o mesmo recorte que o repasse usa.
+   */
+  scopeMembers?(departmentId: string, scope: { roleIds: string[]; userIds: string[] }): Promise<string[]>;
   userUsable(userId: string): Promise<boolean>;
   userEligible(userId: string): Promise<{ eligible: boolean; reasons: readonly string[] }>;
   /** Regra existe, está ativa? null = não existe. Devolve os usuários membros. */
   ruleMembers(ruleId: string): Promise<string[] | null>;
   agentAvailable(userId: string): Promise<boolean>;
+}
+
+/** Como a transferência para um departamento é roteada de verdade. */
+export interface DepartmentRoute {
+  /** O destino traz o id do departamento (a distribuição ignora o opt-out `distributionEnabled`). */
+  explicit: boolean;
+  departmentDistribution?: string;
+}
+
+/** Recorte do modo por leads deste agente (handoff.leads ligado). */
+export interface RoutingScopeInput {
+  roleIds: string[];
+  userIds: string[];
+}
+
+/** Modo por leads ligado na config do agente: o recorte, ou undefined. */
+export function readRoutingScopeInput(config: Pick<V2AgentConfig, "handoff">): RoutingScopeInput | undefined {
+  const raw = config.handoff?.leads;
+  if (!raw?.enabled) return undefined;
+  const ids = (list: string[] | undefined) => (list ?? []).map((id) => id.trim()).filter(Boolean);
+  return { roleIds: ids(raw.roleIds), userIds: ids(raw.userIds) };
 }
 
 const HOURS_REASONS = new Set(["OUTSIDE_WORKING_HOURS", "PRE_LUNCH", "PRE_END"]);
@@ -142,7 +171,7 @@ export function blockedReason(members: readonly MemberView[]): ReadinessReason {
  */
 export async function checkDestinationReadiness(
   destination: V2Destination,
-  ctx: { conversationId: string; requireOnline: boolean },
+  ctx: { conversationId: string; requireOnline: boolean; departmentDistribution?: string; scope?: RoutingScopeInput },
   deps: ReadinessDeps,
 ): Promise<ReadinessResult> {
   try {
@@ -151,7 +180,23 @@ export async function checkDestinationReadiness(
       // Sem departamento nenhum: é a distribuição da organização inteira, como sempre.
       if (!id) return { ready: true, reason: "ready" };
       if (destination.id && !(await deps.departmentExists(id))) return { ready: false, reason: "destination_missing" };
-      const members = await deps.departmentMembers(id);
+      // Modo por leads: o repasse sorteia pelo peso dentro do recorte (papéis e lista),
+      // sem olhar presença. Confere o mesmo recorte. Sem id no destino o repasse não
+      // distribui: não há o que julgar.
+      if (ctx.scope && destination.id && deps.scopeMembers) {
+        const inScope = await deps.scopeMembers(id, ctx.scope);
+        if (inScope.length === 0) return { ready: false, reason: "no_members" };
+        if (!ctx.requireOnline) return { ready: true, reason: "ready" };
+        const views: MemberView[] = [];
+        for (const userId of inScope) {
+          const res = await deps.userEligible(userId);
+          if (res.eligible) return { ready: true, reason: "ready" };
+          views.push({ userId, eligible: false, blockedReasons: res.reasons });
+        }
+        const scopeReason = blockedReason(views);
+        return { ready: scopeReason === "ready", reason: scopeReason };
+      }
+      const members = await deps.departmentMembers(id, { explicit: Boolean(destination.id?.trim()), departmentDistribution: ctx.departmentDistribution });
       if (members.length === 0) return { ready: false, reason: "no_members" };
       if (!ctx.requireOnline) return { ready: true, reason: "ready" };
       const reason = blockedReason(members);
@@ -273,10 +318,16 @@ export interface ApplyOutcome {
 export async function applyNoDestinationPolicy(input: ApplyInput, deps: ReadinessDeps): Promise<ApplyOutcome> {
   const policy = readNoDestinationPolicy(input.config);
   if (!policy) return { decision: { kind: "proceed" } };
-  const readiness = await checkDestinationReadiness(input.planned, { conversationId: input.conversationId, requireOnline: policy.requireOnline }, deps);
+  const ctx = {
+    conversationId: input.conversationId,
+    requireOnline: policy.requireOnline,
+    departmentDistribution: input.config.handoff?.departmentDistribution,
+    scope: readRoutingScopeInput(input.config),
+  };
+  const readiness = await checkDestinationReadiness(input.planned, ctx, deps);
   let fallbackReadiness: ReadinessResult | undefined;
   if (!readiness.ready && policy.mode === "fallback_department" && policy.fallbackDestination) {
-    fallbackReadiness = await checkDestinationReadiness(policy.fallbackDestination, { conversationId: input.conversationId, requireOnline: policy.requireOnline }, deps);
+    fallbackReadiness = await checkDestinationReadiness(policy.fallbackDestination, ctx, deps);
   }
   const decision = decideNoDestination({
     policy,
@@ -316,13 +367,22 @@ export async function defaultReadinessDeps(organizationId: string): Promise<Read
       const row = await p.conversation.findUnique({ where: { id: conversationId }, select: { departmentId: true } });
       return row?.departmentId ?? null;
     },
-    departmentMembers: async (departmentId) => {
+    departmentMembers: async (departmentId, route) => {
       const dept = await p.department.findFirst({ where: { id: departmentId, organizationId }, select: { distributionEnabled: true, distributionMode: true } });
       const views = await getDistributionResponsibles({ departmentIds: [departmentId] });
       const inDept = views.filter((v) => v.departments.some((d) => d.id === departmentId));
-      // Fila manual, outro modo de entrada ou Distribuição desligada: quem atende não é
-      // escolhido pela elegibilidade da Distribuição, então não dá para julgar = pronto.
-      const cannotJudge = !dept || dept.distributionEnabled !== true || dept.distributionMode !== "smart" || !(await isDistributionEnabled());
+      const explicit = route?.explicit === true;
+      const viaDepartment = route?.departmentDistribution === "department";
+      // Segue o roteamento real. Com id explícito a Distribuição escolhe entre os membros pela
+      // elegibilidade e ignora o opt-out `distributionEnabled` (só o modo leads do departamento
+      // a faz se abster). Sem id (departamento da conversa) o opt-out vale. Só marcar o
+      // departamento, modo leads, fila manual ou Distribuição da org desligada (fora do passo
+      // "department"): ninguém é escolhido pela elegibilidade, então não dá para julgar = pronto.
+      const cannotJudge =
+        !dept ||
+        route?.departmentDistribution === "tag_only" ||
+        (explicit ? dept.distributionMode === "leads" && !viaDepartment : dept.distributionEnabled !== true || dept.distributionMode !== "smart") ||
+        (!viaDepartment && !(await isDistributionEnabled()));
       // Pessoa sem cadastro na Distribuição: o padrão dela (fila 0) a marcaria como cheia/offline à toa.
       const registered = cannotJudge || inDept.length === 0
         ? new Set<string>()
@@ -331,6 +391,20 @@ export async function defaultReadinessDeps(organizationId: string): Promise<Read
         cannotJudge || !registered.has(v.userId)
           ? { userId: v.userId, eligible: true, blockedReasons: [] }
           : { userId: v.userId, eligible: v.eligible, blockedReasons: v.blockedReasons });
+    },
+    scopeMembers: async (departmentId, scope) => {
+      const { eligibleUserIdsForScope } = await import("./leads-handoff");
+      const ids = await eligibleUserIdsForScope({ departmentId, roleIds: scope.roleIds, userIds: scope.userIds });
+      if (ids.length === 0) return [];
+      const weighted = await p.distributionLeadsParticipant.findMany({
+        where: { organizationId, userId: { in: ids }, status: "ACTIVE", weight: { gt: 0 } },
+        select: { userId: true },
+      });
+      const humans = await p.user.findMany({
+        where: { organizationId, id: { in: weighted.map((w: { userId: string }) => w.userId) }, type: "HUMAN", isErased: false },
+        select: { id: true },
+      });
+      return humans.map((u: { id: string }) => u.id);
     },
     userUsable: async (id) => Boolean(await p.user.findFirst({ where: { id, organizationId, isErased: false }, select: { id: true } })),
     userEligible: async (id) => {

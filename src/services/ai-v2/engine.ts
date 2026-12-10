@@ -3359,7 +3359,9 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     // Vale também quando o modelo já pedia a transferência: a causa registrada
     // fica a dele, mas foi a conferência que cortou a frase.
     const verificationCut = cause === "verification" || (peekV2Fact("verification") as { forcedHandoff?: boolean } | undefined)?.forcedHandoff === true;
+    let explanationIsAck = false;
     if (!explanation && verificationCut && !fallbackOnly && !waitingInQueue) {
+      explanationIsAck = true;
       explanation = renderMessage(systemMessage(config, "verificationHandoffAck"), vars, defaultFormatter());
       traceStep("resposta", "A conferência cortou a resposta inteira → diz que anotou o pedido e que a equipe responde");
     }
@@ -3401,7 +3403,9 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     if (explanationCloses) traceStep("transferência", "A resposta já diz que a equipe/o agente retorna → transfere sem o aviso");
     // "A IA segue" (transferência sem destino) só vale quando foi o modelo que decidiu
     // transferir; limite, guarda, humor, pedido de pessoa e falhas transferem como sempre.
-    const keepAiAllowed = cause === "model";
+    // Também não vale depois de uma explicação que já promete retorno ("a equipe te responde")
+    // nem do "anotei, a equipe responde" da conferência: manter a IA quebraria a promessa.
+    const keepAiAllowed = cause === "model" && !explanationCloses && !(explanationIsAck && !!sentReply);
     const sent = await performHandoff(
       requestedDestination ?? activeTheme?.handoffDestination,
       explanationCloses

@@ -233,3 +233,42 @@ describe("validador de configuração", () => {
     expect(codes({ mode: "queue_with_notice", notice: "Retornamos em 5 minutos" })).toContain("aviso_sem_destino_invalido");
   });
 });
+
+describe("modo por leads: confere o recorte do sorteio, não o departamento inteiro", () => {
+  const ctx = { conversationId: "c", requireOnline: true, scope: { roleIds: ["r1"], userIds: [] as string[] } };
+
+  it("ninguém com peso no recorte = sem quem atenda, mesmo com membro online fora dele", async () => {
+    const deps = makeDeps({ members: { "dep-1": [online] }, scopeMembers: async () => [] });
+    expect(await checkDestinationReadiness(dept, ctx, deps)).toEqual({ ready: false, reason: "no_members" });
+  });
+
+  it("alguém com peso e online no recorte = pronto", async () => {
+    const deps = makeDeps({ members: { "dep-1": [offline] }, scopeMembers: async () => ["u9"], userEligible: async () => ({ eligible: true, reasons: [] }) });
+    expect(await checkDestinationReadiness(dept, ctx, deps)).toEqual({ ready: true, reason: "ready" });
+  });
+
+  it("presença é julgada só no recorte: membro online fora dele não salva", async () => {
+    const deps = makeDeps({ members: { "dep-1": [online] }, scopeMembers: async () => ["u9"], userEligible: async () => ({ eligible: false, reasons: ["OFFLINE"] }) });
+    expect(await checkDestinationReadiness(dept, ctx, deps)).toEqual({ ready: false, reason: "no_one_online" });
+  });
+
+  it("sem exigir presença, basta ter alguém com peso", async () => {
+    const deps = makeDeps({ scopeMembers: async () => ["u9"], userEligible: async () => ({ eligible: false, reasons: ["OFFLINE"] }) });
+    expect((await checkDestinationReadiness(dept, { ...ctx, requireOnline: false }, deps)).ready).toBe(true);
+  });
+
+  it("a política passa o recorte da config do agente", async () => {
+    const cfg = baseConfig({ mode: "queue_with_notice" });
+    (cfg.handoff as any).leads = { enabled: true, roleIds: ["r1"], userIds: ["u9"] };
+    let seen: unknown;
+    const deps = makeDeps({ scopeMembers: async (_d, scope) => { seen = scope; return []; } });
+    const out = await applyNoDestinationPolicy({ config: cfg, planned: dept, conversationId: "c", allowKeepAi: false, counters: {} }, deps);
+    expect(seen).toEqual({ roleIds: ["r1"], userIds: ["u9"] });
+    expect(out.fact?.reason).toBe("no_members");
+  });
+
+  it("leads desligado: segue o caminho do departamento", async () => {
+    const deps = makeDeps({ members: { "dep-1": [offline] }, scopeMembers: async () => ["u9"] });
+    expect((await checkDestinationReadiness(dept, { conversationId: "c", requireOnline: true }, deps)).reason).toBe("no_one_online");
+  });
+});

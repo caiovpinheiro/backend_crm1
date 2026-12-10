@@ -5301,6 +5301,7 @@
    "situacao": "vivo",
    "leitores": [
     "src/services/ai-v2/handoff-options.ts",
+    "src/services/ai-v2/handoff-readiness.ts",
     "src/services/ai-v2/handoff.ts"
    ],
    "papeis": [
@@ -5314,6 +5315,7 @@
     "src/services/ai-v2/__tests__/handoff-golden-master.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/handoff-readiness.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
     "src/services/distribution/__tests__/golden-master-queue.test.ts",
     "src/services/distribution/__tests__/leads-engine.test.ts"
@@ -5328,7 +5330,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/handoff-options.ts, src/services/ai-v2/handoff.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/handoff-options.ts, src/services/ai-v2/handoff-readiness.ts, src/services/ai-v2/handoff.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -5338,6 +5340,7 @@
    "situacao": "vivo",
    "leitores": [
     "src/services/ai-v2/handoff-options.ts",
+    "src/services/ai-v2/handoff-readiness.ts",
     "src/services/ai-v2/handoff.ts",
     "src/services/distribution/leads/enabled.ts"
    ],
@@ -5356,6 +5359,7 @@
     "src/services/ai-v2/__tests__/handoff-golden-master.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/handoff-readiness.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
     "src/services/distribution/__tests__/department-scope-engine.test.ts",
     "src/services/distribution/__tests__/golden-master-queue.test.ts",
@@ -5374,7 +5378,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/handoff-options.ts, src/services/ai-v2/handoff.ts, src/services/distribution/leads/enabled.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/handoff-options.ts, src/services/ai-v2/handoff-readiness.ts, src/services/ai-v2/handoff.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -5383,6 +5387,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-v2/handoff-readiness.ts",
     "src/services/ai-v2/handoff.ts"
    ],
    "papeis": [
@@ -5393,6 +5398,7 @@
     "src/services/ai-v2/__tests__/handoff-department.test.ts",
     "src/services/ai-v2/__tests__/handoff-golden-master.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
+    "src/services/ai-v2/__tests__/handoff-readiness.test.ts",
     "src/services/distribution/__tests__/golden-master-queue.test.ts"
    ],
    "1_existencia": {
@@ -5405,7 +5411,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/handoff.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/handoff-readiness.ts, src/services/ai-v2/handoff.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -5416,6 +5422,7 @@
    "leitores": [
     "src/app/api/distribution/leads/participants/route.ts",
     "src/lib/mcp/tools-conversations.ts",
+    "src/services/ai-v2/handoff-readiness.ts",
     "src/services/ai-v2/handoff.ts",
     "src/services/ai-v2/listen.ts",
     "src/services/distribution/leads/participants.ts"
@@ -5430,6 +5437,7 @@
     "src/services/ai-v2/__tests__/handoff-department.test.ts",
     "src/services/ai-v2/__tests__/handoff-golden-master.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
+    "src/services/ai-v2/__tests__/handoff-readiness.test.ts",
     "src/services/distribution/__tests__/golden-master-queue.test.ts"
    ],
    "1_existencia": {
@@ -5442,7 +5450,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/distribution/leads/participants/route.ts, src/lib/mcp/tools-conversations.ts, src/services/ai-v2/handoff.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/distribution/leads/participants/route.ts, src/lib/mcp/tools-conversations.ts, src/services/ai-v2/handoff-readiness.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -5651,6 +5659,7 @@
    "situacao": "vivo",
    "leitores": [
     "src/services/ai-v2/handoff-options.ts",
+    "src/services/ai-v2/handoff-readiness.ts",
     "src/services/ai-v2/handoff.ts"
    ],
    "papeis": [
@@ -5662,6 +5671,7 @@
     "src/services/ai-v2/__tests__/handoff-golden-master-protection.test.ts",
     "src/services/ai-v2/__tests__/handoff-golden-master.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
+    "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts"
    ],
    "1_existencia": {
@@ -5674,7 +5684,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/handoff-options.ts, src/services/ai-v2/handoff.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/handoff-options.ts, src/services/ai-v2/handoff-readiness.ts, src/services/ai-v2/handoff.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -11732,6 +11742,7 @@
     "src/services/__tests__/conversation-visibility.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
+    "src/services/ai-v2/__tests__/handoff-readiness.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/test-tools.test.ts",
     "src/services/ai-v2/__tests__/tools.test.ts",
@@ -11778,6 +11789,7 @@
     "src/lib/mcp/mcp.integration.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
+    "src/services/ai-v2/__tests__/handoff-readiness.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/test-tools.test.ts",
     "src/services/ai-v2/__tests__/tools.test.ts",
