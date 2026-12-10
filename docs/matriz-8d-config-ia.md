@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 397 | 347 | 46 | 4 | 0 |
+| Configuração (`normalizeV2Config`) | 403 | 353 | 46 | 4 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -158,11 +158,11 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `themes[].replyEnding.info.phrases` | vivo | Sim | Sim | Sim | replay.ts, reply-ending.ts +1 (decisao/log) |
 | config | `themes[].replyEnding.info.buttons` | vivo | Sim | Sim | Sim | route.ts, automation-auditor.ts +6 (decisao) |
 | config | `themes[].messageModelMode` | vivo | Sim | Sim | Sim | message-model-mode.ts (decisao) |
-| config | `rules[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +36 (decisao/log/prompt) |
-| config | `rules[].name` | vivo | Sim | Sim | Sim | route.ts, route.ts +25 (decisao/log/prompt) |
+| config | `rules[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +37 (decisao/log/prompt) |
+| config | `rules[].name` | vivo | Sim | Sim | Sim | route.ts, route.ts +26 (decisao/log/prompt) |
 | config | `rules[].order` | vivo | Sim | Sim | Sim | diagnose.ts, rules.ts (decisao/log) |
-| config | `rules[].enabled` | vivo | Sim | Sim | Sim | route.ts, route.ts +13 (decisao/prompt) |
-| config | `rules[].conditions[].type` | vivo | Sim | Sim | Sim | automation-workflow.ts, engine.ts +4 (decisao) |
+| config | `rules[].enabled` | vivo | Sim | Sim | Sim | route.ts, route.ts +14 (decisao/prompt) |
+| config | `rules[].conditions[].type` | vivo | Sim | Sim | Sim | automation-workflow.ts, dispatch.ts +5 (decisao) |
 | config | `rules[].conditions[].values` | vivo | Sim | Sim | Sim | engine.ts, rules.ts +1 (decisao) |
 | config | `rules[].conditions[].field` | vivo | Sim | Sim | Sim | automation-workflow.ts, rules.ts +1 (decisao) |
 | config | `rules[].conditions[].expected` | vivo | Sim | Parcial | Sim | rules.ts (decisao) |
@@ -362,7 +362,13 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `personMemory[].label` | vivo | Sim | Sim | Parcial | conversation-profile.ts (prompt) |
 | config | `replyBubbles` | vivo | Sim | Sim | Sim | conversation-profile.ts, engine.ts +1 (decisao/prompt) |
 | config | `groundingFallbackMessage` | vivo | Sim | Sim | Sim | no-source.ts (decisao) |
-| config | `useDispatchText` | vivo | Sim | Parcial | Sim | engine.ts (decisao) |
+| config | `useDispatchText` | vivo | Sim | Sim | Sim | dispatch.ts, engine.ts (decisao) |
+| config | `dispatch.resolveBy` | vivo | Sim | Sim | Sim | dispatch.ts (decisao) |
+| config | `dispatch.allowContentBody` | vivo | Sim | Sim | Sim | dispatch.ts (decisao) |
+| config | `dispatch.recordFact` | vivo | Sim | Sim | Sim | dispatch.ts (decisao) |
+| config | `unsupportedClaimPolicy` | vivo | Sim | Sim | Parcial | llm.ts (prompt) |
+| config | `unsupportedClaimFallbackMessage` | vivo | Sim | Sim | Parcial | llm.ts (prompt) |
+| config | `unsupportedClaimFallbackAction` | vivo | Sim | Sim | Parcial | llm.ts (prompt) |
 | config | `vocabulary.productIgnoreWords` | vivo | Sim | Sim | Sim | vocabulary.ts, llm.ts (decisao/prompt) |
 | config | `vocabulary.productCategories[].name` | vivo | Sim | Sim | Sim | vocabulary.ts, llm.ts (decisao/prompt) |
 | config | `vocabulary.productCategories[].terms` | vivo | Sim | Sim | Sim | vocabulary.ts (decisao) |

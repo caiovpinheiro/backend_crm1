@@ -215,6 +215,7 @@ const ruleConditionSchema = z.object({
     "no_deal",
     "survey_received",
     "media_kind",
+    "reply_to_template",
   ]),
   values: z.array(z.string()).optional().default([]),
   field: z.string().optional(),
@@ -718,6 +719,26 @@ export const v2AgentConfigSchema = z.object({
    * e continua a partir dessa resposta. Desligado: não busca esse texto.
    */
   useDispatchText: z.boolean().optional().default(false),
+  /**
+   * Disparo a que o cliente responde. Sem o bloco: o último modelo da
+   * conversa (comportamento de sempre). "reply_to_first" usa a mensagem
+   * respondida (citação ou botão) quando ela for um modelo da conversa.
+   */
+  dispatch: z
+    .object({
+      resolveBy: z.enum(["last_template", "reply_to_first"]).optional(),
+      allowContentBody: z.boolean().optional(),
+      recordFact: z.boolean().optional(),
+    })
+    .optional(),
+  /**
+   * Afirmação sem base marcada pelo verificador: "log" (padrão, fluxo de
+   * sempre), "regenerate_once" (uma nova tentativa só com o que está na base)
+   * ou "safe_fallback" (resposta neutra ou transferência).
+   */
+  unsupportedClaimPolicy: z.enum(["log", "regenerate_once", "safe_fallback"]).optional(),
+  unsupportedClaimFallbackMessage: z.string().max(300).optional(),
+  unsupportedClaimFallbackAction: z.enum(["message", "handoff"]).optional(),
   vocabulary: vocabularySchema,
   inactivity: inactivitySchema,
   autoSend: autoSendSchema,

@@ -66,6 +66,7 @@ import { gateHandoffDestination } from "./handoff-readiness";
 import { destinationFromModel, handoffRoutingOptions, handoffSummaryReason } from "./handoff-options";
 import { loadWebchatAiContextBlock } from "@/lib/webchat/ai-context";
 import { formatCampaignDispatchBlock, hydrateOutboundTemplateContent, loadLastCampaignDispatchContext } from "@/services/ai/campaign-context";
+import { dispatchTrackingEnabled, resolveTurnDispatch } from "./dispatch";
 import { pickQueueNotice, queuedMessageFor } from "./queue-notice";
 import {
   currentV2OnboardingStep,
@@ -1693,6 +1694,10 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   };
   // Palavra-chave de atalho vale só para o que o cliente escreveu ou falou,
   // não para o texto lido de imagem ou documento.
+  // Disparo a que o cliente responde: só resolve com a opção ligada (texto do
+  // disparo, `dispatch` ou regra `reply_to_template`); sem elas, nada muda.
+  const turnDispatch = dispatchTrackingEnabled(config) ? await resolveTurnDispatch(config, input, contactId) : null;
+  if (turnDispatch) noteV2Fact("dispatch", turnDispatch.fact);
   let rule = evaluateV2Rules(config, {
     userMessage: clientWordsOnly(input.userMessage),
     messageType: input.messageType,
@@ -1704,6 +1709,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     withinBusinessHours,
     mediaKinds: media ? [media.kind] : [],
     surveyReceived: counters.surveyPending,
+    ...(turnDispatch ? { replyToTemplate: turnDispatch.replyToTemplate } : {}),
   }, ruleContext);
 
   // Atalho com mensagem fixa responde uma vez por conversa. Casando de novo
@@ -2151,7 +2157,9 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     } else if (stage === "idle") {
       stage = "active";
       const dispatchReply = config.useDispatchText
-        ? await loadLastCampaignDispatchContext(input.conversationId, contactId, { chatOnly: true })
+        ? turnDispatch
+          ? turnDispatch.context
+          : await loadLastCampaignDispatchContext(input.conversationId, contactId, { chatOnly: true })
         : null;
       // Boas-vindas sem confirmação: antes só saíam junto da confirmação ou
       // da identificação — com "Confirmar" desligado, nunca, e o modelo
@@ -3688,7 +3696,9 @@ async function callLLMWithTheme(
     ? themePromptText(theme)
     : undefined;
   if (config.useDispatchText) {
-    const dispatch = await loadLastCampaignDispatchContext(input.conversationId, null, { chatOnly: true }).catch(() => null);
+    const dispatch = dispatchTrackingEnabled(config)
+      ? (await resolveTurnDispatch(config, input).catch(() => null))?.context ?? null
+      : await loadLastCampaignDispatchContext(input.conversationId, null, { chatOnly: true }).catch(() => null);
     const block = formatCampaignDispatchBlock(dispatch);
     if (block) themeInstructions = [themeInstructions, block].filter(Boolean).join("\n");
   }
