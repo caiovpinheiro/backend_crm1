@@ -127,6 +127,7 @@ vi.mock("@/services/automation-context", () => ({
   processIncomingMessage: mocks.processSalesbotMessage,
   contactHasPausedAutomation: mocks.contactHasPausedAutomation,
   pausedAutomationConversationId: mocks.pausedAutomationConversationId,
+  pausedAutomationWaitIsStaleRelease: async () => false,
 }));
 vi.mock("@/services/activity-log", () => ({
   logEvent: vi.fn(async () => {}),
@@ -301,6 +302,22 @@ describe("webhook Meta: mensagem devolvida pela espera", () => {
       skipAiFirstAttendance: true,
     });
     expect(mocks.ensureInboundAiAttendance).toHaveBeenCalledTimes(1);
+    // A IA não assume depois do roteamento silencioso (o resolvedor atribuiria).
+    expect(mocks.onInboundMessageForAi).toHaveBeenCalledTimes(1);
+    expect(mocks.onInboundMessageForAi.mock.calls[0][0]).toMatchObject({ eligible: false });
+  });
+
+  it("released_silent sem roteamento: IA segue elegível (sem eligible:false)", async () => {
+    mocks.processSalesbotMessage.mockResolvedValue({
+      handled: false,
+      replied: false,
+      consumed: true,
+      outcome: "released_silent",
+      automationId: "auto-1",
+    });
+    await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+
+    expect(mocks.onInboundMessageForAi.mock.calls[0][0]).not.toHaveProperty("eligible");
   });
 
   it("released_stale: automação de origem pode disparar na conversa nova; 1º atendimento IA roda de novo", async () => {

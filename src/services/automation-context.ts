@@ -1428,6 +1428,44 @@ async function linkedConversationIsStale(linkedConvId: string, armedAt: Date): P
   return !botSentAfterClose;
 }
 
+/**
+ * A espera PAUSADA do contato ficou velha e a política manda devolver a
+ * mensagem? Usado pelo webhook ANTES de reabrir a conversa vinculada:
+ * reabrir zera `closedAt` e a espera nunca pareceria velha. Mesmos critérios
+ * de `processIncomingMessage` (clique/formulário seguem consumindo; política
+ * "consume" mantém o legado). Só leitura; falha = não é velha.
+ */
+export async function pausedAutomationWaitIsStaleRelease(
+  contactId: string,
+  opts?: { interactiveId?: string | null; flowReply?: boolean },
+): Promise<boolean> {
+  try {
+    if (shouldResumePausedMenuDespiteHumanAttendance(opts)) return false;
+    const ctx = await prisma.automationContext.findFirst({
+      where: { contactId, status: "PAUSED" },
+      orderBy: { updatedAt: "desc" },
+      include: { automation: { select: { steps: true } } },
+    });
+    if (!ctx?.currentStepId) return false;
+    const vars =
+      ctx.variables && typeof ctx.variables === "object"
+        ? (ctx.variables as Record<string, unknown>)
+        : {};
+    const linkedConvId = typeof vars.conversationId === "string" ? vars.conversationId.trim() : "";
+    if (!linkedConvId) return false;
+    const step = ctx.automation.steps.find((s) => s.id === ctx.currentStepId);
+    if (!step || !PAUSING_STEP_TYPES.has(step.type)) return false;
+    const config = (step.config as Record<string, unknown> | null) ?? {};
+    if ((await resolveStaleConversationPolicy(config, step.type)) !== "release") return false;
+    return await linkedConversationIsStale(linkedConvId, ctx.updatedAt);
+  } catch (err) {
+    log.warn(
+      `detecção de espera velha falhou: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return false;
+  }
+}
+
 async function recordInboundOutcome(args: {
   organizationId?: string | null;
   automationId: string;

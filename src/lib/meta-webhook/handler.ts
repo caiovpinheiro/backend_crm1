@@ -90,7 +90,7 @@ void META_WEBHOOK_BUILD_MARKER;
 
 const log = getLogger("meta-webhook");
 import { processMetaWhatsappCallsWebhook } from "@/services/meta-whatsapp-calls-webhook";
-import { processIncomingMessage as processSalesbotMessage, contactHasPausedAutomation, pausedAutomationConversationId } from "@/services/automation-context";
+import { processIncomingMessage as processSalesbotMessage, contactHasPausedAutomation, pausedAutomationConversationId, pausedAutomationWaitIsStaleRelease } from "@/services/automation-context";
 import { logEvent, logMessageFailed, logMessageRead } from "@/services/activity-log";
 import { metaErrorReason, isMetaNonConversationErrorCode } from "@/lib/meta-whatsapp/error-catalog";
 import { notifyInboundMessage } from "@/lib/web-push";
@@ -3266,9 +3266,24 @@ export async function processMetaWebhookPayload(
             parsed.type !== "system" &&
             parsed.interactiveKind === "button_reply" &&
             parseButtonReplyId(parsed.interactiveButtonId) !== null;
-          const pausedReply = isProductButtonClick
-            ? null
-            : await reopenPausedAutomationConversation(contact.id);
+          // Espera PAUSADA velha (conversa vinculada encerrada por pessoa depois de
+          // armar) com política "release": não reabre a conversa (isso zeraria o
+          // closedAt e a espera nunca pareceria velha). A mensagem segue para a
+          // conversa atual e o salesbot devolve a espera (released_stale).
+          const pausedWaitIsStale =
+            isProductButtonClick || parsed.type === "system"
+              ? false
+              : await pausedAutomationWaitIsStaleRelease(contact.id, {
+                  interactiveId: parsed.interactiveButtonId,
+                  flowReply:
+                    parsed.interactiveKind === "nfm_reply" ||
+                    parsed.interactiveKind === "flow_reply" ||
+                    Boolean(parsed.flowPayload && Object.keys(parsed.flowPayload).length > 0),
+                });
+          const pausedReply =
+            isProductButtonClick || pausedWaitIsStale
+              ? null
+              : await reopenPausedAutomationConversation(contact.id);
           const campaignReply = pausedReply || isProductButtonClick
             ? null
             : await reopenCampaignReplyConversation(
@@ -3902,6 +3917,7 @@ export async function processMetaWebhookPayload(
                     conversationId: conversation.id,
                     contactId: contact.id,
                     userMessage: parsed.text,
+                    messageId: msgCreated.id,
                     onDistributed: () => {
                       distributedByAttendance = true;
                     },
@@ -3994,6 +4010,9 @@ export async function processMetaWebhookPayload(
                 messageId: msgCreated.id,
                 userMessage: parsed.text,
                 channel: "meta",
+                // Fluxo rodou passo de roteamento e ficou em silêncio: a IA não
+                // assume (o resolvedor atribuiria a conversa a ela).
+                ...(flowRouted ? { eligible: false } : {}),
               });
             } else {
               // Sem isto a mensagem ficava sem resposta e sem nenhum rastro
