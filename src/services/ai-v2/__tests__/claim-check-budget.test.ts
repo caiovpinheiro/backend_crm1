@@ -189,6 +189,15 @@ describe("N1: URL que é prefixo de URL das fontes não vale", () => {
   it.each(["/area", "/area-do-aluno", "/area-do-aluno/financeiro"])("%s barrado", (path) => {
     expect(claimFoundInSources(`Acesse https://portal.exemplo.test${path} para pagar a fatura.`, src)).toBe(false);
   });
+  it.each(["/area", "/area-do-aluno", "/area-do-aluno/financeiro"])("afirmação terminando em %s barrada", (path) => {
+    for (const claim of [`Acesse https://portal.exemplo.test${path}`, `https://portal.exemplo.test${path}`, `Acesse https://portal.exemplo.test${path}.`]) {
+      expect(claimFoundInSources(claim, src)).toBe(false);
+      expect(claimFoundInSources(claim, [src[0].replace(" para pagar a fatura.", "")])).toBe(false);
+    }
+  });
+  it("afirmação terminando na URL inteira passa", () => {
+    expect(claimFoundInSources("Acesse https://portal.exemplo.test/area-do-aluno/financeiro/login", src)).toBe(true);
+  });
   it("URL inteira passa, com ponto final", () => {
     expect(claimFoundInSources("Acesse https://portal.exemplo.test/area-do-aluno/financeiro/login para pagar a fatura.", src)).toBe(true);
   });

@@ -419,7 +419,9 @@ function urlInText(text: string, url: string): boolean {
 }
 
 export function claimFoundInSources(claim: string, sources: string[]): boolean {
-  if (copiedFromSources(claim, sources)) return true;
+  // Com URL na afirmação, a cópia literal só vale em fonte que tem a URL inteira (prefixo de URL não vale).
+  const claimUrls = [...foldText(claim).matchAll(/https?:\/\/[^\s"'<>)]+/g)].map((m) => m[0].replace(/[.,;:!?]+$/, ""));
+  if (copiedFromSources(claim, claimUrls.length ? sources.filter((s) => claimUrls.every((u) => urlInText(foldText(s), u))) : sources)) return true;
   // Marcação com mais de uma frase ("Depois disso, sua conta fica pronta.
   // Pelo celular, use o aplicativo."): cada frase pode vir de um trecho
   // diferente; vale quando todas estão nas fontes.
