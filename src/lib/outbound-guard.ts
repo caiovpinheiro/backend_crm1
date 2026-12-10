@@ -260,6 +260,9 @@ const KEY_PREFIX = "outbound-guard:";
  */
 export const PROACTIVE_CAP_ORIGINS: ReadonlySet<string> = new Set(["inactivity", "agenda"]);
 
+/** Origens cuja duplicata conta para o disjuntor desde a 1ª (ver `block`). */
+export const STRONG_DUPLICATE_ORIGINS: ReadonlySet<string> = new Set(["inactivity", "agenda", "ai"]);
+
 type RedisLike = NonNullable<ReturnType<typeof getCacheClient>>;
 
 function createRedisGuardStore(client: RedisLike): GuardStore {
@@ -601,11 +604,21 @@ async function block(
   // duplicata) e o teto por conversa DENTRO do escopo proativo. Teto por conversa
   // em resposta a mensagem recebida fica fora: retém tráfego legítimo e não pode
   // virar kill switch da org inteira.
-  const countsForBreaker = reason === "duplicate" || reason === "proactive_cap" || (reason === "conversation_cap" && ctx.proactive);
+  // Duplicata de campanha NÃO conta: a campanha já é idempotente por destinatário
+  // (único por [campaignId, contactId]) e não entra em laço; telefone repetido no
+  // público gera cópia retida (destinatário FAILED "Retida pela trava"), não incidente.
+  const campaignDup = reason === "duplicate" && ctx.origin === "campaign";
+  const countsForBreaker =
+    !campaignDup && (reason === "duplicate" || reason === "proactive_cap" || (reason === "conversation_cap" && ctx.proactive));
+  // Duplicata de origem de envio em massa (automação, API externa, grupo, stakeholder...)
+  // é "fraca": só pesa quando o MESMO assunto acumula 2+ duplicatas (3ª cópia em
+  // diante), o que separa laço de lista com telefone repetido. Inatividade, agenda
+  // e IA (origem do incidente) contam desde a 1ª duplicata.
+  const weakDuplicate = reason === "duplicate" && !STRONG_DUPLICATE_ORIGINS.has(ctx.origin);
   if (ctx.orgId && countsForBreaker) {
     try {
       const { registerOutboundBlock } = await import("@/lib/outbound-guard-breaker");
-      await registerOutboundBlock({ orgId: ctx.orgId, subject: ctx.subject, reason, origin: ctx.origin, cfg: ctx.cfg });
+      await registerOutboundBlock({ orgId: ctx.orgId, subject: ctx.subject, reason, origin: ctx.origin, cfg: ctx.cfg, weakDuplicate });
     } catch (err) {
       log.error({ org: ctx.orgId, err: err instanceof Error ? err.message : String(err) }, "[outbound-guard] disjuntor falhou ao registrar bloqueio");
     }

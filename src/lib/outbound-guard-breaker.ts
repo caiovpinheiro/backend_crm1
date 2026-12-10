@@ -41,17 +41,29 @@ export async function registerOutboundBlock(input: {
   reason: OutboundGuardReason;
   origin: string;
   cfg: OutboundGuardConfig;
+  /** Duplicata de envio em massa: só pesa com 2+ duplicatas do mesmo assunto. */
+  weakDuplicate?: boolean;
 }): Promise<BreakerOutcome> {
   const { orgId, cfg } = input;
   // Teto por conversa conta só para o limiar de conversas DISTINTAS (membro
   // marcado "c|"). Uma conversa sozinha (alertas em lote para o mesmo grupo ou
   // gestor) nunca aciona o disjuntor; laço em muitas conversas aciona.
+  // Duplicata fraca (membro "d|"): só conta quando o mesmo assunto tem 2+ "d|"
+  // na janela (3ª cópia em diante), e só para o limiar de conversas distintas:
+  // um aviso fixo repetido numa conversa só nunca aciona a org inteira.
+  // Membros antigos sem marca ("p|" ou sem prefixo) contam como bloqueio normal.
   const isCap = input.reason === "conversation_cap";
+  const mark = isCap ? "c" : input.weakDuplicate ? "d" : "p";
   const members = await guardStoreOp("breaker_record", (s) =>
-    s.record(`br:${orgId}`, `${isCap ? "c" : "p"}|${input.subject}`, Date.now(), cfg.breakerWindowSec * 1000, WINDOW_READ_LIMIT),
+    s.record(`br:${orgId}`, `${mark}|${input.subject}`, Date.now(), cfg.breakerWindowSec * 1000, WINDOW_READ_LIMIT),
   );
-  const blocks = members.filter((m) => !m.startsWith("c|")).length;
-  const conversations = new Set(members.map((m) => m.slice(2))).size;
+  const weakBySubject = new Map<string, number>();
+  for (const m of members) if (m.startsWith("d|")) weakBySubject.set(m.slice(2), (weakBySubject.get(m.slice(2)) ?? 0) + 1);
+  const blocks = members.filter((m) => !m.startsWith("c|") && !m.startsWith("d|")).length;
+  const conversations = new Set([
+    ...members.filter((m) => !m.startsWith("d|")).map((m) => m.slice(2)),
+    ...[...weakBySubject].filter(([, n]) => n >= 2).map(([subj]) => subj),
+  ]).size;
   if (blocks < cfg.breakerBlocks && conversations < cfg.breakerConversations) return "below";
 
   const first = await guardStoreOp("breaker_lock", (s) => s.claim(`br-trip:${orgId}`, TRIP_LOCK_SEC));

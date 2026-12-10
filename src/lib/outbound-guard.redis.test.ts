@@ -10,6 +10,7 @@ const h = vi.hoisted(() => {
   const strings = new Map<string, string>();
   const zsets = new Map<string, Array<{ s: number; m: string }>>();
   const state = { down: false, client: null as unknown };
+  const registered: Array<{ origin: string; weakDuplicate?: boolean }> = [];
   const fake = {
     async set(k: string, v: string, _ex: string, _ttl: number, _nx: string) {
       if (state.down) throw new Error("ECONNRESET");
@@ -51,7 +52,7 @@ const h = vi.hoisted(() => {
     },
   };
   state.client = fake;
-  return { strings, zsets, state };
+  return { strings, zsets, state, registered };
 });
 
 vi.mock("@/lib/cache/redis-client", () => ({
@@ -59,6 +60,9 @@ vi.mock("@/lib/cache/redis-client", () => ({
   getCacheClient: () => h.state.client,
   noteFailure: vi.fn(),
   noteSuccess: vi.fn(),
+}));
+vi.mock("@/lib/outbound-guard-breaker", () => ({
+  registerOutboundBlock: vi.fn(async (a: { origin: string; weakDuplicate?: boolean }) => void h.registered.push({ origin: a.origin, weakDuplicate: !!a.weakDuplicate })),
 }));
 vi.mock("@/lib/prisma-base", () => ({ prismaBase: { organizationSetting: { findFirst: vi.fn(async () => null) } } }));
 const logSpy = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn() }));
@@ -84,6 +88,29 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("Redis da trava", () => {
+  it("disjuntor: duplicata de IA conta cheia, de automação é fraca, de campanha não registra", async () => {
+    const sendAs = (type: "AI" | "AUTOMATION", to: string) =>
+      (
+        runWithContext({ organizationId: "org-1", userId: "u", isSuperAdmin: false, actor: { type } }, () =>
+          guardedOutboundSend({ point: "meta", channelKey: "c", fingerprint: fingerprintMetaBody(body(to, "igual")) }, async () => undefined),
+        ) as Promise<void>
+      ).catch(() => undefined);
+    for (const t of ["AI", "AUTOMATION"] as const) {
+      await sendAs(t, "5511900000010");
+      await sendAs(t, "5511900000011".replace("11", t === "AI" ? "11" : "12"));
+      await sendAs(t, "5511900000010");
+      await sendAs(t, "5511900000011".replace("11", t === "AI" ? "11" : "12"));
+    }
+    expect(h.registered.map((r) => [r.origin, r.weakDuplicate] as const)).toEqual(expect.arrayContaining([["ai", false], ["automation", true]]));
+    h.registered.length = 0;
+    const { withProactiveSendScope } = await import("./proactive-send-guard");
+    await withProactiveSendScope("campaign", async () => {
+      await sendAs("AUTOMATION", "5511900000013");
+      await sendAs("AUTOMATION", "5511900000013");
+    }, "org-1");
+    expect(h.registered).toHaveLength(0);
+  });
+
   it("reserva atômica: 10 simultâneos, 1 vence (mesmo Redis, qualquer réplica)", async () => {
     const sent: string[] = [];
     const rs = await Promise.allSettled(Array.from({ length: 10 }, () => send("org-1", "5511900000001", "igual", sent)));

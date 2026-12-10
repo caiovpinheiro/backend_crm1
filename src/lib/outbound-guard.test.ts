@@ -301,7 +301,9 @@ describe("falha do Redis", () => {
 
 describe("disjuntor automático por org", () => {
   const burst = async (org: string, n: number, perConversation = false) => {
-    const { sent, send } = makeSender();
+    const { sent, send: rawSend } = makeSender();
+    // Inatividade: origem do incidente, duplicata conta desde a 1ª.
+    const send: typeof rawSend = (o, ...rest) => withProactiveSendScope("inactivity", () => rawSend(o, ...rest), o);
     await send(org, "AUTOMATION", "5511900000060", "rajada");
     const results: unknown[] = [];
     for (let i = 0; i < n; i++) {
@@ -361,7 +363,7 @@ describe("disjuntor automático por org", () => {
 
   it("o aviso sai mesmo quando nasce dentro de um envio proativo (escopo não o retém)", async () => {
     const { send } = makeSender();
-    await withProactiveSendScope("campaign", async () => {
+    await withProactiveSendScope("inactivity", async () => {
       await send("org-1", "SYSTEM", "5511900000070", "rajada");
       for (let i = 0; i < 25; i++) await send("org-1", "SYSTEM", "5511900000070", "rajada").catch(() => undefined);
     }, "org-1");
@@ -500,5 +502,81 @@ describe("reserva sem conteúdo", () => {
   it("sem impressão digital (reação, leitura): reserva nula, sem tocar o armazenamento", async () => {
     const r = await reserveOutbound({ point: "meta", channelKey: "c", fingerprint: null });
     await r.release();
+  });
+});
+
+describe("duplicata por telefone repetido no público não aciona o disjuntor", () => {
+  const campaignRepeated = async (pairs: number) => {
+    const { sent, send } = makeSender();
+    const rejected: unknown[] = [];
+    for (let i = 0; i < pairs; i++) {
+      const to = `55119800000${String(i).padStart(2, "0")}`;
+      for (let copy = 0; copy < 2; copy++) {
+        await withProactiveSendScope("campaign", () => send("org-1", "AUTOMATION", to, "Lembrete de pagamento"), "org-1").catch((e) => rejected.push(e));
+      }
+    }
+    return { sent, rejected };
+  };
+
+  for (const n of [10, 20]) {
+    it(`campanha com ${n} telefones repetidos: cópias retidas, kill switch não aciona`, async () => {
+      const { sent, rejected } = await campaignRepeated(n);
+      expect(sent).toHaveLength(n);
+      expect(rejected).toHaveLength(n);
+      expect(rejected[0]).toMatchObject({ reason: "duplicate" });
+      expect(h.audits).toHaveLength(0);
+      expect(h.upserts).toHaveLength(0);
+      expect(h.push).not.toHaveBeenCalled();
+    });
+  }
+
+  it("automação com 15 contatos de telefone repetido (2 cópias cada): não aciona", async () => {
+    const { sent, send } = makeSender();
+    for (let i = 0; i < 15; i++) {
+      const to = `55119810000${String(i).padStart(2, "0")}`;
+      for (let copy = 0; copy < 2; copy++) {
+        await withProactiveSendScope("automation", () => send("org-1", "AUTOMATION", to, "Oferta"), "org-1").catch(() => undefined);
+      }
+    }
+    expect(sent).toHaveLength(15);
+    expect(h.audits).toHaveLength(0);
+    expect(h.push).not.toHaveBeenCalled();
+  });
+
+  it("automação com o mesmo assunto em laço (4 cópias) em 10 conversas: aciona", async () => {
+    const { send } = makeSender();
+    for (let i = 0; i < 10; i++) {
+      const to = `55119820000${String(i).padStart(2, "0")}`;
+      for (let copy = 0; copy < 4; copy++) {
+        await withProactiveSendScope("automation", () => send("org-1", "AUTOMATION", to, "Oferta"), "org-1").catch(() => undefined);
+      }
+    }
+    expect(h.audits).toHaveLength(1);
+    expect(h.push).toHaveBeenCalledTimes(1);
+  });
+
+  it("inatividade com 1 duplicata em 10 conversas continua acionando", async () => {
+    const { send } = makeSender();
+    for (let i = 0; i < 10; i++) {
+      const to = `55119830000${String(i).padStart(2, "0")}`;
+      for (let copy = 0; copy < 2; copy++) {
+        await withProactiveSendScope("inactivity", () => send("org-1", "SYSTEM", to, "Ainda precisa de ajuda?"), "org-1").catch(() => undefined);
+      }
+    }
+    expect(h.audits).toHaveLength(1);
+  });
+
+  it("aviso a gestor com texto fixo repetido 26 vezes numa conversa só: cópias retidas, kill switch da org não aciona", async () => {
+    const { sent, send } = makeSender();
+    for (const origin of ["stakeholder_notify", "api_external"] as const) {
+      const to = `5511984000${origin.length}`;
+      for (let i = 0; i < 26; i++) {
+        await withProactiveSendScope(origin, () => send("org-1", "AUTOMATION", to, "Novo lead aguardando"), "org-1").catch(() => undefined);
+      }
+    }
+    expect(sent).toHaveLength(2);
+    expect(h.audits).toHaveLength(0);
+    expect(h.upserts).toHaveLength(0);
+    expect(h.push).not.toHaveBeenCalled();
   });
 });
