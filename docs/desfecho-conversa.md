@@ -16,7 +16,9 @@ Onde o status muda de fato, sempre depois do commit, com `source` por caminho:
 
 | Caminho | `source` |
 |---|---|
-| evento `STATUS_CHANGED` para WON/LOST (`createDealEvent`/`createDealEventsMany`: kanban, `PUT /status`, lote, jobs, mark_deal_won/lost) | `status_changed` |
+| evento `STATUS_CHANGED` para WON/LOST, decisão individual (kanban, `PUT /status`) | `status_changed` |
+| mesmo evento vindo da rota `/api/deals/bulk` e dos jobs `bulk-mark-status`/`bulk-move-stage` | `bulk` |
+| mesmo evento com `meta.automationId` (`mark_deal_won`/`mark_deal_lost`) | `automation` |
 | `updateDeal` com troca de etapa que sincroniza o status (IA v2, importação) | `update_deal` |
 | `createDeal` já em etapa Ganho/Perdido | `created_closed` |
 | passo `move_stage` da automação | `automation_move_stage` |
@@ -45,11 +47,26 @@ da requisição. Sem a variável, o comportamento do produto é o de hoje.
 ## Relatório
 
 `scripts/reports/desfecho-por-atendimento.sql` (só leitura): taxa de ganho entre negócios decididos, por
-org, origem do contato e quem atendeu, com um desfecho por negócio (o último; negócio reaberto sai) (e por primeiro/último atendente). A comparação é sempre dentro da
-mesma org e origem. É correlação, não causa.
+org, origem do contato e quem atendeu, com um desfecho por negócio (o último; negócio reaberto sai) (e por primeiro/último atendente). Por padrão só entram decisões individuais
+(`source = 'status_changed'`): lote e automação fecham em rajada (em produção, mais da metade dos perdidos e quase
+todos os ganhos saíram em rajadas de 20 ou mais por minuto) e distorcem a taxa. Para incluí-los, edite `sources` na
+CTE `params`. A comparação é sempre dentro da mesma org e origem. É correlação, não causa.
 
 ## Limites
 
 - Taxa entre decididos: negócio ainda aberto não entra.
 - Negócios fechados antes desta entrega não têm linha (sem backfill: a conversa de então não é recuperável com fidelidade).
-- A pessoa que enviou vem do evento `MESSAGE_SENT` (a mensagem não guarda o usuário); sem o evento, o último atendente humano cai para o responsável da conversa.
+- A mensagem não guarda o usuário que enviou. A pessoa vem do evento `MESSAGE_SENT` da PRÓPRIA mensagem
+  (`entityId` = id da mensagem, ator humano). Envio humano pela API da Meta é gravado pelo job `meta-outbound` como
+  SISTEMA (sem usuário): fica sem vínculo. Colunas `firstAttendantIdSource`/`lastAttendantIdSource`:
+  `event` (evento da mensagem), `assignee` (só o último: responsável atual da conversa, pode não ser quem enviou),
+  `message` (reservado: a mensagem não tem autor hoje) ou nulo (sem vínculo confiável; o id fica nulo).
+
+## Privacidade
+
+- `contactSource` não guarda o texto de `Contact.source` (já veio com e-mail dentro de parênteses). Grava só um código
+  normalizado (minúsculas, sem acento, `a-z0-9_`, até 40 caracteres); some o trecho entre parênteses/colchetes e
+  grava nulo se sobrar `@`, sequência de 4+ dígitos ou texto de mais de 5 palavras (`normalizeContactSource`).
+- Nenhuma coluna da tabela guarda nome, telefone, e-mail ou texto de mensagem. Registro: `contact-data-registry.ts`
+  (`deal_conversation_outcomes`: ids, códigos, contadores e horários; apaga em cascata com o contato; retenção 730 dias).
+- Mesclar contatos e corrigir contato LID (Baileys) movem as linhas para o contato que fica.

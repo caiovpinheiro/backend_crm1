@@ -55,8 +55,8 @@ function fakeDb(over: Record<string, unknown> = {}) {
     message: {
       findFirst: vi
         .fn()
-        .mockResolvedValueOnce({ authorType: "bot", aiAgentUserId: "ag1", createdAt: new Date("2026-12-01T00:01:00Z") })
-        .mockResolvedValueOnce({ authorType: "human", aiAgentUserId: null, createdAt: new Date("2026-12-07T00:00:00Z") }),
+        .mockResolvedValueOnce({ id: "m1", authorType: "bot", aiAgentUserId: "ag1", createdAt: new Date("2026-12-01T00:01:00Z") })
+        .mockResolvedValueOnce({ id: "m2", authorType: "human", aiAgentUserId: null, createdAt: new Date("2026-12-07T00:00:00Z") }),
       groupBy: vi.fn().mockResolvedValue([
         { authorType: "bot", aiAgentUserId: "ag1", _count: { _all: 4 } },
         { authorType: "human", aiAgentUserId: null, _count: { _all: 2 } },
@@ -109,6 +109,8 @@ describe("recordDealOutcome", () => {
       firstAttendantId: "ag1",
       lastAttendantKind: "human",
       lastAttendantId: "u7",
+      lastAttendantIdSource: "event",
+      firstAttendantIdSource: null,
       aiOutCount: 4,
       humanOutCount: 2,
       botOutCount: 1,
@@ -130,7 +132,44 @@ describe("recordDealOutcome", () => {
       expect(c[0].where.createdAt).toEqual({ lte: T });
     }
     for (const c of r.activityEvent.findFirst.mock.calls) {
-      expect(c[0].where.occurredAt).toEqual({ lte: T });
+      // Casa o evento com a mensagem (não "o último da conversa") e poda a partição pelo início da conversa.
+      expect(c[0].where.entityId).toBe("m2");
+      expect(c[0].where.entityType).toBe("MESSAGE");
+      expect(c[0].where.occurredAt).toEqual({ gte: new Date("2026-12-01T00:00:00Z") });
+    }
+  });
+
+  it("envio humano sem evento humano (Meta, ator SISTEMA): id nulo; último cai no responsável com origem explícita", async () => {
+    const { db, create } = fakeDb({
+      message: {
+        findFirst: vi
+          .fn()
+          .mockResolvedValueOnce({ id: "m1", authorType: "human", aiAgentUserId: null, createdAt: new Date("2026-12-01T00:01:00Z") })
+          .mockResolvedValueOnce({ id: "m2", authorType: "human", aiAgentUserId: null, createdAt: new Date("2026-12-07T00:00:00Z") }),
+        groupBy: vi.fn().mockResolvedValue([{ authorType: "human", aiAgentUserId: null, _count: { _all: 2 } }]),
+      },
+      activityEvent: { findFirst: vi.fn().mockResolvedValue(null) },
+    });
+    await recordDealOutcome({ dealId: "d1", outcome: "WON" }, db, {} as NodeJS.ProcessEnv);
+    expect(create.mock.calls[0][0].data[0]).toMatchObject({
+      firstAttendantKind: "human",
+      firstAttendantId: null,
+      firstAttendantIdSource: null,
+      lastAttendantId: "u2",
+      lastAttendantIdSource: "assignee",
+    });
+  });
+
+  it("contactSource grava só código normalizado, nunca e-mail ou número", async () => {
+    for (const raw of [
+      "Integração X - disparador (fulano@exemplo.test)",
+      "lead 5511999990000",
+    ]) {
+      const { db, create } = fakeDb({ contact: { findUnique: vi.fn().mockResolvedValue({ source: raw }) } });
+      await recordDealOutcome({ dealId: "d1", outcome: "WON" }, db, {} as NodeJS.ProcessEnv);
+      const v = create.mock.calls[0][0].data[0].contactSource;
+      expect(v === null || /^[a-z0-9_]+$/.test(v)).toBe(true);
+      expect(String(v)).not.toMatch(/@|\d{4}/);
     }
   });
 
@@ -220,6 +259,20 @@ describe("noteDealEventForOutcome", () => {
     expect(mocks.deal.findUnique).toHaveBeenCalledTimes(1);
   });
 
+  it("origem: bulk (dica), automation (meta.automationId) ou status_changed (individual)", async () => {
+    const createMany = vi.fn().mockResolvedValue({ count: 1 });
+    Object.assign(mocks, { dealConversationOutcome: { createMany } });
+    mocks.deal.findUnique.mockResolvedValue({
+      organizationId: "org1", contactId: null, stageId: "st1", ownerId: null, dealRole: null,
+      status: "WON", closedAt: T, stage: { pipelineId: "pl1" },
+    });
+    noteDealEventForOutcome("d1", "STATUS_CHANGED", { from: "OPEN", to: "WON" }, "bulk");
+    noteDealEventForOutcome("d2", "STATUS_CHANGED", { from: "OPEN", to: "WON", automationId: "a1" });
+    noteDealEventForOutcome("d3", "STATUS_CHANGED", { from: "OPEN", to: "WON" });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(createMany.mock.calls.map((c) => c[0].data[0].source)).toEqual(["bulk", "automation", "status_changed"]);
+  });
+
   it("lote grande roda com concorrência limitada", async () => {
     let live = 0;
     let peak = 0;
@@ -275,5 +328,15 @@ describe("gancho em services/deals.ts", () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync(new URL("../deals.ts", import.meta.url), "utf8");
     expect(src.match(/noteDealEventForOutcome\(/g)?.length).toBe(2);
+  });
+
+  it("rota bulk e jobs bulk marcam o fechamento como source bulk", async () => {
+    const { readFileSync } = await import("node:fs");
+    const route = readFileSync(new URL("../../app/api/deals/bulk/route.ts", import.meta.url), "utf8");
+    expect(route.match(/"STATUS_CHANGED", \{[^\n]*"bulk"/g)?.length).toBe(3);
+    for (const f of ["bulk-mark-status", "bulk-move-stage"]) {
+      const job = readFileSync(new URL(`../../jobs/leads/${f}.job.ts`, import.meta.url), "utf8");
+      expect(job).toContain('outcomeSource: "bulk"');
+    }
   });
 });

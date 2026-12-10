@@ -34,6 +34,7 @@ import {
   pickOutcomeConversation,
   type AttendantKind,
 } from "./classify";
+import { normalizeContactSource } from "./source";
 import { dealOutcomeAttributionEnabled, dealOutcomeLookbackDays } from "./config";
 
 const log = getLogger("deal-outcome");
@@ -49,6 +50,8 @@ export type RecordDealOutcomeResult =
   | { recorded: false; reason: "disabled" | "deal_not_found" | "status_mismatch" | "duplicate" | "no_closed_at" | "error" };
 
 type Db = typeof prismaBase;
+/** De onde veio o id humano: event (MESSAGE_SENT da própria mensagem), assignee (responsável atual) ou null. */
+type AttendantIdSource = "message" | "event" | "assignee" | null;
 
 /** Saída de chat visível: não privada, não nota/evento/reação, não falha. */
 function outboundChatWhere(
@@ -108,7 +111,8 @@ export async function recordDealOutcome(
         where: { id: deal.contactId },
         select: { source: true },
       });
-      contactSource = contact?.source ?? null;
+      // Texto livre pode ter e-mail/telefone: só o código normalizado é gravado.
+      contactSource = normalizeContactSource(contact?.source);
       const cutoff = new Date(outcomeAt.getTime() - lookbackDays * 86_400_000);
       const candidates = await db.conversation.findMany({
         where: {
@@ -134,13 +138,15 @@ export async function recordDealOutcome(
     let lastKind: AttendantKind = "none";
     let firstId: string | null = null;
     let lastId: string | null = null;
+    let firstIdSource: AttendantIdSource = null;
+    let lastIdSource: AttendantIdSource = null;
     let firstAt: Date | null = null;
     let lastAt: Date | null = null;
     const counts = { ai: 0, human: 0, bot: 0 };
 
     if (conv) {
       const where = outboundChatWhere(orgId, conv.id, outcomeAt);
-      const sel = { authorType: true, aiAgentUserId: true, createdAt: true } as const;
+      const sel = { id: true, authorType: true, aiAgentUserId: true, createdAt: true } as const;
       // Em série: cada gravação segura no máximo 1 conexão por vez (pools de worker são pequenos).
       const first = await db.message.findFirst({ where, orderBy: { createdAt: "asc" }, select: sel });
       const last = await db.message.findFirst({ where, orderBy: { createdAt: "desc" }, select: sel });
@@ -159,27 +165,40 @@ export async function recordDealOutcome(
       }
       if (firstKind === "ai") firstId = first?.aiAgentUserId ?? null;
       if (lastKind === "ai") lastId = last?.aiAgentUserId ?? null;
-      if (firstKind === "human" || lastKind === "human") {
-        // Pessoa que enviou: autoria do evento MESSAGE_SENT (a mensagem não guarda o usuário).
-        const evWhere = {
-          organizationId: orgId,
-          conversationId: conv.id,
-          type: "MESSAGE_SENT",
-          actorType: "HUMAN" as const,
-          actorUserId: { not: null },
-          occurredAt: { lte: outcomeAt },
-        };
-        const evSel = { actorUserId: true } as const;
-        const evFirst =
-          firstKind === "human"
-            ? await db.activityEvent.findFirst({ where: evWhere, orderBy: { occurredAt: "asc" }, select: evSel })
-            : null;
-        const evLast =
-          lastKind === "human"
-            ? await db.activityEvent.findFirst({ where: evWhere, orderBy: { occurredAt: "desc" }, select: evSel })
-            : null;
-        if (firstKind === "human") firstId = evFirst?.actorUserId ?? null;
-        if (lastKind === "human") lastId = evLast?.actorUserId ?? conv.assignedToId ?? null;
+      // A mensagem não guarda o usuário que enviou. A autoria vem do evento MESSAGE_SENT
+      // DAQUELA mensagem (entityId = message.id). Se o evento não é humano (ex.: envio pela
+      // API da Meta, gravado pelo job como SISTEMA), não há vínculo confiável: id nulo.
+      const humanOf = async (msg: { id: string } | null) => {
+        if (!msg) return null;
+        const ev = await db.activityEvent.findFirst({
+          where: {
+            organizationId: orgId,
+            conversationId: conv.id,
+            type: "MESSAGE_SENT",
+            entityType: "MESSAGE",
+            entityId: msg.id,
+            actorType: "HUMAN",
+            actorUserId: { not: null },
+            // Limite inferior: poda partições antigas de activity_events.
+            occurredAt: { gte: conv.createdAt },
+          },
+          select: { actorUserId: true },
+        });
+        return ev?.actorUserId ?? null;
+      };
+      if (firstKind === "human") {
+        firstId = await humanOf(first);
+        if (firstId) firstIdSource = "event";
+      }
+      if (lastKind === "human") {
+        lastId = await humanOf(last);
+        if (lastId) {
+          lastIdSource = "event";
+        } else if (conv.assignedToId) {
+          // Fallback explícito (nunca silencioso): o responsável atual pode não ser quem enviou.
+          lastId = conv.assignedToId;
+          lastIdSource = "assignee";
+        }
       }
     }
 
@@ -210,9 +229,11 @@ export async function recordDealOutcome(
           firstInboundAt: conv?.firstInboundAt ?? null,
           firstAttendantKind: firstKind,
           firstAttendantId: firstId,
+          firstAttendantIdSource: firstIdSource,
           firstAttendantAt: firstAt,
           lastAttendantKind: lastKind,
           lastAttendantId: lastId,
+          lastAttendantIdSource: lastIdSource,
           lastAttendantAt: lastAt,
           aiOutCount: counts.ai,
           humanOutCount: counts.human,
@@ -307,18 +328,23 @@ export function noteDealStatusForOutcome(
 
 /**
  * Chamado quando um evento de negócio é registrado. Só age em STATUS_CHANGED
- * com destino WON/LOST e origem diferente. Nunca lança.
+ * com destino WON/LOST e origem diferente. `source`: "bulk" (sourceHint, rota/jobs em lote),
+ * "automation" (meta.automationId) ou "status_changed" (decisão individual). Nunca lança.
  */
 export function noteDealEventForOutcome(
   dealId: string,
   type: string,
   meta: Record<string, unknown> | undefined,
+  sourceHint?: string,
 ): void {
   try {
     if (type !== "STATUS_CHANGED" || !meta) return;
     const to = meta.to;
     if ((to !== "WON" && to !== "LOST") || meta.from === to) return;
-    enqueueDealOutcome({ dealId, outcome: to });
+    // Lote e automação não são decisão individual: o relatório separa por `source`.
+    const source =
+      sourceHint ?? (typeof meta.automationId === "string" && meta.automationId ? "automation" : "status_changed");
+    enqueueDealOutcome({ dealId, outcome: to, source });
   } catch {
     /* telemetria: nunca afeta o negócio */
   }

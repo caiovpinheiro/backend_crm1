@@ -152,6 +152,8 @@ export type DealEventInput = {
   userId: string | null;
   type: string;
   meta?: Record<string, unknown>;
+  /** Origem do desfecho (ganho/perda) na telemetria: "bulk" para operação em massa. */
+  outcomeSource?: string;
 };
 
 /**
@@ -215,7 +217,7 @@ export async function createDealEventsMany(
   }
 
   // Desfecho (ganho/perda) ligado à conversa: telemetria best-effort, fila própria.
-  for (const r of rows) noteDealEventForOutcome(r.input.dealId, r.input.type, r.meta);
+  for (const r of rows) noteDealEventForOutcome(r.input.dealId, r.input.type, r.meta, r.input.outcomeSource);
 
   const LOG_EVENT_CONCURRENCY = 3;
   let cursor = 0;
@@ -254,6 +256,8 @@ export function createDealEvent(
    * "por Sistema". Sem override, o `logEvent` usa o ator do contexto.
    */
   actorOverride?: ContextActor,
+  /** Origem do desfecho (ganho/perda) na telemetria: "bulk" para operação em massa. */
+  outcomeSource?: string,
 ) {
   // Mesma origem de automacao gravada no log novo (ver
   // `withAutomationOriginMeta`) — o endpoint da timeline cai no
@@ -261,7 +265,7 @@ export function createDealEvent(
   const metaJson = withAutomationOriginMeta(meta);
   const { field, oldValue, newValue } = deriveDealEventColumns(meta);
   // Desfecho (ganho/perda) ligado à conversa: telemetria best-effort, fila própria.
-  noteDealEventForOutcome(dealId, type, meta);
+  noteDealEventForOutcome(dealId, type, meta, outcomeSource);
   // Placeholders do worker (`"system"` via withSystemContext) e ids que
   // não existem em `users` quebram `deal_events_userId_fkey`. Schema
   // permite null — não inventar user.

@@ -16,13 +16,22 @@
 --   - PAREADO: a comparação é sempre DENTRO da mesma org e da mesma origem do contato
 --     (`contact_source`), nunca entre orgs. Use `n` para julgar: linha com n pequeno
 --     não conclui nada (a coluna `enough` marca n >= min_n).
+--   - `source` (origem do fechamento): por padrão só decisões individuais (`status_changed`).
+--     `bulk` (rota/jobs em lote) e `automation` (mark_deal_won/lost) ficam de fora; ajuste
+--     `sources` na CTE `params`. Rajadas de fechamento em massa não refletem o atendimento.
+--   - `*_attendant_id_source`: id humano vem do evento da própria mensagem (`event`); `assignee`
+--     é o responsável atual (pode não ser quem enviou); nulo = sem vínculo confiável.
 --   - Correlação, não causa: quem a IA atende não é igual a quem a pessoa atende
 --     (horário, canal, tipo de pedido). Use junto do grupo de controle da cobertura.
 --   - Sem viés de produto: mesma regra para qualquer org/segmento.
 WITH params AS (
   SELECT NULL::text AS org_id,                       -- NULL = todas as orgs
          now() - interval '90 days' AS since,        -- janela (outcomeAt)
-         30::int AS min_n                            -- mínimo de negócios decididos por linha
+         30::int AS min_n,                           -- mínimo de negócios decididos por linha
+         -- Origem do fechamento. Padrão: só decisão individual (status_changed). Lote
+         -- ('bulk') e automação ('automation') fecham negócios em rajada e distorcem a
+         -- taxa; para incluí-los, liste-os aqui (ex.: ARRAY['status_changed','bulk']).
+         ARRAY['status_changed']::text[] AS sources
 ),
 -- Um desfecho por negócio: o ÚLTIMO, e só se o status atual do negócio ainda for esse
 -- (descarta negócio reaberto e evita contar o mesmo negócio mais de uma vez).
@@ -37,6 +46,9 @@ o AS (
   SELECT l.*
     FROM latest l
     JOIN "deals" d ON d."id" = l."dealId" AND d."status"::text = l."outcome"::text
+    CROSS JOIN params p
+   -- A origem vale para o ÚLTIMO desfecho do negócio (o que define o status atual).
+   WHERE l."source" = ANY (p.sources)
 )
 -- 1) Por org, origem do contato e resumo do atendimento.
 SELECT o."organizationId"                                         AS organization_id,
@@ -54,7 +66,11 @@ SELECT o."organizationId"                                         AS organizatio
 WITH params AS (
   SELECT NULL::text AS org_id,                       -- NULL = todas as orgs
          now() - interval '90 days' AS since,        -- janela (outcomeAt)
-         30::int AS min_n                            -- mínimo de negócios decididos por linha
+         30::int AS min_n,                           -- mínimo de negócios decididos por linha
+         -- Origem do fechamento. Padrão: só decisão individual (status_changed). Lote
+         -- ('bulk') e automação ('automation') fecham negócios em rajada e distorcem a
+         -- taxa; para incluí-los, liste-os aqui (ex.: ARRAY['status_changed','bulk']).
+         ARRAY['status_changed']::text[] AS sources
 ),
 -- Um desfecho por negócio: o ÚLTIMO, e só se o status atual do negócio ainda for esse
 -- (descarta negócio reaberto e evita contar o mesmo negócio mais de uma vez).
@@ -69,6 +85,9 @@ o AS (
   SELECT l.*
     FROM latest l
     JOIN "deals" d ON d."id" = l."dealId" AND d."status"::text = l."outcome"::text
+    CROSS JOIN params p
+   -- A origem vale para o ÚLTIMO desfecho do negócio (o que define o status atual).
+   WHERE l."source" = ANY (p.sources)
 )
 -- 2) Por org, quem atendeu PRIMEIRO e quem atendeu POR ÚLTIMO (ai | human | bot | none).
 SELECT o."organizationId"                                         AS organization_id,

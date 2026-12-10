@@ -6,6 +6,7 @@ const db = vi.hoisted(() => ({
   contactDelete: vi.fn(),
   convUpdateMany: vi.fn(),
   dealUpdateMany: vi.fn(),
+  outcomeUpdateMany: vi.fn(),
   findExisting: vi.fn(),
 }));
 
@@ -15,6 +16,7 @@ vi.mock("@/lib/prisma", () => ({
     contact: { findMany: db.contactFindMany, update: db.contactUpdate, delete: db.contactDelete },
     conversation: { updateMany: db.convUpdateMany },
     deal: { updateMany: db.dealUpdateMany },
+    dealConversationOutcome: { updateMany: db.outcomeUpdateMany },
   },
 }));
 vi.mock("@/lib/prisma-base", () => ({
@@ -74,6 +76,7 @@ describe("corrige contato criado com o LID como telefone", () => {
     db.contactUpdate.mockResolvedValue({});
     db.convUpdateMany.mockResolvedValue({ count: 1 });
     db.dealUpdateMany.mockResolvedValue({ count: 1 });
+    db.outcomeUpdateMany.mockResolvedValue({ count: 1 });
   });
 
   it("junta no contato existente achado pelas variantes do telefone (com/sem 9º dígito)", async () => {
@@ -84,6 +87,7 @@ describe("corrige contato criado com o LID como telefone", () => {
     expect(db.findExisting).toHaveBeenCalledWith("+551159880991", "c-lid");
     expect(db.convUpdateMany).toHaveBeenCalledWith({ where: { contactId: "c-lid" }, data: { contactId: "c-real" } });
     expect(db.dealUpdateMany).toHaveBeenCalledWith({ where: { contactId: "c-lid" }, data: { contactId: "c-real" } });
+    expect(db.outcomeUpdateMany).toHaveBeenCalledWith({ where: { contactId: "c-lid" }, data: { contactId: "c-real" } });
     expect(db.contactDelete).toHaveBeenCalledWith({ where: { id: "c-lid" } });
   });
 

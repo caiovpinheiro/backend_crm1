@@ -221,7 +221,7 @@ export const CONTACT_DATA_REGISTRY: readonly RegistryEntry[] = [
     dataClass: "operacional",
     deletion: "cascata",
     retention: { column: "createdAt", days: 730, status: "declarado" },
-    note: "Desfecho do negócio ligado à conversa: só ids, códigos, contadores e horários; nunca texto de cliente. Retenção padrão de 730 dias, configurável por DB_RETENTION_DEAL_OUTCOMES_DAYS.",
+    note: "Desfecho do negócio ligado à conversa: só ids, códigos, contadores e horários; nunca texto de cliente (a origem do contato é código normalizado, sem e-mail nem número). Retenção padrão de 730 dias, configurável por DB_RETENTION_DEAL_OUTCOMES_DAYS.",
   },
   {
     table: "whatsapp_call_events",
