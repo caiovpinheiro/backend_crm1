@@ -1303,7 +1303,6 @@ export type SalesbotProcessResult = {
    * `src/lib/meta-webhook/handler.ts` usa este campo, não `handled`.
    */
   replied: boolean;
-<<<<<<< HEAD
   /** O fluxo usou a mensagem (avançou ou gravou variável). */
   consumed?: boolean;
   /** Desfecho, para telemetria e testes. */
@@ -1313,7 +1312,6 @@ export type SalesbotProcessResult = {
    * ficar em silêncio: o webhook não entrega a conversa ao 1º atendimento IA.
    */
   routed?: boolean;
-=======
   /**
    * `replied: true` (a IA fica quieta), mas o fluxo não falou nada com o
    * cliente nesta mensagem (espera mantida, menu solto em silêncio, espera já
@@ -1321,7 +1319,6 @@ export type SalesbotProcessResult = {
    * em vez de `automation_replied`.
    */
   keptSilent?: boolean;
->>>>>>> 3ab12d11 (fix(observabilidade): acabamento do #371 (skip provisório, automation_consumed_silent, logs sem dado pessoal))
   automationId?: string;
   contextId?: string;
 };
@@ -1841,6 +1838,7 @@ export async function processIncomingMessage(
         replied: true,
         consumed: true,
         outcome: "kept_silent",
+        keptSilent: true,
         automationId: ctx.automationId,
         contextId: ctx.id,
       };
