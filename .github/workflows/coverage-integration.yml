@@ -64,7 +64,7 @@ jobs:
           NO_COLOR=1 FORCE_COLOR=0 npx vitest run src/services/coverage/shadow/shadow-scan.integration.test.ts 2>&1 | tee /tmp/coverage.log
           # Skip não é validação: o arquivo precisa ter rodado de verdade.
           grep -E "Tests +[0-9]+ passed" /tmp/coverage.log
-          if grep -E "skipped" /tmp/coverage.log; then echo "testes pulados: a integração não rodou" >&2; exit 1; fi
+          if grep -E "^ *(Tests|Test Files) .*skipped" /tmp/coverage.log; then echo "testes pulados: a integração não rodou" >&2; exit 1; fi
 
       - name: Resumo
         if: always()
