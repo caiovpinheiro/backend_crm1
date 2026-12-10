@@ -292,7 +292,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `allowedKnowledgeDocIds` | vivo | Sim | Sim | Sim | diagnose.ts, themes.ts (decisao/log) |
 | config | `allowedMessageModelIds` | vivo | Sim | Sim | Sim | action-policy.ts, reply-quality.ts (decisao/log) |
 | config | `allowedFlowIds` | vivo | Sim | Sim | Sim | action-policy.ts, actions.ts (decisao) |
-| config | `allowedPhoneNumbers` | vivo | Sim | Sim | Sim | actions-report.ts, agenda-worker.ts +2 (decisao/log) |
+| config | `allowedPhoneNumbers` | vivo | Sim | Sim | Sim | actions-report.ts, agenda-worker.ts +3 (decisao/log) |
 | config | `voice.enabled` | vivo | Sim | Sim | Sim | voice.ts (decisao) |
 | config | `voice.provider` | vivo | Sim | Sim | Sim | route.ts, route.ts +3 (decisao) |
 | config | `voice.voiceId` | vivo | Sim | Sim | Sim | route.ts, voice.ts (decisao) |
