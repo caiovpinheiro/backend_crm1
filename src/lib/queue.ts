@@ -145,7 +145,9 @@ export type BaileysOutboundPayload = {
   /**
    * Origem real do envio para a trava de última milha (ai, campaign...). O
    * consumidor perde o contexto de ator; sem este carimbo ele veria
-   * "unknown"/"system". Ausente = job anterior: origem desconhecida (forte).
+   * "unknown"/"system". Ausente: job anterior ao deploy também não tem
+   * `outboundSender`, vira "human" no consumidor e sai da trava antes de olhar
+   * a origem (isento). "unknown" (forte) só vale para sender não humano sem origem.
    */
   outboundOrigin?: string;
 };
@@ -241,7 +243,9 @@ export type MetaAttachPayload = {
   /**
    * Origem real do envio para a trava de última milha (ai, campaign...). O
    * consumidor perde o contexto de ator; sem este carimbo ele veria
-   * "unknown"/"system". Ausente = job anterior: origem desconhecida (forte).
+   * "unknown"/"system". Ausente: job anterior ao deploy também não tem
+   * `outboundSender`, vira "human" no consumidor e sai da trava antes de olhar
+   * a origem (isento). "unknown" (forte) só vale para sender não humano sem origem.
    */
   outboundOrigin?: string;
 };
@@ -296,7 +300,9 @@ export type MetaOutboundPayload = {
   /**
    * Origem real do envio para a trava de última milha (ai, campaign...). O
    * consumidor perde o contexto de ator; sem este carimbo ele veria
-   * "unknown"/"system". Ausente = job anterior: origem desconhecida (forte).
+   * "unknown"/"system". Ausente: job anterior ao deploy também não tem
+   * `outboundSender`, vira "human" no consumidor e sai da trava antes de olhar
+   * a origem (isento). "unknown" (forte) só vale para sender não humano sem origem.
    */
   outboundOrigin?: string;
 };

@@ -663,4 +663,46 @@ describe("origem restaurada na fila e origens desconhecidas", () => {
     );
     await as("org-1", "AI", async () => expect(outboundOriginMark()).toBe("ai"));
   });
+  it("o escopo mais interno vence a origem declarada herdada; humano segue isento", async () => {
+    const { outboundOriginMark, resolveOutboundSender } = await import("./outbound-guard-scope");
+    // externa "campaign" + proativo interno "inactivity"
+    await withOutboundGuardScope({ sender: "nonhuman", origin: "campaign" }, () =>
+      withProactiveSendScope("inactivity", async () => expect(outboundOriginMark()).toBe("inactivity"), "org-1"),
+    );
+    // externa "ai" + automação interna
+    await withOutboundGuardScope({ sender: "nonhuman", origin: "ai" }, () =>
+      withProactiveSendScope("automation", async () => expect(outboundOriginMark()).toBe("automation"), "org-1"),
+    );
+    // sem escopo interno, a declarada vale; proativo externo + declarada interna: declarada vale
+    await withOutboundGuardScope({ origin: "campaign" }, async () => expect(outboundOriginMark()).toBe("campaign"));
+    await withProactiveSendScope("inactivity", () =>
+      withOutboundGuardScope({ origin: "ai" }, async () => expect(outboundOriginMark()).toBe("ai")), "org-1");
+    // campaignTrigger interno vence origem externa
+    await withOutboundGuardScope({ origin: "ai" }, () =>
+      withOutboundGuardScope({ campaignTrigger: true }, () =>
+        withProactiveSendScope("automation", async () => expect(outboundOriginMark()).toBe("campaign"), "org-1"),
+      ),
+    );
+    // humano: o autor continua human em todas as combinações
+    await withOutboundGuardScope({ sender: "human", origin: "campaign" }, () =>
+      withProactiveSendScope("inactivity", async () => expect(resolveOutboundSender()).toBe("human"), "org-1"),
+    );
+    await withOutboundGuardScope({ sender: "human", origin: "ai" }, () =>
+      withOutboundGuardScope({ campaignTrigger: true }, async () => expect(resolveOutboundSender()).toBe("human")),
+    );
+  });
+
+  it("humano é isento mesmo com origem declarada e escopo proativo interno", async () => {
+    const sent: string[] = [];
+    for (let i = 0; i < 10; i++) {
+      const to = `55119870000${String(i).padStart(2, "0")}`;
+      for (let copy = 0; copy < 2; copy++) {
+        await withOutboundGuardScope({ sender: "human", organizationId: "org-1", origin: "ai" }, () =>
+          withProactiveSendScope("inactivity", () => raw(to, sent), "org-1"),
+        );
+      }
+    }
+    expect(sent).toHaveLength(20);
+    expect(h.audits).toHaveLength(0);
+  });
 });

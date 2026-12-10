@@ -1173,7 +1173,8 @@
     "src/test-setup/fake-ownership-db.ts",
     "src/test-setup/inbox-fixture.ts",
     "src/workers/__tests__/send-queues-proactive-retry.test.ts",
-    "src/workers/baileys/__tests__/lid-resolve-sender.test.ts"
+    "src/workers/baileys/__tests__/lid-resolve-sender.test.ts",
+    "src/workers/baileys/__tests__/outbound-consumer-origin.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -10822,6 +10823,7 @@
     "src/services/distribution/__tests__/ownership-apply.test.ts",
     "src/services/distribution/__tests__/return-to-human.integration.test.ts",
     "src/workers/__tests__/send-queues-proactive-retry.test.ts",
+    "src/workers/baileys/__tests__/outbound-consumer-origin.test.ts",
     "src/workers/baileys/baileys-session.test.ts",
     "src/workers/baileys/contact-typing.test.ts"
    ],
@@ -11334,6 +11336,7 @@
     "src/test-setup/inbox-fixture.ts",
     "src/workers/__tests__/send-queues-proactive-retry.test.ts",
     "src/workers/baileys/__tests__/group-media.test.ts",
+    "src/workers/baileys/__tests__/outbound-consumer-origin.test.ts",
     "src/workers/baileys/baileys-session.test.ts"
    ],
    "1_existencia": {
@@ -11894,6 +11897,7 @@
     "src/lib/mcp/mcp.integration.test.ts",
     "src/lib/outbound-guard.test.ts",
     "src/lib/proactive-send-guard.test.ts",
+    "src/lib/queue-proactive-mark.test.ts",
     "src/lib/rate-limit-auth-hard.test.ts",
     "src/lib/rate-limit-reject-log.test.ts",
     "src/services/__tests__/automation-transfer-ai-agent.test.ts",
@@ -11914,7 +11918,8 @@
     "src/services/distribution/__tests__/ownership-queue.test.ts",
     "src/services/distribution/__tests__/scenario-academico-ganho.test.ts",
     "src/services/scheduled-messages-worker.claim.test.ts",
-    "src/test-setup/inbox-fixture.ts"
+    "src/test-setup/inbox-fixture.ts",
+    "src/workers/baileys/__tests__/outbound-consumer-origin.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -11955,7 +11960,8 @@
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/test-tools.test.ts",
     "src/services/ai-v2/__tests__/tools.test.ts",
-    "src/test-setup/inbox-fixture.ts"
+    "src/test-setup/inbox-fixture.ts",
+    "src/workers/baileys/__tests__/outbound-consumer-origin.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -13340,6 +13346,7 @@
     "src/lib/outbound-guard.test.ts",
     "src/lib/proactive-send-coverage.test.ts",
     "src/lib/proactive-send-guard.test.ts",
+    "src/lib/queue-proactive-mark.test.ts",
     "src/services/__tests__/ai-agent-inactivity-worker-lock.test.ts",
     "src/services/__tests__/email-webchat-proactive-guard.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",

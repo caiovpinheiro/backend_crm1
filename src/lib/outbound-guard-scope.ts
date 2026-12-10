@@ -34,6 +34,11 @@ export type OutboundGuardScope = {
    * conta como "campaign" (duplicata retida, sem registrar no disjuntor).
    */
   campaignTrigger?: boolean;
+  /**
+   * Interno: escopo proativo vigente quando `origin` foi declarada. Se hoje há OUTRO escopo proativo, ele foi aberto depois (mais
+   * interno) e vence a declaração herdada.
+   */
+  declaredUnderProactive?: object | null;
 };
 
 const globalForScope = globalThis as unknown as { __outboundGuardScope?: AsyncLocalStorage<OutboundGuardScope> };
@@ -44,7 +49,15 @@ globalForScope.__outboundGuardScope = scopeStorage;
 /** Roda `fn` com autor/org declarados (consumidores de fila). */
 export function withOutboundGuardScope<T>(scope: OutboundGuardScope, fn: () => T | Promise<T>): Promise<T> {
   // Mescla com o escopo externo (escopo interno vence campo a campo).
-  return scopeStorage.run({ ...scopeStorage.getStore(), ...scope }, async () => fn());
+  const merged: OutboundGuardScope = { ...scopeStorage.getStore(), ...scope };
+  // Origem: o escopo mais INTERNO vence. campaignTrigger interno derruba a
+  // origem herdada (a menos que declare a sua) e, ao declarar origem, fixa o
+  // escopo proativo vigente para detectar um aberto depois (mais interno).
+  if (scope.campaignTrigger && !scope.origin) delete merged.origin;
+  if (scope.origin) {
+    merged.declaredUnderProactive = currentProactiveSendScope() ?? null;
+  }
+  return scopeStorage.run(merged, async () => fn());
 }
 
 /** Carimbo do autor para o payload da fila, lido do contexto no enfileiramento. */
@@ -72,9 +85,15 @@ export function outboundOriginMark(): string {
 
 export function resolveOutboundOrigin(): string {
   const declared = scopeStorage.getStore();
-  if (declared?.origin) return declared.origin;
-  if (declared?.campaignTrigger) return "campaign";
   const proactive = currentProactiveSendScope();
+  // Escopo proativo aberto DEPOIS da declaração (mais interno) vence a origem
+  // herdada: ex.: automação de message_sent rodando dentro do consumidor.
+  // campaignTrigger envolve a automação disparada por campanha (inclusive o
+  // escopo proativo dela) e por isso vence o escopo proativo.
+  if (declared?.campaignTrigger) return "campaign";
+  const proactiveIsInner = !!proactive && (declared?.declaredUnderProactive ?? null) !== proactive;
+  if (proactiveIsInner) return proactive.origin;
+  if (declared?.origin) return declared.origin;
   if (proactive) return proactive.origin;
   try {
     return (getActorContext()?.type ?? "unknown").toLowerCase();
