@@ -5,8 +5,16 @@
  * ("<integração> - disparador (<e-mail>)"). Nunca se grava o texto cru: só um
  * código curto derivado (minúsculas, sem acento, a-z0-9 e "_"), e nada se
  * grava se sobrar '@' ou sequência de 4+ dígitos (telefone, id, CPF) ou texto
- * longo demais para ser um rótulo de origem.
+ * longo demais para ser um rótulo de origem. Este filtro NÃO reconhece nome de
+ * pessoa; quem garante isso é a regra de repetição (SOURCE_MIN_CONTACTS).
  */
+
+/**
+ * Anonimato mínimo: o código só é gravado se o texto cru se repete em pelo menos
+ * este número de contatos da org (feito em record.ts). Nome de pessoa dentro de
+ * texto livre ("Indicação de <nome>") aparece em poucos contatos e fica de fora.
+ */
+export const SOURCE_MIN_CONTACTS = 5;
 
 const MAX_CODE_LENGTH = 40;
 const MAX_WORDS = 5;

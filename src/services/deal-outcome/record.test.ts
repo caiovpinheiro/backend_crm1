@@ -35,7 +35,11 @@ function fakeDb(over: Record<string, unknown> = {}) {
         stage: { pipelineId: "pl1" },
       }),
     },
-    contact: { findUnique: vi.fn().mockResolvedValue({ source: "site" }) },
+    contact: {
+      findUnique: vi.fn().mockResolvedValue({ source: "site" }),
+      findMany: vi.fn().mockResolvedValue([{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }, { id: "e" }]),
+    },
+    user: { findFirst: vi.fn().mockResolvedValue({ id: "u2" }) },
     conversation: {
       findMany: vi.fn().mockResolvedValue([
         { id: "cv1", status: "RESOLVED", closedAt: new Date("2026-12-08T00:00:00Z"), updatedAt: new Date("2026-12-08T00:00:00Z") },
@@ -160,12 +164,46 @@ describe("recordDealOutcome", () => {
     });
   });
 
+  it("contactSource: origem rara (só 1 contato) fica nula, mesmo parecendo código", async () => {
+    const { db, create } = fakeDb({
+      contact: {
+        findUnique: vi.fn().mockResolvedValue({ source: "Indicacao de Fulano Silva" }),
+        findMany: vi.fn().mockResolvedValue([{ id: "a" }]),
+      },
+    });
+    await recordDealOutcome({ dealId: "d1", outcome: "WON" }, db, {} as NodeJS.ProcessEnv);
+    expect(create.mock.calls[0][0].data[0].contactSource).toBeNull();
+  });
+
+  it("último atendente: responsável que é agente de IA não vira id do humano", async () => {
+    const { db, create } = fakeDb({
+      message: {
+        findFirst: vi
+          .fn()
+          .mockResolvedValueOnce({ id: "m1", authorType: "human", aiAgentUserId: null, createdAt: new Date("2026-12-01T00:01:00Z") })
+          .mockResolvedValueOnce({ id: "m2", authorType: "human", aiAgentUserId: null, createdAt: new Date("2026-12-07T00:00:00Z") }),
+        groupBy: vi.fn().mockResolvedValue([{ authorType: "human", aiAgentUserId: null, _count: { _all: 2 } }]),
+      },
+      activityEvent: { findFirst: vi.fn().mockResolvedValue(null) },
+      user: { findFirst: vi.fn().mockResolvedValue(null) },
+    });
+    await recordDealOutcome({ dealId: "d1", outcome: "WON" }, db, {} as NodeJS.ProcessEnv);
+    expect(create.mock.calls[0][0].data[0]).toMatchObject({ lastAttendantId: null, lastAttendantIdSource: null });
+    const q = JSON.stringify((db as any).user.findFirst.mock.calls[0][0].where);
+    expect(q).toContain('"type":"HUMAN"');
+  });
+
   it("contactSource grava só código normalizado, nunca e-mail ou número", async () => {
     for (const raw of [
       "Integração X - disparador (fulano@exemplo.test)",
       "lead 5511999990000",
     ]) {
-      const { db, create } = fakeDb({ contact: { findUnique: vi.fn().mockResolvedValue({ source: raw }) } });
+      const { db, create } = fakeDb({
+        contact: {
+          findUnique: vi.fn().mockResolvedValue({ source: raw }),
+          findMany: vi.fn().mockResolvedValue([{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }, { id: "e" }]),
+        },
+      });
       await recordDealOutcome({ dealId: "d1", outcome: "WON" }, db, {} as NodeJS.ProcessEnv);
       const v = create.mock.calls[0][0].data[0].contactSource;
       expect(v === null || /^[a-z0-9_]+$/.test(v)).toBe(true);
@@ -269,8 +307,15 @@ describe("noteDealEventForOutcome", () => {
     noteDealEventForOutcome("d1", "STATUS_CHANGED", { from: "OPEN", to: "WON" }, "bulk");
     noteDealEventForOutcome("d2", "STATUS_CHANGED", { from: "OPEN", to: "WON", automationId: "a1" });
     noteDealEventForOutcome("d3", "STATUS_CHANGED", { from: "OPEN", to: "WON" });
-    await new Promise((r) => setTimeout(r, 30));
-    expect(createMany.mock.calls.map((c) => c[0].data[0].source)).toEqual(["bulk", "automation", "status_changed"]);
+    noteDealEventForOutcome("d4", "STATUS_CHANGED", { from: "OPEN", to: "WON" }, undefined, "INTEGRATION");
+    noteDealEventForOutcome("d5", "STATUS_CHANGED", { from: "OPEN", to: "WON" }, undefined, "AUTOMATION");
+    noteDealEventForOutcome("d6", "STATUS_CHANGED", { from: "OPEN", to: "WON" }, undefined, "AI");
+    noteDealEventForOutcome("d7", "STATUS_CHANGED", { from: "OPEN", to: "WON" }, undefined, "HUMAN");
+    noteDealEventForOutcome("d8", "STATUS_CHANGED", { from: "OPEN", to: "WON" }, "bulk", "INTEGRATION");
+    await new Promise((r) => setTimeout(r, 60));
+    expect(createMany.mock.calls.map((c) => c[0].data[0].source)).toEqual([
+      "bulk", "automation", "status_changed", "integration", "automation", "ai", "status_changed", "bulk",
+    ]);
   });
 
   it("lote grande roda com concorrência limitada", async () => {

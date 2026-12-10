@@ -17,10 +17,13 @@
 --     (`contact_source`), nunca entre orgs. Use `n` para julgar: linha com n pequeno
 --     não conclui nada (a coluna `enough` marca n >= min_n).
 --   - `source` (origem do fechamento): por padrão só decisões individuais (`status_changed`).
---     `bulk` (rota/jobs em lote) e `automation` (mark_deal_won/lost) ficam de fora; ajuste
+--     `bulk` (rota/jobs em lote), `automation` (mark_deal_won/lost), `integration` (token da API
+--     pública, ERP/n8n) e `ai` ficam de fora; ajuste
 --     `sources` na CTE `params`. Rajadas de fechamento em massa não refletem o atendimento.
 --   - `*_attendant_id_source`: id humano vem do evento da própria mensagem (`event`); `assignee`
---     é o responsável atual (pode não ser quem enviou); nulo = sem vínculo confiável.
+--     é o responsável atual, só se for pessoa (pode não ser quem enviou); nulo = sem vínculo confiável.
+--     ATENÇÃO: automação "enviar como responsável" é gravada como humana (sem evento): entra na
+--     contagem humana e no `assignee`. Só `event` confirma pessoa.
 --   - Correlação, não causa: quem a IA atende não é igual a quem a pessoa atende
 --     (horário, canal, tipo de pedido). Use junto do grupo de controle da cobertura.
 --   - Sem viés de produto: mesma regra para qualquer org/segmento.

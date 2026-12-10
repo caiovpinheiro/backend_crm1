@@ -7660,7 +7660,7 @@ model DealConversationOutcome {
   dealRole              String?
   /// WON | LOST.
   outcome               String
-  /// Instante do desfecho (Deal.closedAt; senão o da gravação). Chave de idempotência.
+  /// Instante do desfecho (Deal.closedAt; sem closedAt não grava linha). Chave de idempotência.
   outcomeAt             DateTime
   /// Código do ponto de escrita: status_changed (decisão individual), bulk (lote/job),
   /// automation (mark_deal_won/lost), update_deal, created_closed, automation_move_stage...

@@ -16,7 +16,8 @@ Onde o status muda de fato, sempre depois do commit, com `source` por caminho:
 
 | Caminho | `source` |
 |---|---|
-| evento `STATUS_CHANGED` para WON/LOST, decisão individual (kanban, `PUT /status`) | `status_changed` |
+| evento `STATUS_CHANGED` para WON/LOST, decisão individual (kanban, `PUT /status`; ator pessoa) | `status_changed` |
+| mesmo evento sem dica, pelo ator do contexto: token Bearer da API pública (`INTEGRATION`), automação (`AUTOMATION`), IA (`AI`) | `integration`, `automation`, `ai` |
 | mesmo evento vindo da rota `/api/deals/bulk` e dos jobs `bulk-mark-status`/`bulk-move-stage` | `bulk` |
 | mesmo evento com `meta.automationId` (`mark_deal_won`/`mark_deal_lost`) | `automation` |
 | `updateDeal` com troca de etapa que sincroniza o status (IA v2, importação) | `update_deal` |
@@ -59,14 +60,26 @@ CTE `params`. A comparação é sempre dentro da mesma org e origem. É correla�
 - A mensagem não guarda o usuário que enviou. A pessoa vem do evento `MESSAGE_SENT` da PRÓPRIA mensagem
   (`entityId` = id da mensagem, ator humano). Envio humano pela API da Meta é gravado pelo job `meta-outbound` como
   SISTEMA (sem usuário): fica sem vínculo. Colunas `firstAttendantIdSource`/`lastAttendantIdSource`:
-  `event` (evento da mensagem), `assignee` (só o último: responsável atual da conversa, pode não ser quem enviou),
-  `message` (reservado: a mensagem não tem autor hoje) ou nulo (sem vínculo confiável; o id fica nulo).
+  `event` (evento da mensagem), `assignee` (só o último: responsável atual da conversa, só se for pessoa
+  (`users.type = HUMAN`); pode não ser quem enviou) ou nulo (sem vínculo confiável; o id fica nulo, inclusive quando o
+  responsável é agente de IA).
+- Automação com "enviar como responsável" (`sendAs = assignee`) grava a mensagem como `authorType = human`, sem
+  `triggeredByName` e sem evento `MESSAGE_SENT`. Não dá para distingui-la de envio humano: ela entra em `humanOutCount`,
+  pode virar `human_only`/`ai_then_human` e o último atendente cai no responsável com origem `assignee`. Ou seja, parte do
+  "humano" pode ser robô falando como o consultor. Trate `assignee` e contagem humana como incertos nas orgs que usam
+  esse modo; o `*_attendant_id_source = 'event'` é o único vínculo confirmado de pessoa.
+- Mudança de status só pelo campo `status` (PATCH, IA v2 actions, importação, `update_field` de status) não preenche
+  `closedAt`: negócio OPEN→fechado fica sem linha (`no_closed_at`) e WON→LOST pode manter o `outcomeAt` antigo.
+- Até a migration rodar no boot da API, o `updateMany` do `mergeContacts` falha (janela de deploy).
 
 ## Privacidade
 
-- `contactSource` não guarda o texto de `Contact.source` (já veio com e-mail dentro de parênteses). Grava só um código
-  normalizado (minúsculas, sem acento, `a-z0-9_`, até 40 caracteres); some o trecho entre parênteses/colchetes e
-  grava nulo se sobrar `@`, sequência de 4+ dígitos ou texto de mais de 5 palavras (`normalizeContactSource`).
+- `contactSource` não guarda o texto de `Contact.source` (já veio com e-mail dentro de parênteses e pode ter nome de
+  pessoa, ex.: "Indicação de <nome>"). Grava só um código normalizado (minúsculas, sem acento, `a-z0-9_`, até 40
+  caracteres); some o trecho entre parênteses/colchetes e grava nulo se sobrar `@`, sequência de 4+ dígitos ou texto de
+  mais de 5 palavras (`normalizeContactSource`). O filtro de texto NÃO reconhece nome; a garantia vem da regra de
+  repetição: o código só é gravado se o valor cru de `Contact.source` se repete em pelo menos 5 contatos da mesma org
+  (`SOURCE_MIN_CONTACTS`, índice `(organizationId, source)`). Origem rara fica nula.
 - Nenhuma coluna da tabela guarda nome, telefone, e-mail ou texto de mensagem. Registro: `contact-data-registry.ts`
   (`deal_conversation_outcomes`: ids, códigos, contadores e horários; apaga em cascata com o contato; retenção 730 dias).
 - Mesclar contatos e corrigir contato LID (Baileys) movem as linhas para o contato que fica.

@@ -12,7 +12,7 @@ import {
   recordBlockedEffect,
 } from "@/services/ai/replay-sandbox";
 import { withOrg, withOrgFromCtx } from "@/lib/prisma-helpers";
-import { getOrgIdOrNull, getOrgIdOrThrow, type ContextActor } from "@/lib/request-context";
+import { getOrgIdOrNull, getOrgIdOrThrow, getRequestContext, type ContextActor } from "@/lib/request-context";
 import {
   publishConversationTimelineUpdated,
   publishDealMoved,
@@ -217,7 +217,7 @@ export async function createDealEventsMany(
   }
 
   // Desfecho (ganho/perda) ligado à conversa: telemetria best-effort, fila própria.
-  for (const r of rows) noteDealEventForOutcome(r.input.dealId, r.input.type, r.meta, r.input.outcomeSource);
+  for (const r of rows) noteDealEventForOutcome(r.input.dealId, r.input.type, r.meta, r.input.outcomeSource, getRequestContext()?.actor?.type);
 
   const LOG_EVENT_CONCURRENCY = 3;
   let cursor = 0;
@@ -265,7 +265,7 @@ export function createDealEvent(
   const metaJson = withAutomationOriginMeta(meta);
   const { field, oldValue, newValue } = deriveDealEventColumns(meta);
   // Desfecho (ganho/perda) ligado à conversa: telemetria best-effort, fila própria.
-  noteDealEventForOutcome(dealId, type, meta, outcomeSource);
+  noteDealEventForOutcome(dealId, type, meta, outcomeSource, actorOverride?.type ?? getRequestContext()?.actor?.type);
   // Placeholders do worker (`"system"` via withSystemContext) e ids que
   // não existem em `users` quebram `deal_events_userId_fkey`. Schema
   // permite null — não inventar user.
