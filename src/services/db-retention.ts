@@ -19,6 +19,9 @@
  *   DB_RETENTION_AUTOMATION_LOGS_DAYS   (120)
  *   DB_RETENTION_DISTRIBUTION_LOGS_DAYS (120)
  *   DB_RETENTION_AI_INBOUND_SKIPS_DAYS (90)
+ *   DB_RETENTION_AI_TURN_TEXT_DAYS      (SEM padrão: vazio = não roda) — ANULA
+ *                                       o texto de ai_simple_turn_logs; ver
+ *                                       "Texto dos turnos da IA" abaixo
  *
  * meta_webhook_events depende de dois índices (migration
  * 20261003120000_meta_webhook_retention_indexes — criar com CONCURRENTLY
@@ -43,11 +46,29 @@
  * PROCESSADO (`processed = true`): o que ainda não foi processado fica,
  * por mais velho que seja, para reprocesso/diagnóstico.
  *
+ * Texto dos turnos da IA (ai_simple_turn_text)
+ * ─────────────────────────────────────────────
+ * `ai_simple_turn_logs` guardava `inboundText`, `prompt`, `reply` e
+ * `llmOutput` sem expurgo por tempo (só por contato). Este alvo NÃO apaga a
+ * linha: ANULA o texto (inboundText = '', reply/llmOutput = NULL, prompt = ''
+ * salvo marcador estrutural) e mantém ids, métricas, `contextSnapshot` e
+ * `executedActions`. Só roda com `DB_RETENTION_AI_TURN_TEXT_DAYS` preenchida
+ * (mínimo 7); sem valor, ou valor inválido, o alvo nem entra na lista.
+ * Não anula: linha de conversa que teve turno dentro da janela (sessão de
+ * teste/replay recente, histórico que o motor ainda lê), `prompt = 'reset'`
+ * (marca de #reset lida por `lastV2ResetAt`) nem turno com
+ * `feedback` ("onde o agente errou" marcado por uma pessoa). Idempotente: a
+ * linha já anulada sai do filtro e do índice parcial. Doc:
+ * docs/decisoes/retencao-texto-turnos.md.
+ *
  * `VACUUM FULL` (recuperar disco de bloat pré-existente, ex.: distribution_logs)
  * NÃO é feito aqui — trava a tabela. Rodar manual numa janela de manutenção.
  */
 
 import { prismaBase } from "@/lib/prisma-base";
+import { AI_TURN_TEXT_KEY, aiTurnTextDays } from "@/services/db-retention-config";
+
+export { AI_TURN_TEXT_KEY, aiTurnTextDays };
 
 type RetentionTarget = {
   key: string;
@@ -66,6 +87,11 @@ type RetentionTarget = {
    * que precisa ser a 1ª coluna de um índice válido.
    */
   requiresIndexOn?: ReadonlyArray<readonly [table: string, column: string]>;
+  /**
+   * Em vez de DELETE, `UPDATE ... SET <scrub>` em lotes (anula colunas,
+   * mantém a linha). SQL constante deste arquivo.
+   */
+  scrub?: string;
 };
 
 const BATCH = 5_000;
@@ -78,7 +104,31 @@ function envDays(name: string, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
+/**
+ * Valores de `prompt` que são marcador estrutural do motor (lidos por
+ * auditoria, #reset e causa de transferência), não texto livre.
+ */
+const TURN_PROMPT_MARKERS = [
+  "reset", "rule", "welcome", "identification", "confirmation", "deferral",
+  "media handoff", "handoff", "queued", "repeat_click",
+] as const;
+
+const TURN_TBL = `"ai_simple_turn_logs"`;
+/** Linha ainda com texto a anular; é também o predicado do índice parcial. */
+const TURN_HAS_TEXT = `("inboundText" <> '' OR "reply" IS NOT NULL OR "llmOutput" IS NOT NULL)`;
+const TURN_TEXT_WHERE = [
+  TURN_HAS_TEXT,
+  `"prompt" <> 'reset'`,
+  `"feedback" IS NULL`,
+  // Conversa com turno dentro da janela: sessão recente, o motor ainda lê o histórico.
+  `NOT EXISTS (SELECT 1 FROM ${TURN_TBL} "n" WHERE "n"."conversationId" = ${TURN_TBL}."conversationId" AND "n"."createdAt" >= $1)`,
+].join(" AND ");
+const TURN_TEXT_SCRUB =
+  `"inboundText" = '', "reply" = NULL, "llmOutput" = NULL, ` +
+  `"prompt" = CASE WHEN "prompt" IN (${TURN_PROMPT_MARKERS.map((m) => `'${m}'`).join(", ")}) THEN "prompt" ELSE '' END`;
+
 export function retentionTargets(): RetentionTarget[] {
+  const turnTextDays = aiTurnTextDays();
   return [
     {
       key: "meta_webhook_events",
@@ -118,6 +168,19 @@ export function retentionTargets(): RetentionTarget[] {
       column: "createdAt",
       days: envDays("DB_RETENTION_DISTRIBUTION_LOGS_DAYS", 120),
     },
+    ...(turnTextDays === null
+      ? []
+      : [
+          {
+            key: AI_TURN_TEXT_KEY,
+            table: "ai_simple_turn_logs",
+            column: "createdAt",
+            days: turnTextDays,
+            onlyWhere: TURN_TEXT_WHERE,
+            scrub: TURN_TEXT_SCRUB,
+            requiresIndexOn: [["ai_simple_turn_logs", "createdAt"]] as const,
+          },
+        ]),
   ];
 }
 
@@ -133,6 +196,8 @@ export type RetentionRun = {
     hitCap: boolean;
     /** Preenchido quando a tabela foi pulada (ex.: índice ausente). */
     skipped?: string;
+    /** `true` quando o alvo anula texto (UPDATE) em vez de apagar: `deleted` = linhas anuladas. */
+    scrubbed?: true;
   }>;
 };
 
@@ -228,7 +293,7 @@ export async function runDbRetention(opts: RetentionOptions): Promise<RetentionR
         for (; batches < maxBatches; batches++) {
           if (batches > 0 && pauseMs > 0) await sleep(pauseMs);
           const n = await prismaBase.$executeRawUnsafe(
-            `DELETE FROM ${tbl}
+            `${t.scrub ? `UPDATE ${tbl} SET ${t.scrub}` : `DELETE FROM ${tbl}`}
                WHERE ctid IN (
                  SELECT ctid FROM ${tbl} WHERE ${where} LIMIT ${BATCH}
                )`,
@@ -252,6 +317,7 @@ export async function runDbRetention(opts: RetentionOptions): Promise<RetentionR
       batches,
       hitCap,
       ...(skipped ? { skipped } : {}),
+      ...(t.scrub ? { scrubbed: true as const } : {}),
     });
   }
 

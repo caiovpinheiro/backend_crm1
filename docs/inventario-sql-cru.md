@@ -303,7 +303,7 @@ Motor primeiro (G1 e G2), depois o resto. A linha atual está em `raw-sql-except
 | `src/services/conversations.ts` | `findCollapsedConversationPage` | OTHER | (SQL dinâmico) |  | outro |
 | `src/services/custom-fields.ts` | `getContactCustomFieldValuesRaw` | SELECT | `custom_fields` |  | — |
 | `src/services/custom-fields.ts` | `getDealCustomFieldValuesRaw` | SELECT | `custom_fields` |  | — |
-| `src/services/db-retention.ts` | `runDbRetention` | DELETE | — |  | constante, outro |
+| `src/services/db-retention.ts` | `runDbRetention` | OTHER | — |  | constante, outro |
 | `src/services/db-retention.ts` | `runDbRetention` | SELECT | — |  | outro |
 | `src/services/deal-duplicates.ts` | `runFrozenPairsSql` | WITH | (SQL dinâmico) |  | derivado_de_consulta, outro, parametro |
 | `src/services/demands.ts` | `ensureDemandTables` | OTHER | (SQL dinâmico) |  | outro |

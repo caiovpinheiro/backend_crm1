@@ -43,7 +43,9 @@ vi.mock("@/lib/prisma-base", () => ({
   prismaBase: { $queryRawUnsafe: h.queryRaw, $executeRawUnsafe: h.executeRaw },
 }));
 
-import { runDbRetention } from "@/services/db-retention";
+import { readFileSync } from "node:fs";
+
+import { aiTurnTextDays, retentionTargets, runDbRetention } from "@/services/db-retention";
 import {
   isInsideRetentionWindow,
   retentionClaimKey,
@@ -57,6 +59,7 @@ const ENV_KEYS = [
   "DB_RETENTION_WORKER_TARGETS",
   "DB_RETENTION_WORKER_MAX_BATCHES",
   "DB_RETENTION_WORKER_PAUSE_MS",
+  "DB_RETENTION_AI_TURN_TEXT_DAYS",
 ];
 
 /** 05/10/2026 06:30 UTC = 03:30 em Brasília, dentro da janela padrão. */
@@ -246,5 +249,108 @@ describe("job diário do worker", () => {
     batchSizes = [5_000, 5_000];
     const out = await runDbRetentionTick(NIGHT);
     expect(out.ran && out.run.targets[0]).toMatchObject({ deleted: 5_000, hitCap: true });
+  });
+});
+
+describe("texto dos turnos da IA (ai_simple_turn_text)", () => {
+  const key = "ai_simple_turn_text";
+
+  it("desligado por padrão: sem a variável o alvo não existe e nada roda", async () => {
+    for (const v of [undefined, "", "  ", "abc", "0", "-5"]) {
+      if (v === undefined) delete process.env.DB_RETENTION_AI_TURN_TEXT_DAYS;
+      else process.env.DB_RETENTION_AI_TURN_TEXT_DAYS = v;
+      expect(retentionTargets().some((t) => t.key === key)).toBe(false);
+      h.executeRaw.mockClear();
+      const run = await runDbRetention({ apply: true, only: [key] });
+      expect(run.targets).toEqual([]);
+      expect(h.executeRaw).not.toHaveBeenCalled();
+    }
+    // O conjunto padrão não muda.
+    delete process.env.DB_RETENTION_AI_TURN_TEXT_DAYS;
+    expect(retentionTargets().map((t) => t.key)).toEqual([
+      "meta_webhook_events", "ai_agent_runs", "ai_inbound_skips", "automation_logs", "distribution_logs",
+    ]);
+  });
+
+  it("piso de 7 dias contra valor digitado errado", () => {
+    process.env.DB_RETENTION_AI_TURN_TEXT_DAYS = "1";
+    expect(aiTurnTextDays()).toBe(7);
+    process.env.DB_RETENTION_AI_TURN_TEXT_DAYS = "90";
+    expect(aiTurnTextDays()).toBe(90);
+  });
+
+  it("anula o texto em lotes, sem DELETE, e mantém a linha", async () => {
+    process.env.DB_RETENTION_AI_TURN_TEXT_DAYS = "90";
+    batchSizes = [5_000, 300];
+    const run = await runDbRetention({ apply: true, only: [key] });
+
+    expect(run.targets[0]).toMatchObject({
+      key,
+      cutoff: new Date(NIGHT.getTime() - 90 * DAY_MS).toISOString(),
+      deleted: 5_300,
+      batches: 2,
+      scrubbed: true,
+    });
+    const stmts = sqlCalls(h.executeRaw);
+    expect(stmts).toHaveLength(2);
+    for (const sql of stmts) {
+      expect(sql).toMatch(/^UPDATE "ai_simple_turn_logs" SET /);
+      expect(sql).not.toMatch(/\bDELETE\b/i);
+      expect(sql).toContain(`"inboundText" = ''`);
+      expect(sql).toContain(`"reply" = NULL`);
+      expect(sql).toContain(`"llmOutput" = NULL`);
+      expect(sql).toContain("LIMIT 5000");
+      // Só o texto: nenhuma métrica, id ou fato estrutural no SET.
+      const set = sql.slice(sql.indexOf(" SET "), sql.indexOf(" WHERE "));
+      for (const col of ["contextSnapshot", "executedActions", "discardedActions", "inputTokens", "outputTokens", "latencyMs", "handoff", "feedback", "error"]) {
+        expect(set).not.toContain(`"${col}"`);
+      }
+    }
+  });
+
+  it("protege reset, turno com feedback e conversa com turno dentro da janela; já anulada sai do filtro", async () => {
+    process.env.DB_RETENTION_AI_TURN_TEXT_DAYS = "30";
+    batchSizes = [1];
+    await runDbRetention({ apply: true, only: [key] });
+    const sql = sqlCalls(h.executeRaw)[0]!;
+    expect(sql).toContain(`"prompt" <> 'reset'`);
+    expect(sql).toContain(`"feedback" IS NULL`);
+    expect(sql).toContain(`NOT EXISTS (SELECT 1 FROM "ai_simple_turn_logs" "n" WHERE "n"."conversationId" = "ai_simple_turn_logs"."conversationId" AND "n"."createdAt" >= $1)`);
+    // Predicado idêntico ao do índice parcial (idempotência e uso do índice).
+    expect(sql).toContain(`("inboundText" <> '' OR "reply" IS NOT NULL OR "llmOutput" IS NOT NULL)`);
+    // Marcadores estruturais de prompt sobrevivem.
+    expect(sql).toContain(`"prompt" IN ('reset', 'rule'`);
+    const migration = readFileSync("prisma/migrations/20261210120000_ai_turn_text_retention_index/migration.sql", "utf8");
+    expect(migration).toContain(`WHERE ("inboundText" <> '' OR "reply" IS NOT NULL OR "llmOutput" IS NOT NULL)`);
+    expect(migration).toContain("IF to_regclass");
+  });
+
+  it("dry-run conta com o mesmo filtro e não escreve", async () => {
+    process.env.DB_RETENTION_AI_TURN_TEXT_DAYS = "90";
+    const run = await runDbRetention({ apply: false, only: [key] });
+    expect(run.targets[0]).toMatchObject({ candidates: 12_000, deleted: 0, scrubbed: true });
+    expect(h.executeRaw).not.toHaveBeenCalled();
+    expect(sqlCalls(h.queryRaw)[0]).toContain(`"prompt" <> 'reset'`);
+  });
+
+  it("sem o índice em createdAt não escreve nada", async () => {
+    process.env.DB_RETENTION_AI_TURN_TEXT_DAYS = "90";
+    indexesPresent = false;
+    const run = await runDbRetention({ apply: true, only: [key] });
+    expect(h.executeRaw).not.toHaveBeenCalled();
+    expect(run.targets[0]!.skipped).toContain('ai_simple_turn_logs("createdAt")');
+  });
+
+  it("job do worker: sem a variável não roda; com ela entra sozinho na lista e loga como anulação", async () => {
+    await runDbRetentionTick(NIGHT);
+    expect(sqlCalls(h.executeRaw).some((q) => q.includes("ai_simple_turn_logs"))).toBe(false);
+
+    h.redis.store.clear();
+    process.env.DB_RETENTION_AI_TURN_TEXT_DAYS = "90";
+    batchSizes = [0, 7, 0];
+    await runDbRetentionTick(NIGHT);
+    const updates = sqlCalls(h.executeRaw).filter((q) => q.startsWith('UPDATE "ai_simple_turn_logs"'));
+    expect(updates.length).toBeGreaterThan(0);
+    expect(h.info.mock.calls.some((c) => String(c[1]).includes("texto anulado"))).toBe(true);
   });
 });
