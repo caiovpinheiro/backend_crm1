@@ -11,6 +11,7 @@ import type { V2AgentConfig } from "@/lib/ai-v2/types";
 import { getV2Agent } from "./agents";
 import { ensureV2AgentSchema } from "./ensure-schema";
 import { HANDOFF_CAUSE_LABEL } from "./feedback-extract";
+import { isSkipTurnError } from "./turn-error";
 
 export const ACTION_EVENT_TYPES = [
   "reply",
@@ -279,7 +280,7 @@ export function eventsFromRows(
   const out: ActionEvent[] = [];
   for (const r of rows) {
     if (r.prompt === "reset") continue;
-    if (r.error && SKIP_ERRORS.some((e) => r.error!.startsWith(e))) continue;
+    if (r.error && (SKIP_ERRORS.some((e) => r.error!.startsWith(e)) || isSkipTurnError(r.error))) continue;
     const facts = r.facts ?? {};
     const digits = (r.contactPhone ?? "").replace(/\D/g, "");
     const source: ActionEvent["source"] =

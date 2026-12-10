@@ -146,3 +146,9 @@ describe("relatório de ações", () => {
     expect(fail.map((e) => e.type)).toEqual(["failure"]);
   });
 });
+
+describe("turno ignorado gravado como código", () => {
+  it.each(["engine_agent_inactive", "engine_phone_not_allowed", "engine_config_invalid", "Agent inactive"])("pula %s", (error) => {
+    expect(eventsFromRows([row({ error }) as never], config, names)).toEqual([]);
+  });
+});
