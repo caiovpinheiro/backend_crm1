@@ -347,11 +347,13 @@
     "src/services/distribution/__tests__/department-scope-engine.test.ts",
     "src/services/distribution/__tests__/department-weight.test.ts",
     "src/services/distribution/__tests__/golden-master-queue.test.ts",
+    "src/services/distribution/__tests__/human-window.test.ts",
     "src/services/distribution/__tests__/keep-deal-owner-engine.test.ts",
     "src/services/distribution/__tests__/leads-engine.test.ts",
     "src/services/distribution/__tests__/ownership-apply.integration.test.ts",
     "src/services/distribution/__tests__/ownership-apply.test.ts",
     "src/services/distribution/__tests__/ownership-queue.test.ts",
+    "src/services/distribution/__tests__/pending-inbound-human-window-golden.test.ts",
     "src/services/distribution/__tests__/presence-independence.test.ts",
     "src/services/distribution/__tests__/scenario-academico-ganho.test.ts",
     "src/services/distribution/__tests__/select-responsible.test.ts",
@@ -689,7 +691,9 @@
     "src/services/ai-v2/__tests__/unit.test.ts",
     "src/services/ai-v2/__tests__/version-lineage.integration.test.ts",
     "src/services/ai-v2/__tests__/version-lineage.test.ts",
-    "src/services/ai-v2/__tests__/voice.test.ts"
+    "src/services/ai-v2/__tests__/voice.test.ts",
+    "src/services/distribution/__tests__/human-window.test.ts",
+    "src/services/distribution/__tests__/pending-inbound-human-window-golden.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -4140,6 +4144,7 @@
     "src/services/ai-v2/llm.ts",
     "src/services/ai-v2/reply-ending.ts",
     "src/services/ai-v2/rules.ts",
+    "src/services/distribution/human-window.ts",
     "src/services/distribution/leads/department-rules-service.ts",
     "src/services/distribution/leads/department-rules.ts"
    ],
@@ -15863,7 +15868,8 @@
     "src/services/ai-v2/no-source.ts",
     "src/services/ai-v2/notices.ts",
     "src/services/ai-v2/reply-quality.ts",
-    "src/services/ai-v2/rules.ts"
+    "src/services/ai-v2/rules.ts",
+    "src/services/distribution/human-window.ts"
    ],
    "papeis": [
     "decisao",
@@ -15882,7 +15888,9 @@
     "src/services/ai-v2/__tests__/system-messages.test.ts",
     "src/services/ai-v2/__tests__/team-hours.test.ts",
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
-    "src/services/ai/__tests__/knowledge-reindex-failed.test.ts"
+    "src/services/ai/__tests__/knowledge-reindex-failed.test.ts",
+    "src/services/distribution/__tests__/human-window.test.ts",
+    "src/services/distribution/__tests__/pending-inbound-human-window-golden.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -15918,7 +15926,9 @@
     "src/services/ai-v2/__tests__/rules.test.ts",
     "src/services/ai-v2/__tests__/system-messages.test.ts",
     "src/services/ai-v2/__tests__/team-hours.test.ts",
-    "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts"
+    "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
+    "src/services/distribution/__tests__/human-window.test.ts",
+    "src/services/distribution/__tests__/pending-inbound-human-window-golden.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -15965,7 +15975,9 @@
     "src/services/ai-v2/__tests__/rules.test.ts",
     "src/services/ai-v2/__tests__/system-messages.test.ts",
     "src/services/ai-v2/__tests__/team-hours.test.ts",
-    "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts"
+    "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
+    "src/services/distribution/__tests__/human-window.test.ts",
+    "src/services/distribution/__tests__/pending-inbound-human-window-golden.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -15987,7 +15999,8 @@
    "situacao": "vivo",
    "leitores": [
     "src/services/ai-v2/rules.ts",
-    "src/services/ai/human-queue-policy.ts"
+    "src/services/ai/human-queue-policy.ts",
+    "src/services/distribution/human-window.ts"
    ],
    "papeis": [
     "decisao"
@@ -16001,7 +16014,9 @@
     "src/services/ai-v2/__tests__/rules.test.ts",
     "src/services/ai-v2/__tests__/system-messages.test.ts",
     "src/services/ai-v2/__tests__/team-hours.test.ts",
-    "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts"
+    "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
+    "src/services/distribution/__tests__/human-window.test.ts",
+    "src/services/distribution/__tests__/pending-inbound-human-window-golden.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -16013,7 +16028,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/rules.ts, src/services/ai/human-queue-policy.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/rules.ts, src/services/ai/human-queue-policy.ts, src/services/distribution/human-window.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -16038,7 +16053,9 @@
     "src/services/ai-v2/__tests__/rules.test.ts",
     "src/services/ai-v2/__tests__/system-messages.test.ts",
     "src/services/ai-v2/__tests__/team-hours.test.ts",
-    "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts"
+    "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
+    "src/services/distribution/__tests__/human-window.test.ts",
+    "src/services/distribution/__tests__/pending-inbound-human-window-golden.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -16075,7 +16092,9 @@
     "src/services/ai-v2/__tests__/rules.test.ts",
     "src/services/ai-v2/__tests__/system-messages.test.ts",
     "src/services/ai-v2/__tests__/team-hours.test.ts",
-    "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts"
+    "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
+    "src/services/distribution/__tests__/human-window.test.ts",
+    "src/services/distribution/__tests__/pending-inbound-human-window-golden.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -16112,7 +16131,9 @@
     "src/services/ai-v2/__tests__/rules.test.ts",
     "src/services/ai-v2/__tests__/system-messages.test.ts",
     "src/services/ai-v2/__tests__/team-hours.test.ts",
-    "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts"
+    "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
+    "src/services/distribution/__tests__/human-window.test.ts",
+    "src/services/distribution/__tests__/pending-inbound-human-window-golden.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -16192,7 +16213,8 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/engine.test.ts",
-    "src/services/ai-v2/__tests__/team-hours.test.ts"
+    "src/services/ai-v2/__tests__/team-hours.test.ts",
+    "src/services/distribution/__tests__/human-window.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",

@@ -65,6 +65,9 @@ vi.mock("@/services/ai-v2/first-attendance", () => ({
   tryAssignFirstAttendanceAi: vi.fn(),
 }));
 
+vi.mock("@/services/distribution/human-window", () => ({
+  isHumanWindowOpenForConversation: vi.fn(async () => true),
+}));
 vi.mock("@/services/ai/human-queue-policy", () => ({
   isHumanAttendanceWindowOpen: vi.fn(async () => true),
 }));
