@@ -75,6 +75,10 @@ import { fireTrigger, buildMessageTriggerData, emitConversationCreated, openingM
 import { resolveAdAndPersistAsync } from "@/services/meta-ad-resolver";
 import { aiTurnSkipReason, resolveReturnToHuman } from "@/services/ai/inbound-turn-gate";
 import { onInboundMessageForAi } from "@/services/ai/turn-manager";
+import {
+  AUTOMATION_PRECEDENCE_SKIP_REASON,
+  fireMessageReceivedWithPrecedence,
+} from "@/services/ai/automation-precedence";
 import { resolvePostCloseInbound } from "@/services/post-close-return";
 import { ensureInboundAiAttendance } from "@/services/ai-v2/first-attendance";
 import { ensureOpenDealForContact, findExistingContactOnPhone } from "@/services/auto-deals";
@@ -3973,10 +3977,25 @@ export async function processMetaWebhookPayload(
               }).catch((err) => log.warn("Falha ao distribuir após automação:", err));
             }
 
+            const baseAiSkipReason = aiTurnSkipReason({
+              isSystemMessage,
+              hasText: Boolean(parsed.text),
+              returnToHuman,
+              automationReplied: salesbotReplied,
+              automationKeptSilent: salesbotKeptSilent,
+            });
+            let aiYieldsToAutomation = false;
             if (!automationOwnsReply) {
             try {
-              await fireTrigger("message_received", {
+              const precedence = await fireMessageReceivedWithPrecedence({
+                organizationId: conversation.organizationId,
+                conversationId: conversation.id,
                 contactId: contact.id,
+                userMessage: parsed.text,
+                aiCandidate: !baseAiSkipReason && !flowRouted,
+                fire: (sendingPolicy) => fireTrigger("message_received", {
+                contactId: contact.id,
+                ...(sendingPolicy ? { sendingPolicy } : {}),
                 data: buildMessageTriggerData({
                   channel: "WhatsApp",
                   channelId: conversation.channelId,
@@ -3997,7 +4016,9 @@ export async function processMetaWebhookPayload(
                       : {}),
                   },
                 }),
+                }),
               });
+              aiYieldsToAutomation = precedence.aiBlocked;
             } catch (err) {
               log.error("Falha ao disparar gatilho message_received:", err);
             }
@@ -4009,13 +4030,7 @@ export async function processMetaWebhookPayload(
             // pergunta pro agente. Mas quando ele só encerrou o robô (handoff
             // por texto livre / ponteiro morto) ninguém falou com o cliente:
             // silenciar a IA aí deixava a mensagem sem nenhuma resposta.
-            const aiSkipReason = aiTurnSkipReason({
-              isSystemMessage,
-              hasText: Boolean(parsed.text),
-              returnToHuman,
-              automationReplied: salesbotReplied,
-              automationKeptSilent: salesbotKeptSilent,
-            });
+            const aiSkipReason = baseAiSkipReason ?? (aiYieldsToAutomation ? AUTOMATION_PRECEDENCE_SKIP_REASON : null);
             if (!aiSkipReason) {
               void onInboundMessageForAi({
                 organizationId: conversation.organizationId,

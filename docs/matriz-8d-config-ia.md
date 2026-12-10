@@ -84,7 +84,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 
 | Escopo | Campo | Situação | 1 | 2 | 5 | Leitores (papéis) |
 |---|---|---|---|---|---|---|
-| config | `name` | vivo | Sim | Sim | Sim | route.ts, route.ts +29 (decisao) |
+| config | `name` | vivo | Sim | Sim | Sim | route.ts, route.ts +30 (decisao) |
 | config | `flow` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
 | config | `channelIds` | vivo | Sim | Sim | Sim | automation-workflow.ts (decisao) |
 | config | `model` | vivo | Sim | Sim | Sim | route.ts, route.ts +16 (decisao/log/prompt) |
@@ -156,7 +156,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `themes[].replyEnding.procedure.buttons` | vivo | Sim | Sim | Sim | reply-ending.ts (decisao) |
 | config | `themes[].replyEnding.info.enabled` | vivo | Sim | Sim | Sim | pending-shared.ts (decisao) |
 | config | `themes[].replyEnding.info.phrases` | vivo | Sim | Sim | Sim | replay.ts, reply-ending.ts +1 (decisao/log) |
-| config | `themes[].replyEnding.info.buttons` | vivo | Sim | Sim | Sim | route.ts, automation-auditor.ts +5 (decisao) |
+| config | `themes[].replyEnding.info.buttons` | vivo | Sim | Sim | Sim | route.ts, automation-auditor.ts +6 (decisao) |
 | config | `themes[].messageModelMode` | vivo | Sim | Sim | Sim | message-model-mode.ts (decisao) |
 | config | `rules[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +36 (decisao/log/prompt) |
 | config | `rules[].name` | vivo | Sim | Sim | Sim | route.ts, route.ts +25 (decisao/log/prompt) |
@@ -262,7 +262,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `survey.question` | vivo | Sim | Sim | Sim | actions.ts, survey.ts (decisao) |
 | config | `survey.askReason` | morto | Sim | Não | Não | nenhum |
 | config | `survey.maxFrequencyDays` | morto | Sim | Não | Não | nenhum |
-| config | `onboarding.steps[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +21 (decisao) |
+| config | `onboarding.steps[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +22 (decisao) |
 | config | `onboarding.steps[].name` | vivo | Sim | Sim | Sim | automation-templates.ts, graceful-shutdown.ts (decisao) |
 | config | `onboarding.steps[].goal` | vivo | Sim | Sim | Sim | route.ts, route.ts +7 (decisao) |
 | config | `onboarding.steps[].openingMessage` | morto | Sim | Não | Não | nenhum |
@@ -282,7 +282,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `onboarding.finalActions` | morto | Sim | Não | Não | nenhum |
 | config | `onboarding.deliveryAgentId` | morto | Sim | Não | Não | nenhum |
 | config | `allowedDomains` | vivo | Sim | Sim | Sim | engine.ts, llm.ts +2 (decisao/log/prompt) |
-| config | `autonomyMode` | vivo | Sim | Sim | Sim | agenda-worker.ts, agents.ts +3 (decisao/log) |
+| config | `autonomyMode` | vivo | Sim | Sim | Sim | agenda-worker.ts, agents.ts +4 (decisao/log) |
 | config | `simulateTyping` | vivo | Sim | Sim | Sim | actions.ts (decisao) |
 | config | `typingPerCharMs` | vivo | Sim | Sim | Sim | actions.ts (decisao) |
 | config | `markMessagesRead` | vivo | Sim | Sim | Sim | actions.ts (decisao) |
@@ -298,7 +298,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `allowedKnowledgeDocIds` | vivo | Sim | Sim | Sim | diagnose.ts, themes.ts (decisao/log) |
 | config | `allowedMessageModelIds` | vivo | Sim | Sim | Sim | action-policy.ts, reply-quality.ts (decisao/log) |
 | config | `allowedFlowIds` | vivo | Sim | Sim | Sim | action-policy.ts, actions.ts (decisao) |
-| config | `allowedPhoneNumbers` | vivo | Sim | Sim | Sim | actions-report.ts, agenda-worker.ts +3 (decisao/log) |
+| config | `allowedPhoneNumbers` | vivo | Sim | Sim | Sim | actions-report.ts, agenda-worker.ts +4 (decisao/log) |
 | config | `voice.enabled` | vivo | Sim | Sim | Sim | voice.ts (decisao) |
 | config | `voice.provider` | vivo | Sim | Sim | Sim | route.ts, route.ts +3 (decisao) |
 | config | `voice.voiceId` | vivo | Sim | Sim | Sim | route.ts, voice.ts (decisao) |
@@ -350,7 +350,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `replyEnding.procedure.buttons` | vivo | Sim | Sim | Sim | reply-ending.ts (decisao) |
 | config | `replyEnding.info.enabled` | vivo | Sim | Sim | Sim | pending-shared.ts (decisao) |
 | config | `replyEnding.info.phrases` | vivo | Sim | Sim | Sim | replay.ts, reply-ending.ts +1 (decisao/log) |
-| config | `replyEnding.info.buttons` | vivo | Sim | Sim | Sim | route.ts, automation-auditor.ts +5 (decisao) |
+| config | `replyEnding.info.buttons` | vivo | Sim | Sim | Sim | route.ts, automation-auditor.ts +6 (decisao) |
 | config | `messageModelAdapt` | vivo | Sim | Parcial | Sim | actions.ts, llm.ts (decisao/prompt) |
 | config | `messageModelMode` | vivo | Sim | Sim | Sim | message-model-mode.ts (decisao) |
 | config | `groundingCheck` | vivo | Sim | Sim | Parcial | llm.ts (prompt) |

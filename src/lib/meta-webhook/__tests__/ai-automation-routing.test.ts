@@ -34,6 +34,10 @@ const mocks = vi.hoisted(() => {
     maybeDistribute: vi.fn(),
     emitConversationCreated: vi.fn(),
     recordSkip: vi.fn(),
+    prismaBase: {} as Record<string, unknown>,
+    resolveAgent: vi.fn(),
+    idleSkip: vi.fn(),
+    contactAllowed: vi.fn(),
   };
 });
 
@@ -43,7 +47,19 @@ vi.mock("next/server", () => ({ NextResponse: { json: (b: unknown) => b } }));
 vi.mock("@prisma/client", () => ({ Prisma: {} }));
 vi.mock("@/lib/logger", () => ({ getLogger: () => mocks.logger }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
-vi.mock("@/lib/prisma-base", () => ({ prismaBase: {} }));
+vi.mock("@/lib/prisma-base", () => ({ prismaBase: mocks.prismaBase }));
+vi.mock("@/services/ai-v2/agent-resolver", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  resolveV2AgentForConversation: mocks.resolveAgent,
+}));
+vi.mock("@/services/ai/idle-inbound", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  shouldSkipNewAiForIdleInbound: mocks.idleSkip,
+}));
+vi.mock("@/services/ai/phone-allowlist", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  isContactAllowedForAi: mocks.contactAllowed,
+}));
 vi.mock("@/lib/webhook-context", () => ({
   withSystemContext: (_org: string, fn: () => unknown) => fn(),
 }));
@@ -66,6 +82,7 @@ vi.mock("@/services/distribution", () => ({
 }));
 vi.mock("@/services/ai/attendance-gate", () => ({
   inheritContactAssigneeForNewTicket: async () => null,
+  isAiAttendanceEnabled: async () => true,
 }));
 vi.mock("@/lib/meta-webhook-signature", mocks.empty);
 vi.mock("@/lib/crypto/secrets", mocks.empty);
@@ -184,6 +201,7 @@ vi.mock("@/services/product-button-click", () => ({
 }));
 
 import { processMetaWebhookPayload } from "@/lib/meta-webhook/handler";
+import { resetAutomationPrecedenceCache } from "@/services/ai/automation-precedence";
 
 const PHONE_NUMBER_ID = "pn-1";
 const CONTACT = { id: "contact-1", name: "Maria", phone: "5511999990000" };
@@ -197,6 +215,13 @@ const CONVERSATION = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetAutomationPrecedenceCache();
+  delete mocks.prismaBase.organizationSetting;
+  delete mocks.prismaBase.automationStep;
+  delete mocks.prismaBase.aIAgentConfig;
+  mocks.resolveAgent.mockResolvedValue({ userId: "ai-1", agentConfigId: "cfg-1", wasAssigned: false });
+  mocks.idleSkip.mockResolvedValue(false);
+  mocks.contactAllowed.mockResolvedValue(true);
   mocks.prisma.channel.findMany.mockResolvedValue([
     { id: "ch-1", name: "Canal", status: "CONNECTED", phoneNumber: PHONE_NUMBER_ID, config: {} },
   ]);
@@ -336,6 +361,128 @@ describe("webhook Meta — texto: quem fala depois do salesbot", () => {
   it("falha no gatilho message_received não impede a IA", async () => {
     mocks.fireTrigger.mockRejectedValue(new Error("falha simulada"));
     await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+    expect(mocks.onInboundMessageForAi).toHaveBeenCalledTimes(1);
+  });
+});
+
+function setPrecedence(mode: string | null, automationSends = true) {
+  mocks.prismaBase.organizationSetting = {
+    findFirst: vi.fn(async () => (mode ? { value: mode } : null)),
+  };
+  mocks.prismaBase.automationStep = { findMany: vi.fn(async () => (automationSends ? [{ type: "send_whatsapp_message" }] : [{ type: "add_tag" }])) };
+  mocks.prismaBase.aIAgentConfig = { findUnique: vi.fn(async () => ({ simpleConfig: { name: "x", autonomyMode: "auto" } })) };
+}
+
+describe("webhook Meta — precedência IA x automação (ai.automationPrecedence)", () => {
+  it("sem configuração: idêntico ao atual (gatilho sem política, IA roda, nenhuma consulta de elegibilidade)", async () => {
+    await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+    expect(mocks.fireTrigger).toHaveBeenCalledTimes(1);
+    expect(mocks.fireTrigger.mock.calls[0][1]).not.toHaveProperty("sendingPolicy");
+    expect(mocks.onInboundMessageForAi).toHaveBeenCalledTimes(1);
+    expect(mocks.recordSkip).not.toHaveBeenCalled();
+    expect(mocks.resolveAgent).not.toHaveBeenCalled();
+  });
+
+  it("valor 'both' explícito e valor inválido: iguais ao padrão", async () => {
+    for (const v of ["both", "qualquer_coisa"]) {
+      vi.clearAllMocks();
+      resetAutomationPrecedenceCache();
+      setPrecedence(v);
+      mocks.fireTrigger.mockResolvedValue({ enqueued: 1, sendingEnqueued: 1, suppressedSending: 0 });
+      await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+      expect(mocks.fireTrigger.mock.calls[0][1]).not.toHaveProperty("sendingPolicy");
+      expect(mocks.onInboundMessageForAi).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("ai_first com IA elegível: gatilho recebe política suppress e a IA roda", async () => {
+    setPrecedence("ai_first");
+    await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+    expect(mocks.fireTrigger.mock.calls[0][1]).toMatchObject({ sendingPolicy: "suppress" });
+    expect(mocks.resolveAgent).toHaveBeenCalledWith("conv-1", { dryRun: true });
+    expect(mocks.onInboundMessageForAi).toHaveBeenCalledTimes(1);
+  });
+
+  it("ai_first com agente em modo sugestão (rascunho): a automação dispara, ninguém fica sem resposta", async () => {
+    setPrecedence("ai_first");
+    mocks.prismaBase.aIAgentConfig = { findUnique: vi.fn(async () => ({ simpleConfig: { autonomyMode: "suggest" } })) };
+    await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+    expect(mocks.fireTrigger.mock.calls[0][1]).not.toHaveProperty("sendingPolicy");
+  });
+
+  it("ai_first sem agente de IA para a conversa: automações disparam normalmente (alguém responde)", async () => {
+    setPrecedence("ai_first");
+    mocks.resolveAgent.mockResolvedValue(null);
+    await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+    expect(mocks.fireTrigger.mock.calls[0][1]).not.toHaveProperty("sendingPolicy");
+  });
+
+  it("ai_first com agente só de aviso de fila: automações disparam", async () => {
+    setPrecedence("ai_first");
+    mocks.resolveAgent.mockResolvedValue({ userId: "ai-1", agentConfigId: "cfg-1", wasAssigned: false, queueOnly: true });
+    await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+    expect(mocks.fireTrigger.mock.calls[0][1]).not.toHaveProperty("sendingPolicy");
+  });
+
+  it("ai_first com contato fora da lista de teste ou mensagem ociosa: automações disparam", async () => {
+    setPrecedence("ai_first");
+    mocks.contactAllowed.mockResolvedValue(false);
+    await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+    expect(mocks.fireTrigger.mock.calls[0][1]).not.toHaveProperty("sendingPolicy");
+    vi.clearAllMocks();
+    resetAutomationPrecedenceCache();
+    setPrecedence("ai_first");
+    mocks.contactAllowed.mockResolvedValue(true);
+    mocks.idleSkip.mockResolvedValue(true);
+    await processMetaWebhookPayload(textBody("ok"), { metaWebhookEventId: null });
+    expect(mocks.fireTrigger.mock.calls[0][1]).not.toHaveProperty("sendingPolicy");
+  });
+
+  it("ai_first: erro ao consultar a elegibilidade não cala a automação", async () => {
+    setPrecedence("ai_first");
+    mocks.resolveAgent.mockRejectedValue(new Error("falha simulada"));
+    await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+    expect(mocks.fireTrigger.mock.calls[0][1]).not.toHaveProperty("sendingPolicy");
+    expect(mocks.onInboundMessageForAi).toHaveBeenCalledTimes(1);
+  });
+
+  it("automation_first com automação de envio disparada: IA não abre turno e o motivo fica registrado", async () => {
+    setPrecedence("automation_first");
+    mocks.fireTrigger.mockResolvedValue({ enqueued: 1, sendingEnqueued: 1, suppressedSending: 0 });
+    await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+    expect(mocks.fireTrigger.mock.calls[0][1]).toMatchObject({ sendingPolicy: "detect" });
+    expect(mocks.onInboundMessageForAi).not.toHaveBeenCalled();
+    expect(mocks.recordSkip.mock.calls.map((c) => c[0].reason)).toEqual(["automation_precedence"]);
+    const rec = JSON.stringify(mocks.recordSkip.mock.calls);
+    expect(rec).not.toContain("quero saber mais");
+  });
+
+  it("automation_first com automação só de etiqueta (sem envio): IA responde", async () => {
+    setPrecedence("automation_first");
+    mocks.fireTrigger.mockResolvedValue({ enqueued: 1, sendingEnqueued: 0, suppressedSending: 0 });
+    await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+    expect(mocks.onInboundMessageForAi).toHaveBeenCalledTimes(1);
+    expect(mocks.recordSkip).not.toHaveBeenCalled();
+  });
+
+  it("automation_first sem automação casada: IA responde", async () => {
+    setPrecedence("automation_first");
+    mocks.fireTrigger.mockResolvedValue({ enqueued: 0, sendingEnqueued: 0, suppressedSending: 0 });
+    await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+    expect(mocks.onInboundMessageForAi).toHaveBeenCalledTimes(1);
+  });
+
+  it("automation_first com falha no gatilho: IA responde (ninguém fica sem resposta)", async () => {
+    setPrecedence("automation_first");
+    mocks.fireTrigger.mockRejectedValue(new Error("falha simulada"));
+    await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+    expect(mocks.onInboundMessageForAi).toHaveBeenCalledTimes(1);
+  });
+
+  it("falha ao ler a política: comportamento atual", async () => {
+    mocks.prismaBase.organizationSetting = { findFirst: vi.fn(async () => { throw new Error("falha simulada"); }) };
+    await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+    expect(mocks.fireTrigger.mock.calls[0][1]).not.toHaveProperty("sendingPolicy");
     expect(mocks.onInboundMessageForAi).toHaveBeenCalledTimes(1);
   });
 });

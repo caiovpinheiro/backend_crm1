@@ -34,6 +34,10 @@ import { decryptSecret, isEncryptedSecret } from "@/lib/crypto/secrets";
 import { publishNewMessage } from "@/lib/realtime-events";
 import { onInboundMessageForAi } from "@/services/ai/turn-manager";
 import {
+  AUTOMATION_PRECEDENCE_SKIP_REASON,
+  fireMessageReceivedWithPrecedence,
+} from "@/services/ai/automation-precedence";
+import {
   activeConversationOnAccountWhere,
   isActiveConversationUniqueViolation,
   withConversationNumberRetry,
@@ -665,21 +669,39 @@ async function processEvent(
     channel: channelLabel,
   }).catch((err) => log.debug("push falhou (nao-fatal):", err));
 
+  let aiYieldsToAutomation = false;
   try {
-    await fireTrigger("message_received", {
+    const precedence = await fireMessageReceivedWithPrecedence({
+      organizationId: hit.organizationId,
+      conversationId: conversation.id,
       contactId: contact.id,
-      data: buildMessageTriggerData({
-        channel: platform,
-        channelId: hit.channelId,
-        conversationId: conversation.id,
-        content,
+      userMessage: content,
+      aiCandidate: Boolean(content?.trim()),
+      fire: (sendingPolicy) => fireTrigger("message_received", {
+        contactId: contact.id,
+        ...(sendingPolicy ? { sendingPolicy } : {}),
+        data: buildMessageTriggerData({
+          channel: platform,
+          channelId: hit.channelId,
+          conversationId: conversation.id,
+          content,
+        }),
       }),
     });
+    aiYieldsToAutomation = precedence.aiBlocked;
   } catch (err) {
     log.error("Falha ao disparar gatilho message_received:", err);
   }
 
-  if (content?.trim()) {
+  if (aiYieldsToAutomation) {
+    recordAiInboundSkip({
+      organizationId: hit.organizationId,
+      conversationId: conversation.id,
+      contactId: contact.id,
+      messageId: msgCreated.id,
+      reason: AUTOMATION_PRECEDENCE_SKIP_REASON,
+    });
+  } else if (content?.trim()) {
     void onInboundMessageForAi({
       organizationId: hit.organizationId,
       conversationId: conversation.id,

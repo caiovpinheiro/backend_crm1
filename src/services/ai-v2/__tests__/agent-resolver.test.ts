@@ -125,6 +125,20 @@ describe("resolveV2AgentForConversation — atribuição automática", () => {
     expect(mocks.conversationUpdateMany).toHaveBeenCalled();
   });
 
+  it("dryRun (precedência IA x automação): diz quem assumiria sem atribuir nem soltar nada", async () => {
+    const r = await resolveV2AgentForConversation("conv-1", { dryRun: true });
+    expect(r).toMatchObject({ userId: "ai-user-1", agentConfigId: "agent-1", wasAssigned: false });
+    expect(mocks.conversationUpdateMany).not.toHaveBeenCalled();
+    mocks.conversationFindUnique.mockResolvedValue({
+      ...UNASSIGNED,
+      assignedToId: "ai-off",
+      assignedTo: { id: "ai-off", aiAgentConfig: { id: "agent-off", engine: "legacy", active: false } },
+    });
+    const r2 = await resolveV2AgentForConversation("conv-1", { dryRun: true });
+    expect(r2?.agentConfigId).toBe("agent-1");
+    expect(mocks.conversationUpdateMany).not.toHaveBeenCalled();
+  });
+
   it("conversa transferida para humano (owner=pessoa) e ainda aberta não volta para a IA", async () => {
     mocks.stateFindUnique.mockResolvedValue({ owner: "pessoa", updatedAt: new Date() });
 
