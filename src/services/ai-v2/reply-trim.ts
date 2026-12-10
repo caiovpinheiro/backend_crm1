@@ -25,7 +25,7 @@ const CONTINUATION_START = /^(?:se|caso|depois|em seguida|ent[ãa]o|assim|tamb[�
 const LIST_ITEM = /^\s*(?:\d+[.)]|\d️?⃣|(?:passo|etapa)\s+\d+\s*[:.)-]|[-•*▪➡👉✅📌]️?)\s*/iu;
 const URL_RE = /https?:\/\/[^\s"'<>)\]]+/g;
 /** Fim de frase, ou link seguido de espaço e maiúscula (link não termina com ponto). */
-const SENTENCE_BOUNDARY = /(?<=[.!?])\s+|(?<=https?:\/\/[^\s]+)\s+(?=\p{Lu})/u;
+const SENTENCE_BOUNDARY = /(?<=[.!?])(?<!(?:^|[^\p{L}])(?:[Ss]rs?|[Ss]ra|[Ss]rta|[Dd]ra?|[Pp]rofa?|[Aa]v|[Ee]xmo|[Ee]xma)\.)\s+|(?<=https?:\/\/[^\s]+)\s+(?=\p{Lu})/u;
 /** Oração de causa no começo ("Como ele é necessário para seguir, …"). */
 const CAUSAL_START = /^(?:como|j[áa] que|uma vez que|visto que|dado que|pois|porque)\s+/i;
 /** Oração que sozinha não é frase: finalidade, condição, tempo ("Para o primeiro acesso, …"). */
@@ -359,6 +359,120 @@ export function isMutilated(original: string, trimmed: string, flagged: string[]
   return false;
 }
 
+/** Conector que não pode ficar pendurado antes de pontuação ("mas;", "e."). */
+const HANGING = "mas|por[ée]m|contudo|entretanto|todavia|pois|porque";
+const NEGATION = new Set(["nao", "nunca", "jamais", "sem", "nem", "nenhum", "nenhuma", "nada", "ninguem"]);
+const upperFirst = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
+const HANGING_WRITTEN_LABEL = /(^|[.!?…]\s+)por escrito\s*[:;,.!…—-]*\s*$/i;
+
+/**
+ * Arruma o que sobra depois de um corte: pontuação e conector órfãos
+ * (", mas", "mas;", vírgula logo depois de emoji, ";" pendurado no fim) e
+ * frases repetidas (uma contida na outra). Só mexe na forma; não acrescenta
+ * texto. Sem corte nada muda: quem chama só usa depois de cortar.
+ */
+export function tidyTrimmedReply(text: string): string {
+  const lines = text.split(/\r?\n/).map((line) => {
+    if (LIST_ITEM.test(line)) return line.replace(/\s+$/, "");
+    // Rótulo "Por escrito:" sem dado (o corte/reescrita tirou o valor): sai a linha
+    // ou o rótulo pendurado no fim da frase. Com dado depois, fica.
+    let t = line.replace(HANGING_WRITTEN_LABEL, "$1").trimEnd();
+    // Assinatura do defeito: fim de frase, emoji e vírgula/conector ("! 😊, mas posso…").
+    // Emoji no meio da frase ("café ☕, ou chá") não mexe.
+    t = t.replace(/([.!?]\s*\p{Extended_Pictographic}\uFE0F?)\s*[,;:]\s*(?:(?:mas|por[ée]m|contudo)\s+)?(?=\p{L})/giu, (_m, head: string) => `${head} `);
+    // Conector pendurado antes de pontuação: "nome, mas; esse…" / "é isso e."
+    t = t.replace(new RegExp(`[,;]?\\s+(?:${HANGING})\\s*(?=[;:.!?]|$)`, "gi"), "");
+    // Pontuação dobrada ou solta.
+    t = t.replace(/\s+([.,;:!?])/g, "$1").replace(/([,;:])(?:\s*[,;:])+/g, "$1").replace(/[,;:]\s*([.!?])/g, "$1");
+    t = t.replace(/^[\s,;:]+/, "").replace(/\s*[,;]\s*$/, ".").replace(/\s{2,}/g, " ").trim();
+    // Maiúscula depois de fim de frase (e emoji) quando o conector saiu.
+    t = t.replace(/([.!?](?:\s+|\s*\p{Extended_Pictographic}️?\s*))(\p{Ll})/gu, (_m, head: string, c: string) => `${head}${c.toUpperCase()}`);
+    return t;
+  });
+  // Dois-pontos no fim só valem antes de uma lista; no fim da resposta viram ponto.
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    if (!lines[i].trim()) continue;
+    lines[i] = lines[i].replace(/\s*:\s*$/, ".");
+    break;
+  }
+  // Frases repetidas: sai a igual (fica a primeira) ou a contida em outra, na
+  // mesma ordem, contando números e negação ("3 vezes" ≠ "6 vezes"; "aceitamos"
+  // ≠ "não aceitamos"). Frase diferente nunca some.
+  const units: Array<{ line: number; text: string; tokens: string[] }> = [];
+  lines.forEach((line, li) => {
+    if (LIST_ITEM.test(line)) return;
+    for (const part of line.split(SENTENCE_BOUNDARY)) {
+      if (!part.trim()) continue;
+      const tokens = norm(part).split(/[^\p{L}\p{N}$%]+/u).filter(Boolean);
+      units.push({ line: li, text: part, tokens });
+    }
+  });
+  const dropped = new Set<number>();
+  const negations = (t: string[]) => t.filter((w) => NEGATION.has(w)).length;
+  const covered = (a: string[], b: string[]) => {
+    let k = 0;
+    for (const w of b) if (k < a.length && w === a[k]) k += 1;
+    return k === a.length && negations(a) === negations(b);
+  };
+  units.forEach((a, i) => {
+    if (a.tokens.length < 3) return;
+    units.forEach((b, j) => {
+      if (i === j || dropped.has(i) || dropped.has(j)) return;
+      if (!covered(a.tokens, b.tokens)) return;
+      // Iguais: sai a segunda. Contida numa maior: sai a menor.
+      if (a.tokens.length === b.tokens.length ? j < i : a.tokens.length < b.tokens.length) dropped.add(i);
+    });
+  });
+  const kept = lines.map((line, li) => {
+    if (LIST_ITEM.test(line)) return line;
+    const mine = units.map((u, i) => ({ u, i })).filter(({ u }) => u.line === li);
+    return mine.filter(({ i }) => !dropped.has(i)).map(({ u }) => u.text.trim()).join(" ");
+  });
+  const out: string[] = [];
+  for (const l of kept) {
+    if (!l.trim() && (out.length === 0 || !out[out.length - 1].trim())) continue;
+    out.push(l);
+  }
+  return out.join("\n").trim();
+}
+
+/** Linha de dados que acompanha o áudio ("Por escrito: …"): não é corpo de resposta. */
+// Também o rótulo sozinho ("Por escrito."): o arrumo troca o ":" do fim por ".".
+const WRITTEN_LINE = /^\s*por escrito\s*(?::.*|[.!…]*)$/gim;
+/** Conector que não fecha frase: "…, mas." (letra solta e "como?" não contam). "e"/"ou" só em minúscula: "modelo E" é nome. */
+const DANGLING_END = /(?:^|[\s(])(?:mas|por[ée]m|pois|porque)$/i;
+const DANGLING_END_LOWER = /(?:^|[\s(])(?:e|ou)$/;
+/** Palavra seguida de reticências ("aprov…", "cadastro..."). */
+const ELLIPSIS_AFTER_WORD = /[\p{L}\p{N}](?:…|\.{3})(?=\s|$)/gu;
+
+/**
+ * O que sobrou do corte é uma resposta que pode ir ao cliente: tem texto
+ * além da linha "Por escrito:" e não é fragmento (reticências cortando
+ * palavra, fim em conector, vírgula/ponto e vírgula/dois-pontos soltos).
+ * Resposta curta e completa ("Fica R$ 121,45.") vale. Reticências só contam
+ * como corte quando não estavam na resposta original ("original"): o corte
+ * por frase não cria reticências, então as que já estavam são de quem
+ * escreveu ("Deixa eu ver aqui…").
+ */
+export function isUsableReply(text: string, original?: string): boolean {
+  const body = text.replace(WRITTEN_LINE, " ").trim();
+  if (!body) return false;
+  if (!/[\p{L}\p{N}]/u.test(body.replace(/\p{Extended_Pictographic}\uFE0F?/gu, " "))) return false;
+  for (const m of body.matchAll(ELLIPSIS_AFTER_WORD)) {
+    const idx = m.index ?? 0;
+    const tail = body.slice(Math.max(0, idx - 19), idx + m[0].length);
+    if (!original?.includes(tail)) return false;
+  }
+  // Só o fim conta para o resto: abertura "Para trocar:" antes de uma lista é normal.
+  const last = body.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).at(-1) ?? "";
+  const l = last.replace(/\p{Extended_Pictographic}\uFE0F?/gu, "").trim();
+  const bare = l.replace(/[.!?…;:,\s]+$/, "");
+  if (DANGLING_END.test(bare) || DANGLING_END_LOWER.test(bare)) return false;
+  if (/[,;:]$/.test(l)) return false;
+  return true;
+}
+
 /**
  * Tira da resposta o que foi marcado: só o trecho, quando a marcação é uma
  * oração dentro de uma frase maior; a frase inteira quando ela é a própria
@@ -416,8 +530,10 @@ export function trimUnsupportedSentences(reply: string, flagged: string[]): Trim
     out.push(u.text.trim());
     lastLine = u.line;
   }
-  const joined = out.join("\n").trim();
+  const joined = tidyTrimmedReply(out.join("\n")).trim();
   const result = droppedSteps > 0 ? renumberSteps(joined) : joined;
+  // O que sobra precisa ser uma resposta; fragmento não sai (vale a reescrita ou a reserva).
+  if (!isUsableReply(result, reply)) return null;
   if (isMutilated(reply, result, texts)) return null;
   const removed = [...drop].sort((a, b) => a - b).map((i) => units[i].text.trim());
   for (const [i, rest] of replaced) removed.push(`${units[i].text.trim()} → ${rest}`);
