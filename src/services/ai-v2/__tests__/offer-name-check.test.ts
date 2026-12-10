@@ -30,6 +30,13 @@ describe("unsupportedOfferNames", () => {
     expect(check("Há pós em Ergonomia Zeta da Instituição Ômega.")).toEqual(["Ergonomia Zeta da Instituição Ômega"]);
     expect(check("Há pós em Ergonomia Zeta.", { sources })).toEqual(["Ergonomia Zeta"]);
   });
+  it("instituição solta na frase não anula a checagem", () => {
+    expect(check("Temos pós em Saúde Gama e Gestão Beta.", { sources: ["Saúde Gama, 40h."] })).toEqual(["Gestão Beta"]);
+    const org = { sources: ["Escola Exemplo, unidade central."] };
+    expect(check("A Escola Exemplo oferece pós em Gestão Beta.", org)).toEqual(["Gestão Beta"]);
+    expect(check("Aqui, na Escola Exemplo, temos pós em Gestão Beta.", org)).toEqual(["Gestão Beta"]);
+    expect(check("Ana Souza, temos pós em Gestão Beta.", { sources: ["Contato: Ana Souza"] })).toEqual(["Gestão Beta"]);
+  });
   it("nome só na base de conhecimento não marca", () => {
     expect(check("Temos o curso Ergonomia Zeta.", { sources: ["Material: Ergonomia Zeta, 40h."] })).toEqual([]);
   });

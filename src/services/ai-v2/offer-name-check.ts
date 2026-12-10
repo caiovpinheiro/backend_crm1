@@ -116,6 +116,21 @@ export function unsupportedOfferNames(input: OfferNameCheckInput): string[] {
   const ignored = (c: string) => ignore.some((n) => n === c || padded(c).includes(padded(n)));
   const known = (c: string) => inCatalog(c) || ignored(c) || factText.includes(padded(c)) || clientText.includes(padded(c));
 
+  /**
+   * Outra instituição colada no candidato ("<Nome> da <Instituição>"): a parte
+   * após a última ligação tem 2+ palavras, está numa fonte e fora do catálogo.
+   * Só vale dentro do próprio candidato, nunca um nome qualquer da frase.
+   */
+  const attachedInstitution = (cand: Token[]): boolean => {
+    let idx = -1;
+    for (let k = cand.length - 1; k > 0; k--) if (INNER_CONNECTORS.has(cand[k].folded)) { idx = k; break; }
+    if (idx < 1) return false;
+    const inst = cand.slice(idx + 1);
+    if (inst.length < MIN_WORDS) return false;
+    const f = foldOfferName(inst.map((t) => t.text).join(" "));
+    return !inCatalog(f) && factText.includes(padded(f));
+  };
+
   const out: string[] = [];
   for (const sentence of sentencesOf(input.reply)) {
     const tokens = tokenize(sentence);
@@ -139,27 +154,10 @@ export function unsupportedOfferNames(input: OfferNameCheckInput): string[] {
       }
     }
     if (candidates.length === 0) continue;
-    // Outra instituição na frase: sequência com inicial maiúscula, fora do
-    // catálogo, que existe numa fonte ("a pós da Instituição Ômega em Ergonomia Zeta").
-    const runs: string[] = [];
-    for (let i = 0; i < tokens.length; i++) {
-      if (i > 0 && !breaks(tokens[i].gap) && tokens[i - 1].capital && tokens[i].capital) continue;
-      const run = capitalRun(tokens, i);
-      if (!run) continue;
-      // A sequência inteira e cada parte entre ligações ("Ergonomia Zeta da Instituição Ômega").
-      let part: string[] = [];
-      for (const t of [...tokens.slice(i, run.end), null]) {
-        if (t && !INNER_CONNECTORS.has(t.folded)) { part.push(t.text); continue; }
-        if (part.length >= MIN_WORDS) runs.push(foldOfferName(part.join(" ")));
-        part = [];
-      }
-      if (run.words >= MIN_WORDS) runs.push(foldOfferName(tokens.slice(i, run.end).map((t) => t.text).join(" ")));
-    }
     for (const c of candidates) {
       const folded = foldOfferName(c.text);
       if (known(folded)) continue;
-      const otherInstitution = runs.some((r) => r !== folded && !inCatalog(r) && factText.includes(padded(r)));
-      if (otherInstitution) continue;
+      if (attachedInstitution(tokens.slice(c.start, c.end))) continue;
       if (!out.includes(c.text)) out.push(c.text);
     }
   }
