@@ -18,10 +18,15 @@
  * Sem configuração = nada acontece: sem organização habilitada em sombra a
  * passada faz UMA leitura (as chaves de configuração) e sai.
  *
- * Episódio: 1 por conversa+âncora (índice único). Mensagem humana o encerra
- * (`human_replied`), assim como encerramento da conversa, troca de dono e
- * vencimento da janela de observação. O horário real da 1ª resposta humana
- * fica em `humanRepliedAt` (da própria mensagem, não do tick).
+ * Episódio: 1 ativo por conversa+âncora (índice único com `cycle`). Mensagem
+ * humana o encerra (`human_replied`, com prioridade sobre o fechamento da
+ * conversa), assim como encerramento da conversa, saída do escopo e cliente
+ * calado por toda a janela de observação (`expired`). Se o cliente voltar a
+ * escrever depois de um `expired`, abre-se novo episódio da MESMA âncora
+ * (`cycle` + 1): a regra pura segue valendo (relógio da âncora, janela de 24 h
+ * pela última mensagem do cliente), então esperas longas não ficam invisíveis.
+ * O horário real da 1ª resposta humana fica em `humanRepliedAt` (da própria
+ * mensagem, não do tick), sempre que existir, qualquer que seja o motivo do fim.
  *
  * Nenhum domínio de cliente.
  */
@@ -41,6 +46,7 @@ import {
   type HumanWaitCoverageConfig,
 } from "../config";
 import {
+  coverageClockStart,
   decideHumanWaitCoverage,
   matchCoverageRule,
   type CoverageAction,
@@ -52,6 +58,7 @@ import {
 } from "../rules";
 import {
   bumpEndedEpisodeSeen,
+  deferEpisodeReview,
   countEpisodesTodayByConversation,
   countEpisodesTodayForOrg,
   defaultRawDb,
@@ -79,7 +86,7 @@ export const SHADOW_DEFAULTS = {
   discoveryBatch: 200,
   /** Episódios abertos revisados por org por tick. */
   reviewBatch: 300,
-  /** Janela de observação: âncora mais velha que isto encerra o episódio (`expired`). */
+  /** Janela de observação: cliente sem escrever por mais que isto encerra o episódio (`expired`). */
   lookbackHours: 24,
   /** Orçamento de tempo da passada inteira; o que sobrar fica para o próximo tick. */
   tickBudgetMs: 20_000,
@@ -120,6 +127,48 @@ export function priorOriginOf(s: Pick<StateRow, "priorAuthorType" | "priorHasAiA
   if (s.priorAuthorType === "human") return "human";
   if (s.priorAuthorType === "bot") return s.priorHasAiAgent ? "ai" : "automation";
   return "automation";
+}
+
+const WINDOW_SCAN_STEP_MS = 5 * MINUTE_MS;
+const WINDOW_SCAN_HORIZON_MS = 8 * 24 * HOUR_MS;
+
+/**
+ * Início da janela em que a regra vale (`windowOpenSince` da regra pura): o
+ * começo da corrida mais recente de "janela aberta" até `now`. Usa a MESMA
+ * fonte de expediente da decisão (`isOpen`). `when=business`: abertura do
+ * expediente; `when=outside`: fechamento; `always` ou calendário desconhecido
+ * (`isOpen` devolve null): null (relógio da âncora). Varre para trás de 5 em
+ * 5 min (até 8 dias) e refina por minuto; corrida que começa antes do horizonte
+ * devolve o horizonte (mais velho que qualquer âncora em uso).
+ */
+export function lastWindowOpenStart(
+  now: Date,
+  when: "business" | "outside" | "always",
+  isOpen: (d: Date) => boolean | null,
+): Date | null {
+  if (when === "always") return null;
+  const inWindow = (ms: number): boolean | null => {
+    const o = isOpen(new Date(ms));
+    return o === null ? null : when === "business" ? o : !o;
+  };
+  const floor = now.getTime() - WINDOW_SCAN_HORIZON_MS;
+  const nowMs = now.getTime();
+  const first = inWindow(nowMs);
+  if (first === null) return null;
+  let cur = nowMs;
+  // 1) se agora está fora da janela, acha o fim da corrida mais recente.
+  if (!first) {
+    let t = nowMs - WINDOW_SCAN_STEP_MS;
+    while (t >= floor && inWindow(t) === false) t -= WINDOW_SCAN_STEP_MS;
+    if (t < floor) return null;
+    cur = t;
+  }
+  // 2) recua até sair da janela e refina por minuto.
+  let t = cur;
+  while (t - WINDOW_SCAN_STEP_MS >= floor && inWindow(t - WINDOW_SCAN_STEP_MS) === true) t -= WINDOW_SCAN_STEP_MS;
+  if (t - WINDOW_SCAN_STEP_MS < floor && inWindow(t - WINDOW_SCAN_STEP_MS) === true) return new Date(floor);
+  while (inWindow(t - MINUTE_MS) === true) t -= MINUTE_MS;
+  return new Date(t);
 }
 
 const AUDIO_TYPES = new Set(["audio", "ptt", "voice"]);
@@ -196,6 +245,12 @@ export type EvaluateInput = {
   episodesTodayForConversation: number;
   episodesTodayForOrg: number;
   existing: ExistingForDecision;
+  /**
+   * Início da janela em que a regra vale (ver `lastWindowOpenStart`). Ausente =
+   * sem calendário: relógio da âncora. É o mesmo valor entregue à regra pura,
+   * então `dueAt` gravado e decisão usam o mesmo início de relógio.
+   */
+  windowOpenSince?: (when: "business" | "outside" | "always") => Date | null;
 };
 
 /**
@@ -210,6 +265,8 @@ export function evaluateEpisode(
   const { state: s, now } = i;
   const ownerKind = ownerKindOf(s);
   const lastInboundAt = s.lastInboundAt ?? i.anchorAt;
+  const matched = matchCoverageRule(i.config, { departmentId: s.departmentId, channelId: s.channelId })?.rule ?? null;
+  const windowOpenSince = matched && i.windowOpenSince ? i.windowOpenSince(matched.when) : null;
   const cs: CoverageConversationState = {
     conversationId: s.conversationId,
     status: s.status,
@@ -228,6 +285,7 @@ export function evaluateEpisode(
     customerOptedOut: i.pending.optedOut,
     automationWaitActive: s.automationWait,
     businessOpen: i.businessOpen,
+    windowOpenSince,
     episodesTodayForConversation: i.episodesTodayForConversation,
     episodesTodayForOrg: i.episodesTodayForOrg,
     proactiveSendsStopped: i.proactiveSendsStopped,
@@ -237,8 +295,11 @@ export function evaluateEpisode(
         : null,
   };
   const decision: CoverageDecision = decideHumanWaitCoverage(i.config, cs, now);
-  const rule = matchCoverageRule(i.config, { departmentId: s.departmentId, channelId: s.channelId })?.rule ?? null;
-  const dueAt = rule ? new Date(i.anchorAt.getTime() + rule.waitMinutes * MINUTE_MS) : null;
+  const rule = matched;
+  // Mesmo início de relógio da regra pura (âncora ou abertura da janela), não só a âncora.
+  const dueAt = rule
+    ? new Date(coverageClockStart(rule.when, i.anchorAt, windowOpenSince).getTime() + rule.waitMinutes * MINUTE_MS)
+    : null;
   const wasActed = !!i.existing && i.existing.outcome !== "blocked";
 
   const base = {
@@ -462,7 +523,14 @@ export async function processHumanWaitCoverage(
   }
 
   const kill = await (deps.readKillSwitches ?? defaultReadKillSwitches)(orgs.map((o) => o.organizationId));
-  const businessOpen = (deps.businessOpen ?? defaultBusinessOpen)(now);
+  const isOpenAt = deps.businessOpen ?? defaultBusinessOpen;
+  const businessOpen = isOpenAt(now);
+  // Início da janela da regra, calculado no máximo uma vez por tipo e por passada.
+  const windowCache = new Map<string, Date | null>();
+  const windowOpenSince = (when: "business" | "outside" | "always"): Date | null => {
+    if (!windowCache.has(when)) windowCache.set(when, lastWindowOpenStart(now, when, isOpenAt));
+    return windowCache.get(when) ?? null;
+  };
 
   // Rodízio: sem orçamento para todas, a próxima passada começa em outra org.
   const start = rotation++ % orgs.length;
@@ -473,7 +541,7 @@ export async function processHumanWaitCoverage(
     }
     const org = orgs[(start + k) % orgs.length]!;
     try {
-      await scanOrg(db, now, org, limits, businessOpen, kill.get(org.organizationId) ?? true, stats);
+      await scanOrg(db, now, org, limits, businessOpen, windowOpenSince, kill.get(org.organizationId) ?? true, stats);
       stats.orgsScanned++;
     } catch (err) {
       // Uma org com problema não derruba as outras.
@@ -501,6 +569,7 @@ async function scanOrg(
   org: ShadowOrg,
   limits: ShadowLimits,
   businessOpen: boolean | null,
+  windowOpenSince: (when: "business" | "outside" | "always") => Date | null,
   killSwitch: boolean,
   stats: ShadowScanStats,
 ): Promise<void> {
@@ -553,9 +622,15 @@ async function scanOrg(
   });
 
   const lookbackMs = limits.lookbackHours * HOUR_MS;
-  const live = withAnchor.filter((x) => !x.w.episode || x.s.status === "OPEN");
-  const needDecision = live.filter(
-    (x) => !(x.w.episode && x.s.humanOutAfterEpisodeAnchorAt) && now.getTime() - x.anchorAt.getTime() <= lookbackMs,
+  // Encerramentos de episódios abertos, decididos antes de carregar mensagens.
+  const endOf = new Map<string, EndReason>();
+  for (const x of withAnchor) {
+    if (!x.w.episode) continue;
+    const end = endReasonFor(x.s, x.w.episode, now, lookbackMs);
+    if (end) endOf.set(x.w.conversationId, end);
+  }
+  const needDecision = withAnchor.filter(
+    (x) => !endOf.has(x.w.conversationId) && (!x.w.episode || x.s.status === "OPEN"),
   );
 
   const pendingRows = await loadPendingInbound(
@@ -583,68 +658,70 @@ async function scanOrg(
     const ep = w.episode;
 
     // ---- Encerramentos (só episódio aberto) ----
-    if (ep) {
-      const end = endReasonFor(s, ep, anchorAt, now, lookbackMs);
-      if (end) {
-        const humanAt = end === "human_replied" ? s.humanOutAfterEpisodeAnchorAt : null;
-        await finishEpisode(db, now, ep, end, humanAt, stats);
-        continue;
+    const end0 = endOf.get(w.conversationId);
+    if (ep && end0) {
+      try {
+        await finishEpisode(db, now, ep, end0, s.humanOutAfterEpisodeAnchorAt, stats);
+      } catch (err) {
+        await failItem(db, now, org, ep, err);
       }
-    } else {
-      // Descoberta: âncora velha demais ou episódio já encerrado para esta âncora.
-      if (now.getTime() - anchorAt.getTime() > lookbackMs) {
-        const f = endedStub(s, config, now, "expired", "anchor_expired");
-        if (await insertEpisode(db, now, keyOf(organizationId, w.conversationId, anchorMessageId, anchorAt), f)) stats.recorded++;
-        else await bumpEndedEpisodeSeen(db, w.conversationId, anchorMessageId, f.lastInboundSeenAt);
-        continue;
-      }
+      continue;
     }
 
-    const pend = summarizePending(pendingBy.get(w.conversationId) ?? [], (s.waJid ?? "").endsWith("@g.us"));
-    const { fields, end, keep } = evaluateEpisode({
-      config,
-      now,
-      state: s,
-      anchorMessageId,
-      anchorAt,
-      pending: pend,
-      businessOpen,
-      proactiveSendsStopped: killSwitch,
-      episodesTodayForConversation: todayByConv.get(w.conversationId) ?? 0,
-      episodesTodayForOrg: orgToday,
-      existing: ep ? { outcome: ep.outcome, plannedActions: ep.plannedActions } : null,
-    });
+    try {
+      const pend = summarizePending(pendingBy.get(w.conversationId) ?? [], (s.waJid ?? "").endsWith("@g.us"));
+      const { fields, end, keep } = evaluateEpisode({
+        config,
+        now,
+        state: s,
+        anchorMessageId,
+        anchorAt,
+        pending: pend,
+        businessOpen,
+        proactiveSendsStopped: killSwitch,
+        episodesTodayForConversation: todayByConv.get(w.conversationId) ?? 0,
+        episodesTodayForOrg: orgToday,
+        existing: ep ? { outcome: ep.outcome, plannedActions: ep.plannedActions } : null,
+        windowOpenSince,
+      });
 
-    if (ep) {
-      const stored = fieldsOfEpisode(ep);
-      const merged: EpisodeFields = keep
-        ? {
-            ...stored,
-            departmentId: fields.departmentId,
-            channelId: fields.channelId,
-            ownerKind: fields.ownerKind,
-            pendingInboundCount: fields.pendingInboundCount,
-            lastInboundSeenAt: fields.lastInboundSeenAt,
-            nextReviewAt: fields.nextReviewAt,
-          }
-        : { ...fields, firstActAt: ep.firstActAt ?? fields.firstActAt };
-      const promoted = !keep && fields.outcome !== "blocked" && !ep.firstActAt;
-      if (end) {
-        await updateOpenEpisode(db, now, ep.id, { ...merged, endedAt: now, endReason: end, nextReviewAt: null });
-        stats.ended++;
+      if (ep) {
+        const stored = fieldsOfEpisode(ep);
+        let merged: EpisodeFields = keep
+          ? {
+              ...stored,
+              departmentId: fields.departmentId,
+              channelId: fields.channelId,
+              ownerKind: fields.ownerKind,
+              pendingInboundCount: fields.pendingInboundCount,
+              lastInboundSeenAt: fields.lastInboundSeenAt,
+              nextReviewAt: fields.nextReviewAt,
+            }
+          : { ...fields, firstActAt: ep.firstActAt ?? fields.firstActAt };
+        // Grupo já registrado não muda no meio do episódio (ex.: holdoutPercent alterado).
+        if (!keep && ep.outcome !== "blocked" && fields.outcome !== "blocked") {
+          merged = { ...merged, arm: ep.arm as EpisodeFields["arm"], holdoutBucket: ep.holdoutBucket, outcome: ep.outcome as EpisodeFields["outcome"] };
+        }
+        const promoted = !keep && fields.outcome !== "blocked" && !ep.firstActAt;
+        if (end) {
+          await updateOpenEpisode(db, now, ep.id, { ...merged, endedAt: now, endReason: end, nextReviewAt: null });
+          stats.ended++;
+        } else {
+          await updateOpenEpisode(db, now, ep.id, merged);
+        }
+        if (promoted) orgToday++;
       } else {
-        await updateOpenEpisode(db, now, ep.id, merged);
+        const inserted = await insertEpisode(db, now, keyOf(organizationId, w.conversationId, anchorMessageId, anchorAt), fields);
+        if (inserted) {
+          stats.recorded++;
+          if (fields.outcome !== "blocked") orgToday++;
+        } else {
+          // Já havia linha ativa para esta âncora (corrida): só avança o "visto".
+          await bumpEndedEpisodeSeen(db, w.conversationId, anchorMessageId, fields.lastInboundSeenAt);
+        }
       }
-      if (promoted) orgToday++;
-    } else {
-      const inserted = await insertEpisode(db, now, keyOf(organizationId, w.conversationId, anchorMessageId, anchorAt), fields);
-      if (inserted) {
-        stats.recorded++;
-        if (fields.outcome !== "blocked") orgToday++;
-      } else {
-        // Já havia linha para esta âncora (corrida ou episódio encerrado): só avança o "visto".
-        await bumpEndedEpisodeSeen(db, w.conversationId, anchorMessageId, fields.lastInboundSeenAt);
-      }
+    } catch (err) {
+      await failItem(db, now, org, ep, err);
     }
   }
 
@@ -659,51 +736,38 @@ const keyOf = (organizationId: string, conversationId: string, anchorMessageId: 
   anchorAt,
 });
 
-function endReasonFor(
-  s: StateRow,
-  ep: OpenEpisodeRow,
-  anchorAt: Date,
+/**
+ * Motivo de encerrar o episódio aberto. A resposta humana vem PRIMEIRO: quem
+ * responde e fecha a conversa entre duas revisões continua contando como
+ * `human_replied` (e `humanRepliedAt` fica gravado). `expired`: o cliente ficou
+ * calado por toda a janela de observação (a regra pura bloquearia por
+ * `window_24h`); uma nova mensagem dele depois disso abre novo episódio.
+ */
+export function endReasonFor(
+  s: Pick<StateRow, "status" | "humanOutAfterEpisodeAnchorAt" | "lastInboundAt">,
+  ep: Pick<OpenEpisodeRow, "lastInboundSeenAt">,
   now: Date,
   lookbackMs: number,
 ): EndReason | null {
-  if (s.status !== "OPEN") return "conversation_closed";
   if (s.humanOutAfterEpisodeAnchorAt) return "human_replied";
-  if (now.getTime() - anchorAt.getTime() > lookbackMs) return "expired";
-  void ep;
+  if (s.status !== "OPEN") return "conversation_closed";
+  const lastInbound = s.lastInboundAt ?? ep.lastInboundSeenAt;
+  if (now.getTime() - lastInbound.getTime() > lookbackMs) return "expired";
   return null;
 }
 
-function endedStub(
-  s: StateRow,
-  config: HumanWaitCoverageConfig,
-  now: Date,
-  end: EndReason,
-  blockReason: string,
-): EpisodeFields {
-  return {
-    departmentId: s.departmentId,
-    channelId: s.channelId,
-    ownerKind: ownerKindOf(s),
-    ruleId: null,
-    configRevision: config.revision,
-    mode: config.mode,
-    arm: "none",
-    holdoutBucket: null,
-    outcome: "blocked",
-    blockReason,
-    plannedActions: [],
-    droppedActions: [],
-    priorOutboundOrigin: priorOriginOf(s),
-    pendingInboundCount: 0,
-    waitMinutes: null,
-    dueAt: null,
-    lastInboundSeenAt: s.lastInboundAt ?? now,
-    firstActAt: null,
-    humanRepliedAt: null,
-    endedAt: now,
-    endReason: end,
-    nextReviewAt: null,
-  };
+/** Falha de um item: registra e adia a revisão, sem travar a fila da org nem os demais itens. */
+async function failItem(db: RawDb, now: Date, org: ShadowOrg, ep: OpenEpisodeRow | null, err: unknown): Promise<void> {
+  log.warn(
+    { org: org.organizationId, err: err instanceof Error ? err.message : String(err) },
+    "[coverage-shadow] falha ao processar item; revisão adiada",
+  );
+  if (!ep) return;
+  try {
+    await deferEpisodeReview(db, ep.id, new Date(now.getTime() + 10 * MINUTE_MS));
+  } catch {
+    // Nada mais a fazer: o próximo tick tenta de novo.
+  }
 }
 
 async function finishEpisode(

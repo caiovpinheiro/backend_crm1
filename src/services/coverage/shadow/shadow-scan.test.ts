@@ -48,8 +48,10 @@ vi.mock("@/lib/realtime-events", () => ({
 vi.mock("@/lib/web-push", () => ({ sendWebPush: h.sends.sendWebPush }));
 
 import {
+  endReasonFor,
   evaluateEpisode,
   fieldsOfEpisode,
+  lastWindowOpenStart,
   nextReviewFor,
   ownerKindOf,
   pickShadowOrgs,
@@ -320,6 +322,21 @@ describe("peças puras", () => {
       expect(r.fields.dueAt!.getTime()).toBe(ago(40).getTime() + 30 * MIN);
     });
 
+    it("when=business: dueAt e decisão usam o mesmo início de relógio (abertura da janela), não a âncora", () => {
+      const c = cfg({ rules: [{ id: "r1", when: "business", owners: ["person"], notifyCustomer: { enabled: true } }] });
+      const openedAt = ago(5);
+      const base = { config: c, anchorAt: ago(600), state: state({ anchorAt: ago(600), lastInboundAt: ago(10) }), windowOpenSince: () => openedAt };
+      const early = evaluateEpisode(input(base));
+      expect(early.fields).toMatchObject({ outcome: "blocked", blockReason: "wait_not_elapsed" });
+      expect(early.fields.dueAt!.getTime()).toBe(openedAt.getTime() + 30 * MIN);
+      const late = evaluateEpisode(input({ ...base, now: new Date(NOW.getTime() + 26 * MIN) }));
+      expect(late.fields.outcome).toBe("would_act");
+      expect(late.fields.dueAt!.getTime()).toBe(openedAt.getTime() + 30 * MIN);
+      // Sem calendário: relógio da âncora, como antes.
+      const none = evaluateEpisode(input({ ...base, windowOpenSince: undefined }));
+      expect(none.fields.dueAt!.getTime()).toBe(ago(600).getTime() + 30 * MIN);
+    });
+
     it("kill switch vira ação descartada, não envio", () => {
       const r = evaluateEpisode(input({ proactiveSendsStopped: true }));
       expect(r.fields.plannedActions).toEqual(["alert_owner"]);
@@ -384,5 +401,44 @@ describe("peças puras", () => {
       lastInboundSeenAt: ago(35), firstActAt: ago(9), evaluations: 3,
     };
     expect(fieldsOfEpisode(ep)).toMatchObject({ outcome: "control", arm: "control", holdoutBucket: 12, ruleId: "r1", priorOutboundOrigin: "automation", endedAt: null });
+  });
+});
+
+describe("lastWindowOpenStart (início da janela da regra)", () => {
+  const T = (iso: string) => new Date(iso);
+  // Expediente sintético: aberto das 11:00Z às 22:00Z, todo dia.
+  const open = (d: Date) => d.getUTCHours() >= 11 && d.getUTCHours() < 22;
+
+  it("business, aberto agora: abertura de hoje", () => {
+    expect(lastWindowOpenStart(T("2026-12-10T15:07:00Z"), "business", open)!.toISOString()).toBe("2026-12-10T11:00:00.000Z");
+  });
+  it("business, fechado agora: abertura mais recente (ontem)", () => {
+    expect(lastWindowOpenStart(T("2026-12-10T05:00:00Z"), "business", open)!.toISOString()).toBe("2026-12-09T11:00:00.000Z");
+  });
+  it("outside, fechado agora: fechamento mais recente", () => {
+    expect(lastWindowOpenStart(T("2026-12-10T05:00:00Z"), "outside", open)!.toISOString()).toBe("2026-12-09T22:00:00.000Z");
+  });
+  it("always e calendário desconhecido: null (relógio da âncora)", () => {
+    expect(lastWindowOpenStart(T("2026-12-10T15:00:00Z"), "always", open)).toBeNull();
+    expect(lastWindowOpenStart(T("2026-12-10T15:00:00Z"), "business", () => null)).toBeNull();
+  });
+  it("janela aberta o tempo todo: devolve um instante antigo (nunca depois da âncora)", () => {
+    const r = lastWindowOpenStart(T("2026-12-10T15:00:00Z"), "business", () => true)!;
+    expect(r.getTime()).toBeLessThan(T("2026-12-10T15:00:00Z").getTime() - 7 * 24 * 60 * MIN);
+  });
+});
+
+describe("endReasonFor (encerramento do episódio aberto)", () => {
+  const ep = { lastInboundSeenAt: ago(40) };
+  const DAY = 24 * 60 * MIN;
+  it("respondeu e fechou entre revisões: human_replied (a resposta vem primeiro)", () => {
+    expect(endReasonFor({ status: "RESOLVED", humanOutAfterEpisodeAnchorAt: ago(3), lastInboundAt: ago(40) }, ep, NOW, DAY)).toBe("human_replied");
+  });
+  it("fechou sem resposta humana: conversation_closed", () => {
+    expect(endReasonFor({ status: "RESOLVED", humanOutAfterEpisodeAnchorAt: null, lastInboundAt: ago(40) }, ep, NOW, DAY)).toBe("conversation_closed");
+  });
+  it("cliente calado por mais que a janela: expired; escrevendo ainda: segue aberto mesmo com âncora velha", () => {
+    expect(endReasonFor({ status: "OPEN", humanOutAfterEpisodeAnchorAt: null, lastInboundAt: ago(26 * 60) }, ep, NOW, DAY)).toBe("expired");
+    expect(endReasonFor({ status: "OPEN", humanOutAfterEpisodeAnchorAt: null, lastInboundAt: ago(10) }, ep, NOW, DAY)).toBeNull();
   });
 });

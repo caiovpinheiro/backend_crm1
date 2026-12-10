@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS "conversation_coverage_episodes" (
   "conversationId" TEXT NOT NULL,
   "anchorMessageId" TEXT NOT NULL,
   "anchorAt" TIMESTAMP(3) NOT NULL,
+  "cycle" INTEGER NOT NULL DEFAULT 0,
   "departmentId" TEXT,
   "channelId" TEXT,
   "ownerKind" TEXT NOT NULL,
@@ -59,8 +60,12 @@ CREATE TABLE IF NOT EXISTS "conversation_coverage_episodes" (
   CONSTRAINT "conversation_coverage_episodes_pkey" PRIMARY KEY ("id")
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS "coverage_episodes_conv_anchor_key"
-  ON "conversation_coverage_episodes"("conversationId", "anchorMessageId");
+-- Reaplicação sobre a versão anterior desta migração (sem "cycle"): idempotente.
+ALTER TABLE "conversation_coverage_episodes" ADD COLUMN IF NOT EXISTS "cycle" INTEGER NOT NULL DEFAULT 0;
+DROP INDEX IF EXISTS "coverage_episodes_conv_anchor_key";
+-- Um episódio por conversa+âncora+ciclo; novo ciclo só depois de `expired`.
+CREATE UNIQUE INDEX IF NOT EXISTS "coverage_episodes_conv_anchor_cycle_key"
+  ON "conversation_coverage_episodes"("conversationId", "anchorMessageId", "cycle");
 CREATE INDEX IF NOT EXISTS "conversation_coverage_episodes_organizationId_createdAt_idx"
   ON "conversation_coverage_episodes"("organizationId", "createdAt");
 CREATE INDEX IF NOT EXISTS "conversation_coverage_episodes_createdAt_idx"

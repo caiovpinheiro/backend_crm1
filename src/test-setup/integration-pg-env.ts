@@ -22,6 +22,7 @@ export const SYNTHETIC_DB_GATES = [
   "OWNERSHIP_SYNTHETIC_DB",
   "CROSSORG_SYNTHETIC_DB",
   "RETORNO_HUMANO_SYNTHETIC_DB",
+  "COVERAGE_SYNTHETIC_DB",
 ] as const;
 
 export function isIntegrationPgSafeUrl(url: string | undefined): boolean {

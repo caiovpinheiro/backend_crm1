@@ -8,23 +8,23 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 527 | 95 |
+| `src/` inteiro | 528 | 95 |
 | Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 252 | 26 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
 | org_no_texto | 284 | 113 |
-| sem_org_no_texto | 124 | 76 |
+| sem_org_no_texto | 125 | 76 |
 | catalogo_ou_ddl | 119 | 63 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 527 |
+| cru | 528 |
 
 | Método | Chamadas |
 |---|---|
 | $queryRaw | 173 |
-| $executeRawUnsafe | 161 |
+| $executeRawUnsafe | 162 |
 | $queryRawUnsafe | 153 |
 | $executeRaw | 40 |
 
@@ -34,9 +34,9 @@ Uma consulta pode ter mais de uma fonte, então a soma passa do total. `outro` =
 
 | Fonte (heurística) | `src/` | Motor |
 |---|---|---|
-| parametro | 67 | 49 |
+| parametro | 68 | 49 |
 | outro | 64 | 35 |
-| constante | 23 | 14 |
+| constante | 24 | 14 |
 | derivado_de_consulta | 15 | 11 |
 | contexto | 14 | 11 |
 | gerado | 9 | 9 |
@@ -84,6 +84,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/coverage/shadow/shadow-sql.ts` | `bumpEndedEpisodeSeen` | cru | `?` | UPDATE só da tabela de episódios, por conversa+âncora do próprio lote da org do laço. |
 | `src/services/coverage/shadow/shadow-sql.ts` | `countEpisodesTodayByConversation` | cru | `?` | conta episódios por conversa do lote já filtrado por org; só leitura da tabela de episódios. |
 | `src/services/coverage/shadow/shadow-sql.ts` | `countEpisodesTodayForOrg` | cru | `?` | conta episódios da org do laço ($1 = organizationId); só leitura da tabela de episódios. |
+| `src/services/coverage/shadow/shadow-sql.ts` | `deferEpisodeReview` | cru | `?` | UPDATE só da tabela de episódios, por id do episódio já lido da org do laço. |
 | `src/services/coverage/shadow/shadow-sql.ts` | `episodesTableReady` | cru | — | catálogo do Postgres (to_regclass), sem dado de tenant. |
 | `src/services/coverage/shadow/shadow-sql.ts` | `insertEpisode` | cru | `?` | INSERT só na tabela de episódios; organizationId vem do laço da org habilitada. |
 | `src/services/coverage/shadow/shadow-sql.ts` | `listDiscoveryCandidates` | cru | `?`, `ai_simple_conversation_states`, `conversations`, `messages`, `users` | varredura do worker, uma org por vez ($1 = organizationId do laço); só leitura, devolve ids. |
@@ -168,7 +169,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/contact-source-options.ts` | 2 | 2 | 0 | 0 |  |
 | `src/services/contacts.ts` | 6 | 5 | 1 | 0 |  |
 | `src/services/conversations.ts` | 7 | 3 | 4 | 0 |  |
-| `src/services/coverage/shadow/shadow-sql.ts` | 10 | 4 | 5 | 1 |  |
+| `src/services/coverage/shadow/shadow-sql.ts` | 11 | 4 | 6 | 1 |  |
 | `src/services/custom-fields.ts` | 21 | 18 | 2 | 1 |  |
 | `src/services/dashboard-me.ts` | 3 | 3 | 0 | 0 |  |
 | `src/services/dashboard-v2.ts` | 11 | 11 | 0 | 0 |  |
@@ -315,6 +316,7 @@ Motor primeiro (G1 e G2), depois o resto. A linha atual está em `raw-sql-except
 | `src/services/conversations.ts` | `findCollapsedConversationPage` | OTHER | (SQL dinâmico) |  | outro |
 | `src/services/coverage/shadow/shadow-sql.ts` | `bumpEndedEpisodeSeen` | UPDATE | `?` |  | constante, parametro |
 | `src/services/coverage/shadow/shadow-sql.ts` | `countEpisodesTodayByConversation` | SELECT | `?` |  | constante, parametro |
+| `src/services/coverage/shadow/shadow-sql.ts` | `deferEpisodeReview` | UPDATE | `?` |  | constante, parametro |
 | `src/services/coverage/shadow/shadow-sql.ts` | `insertEpisode` | INSERT | `?` |  | constante, contexto, derivado_de_consulta, outro |
 | `src/services/coverage/shadow/shadow-sql.ts` | `updateOpenEpisode` | UPDATE | `?` |  | constante, derivado_de_consulta, outro, parametro |
 | `src/services/custom-fields.ts` | `getContactCustomFieldValuesRaw` | SELECT | `custom_fields` |  | — |

@@ -5,8 +5,8 @@
  *   - DATABASE_URL em localhost/127.0.0.1/::1 (nunca host gerenciado);
  *   - nome do banco terminado em `_test`;
  *   - COVERAGE_SYNTHETIC_DB=1.
- * Sem isso, skip (e skip não é validação). No CI roda em
- * `.github/workflows/coverage-integration.yml`, com Postgres efêmero.
+ * Sem isso, skip (e skip não é validação). No CI roda (com INTEGRATION_PG=1, que liga COVERAGE_SYNTHETIC_DB) em
+ * `.github/workflows/integration-postgres.yml`, com Postgres efêmero.
  *
  * Preparação local (uma vez):
  *   createdb -h localhost crm_cobertura_test
@@ -409,6 +409,97 @@ describe.skipIf(!LOCAL)("cobertura em sombra (Postgres local de teste)", () => {
     expect(rows[1]).toMatchObject({ outcome: "blocked", blockReason: "conversation_daily_cap" });
   });
 
+  it("responde e fecha entre duas revisões: fica human_replied com humanRepliedAt (não conversation_closed)", async () => {
+    const c = await mkOrg({});
+    const conv = await mkConv(c, { inboundAgo: 40 });
+    await tick();
+    await humanOut(c, conv.id, -3);
+    await db.conversation.update({ where: { id: conv.id }, data: { status: "RESOLVED" } });
+    await tick(new Date(NOW.getTime() + 6 * MIN));
+    const [e] = await episodes(conv.id);
+    expect(e).toMatchObject({ endReason: "human_replied", outcome: "would_act" });
+    expect(e!.humanRepliedAt!.toISOString()).toBe(new Date(NOW.getTime() + 3 * MIN).toISOString());
+  });
+
+  it("fecha sem resposta humana: conversation_closed, sem humanRepliedAt", async () => {
+    const c = await mkOrg({});
+    const conv = await mkConv(c, { inboundAgo: 40 });
+    await tick();
+    await db.conversation.update({ where: { id: conv.id }, data: { status: "RESOLVED" } });
+    await tick(new Date(NOW.getTime() + 6 * MIN));
+    const [e] = await episodes(conv.id);
+    expect(e).toMatchObject({ endReason: "conversation_closed", humanRepliedAt: null });
+  });
+
+  it("when=business: o relógio corre da abertura do expediente (dueAt = abertura + X), não da âncora", async () => {
+    const c = await mkOrg({ rules: [baseRule({ when: "business" })] });
+    const conv = await mkConv(c, { inboundAgo: 600 }); // mensagem de madrugada
+    const openedAt = ago(5); // expediente abriu há 5 min
+    const isOpen = (d: Date) => d.getTime() >= openedAt.getTime();
+    const run = (at: Date) => scan.processHumanWaitCoverage(at, { businessOpen: isOpen });
+    await run(NOW);
+    let [e] = await episodes(conv.id);
+    expect(e).toMatchObject({ outcome: "blocked", blockReason: "wait_not_elapsed" });
+    expect(e!.dueAt!.toISOString()).toBe(new Date(openedAt.getTime() + 30 * MIN).toISOString());
+    await run(new Date(NOW.getTime() + 24 * MIN)); // 29 min depois da abertura
+    [e] = await episodes(conv.id);
+    expect(e!.outcome).toBe("blocked");
+    await run(new Date(NOW.getTime() + 26 * MIN)); // 31 min depois da abertura
+    [e] = await episodes(conv.id);
+    expect(e).toMatchObject({ outcome: "would_act" });
+    expect(e!.dueAt!.toISOString()).toBe(new Date(openedAt.getTime() + 30 * MIN).toISOString());
+  });
+
+  it("espera de mais de 24 h com o cliente insistindo: a sombra avalia pela regra pura (não vira anchor_expired)", async () => {
+    const c = await mkOrg({});
+    const conv = await mkConv(c, { inboundAgo: 30 * 60 }); // âncora há 30 h
+    await db.message.create({
+      data: { organizationId: c.orgId, conversationId: conv.id, direction: "in", content: "insistencia sintetica", messageType: "text", createdAt: ago(45), sendStatus: "sent" } as never,
+    });
+    await db.conversation.update({ where: { id: conv.id }, data: { lastInboundAt: ago(45) } });
+    await tick();
+    const [e] = await episodes(conv.id);
+    expect(e).toMatchObject({ outcome: "would_act", cycle: 0, endReason: null, anchorMessageId: conv.anchorId });
+    expect(e!.firstActAt!.getTime() - e!.anchorAt.getTime()).toBeGreaterThan(24 * 60 * MIN);
+  });
+
+  it("cliente volta depois de um episódio vencido: novo episódio da mesma âncora (cycle 1), sem duplicar em passadas repetidas", async () => {
+    const c = await mkOrg({});
+    const conv = await mkConv(c, { inboundAgo: 40 });
+    await tick();
+    const later = new Date(NOW.getTime() + 26 * 60 * MIN);
+    await tick(later); // cliente calado por mais de 24 h: expira
+    let rows = await episodes(conv.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ endReason: "expired", cycle: 0 });
+    // Cliente escreve de novo (ainda sem humano): nova mensagem 40 min antes do 'later'.
+    const again = new Date(later.getTime() - 40 * MIN);
+    await db.message.create({
+      data: { organizationId: c.orgId, conversationId: conv.id, direction: "in", content: "volta sintetica", messageType: "text", createdAt: again, sendStatus: "sent" } as never,
+    });
+    await db.conversation.update({ where: { id: conv.id }, data: { lastInboundAt: again } });
+    await tick(later);
+    await tick(later);
+    await Promise.all([tick(later), tick(later), tick(later)]);
+    rows = await episodes(conv.id);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toMatchObject({ cycle: 1, outcome: "would_act", endedAt: null, anchorMessageId: conv.anchorId });
+  });
+
+  it("mudar holdoutPercent no meio do episódio não troca o grupo já registrado", async () => {
+    const c = await mkOrg({ holdoutPercent: 0 });
+    const conv = await mkConv(c, { inboundAgo: 40 });
+    await tick();
+    const setting = await db.organizationSetting.findFirst({ where: { organizationId: c.orgId, key: "conversation.humanWaitCoverage" } });
+    await db.organizationSetting.update({
+      where: { id: setting!.id },
+      data: { value: JSON.stringify({ ...JSON.parse(setting!.value), holdoutPercent: 100, revision: 8 }) },
+    });
+    await tick(new Date(NOW.getTime() + 2 * MIN));
+    const [e] = await episodes(conv.id);
+    expect(e).toMatchObject({ arm: "treatment", outcome: "would_act", endedAt: null });
+  });
+
   it("excluir a conversa apaga os episódios (cascata)", async () => {
     const c = await mkOrg({});
     const conv = await mkConv(c, { inboundAgo: 45 });
@@ -439,10 +530,10 @@ describe.skipIf(!LOCAL)("cobertura em sombra (Postgres local de teste)", () => {
     const slow = await mkConv(c, { inboundAgo: 40, departmentId: dep.id });
     const never = await mkConv(c, { inboundAgo: 40, departmentId: dep.id });
     await tick();
-    // dueAt = NOW - 10 min. quick: humano 2 min depois do gatilho; slow: 20 min depois.
-    await humanOut(c, quick.id, 8);
-    await humanOut(c, slow.id, -10);
-    await tick(new Date(NOW.getTime() + 11 * MIN));
+    // Colisão mede a partir de firstActAt (o tick em NOW). quick: humano 2 min depois; slow: 20 min depois.
+    await humanOut(c, quick.id, -2);
+    await humanOut(c, slow.id, -20);
+    await tick(new Date(NOW.getTime() + 25 * MIN));
     void never;
 
     const raw = readFileSync(path.resolve(__dirname, "../../../../scripts/reports/cobertura-sombra.sql"), "utf8");

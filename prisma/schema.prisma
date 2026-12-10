@@ -7592,6 +7592,8 @@ model ConversationCoverageEpisode {
   /// Primeira mensagem do cliente depois da última saída humana (id, sem texto).
   anchorMessageId     String
   anchorAt            DateTime
+  /// 0 = primeiro episódio da âncora; +1 a cada novo episódio depois de `expired`.
+  cycle               Int          @default(0)
   departmentId        String?
   channelId           String?
   ownerKind           String
@@ -7623,7 +7625,7 @@ model ConversationCoverageEpisode {
   createdAt           DateTime     @default(now())
   updatedAt           DateTime     @updatedAt
 
-  @@unique([conversationId, anchorMessageId], map: "coverage_episodes_conv_anchor_key")
+  @@unique([conversationId, anchorMessageId, cycle], map: "coverage_episodes_conv_anchor_cycle_key")
   @@index([organizationId, createdAt])
   @@index([createdAt])
   @@map("conversation_coverage_episodes")

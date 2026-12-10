@@ -49,7 +49,7 @@ export type DiscoveryScope = {
  * Conversas ainda SEM episódio aberto, com mensagem do cliente esperando há
  * pelo menos a menor espera. Índices: `conversations_open_lastInboundAt_idx`
  * (org, lastInboundAt) parcial em OPEN; `messages (conversationId, authorType,
- * createdAt)` para a resposta humana; `coverage_episodes_conv_anchor_key`
+ * createdAt)` para a resposta humana; `coverage_episodes_conv_anchor_cycle_key`
  * (prefixo conversationId) para o anti-join.
  */
 export async function listDiscoveryCandidates(db: RawDb, now: Date, s: DiscoveryScope): Promise<string[]> {
@@ -363,7 +363,14 @@ function fieldPlaceholder(col: string, n: number): string {
   return `$${n}`;
 }
 
-/** Insere o episódio; `false` se a conversa+âncora já tinha linha (corrida entre réplicas). */
+const INT_COLUMNS = new Set<string>(["configRevision", "holdoutBucket", "pendingInboundCount", "waitMinutes"]);
+
+/**
+ * Insere o episódio; `false` se já há episódio ativo para a conversa+âncora
+ * (corrida entre réplicas) ou se o encerrado já viu a última mensagem do
+ * cliente. Se o episódio anterior da mesma âncora acabou (`expired`) e o
+ * cliente escreveu de novo, entra um novo com `cycle` + 1.
+ */
 export async function insertEpisode(
   db: RawDb,
   now: Date,
@@ -376,18 +383,38 @@ export async function insertEpisode(
     ...FIELD_COLUMNS.map((c) => fieldParam(c, f[c])),
     now.toISOString(),
   ];
-  const ph = cols.map((c, i) =>
-    c === "anchorAt" || c === "updatedAt" ? `$${i + 1}::timestamp` : fieldPlaceholder(c, i + 1),
-  );
+  const ph = cols.map((c, i) => {
+    if (c === "anchorAt" || c === "updatedAt") return `$${i + 1}::timestamp`;
+    if (INT_COLUMNS.has(c)) return `$${i + 1}::int`;
+    if (ARRAY_COLUMNS.has(c) || DATE_COLUMNS.has(c)) return fieldPlaceholder(c, i + 1);
+    return `$${i + 1}::text`;
+  });
+  const seenIdx = cols.indexOf("lastInboundSeenAt") + 1;
   // raw-sql-revisado: INSERT só na tabela de episódios; organizationId vem do laço da org habilitada.
   const rows = await db.$queryRawUnsafe<Array<{ id: string }>>(
-    `INSERT INTO "${EPISODES_TABLE}" (${cols.map((c) => `"${c}"`).join(", ")})
-     VALUES (${ph.join(", ")})
-     ON CONFLICT ("conversationId", "anchorMessageId") DO NOTHING
+    `INSERT INTO "${EPISODES_TABLE}" (${cols.map((c) => `"${c}"`).join(", ")}, "cycle")
+     SELECT ${ph.join(", ")},
+            COALESCE((SELECT max(x."cycle") + 1 FROM "${EPISODES_TABLE}" x
+                       WHERE x."conversationId" = $3::text AND x."anchorMessageId" = $4::text), 0)
+      WHERE NOT EXISTS (
+        SELECT 1 FROM "${EPISODES_TABLE}" y
+         WHERE y."conversationId" = $3::text AND y."anchorMessageId" = $4::text
+           AND (y."endedAt" IS NULL OR y."lastInboundSeenAt" >= $${seenIdx}::timestamp))
+     ON CONFLICT ("conversationId", "anchorMessageId", "cycle") DO NOTHING
      RETURNING "id"`,
     ...params,
   );
   return rows.length > 0;
+}
+
+/** Adia a próxima revisão de um episódio aberto (item que falhou). */
+export async function deferEpisodeReview(db: RawDb, id: string, at: Date): Promise<number> {
+  // raw-sql-revisado: UPDATE só da tabela de episódios, por id do episódio já lido da org do laço.
+  return db.$executeRawUnsafe(
+    `UPDATE "${EPISODES_TABLE}" SET "nextReviewAt" = $2::timestamp WHERE "id" = $1 AND "endedAt" IS NULL`,
+    id,
+    at.toISOString(),
+  );
 }
 
 /** Atualiza só episódio ainda aberto (nunca reabre um encerrado). */
@@ -415,7 +442,7 @@ export async function bumpEndedEpisodeSeen(
   return db.$executeRawUnsafe(
     `UPDATE "${EPISODES_TABLE}"
         SET "lastInboundSeenAt" = GREATEST("lastInboundSeenAt", $3::timestamp)
-      WHERE "conversationId" = $1 AND "anchorMessageId" = $2`,
+      WHERE "conversationId" = $1 AND "anchorMessageId" = $2 AND "endedAt" IS NOT NULL`,
     conversationId,
     anchorMessageId,
     seenAt.toISOString(),

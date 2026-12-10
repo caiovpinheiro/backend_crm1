@@ -235,6 +235,21 @@ const nope = (
 // Decisão
 // ---------------------------------------------------------------------------
 
+/**
+ * Início do relógio de X e X2: o MAIS RECENTE entre a âncora e a abertura da
+ * janela da regra (`windowOpenSince`). Fonte única: a regra e a varredura em
+ * sombra calculam o vencimento (`dueAt`) por aqui.
+ */
+export function coverageClockStart(
+  when: CoverageRule["when"],
+  anchorAt: Date,
+  windowOpenSince: Date | null | undefined,
+): Date {
+  return when !== "always" && windowOpenSince && windowOpenSince.getTime() > anchorAt.getTime()
+    ? windowOpenSince
+    : anchorAt;
+}
+
 export function decideHumanWaitCoverage(
   config: HumanWaitCoverageConfig,
   state: CoverageConversationState,
@@ -275,10 +290,7 @@ export function decideHumanWaitCoverage(
   }
 
   // O relógio só corre dentro da janela em que a regra vale (ver `windowOpenSince`).
-  const clockStart =
-    rule.when !== "always" && state.windowOpenSince && state.windowOpenSince.getTime() > state.anchorAt.getTime()
-      ? state.windowOpenSince
-      : state.anchorAt;
+  const clockStart = coverageClockStart(rule.when, state.anchorAt, state.windowOpenSince);
   const dueAt = new Date(clockStart.getTime() + rule.waitMinutes * MINUTE_MS);
   if (now.getTime() < dueAt.getTime()) return nope("wait_not_elapsed", rid, dueAt);
 

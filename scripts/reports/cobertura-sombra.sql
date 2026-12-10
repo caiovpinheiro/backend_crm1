@@ -11,9 +11,16 @@
 --     blocked = a regra bloqueou (motivo em `block_reason`; mede falso positivo).
 --   - `would_*`: ações que teriam sido tomadas (nada foi enviado).
 --   - Colisão: a pessoa respondeu ATÉ 3 / 30 min depois do instante em que a
---     cobertura agiria (`dueAt` = âncora + espera da regra). É o que teria virado
---     resposta dupla. Só vale para episódios já encerrados por resposta humana
---     (episódio ainda aberto não entra em `human_replied`).
+--     sombra teria agido (`firstActAt`: quando o episódio virou would_act ou
+--     control, já com expediente, bloqueios e relógio da janela aplicados; NÃO é
+--     `dueAt`, que é só âncora/abertura da janela + X). É o que teria virado
+--     resposta dupla. Só vale para episódios já encerrados por resposta humana;
+--     resposta antes de `firstActAt` não conta como colisão.
+--   - `human_replied`: a resposta humana fica registrada mesmo se a conversa foi
+--     fechada logo depois (o motivo de fim prioriza a resposta).
+--   - `reincidence`: episódios com `cycle` > 0 (cliente voltou a escrever depois
+--     de um episódio vencido da mesma âncora). `waiting_over_24h`: a sombra agiria
+--     com a âncora já com mais de 24 h (espera longa, cliente insistindo).
 --   - `prior_*`: origem da última saída antes da âncora (robô, IA, pessoa, nenhuma).
 --     Mede o "falso positivo pós-automação".
 WITH params AS (
@@ -32,14 +39,17 @@ SELECT e."organizationId"                                   AS organization_id,
        count(*) FILTER (WHERE 'alert_supervisor' = ANY (e."plannedActions"))::int  AS would_alert_supervisor,
        count(*) FILTER (WHERE e."endedAt" IS NULL)::int                            AS still_open,
        count(*) FILTER (WHERE e."humanRepliedAt" IS NOT NULL)::int                 AS human_replied,
-       count(*) FILTER (WHERE e."outcome" <> 'blocked' AND e."humanRepliedAt" IS NOT NULL
-                          AND e."humanRepliedAt" - e."dueAt" <= interval '3 minutes')::int  AS human_within_3min,
-       count(*) FILTER (WHERE e."outcome" <> 'blocked' AND e."humanRepliedAt" IS NOT NULL
-                          AND e."humanRepliedAt" - e."dueAt" <= interval '30 minutes')::int AS human_within_30min,
+       count(*) FILTER (WHERE e."outcome" <> 'blocked' AND e."humanRepliedAt" >= e."firstActAt"
+                          AND e."humanRepliedAt" - e."firstActAt" <= interval '3 minutes')::int  AS human_within_3min,
+       count(*) FILTER (WHERE e."outcome" <> 'blocked' AND e."humanRepliedAt" >= e."firstActAt"
+                          AND e."humanRepliedAt" - e."firstActAt" <= interval '30 minutes')::int AS human_within_30min,
        round((percentile_cont(0.5) WITHIN GROUP (
-         ORDER BY extract(epoch FROM (e."humanRepliedAt" - e."dueAt")) / 60.0
-       ) FILTER (WHERE e."outcome" <> 'blocked' AND e."humanRepliedAt" IS NOT NULL))::numeric, 1)
-                                                            AS median_minutes_to_human_after_due,
+         ORDER BY extract(epoch FROM (e."humanRepliedAt" - e."firstActAt")) / 60.0
+       ) FILTER (WHERE e."outcome" <> 'blocked' AND e."humanRepliedAt" >= e."firstActAt"))::numeric, 1)
+                                                            AS median_minutes_to_human_after_act,
+       count(*) FILTER (WHERE e."cycle" > 0)::int                                  AS reincidence,
+       count(*) FILTER (WHERE e."outcome" <> 'blocked'
+                          AND e."firstActAt" - e."anchorAt" > interval '24 hours')::int AS waiting_over_24h,
        count(*) FILTER (WHERE e."priorOutboundOrigin" = 'automation')::int AS prior_automation,
        count(*) FILTER (WHERE e."priorOutboundOrigin" = 'ai')::int         AS prior_ai,
        count(*) FILTER (WHERE e."priorOutboundOrigin" = 'human')::int      AS prior_human,

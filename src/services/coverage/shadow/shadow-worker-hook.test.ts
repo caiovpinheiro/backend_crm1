@@ -34,6 +34,8 @@ describe("tickOnce x cobertura (sombra)", () => {
     expect(w.idle).toHaveBeenCalledTimes(1);
     expect(w.agenda).toHaveBeenCalledTimes(1);
     expect(w.stuck).toHaveBeenCalledTimes(1);
+    // A cobertura roda DEPOIS da rede de segurança: um atraso dela não atrasa a distribuição.
+    expect(w.stuck.mock.invocationCallOrder[0]!).toBeLessThan(w.cover.mock.invocationCallOrder[0]!);
   });
 
   it("AI_HUMAN_WAIT_COVERAGE_WORKER=0 desliga só a cobertura", async () => {
