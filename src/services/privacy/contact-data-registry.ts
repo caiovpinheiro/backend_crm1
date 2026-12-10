@@ -155,6 +155,16 @@ export const CONTACT_DATA_REGISTRY: readonly RegistryEntry[] = [
     }),
   ),
   {
+    table: "conversation_coverage_episodes",
+    origin: "prisma",
+    category: "com_fk",
+    keys: { conversationId: "cascade" },
+    dataClass: "operacional",
+    deletion: "cascata",
+    retention: { column: "createdAt", days: 120, status: "declarado" },
+    note: "Cobertura de espera humana (sombra): só ids, contadores e códigos; nunca texto de cliente. Retenção padrão de 120 dias, configurável por DB_RETENTION_COVERAGE_EPISODES_DAYS.",
+  },
+  {
     table: "automation_session_expiry_claims",
     origin: "prisma",
     category: "com_fk",
