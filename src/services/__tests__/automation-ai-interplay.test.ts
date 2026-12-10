@@ -328,6 +328,7 @@ describe("Aguardar documento x IA", () => {
     // Hoje: handled+replied. Se a política mudar para "não consumir", ajustar aqui.
     expect(out.handled).toBe(true);
     expect(out.replied).toBe(true);
+    expect(out.keptSilent).toBe(true);
     expect(h.ctx.update).not.toHaveBeenCalled();
   });
 });

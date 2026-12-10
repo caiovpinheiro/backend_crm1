@@ -658,12 +658,11 @@ describe("motivo gravado em ai_inbound_skips", () => {
     expect(mocks.recordSkip).not.toHaveBeenCalled();
   });
 
-  it("fluxo aguardando resposta grava com a contagem de contextos", async () => {
+  it("fluxo aguardando resposta é provisório: não grava (o handler decide pelo desfecho do salesbot)", async () => {
     mocks.activeContexts.mockResolvedValue([{ id: "x" }]);
-    await ensureInboundAiAttendance({ conversationId: "conv-1", contactId: "ct-1", messageId: "m-1" });
+    const r = await ensureInboundAiAttendance({ conversationId: "conv-1", contactId: "ct-1", messageId: "m-1" });
     await flush();
-    expect(mocks.recordSkip).toHaveBeenCalledWith(expect.objectContaining({
-      messageId: "m-1", reason: "first_attendance_skip_automation_waiting", detail: { contexts: 1 },
-    }));
+    expect(r).toBeNull();
+    expect(mocks.recordSkip).not.toHaveBeenCalled();
   });
 });

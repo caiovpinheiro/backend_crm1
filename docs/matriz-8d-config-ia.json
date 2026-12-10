@@ -17148,6 +17148,7 @@
     "src/lib/background-mode.test.ts",
     "src/lib/cache/message-versions.test.ts",
     "src/lib/mcp/mcp-logs.integration.test.ts",
+    "src/lib/meta-webhook/__tests__/ai-automation-routing.test.ts",
     "src/lib/meta-whatsapp/__tests__/client-template-graph-lookup.test.ts",
     "src/lib/meta-whatsapp/client-proactive-guard.test.ts",
     "src/lib/phone.test.ts",
