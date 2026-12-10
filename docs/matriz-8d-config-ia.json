@@ -4117,6 +4117,7 @@
     "src/services/ai-v2/actions-report.ts",
     "src/services/ai-v2/agenda.ts",
     "src/services/ai-v2/diagnose.ts",
+    "src/services/ai-v2/dispatch.ts",
     "src/services/ai-v2/engine.ts",
     "src/services/ai-v2/inactivity.ts",
     "src/services/ai-v2/llm.ts",

@@ -27,6 +27,8 @@ export type DispatchMeta = {
   templateConfigId: string | null;
   origin: DispatchOrigin;
   sentAt: Date;
+  /** Nome lido da linha só quando ela é um modelo de verdade (tipo "template"); nunca de texto livre. */
+  nameFromRow: string | null;
 };
 
 export type CampaignDispatchContext = {
@@ -270,6 +272,16 @@ function isDispatchRow(m: Pick<OutRow, "messageType" | "templateConfigId" | "sen
   );
 }
 
+/** Linha de modelo de verdade, sem olhar o texto (texto livre com "Nome: x" não conta). */
+function isStrictDispatchRow(m: Pick<OutRow, "messageType" | "templateConfigId" | "senderName">): boolean {
+  return m.messageType === "template" || !!m.templateConfigId || /^Campanha:/i.test(m.senderName ?? "");
+}
+
+/** Nome do modelo lido do conteúdo, só de linha tipo "template". */
+function trustedNameFromRow(m: Pick<OutRow, "messageType" | "content">): string | null {
+  return m.messageType === "template" ? parseNameFromContent(m.content ?? "") : null;
+}
+
 export function dispatchOriginOf(m: Pick<OutRow, "senderName" | "authorType" | "aiAgentUserId">): DispatchOrigin {
   if (/^Campanha:/i.test(m.senderName ?? "")) return "campaign";
   if (m.aiAgentUserId) return "agent";
@@ -292,6 +304,7 @@ function metaOf(m: OutRow, source: DispatchMeta["source"]): DispatchMeta {
     templateConfigId: m.templateConfigId,
     origin: dispatchOriginOf(m),
     sentAt: m.createdAt,
+    nameFromRow: trustedNameFromRow(m),
   };
 }
 
@@ -320,8 +333,8 @@ export async function findReplyTargetDispatch(
     where: { id: replyToMessageId, conversationId, direction: "out" },
     select: OUT_SELECT,
   })) as OutRow | null;
-  if (!row || !isDispatchRow(row)) return null;
-  return { row, templateName: parseNameFromContent(row.content ?? "") };
+  if (!row || !isStrictDispatchRow(row)) return null;
+  return { row, templateName: trustedNameFromRow(row) };
 }
 
 export async function loadLastCampaignDispatchContext(

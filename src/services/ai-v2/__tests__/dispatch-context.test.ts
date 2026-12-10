@@ -134,6 +134,29 @@ describe("disparo pela mensagem respondida (reply_to_first)", () => {
     expect(r.fact.source).toBe("last_template");
   });
 
+  it("texto livre da IA citado com linha de rótulo não vira disparo nem guarda nome de pessoa", async () => {
+    seed({ inbound: [{ replyToId: "msg-txt", messageType: "text" }] });
+    db.message.findFirst.mockResolvedValueOnce({
+      id: "msg-txt", content: "Confere seus dados?\nNome: Fulano de Tal", messageType: "text", templateConfigId: null,
+      senderName: "Assistente", createdAt: T0, authorType: "bot", aiAgentUserId: "ag-1",
+    });
+    const r = await resolveTurnDispatch(cfg({ dispatch: { resolveBy: "reply_to_first" } }), { conversationId: CONV, messageIds: ["in-1"] });
+    expect(r.fact.replyToDispatch).toBe(false);
+    expect(r.replyToTemplate).toBeNull();
+    expect(JSON.stringify(r.fact)).not.toContain("Fulano");
+  });
+
+  it("última busca com texto livre de rótulo não grava o nome da linha no fato", async () => {
+    const txt = row({ id: "msg-t", messageType: "text", senderName: "Assistente", templateConfigId: null, content: "Nome: Fulano de Tal" });
+    db.message.findMany.mockImplementation(async (args: { where: Record<string, unknown> }) =>
+      (args.where as { direction?: string }).direction === "in" ? [] : [txt]);
+    db.whatsAppTemplateConfig.findUnique.mockResolvedValue(null);
+    db.whatsAppTemplateConfig.findFirst.mockResolvedValue(null);
+    db.messageTemplate.findFirst.mockResolvedValue(null);
+    const r = await resolveTurnDispatch(cfg(), { conversationId: CONV, messageIds: ["in-1"] });
+    expect(JSON.stringify(r.fact)).not.toContain("Fulano");
+  });
+
   it("o modelo respondido sem corpo achado: cai na busca de sempre; o fato diz que o corpo do respondido não foi achado quando nada serve", async () => {
     const a = row({ id: "msg-a" });
     db.message.findMany.mockImplementation(async (args: { where: Record<string, unknown> }) =>

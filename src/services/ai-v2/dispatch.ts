@@ -125,7 +125,7 @@ async function computeTurnDispatch(config: V2AgentConfig, input: DispatchInput, 
     let replyToTemplate: TurnDispatch["replyToTemplate"] = null;
     if (target) {
       fact.replyToDispatch = true;
-      const name = target.templateName ?? (await templateNameOf(target.row.templateConfigId));
+      const name = (await templateNameOf(target.row.templateConfigId)) ?? target.templateName;
       replyToTemplate = { configId: target.row.templateConfigId, name };
     }
 
@@ -141,7 +141,7 @@ async function computeTurnDispatch(config: V2AgentConfig, input: DispatchInput, 
       fact.origin = context.meta.origin;
       fact.dispatchId = context.meta.messageId;
       fact.templateConfigId = context.meta.templateConfigId;
-      fact.templateName = context.templateName || null;
+      fact.templateName = (await templateNameOf(context.meta.templateConfigId)) ?? context.meta.nameFromRow;
       fact.bodyResolved = !!context.body;
       fact.minutesSinceDispatch = Math.max(0, Math.round((Date.now() - context.meta.sentAt.getTime()) / 60000));
     } else if (target) {
@@ -151,7 +151,7 @@ async function computeTurnDispatch(config: V2AgentConfig, input: DispatchInput, 
       fact.origin = dispatchOriginOf(target.row);
       fact.dispatchId = target.row.id;
       fact.templateConfigId = target.row.templateConfigId;
-      fact.templateName = target.templateName;
+      fact.templateName = replyToTemplate?.name ?? null;
       fact.bodyResolved = false;
       fact.minutesSinceDispatch = Math.max(0, Math.round((Date.now() - target.row.createdAt.getTime()) / 60000));
     }
