@@ -39,6 +39,8 @@ export type OutboundGuardScope = {
    * interno) e vence a declaração herdada.
    */
   declaredUnderProactive?: object | null;
+  /** Interno: escopo proativo vigente quando `sender` foi declarado (mesma regra, para o autor). */
+  senderDeclaredUnderProactive?: object | null;
 };
 
 const globalForScope = globalThis as unknown as { __outboundGuardScope?: AsyncLocalStorage<OutboundGuardScope> };
@@ -57,6 +59,10 @@ export function withOutboundGuardScope<T>(scope: OutboundGuardScope, fn: () => T
   if (scope.origin) {
     merged.declaredUnderProactive = currentProactiveSendScope() ?? null;
   }
+  // Autor: mesma regra do escopo mais interno. Declarar sender fixa o escopo
+  // proativo vigente; campaignTrigger interno sem novo autor derruba "human".
+  if (scope.sender) merged.senderDeclaredUnderProactive = currentProactiveSendScope() ?? null;
+  else if (scope.campaignTrigger && merged.sender === "human") merged.sender = "nonhuman";
   return scopeStorage.run(merged, async () => fn());
 }
 
@@ -66,8 +72,16 @@ export function outboundSenderMark(): OutboundSender {
 }
 
 export function resolveOutboundSender(): OutboundSender {
-  const declared = scopeStorage.getStore()?.sender;
-  if (declared) return declared;
+  const store = scopeStorage.getStore();
+  const declared = store?.sender;
+  if (declared) {
+    // Escopo proativo aberto DEPOIS da declaração (mais interno) força nonhuman:
+    // automação de message_sent rodando dentro do consumidor de envio humano.
+    const proactive = currentProactiveSendScope();
+    const proactiveIsInner = !!proactive && (store?.senderDeclaredUnderProactive ?? null) !== proactive;
+    if (declared === "human" && (store?.campaignTrigger || proactiveIsInner)) return "nonhuman";
+    return declared;
+  }
   let actor: string | undefined;
   try {
     actor = getActorContext()?.type;

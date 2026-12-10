@@ -683,23 +683,59 @@ describe("origem restaurada na fila e origens desconhecidas", () => {
         withProactiveSendScope("automation", async () => expect(outboundOriginMark()).toBe("campaign"), "org-1"),
       ),
     );
-    // humano: o autor continua human em todas as combinações
+    // autor: mesma regra do escopo mais interno; proativo/campaignTrigger aberto depois força nonhuman
     await withOutboundGuardScope({ sender: "human", origin: "campaign" }, () =>
-      withProactiveSendScope("inactivity", async () => expect(resolveOutboundSender()).toBe("human"), "org-1"),
+      withProactiveSendScope("inactivity", async () => expect(resolveOutboundSender()).toBe("nonhuman"), "org-1"),
     );
     await withOutboundGuardScope({ sender: "human", origin: "ai" }, () =>
-      withOutboundGuardScope({ campaignTrigger: true }, async () => expect(resolveOutboundSender()).toBe("human")),
+      withOutboundGuardScope({ campaignTrigger: true }, async () => expect(resolveOutboundSender()).toBe("nonhuman")),
     );
+    // humano direto, sem escopo interno, segue human; proativo externo + declaração interna: human vale
+    await withOutboundGuardScope({ sender: "human", origin: "ai" }, async () => expect(resolveOutboundSender()).toBe("human"));
+    await withProactiveSendScope("api_external", () =>
+      withOutboundGuardScope({ sender: "human" }, async () => expect(resolveOutboundSender()).toBe("human")), "org-1");
   });
 
-  it("humano é isento mesmo com origem declarada e escopo proativo interno", async () => {
+  it("humano declarado + automação interna: nonhuman, duplicata retida e carimbo do enfileiramento nonhuman", async () => {
+    const { outboundSenderMark } = await import("./outbound-guard-scope");
+    const sent: string[] = [];
+    const rejected: unknown[] = [];
+    await withOutboundGuardScope({ sender: "human", organizationId: "org-1" }, async () => {
+      for (let copy = 0; copy < 2; copy++) {
+        await withProactiveSendScope("automation", () => raw("5511987100001", sent), "org-1").catch((e) => rejected.push(e));
+      }
+      await withProactiveSendScope("automation", async () => expect(outboundSenderMark()).toBe("nonhuman"), "org-1");
+      expect(outboundSenderMark()).toBe("human");
+    });
+    expect(sent).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(isOutboundGuardBlockedError(rejected[0])).toBe(true);
+  });
+
+  it("Promise.all: ramo humano e ramo de automação não vazam entre si", async () => {
+    const { resolveOutboundSender } = await import("./outbound-guard-scope");
+    const seen: string[] = [];
+    await withOutboundGuardScope({ sender: "human", organizationId: "org-1" }, () =>
+      Promise.all([
+        (async () => {
+          await new Promise((r) => setTimeout(r, 5));
+          seen.push(`h:${resolveOutboundSender()}`);
+        })(),
+        withProactiveSendScope("automation", async () => {
+          await new Promise((r) => setTimeout(r, 1));
+          seen.push(`a:${resolveOutboundSender()}`);
+        }, "org-1"),
+      ]),
+    );
+    expect(seen.sort()).toEqual(["a:nonhuman", "h:human"]);
+  });
+
+  it("humano direto (sem proativo interno) é isento mesmo com origem declarada, inclusive 20 duplicatas", async () => {
     const sent: string[] = [];
     for (let i = 0; i < 10; i++) {
       const to = `55119870000${String(i).padStart(2, "0")}`;
       for (let copy = 0; copy < 2; copy++) {
-        await withOutboundGuardScope({ sender: "human", organizationId: "org-1", origin: "ai" }, () =>
-          withProactiveSendScope("inactivity", () => raw(to, sent), "org-1"),
-        );
+        await withOutboundGuardScope({ sender: "human", organizationId: "org-1", origin: "ai" }, () => raw(to, sent));
       }
     }
     expect(sent).toHaveLength(20);
