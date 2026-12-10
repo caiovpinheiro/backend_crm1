@@ -8088,6 +8088,7 @@
     "src/services/ai-v2/handoff-options.ts",
     "src/services/ai-v2/onboarding.ts",
     "src/services/ai/automation-copilot.ts",
+    "src/services/ai/automation-precedence.ts",
     "src/services/automation-context.ts",
     "src/services/automation-executor.ts",
     "src/services/automations.ts",
@@ -8701,7 +8702,8 @@
     "src/services/ai-v2/agents.ts",
     "src/services/ai-v2/diagnose.ts",
     "src/services/ai-v2/engine.ts",
-    "src/services/ai-v2/inactivity.ts"
+    "src/services/ai-v2/inactivity.ts",
+    "src/services/ai/automation-precedence.ts"
    ],
    "papeis": [
     "decisao",
@@ -9305,7 +9307,8 @@
     "src/services/ai-v2/agenda-worker.ts",
     "src/services/ai-v2/engine.ts",
     "src/services/ai-v2/feedback.ts",
-    "src/services/ai-v2/version-lineage.ts"
+    "src/services/ai-v2/version-lineage.ts",
+    "src/services/ai/automation-precedence.ts"
    ],
    "papeis": [
     "decisao",
@@ -9322,7 +9325,8 @@
     "src/services/ai-v2/__tests__/reset-total.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
     "src/services/ai-v2/__tests__/test-tools.test.ts",
-    "src/services/ai-v2/__tests__/version-lineage.test.ts"
+    "src/services/ai-v2/__tests__/version-lineage.test.ts",
+    "src/services/ai/__tests__/automation-precedence.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",

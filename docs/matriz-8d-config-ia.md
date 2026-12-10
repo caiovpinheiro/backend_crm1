@@ -256,7 +256,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `survey.question` | vivo | Sim | Sim | Sim | actions.ts, survey.ts (decisao) |
 | config | `survey.askReason` | morto | Sim | Não | Não | nenhum |
 | config | `survey.maxFrequencyDays` | morto | Sim | Não | Não | nenhum |
-| config | `onboarding.steps[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +21 (decisao) |
+| config | `onboarding.steps[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +22 (decisao) |
 | config | `onboarding.steps[].name` | vivo | Sim | Sim | Sim | automation-templates.ts, graceful-shutdown.ts (decisao) |
 | config | `onboarding.steps[].goal` | vivo | Sim | Sim | Sim | route.ts, route.ts +7 (decisao) |
 | config | `onboarding.steps[].openingMessage` | morto | Sim | Não | Não | nenhum |
@@ -276,7 +276,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `onboarding.finalActions` | morto | Sim | Não | Não | nenhum |
 | config | `onboarding.deliveryAgentId` | morto | Sim | Não | Não | nenhum |
 | config | `allowedDomains` | vivo | Sim | Sim | Sim | engine.ts, llm.ts +2 (decisao/log/prompt) |
-| config | `autonomyMode` | vivo | Sim | Sim | Sim | agenda-worker.ts, agents.ts +3 (decisao/log) |
+| config | `autonomyMode` | vivo | Sim | Sim | Sim | agenda-worker.ts, agents.ts +4 (decisao/log) |
 | config | `simulateTyping` | vivo | Sim | Sim | Sim | actions.ts (decisao) |
 | config | `typingPerCharMs` | vivo | Sim | Sim | Sim | actions.ts (decisao) |
 | config | `markMessagesRead` | vivo | Sim | Sim | Sim | actions.ts (decisao) |
@@ -292,7 +292,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `allowedKnowledgeDocIds` | vivo | Sim | Sim | Sim | diagnose.ts, themes.ts (decisao/log) |
 | config | `allowedMessageModelIds` | vivo | Sim | Sim | Sim | action-policy.ts, reply-quality.ts (decisao/log) |
 | config | `allowedFlowIds` | vivo | Sim | Sim | Sim | action-policy.ts, actions.ts (decisao) |
-| config | `allowedPhoneNumbers` | vivo | Sim | Sim | Sim | actions-report.ts, agenda-worker.ts +3 (decisao/log) |
+| config | `allowedPhoneNumbers` | vivo | Sim | Sim | Sim | actions-report.ts, agenda-worker.ts +4 (decisao/log) |
 | config | `voice.enabled` | vivo | Sim | Sim | Sim | voice.ts (decisao) |
 | config | `voice.provider` | vivo | Sim | Sim | Sim | route.ts, route.ts +3 (decisao) |
 | config | `voice.voiceId` | vivo | Sim | Sim | Sim | route.ts, voice.ts (decisao) |

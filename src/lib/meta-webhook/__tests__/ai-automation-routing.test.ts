@@ -82,6 +82,7 @@ vi.mock("@/services/distribution", () => ({
 }));
 vi.mock("@/services/ai/attendance-gate", () => ({
   inheritContactAssigneeForNewTicket: async () => null,
+  isAiAttendanceEnabled: async () => true,
 }));
 vi.mock("@/lib/meta-webhook-signature", mocks.empty);
 vi.mock("@/lib/crypto/secrets", mocks.empty);
