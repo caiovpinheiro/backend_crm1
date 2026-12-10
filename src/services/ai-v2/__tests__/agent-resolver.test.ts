@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   userFindFirst: vi.fn(),
   stateFindUnique: vi.fn(),
   attendanceEnabled: vi.fn(),
+  returnToHuman: vi.fn(async (_id: string) => false),
   pendingFindFirst: vi.fn(async (): Promise<{ id: string } | null> => null),
 }));
 
@@ -44,6 +45,8 @@ vi.mock("@/services/ai/attendance-gate", () => ({
   isAiAttendanceEnabled: mocks.attendanceEnabled,
 }));
 
+vi.mock("@/services/post-close-return", () => ({ isReturnToHumanTicket: mocks.returnToHuman }));
+
 import { conversationHandedOffToHuman, resolveV2AgentForConversation } from "../agent-resolver";
 
 const UNASSIGNED = {
@@ -67,6 +70,19 @@ describe("resolveV2AgentForConversation — atribuição automática", () => {
     mocks.userFindFirst.mockResolvedValue(agent());
     mocks.stateFindUnique.mockResolvedValue(null);
     mocks.attendanceEnabled.mockResolvedValue(true);
+    mocks.returnToHuman.mockResolvedValue(false);
+  });
+
+  it("ticket que voltou de atendimento de pessoa, sem dono: a IA não assume (qualquer mensagem do ticket)", async () => {
+    mocks.returnToHuman.mockResolvedValue(true);
+    expect(await resolveV2AgentForConversation("conv-1")).toBeNull();
+    expect(await resolveV2AgentForConversation("conv-1")).toBeNull();
+    expect(mocks.conversationUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("retorno ao humano expirado ou pessoa assumiu: volta a atribuir o agente", async () => {
+    mocks.returnToHuman.mockResolvedValue(false);
+    expect(await resolveV2AgentForConversation("conv-1")).toMatchObject({ wasAssigned: true });
   });
 
   it("conversa atribuída a agente de IA desligado é solta e vai para o agente ativo", async () => {

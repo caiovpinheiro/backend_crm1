@@ -73,6 +73,7 @@ import {
 } from "@/services/whatsapp-call-consent-webhook";
 import { fireTrigger, buildMessageTriggerData, emitConversationCreated, openingMessageTriggerExtra } from "@/services/automation-triggers";
 import { resolveAdAndPersistAsync } from "@/services/meta-ad-resolver";
+import { aiTurnSkipReason, resolveReturnToHuman } from "@/services/ai/inbound-turn-gate";
 import { onInboundMessageForAi } from "@/services/ai/turn-manager";
 import { resolvePostCloseInbound } from "@/services/post-close-return";
 import { ensureInboundAiAttendance } from "@/services/ai-v2/first-attendance";
@@ -3837,7 +3838,12 @@ export async function processMetaWebhookPayload(
               continue;
             }
 
-            if ("returnToHuman" in conversation && conversation.returnToHuman) {
+            // Voltou de um atendimento de pessoa (1ª mensagem ou as seguintes do
+            // ticket, até um agente de IA assumir ou o ticket encerrar): a equipe atende.
+            // O motivo é registrado aqui, uma vez; o turno de IA abaixo não o repete.
+            const returnToHuman = await resolveReturnToHuman(conversation);
+            // Sem texto ou de sistema, o motivo é registrado uma vez, pelo turno abaixo.
+            if (returnToHuman && parsed.text && !isSystemMessage) {
               recordAiInboundSkip({
                 organizationId: conversation.organizationId,
                 conversationId: conversation.id,
@@ -3849,8 +3855,7 @@ export async function processMetaWebhookPayload(
             }
             if (
               !("suppressInboundAutomations" in conversation && conversation.suppressInboundAutomations) &&
-              // Voltou de um atendimento de pessoa: a equipe atende, não a IA.
-              !("returnToHuman" in conversation && conversation.returnToHuman)
+              !returnToHuman
             ) {
             // 1º atendimento IA ANTES do salesbot/INICIO-PIPE (allowlist).
             try {
@@ -4004,7 +4009,14 @@ export async function processMetaWebhookPayload(
             // pergunta pro agente. Mas quando ele só encerrou o robô (handoff
             // por texto livre / ponteiro morto) ninguém falou com o cliente:
             // silenciar a IA aí deixava a mensagem sem nenhuma resposta.
-            if (!isSystemMessage && parsed.text && !salesbotReplied) {
+            const aiSkipReason = aiTurnSkipReason({
+              isSystemMessage,
+              hasText: Boolean(parsed.text),
+              returnToHuman,
+              automationReplied: salesbotReplied,
+              automationKeptSilent: salesbotKeptSilent,
+            });
+            if (!aiSkipReason) {
               void onInboundMessageForAi({
                 organizationId: conversation.organizationId,
                 conversationId: conversation.id,
@@ -4024,17 +4036,17 @@ export async function processMetaWebhookPayload(
                   event: "skip_ai_inbound",
                   conversationId: conversation.id,
                   messageId: msgCreated.id,
-                  reason: isSystemMessage ? "system_message" : !parsed.text ? "no_text" : salesbotKeptSilent ? "automation_consumed_silent" : "automation_replied",
+                  reason: aiSkipReason,
                   messageType: inboundMsgType,
                 },
                 "[ai-turn] skip_ai_inbound",
               );
-              recordAiInboundSkip({
+              if (aiSkipReason !== "post_close_return_to_human") recordAiInboundSkip({
                 organizationId: conversation.organizationId,
                 conversationId: conversation.id,
                 contactId: contact.id,
                 messageId: msgCreated.id,
-                reason: isSystemMessage ? "system_message" : !parsed.text ? "no_text" : salesbotKeptSilent ? "automation_consumed_silent" : "automation_replied",
+                reason: aiSkipReason,
                 detail: { messageType: inboundMsgType },
               });
             }
