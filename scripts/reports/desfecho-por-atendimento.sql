@@ -6,7 +6,8 @@
 -- Para filtrar uma org ou mudar a janela, edite a CTE `params` (aparece nos dois SELECTs).
 --
 -- Como ler:
---   - Cada linha de `deal_conversation_outcomes` é um negócio que virou GANHO ou
+--   - Um desfecho por negócio (o último; negócio reaberto sai). A tabela guarda o
+--     histórico, uma linha por (negócio, resultado, instante). Cada negócio virou GANHO ou
 --     PERDIDO. Taxa de ganho = ganhos / (ganhos + perdidos) entre os negócios já
 --     decididos. Negócio ainda aberto NÃO entra (a taxa é entre decididos).
 --   - `attendance_kind`: ai_only, human_only, bot_only, ai_then_human, human_then_ai,
@@ -22,6 +23,20 @@ WITH params AS (
   SELECT NULL::text AS org_id,                       -- NULL = todas as orgs
          now() - interval '90 days' AS since,        -- janela (outcomeAt)
          30::int AS min_n                            -- mínimo de negócios decididos por linha
+),
+-- Um desfecho por negócio: o ÚLTIMO, e só se o status atual do negócio ainda for esse
+-- (descarta negócio reaberto e evita contar o mesmo negócio mais de uma vez).
+latest AS (
+  SELECT DISTINCT ON (x."dealId") x.*
+    FROM "deal_conversation_outcomes" x, params p
+   WHERE x."outcomeAt" >= p.since
+     AND (p.org_id IS NULL OR x."organizationId" = p.org_id)
+   ORDER BY x."dealId", x."outcomeAt" DESC
+),
+o AS (
+  SELECT l.*
+    FROM latest l
+    JOIN "deals" d ON d."id" = l."dealId" AND d."status"::text = l."outcome"::text
 )
 -- 1) Por org, origem do contato e resumo do atendimento.
 SELECT o."organizationId"                                         AS organization_id,
@@ -32,16 +47,28 @@ SELECT o."organizationId"                                         AS organizatio
        count(*)::int                                              AS n,
        round(100.0 * count(*) FILTER (WHERE o."outcome" = 'WON') / NULLIF(count(*), 0), 1) AS win_rate_pct,
        (count(*) >= p.min_n)                                      AS enough
-  FROM "deal_conversation_outcomes" o, params p
- WHERE o."outcomeAt" >= p.since
-   AND (p.org_id IS NULL OR o."organizationId" = p.org_id)
+  FROM o, params p
  GROUP BY o."organizationId", 2, 3, p.min_n
  ORDER BY 1, 2, 3;
 
 WITH params AS (
-  SELECT NULL::text AS org_id,
-         now() - interval '90 days' AS since,
-         30::int AS min_n
+  SELECT NULL::text AS org_id,                       -- NULL = todas as orgs
+         now() - interval '90 days' AS since,        -- janela (outcomeAt)
+         30::int AS min_n                            -- mínimo de negócios decididos por linha
+),
+-- Um desfecho por negócio: o ÚLTIMO, e só se o status atual do negócio ainda for esse
+-- (descarta negócio reaberto e evita contar o mesmo negócio mais de uma vez).
+latest AS (
+  SELECT DISTINCT ON (x."dealId") x.*
+    FROM "deal_conversation_outcomes" x, params p
+   WHERE x."outcomeAt" >= p.since
+     AND (p.org_id IS NULL OR x."organizationId" = p.org_id)
+   ORDER BY x."dealId", x."outcomeAt" DESC
+),
+o AS (
+  SELECT l.*
+    FROM latest l
+    JOIN "deals" d ON d."id" = l."dealId" AND d."status"::text = l."outcome"::text
 )
 -- 2) Por org, quem atendeu PRIMEIRO e quem atendeu POR ÚLTIMO (ai | human | bot | none).
 SELECT o."organizationId"                                         AS organization_id,
@@ -56,9 +83,7 @@ SELECT o."organizationId"                                         AS organizatio
          ORDER BY extract(epoch FROM (o."outcomeAt" - o."firstInboundAt")) / 86400.0
        ) FILTER (WHERE o."firstInboundAt" IS NOT NULL))::numeric, 1) AS median_days_first_inbound_to_outcome,
        (count(*) >= p.min_n)                                      AS enough
-  FROM "deal_conversation_outcomes" o, params p
- WHERE o."outcomeAt" >= p.since
-   AND o."conversationId" IS NOT NULL
-   AND (p.org_id IS NULL OR o."organizationId" = p.org_id)
+  FROM o, params p
+ WHERE o."conversationId" IS NOT NULL
  GROUP BY o."organizationId", 2, 3, 4, p.min_n
  ORDER BY 1, 2, 3, 4;

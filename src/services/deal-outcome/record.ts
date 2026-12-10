@@ -14,9 +14,12 @@
  *  - Idempotente: unique (dealId, outcome, outcomeAt) + skipDuplicates.
  *  - Liga por padrão (telemetria sem efeito ao cliente); DEAL_OUTCOME_ATTRIBUTION=0 desliga.
  *
- * Ponto de gancho: `createDealEvent` / `createDealEventsMany` (services/deals.ts)
- * com `STATUS_CHANGED` para WON/LOST. Todos os caminhos que gravam ganho/perda
- * (kanban, PUT /status, lote, jobs, automação) já registram esse evento.
+ * Pontos de gancho (idempotentes entre si):
+ *  - `createDealEvent` / `createDealEventsMany` (services/deals.ts) com `STATUS_CHANGED`
+ *    para WON/LOST (kanban, PUT /status, lote, jobs, mark_deal_won/lost);
+ *  - `updateDeal` com troca de etapa que sincroniza status (IA v2, importação),
+ *    `createDeal` já em etapa final e os passos `move_stage`/`update_field` da automação
+ *    (não gravam STATUS_CHANGED). `source` indica o caminho.
  */
 
 import type { Prisma } from "@prisma/client";
@@ -128,11 +131,14 @@ export async function recordDealOutcome(
     if (conv) {
       const where = outboundChatWhere(orgId, conv.id);
       const sel = { authorType: true, aiAgentUserId: true, createdAt: true } as const;
-      const [first, last, groups] = await Promise.all([
-        db.message.findFirst({ where, orderBy: { createdAt: "asc" }, select: sel }),
-        db.message.findFirst({ where, orderBy: { createdAt: "desc" }, select: sel }),
-        db.message.groupBy({ by: ["authorType", "aiAgentUserId"], where, _count: { _all: true } }),
-      ]);
+      // Em série: cada gravação segura no máximo 1 conexão por vez (pools de worker são pequenos).
+      const first = await db.message.findFirst({ where, orderBy: { createdAt: "asc" }, select: sel });
+      const last = await db.message.findFirst({ where, orderBy: { createdAt: "desc" }, select: sel });
+      const groups = await db.message.groupBy({
+        by: ["authorType", "aiAgentUserId"],
+        where,
+        _count: { _all: true },
+      });
       firstKind = attendantKindOf(first);
       lastKind = attendantKindOf(last);
       firstAt = first?.createdAt ?? null;
@@ -153,14 +159,14 @@ export async function recordDealOutcome(
           actorUserId: { not: null },
         };
         const evSel = { actorUserId: true } as const;
-        const [evFirst, evLast] = await Promise.all([
+        const evFirst =
           firstKind === "human"
-            ? db.activityEvent.findFirst({ where: evWhere, orderBy: { occurredAt: "asc" }, select: evSel })
-            : null,
+            ? await db.activityEvent.findFirst({ where: evWhere, orderBy: { occurredAt: "asc" }, select: evSel })
+            : null;
+        const evLast =
           lastKind === "human"
-            ? db.activityEvent.findFirst({ where: evWhere, orderBy: { occurredAt: "desc" }, select: evSel })
-            : null,
-        ]);
+            ? await db.activityEvent.findFirst({ where: evWhere, orderBy: { occurredAt: "desc" }, select: evSel })
+            : null;
         if (firstKind === "human") firstId = evFirst?.actorUserId ?? null;
         if (lastKind === "human") lastId = evLast?.actorUserId ?? conv.assignedToId ?? null;
       }
@@ -236,7 +242,8 @@ async function loadConversation(db: Db, organizationId: string, id: string) {
 // ── Gancho do evento STATUS_CHANGED ─────────────────────────────────────────
 
 const MAX_PENDING = 5_000;
-const CONCURRENCY = 2;
+/** 1 gravação por vez e leituras em série: no máximo 1 conexão do pool por processo. */
+const CONCURRENCY = 1;
 let running = 0;
 const queue: RecordDealOutcomeInput[] = [];
 let dropped = 0;
@@ -264,6 +271,26 @@ export function enqueueDealOutcome(input: RecordDealOutcomeInput): void {
   }
   queue.push(input);
   pump();
+}
+
+/**
+ * Gancho no ponto em que o status muda de fato (updateDeal, move_stage da automação,
+ * negócio criado já em etapa final). Só age quando vira WON/LOST. Nunca lança.
+ * Duplicar com o gancho do evento é seguro: unique (dealId, outcome, outcomeAt).
+ */
+export function noteDealStatusForOutcome(
+  dealId: string,
+  fromStatus: string | null | undefined,
+  toStatus: string | null | undefined,
+  source: string,
+): void {
+  try {
+    if (toStatus !== "WON" && toStatus !== "LOST") return;
+    if (fromStatus === toStatus) return;
+    enqueueDealOutcome({ dealId, outcome: toStatus, source });
+  } catch {
+    /* telemetria: nunca afeta o negócio */
+  }
 }
 
 /**

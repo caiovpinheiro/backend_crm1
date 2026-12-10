@@ -12,10 +12,19 @@ mensagem, nome, telefone ou e-mail é lida ou gravada.
 
 ## Onde grava
 
-`createDealEvent` e `createDealEventsMany` (`src/services/deals.ts`), quando o evento é `STATUS_CHANGED`
-com destino WON/LOST. Todos os caminhos que gravam ganho/perda já registram esse evento (kanban,
-`PUT /status`, lote, jobs de lote, automação), então há um único gancho. A gravação é best-effort, em fila
-própria (concorrência 2), depois do commit do negócio. Se falhar, só vira log. O negócio não muda.
+Onde o status muda de fato, sempre depois do commit, com `source` por caminho:
+
+| Caminho | `source` |
+|---|---|
+| evento `STATUS_CHANGED` para WON/LOST (`createDealEvent`/`createDealEventsMany`: kanban, `PUT /status`, lote, jobs, mark_deal_won/lost) | `status_changed` |
+| `updateDeal` com troca de etapa que sincroniza o status (IA v2, importação) | `update_deal` |
+| `createDeal` já em etapa Ganho/Perdido | `created_closed` |
+| passo `move_stage` da automação | `automation_move_stage` |
+| passo `update_field` (etapa) da automação | `automation_update_field` |
+
+Mais de um gancho para o mesmo fechamento é seguro (unique por negócio, resultado e instante). A gravação é
+best-effort, em fila própria com concorrência 1 e leituras em série (no máximo 1 conexão do pool por processo),
+fora do caminho da requisição. Se falhar, só vira log. O negócio não muda.
 Etapa "de conversão" além de Ganho/Perdido não existe no modelo (só `Stage.isWon/isLost`); ficou fora.
 
 ## Configuração
@@ -27,13 +36,13 @@ Etapa "de conversão" além de Ganho/Perdido não existe no modelo (só `Stage.i
 | `DB_RETENTION_DEAL_OUTCOMES_DAYS` | 730 | retenção da tabela |
 
 Liga por padrão porque só grava telemetria (ids, códigos e horários), não envia nada, não muda negócio,
-conversa nem mensagem, e o custo é de 4 a 6 leituras indexadas por negócio fechado, fora do caminho
+conversa nem mensagem, e o custo é de 4 a 6 leituras indexadas, em série, por negócio fechado, fora do caminho
 da requisição. Sem a variável, o comportamento do produto é o de hoje.
 
 ## Relatório
 
 `scripts/reports/desfecho-por-atendimento.sql` (só leitura): taxa de ganho entre negócios decididos, por
-org, origem do contato e quem atendeu (e por primeiro/último atendente). A comparação é sempre dentro da
+org, origem do contato e quem atendeu, com um desfecho por negócio (o último; negócio reaberto sai) (e por primeiro/último atendente). A comparação é sempre dentro da
 mesma org e origem. É correlação, não causa.
 
 ## Limites

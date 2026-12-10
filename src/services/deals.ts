@@ -61,7 +61,7 @@ import {
 } from "@/services/kanban-filters";
 import { NON_CHAT_MESSAGE_TYPES } from "@/lib/conversation-last-message";
 import { getLogger } from "@/lib/logger";
-import { noteDealEventForOutcome } from "@/services/deal-outcome/record";
+import { noteDealEventForOutcome, noteDealStatusForOutcome } from "@/services/deal-outcome/record";
 
 const log = getLogger("deals");
 
@@ -1108,6 +1108,7 @@ export async function createDeal(data: CreateDealInput, options?: CreateDealOpti
   const created = await insertNewDeal(prisma, data);
   await invalidateBoardsForPipelines([created.stage?.pipelineId]);
   if (publish) publishDealCreated(created);
+  noteDealStatusForOutcome(created.id, "OPEN", created.status, "created_closed");
   return created;
 }
 
@@ -1314,6 +1315,7 @@ export async function updateDeal(
   let chatAssigneeChanges: ConversationAssigneeChange[] = [];
   let siblingPipelineIds: Array<string | null> = [];
   let siblingIds: string[] = [];
+  let statusBefore: string | null = null;
   const updated = await prisma.$transaction(async (tx) => {
     // Troca de etapa fora do `moveDeal` (importação em modo update, ferramentas
     // de IA, closure do agente v2): mesma sincronização de status do move.
@@ -1328,6 +1330,7 @@ export async function updateDeal(
           select: { isWon: true, isLost: true },
         }),
       ]);
+      statusBefore = current?.status ?? null;
       if (current && target && current.stageId !== data.stageId) {
         const sync = buildStatusSyncPatch(current.status, target, data.lostReason);
         if (target.isWon || target.isLost || data.status === undefined) {
@@ -1372,6 +1375,8 @@ export async function updateDeal(
   if (chatAssigneeChanges.length > 0) {
     await logConversationAssigneeChanges(chatAssigneeChanges);
   }
+  // Troca de etapa que fechou o negócio não grava STATUS_CHANGED: desfecho aqui (depois do commit).
+  noteDealStatusForOutcome(updated.id, statusBefore, updated.status, "update_deal");
 
   if (options.publishCard === false) {
     await invalidateBoardsForPipelines([

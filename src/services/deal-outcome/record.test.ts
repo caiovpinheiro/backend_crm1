@@ -13,6 +13,7 @@ import {
 import {
   enqueueDealOutcome,
   noteDealEventForOutcome,
+  noteDealStatusForOutcome,
   recordDealOutcome,
   resetDealOutcomeQueueForTest,
 } from "./record";
@@ -204,7 +205,38 @@ describe("noteDealEventForOutcome", () => {
     for (let i = 0; i < 20; i++) enqueueDealOutcome({ dealId: `d${i}`, outcome: "WON" });
     await new Promise((r) => setTimeout(r, 120));
     expect(mocks.deal.findUnique).toHaveBeenCalledTimes(20);
-    expect(peak).toBeLessThanOrEqual(2);
+    expect(peak).toBe(1);
+  });
+});
+
+describe("noteDealStatusForOutcome", () => {
+  beforeEach(() => {
+    resetDealOutcomeQueueForTest();
+    mocks.deal.findUnique.mockReset();
+    mocks.deal.findUnique.mockResolvedValue(null);
+  });
+
+  it("só enfileira quando o status vira WON/LOST", async () => {
+    noteDealStatusForOutcome("a", "OPEN", "OPEN", "update_deal");
+    noteDealStatusForOutcome("b", "WON", "WON", "update_deal");
+    noteDealStatusForOutcome("c", "OPEN", undefined, "update_deal");
+    await new Promise((r) => setTimeout(r, 5));
+    expect(mocks.deal.findUnique).not.toHaveBeenCalled();
+
+    noteDealStatusForOutcome("d", "OPEN", "LOST", "automation_move_stage");
+    noteDealStatusForOutcome("e", null, "WON", "created_closed");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(mocks.deal.findUnique).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("ganchos de status", () => {
+  it("updateDeal, createDeal e automação chamam o gancho de status", async () => {
+    const { readFileSync } = await import("node:fs");
+    const deals = readFileSync(new URL("../deals.ts", import.meta.url), "utf8");
+    expect(deals.match(/noteDealStatusForOutcome\(/g)?.length).toBe(2);
+    const auto = readFileSync(new URL("../automation-executor.ts", import.meta.url), "utf8");
+    expect(auto.match(/noteDealStatusForOutcome\(/g)?.length).toBe(2);
   });
 });
 

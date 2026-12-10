@@ -2,7 +2,7 @@
 -- SÓ ids, códigos, contadores e horários; nenhum texto de cliente.
 -- Idempotente (IF NOT EXISTS / checagem de catálogo). Tabela NOVA e vazia:
 -- nenhum índice aqui toca tabela grande, então não há índice para pré-criar
--- CONCURRENTLY (os 4 índices são da própria tabela nova; a criação é instantânea).
+-- CONCURRENTLY (os 5 índices são da própria tabela nova; a criação é instantânea).
 --
 -- Quem grava: src/services/deal-outcome/record.ts, ao registrar a mudança de
 -- status do negócio para GANHO/PERDIDO. Best-effort: falha não afeta o negócio.
