@@ -11,6 +11,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import { logMessageFailed } from "@/services/activity-log";
 import { noteMessageRowChange } from "@/lib/cache/message-versions";
+import { isOutboundGuardBlockedError, type OutboundGuardBlocked } from "@/lib/outbound-guard-scope";
 import { isProactiveSendHeldError } from "@/lib/proactive-send-guard";
 import {
   isWebchatChannelRef,
@@ -41,6 +42,8 @@ type SendTextResult = {
   externalId: string | null;
   failed: boolean;
   error: string | null;
+  /** Retido pela trava de última milha: retenção, não falha de envio. Não repetir. */
+  guardBlocked?: OutboundGuardBlocked;
 };
 
 /**
@@ -148,7 +151,8 @@ async function sendViaMeta(opts: SendTextOpts): Promise<SendTextResult> {
     // Kill switch (E0.1): quem abriu o escopo proativo decide a retenção.
     if (isProactiveSendHeldError(err)) throw err;
     const error = formatMetaSendError(err);
-    return markFailed(opts, error, "api");
+    const failed = await markFailed(opts, error, "api");
+    return isOutboundGuardBlockedError(err) ? { ...failed, guardBlocked: err } : failed;
   }
 }
 

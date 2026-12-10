@@ -74,3 +74,26 @@ Reverter o código reabre o P0-3. Não é rollback seguro.
 1. Defeito na guarda: **hotfix para frente**, mantendo a guarda.
 2. Retenção indevida: retirar o acionamento (`stopped:false`) da org afetada.
 3. Reverter o código só com **ordem expressa do dono**, depois de conter pelas alavancas antigas (exigem reinício): pausar campanhas, `AI_V2_AGENDA_WORKER=0`, `AI_AGENT_INACTIVITY_WORKER=0`, `SCHEDULED_MESSAGES_WORKER=0`, desativar automações proativas e tokens de API da org.
+
+## 7. Trava de última milha contra rajada (incidente de 10/12)
+Defesa independente de quem gerou o envio (lembrete, agenda, automação, campanha, IA, retry de fila). Fica nos mesmos pontos do kill switch: Graph/Meta (`meta-whatsapp/client.ts`), Messenger/Instagram (`meta-messaging/client.ts`), Baileys (`baileys-session.ts`) e resposta de agente no webchat. **Só envio não humano**: ator HUMAN e job de fila carimbado `outboundSender: human` ficam fora. Código: `src/lib/outbound-guard.ts` (+ `outbound-guard-scope.ts`, `outbound-guard-breaker.ts`).
+
+**Ligada por padrão, de propósito (pedido do dono): é trava de segurança.** Desligar é exceção e fica registrada.
+
+| Camada | Padrão | Retenção |
+|---|---|---|
+| Duplicata | mesma org + canal/destinatário + conteúdo normalizado (texto; modelo = nome+parâmetros; mídia = id/url) em 10 min | `failed` com `sendError` "Retida pela trava de envio…", log `bloqueio_duplicata` |
+| Teto por conversa | 6 mensagens não humanas em 60 s | log `bloqueio_teto` |
+| Teto proativo | 2 por conversa em 10 min (escopo proativo do E0.1) | idem |
+| Disjuntor por org | 20 bloqueios em 5 min **ou** 10 conversas distintas | aciona `proactive.sendsStopped` (mesma gravação da rota, trilha em `audit_logs` com autor "sistema — disjuntor automático", validade de retenção 1 h), avisa administradores (push + e-mail), **uma vez por rajada**. Nunca religa: retomar é `PUT /api/settings/proactive-sends` por pessoa |
+
+Retido **nunca** é reenviado depois nem repetido pela fila (erro terminal `UnrecoverableError`); a bolha fica `failed` com o motivo e a conversa não ganha marca de erro. Reserva de duplicata antes de enviar (Redis `SET NX`); envio que falha de vez libera a chave.
+
+**Configurar por org:** `OrganizationSetting` `outbound.guard`, JSON com qualquer de `enabled`, `dupWindowSec`, `convMax`, `convWindowSec`, `proactiveMax`, `proactiveWindowSec`, `breakerBlocks`, `breakerWindowSec`, `breakerConversations`. `{"enabled":false}` desliga só aquela org. Valor fora da faixa volta ao padrão do campo.
+**Emergência (todas as réplicas, após reiniciar):** `OUTBOUND_GUARD_DISABLED=1` desliga a trava toda.
+
+**Redis fora do ar:** duplicata e teto **abrem** (fail-open) para não derrubar o atendimento, com log `ALERTA: Redis indisponível` (no máx. 1/min) e métrica `outbound_guard.redis_falha`; caem para memória por processo (proteção parcial, sem coordenação entre réplicas). O disjuntor e a correção da causa seguem protegendo.
+
+Métricas (`crm_errors_total`, `scope`, `kind="<org>:<origem>"`): `outbound_guard.bloqueio_duplicata`, `outbound_guard.bloqueio_teto`, `outbound_guard.disjuntor_acionado`, `outbound_guard.redis_falha`, `outbound_guard.falha_interna`.
+
+Fora da trava (decisão registrada): e-mail (SMTP/Mailjet), reação/leitura/"digitando", resposta humana. Mensagem agendada por pessoa roda como sistema + escopo proativo: vale o teto proativo (2 por conversa em 10 min).

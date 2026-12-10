@@ -1,0 +1,375 @@
+/**
+ * Trava de última milha contra rajada: duplicata, teto por conversa e
+ * disjuntor automático. Nenhum envio real: provedor simulado, banco
+ * simulado, armazenamento em memória (mesma interface atômica do Redis).
+ */
+import * as bullmq from "bullmq";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => ({
+  settings: new Map<string, string>(),
+  upserts: [] as Array<{ key: string; value: string }>,
+  audits: [] as Array<Record<string, unknown>>,
+  admins: [{ id: "adm-1", email: "a1@x.test" }, { id: "adm-2", email: "a2@x.test" }] as Array<{ id: string; email: string }>,
+  push: vi.fn(async (_ids: string[], _p: unknown) => ({ delivered: 0, targetedUsers: 0 })),
+  mail: vi.fn(async (_i: unknown) => ({ sent: true as const })),
+  bumps: [] as string[],
+}));
+
+const k = (org: string, key: string) => `${org}|${key}`;
+vi.mock("@/lib/prisma-base", () => ({
+  prismaBase: {
+    organizationSetting: {
+      findFirst: vi.fn(async (a: { where: { organizationId: string; key: string } }) => {
+        const v = h.settings.get(k(a.where.organizationId, a.where.key));
+        return v === undefined ? null : { value: v, updatedAt: new Date() };
+      }),
+      upsert: vi.fn(async (a: { where: { organizationId_key: { organizationId: string; key: string } }; update: { value: string } }) => {
+        const { organizationId, key } = a.where.organizationId_key;
+        h.settings.set(k(organizationId, key), a.update.value);
+        h.upserts.push({ key, value: a.update.value });
+        return {};
+      }),
+    },
+    user: { findMany: vi.fn(async () => h.admins) },
+    organization: { findUnique: vi.fn(async () => ({ name: "Org Teste" })) },
+  },
+}));
+vi.mock("@/lib/audit/log", () => ({ logAudit: vi.fn(async (a: Record<string, unknown>) => void h.audits.push(a)) }));
+vi.mock("@/lib/cache/versions", () => ({
+  bumpCacheVersion: vi.fn(async (n: string) => void h.bumps.push(n)),
+  cacheVersionName: (a: string, b: string) => `${a}:${b}`,
+}));
+vi.mock("@/lib/web-push", () => ({ sendPushToUsers: h.push }));
+vi.mock("@/lib/mail/send", () => ({ sendOutboundGuardTrippedEmail: h.mail }));
+vi.mock("@/lib/webhook-context", () => ({ withSystemContext: (_o: string, fn: () => unknown) => fn() }));
+vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
+
+import {
+  __resetOutboundGuardForTests,
+  __setOutboundGuardStoreForTests,
+  createMemoryGuardStore,
+  fingerprintBaileysContent,
+  fingerprintMetaBody,
+  guardedOutboundSend,
+  isOutboundGuardBlockedError,
+  OutboundGuardBlockedError,
+  parseOutboundGuardConfig,
+  reserveOutbound,
+  withOutboundGuardScope,
+} from "./outbound-guard";
+import { withProactiveSendScope } from "./proactive-send-guard";
+import { runWithContext } from "./request-context";
+
+const text = (to: string, body: string) => JSON.stringify({ messaging_product: "whatsapp", to, type: "text", text: { body } });
+
+type Actor = "HUMAN" | "AI" | "AUTOMATION" | "SYSTEM";
+const as = <T>(org: string, actor: Actor, fn: () => Promise<T>) =>
+  runWithContext({ organizationId: org, userId: "u", isSuperAdmin: false, actor: { type: actor } }, fn) as Promise<T>;
+
+/** "Envia" uma mensagem de texto pelo último passo; conta o que chegou ao provedor. */
+function makeSender() {
+  const sent: string[] = [];
+  const send = (org: string, actor: Actor, to: string, body: string, channel = "chan-1") =>
+    as(org, actor, () =>
+      guardedOutboundSend({ point: "meta", channelKey: channel, fingerprint: fingerprintMetaBody(text(to, body)) }, async () => {
+        sent.push(`${org}|${to}|${body}`);
+      }),
+    );
+  return { sent, send };
+}
+
+const settle = <T>(ps: Array<Promise<T>>) => Promise.allSettled(ps);
+const blockedOf = (rs: PromiseSettledResult<unknown>[]) => rs.filter((r) => r.status === "rejected" && isOutboundGuardBlockedError(r.reason));
+
+beforeEach(() => {
+  vi.unstubAllEnvs();
+  vi.stubEnv("OUTBOUND_GUARD_DISABLED", "");
+  h.settings.clear();
+  h.upserts.length = 0;
+  h.audits.length = 0;
+  h.bumps.length = 0;
+  h.push.mockClear();
+  h.mail.mockClear();
+  __resetOutboundGuardForTests();
+  __setOutboundGuardStoreForTests(createMemoryGuardStore());
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  __resetOutboundGuardForTests();
+});
+
+describe("trava de duplicata", () => {
+  it("10 envios idênticos simultâneos para a mesma conversa: 1 enviado, 9 retidos", async () => {
+    const { sent, send } = makeSender();
+    const rs = await settle(Array.from({ length: 10 }, () => send("org-1", "AUTOMATION", "5511900000001", "Olá, tudo bem?")));
+    expect(sent).toHaveLength(1);
+    expect(blockedOf(rs)).toHaveLength(9);
+    const err = (blockedOf(rs)[0] as PromiseRejectedResult).reason as OutboundGuardBlockedError;
+    expect(err.reason).toBe("duplicate");
+    expect(err.message).toMatch(/Retida pela trava de envio/);
+  });
+
+  it("a mesma mensagem para conversas diferentes: todas enviadas", async () => {
+    const { sent, send } = makeSender();
+    const rs = await settle(Array.from({ length: 10 }, (_, i) => send("org-1", "AI", `55119000000${10 + i}`, "Olá, tudo bem?")));
+    expect(blockedOf(rs)).toHaveLength(0);
+    expect(sent).toHaveLength(10);
+  });
+
+  it("resposta em 3 balões diferentes: 3 enviadas", async () => {
+    const { sent, send } = makeSender();
+    for (const b of ["Oi!", "Tenho duas opções para você.", "Qual prefere?"]) await send("org-1", "AI", "5511900000002", b);
+    expect(sent).toHaveLength(3);
+  });
+
+  it("normaliza espaços: mesmo texto com espaçamento diferente é duplicata", async () => {
+    const { sent, send } = makeSender();
+    await send("org-1", "AI", "5511900000003", "Olá   mundo ");
+    await expect(send("org-1", "AI", "5511900000003", " Olá mundo")).rejects.toBeInstanceOf(OutboundGuardBlockedError);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("depois da janela de 10 min a mesma mensagem volta a sair", async () => {
+    vi.useFakeTimers();
+    const { sent, send } = makeSender();
+    await send("org-1", "AI", "5511900000004", "lembrete");
+    await expect(send("org-1", "AI", "5511900000004", "lembrete")).rejects.toBeInstanceOf(OutboundGuardBlockedError);
+    vi.setSystemTime(Date.now() + 601_000);
+    await send("org-1", "AI", "5511900000004", "lembrete");
+    expect(sent).toHaveLength(2);
+  });
+
+  it("template: nome + parâmetros; mídia: id", () => {
+    const tpl = (name: string, v: string) =>
+      JSON.stringify({ to: "5511900000005", type: "template", template: { name, language: { code: "pt_BR" }, components: [{ type: "body", parameters: [{ type: "text", text: v }] }] } });
+    expect(fingerprintMetaBody(tpl("a", "x"))?.hash).toBe(fingerprintMetaBody(tpl("a", "x"))?.hash);
+    expect(fingerprintMetaBody(tpl("a", "x"))?.hash).not.toBe(fingerprintMetaBody(tpl("a", "y"))?.hash);
+    expect(fingerprintMetaBody(tpl("a", "x"))?.hash).not.toBe(fingerprintMetaBody(tpl("b", "x"))?.hash);
+    const img = (id: string) => JSON.stringify({ to: "5511900000005", type: "image", image: { id } });
+    expect(fingerprintMetaBody(img("m1"))?.hash).not.toBe(fingerprintMetaBody(img("m2"))?.hash);
+  });
+
+  it("reação e leitura não são mensagem: fora da trava", () => {
+    expect(fingerprintMetaBody(JSON.stringify({ to: "5511", type: "reaction", reaction: { emoji: "x" } }))).toBeNull();
+    expect(fingerprintBaileysContent("5511@s.whatsapp.net", { react: { text: "x", key: {} } })).toBeNull();
+  });
+});
+
+describe("teto por conversa", () => {
+  it("a 7ª mensagem não humana em 60 s é retida; a janela desliza", async () => {
+    vi.useFakeTimers();
+    const { sent, send } = makeSender();
+    for (let i = 1; i <= 6; i++) await send("org-1", "AUTOMATION", "5511900000010", `balão ${i}`);
+    const err = await send("org-1", "AUTOMATION", "5511900000010", "balão 7").catch((e) => e);
+    expect(err).toMatchObject({ reason: "conversation_cap" });
+    expect(sent).toHaveLength(6);
+    vi.setSystemTime(Date.now() + 61_000);
+    await send("org-1", "AUTOMATION", "5511900000010", "balão 8");
+    expect(sent).toHaveLength(7);
+  });
+
+  it("o 3º envio proativo em 10 min é retido (e o excedente nunca sai depois)", async () => {
+    const { sent, send } = makeSender();
+    const proactive = (body: string) =>
+      withProactiveSendScope("inactivity", () => send("org-1", "SYSTEM", "5511900000011", body), "org-1");
+    await proactive("lembrete 1");
+    await proactive("lembrete 2");
+    const err = await proactive("lembrete 3").catch((e) => e);
+    expect(err).toMatchObject({ reason: "proactive_cap" });
+    expect(sent).toHaveLength(2);
+    // Retido não é reenfileirado: o erro é terminal para o BullMQ.
+    expect(err.name).toBe(new bullmq.UnrecoverableError().name);
+  });
+
+  it("bloqueado por teto libera a chave de duplicata (a mensagem não foi enviada)", async () => {
+    const { sent, send } = makeSender();
+    for (let i = 1; i <= 6; i++) await send("org-1", "AI", "5511900000012", `m${i}`);
+    await expect(send("org-1", "AI", "5511900000012", "m7")).rejects.toMatchObject({ reason: "conversation_cap" });
+    // Sem a liberação, o m7 ficaria preso como "duplicata" depois do teto.
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.now() + 61_000);
+    await send("org-1", "AI", "5511900000012", "m7");
+    expect(sent).toHaveLength(7);
+  });
+});
+
+describe("humano fora da trava", () => {
+  it("atendente mandando igual 2x: 2 enviadas; e passa do teto", async () => {
+    const { sent, send } = makeSender();
+    await send("org-1", "HUMAN", "5511900000020", "ok");
+    await send("org-1", "HUMAN", "5511900000020", "ok");
+    for (let i = 0; i < 10; i++) await send("org-1", "HUMAN", "5511900000020", `msg ${i}`);
+    expect(sent).toHaveLength(12);
+  });
+
+  it("job de fila carimbado como humano (sem ator no contexto) também é isento", async () => {
+    const { sent } = makeSender();
+    const go = () =>
+      withOutboundGuardScope({ sender: "human", organizationId: "org-1" }, () =>
+        guardedOutboundSend({ point: "baileys", channelKey: "c", fingerprint: fingerprintBaileysContent("5511900000021@s.whatsapp.net", { text: "oi" }) }, async () => void sent.push("x")),
+      );
+    await go();
+    await go();
+    expect(sent).toHaveLength(2);
+  });
+});
+
+describe("falha de envio e retry", () => {
+  it("envio falho libera a chave: a nova tentativa passa", async () => {
+    const { sent } = makeSender();
+    const attempt = (fail: boolean) =>
+      as("org-1", "AI", () =>
+        guardedOutboundSend({ point: "meta", channelKey: "c", fingerprint: fingerprintMetaBody(text("5511900000030", "oi")) }, async () => {
+          if (fail) throw new Error("Meta fora do ar");
+          sent.push("ok");
+        }),
+      );
+    await expect(attempt(true)).rejects.toThrow("Meta fora do ar");
+    await attempt(false);
+    expect(sent).toEqual(["ok"]);
+  });
+
+  it("retido é terminal (UnrecoverableError): nunca vira retry em loop", async () => {
+    const { send } = makeSender();
+    await send("org-1", "AI", "5511900000031", "x");
+    const err = await send("org-1", "AI", "5511900000031", "x").catch((e) => e);
+    expect(err.name).toBe(new bullmq.UnrecoverableError().name);
+    expect(err.code).toBe("OUTBOUND_GUARD_BLOCKED");
+  });
+});
+
+describe("configuração e emergência", () => {
+  it("OUTBOUND_GUARD_DISABLED=1: nada bloqueia", async () => {
+    vi.stubEnv("OUTBOUND_GUARD_DISABLED", "1");
+    const { sent, send } = makeSender();
+    for (let i = 0; i < 10; i++) await send("org-1", "AUTOMATION", "5511900000040", "igual");
+    expect(sent).toHaveLength(10);
+  });
+
+  it("desligada por org: só aquela org passa", async () => {
+    h.settings.set(k("org-off", "outbound.guard"), JSON.stringify({ enabled: false }));
+    const { sent, send } = makeSender();
+    await send("org-off", "AI", "5511900000041", "igual");
+    await send("org-off", "AI", "5511900000041", "igual");
+    await send("org-on", "AI", "5511900000041", "igual");
+    await expect(send("org-on", "AI", "5511900000041", "igual")).rejects.toBeInstanceOf(OutboundGuardBlockedError);
+    expect(sent).toHaveLength(3);
+  });
+
+  it("limites ajustáveis por org; valor inválido volta ao padrão e a trava segue LIGADA", async () => {
+    h.settings.set(k("org-1", "outbound.guard"), JSON.stringify({ convMax: 2, convWindowSec: 60 }));
+    const { sent, send } = makeSender();
+    await send("org-1", "AI", "5511900000042", "a");
+    await send("org-1", "AI", "5511900000042", "b");
+    await expect(send("org-1", "AI", "5511900000042", "c")).rejects.toMatchObject({ reason: "conversation_cap" });
+    expect(sent).toHaveLength(2);
+    expect(parseOutboundGuardConfig(null)).toMatchObject({ enabled: true, dupWindowSec: 600, convMax: 6, convWindowSec: 60, proactiveMax: 2, proactiveWindowSec: 600, breakerBlocks: 20, breakerWindowSec: 300, breakerConversations: 10 });
+    expect(parseOutboundGuardConfig("lixo")).toMatchObject({ enabled: true, convMax: 6 });
+    expect(parseOutboundGuardConfig(JSON.stringify({ convMax: -3, enabled: "nao" }))).toMatchObject({ enabled: true, convMax: 6 });
+  });
+
+  it("isolamento entre orgs: mesmo destinatário e conteúdo em orgs diferentes não se bloqueiam", async () => {
+    const { sent, send } = makeSender();
+    await send("org-A", "AI", "5511900000043", "igual");
+    await send("org-B", "AI", "5511900000043", "igual");
+    expect(sent).toHaveLength(2);
+    // e o teto é por org: esgotar a A não toca a B
+    for (let i = 0; i < 5; i++) await send("org-A", "AI", "5511900000043", `x${i}`);
+    await expect(send("org-A", "AI", "5511900000043", "y")).rejects.toMatchObject({ reason: "conversation_cap" });
+    await send("org-B", "AI", "5511900000043", "y");
+  });
+});
+
+describe("falha do Redis", () => {
+  it("fail-open: o envio sai; erro interno da trava não derruba o atendimento", async () => {
+    __setOutboundGuardStoreForTests({
+      claim: async () => { throw new Error("redis caiu"); },
+      release: async () => undefined,
+      slide: async () => true,
+      record: async () => [],
+    });
+    const { sent, send } = makeSender();
+    await send("org-1", "AI", "5511900000050", "oi");
+    expect(sent).toEqual(["org-1|5511900000050|oi"]);
+  });
+});
+
+describe("disjuntor automático por org", () => {
+  const burst = async (org: string, n: number, perConversation = false) => {
+    const { sent, send } = makeSender();
+    await send(org, "AUTOMATION", "5511900000060", "rajada");
+    const results: unknown[] = [];
+    for (let i = 0; i < n; i++) {
+      results.push(await send(org, "AUTOMATION", perConversation ? `55119100000${String(i).padStart(2, "0")}` : "5511900000060", perConversation ? "rajada" : "rajada").catch((e) => e));
+      if (perConversation) await send(org, "AUTOMATION", `55119100000${String(i).padStart(2, "0")}`, "rajada").catch(() => undefined);
+    }
+    return { sent, results };
+  };
+
+  it("20 bloqueios em 5 min: aciona o kill switch UMA vez, grava a trilha e avisa os admins", async () => {
+    await burst("org-1", 30);
+    const stops = h.upserts.filter((u) => u.key === "proactive.sendsStopped");
+    expect(stops).toEqual([{ key: "proactive.sendsStopped", value: "true" }]);
+    expect(h.upserts.filter((u) => u.key === "proactive.holdMaxHours")).toEqual([{ key: "proactive.holdMaxHours", value: "1" }]);
+    expect(h.bumps).toEqual(["org_settings:org-1"]);
+    expect(h.audits).toHaveLength(1);
+    expect(h.audits[0]).toMatchObject({
+      entity: "settings",
+      entityId: "proactive.sendsStopped",
+      action: "proactive_sends_stop",
+      organizationId: "org-1",
+      actorId: null,
+      actorEmail: "sistema — disjuntor automático",
+      after: { stopped: true, holdMaxHours: 1 },
+    });
+    expect((h.audits[0].metadata as { reason: string }).reason).toMatch(/Disjuntor automático/);
+    expect(h.push).toHaveBeenCalledTimes(1);
+    expect(h.push.mock.calls[0][0]).toEqual(["adm-1", "adm-2"]);
+    expect(h.mail).toHaveBeenCalledTimes(2);
+  });
+
+  it("abaixo do limiar não aciona", async () => {
+    await burst("org-1", 5);
+    expect(h.upserts).toHaveLength(0);
+    expect(h.audits).toHaveLength(0);
+  });
+
+  it("10 conversas distintas bloqueadas também aciona", async () => {
+    await burst("org-1", 10, true);
+    expect(h.upserts.filter((u) => u.key === "proactive.sendsStopped")).toHaveLength(1);
+    expect(h.audits).toHaveLength(1);
+  });
+
+  it("já acionado (por humano): não regrava, não duplica trilha nem aviso", async () => {
+    h.settings.set(k("org-1", "proactive.sendsStopped"), "true");
+    await burst("org-1", 30);
+    expect(h.upserts).toHaveLength(0);
+    expect(h.audits).toHaveLength(0);
+    expect(h.push).not.toHaveBeenCalled();
+  });
+
+  it("o disjuntor de uma org não aciona outra", async () => {
+    await burst("org-1", 30);
+    expect(h.audits.every((a) => a.organizationId === "org-1")).toBe(true);
+    expect(h.settings.get(k("org-2", "proactive.sendsStopped"))).toBeUndefined();
+  });
+
+  it("o aviso sai mesmo quando nasce dentro de um envio proativo (escopo não o retém)", async () => {
+    const { send } = makeSender();
+    await withProactiveSendScope("campaign", async () => {
+      await send("org-1", "SYSTEM", "5511900000070", "rajada");
+      for (let i = 0; i < 25; i++) await send("org-1", "SYSTEM", "5511900000070", "rajada").catch(() => undefined);
+    }, "org-1");
+    expect(h.audits).toHaveLength(1);
+    expect(h.mail).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("reserva sem conteúdo", () => {
+  it("sem impressão digital (reação, leitura): reserva nula, sem tocar o armazenamento", async () => {
+    const r = await reserveOutbound({ point: "meta", channelKey: "c", fingerprint: null });
+    await r.release();
+  });
+});

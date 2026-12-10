@@ -4,6 +4,7 @@ import IORedis from "ioredis";
 import { resolveAutomationExecution } from "@/lib/background-mode";
 import { debugInfo } from "@/lib/debug-log";
 import { getLogger } from "@/lib/logger";
+import { outboundSenderMark, type OutboundSender } from "@/lib/outbound-guard-scope";
 import { PROACTIVE_GUARD_VERSION, proactivePayloadMark, type ProactivePayloadMark } from "@/lib/proactive-send-guard";
 
 const log = getLogger("queue");
@@ -136,6 +137,11 @@ export type BaileysOutboundPayload = {
   guardVersion?: number;
   /** Quando o job foi retido pela 1ª vez pelo kill switch (epoch ms). */
   proactiveHeldSince?: number;
+  /**
+   * Autor do envio para a trava de última milha (humano fica fora dela).
+   * Ausente = job anterior a este campo: tratado como humano (isento).
+   */
+  outboundSender?: OutboundSender;
 };
 
 /** Mensagem do WhatsApp a citar/reagir: id + quem mandou (grupo exige participant). */
@@ -221,6 +227,11 @@ export type MetaAttachPayload = {
   guardVersion?: number;
   /** Quando o job foi retido pela 1ª vez pelo kill switch (epoch ms). */
   proactiveHeldSince?: number;
+  /**
+   * Autor do envio para a trava de última milha (humano fica fora dela).
+   * Ausente = job anterior a este campo: tratado como humano (isento).
+   */
+  outboundSender?: OutboundSender;
 };
 
 /** Campos extras quando o job envia template Meta (mesma fila `meta-outbound`). */
@@ -265,6 +276,11 @@ export type MetaOutboundPayload = {
   guardVersion?: number;
   /** Quando o job foi retido pela 1ª vez pelo kill switch (epoch ms). */
   proactiveHeldSince?: number;
+  /**
+   * Autor do envio para a trava de última milha (humano fica fora dela).
+   * Ausente = job anterior a este campo: tratado como humano (isento).
+   */
+  outboundSender?: OutboundSender;
 };
 
 export function isMetaOutboundTemplate(
@@ -704,7 +720,13 @@ export async function enqueueBaileysOutbound(
     const mark = proactivePayloadMark();
     if (mark) payload = { ...payload, proactive: mark };
   }
-  payload = { ...payload, guardVersion: PROACTIVE_GUARD_VERSION };
+  payload = {
+    ...payload,
+    guardVersion: PROACTIVE_GUARD_VERSION,
+    // Trava de última milha: o consumidor perde o contexto, então o autor
+    // (humano ou não) segue carimbado no payload.
+    outboundSender: payload.outboundSender ?? outboundSenderMark(),
+  };
   const job = await queue.add("send", payload, {
     attempts: 4,
     backoff: { type: "exponential", delay: 2000 },
@@ -1018,7 +1040,13 @@ export async function enqueueMetaAttach(payload: MetaAttachPayload) {
     const mark = proactivePayloadMark(payload.organizationId);
     if (mark) payload = { ...payload, proactive: mark };
   }
-  payload = { ...payload, guardVersion: PROACTIVE_GUARD_VERSION };
+  payload = {
+    ...payload,
+    guardVersion: PROACTIVE_GUARD_VERSION,
+    // Trava de última milha: o consumidor perde o contexto, então o autor
+    // (humano ou não) segue carimbado no payload.
+    outboundSender: payload.outboundSender ?? outboundSenderMark(),
+  };
   try {
     return await queue.add("process", payload, {
       jobId: `meta-attach-${payload.messageId}`,
@@ -1067,7 +1095,13 @@ export async function enqueueMetaOutbound(payload: MetaOutboundPayload) {
     const mark = proactivePayloadMark(payload.organizationId);
     if (mark) payload = { ...payload, proactive: mark };
   }
-  payload = { ...payload, guardVersion: PROACTIVE_GUARD_VERSION };
+  payload = {
+    ...payload,
+    guardVersion: PROACTIVE_GUARD_VERSION,
+    // Trava de última milha: o consumidor perde o contexto, então o autor
+    // (humano ou não) segue carimbado no payload.
+    outboundSender: payload.outboundSender ?? outboundSenderMark(),
+  };
   try {
     return await queue.add("process", payload, {
       jobId: `meta-outbound-${payload.messageId}`,

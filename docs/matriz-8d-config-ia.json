@@ -192,6 +192,7 @@
     "src/lib/meta-whatsapp/__tests__/resolve-flow-for-waba.test.ts",
     "src/lib/meta-whatsapp/__tests__/template-chat-content.test.ts",
     "src/lib/meta-whatsapp/template-header-media-original.test.ts",
+    "src/lib/outbound-guard.test.ts",
     "src/lib/prisma-tenant-helpers.test.ts",
     "src/lib/proactive-send-coverage.test.ts",
     "src/lib/proactive-send-queue.redis.test.ts",
@@ -3803,6 +3804,7 @@
    ],
    "testes": [
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
+    "src/lib/outbound-guard.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
@@ -3828,7 +3830,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/custom-fields/route.test.ts, src/services/ai-v2/__tests__/actions-executors.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/custom-fields/route.test.ts, src/lib/outbound-guard.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -7287,6 +7289,7 @@
    ],
    "testes": [
     "src/app/api/deals/[id]/product-message/__tests__/route.test.ts",
+    "src/lib/outbound-guard.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
@@ -7299,7 +7302,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/product-message/__tests__/route.test.ts, src/services/__tests__/automation-branch-routing.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/product-message/__tests__/route.test.ts, src/lib/outbound-guard.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -11227,6 +11230,7 @@
     "src/lib/meta-whatsapp/__tests__/clone-message-templates-flows.test.ts",
     "src/lib/meta-whatsapp/__tests__/resolve-flow-for-waba.test.ts",
     "src/lib/meta-whatsapp/client-proactive-guard.test.ts",
+    "src/lib/outbound-guard.test.ts",
     "src/lib/realtime-contract.test.ts",
     "src/lib/safe-fetch.test.ts",
     "src/lib/scheduled-baileys-dedup.test.ts",
@@ -11363,6 +11367,7 @@
     "src/app/api/webhooks/stripe/__tests__/route.effects-matrix.integration.test.ts",
     "src/app/api/webhooks/stripe/__tests__/route.integration.test.ts",
     "src/lib/auth/session-renewal.test.ts",
+    "src/lib/outbound-guard.test.ts",
     "src/lib/proactive-send-queue.test.ts",
     "src/services/__tests__/activity-alerts.test.ts",
     "src/services/__tests__/activity-comments.test.ts",
@@ -11728,8 +11733,10 @@
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
     "src/lib/meta-whatsapp/__tests__/client-template-graph-lookup.test.ts",
     "src/lib/meta-whatsapp/__tests__/clone-message-templates-flows.test.ts",
+    "src/lib/meta-whatsapp/client-outbound-guard.test.ts",
     "src/lib/meta-whatsapp/client-proactive-guard.test.ts",
     "src/lib/org-rate-limit.test.ts",
+    "src/lib/outbound-guard.test.ts",
     "src/lib/realtime-contract.test.ts",
     "src/lib/sse-connection-limit.test.ts",
     "src/lib/webchat/__tests__/identify-signed.test.ts",
@@ -12290,6 +12297,7 @@
    ],
    "testes": [
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
+    "src/lib/outbound-guard.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
@@ -12315,7 +12323,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/custom-fields/route.test.ts, src/services/ai-v2/__tests__/actions-executors.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/custom-fields/route.test.ts, src/lib/outbound-guard.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -13321,6 +13329,7 @@
     "decisao"
    ],
    "testes": [
+    "src/lib/outbound-guard.test.ts",
     "src/lib/proactive-send-coverage.test.ts",
     "src/lib/proactive-send-guard.test.ts",
     "src/services/__tests__/ai-agent-inactivity-worker-lock.test.ts",
@@ -13343,7 +13352,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/proactive-send-coverage.test.ts, src/lib/proactive-send-guard.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/outbound-guard.test.ts, src/lib/proactive-send-coverage.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -13362,6 +13371,7 @@
     "decisao"
    ],
    "testes": [
+    "src/lib/outbound-guard.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
@@ -13377,7 +13387,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/outbound-guard.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -17880,7 +17890,10 @@
     "src/lib/mcp/mcp-logs.integration.test.ts",
     "src/lib/meta-webhook/__tests__/ai-automation-routing.test.ts",
     "src/lib/meta-whatsapp/__tests__/client-template-graph-lookup.test.ts",
+    "src/lib/meta-whatsapp/client-outbound-guard.test.ts",
     "src/lib/meta-whatsapp/client-proactive-guard.test.ts",
+    "src/lib/outbound-guard.redis.test.ts",
+    "src/lib/outbound-guard.test.ts",
     "src/lib/phone.test.ts",
     "src/lib/proactive-send-guard.test.ts",
     "src/lib/proactive-send-queue.redis.test.ts",
