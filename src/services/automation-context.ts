@@ -637,7 +637,8 @@ export function flowMetaMatchesAwaiting(
  * Conclusão só com o token deste envio, ou sem token quando a correlação
  * é única (mesmo Flow, ou a única espera desta conversa). Outro Flow fica
  * no passo. Mensagem comum segue "Outra resposta" só se a aresta existe;
- * sem aresta, permanece (automação antiga).
+ * sem aresta, permanece — e `processIncomingMessage` não consome a mensagem
+ * (gatilhos e IA seguem; a espera continua armada).
  */
 export function decideFlowStepInbound(input: {
   flowReply?: boolean;
@@ -1501,6 +1502,9 @@ export async function processIncomingMessage(
   // nfm_reply que não é o Flow desta espera: tenta outro contexto de Flow
   // antes de tratar como mensagem comum.
   let deferredUnmatchedFlowReply = false;
+  // Formulário FLOW esperando, sem "Outra resposta", recebeu mensagem comum:
+  // a espera continua e a mensagem não é da automação.
+  let flowWaitIgnoredPlainInbound = false;
   for (const ctx of activeContexts) {
     if (!ctx.currentStepId) {
       // Ponteiro morto: cliente falou e o robô não estava esperando nada.
@@ -1772,7 +1776,14 @@ export async function processIncomingMessage(
           deferredUnmatchedFlowReply = true;
           continue;
         }
-        return { handled: true, replied: true, automationId: ctx.automationId, contextId: ctx.id };
+        // Mensagem comum sem "Outra resposta": o passo não a consome. A
+        // espera fica armada (contexto e `timeoutAt` intactos) e o inbound
+        // segue para os outros contextos do contato, para o gatilho
+        // "mensagem recebida" e para a IA. Antes devolvia `handled: true`
+        // sem responder nada, e o webhook calava os dois (Cruzeiro
+        // Comercial, dez/26: #14 rodou em 1 de 103 mensagens na espera).
+        flowWaitIgnoredPlainInbound = true;
+        continue;
       }
       const claimed = await claimFlowWait(ctx.id, currentStep.id);
       if (!claimed) {
@@ -1784,6 +1795,7 @@ export async function processIncomingMessage(
       delete variables[AWAITING_FLOW_VAR];
       if (flowDecision === "else") {
         variables = { ...variables, [varName]: messageContent, lastResponse: messageContent };
+        routeKey = "else";
         nextStepId = readStepRef(config, "elseGotoStepId");
         log.info(
           `send_whatsapp_flow outra resposta — auto=${ctx.automation.name} → step=${nextStepId ?? "(fim)"}`,
@@ -2119,7 +2131,9 @@ export async function processIncomingMessage(
   }
 
   log.debug(`nenhum contexto interativo encontrado pra contato=${contactId}`);
-  if (sawInFlightPlainSend) {
+  if (sawInFlightPlainSend || flowWaitIgnoredPlainInbound) {
+    // Sem o leftover abaixo: a espera do formulário tem de continuar
+    // armada mesmo com o timer já vencido e ainda não varrido.
     return { handled: false, replied: false };
   }
   // Qualquer RUNNING/PAUSED que o loop não consumiu (já cancelados no
@@ -2662,6 +2676,17 @@ export async function processTimeout(contextId: string) {
     }
     const flowVars = { ...variables };
     delete flowVars[AWAITING_FLOW_VAR];
+    // A saída "Caso o contato não responda" foi tomada, qualquer que seja o
+    // destino. Gravado aqui porque `dispatchToNextStep` fecha sem log quando
+    // o destino é Finalizar ou não há destino.
+    await logAutomationRoute({
+      organizationId: ctx.organizationId,
+      automationId: ctx.automationId,
+      contactId: ctx.contactId,
+      stepId: step.id,
+      stepType: step.type,
+      route: "timeout",
+    });
     const timeoutGoto = readStepRef(config, "timeoutGotoStepId");
     const flowAction = String(config.timeoutAction ?? "continue");
     if (timeoutGoto && flowAction !== "stop") {
