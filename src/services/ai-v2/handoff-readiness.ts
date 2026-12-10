@@ -58,6 +58,8 @@ export interface NoDestinationPolicy {
   notice: string;
   /** true (padrão): exige alguém online e no expediente; false: só existir e ter membros. */
   requireOnline: boolean;
+  /** false (padrão): fila cheia não conta como "sem quem atenda" (a fila do departamento esvazia quando abre vaga). */
+  treatFullQueueAsUnavailable: boolean;
   maxKeeps: number;
 }
 
@@ -92,6 +94,7 @@ export function readNoDestinationPolicy(
     ...(fallbackDestination ? { fallbackDestination } : {}),
     notice: noDestinationNotice(raw.notice),
     requireOnline: raw.requireOnline !== false,
+    treatFullQueueAsUnavailable: raw.treatFullQueueAsUnavailable === true,
     maxKeeps: MAX_KEEPS,
   };
 }
@@ -122,7 +125,7 @@ export interface ReadinessDeps {
   scopeMembers?(departmentId: string, scope: { roleIds: string[]; userIds: string[] }): Promise<string[]>;
   userUsable(userId: string): Promise<boolean>;
   userEligible(userId: string): Promise<{ eligible: boolean; reasons: readonly string[] }>;
-  /** Regra existe, está ativa? null = não existe. Devolve os usuários membros. */
+  /** Regra existe? (o roteamento real não olha isActive) null = não existe. Devolve os usuários membros. */
   ruleMembers(ruleId: string): Promise<string[] | null>;
   agentAvailable(userId: string): Promise<boolean>;
 }
@@ -151,6 +154,20 @@ export function readRoutingScopeInput(config: Pick<V2AgentConfig, "handoff">): R
 const HOURS_REASONS = new Set(["OUTSIDE_WORKING_HOURS", "PRE_LUNCH", "PRE_END"]);
 const PRESENCE_REASONS = new Set(["OFFLINE", "ON_PAUSE", "INACTIVE"]);
 
+const FULL_QUEUE_REASON = "QUEUE_LIMIT_REACHED";
+
+/**
+ * Fila cheia sozinha não tira a pessoa do jogo (padrão): ela segue responsável e a
+ * fila esvazia quando abre vaga. Fila cheia junto com offline/fora do expediente continua bloqueando.
+ */
+export function applyFullQueuePolicy(view: MemberView, treatFullQueueAsUnavailable: boolean): MemberView {
+  if (treatFullQueueAsUnavailable || view.eligible) return view;
+  if (view.blockedReasons.length > 0 && view.blockedReasons.every((r) => r === FULL_QUEUE_REASON)) {
+    return { ...view, eligible: true, blockedReasons: [] };
+  }
+  return view;
+}
+
 /** Por que ninguém do grupo está elegível (códigos da Distribuição → motivo do registro). */
 export function blockedReason(members: readonly MemberView[]): ReadinessReason {
   if (members.length === 0) return "no_members";
@@ -171,10 +188,11 @@ export function blockedReason(members: readonly MemberView[]): ReadinessReason {
  */
 export async function checkDestinationReadiness(
   destination: V2Destination,
-  ctx: { conversationId: string; requireOnline: boolean; departmentDistribution?: string; scope?: RoutingScopeInput },
+  ctx: { conversationId: string; requireOnline: boolean; treatFullQueueAsUnavailable?: boolean; departmentDistribution?: string; scope?: RoutingScopeInput },
   deps: ReadinessDeps,
 ): Promise<ReadinessResult> {
   try {
+    const treatFull = ctx.treatFullQueueAsUnavailable === true;
     if (destination.type === "department") {
       const id = destination.id?.trim() || (await deps.conversationDepartmentId(ctx.conversationId)) || null;
       // Sem departamento nenhum: é a distribuição da organização inteira, como sempre.
@@ -190,8 +208,9 @@ export async function checkDestinationReadiness(
         const views: MemberView[] = [];
         for (const userId of inScope) {
           const res = await deps.userEligible(userId);
-          if (res.eligible) return { ready: true, reason: "ready" };
-          views.push({ userId, eligible: false, blockedReasons: res.reasons });
+          const view = applyFullQueuePolicy({ userId, eligible: res.eligible, blockedReasons: res.reasons }, treatFull);
+          if (view.eligible) return { ready: true, reason: "ready" };
+          views.push(view);
         }
         const scopeReason = blockedReason(views);
         return { ready: scopeReason === "ready", reason: scopeReason };
@@ -199,16 +218,16 @@ export async function checkDestinationReadiness(
       const members = await deps.departmentMembers(id, { explicit: Boolean(destination.id?.trim()), departmentDistribution: ctx.departmentDistribution });
       if (members.length === 0) return { ready: false, reason: "no_members" };
       if (!ctx.requireOnline) return { ready: true, reason: "ready" };
-      const reason = blockedReason(members);
+      const reason = blockedReason(members.map((m) => applyFullQueuePolicy(m, treatFull)));
       return { ready: reason === "ready", reason };
     }
     if (destination.type === "user") {
       if (!destination.id || !(await deps.userUsable(destination.id))) return { ready: false, reason: "destination_missing" };
       if (!ctx.requireOnline) return { ready: true, reason: "ready" };
       const res = await deps.userEligible(destination.id);
-      if (res.eligible) return { ready: true, reason: "ready" };
-      const reason = blockedReason([{ userId: destination.id, eligible: false, blockedReasons: res.reasons }]);
-      return { ready: false, reason };
+      const view = applyFullQueuePolicy({ userId: destination.id, eligible: res.eligible, blockedReasons: res.reasons }, treatFull);
+      if (view.eligible) return { ready: true, reason: "ready" };
+      return { ready: false, reason: blockedReason([view]) };
     }
     if (destination.type === "distribution_rule") {
       if (!destination.id) return { ready: false, reason: "destination_missing" };
@@ -321,6 +340,7 @@ export async function applyNoDestinationPolicy(input: ApplyInput, deps: Readines
   const ctx = {
     conversationId: input.conversationId,
     requireOnline: policy.requireOnline,
+    treatFullQueueAsUnavailable: policy.treatFullQueueAsUnavailable,
     departmentDistribution: input.config.handoff?.departmentDistribution,
     scope: readRoutingScopeInput(input.config),
   };
@@ -411,11 +431,20 @@ export async function defaultReadinessDeps(organizationId: string): Promise<Read
       const r = await isAssigneeCurrentlyEligible(id);
       // Fora do módulo de Distribuição ou erro na consulta: não dá para julgar, vale como pronto.
       if (r.reason === "NOT_IN_DISTRIBUTION" || r.reason === "ELIGIBILITY_CHECK_FAILED") return { eligible: true, reasons: [] };
-      return { eligible: r.eligible, reasons: r.blockedReasons ?? (r.reason ? [r.reason] : []) };
+      let reasons = r.blockedReasons ?? (r.reason ? [r.reason] : []);
+      if (!r.eligible && reasons.includes("QUEUE_LIMIT_REACHED")) {
+        // Sem cadastro na Distribuição o padrão (fila 0) marcaria a pessoa como cheia à toa: só ativo/online/expediente valem.
+        const registered = await p.distributionResponsible.findFirst({ where: { userId: id }, select: { userId: true } });
+        if (!registered) {
+          reasons = reasons.filter((x) => x !== "QUEUE_LIMIT_REACHED");
+          return { eligible: reasons.length === 0, reasons };
+        }
+      }
+      return { eligible: r.eligible, reasons };
     },
     ruleMembers: async (ruleId) => {
       const rule = await p.distributionRule.findFirst({
-        where: { id: ruleId, organizationId, isActive: true },
+        where: { id: ruleId, organizationId },
         select: { members: { select: { userId: true } } },
       });
       return rule ? rule.members.map((m: { userId: string }) => m.userId) : null;

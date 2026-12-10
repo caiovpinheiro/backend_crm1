@@ -609,6 +609,8 @@ export interface V2HandoffConfig {
     notice?: string;
     /** false = só conferir se existe e tem membros (sem olhar presença nem expediente). Padrão true. */
     requireOnline?: boolean;
+    /** true = fila cheia conta como "sem quem atenda". Padrão false (a fila esvazia quando abre vaga). */
+    treatFullQueueAsUnavailable?: boolean;
   };
   /**
    * O que a transferência leva. "follow_department" (padrão): vale o
