@@ -263,15 +263,18 @@ describe("automação e robôs", () => {
       expect(reason(cfg(), st({ lastOutboundOrigin }))).toBe("eligible");
     },
   );
-  it.each([
-    ["automation", "bot_reply_stops_clock"],
-    ["ai", "bot_reply_stops_clock"],
-    ["queue_notice", "bot_reply_stops_clock"],
-    ["coverage", "bot_reply_stops_clock"],
-    ["none", "eligible"],
-    ["human", "eligible"],
-  ] as const)("com botReplyStopsClock, saída %s => %s", (lastOutboundOrigin, esperado) => {
-    expect(reason(cfg({ limits: { botReplyStopsClock: true } }), st({ lastOutboundOrigin }))).toBe(esperado);
+  it.each(["automation", "ai", "queue_notice", "coverage", "none", "human"] as const)(
+    "com botReplyStopsClock, origem %s ANTES da âncora (sem saída depois) não bloqueia e vai na decisão",
+    (lastOutboundOrigin) => {
+      const d = decideHumanWaitCoverage(cfg({ limits: { botReplyStopsClock: true } }), st({ lastOutboundOrigin }), NOW);
+      expect(d.kind).toBe("eligible");
+      if (d.kind === "eligible") expect(d.priorOutboundOrigin).toBe(lastOutboundOrigin);
+    },
+  );
+  it("com botReplyStopsClock, saída não humana DEPOIS da âncora bloqueia", () => {
+    expect(
+      reason(cfg({ limits: { botReplyStopsClock: true } }), st({ nonHumanOutboundAfterAnchor: true })),
+    ).toBe("bot_reply_stops_clock");
   });
 });
 
@@ -303,12 +306,12 @@ describe("direção da última mensagem não decide", () => {
     const d = decideHumanWaitCoverage(c, s, NOW);
     expect(d.kind).toBe("eligible");
     if (d.kind === "eligible") expect(d.actions.map((a) => a.kind)).toEqual(["alert_supervisor"]);
-    // mesmo com botReplyStopsClock, a saída da cobertura não conta como "não humana"
+    // mesmo com botReplyStopsClock e origem "coverage", o X2 após o aviso (a) não é bloqueado
     const c2 = cfg({
       limits: { botReplyStopsClock: true },
       rules: [{ id: "r1", notifyCustomer: { enabled: true }, alert: { owner: true, supervisor: true, supervisorAfterMinutes: 60 } }],
     });
-    expect(reason(c2, st({ ...s, lastOutboundOrigin: "none" }))).toBe("eligible");
+    expect(reason(c2, st({ ...s }))).toBe("eligible");
   });
 });
 

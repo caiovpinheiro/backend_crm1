@@ -48,7 +48,11 @@ export type CoveragePendingKind =
   | "audio_without_transcript"
   | "group";
 
-/** Origem da última saída antes da âncora (ou `none`). */
+/**
+ * Origem da última saída ANTES da âncora (ou `none`). Contrato: NÃO é a última
+ * saída geral e NÃO decide bloqueio; só é devolvida na decisão para medição.
+ * Saída depois da âncora é `nonHumanOutboundAfterAnchor`.
+ */
 export type CoverageLastOutboundOrigin =
   | "none"
   | "human"
@@ -67,7 +71,7 @@ export type CoverageConversationState = {
   /** Ex.: whatsapp_meta, baileys, webchat, instagram. */
   channelType: string;
   ownerKind: CoverageOwnerKind;
-  /** Conversa reaberta como ticket de retorno ao humano. */
+  /** Conversa reaberta como ticket de retorno ao humano. Informativo: sem IA (só (a)/(c)) não entra na regra. */
   isReturnToHumanTicket: boolean;
   /**
    * Direção da última mensagem. Só informativa: NÃO participa da decisão, pois
@@ -83,6 +87,7 @@ export type CoverageConversationState = {
   lastInboundAt: Date | null;
   /** Houve saída humana depois da âncora. */
   humanRepliedAfterAnchor: boolean;
+  /** Origem da última saída ANTES da âncora; só para medir (não bloqueia). */
   lastOutboundOrigin: CoverageLastOutboundOrigin;
   /**
    * Houve saída NÃO humana (robô, IA, aviso de fila) depois da âncora.
@@ -154,6 +159,8 @@ export type CoverageDecision =
       droppedActions: DroppedAction[];
       /** Instante em que o alerta ao supervisor passa a valer (se houver). */
       supervisorAlertAt: Date | null;
+      /** Origem da última saída antes da âncora (medição; não decide). */
+      priorOutboundOrigin: CoverageLastOutboundOrigin;
     }
   | {
       kind: "control";
@@ -163,6 +170,7 @@ export type CoverageDecision =
       /** O que teria sido feito (só para medir). */
       wouldHaveActions: PlannedAction[];
       bucket: number;
+      priorOutboundOrigin: CoverageLastOutboundOrigin;
     };
 
 // ---------------------------------------------------------------------------
@@ -247,14 +255,10 @@ export function decideHumanWaitCoverage(
 
   if (limits.respectOptOut && state.customerOptedOut) return nope("opt_out", rid);
   if (limits.skipActiveAutomationWait && state.automationWaitActive) return nope("automation_active", rid);
-  if (
-    limits.botReplyStopsClock &&
-    (state.nonHumanOutboundAfterAnchor ||
-      state.lastOutboundOrigin === "ai" ||
-      state.lastOutboundOrigin === "automation" ||
-      state.lastOutboundOrigin === "queue_notice" ||
-      state.lastOutboundOrigin === "coverage")
-  ) {
+  // Só a saída não humana DEPOIS da âncora (resposta ao cliente) para o relógio.
+  // A origem da última saída ANTES da âncora (`lastOutboundOrigin`) não bloqueia:
+  // vai na decisão (`priorOutboundOrigin`) para medir o "falso positivo pós-robô" na sombra.
+  if (limits.botReplyStopsClock && state.nonHumanOutboundAfterAnchor) {
     return nope("bot_reply_stops_clock", rid);
   }
 
@@ -312,6 +316,7 @@ export function decideHumanWaitCoverage(
       configRevision: config.revision,
       wouldHaveActions: planned,
       bucket: holdoutBucket(state.conversationId),
+      priorOutboundOrigin: state.lastOutboundOrigin,
     };
   }
 
@@ -323,5 +328,6 @@ export function decideHumanWaitCoverage(
     actions: planned,
     droppedActions: dropped,
     supervisorAlertAt: supervisorAt,
+    priorOutboundOrigin: state.lastOutboundOrigin,
   };
 }
