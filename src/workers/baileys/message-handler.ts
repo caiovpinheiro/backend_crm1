@@ -17,6 +17,7 @@ import {
 } from "@/services/conversations";
 import { maybeDistributeNewInboundTicket } from "@/services/distribution";
 import { inheritContactAssigneeForNewTicket } from "@/services/ai/attendance-gate";
+import { aiTurnSkipReason, conversationIsReturnToHuman } from "@/services/ai/inbound-turn-gate";
 import { onInboundMessageForAi } from "@/services/ai/turn-manager";
 import { resolvePostCloseInbound } from "@/services/post-close-return";
 import { ensureInboundAiAttendance } from "@/services/ai-v2/first-attendance";
@@ -1000,7 +1001,11 @@ export async function handleBaileysMessage(
       log.error("Falha ao disparar gatilho message_received:", err);
     }
 
-    if (parsed.text) {
+    const aiSkipReason = aiTurnSkipReason({
+      hasText: Boolean(parsed.text),
+      returnToHuman: conversationIsReturnToHuman(conversation),
+    });
+    if (!aiSkipReason) {
       void onInboundMessageForAi({
         organizationId: contact.organizationId,
         conversationId: conversation.id,
@@ -1015,7 +1020,7 @@ export async function handleBaileysMessage(
         conversationId: conversation.id,
         contactId: contact.id,
         messageId: msgCreated.id,
-        reason: "no_text",
+        reason: aiSkipReason,
         detail: { messageType: parsed.messageType },
       });
     }

@@ -73,6 +73,7 @@ import {
 } from "@/services/whatsapp-call-consent-webhook";
 import { fireTrigger, buildMessageTriggerData, emitConversationCreated, openingMessageTriggerExtra } from "@/services/automation-triggers";
 import { resolveAdAndPersistAsync } from "@/services/meta-ad-resolver";
+import { aiTurnSkipReason, conversationIsReturnToHuman } from "@/services/ai/inbound-turn-gate";
 import { onInboundMessageForAi } from "@/services/ai/turn-manager";
 import { resolvePostCloseInbound } from "@/services/post-close-return";
 import { ensureInboundAiAttendance } from "@/services/ai-v2/first-attendance";
@@ -4004,7 +4005,14 @@ export async function processMetaWebhookPayload(
             // pergunta pro agente. Mas quando ele só encerrou o robô (handoff
             // por texto livre / ponteiro morto) ninguém falou com o cliente:
             // silenciar a IA aí deixava a mensagem sem nenhuma resposta.
-            if (!isSystemMessage && parsed.text && !salesbotReplied) {
+            const aiSkipReason = aiTurnSkipReason({
+              isSystemMessage,
+              hasText: Boolean(parsed.text),
+              returnToHuman: conversationIsReturnToHuman(conversation),
+              automationReplied: salesbotReplied,
+              automationKeptSilent: salesbotKeptSilent,
+            });
+            if (!aiSkipReason) {
               void onInboundMessageForAi({
                 organizationId: conversation.organizationId,
                 conversationId: conversation.id,
@@ -4024,7 +4032,7 @@ export async function processMetaWebhookPayload(
                   event: "skip_ai_inbound",
                   conversationId: conversation.id,
                   messageId: msgCreated.id,
-                  reason: isSystemMessage ? "system_message" : !parsed.text ? "no_text" : salesbotKeptSilent ? "automation_consumed_silent" : "automation_replied",
+                  reason: aiSkipReason,
                   messageType: inboundMsgType,
                 },
                 "[ai-turn] skip_ai_inbound",
@@ -4034,7 +4042,7 @@ export async function processMetaWebhookPayload(
                 conversationId: conversation.id,
                 contactId: contact.id,
                 messageId: msgCreated.id,
-                reason: isSystemMessage ? "system_message" : !parsed.text ? "no_text" : salesbotKeptSilent ? "automation_consumed_silent" : "automation_replied",
+                reason: aiSkipReason,
                 detail: { messageType: inboundMsgType },
               });
             }
