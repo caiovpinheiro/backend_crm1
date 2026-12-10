@@ -202,7 +202,7 @@ type IdleRow = {
   last_out_content: string | null;
   last_out_at: Date;
   last_inbound_at: Date | null;
-  idle_follow_up?: { anchorAt?: string; sent?: number; lastAt?: string; kind?: V2IdleKind; text?: string } | null;
+  idle_follow_up?: { anchorAt?: string; sent?: number; lastAt?: string; kind?: V2IdleKind; text?: string; claim?: IdleClaim } | null;
   /**
    * Primeira mensagem do agente depois da última do cliente. Se o agente está
    * falando sozinho há mais que o prazo do primeiro lembrete, a última
@@ -217,6 +217,19 @@ type IdleRow = {
   /** Agenda do v2: a última mensagem saiu da agenda (pelo id gravado). */
   last_out_is_agenda?: boolean;
 };
+
+/**
+ * Reserva da conversa gravada ANTES de enviar (incidente 10/12): quem não
+ * consegue gravá-la não envia. Fica dentro de `idleFollowUp`, sem mexer nos
+ * campos que `idleProgress` lê; `saveProgress` a apaga quando o envio dá certo.
+ */
+type IdleClaim = { at: string; token: string; step: string };
+
+/** Reserva sem desfecho (envio falhou ou ainda em andamento): só reabre depois disto. */
+const CLAIM_RETRY_MS = 5 * MINUTE;
+
+/** Conversas com envio em andamento neste processo (cobre conversa sem estado gravado). */
+const inFlightConversations = new Set<string>();
 
 const db = prismaBase as unknown as {
   $queryRawUnsafe: <T = unknown>(q: string, ...v: unknown[]) => Promise<T>;
@@ -543,6 +556,20 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
         continue;
       }
     }
+    // Reserva sem desfecho recente (envio em andamento em outra passada, ou que
+    // falhou): não repete em rajada; no máximo uma nova tentativa depois do prazo.
+    const pendingClaim = row.idle_follow_up?.claim;
+    if (pendingClaim?.at && Date.now() - new Date(pendingClaim.at).getTime() < CLAIM_RETRY_MS) continue;
+    // Uma conversa por vez neste processo e reserva atômica no banco ANTES de
+    // enviar: só quem ganhou envia (lembrete, transferência e encerramento).
+    if (inFlightConversations.has(row.conversation_id)) continue;
+    inFlightConversations.add(row.conversation_id);
+    const reservation = await reserveIdleSend(row, decision.action === "followup" ? `followup:${decision.index}` : decision.action, now)
+      .catch(() => ({ ok: false, prev: null as unknown, claimed: null as unknown }));
+    if (!reservation.ok) {
+      inFlightConversations.delete(row.conversation_id);
+      continue;
+    }
     try {
       await withSystemContext(row.organization_id, () =>
         withProactiveSendScope("inactivity", () => runWithV2Trace(async () => {
@@ -671,15 +698,66 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
       );
     } catch (err) {
       // Acionado durante o envio: nada sai; a próxima passada relê a chave.
-      if (isProactiveSendHeldError(err)) continue;
+      if (isProactiveSendHeldError(err)) {
+        await releaseIdleReservation(row, reservation);
+        continue;
+      }
       log.warn(
         { conv: row.conversation_id, err: err instanceof Error ? err.message : err },
         "[ai-v2 inatividade] falhou",
       );
+    } finally {
+      inFlightConversations.delete(row.conversation_id);
     }
   }
   if (nudged + closed + transferred > 0) log.info({ lembretes: nudged, encerradas: closed, transferidas: transferred }, "[ai-v2 inatividade] resumo");
   return { nudged, closed };
+}
+
+/**
+ * Reserva atômica (compare-and-set): grava a reserva só se `idleFollowUp`
+ * ainda é o que a passada leu. Retorna true só para quem ganhou (1 linha).
+ * Conversa sem estado gravado não tem onde reservar: vale só a guarda em
+ * memória do processo (a passada única do worker cobre o resto).
+ */
+async function reserveIdleSend(row: IdleRow, step: string, now: Date): Promise<{ ok: boolean; prev: unknown; claimed: unknown }> {
+  const prev = row.idle_follow_up ?? null;
+  if (!row.has_state) return { ok: true, prev, claimed: null };
+  if (!db.$executeRawUnsafe) return { ok: false, prev, claimed: null };
+  const claimed = { ...(prev ?? {}), claim: { at: new Date().toISOString(), token: `${now.getTime()}-${Math.random().toString(36).slice(2)}`, step } };
+  try {
+    const n = await db.$executeRawUnsafe(
+      `UPDATE "ai_simple_conversation_states"
+          SET "counters" = jsonb_set(COALESCE("counters", '{}'::jsonb), '{idleFollowUp}', $3::jsonb, true)
+        WHERE "conversationId" = $1
+          AND ("counters"->'idleFollowUp') IS NOT DISTINCT FROM $2::jsonb`,
+      row.conversation_id,
+      prev === null ? null : JSON.stringify(prev),
+      JSON.stringify(claimed),
+    );
+    return { ok: n === 1, prev, claimed };
+  } catch (err) {
+    log.warn({ conv: row.conversation_id, err: err instanceof Error ? err.message : err }, "[ai-v2 inatividade] não reservou");
+    return { ok: false, prev, claimed };
+  }
+}
+
+/** Devolve a conversa ao estado lido, só se a reserva ainda for esta (envio retido pelo kill switch). */
+async function releaseIdleReservation(row: IdleRow, r: { prev: unknown; claimed: unknown }): Promise<void> {
+  if (!row.has_state || !db.$executeRawUnsafe || !r.claimed) return;
+  try {
+    await db.$executeRawUnsafe(
+      `UPDATE "ai_simple_conversation_states"
+          SET "counters" = CASE WHEN $3::jsonb IS NULL THEN COALESCE("counters", '{}'::jsonb) - 'idleFollowUp'
+                                ELSE jsonb_set(COALESCE("counters", '{}'::jsonb), '{idleFollowUp}', $3::jsonb, true) END
+        WHERE "conversationId" = $1 AND ("counters"->'idleFollowUp') IS NOT DISTINCT FROM $2::jsonb`,
+      row.conversation_id,
+      JSON.stringify(r.claimed),
+      r.prev === null ? null : JSON.stringify(r.prev),
+    );
+  } catch (err) {
+    log.warn({ conv: row.conversation_id, err: err instanceof Error ? err.message : err }, "[ai-v2 inatividade] não devolveu a reserva");
+  }
 }
 
 /**

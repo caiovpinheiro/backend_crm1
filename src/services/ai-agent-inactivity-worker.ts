@@ -26,6 +26,46 @@ function envMs(name: string, fallback: number): number {
 
 let started = false;
 
+/** Trava entre processos/réplicas: dura mais que uma passada longa e é solta no fim. */
+const TICK_LOCK_KEY = "lock:ai-agent-inactivity-tick";
+const TICK_LOCK_TTL_SEC = 600;
+/** Sem reentrância no mesmo processo: uma passada ainda rodando impede a seguinte. */
+let tickRunning = false;
+
+/**
+ * Uma passada por vez (incidente 10/12: passadas sobrepostas enviavam o mesmo
+ * lembrete N vezes). Pula o tick se este processo já está rodando um ou se
+ * outra réplica detém a trava; a trava é sempre solta no finally.
+ */
+export async function runGuardedTick(now: Date = new Date()): Promise<boolean> {
+  if (tickRunning) {
+    log.info("[ai-inactivity] passada anterior ainda rodando — tick pulado");
+    return false;
+  }
+  tickRunning = true;
+  let locked = false;
+  try {
+    const { tryClaim } = await import("@/lib/cache");
+    locked = await tryClaim(TICK_LOCK_KEY, TICK_LOCK_TTL_SEC, String(process.pid));
+    if (!locked) {
+      log.info("[ai-inactivity] outra instância está na passada — tick pulado");
+      return false;
+    }
+    await tickOnce(now);
+    return true;
+  } finally {
+    if (locked) {
+      try {
+        const { del } = await import("@/lib/cache");
+        await del(TICK_LOCK_KEY);
+      } catch (err) {
+        log.warn({ err: err instanceof Error ? err.message : err }, "[ai-inactivity] não soltou a trava do tick (expira sozinha)");
+      }
+    }
+    tickRunning = false;
+  }
+}
+
 export function startAIAgentInactivityWorker() {
   if (started) return;
   if (process.env.AI_AGENT_INACTIVITY_WORKER === "0") {
@@ -35,7 +75,7 @@ export function startAIAgentInactivityWorker() {
   started = true;
   const tick = async () => {
     try {
-      await tickOnce();
+      await runGuardedTick();
     } catch (err) {
       log.warn({ err: err instanceof Error ? err.message : err }, "[ai-inactivity] tick falhou");
     }
