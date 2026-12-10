@@ -1,3 +1,4 @@
+/* eslint-disable no-console -- avisos de neutralidade (comentarios/folga) sao so console por desenho */
 /**
  * Neutralidade de produto: o motor (IA, distribuicao, automacao, webhook) nao pode
  * carregar vocabulario de uma organizacao/segmento no codigo executavel. Termos de
