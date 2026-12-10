@@ -23,6 +23,12 @@ const mocks = vi.hoisted(() => ({
   upsertState: vi.fn(async (_args: Record<string, unknown>) => ({})),
 }));
 
+const claimed = vi.hoisted(() => new Set<string>());
+vi.mock("@/lib/cache", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/cache")>()),
+  // Cache compartilhado simulado (SET NX): vale entre "réplicas" (módulos recarregados).
+  tryClaim: async (k: string) => (claimed.has(k) ? false : (claimed.add(k), true)),
+}));
 vi.mock("@/services/ai/agent-key", () => ({ tryGetAgentApiKey: mocks.apiKey }));
 vi.mock("@/services/ai/provider", () => ({ generateWithTools: mocks.generate }));
 
@@ -70,6 +76,7 @@ const row = (over: Record<string, unknown> = {}) => ({
 
 describe("passada de inatividade", () => {
   beforeEach(() => {
+    claimed.clear();
     vi.clearAllMocks();
     mocks.send.mockResolvedValue({ sent: true });
   });
@@ -305,6 +312,7 @@ describe("passada de inatividade", () => {
 
 describe("vários lembretes", () => {
   beforeEach(() => {
+    claimed.clear();
     vi.clearAllMocks();
     mocks.send.mockResolvedValue({ sent: true });
   });
@@ -335,6 +343,7 @@ describe("vários lembretes", () => {
 
 describe("lembrete escrito pelo agente", () => {
   beforeEach(() => {
+    claimed.clear();
     vi.clearAllMocks();
     mocks.send.mockResolvedValue({ sent: true });
   });
@@ -369,6 +378,7 @@ describe("lembrete escrito pelo agente", () => {
  */
 describe("lembrete não pode virar loop", () => {
   beforeEach(() => {
+    claimed.clear();
     vi.clearAllMocks();
     mocks.send.mockResolvedValue({ sent: true });
   });
@@ -499,6 +509,7 @@ describe("convivência com a agenda (retomada agendada e follow-up por etapa)", 
 
 describe("passada de inatividade — kill switch de envio proativo (E0.1)", () => {
   beforeEach(() => {
+    claimed.clear();
     vi.clearAllMocks();
     mocks.killSwitch = null;
     mocks.send.mockResolvedValue({ sent: true });
@@ -560,6 +571,7 @@ describe("passada de inatividade — kill switch de envio proativo (E0.1)", () =
 
 describe("passada de inatividade — validade do lembrete (E0.1, ajuste do dono)", () => {
   beforeEach(() => {
+    claimed.clear();
     vi.clearAllMocks();
     mocks.killSwitch = null;
     mocks.send.mockResolvedValue({ sent: true });
