@@ -2277,6 +2277,18 @@ describe("conferência: frase mista e resposta de reserva sem linha crua do cart
     expect(r.output.handoff).toBeFalsy();
   });
 
+  it("a reescrita tirou o valor mas deixou o rótulo \"Por escrito:\": o rótulo vazio não vai ao cliente", async () => {
+    const reply = "O frete para sua cidade fica R$ 35,00.\nPor escrito: R$ 35,00";
+    (generateWithTools as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply, reason: "Respondeu", actions: [] })))
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply: "Não tenho o valor do frete aqui.\nPor escrito:", reason: "Reescreveu", actions: [] })))
+      .mockResolvedValue(makeLLMResponse('{"unsupported": []}'));
+    const c = cfg({ fallback: { noSource: { message: "Isso eu te confirmo, tá?" } } } as Partial<V2AgentConfig>);
+    const r = await runWithV2Trace(() => callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "Quanto tempo leva a entrega?", stage: "active", previousMessages: history }));
+    expect(r.output.reply).toBe("Não tenho o valor do frete aqui.");
+    expect(r.output.handoff).toBeFalsy();
+  });
+
   it("a resposta original fechava com pergunta: o fragmento também não sai, com o passo final colado", async () => {
     const reply = "Seu cadastro já foi aprovado e o boleto compensa na hora. Quer seguir assim?";
     (generateWithTools as ReturnType<typeof vi.fn>)

@@ -364,6 +364,8 @@ const HANGING = "mas|por[ée]m|contudo|entretanto|todavia|pois|porque";
 const NEGATION = new Set(["nao", "nunca", "jamais", "sem", "nem", "nenhum", "nenhuma", "nada", "ninguem"]);
 const upperFirst = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
+const HANGING_WRITTEN_LABEL = /(^|[.!?…]\s+)por escrito\s*[:;,.!…—-]*\s*$/i;
+
 /**
  * Arruma o que sobra depois de um corte: pontuação e conector órfãos
  * (", mas", "mas;", vírgula logo depois de emoji, ";" pendurado no fim) e
@@ -373,7 +375,9 @@ const upperFirst = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 export function tidyTrimmedReply(text: string): string {
   const lines = text.split(/\r?\n/).map((line) => {
     if (LIST_ITEM.test(line)) return line.replace(/\s+$/, "");
-    let t = line;
+    // Rótulo "Por escrito:" sem dado (o corte/reescrita tirou o valor): sai a linha
+    // ou o rótulo pendurado no fim da frase. Com dado depois, fica.
+    let t = line.replace(HANGING_WRITTEN_LABEL, "$1").trimEnd();
     // Assinatura do defeito: fim de frase, emoji e vírgula/conector ("! 😊, mas posso…").
     // Emoji no meio da frase ("café ☕, ou chá") não mexe.
     t = t.replace(/([.!?]\s*\p{Extended_Pictographic}\uFE0F?)\s*[,;:]\s*(?:(?:mas|por[ée]m|contudo)\s+)?(?=\p{L})/giu, (_m, head: string) => `${head} `);

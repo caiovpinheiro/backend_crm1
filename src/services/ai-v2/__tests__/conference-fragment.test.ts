@@ -95,3 +95,15 @@ describe("abreviação não quebra a frase", () => {
     expect(tidyTrimmedReply("Sr. João vai te atender. Sr. João vai te atender amanhã.")).toBe("Sr. João vai te atender amanhã.");
   });
 });
+
+describe("rótulo \"Por escrito\" sem dado depois da reescrita", () => {
+  it("linha só com o rótulo e rótulo pendurado no fim saem", () => {
+    expect(tidyTrimmedReply("Não tenho o valor do frete aqui.\nPor escrito:")).toBe("Não tenho o valor do frete aqui.");
+    expect(tidyTrimmedReply("Por escrito:\nNão tenho o valor do frete aqui.")).toBe("Não tenho o valor do frete aqui.");
+    expect(tidyTrimmedReply("Não tenho o valor do frete aqui. Por escrito:")).toBe("Não tenho o valor do frete aqui.");
+  });
+  it("rótulo com dado fica", () => {
+    expect(tidyTrimmedReply("Fica assim.\nPor escrito: R$ 10,00")).toBe("Fica assim.\nPor escrito: R$ 10,00");
+    expect(tidyTrimmedReply("Valor por escrito: R$ 10")).toBe("Valor por escrito: R$ 10");
+  });
+});
