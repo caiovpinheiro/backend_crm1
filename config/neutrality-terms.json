@@ -135,7 +135,7 @@
     {
       "arquivo": "src/lib/automation-templates-imported.ts",
       "termo": "instituicao-marca",
-      "max": 24,
+      "max": 12,
       "justificativa": "Catalogo de modelos importados de uma operacao de ensino (textos ao cliente fixos no codigo). Migrar para modelos configuraveis por organizacao com padrao neutro e remover do codigo.",
       "prazo": "2027-06-30"
     },
@@ -201,13 +201,6 @@
       "max": 18,
       "justificativa": "Texto exibido a usuario/cliente (rotulo, mensagem ou nome de gatilho) com 'lead' fixo no codigo. Migrar para vocabulario configuravel da organizacao com padrao neutro ('entrada'/'contato').",
       "prazo": "2027-05-31"
-    },
-    {
-      "arquivo": "src/lib/meta-webhook/handler.ts",
-      "termo": "instituicao-marca",
-      "max": 3,
-      "justificativa": "Nome interno de campo tecnico ('_bwipoDirection', marca do produto CRM, nao de cliente) no eco de mensagens; renomear para chave neutra.",
-      "prazo": "2027-06-30"
     },
     {
       "arquivo": "src/lib/meta-webhook/handler.ts",
