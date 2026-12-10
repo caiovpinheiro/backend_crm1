@@ -91,9 +91,10 @@ export function fitClaimSources(
   };
   const ev = items.filter((i) => i.evidence);
   const fixed = items.filter((i) => !i.evidence);
-  fill(ev, Math.floor(max * share));
+  // Evidência também por item (teto igual): lookup/catálogo grandes não empurram os trechos recuperados para fora.
+  fillEven(ev, Math.floor(max * share));
   fillEven(fixed, max - items.reduce((n, i) => n + i.allow, 0));
-  fill(ev, max - items.reduce((n, i) => n + i.allow, 0));
+  fillEven(ev, max - items.reduce((n, i) => n + i.allow, 0));
   fillEven(fixed, max - items.reduce((n, i) => n + i.allow, 0));
   const kept: string[] = [];
   for (const it of items) {
@@ -255,10 +256,9 @@ export function claimBackedByAllowedDomain(claim: string, allowedDomains: string
   // Resto com palavra de conteúdo, negação ou número: sempre conferido nas fontes.
   const folded = foldText(rest);
   const substantive = contentWordsOf(folded).length > 0 || /\b(nao|sem|nenhum|nenhuma|nunca|isent[oa]s?|gratuit[oa]s?|gratis)\b/.test(folded) || /\d/.test(folded);
-  if (substantive) return claimFoundInSources(rest, sources);
-  // Só o link: vale a raiz do domínio, ou o caminho que aparece numa fonte completa.
+  // Raiz do domínio, ou caminho que aparece numa fonte: sempre exigido, também com resto sustentado.
   const corpus = sources.join("\n").toLowerCase();
-  return urls.every((u) => {
+  const pathOk = urls.every((u) => {
     try {
       const parsed = new URL(u);
       if (parsed.pathname.replace(/\/+$/, "") === "" && !parsed.search) return true;
@@ -267,6 +267,8 @@ export function claimBackedByAllowedDomain(claim: string, allowedDomains: string
       return false;
     }
   });
+  if (!pathOk) return false;
+  return substantive ? claimFoundInSources(rest, sources) : true;
 }
 
 /**

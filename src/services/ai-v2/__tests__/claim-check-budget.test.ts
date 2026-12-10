@@ -72,6 +72,20 @@ describe("P1: fatia do limite para a evidência do turno", () => {
   });
 });
 
+describe("evidência com lookups e catálogo grandes", () => {
+  it("os trechos RAG entram inteiros mesmo com lookups e catálogo grandes", () => {
+    const rules = Array.from({ length: 10 }, (_, i) => rule(i + 1, 4490));
+    const cards = [`CARTAO1 ${"c".repeat(700)}`, `CARTAO2 ${"d".repeat(700)}`];
+    const ctx = `CTX ${"e".repeat(2500)}`;
+    const lookups = [`LOOKUP1 ${"l".repeat(6000)}`, `LOOKUP2 ${"m".repeat(6000)}`];
+    const catalog = `CATALOGO ${"k".repeat(6000)}`;
+    const rag = Array.from({ length: 5 }, (_, i) => `RAG${i + 1} ${"r".repeat(1500)}`);
+    const evidence = [...cards, ctx, ...lookups, catalog, ...rag];
+    const input = buildClaimCheckInput({ reply: "r", sources: [...rules, ...evidence], clientTexts: [], evidenceSources: evidence });
+    for (const r of rag) expect(input).toContain(r);
+  });
+});
+
 describe("regras do fim com teto por item", () => {
   it("cada regra fica com o começo; regra do fim ainda sustenta afirmação", () => {
     const rules = Array.from({ length: 10 }, (_, i) => `REGRA ${i + 1}. Fato${i + 1}: o prazo da regra ${i + 1} é de ${i + 3} dias. ${"x".repeat(4490)}`);
@@ -98,7 +112,13 @@ describe("P2: domínio liberado sustenta o link", () => {
   it("o resto da afirmação continua conferido", () => {
     const claim = "A segunda via custa trinta reais pelo endereço https://portal.exemplo.test/segunda-via";
     expect(claimBackedByAllowedDomain(claim, domains, ["Outra regra qualquer"])).toBe(false);
-    expect(claimBackedByAllowedDomain(claim, domains, ["A segunda via custa trinta reais para quem pede."])).toBe(true);
+    expect(claimBackedByAllowedDomain(claim, domains, ["A segunda via custa trinta reais para quem pede. Caminho: /segunda-via"])).toBe(true);
+  });
+  it("resto sustentado com caminho inventado não passa", () => {
+    const claim = "A segunda via sai pelo portal do aluno https://portal.exemplo.test/rota-inventada-404";
+    const src = ["A segunda via sai pelo portal do aluno, na área de documentos."];
+    expect(claimBackedByAllowedDomain(claim, domains, src)).toBe(false);
+    expect(claimBackedByAllowedDomain("A segunda via custa trinta reais https://portal.exemplo.test/segunda-via", domains, ["A segunda via custa trinta reais para quem pede."])).toBe(false);
   });
   it("resto curto com negação, isenção ou número continua conferido", () => {
     for (const c of ["Não tem taxa, emita em https://portal.exemplo.test/x", "Sem multa: https://portal.exemplo.test/cancelar", "A matrícula é isenta: https://portal.exemplo.test/promo"]) {
