@@ -173,13 +173,17 @@ function cleanFlowFieldValue(v: unknown): string {
   if (typeof v === "boolean") return v ? "Sim" : "Não";
   if (typeof v === "number") return String(v);
   if (Array.isArray(v)) {
+    // Envio sem anexo (DocumentPicker/PhotoPicker vazio) chega como [].
+    if (v.length === 0) return "—";
+    const files = flowMediaFileLines(v);
+    if (files) return files;
     return v
       .map((item) => cleanFlowFieldValue(item))
       .filter((s) => s && s !== "—")
       .join(", ");
   }
   if (typeof v === "object") {
-    return JSON.stringify(v);
+    return flowMediaFileLines([v]) ?? JSON.stringify(v);
   }
   let s = String(v);
 
@@ -201,6 +205,27 @@ function cleanFlowFieldValue(v: unknown): string {
   }
 
   return cleanSingleOption(s);
+}
+
+/**
+ * Anexo de DocumentPicker/PhotoPicker chega como array de
+ * `{ id, mime_type, sha256, file_name }`. No chat vira `📎 nome`, um por
+ * linha (ou "N arquivos" sem nome). Mesmo critério de mídia que
+ * `extractFlowMediaItems` (id + mime ou nome). `null` se não for mídia.
+ */
+function flowMediaFileLines(list: unknown[]): string | null {
+  const names: string[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+    const o = item as Record<string, unknown>;
+    const id = String(o.id ?? o.media_id ?? "").trim();
+    const mime = String(o.mime_type ?? o.mimeType ?? "").trim();
+    const name = String(o.file_name ?? o.fileName ?? "").trim();
+    if (!id || (!mime && !name)) return null;
+    names.push(name);
+  }
+  if (names.every((n) => !n)) return list.length === 1 ? "1 arquivo" : `${list.length} arquivos`;
+  return names.map((n) => `📎 ${n || "arquivo"}`).join("\n");
 }
 
 function cleanSingleOption(s: string): string {
@@ -261,12 +286,22 @@ export function flowResponseFingerprint(payload: Record<string, unknown>): strin
 export function flowResponseFingerprintFromContent(content: string): string | null {
   if (!/resposta do formul[aá]rio/i.test(content.split("\n")[0] ?? "")) return null;
   if (content.endsWith("…")) return null; // truncado: não dá para comparar
-  const values = content
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.startsWith("↳"))
-    .map((l) => l.replace(/^↳\s*/, "").trim().toLowerCase())
-    .filter((v) => v && v !== "—");
+  // Valor pode ter mais de uma linha (um anexo por linha): as linhas
+  // seguintes ao "↳", até a linha em branco, fazem parte dele.
+  const raw: string[] = [];
+  let inValue = false;
+  for (const line of content.split(/\r?\n/)) {
+    const l = line.trim();
+    if (l.startsWith("↳")) {
+      raw.push(l.replace(/^↳\s*/, "").trim());
+      inValue = true;
+    } else if (!l) {
+      inValue = false;
+    } else if (inValue) {
+      raw[raw.length - 1] += `\n${l}`;
+    }
+  }
+  const values = raw.map((v) => v.toLowerCase()).filter((v) => v && v !== "—");
   if (values.length < 2) return null;
   return values.sort().join("\u0001");
 }
