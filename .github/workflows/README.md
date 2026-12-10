@@ -29,6 +29,7 @@ promote-production.yml (manual, só o dono)
 | `build-and-deploy.yml` | push no `main` | checks, imagem `:<sha>`, `:main` e `:dev`, redeploy **só do DEV**. Não usa nenhum secret de produção. |
 | `promote-production.yml` | manual (`workflow_dispatch`, entrada `sha`) | promove um commit do `main` para produção. **Só o dono dispara.** |
 | `integration-postgres.yml` | push em qualquer branch e PR | suíte inteira num Postgres (pgvector, schema das migrações) e num Redis efêmeros, com `INTEGRATION_PG=1`: roda os ~320 testes de integração que o `checks.yml` pula. Não publica nada. |
+| `coverage-integration.yml` | push em qualquer branch e PR | integração da cobertura de espera humana (sombra) num Postgres efêmero. Não publica nada. |
 | `workflow-lint.yml` | PR que mexe em `.github/` | actionlint + shellcheck nos workflows. |
 | `mirror-base-image.yml` | semanal / manual | espelha a imagem base do Node no GHCR. |
 

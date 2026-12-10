@@ -351,6 +351,8 @@
     "src/services/api4com/provisioning.test.ts",
     "src/services/campaign-template-variables.test.ts",
     "src/services/contact-source-options.test.ts",
+    "src/services/coverage/shadow/shadow-scan.integration.test.ts",
+    "src/services/coverage/shadow/shadow-scan.test.ts",
     "src/services/distribution/__tests__/deal-owner-scope.test.ts",
     "src/services/distribution/__tests__/department-scope-engine.test.ts",
     "src/services/distribution/__tests__/department-weight.test.ts",
@@ -1123,6 +1125,7 @@
     "src/services/ai-v2/__tests__/test-turn.test.ts",
     "src/services/ai-v2/__tests__/tools.test.ts",
     "src/services/ai/__tests__/turn-manager.test.ts",
+    "src/services/coverage/shadow/shadow-scan.integration.test.ts",
     "src/services/deal-duplicate-lock.test.ts",
     "src/services/distribution/__tests__/return-to-human.integration.test.ts",
     "src/services/distribution/__tests__/scenario-academico-ganho.test.ts",
@@ -3893,6 +3896,7 @@
     "src/services/ai-v2/rules.ts",
     "src/services/ai-v2/test-logs.ts",
     "src/services/coverage/rules.ts",
+    "src/services/coverage/shadow/shadow-scan.ts",
     "src/lib/ai-v2/config.ts#funcoes-auxiliares"
    ],
    "papeis": [
@@ -3940,6 +3944,8 @@
     "src/services/ai-v2/__tests__/unit.test.ts",
     "src/services/coverage/config.test.ts",
     "src/services/coverage/rules.test.ts",
+    "src/services/coverage/shadow/shadow-scan.integration.test.ts",
+    "src/services/coverage/shadow/shadow-scan.test.ts",
     "src/services/distribution/__tests__/leads-department-rules.test.ts",
     "src/services/distribution/__tests__/leads-engine.test.ts"
    ],
@@ -3989,6 +3995,7 @@
     "src/services/automation-executor.ts",
     "src/services/coverage/config.ts",
     "src/services/coverage/rules.ts",
+    "src/services/coverage/shadow/shadow-scan.ts",
     "src/services/distribution/leads/department-rules-service.ts",
     "src/services/distribution/leads/engine.ts",
     "src/services/distribution/leads/participants.ts",
@@ -4041,6 +4048,8 @@
     "src/services/ai-v2/__tests__/unit.test.ts",
     "src/services/coverage/config.test.ts",
     "src/services/coverage/rules.test.ts",
+    "src/services/coverage/shadow/shadow-scan.integration.test.ts",
+    "src/services/coverage/shadow/shadow-scan.test.ts",
     "src/services/distribution/__tests__/leads-engine.test.ts"
    ],
    "1_existencia": {
@@ -4128,6 +4137,8 @@
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts",
+    "src/services/coverage/shadow/shadow-scan.integration.test.ts",
+    "src/services/coverage/shadow/shadow-scan.test.ts",
     "src/services/distribution/__tests__/leads-engine.test.ts"
    ],
    "1_existencia": {
@@ -4196,6 +4207,7 @@
     "src/services/ai-v2/rules.ts",
     "src/services/coverage/config.ts",
     "src/services/coverage/rules.ts",
+    "src/services/coverage/shadow/shadow-scan.ts",
     "src/services/distribution/human-window.ts",
     "src/services/distribution/leads/department-rules-service.ts",
     "src/services/distribution/leads/department-rules.ts"
@@ -4227,6 +4239,8 @@
     "src/services/ai-v2/__tests__/unit.test.ts",
     "src/services/coverage/config.test.ts",
     "src/services/coverage/rules.test.ts",
+    "src/services/coverage/shadow/shadow-scan.integration.test.ts",
+    "src/services/coverage/shadow/shadow-scan.test.ts",
     "src/services/distribution/__tests__/leads-department-rules.test.ts",
     "src/services/distribution/__tests__/leads-engine.test.ts"
    ],
@@ -4460,6 +4474,7 @@
     "src/services/ai-v2/reset.ts",
     "src/services/ai-v2/rules.ts",
     "src/services/ai-v2/test-turn.ts",
+    "src/services/coverage/shadow/shadow-scan.ts",
     "src/lib/ai-v2/config.ts#funcoes-auxiliares"
    ],
    "papeis": [
@@ -4592,7 +4607,8 @@
     "src/services/ai-v2/inactivity.ts",
     "src/services/ai-v2/llm.ts",
     "src/services/ai-v2/reset.ts",
-    "src/services/ai-v2/test-turn.ts"
+    "src/services/ai-v2/test-turn.ts",
+    "src/services/coverage/shadow/shadow-scan.ts"
    ],
    "papeis": [
     "decisao",
@@ -6310,7 +6326,8 @@
     "src/services/ai-v2/__tests__/unit.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts",
     "src/services/coverage/config.test.ts",
-    "src/services/coverage/rules.test.ts"
+    "src/services/coverage/rules.test.ts",
+    "src/services/coverage/shadow/shadow-scan.integration.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -10407,6 +10424,7 @@
     "src/services/ai-v2/__tests__/reset-total.test.ts",
     "src/services/ai/__tests__/send-agent-message-webchat.test.ts",
     "src/services/ai/__tests__/stuck-inbound-sweep.test.ts",
+    "src/services/coverage/shadow/shadow-scan.test.ts",
     "src/services/distribution/__tests__/ownership-apply.integration.test.ts",
     "src/services/distribution/__tests__/ownership-apply.test.ts",
     "src/services/distribution/__tests__/return-to-human.integration.test.ts",
@@ -10477,6 +10495,7 @@
     "src/services/ai-v2/__tests__/calendar.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/grounding-sources.test.ts",
+    "src/services/coverage/shadow/shadow-scan.test.ts",
     "src/workers/baileys/baileys-session.test.ts"
    ],
    "1_existencia": {
@@ -10898,6 +10917,7 @@
     "src/services/api4com/client.test.ts",
     "src/services/calls.webhook.test.ts",
     "src/services/campaign-audience-guard.test.ts",
+    "src/services/coverage/shadow/shadow-scan.integration.test.ts",
     "src/services/distribution/__tests__/return-to-human.integration.test.ts",
     "src/services/meta-ad-resolver-cache.test.ts",
     "src/services/privacy/contact-deletion.integration.test.ts",
@@ -12677,6 +12697,7 @@
     "src/services/ai-v2/__tests__/rules-export.test.ts",
     "src/services/ai-v2/__tests__/summary-state-io.test.ts",
     "src/services/ai-v2/__tests__/summary.test.ts",
+    "src/services/coverage/shadow/shadow-worker-hook.test.ts",
     "src/services/db-retention.test.ts"
    ],
    "1_existencia": {
@@ -14427,7 +14448,8 @@
     "src/services/ai-v2/__tests__/rules-export.test.ts",
     "src/services/ai-v2/__tests__/summary-state-io.test.ts",
     "src/services/ai-v2/__tests__/tabulation.test.ts",
-    "src/services/ai/__tests__/tabulation-classify.test.ts"
+    "src/services/ai/__tests__/tabulation-classify.test.ts",
+    "src/services/coverage/shadow/shadow-scan.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -14460,7 +14482,8 @@
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
     "src/services/ai-v2/__tests__/summary-state-io.test.ts",
-    "src/services/ai-v2/__tests__/tabulation.test.ts"
+    "src/services/ai-v2/__tests__/tabulation.test.ts",
+    "src/services/coverage/shadow/shadow-scan.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -14492,7 +14515,8 @@
     "src/services/ai-v2/__tests__/engine-params.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
-    "src/services/ai-v2/__tests__/tabulation.test.ts"
+    "src/services/ai-v2/__tests__/tabulation.test.ts",
+    "src/services/coverage/shadow/shadow-scan.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -14625,7 +14649,8 @@
    "testes": [
     "src/services/ai-v2/__tests__/engine-params.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
-    "src/services/ai-v2/__tests__/regression-corpus/harness.ts"
+    "src/services/ai-v2/__tests__/regression-corpus/harness.ts",
+    "src/services/coverage/shadow/shadow-scan.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",

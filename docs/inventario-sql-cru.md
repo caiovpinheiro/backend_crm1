@@ -8,24 +8,24 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 517 | 94 |
+| `src/` inteiro | 527 | 95 |
 | Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 252 | 26 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
-| org_no_texto | 280 | 113 |
-| sem_org_no_texto | 119 | 76 |
-| catalogo_ou_ddl | 118 | 63 |
+| org_no_texto | 284 | 113 |
+| sem_org_no_texto | 124 | 76 |
+| catalogo_ou_ddl | 119 | 63 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 517 |
+| cru | 527 |
 
 | Método | Chamadas |
 |---|---|
 | $queryRaw | 173 |
-| $executeRawUnsafe | 159 |
-| $queryRawUnsafe | 145 |
+| $executeRawUnsafe | 161 |
+| $queryRawUnsafe | 153 |
 | $executeRaw | 40 |
 
 ### Fonte dos identificadores (consultas sem org no texto)
@@ -34,11 +34,11 @@ Uma consulta pode ter mais de uma fonte, então a soma passa do total. `outro` =
 
 | Fonte (heurística) | `src/` | Motor |
 |---|---|---|
-| parametro | 63 | 49 |
-| outro | 62 | 35 |
-| constante | 18 | 14 |
-| contexto | 13 | 11 |
-| derivado_de_consulta | 13 | 11 |
+| parametro | 67 | 49 |
+| outro | 64 | 35 |
+| constante | 23 | 14 |
+| derivado_de_consulta | 15 | 11 |
+| contexto | 14 | 11 |
 | gerado | 9 | 9 |
 | nenhum | 3 | 0 |
 
@@ -81,6 +81,16 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai-v2/decision-report.ts` | `getDecisionReport` | cru | `ai_simple_turn_logs` | chaves de decisão e de versão do log de turno de um agente, organização como parâmetro ligado ($1), sem texto |
 | `src/services/ai-v2/lineage-report.ts` | `getLineageReport` | cru | `agentId`, `ai_simple_turn_logs` | agregado por dia sobre chaves de linhagem do log de turno, organização como parâmetro ligado ($1), sem texto |
 | `src/services/ai-v2/publish-guard.ts` | `crossOrgReferenceFindings` | cru | — | a consulta é feita justamente para achar linha de OUTRA organização ("organizationId" IS DISTINCT FROM $2); só devolve id e tabela. |
+| `src/services/coverage/shadow/shadow-sql.ts` | `bumpEndedEpisodeSeen` | cru | `?` | UPDATE só da tabela de episódios, por conversa+âncora do próprio lote da org do laço. |
+| `src/services/coverage/shadow/shadow-sql.ts` | `countEpisodesTodayByConversation` | cru | `?` | conta episódios por conversa do lote já filtrado por org; só leitura da tabela de episódios. |
+| `src/services/coverage/shadow/shadow-sql.ts` | `countEpisodesTodayForOrg` | cru | `?` | conta episódios da org do laço ($1 = organizationId); só leitura da tabela de episódios. |
+| `src/services/coverage/shadow/shadow-sql.ts` | `episodesTableReady` | cru | — | catálogo do Postgres (to_regclass), sem dado de tenant. |
+| `src/services/coverage/shadow/shadow-sql.ts` | `insertEpisode` | cru | `?` | INSERT só na tabela de episódios; organizationId vem do laço da org habilitada. |
+| `src/services/coverage/shadow/shadow-sql.ts` | `listDiscoveryCandidates` | cru | `?`, `ai_simple_conversation_states`, `conversations`, `messages`, `users` | varredura do worker, uma org por vez ($1 = organizationId do laço); só leitura, devolve ids. |
+| `src/services/coverage/shadow/shadow-sql.ts` | `listEpisodesDueForReview` | cru | `?` | episódios abertos da org do laço ($1 = organizationId); só leitura da tabela de episódios. |
+| `src/services/coverage/shadow/shadow-sql.ts` | `loadConversationStates` | cru | `ai_simple_conversation_states`, `automation_contexts`, `channels`, `conversations`, `messages`, `users` | estado das conversas já escolhidas por consulta com org; só leitura, sem texto de mensagem. |
+| `src/services/coverage/shadow/shadow-sql.ts` | `loadPendingInbound` | cru | `messages` | mensagens do cliente das conversas já escolhidas (org do laço); texto só em memória, nunca gravado nem logado. |
+| `src/services/coverage/shadow/shadow-sql.ts` | `updateOpenEpisode` | cru | `?` | UPDATE só da tabela de episódios, por id do próprio episódio já lido da org do laço. |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | SET TRANSACTION READ ONLY, sem dado de cliente |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | catálogo (to_regclass), nome de tabela constante do registro |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | só count(*) por id do titular, sem devolver linha; uso real só com autorização do dono (E0.5c) |
@@ -158,6 +168,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/contact-source-options.ts` | 2 | 2 | 0 | 0 |  |
 | `src/services/contacts.ts` | 6 | 5 | 1 | 0 |  |
 | `src/services/conversations.ts` | 7 | 3 | 4 | 0 |  |
+| `src/services/coverage/shadow/shadow-sql.ts` | 10 | 4 | 5 | 1 |  |
 | `src/services/custom-fields.ts` | 21 | 18 | 2 | 1 |  |
 | `src/services/dashboard-me.ts` | 3 | 3 | 0 | 0 |  |
 | `src/services/dashboard-v2.ts` | 11 | 11 | 0 | 0 |  |
@@ -286,6 +297,7 @@ Motor primeiro (G1 e G2), depois o resto. A linha atual está em `raw-sql-except
 | `src/services/conversations.ts` | `countConversationsLikeList` | SELECT | `conversations` | sim | outro |
 | `src/services/conversations.ts` | `tryComputeActiveTabCountsOneSql` | SELECT | `conversations` | sim | outro |
 | `src/services/conversations.ts` | `tryComputeHistTabCountsOneSql` | SELECT | `conversations` | sim | outro |
+| `src/services/coverage/shadow/shadow-sql.ts` | `loadPendingInbound` | SELECT | `messages` | sim | constante, parametro |
 | `src/services/dashboard.ts` | `getDashboard` | SELECT | `deals`, `stages` | sim | outro |
 | `src/services/deal-product-price-sync.ts` | `recalcDealValues` | UPDATE | `deal_products`, `deals` | sim | outro |
 | `src/services/deals.ts` | `moveDeal` | SELECT | `deals` | sim | parametro |
@@ -301,6 +313,10 @@ Motor primeiro (G1 e G2), depois o resto. A linha atual está em `raw-sql-except
 | `src/services/activity-outbox.ts` | `projectTabulationOutboxBatch` | SELECT | `activity_outbox` |  | parametro |
 | `src/services/automation-executor.ts` | `chosenIndex` | UPDATE | `automation_round_robin_states` |  | outro, parametro |
 | `src/services/conversations.ts` | `findCollapsedConversationPage` | OTHER | (SQL dinâmico) |  | outro |
+| `src/services/coverage/shadow/shadow-sql.ts` | `bumpEndedEpisodeSeen` | UPDATE | `?` |  | constante, parametro |
+| `src/services/coverage/shadow/shadow-sql.ts` | `countEpisodesTodayByConversation` | SELECT | `?` |  | constante, parametro |
+| `src/services/coverage/shadow/shadow-sql.ts` | `insertEpisode` | INSERT | `?` |  | constante, contexto, derivado_de_consulta, outro |
+| `src/services/coverage/shadow/shadow-sql.ts` | `updateOpenEpisode` | UPDATE | `?` |  | constante, derivado_de_consulta, outro, parametro |
 | `src/services/custom-fields.ts` | `getContactCustomFieldValuesRaw` | SELECT | `custom_fields` |  | — |
 | `src/services/custom-fields.ts` | `getDealCustomFieldValuesRaw` | SELECT | `custom_fields` |  | — |
 | `src/services/db-retention.ts` | `runDbRetention` | OTHER | — |  | constante, outro |
