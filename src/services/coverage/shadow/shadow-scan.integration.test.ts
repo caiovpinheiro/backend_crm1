@@ -523,6 +523,71 @@ describe.skipIf(!LOCAL)("cobertura em sombra (Postgres local de teste)", () => {
     expect(await episodes(fresh.id)).toHaveLength(1);
   });
 
+  const inboundAt = (c: Ctx, conversationId: string, minAgo: number) =>
+    db.message.create({
+      data: { organizationId: c.orgId, conversationId, direction: "in", content: "insistencia sintetica", messageType: "text", createdAt: ago(minAgo), sendStatus: "sent" } as never,
+      select: { id: true },
+    });
+
+  it("cliente que insiste a cada 10 min com X=30 entra aos 30 min da 1ª mensagem (âncora, não a última)", async () => {
+    const c = await mkOrg({});
+    // 1ª mensagem há 35 min; depois 25, 15 e 5 min atrás: a última é sempre "nova".
+    const conv = await mkConv(c, { inboundAgo: 35 });
+    for (const m of [25, 15, 5]) await inboundAt(c, conv.id, m);
+    await db.conversation.update({ where: { id: conv.id }, data: { lastInboundAt: ago(5), lastMessageAt: ago(5) } });
+    // Controle: 1ª mensagem há só 20 min (insistindo): ainda não vence.
+    const early = await mkConv(c, { inboundAgo: 20 });
+    for (const m of [10, 1]) await inboundAt(c, early.id, m);
+    await db.conversation.update({ where: { id: early.id }, data: { lastInboundAt: ago(1), lastMessageAt: ago(1) } });
+
+    const stats = await tick();
+    expect(stats.discovered).toBe(1);
+    const [e] = await episodes(conv.id);
+    expect(e).toMatchObject({ anchorMessageId: conv.anchorId, outcome: "would_act", waitMinutes: 30, endedAt: null });
+    expect(e!.dueAt?.toISOString()).toBe(ago(5).toISOString());
+    expect(await episodes(early.id)).toHaveLength(0);
+
+    // Na marca de 30 min da 1ª mensagem da outra, ela também entra.
+    const later = await tick(new Date(NOW.getTime() + 10 * MIN));
+    expect(later.discovered).toBe(1);
+    expect(await episodes(early.id)).toHaveLength(1);
+  });
+
+  it("descoberta pela âncora respeita a resposta humana: só conta o que veio depois dela", async () => {
+    const c = await mkOrg({});
+    const conv = await mkConv(c, { inboundAgo: 60 });
+    await humanOut(c, conv.id, 50);
+    // Depois da resposta o cliente volta: âncora nova há 12 min (X=30 não venceu), última há 2.
+    await inboundAt(c, conv.id, 12);
+    await inboundAt(c, conv.id, 2);
+    await db.conversation.update({ where: { id: conv.id }, data: { lastInboundAt: ago(2), lastMessageAt: ago(2) } });
+    const stats = await tick();
+    expect(stats.discovered).toBe(0);
+    expect(await episodes(conv.id)).toHaveLength(0);
+  });
+
+  it("EXPLAIN da descoberta: sem varredura sequencial em mensagens, usa índices", async () => {
+    const c = await mkOrg({});
+    const conv = await mkConv(c, { inboundAgo: 35 });
+    await humanOut(c, conv.id, 90);
+    const { DISCOVERY_SQL, discoveryParams } = await import("./shadow-sql");
+    const params = discoveryParams(NOW, {
+      organizationId: c.orgId, minWaitMinutes: 30, lookbackHours: 48, person: true, queueAfterTransfer: true,
+      departmentIds: null, channelIds: null, limit: 200,
+    });
+    // Força o planejador a preferir índice mesmo com tabelas minúsculas (o plano em produção usa estatísticas reais).
+    const plan = await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe("SET LOCAL enable_seqscan = off");
+      const rows = (await tx.$queryRawUnsafe(`EXPLAIN (FORMAT JSON) ${DISCOVERY_SQL}`, ...params)) as Array<Record<string, unknown>>;
+      return JSON.stringify(rows);
+    });
+    expect(plan).not.toMatch(/"Seq Scan"[^}]*"Relation Name":\s*"messages"/);
+    expect(plan).toMatch(/messages_conversationId_(authorType_)?createdAt_idx/);
+    // Mesma consulta executa e acha a conversa (âncora = 1ª entrada depois da saída humana de 90 min atrás).
+    const rows = (await db.$queryRawUnsafe(DISCOVERY_SQL, ...params)) as Array<{ id: string }>;
+    expect(rows.map((r) => r.id)).toContain(conv.id);
+  });
+
   it("relatório SQL: resume por org/departamento/ação/controle e a colisão em 3 e 30 min", async () => {
     const c = await mkOrg({ holdoutPercent: 0 });
     const dep = await db.department.create({ data: { organizationId: c.orgId, name: "Dep teste", number: 1 } as never, select: { id: true } });

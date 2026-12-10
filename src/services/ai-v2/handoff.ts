@@ -17,6 +17,9 @@ import { getLogger } from "@/lib/logger";
 
 const log = getLogger("ai-v2.handoff");
 
+/** Mesma checagem de presença e expediente que a regra de distribuição usa ao escolher o membro. */
+export const isRuleMemberAvailable = isAgentAvailable;
+
 /** Origem gravada nos eventos de troca de dono feitos pelo repasse da IA com modo explícito. */
 const HANDOFF_ORIGIN = "ai_handoff";
 

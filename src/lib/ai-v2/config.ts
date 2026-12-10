@@ -546,6 +546,14 @@ export const v2AgentConfigSchema = z.object({
       roleIds: z.array(z.string()).optional(),
       userIds: z.array(z.string()).optional(),
     }).optional(),
+    /** Transferência sem destino. Ausente ou valor desconhecido = comportamento de sempre. */
+    noDestination: z.object({
+      mode: z.enum(["off", "keep_ai", "fallback_department", "queue_with_notice"]).optional().catch(undefined),
+      fallbackDestination: z.object({ type: z.enum(["department", "user", "distribution_rule"]), id: z.string().optional() }).optional().catch(undefined),
+      notice: optionalText,
+      requireOnline: z.boolean().optional().catch(undefined),
+      treatFullQueueAsUnavailable: z.boolean().optional().catch(undefined),
+    }).optional().catch(undefined),
     /** Valor desconhecido volta ao padrão em vez de derrubar a leitura da config. */
     departmentDistribution: z.enum(["org", "department", "tag_only"]).optional().catch(undefined),
     transferScope: z.enum(["follow_department", "conversation_only"]).optional().catch(undefined),
