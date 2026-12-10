@@ -28,7 +28,7 @@
         "atendente",
         "humano"
       ],
-      "transferScope": "follow_department"
+      "transferScope": "conversation_only"
     },
     "groundingCheck": "rules",
     "enabledTools": [

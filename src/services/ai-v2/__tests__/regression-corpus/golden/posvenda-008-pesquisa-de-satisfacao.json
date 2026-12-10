@@ -104,7 +104,7 @@
     "discardedActions": [],
     "actionDetails": {
       "executed": [
-        "start_survey()"
+        "start_survey(score=5)"
       ],
       "discarded": []
     },

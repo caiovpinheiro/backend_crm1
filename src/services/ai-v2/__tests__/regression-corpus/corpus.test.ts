@@ -21,7 +21,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { assertDeclared } from "./assertions";
 import { classifyCaseDiffs, formatReport, type ExpectedDiff, type FieldDiff } from "./compare";
-import { PLAN_OPERATIONS, corpusCaseSchema, type CorpusCase, type DecisionRecord, type TurnExpect } from "./contract";
+import { OPERATIONS, PLAN_OPERATIONS, corpusCaseSchema, type CorpusCase, type DecisionRecord, type TurnExpect } from "./contract";
 
 // --- troca das bordas do motor ---------------------------------------------
 
@@ -256,8 +256,8 @@ describe("corpus de regressão determinística (E1.0)", () => {
     const ops = new Set(CASES.map((c) => c.operation));
     for (const op of PLAN_OPERATIONS) expect(ops.has(op), `operação do plano sem caso: ${op}`).toBe(true);
     expect(ops.has("comercial"), "trilha B (comercial) sem caso").toBe(true);
-    // Operações de pós-venda, acadêmico e cobrança (fora do plano E1.0, acrescentadas depois).
-    for (const op of ["posvenda", "academico", "cobranca"]) expect(ops.has(op as never), `operação sem caso: ${op}`).toBe(true);
+    // Toda operação do contrato (inclusive as acrescentadas depois do plano E1.0) tem caso.
+    for (const op of OPERATIONS) expect(ops.has(op), `operação sem caso: ${op}`).toBe(true);
     expect(new Set(CASES.map((c) => c.id)).size, "ids repetidos").toBe(CASES.length);
   });
 

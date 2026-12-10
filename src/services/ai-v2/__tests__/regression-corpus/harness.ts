@@ -105,7 +105,7 @@ export const GUARD_CATEGORIES = new Set(["verificação", "guarda", "limites", "
 type TraceEntry = { step: string; detail: string };
 
 /** Parâmetros de ação que vêm da configuração (ids e nomes): entram no registro. Valores livres (texto, valor de campo) não. */
-const SAFE_ACTION_KEYS = ["entity", "field", "key", "stageId", "tag", "modelId", "flowId", "productId", "themeId"] as const;
+const SAFE_ACTION_KEYS = ["entity", "field", "key", "stageId", "tag", "modelId", "flowId", "productId", "themeId", "score"] as const;
 
 /** "move_stage(stageId=etapa-x)": tipo com os parâmetros seguros, em ordem fixa. */
 export function actionDetail(action: Record<string, unknown>): string {

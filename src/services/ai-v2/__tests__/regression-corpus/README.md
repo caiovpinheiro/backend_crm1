@@ -45,6 +45,8 @@ Três operações acrescentadas ao corpus, com agentes de teste genéricos (sem 
 
 O que a transferência levou (modo de propriedade do destino e "só a conversa") entra no registro como `handoffRouting`, **só quando a configuração define algum dos dois**. Sem configuração o registro é o de sempre, então as referências anteriores não mudam. A asserção declarada tem o mesmo nome (`expect.handoffRouting`).
 
+`handoffRouting` cobre os **parâmetros** que a transferência recebe (modo de propriedade e `keepDealOwner`), não o **efeito** no dono do negócio: a transferência em si é simulada, então quem fica com o negócio não é verificado aqui. Esse efeito é testado em `handoff-ownership.test.ts` e `handoff-department.test.ts`. A camada 2 também só roda localmente: no CI ela é pulada por falta de Postgres.
+
 ## Como rodar
 
 Use os comandos a partir da raiz do repositório.
