@@ -72,11 +72,23 @@ describe("P1: fatia do limite para a evidência do turno", () => {
   });
 });
 
+describe("regras do fim com teto por item", () => {
+  it("cada regra fica com o começo; regra do fim ainda sustenta afirmação", () => {
+    const rules = Array.from({ length: 10 }, (_, i) => `REGRA ${i + 1}. Fato${i + 1}: o prazo da regra ${i + 1} é de ${i + 3} dias. ${"x".repeat(4490)}`);
+    const rag = Array.from({ length: 5 }, (_, i) => `Trecho ${i}. ${"y".repeat(4400)}`);
+    const sources = [...rules, ...rag];
+    const fit = fitClaimSources(sources, { evidence: rag, evidenceShare: 0.5 });
+    expect(fit.constrained).toBe(true);
+    for (let i = 1; i <= 10; i += 1) expect(fit.kept.some((k) => k.includes(`Fato${i}: o prazo da regra ${i}`))).toBe(true);
+    expect(fit.kept.join("").length).toBeLessThanOrEqual(MAX + 1000);
+  });
+});
+
 describe("P2: domínio liberado sustenta o link", () => {
   const domains = ["portal.exemplo.test"];
-  it("link num domínio liberado, mesmo com caminho fora das fontes, não é cortado", () => {
-    expect(claimBackedByAllowedDomain("Acesse https://portal.exemplo.test/segunda-via", domains, [])).toBe(true);
-    expect(claimBackedByAllowedDomain("Acesse https://app.portal.exemplo.test/x.", domains, [])).toBe(true);
+  it("link na raiz de um domínio liberado não é cortado", () => {
+    expect(claimBackedByAllowedDomain("Acesse https://portal.exemplo.test", domains, [])).toBe(true);
+    expect(claimBackedByAllowedDomain("Acesse https://app.portal.exemplo.test/.", domains, [])).toBe(true);
   });
   it("domínio fora da lista, ou lista vazia, continua sem fonte", () => {
     expect(claimBackedByAllowedDomain("Acesse https://outro.test/x", domains, [])).toBe(false);
@@ -87,6 +99,16 @@ describe("P2: domínio liberado sustenta o link", () => {
     const claim = "A segunda via custa trinta reais pelo endereço https://portal.exemplo.test/segunda-via";
     expect(claimBackedByAllowedDomain(claim, domains, ["Outra regra qualquer"])).toBe(false);
     expect(claimBackedByAllowedDomain(claim, domains, ["A segunda via custa trinta reais para quem pede."])).toBe(true);
+  });
+  it("resto curto com negação, isenção ou número continua conferido", () => {
+    for (const c of ["Não tem taxa, emita em https://portal.exemplo.test/x", "Sem multa: https://portal.exemplo.test/cancelar", "A matrícula é isenta: https://portal.exemplo.test/promo"]) {
+      expect(claimBackedByAllowedDomain(c, domains, ["Outra regra qualquer"])).toBe(false);
+    }
+  });
+  it("caminho inventado não passa; raiz do domínio ou caminho presente numa fonte passa", () => {
+    expect(claimBackedByAllowedDomain("Acesse https://portal.exemplo.test/rota-inventada-404", domains, ["Outra regra"])).toBe(false);
+    expect(claimBackedByAllowedDomain("Acesse https://portal.exemplo.test", domains, [])).toBe(true);
+    expect(claimBackedByAllowedDomain("Acesse https://portal.exemplo.test/segunda-via", domains, ["Passo: abra o portal, em /segunda-via"])).toBe(true);
   });
   it("afirmação sem link não é afetada", () => {
     expect(claimBackedByAllowedDomain("A taxa é R$ 30", domains, [])).toBe(false);

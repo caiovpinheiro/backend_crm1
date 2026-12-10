@@ -74,12 +74,27 @@ export function fitClaimSources(
       left -= take;
     }
   };
+  // Fontes fixas: cada item fica com o começo (teto por item, igual para os
+  // que passam dele), em vez de largar os últimos itens inteiros (regras do fim).
+  const fillEven = (group: SourceItem[], budget: number) => {
+    let left = Math.max(0, budget);
+    let open = group.filter((it) => it.text.length > it.allow);
+    while (left > 0 && open.length > 0) {
+      const level = Math.max(1, Math.floor(left / open.length));
+      for (const it of open) {
+        const take = Math.min(level, it.text.length - it.allow, left);
+        it.allow += take;
+        left -= take;
+      }
+      open = open.filter((it) => it.text.length > it.allow);
+    }
+  };
   const ev = items.filter((i) => i.evidence);
   const fixed = items.filter((i) => !i.evidence);
   fill(ev, Math.floor(max * share));
-  fill(fixed, max - items.reduce((n, i) => n + i.allow, 0));
+  fillEven(fixed, max - items.reduce((n, i) => n + i.allow, 0));
   fill(ev, max - items.reduce((n, i) => n + i.allow, 0));
-  fill(fixed, max - items.reduce((n, i) => n + i.allow, 0));
+  fillEven(fixed, max - items.reduce((n, i) => n + i.allow, 0));
   const kept: string[] = [];
   for (const it of items) {
     if (it.allow <= 0) continue;
@@ -237,8 +252,21 @@ export function claimBackedByAllowedDomain(claim: string, allowedDomains: string
   const urls = [...claim.matchAll(/https?:\/\/[^\s"'<>)\]]+/g)].map((m) => m[0].replace(/[.,;:!?]+$/, ""));
   if (urls.length === 0 || !urls.every((u) => isUrlAllowed(u, allowedDomains))) return false;
   const rest = claim.replace(/https?:\/\/[^\s"'<>)\]]+/g, " ").replace(/\s+/g, " ").trim();
-  if (contentWordsOf(foldText(rest)).length < 3) return true;
-  return claimFoundInSources(rest, sources);
+  // Resto com palavra de conteúdo, negação ou número: sempre conferido nas fontes.
+  const folded = foldText(rest);
+  const substantive = contentWordsOf(folded).length > 0 || /\b(nao|sem|nenhum|nenhuma|nunca|isent[oa]s?|gratuit[oa]s?|gratis)\b/.test(folded) || /\d/.test(folded);
+  if (substantive) return claimFoundInSources(rest, sources);
+  // Só o link: vale a raiz do domínio, ou o caminho que aparece numa fonte completa.
+  const corpus = sources.join("\n").toLowerCase();
+  return urls.every((u) => {
+    try {
+      const parsed = new URL(u);
+      if (parsed.pathname.replace(/\/+$/, "") === "" && !parsed.search) return true;
+      return corpus.includes(`${parsed.pathname.replace(/\/+$/, "")}${parsed.search}`.toLowerCase());
+    } catch {
+      return false;
+    }
+  });
 }
 
 /**
