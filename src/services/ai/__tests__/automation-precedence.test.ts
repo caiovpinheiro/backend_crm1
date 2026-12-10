@@ -153,7 +153,7 @@ describe("política de precedência", () => {
     expect(hasImmediateSend([st("u", "update_field", { entity: "contact", field: "name", value: "x" }), s])).toBe(true);
     expect(hasImmediateSend([st("u", "update_field", { field: "name", value: "x" }), s])).toBe(true);
     expect(hasImmediateSend([st("u", "update_field", { field: "email", value: null }), s])).toBe(true);
-    expect(hasImmediateSend([st("u", "update_field", { field: "lifecycleStage", value: "LEAD" }), s])).toBe(true);
+    expect(hasImmediateSend([st("u", "update_field", { field: "lifecycleStage", value: "LEAD" }), s])).toBe(false);
     expect(hasImmediateSend([st("u", "update_field", { field: "lifecycleStage", value: "xx" }), s])).toBe(false);
     // campo personalizado (pode ter sido apagado) ou sem valor: não conta
     expect(hasImmediateSend([st("u", "update_field", { field: "campo_apagado", value: "x" }), s])).toBe(false);

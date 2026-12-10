@@ -175,12 +175,11 @@ function hasLiteralText(v: unknown): boolean {
 
 /** Campos padrão do contato que o `update_field` grava sem depender de campo personalizado. */
 const CONTACT_STRING_FIELDS: readonly string[] = ["name", "email", "phone", "source"];
-const LIFECYCLE_STAGE_VALUES: readonly string[] = ["SUBSCRIBER", "LEAD", "MQL", "SQL", "OPPORTUNITY", "CUSTOMER", "EVANGELIST", "OTHER"];
 
 /**
  * O passo de passagem, com esta configuração, segue adiante mesmo sem negócio/usuário?
- * Espelha os `throw` do executor. `update_field` só de contato, com campo padrão e valor
- * válido (campo personalizado pode ter sido apagado e lança); `create_conversation_note`
+ * Espelha os `throw` do executor. `update_field` só de contato, com campo textual padrão
+ * (estágio do ciclo exige enum válido; fica de fora; campo personalizado pode ter sido apagado e lança); `create_conversation_note`
  * precisa de texto fixo. Dúvida = não conta (a IA responde).
  */
 function passThroughNeverAborts(step: PrecedenceStep): boolean {
@@ -192,7 +191,6 @@ function passThroughNeverAborts(step: PrecedenceStep): boolean {
       if (CONTACT_STRING_FIELDS.includes(cfg.field)) {
         return typeof cfg.value === "string" || (cfg.field !== "name" && cfg.value === null);
       }
-      if (cfg.field === "lifecycleStage") return typeof cfg.value === "string" && LIFECYCLE_STAGE_VALUES.includes(cfg.value);
       return false;
     }
     case "add_tag":
