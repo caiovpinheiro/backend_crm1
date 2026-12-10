@@ -202,7 +202,7 @@ type IdleRow = {
   last_out_content: string | null;
   last_out_at: Date;
   last_inbound_at: Date | null;
-  idle_follow_up?: { anchorAt?: string; sent?: number; lastAt?: string; kind?: V2IdleKind; text?: string } | null;
+  idle_follow_up?: { anchorAt?: string; sent?: number; lastAt?: string; kind?: V2IdleKind; text?: string; claim?: IdleClaim } | null;
   /**
    * Primeira mensagem do agente depois da última do cliente. Se o agente está
    * falando sozinho há mais que o prazo do primeiro lembrete, a última
@@ -217,6 +217,32 @@ type IdleRow = {
   /** Agenda do v2: a última mensagem saiu da agenda (pelo id gravado). */
   last_out_is_agenda?: boolean;
 };
+
+/**
+ * Reserva da conversa gravada ANTES de enviar (incidente 10/12): quem não
+ * consegue gravá-la não envia. Fica dentro de `idleFollowUp`, sem mexer nos
+ * campos que `idleProgress` lê; `saveProgress` a apaga quando o envio dá certo.
+ */
+type IdleClaim = {
+  at: string;
+  token: string;
+  step: string;
+  /** Quantas vezes esta etapa foi reservada (1 = envio original; 2 = a única nova tentativa). */
+  attempts?: number;
+  /** O texto desta etapa já saiu: a nova tentativa só conclui (encerra/transfere), sem reenviar. */
+  textSent?: boolean;
+};
+
+/** Envio original + no máximo uma nova tentativa. */
+const MAX_SEND_ATTEMPTS = 2;
+
+/** Reserva sem desfecho (envio falhou ou ainda em andamento): só reabre depois disto. */
+const CLAIM_RETRY_MS = 5 * MINUTE;
+// Sem estado no banco não há contador de tentativas: a reserva dura o dia todo (sem nova tentativa).
+const NO_STATE_CLAIM_TTL_SEC = 24 * 60 * 60;
+
+/** Conversas com envio em andamento neste processo (cobre conversa sem estado gravado). */
+const inFlightConversations = new Set<string>();
 
 const db = prismaBase as unknown as {
   $queryRawUnsafe: <T = unknown>(q: string, ...v: unknown[]) => Promise<T>;
@@ -543,6 +569,27 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
         continue;
       }
     }
+    // Reserva sem desfecho recente (envio em andamento em outra passada, ou que
+    // falhou): não repete em rajada; no máximo UMA nova tentativa, depois de
+    // 5 min. O envio pode ter lançado erro depois de entregue, então o limite
+    // vale mesmo sem saber se saiu; o texto já enviado (textSent) não se repete.
+    // O teto e a espera valem POR ETAPA: lembrete que falhou não bloqueia o
+    // encerramento/transferência (outra etapa) no prazo dele.
+    const stepKey = decision.action === "followup" ? `followup:${decision.index}` : decision.action;
+    const pendingClaim = row.idle_follow_up?.claim;
+    const sameStepClaim = pendingClaim?.step === stepKey ? pendingClaim : undefined;
+    if (sameStepClaim?.at && Date.now() - new Date(sameStepClaim.at).getTime() < CLAIM_RETRY_MS) continue;
+    if (sameStepClaim && (sameStepClaim.attempts ?? 1) >= MAX_SEND_ATTEMPTS) continue;
+    // Uma conversa por vez neste processo e reserva atômica no banco ANTES de
+    // enviar: só quem ganhou envia (lembrete, transferência e encerramento).
+    if (inFlightConversations.has(row.conversation_id)) continue;
+    inFlightConversations.add(row.conversation_id);
+    const reservation = await reserveIdleSend(row, stepKey, now)
+      .catch(() => ({ ok: false, prev: null as unknown, claimed: null as unknown, textSent: false }));
+    if (!reservation.ok) {
+      inFlightConversations.delete(row.conversation_id);
+      continue;
+    }
     try {
       await withSystemContext(row.organization_id, () =>
         withProactiveSendScope("inactivity", () => runWithV2Trace(async () => {
@@ -594,7 +641,10 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
               if (note && !text.includes(note)) text = `${text.trim()}\n\n${note}`;
             }
             const canText = !!row.last_inbound_at && now.getTime() - new Date(row.last_inbound_at).getTime() < WINDOW_24H;
-            if (text && canText && (await send(text)).sent) reply = text;
+            if (text && canText && !reservation.textSent && (await send(text)).sent) {
+              reply = text;
+              await markTextSent(row, reservation);
+            }
             const tabulation = await applyV2Tabulation({
               config, theme, moment: "transfer", organizationId: row.organization_id,
               conversationId: row.conversation_id, contactId: row.contact_id, agentId: row.agent_config_id,
@@ -635,7 +685,10 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
             traceStep("inatividade", `Cliente sem responder há ${inactivity?.closeAfter} min → encerramento${agendaHold ? " sem mensagem (envio automático agendado ou régua de follow-up da etapa)" : ""}`);
             const closeText = !agendaHold && inactivity?.closeMessage?.trim() ? renderMessage(inactivity.closeMessage, vars, defaultFormatter()) : "";
             const canText = !!row.last_inbound_at && now.getTime() - new Date(row.last_inbound_at).getTime() < WINDOW_24H;
-            if (closeText && canText && (await send(closeText)).sent) reply = closeText;
+            if (closeText && canText && !reservation.textSent && (await send(closeText)).sent) {
+              reply = closeText;
+              await markTextSent(row, reservation);
+            }
             lostMove = agendaHold ? null : await loseIdleDeal(config, row.deal_id, row.contact_id);
             if (lostMove) {
               traceStep("inatividade", `Negócio movido para perdido${lostMove.lostReason ? ` · motivo ${lostMove.lostReason}` : ""}`);
@@ -671,15 +724,107 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
       );
     } catch (err) {
       // Acionado durante o envio: nada sai; a próxima passada relê a chave.
-      if (isProactiveSendHeldError(err)) continue;
+      if (isProactiveSendHeldError(err)) {
+        await releaseIdleReservation(row, reservation);
+        continue;
+      }
       log.warn(
         { conv: row.conversation_id, err: err instanceof Error ? err.message : err },
         "[ai-v2 inatividade] falhou",
       );
+    } finally {
+      inFlightConversations.delete(row.conversation_id);
     }
   }
   if (nudged + closed + transferred > 0) log.info({ lembretes: nudged, encerradas: closed, transferidas: transferred }, "[ai-v2 inatividade] resumo");
   return { nudged, closed };
+}
+
+/**
+ * Reserva atômica (compare-and-set): grava a reserva só se `idleFollowUp`
+ * ainda é o que a passada leu. Retorna true só para quem ganhou (1 linha).
+ * Conversa sem estado gravado reserva no cache compartilhado (SET NX) por
+ * conversa + última mensagem de saída + etapa.
+ */
+type IdleReservation = { ok: boolean; prev: unknown; claimed: unknown; textSent: boolean };
+
+async function reserveIdleSend(row: IdleRow, step: string, now: Date): Promise<IdleReservation> {
+  const prev = row.idle_follow_up ?? null;
+  if (!row.has_state) {
+    // Sem estado gravado não há onde reservar no banco: reserva por conversa e
+    // pela última mensagem de saída no cache compartilhado (SET NX), valendo
+    // entre processos/réplicas. Sem Redis cai na memória do processo.
+    const { tryClaim } = await import("@/lib/cache");
+    const key = `ai-v2:idle-send:${row.conversation_id}:${new Date(row.last_out_at).toISOString()}:${step}`;
+    return { ok: await tryClaim(key, NO_STATE_CLAIM_TTL_SEC, "1"), prev, claimed: null, textSent: false };
+  }
+  if (!db.$executeRawUnsafe) return { ok: false, prev, claimed: null, textSent: false };
+  const old = (prev as { claim?: IdleClaim } | null)?.claim;
+  const sameStep = old?.step === step;
+  const attempts = (sameStep ? (old?.attempts ?? 1) : 0) + 1;
+  if (attempts > MAX_SEND_ATTEMPTS) return { ok: false, prev, claimed: null, textSent: false };
+  const textSent = sameStep && old?.textSent === true;
+  const claimed = {
+    ...(prev ?? {}),
+    claim: { at: new Date().toISOString(), token: `${now.getTime()}-${Math.random().toString(36).slice(2)}`, step, attempts, ...(textSent ? { textSent } : {}) },
+  };
+  try {
+    // raw-sql-revisado: UPDATE por conversationId (id único da conversa, vem do retrato da própria passada) só em counters.idleFollowUp; params ligados.
+    const n = await db.$executeRawUnsafe(
+      `UPDATE "ai_simple_conversation_states"
+          SET "counters" = jsonb_set(COALESCE("counters", '{}'::jsonb), '{idleFollowUp}', $3::jsonb, true)
+        WHERE "conversationId" = $1
+          AND NULLIF("counters"->'idleFollowUp', 'null'::jsonb) IS NOT DISTINCT FROM $2::jsonb`,
+      row.conversation_id,
+      prev === null ? null : JSON.stringify(prev),
+      JSON.stringify(claimed),
+    );
+    return { ok: n === 1, prev, claimed, textSent };
+  } catch (err) {
+    log.warn({ conv: row.conversation_id, err: err instanceof Error ? err.message : err }, "[ai-v2 inatividade] não reservou");
+    return { ok: false, prev, claimed, textSent: false };
+  }
+}
+
+/** Marca na reserva (só se ainda for esta) que o texto da etapa já saiu. */
+async function markTextSent(row: IdleRow, r: IdleReservation): Promise<void> {
+  const cur = r.claimed as { claim?: IdleClaim } | null;
+  if (!row.has_state || !db.$executeRawUnsafe || !cur?.claim) return;
+  const next = { ...cur, claim: { ...cur.claim, textSent: true } };
+  try {
+    // raw-sql-revisado: marca textSent em counters.idleFollowUp por conversationId (id único da conversa), só se a reserva ainda for esta; params ligados.
+    const n = await db.$executeRawUnsafe(
+      `UPDATE "ai_simple_conversation_states"
+          SET "counters" = jsonb_set(COALESCE("counters", '{}'::jsonb), '{idleFollowUp}', $3::jsonb, true)
+        WHERE "conversationId" = $1
+          AND NULLIF("counters"->'idleFollowUp', 'null'::jsonb) IS NOT DISTINCT FROM $2::jsonb`,
+      row.conversation_id,
+      JSON.stringify(cur),
+      JSON.stringify(next),
+    );
+    if (n === 1) r.claimed = next;
+  } catch (err) {
+    log.warn({ conv: row.conversation_id, err: err instanceof Error ? err.message : err }, "[ai-v2 inatividade] não marcou o texto enviado");
+  }
+}
+
+/** Devolve a conversa ao estado lido, só se a reserva ainda for esta (envio retido pelo kill switch). */
+async function releaseIdleReservation(row: IdleRow, r: IdleReservation): Promise<void> {
+  if (!row.has_state || !db.$executeRawUnsafe || !r.claimed) return;
+  try {
+    // raw-sql-revisado: devolve counters.idleFollowUp por conversationId (id único da conversa), só se a reserva ainda for esta; params ligados.
+    await db.$executeRawUnsafe(
+      `UPDATE "ai_simple_conversation_states"
+          SET "counters" = CASE WHEN $3::jsonb IS NULL THEN COALESCE("counters", '{}'::jsonb) - 'idleFollowUp'
+                                ELSE jsonb_set(COALESCE("counters", '{}'::jsonb), '{idleFollowUp}', $3::jsonb, true) END
+        WHERE "conversationId" = $1 AND NULLIF("counters"->'idleFollowUp', 'null'::jsonb) IS NOT DISTINCT FROM $2::jsonb`,
+      row.conversation_id,
+      JSON.stringify(r.claimed),
+      r.prev === null ? null : JSON.stringify(r.prev),
+    );
+  } catch (err) {
+    log.warn({ conv: row.conversation_id, err: err instanceof Error ? err.message : err }, "[ai-v2 inatividade] não devolveu a reserva");
+  }
 }
 
 /**
