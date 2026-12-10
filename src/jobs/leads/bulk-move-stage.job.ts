@@ -231,7 +231,7 @@ export async function processBulkMoveStage(
         // Agora os eventos viram um createMany e os gatilhos passam por um
         // semáforo. Falhas continuam apenas logadas.
         const events: DealEventInput[] = [];
-        const triggers: (() => Promise<void>)[] = [];
+        const triggers: (() => Promise<unknown>)[] = [];
 
         for (const deal of toMove) {
           events.push({

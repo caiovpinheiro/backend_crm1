@@ -189,7 +189,7 @@ function fakeDb() {
         writes.push(sql);
         return [{ id: p[0] }];
       }
-      if (sql.includes('ORDER BY c."lastInboundAt" ASC')) return ["conv-1"].map((id) => ({ id }));
+      if (sql.includes('ORDER BY an."createdAt" ASC')) return ["conv-1"].map((id) => ({ id }));
       if (sql.includes('e."endedAt" IS NULL AND e."nextReviewAt"')) return [];
       if (sql.includes("unnest($1::text[], $3::text[])")) return [state()];
       if (sql.includes("a(cid, at)")) {

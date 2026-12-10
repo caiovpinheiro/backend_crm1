@@ -127,32 +127,76 @@ export function disabledCoverageConfig(): HumanWaitCoverageConfig {
 // ---------------------------------------------------------------------------
 
 /**
+ * Espaços especiais (NBSP, espaços Unicode) viram espaço simples; caracteres
+ * invisíveis (largura zero, BOM, hífen suave, marcas direcionais) somem; depois
+ * os espaços repetidos são colapsados. Isso fecha o desvio "em&nbsp;instantes".
+ */
+export function normalizeNoticeText(text: string): string {
+  return text
+    .normalize("NFKC")
+    .replace(/[\u00A0\u1680\u180E\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]/g, " ")
+    .replace(/[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180D\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Para casar promessa de prazo: normalizado, minúsculo e sem acentos (NFD sem marcas). */
+function foldForPromise(text: string): string {
+  return normalizeNoticeText(text).toLowerCase().normalize("NFD").replace(/\p{M}+/gu, "");
+}
+
+const NUM_WORDS =
+  "(?:um|uma|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|catorze|quatorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta|sessenta|noventa|cem|meia|meio|alguns|algumas|poucos|poucas|varios|varias)";
+const NUM = `(?:\\d+(?:[.,]\\d+)?|${NUM_WORDS})`;
+const UNIT = "(?:segundos?|seg|minutos?|mins?|horas?|hrs?|h|dias?|instantes?)";
+const B = "(?<![\\p{L}\\p{N}])";
+const E = "(?![\\p{L}\\p{N}])";
+const pr = (src: string) => new RegExp(src, "u");
+
+/**
  * Detecção por expressões comuns de promessa de prazo; NÃO é exaustiva (não
  * apanha toda paráfrase). O texto é configurado por quem administra, e a
- * revisão humana continua necessária.
+ * revisão humana continua necessária. Casa contra o texto normalizado, em
+ * minúsculas e SEM acentos (ver `foldForPromise`).
  */
 const PROMISE_PATTERNS: RegExp[] = [
-  /\bem instantes\b/i,
-  /\bem breve\b/i,
-  /\bimediat\w*/i,
-  /\bagora mesmo\b/i,
-  /\bj[aá]\s+j[aá](?![\p{L}])/iu,
-  /\blogo (?:mais|em seguida)\b/i,
-  /\bem alguns (?:minutos|instantes|segundos)\b/i,
-  /\bem at[eé] \d+/i,
-  /\bem at[eé] (?:uma?|duas?|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|quinze|vinte|trinta|quarenta|cinquenta|sessenta|meia|algumas?|poucas?)\b/i,
-  /\blogo (?:retornaremos|retorno|voltamos|respondemos|responderemos|te respondemos|entramos)\b/i,
-  /\bdaqui a pouco\b/i,
-  /\bo quanto antes\b/i,
-  /\bassim que poss[ií]vel\b/i,
-  /\bem seguida\b/i,
-  /\brapidinho\b/i,
-  /\bem poucos? (?:minutos|instantes|segundos)\b/i,
-  /\bdentro de \d+/i,
-  /\bnos pr[oó]ximos \d+/i,
-  /\bprazo de\b/i,
-  /\b\d+\s*(?:min(?:uto)?s?|h|horas?)\b/i,
-  /\bgarant\w+/i,
+  pr(`${B}em instantes${E}`),
+  pr(`${B}em breve${E}`),
+  pr(`${B}brevemente${E}`),
+  pr(`${B}imediat\\p{L}*`),
+  pr(`${B}agora mesmo${E}`),
+  pr(`${B}ja ja${E}`),
+  pr(`${B}logo (?:mais|em seguida|retornaremos|retorno|voltamos|respondemos|responderemos|te respondemos|entramos)${E}`),
+  pr(`${B}(?:responderemos|retornaremos|respondemos|retornamos|voltaremos|entraremos em contato) logo${E}`),
+  pr(`${B}em alguns (?:minutos|instantes|segundos)${E}`),
+  pr(`${B}em ate ${NUM}`),
+  pr(`${B}em ${NUM}\\s*${UNIT}${E}`),
+  pr(`${B}em (?:um|num) instante${E}`),
+  pr(`${B}num instante${E}`),
+  pr(`${B}em minutos${E}`),
+  pr(`${B}em poucos? (?:minutos|instantes|segundos|horas)${E}`),
+  pr(`${B}em (?:uma )?hora e meia${E}`),
+  pr(`${B}daqui a (?:pouco|${NUM}\\s*${UNIT})${E}`),
+  pr(`${B}o quanto antes${E}`),
+  pr(`${B}o mais (?:rapido|breve|cedo) possivel${E}`),
+  pr(`${B}o mais rapido que (?:puder|pudermos)${E}`),
+  pr(`${B}assim que possivel${E}`),
+  pr(`${B}em seguida${E}`),
+  pr(`${B}rapidinho${E}`),
+  pr(`${B}rapidamente${E}`),
+  pr(`${B}sem demora${E}`),
+  pr(`${B}dentro de ${NUM}`),
+  pr(`${B}dentro do prazo${E}`),
+  pr(`${B}nos proximos (?:${NUM}\\s*)?${UNIT}${E}`),
+  pr(`${B}nas proximas (?:${NUM}\\s*)?${UNIT}${E}`),
+  pr(`${B}ainda hoje${E}`),
+  pr(`${B}hoje mesmo${E}`),
+  pr(`${B}ate (?:amanha|hoje|o fim do dia|o final do dia|o fim do expediente|o final do expediente)${E}`),
+  pr(`${B}ate (?:as |a )?${NUM}\\s*(?:h|hs|horas?|min|mins|minutos?|dias?)${E}`),
+  pr(`${B}amanha${E}`),
+  pr(`${B}prazo de${E}`),
+  pr(`${B}${NUM}\\s*(?:min(?:uto)?s?|h|hrs?|horas?)${E}`),
+  pr(`${B}garant\\p{L}*`),
 ];
 
 const PRODUCT_TERM_PATTERNS: Array<{ id: string; re: RegExp }> = (
@@ -171,9 +215,11 @@ export function notifyTextProblems(text: string): string[] {
     out.push(`texto acima de ${NOTIFY_TEXT_MAX_CHARS} caracteres`);
   }
   if (/[\u0000-\u0009\u000b-\u001f\u007f]/.test(t)) out.push("caracteres de controle");
-  if (PROMISE_PATTERNS.some((re) => re.test(t))) out.push("promete prazo ou resultado");
+  const folded = foldForPromise(t);
+  if (PROMISE_PATTERNS.some((re) => re.test(folded))) out.push("promete prazo ou resultado");
+  const cleaned = normalizeNoticeText(t);
   for (const p of PRODUCT_TERM_PATTERNS) {
-    if (p.re.test(t)) {
+    if (p.re.test(t) || p.re.test(cleaned)) {
       out.push(`termo de produto proibido (${p.id})`);
       break;
     }

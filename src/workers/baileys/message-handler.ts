@@ -19,6 +19,10 @@ import { maybeDistributeNewInboundTicket } from "@/services/distribution";
 import { inheritContactAssigneeForNewTicket } from "@/services/ai/attendance-gate";
 import { aiTurnSkipReason, resolveReturnToHuman } from "@/services/ai/inbound-turn-gate";
 import { onInboundMessageForAi } from "@/services/ai/turn-manager";
+import {
+  AUTOMATION_PRECEDENCE_SKIP_REASON,
+  fireMessageReceivedWithPrecedence,
+} from "@/services/ai/automation-precedence";
 import { resolvePostCloseInbound } from "@/services/post-close-return";
 import { ensureInboundAiAttendance } from "@/services/ai-v2/first-attendance";
 import { processIncomingMessage as processSalesbotMessage } from "@/services/automation-context";
@@ -989,25 +993,36 @@ export async function handleBaileysMessage(
       log.error("Falha no salesbot:", err);
     }
 
+    const baseAiSkipReason = aiTurnSkipReason({
+      hasText: Boolean(parsed.text),
+      returnToHuman,
+    });
+    let aiYieldsToAutomation = false;
     try {
-      await fireTrigger("message_received", {
+      const precedence = await fireMessageReceivedWithPrecedence({
+        organizationId: contact.organizationId,
+        conversationId: conversation.id,
         contactId: contact.id,
-        data: buildMessageTriggerData({
-          channel: "WhatsApp",
-          channelId,
-          conversationId: conversation.id,
-          content: parsed.text,
-          extra: { waMessageId: parsed.externalId },
+        userMessage: parsed.text,
+        aiCandidate: !baseAiSkipReason,
+        fire: (sendingPolicy) => fireTrigger("message_received", {
+          contactId: contact.id,
+          ...(sendingPolicy ? { sendingPolicy } : {}),
+          data: buildMessageTriggerData({
+            channel: "WhatsApp",
+            channelId,
+            conversationId: conversation.id,
+            content: parsed.text,
+            extra: { waMessageId: parsed.externalId },
+          }),
         }),
       });
+      aiYieldsToAutomation = precedence.aiBlocked;
     } catch (err) {
       log.error("Falha ao disparar gatilho message_received:", err);
     }
 
-    const aiSkipReason = aiTurnSkipReason({
-      hasText: Boolean(parsed.text),
-      returnToHuman,
-    });
+    const aiSkipReason = baseAiSkipReason ?? (aiYieldsToAutomation ? AUTOMATION_PRECEDENCE_SKIP_REASON : null);
     if (!aiSkipReason) {
       void onInboundMessageForAi({
         organizationId: contact.organizationId,

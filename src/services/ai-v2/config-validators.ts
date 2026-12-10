@@ -9,6 +9,8 @@
  * `loadConfigValidationData`. Nenhum domínio de cliente.
  */
 
+import { isValidFallbackDestination } from "./handoff-readiness";
+import { notifyTextProblems } from "@/services/coverage/config";
 import { NOTICE_DEFAULT_HOURS, noticeInstant, noticeWindow } from "./notices";
 import { prisma } from "@/lib/prisma";
 import { getOrgSettingBool } from "@/lib/org-settings";
@@ -608,6 +610,22 @@ function validateTeamClosures(c: V2AgentConfig, now: Date, add: (f: Omit<Validat
   });
 }
 
+/** Transferência sem destino: plano sem alternativa válida ou aviso com prazo/promessa. */
+export function validateNoDestination(c: V2AgentConfig, add: (f: Omit<ValidationFinding, "agentId">) => void): void {
+  const nd = c.handoff?.noDestination;
+  if (!nd || !nd.mode || nd.mode === "off") return;
+  if (nd.mode === "fallback_department" && !isValidFallbackDestination(nd.fallbackDestination)) {
+    add({ code: "sem_destino_alternativo", severity: "bloqueia", path: "handoff.noDestination.fallbackDestination", message: "O plano \"usar outro destino\" não tem destino alternativo válido (departamento, pessoa ou regra; agente de IA não vale, para evitar laço): o plano não faz nada." });
+  }
+  const notice = nd.notice?.trim();
+  if (notice && nd.mode !== "fallback_department") {
+    const problems = notifyTextProblems(notice);
+    if (problems.length > 0) {
+      add({ code: "aviso_sem_destino_invalido", severity: "bloqueia", path: "handoff.noDestination.notice", message: `O aviso ao cliente (transferência sem destino) não pode ser usado: ${problems.join("; ")}. Vale o texto padrão.` });
+    }
+  }
+}
+
 /** Distribuição do departamento e "o que transferir": opção que nunca é usada. */
 function validateDepartmentHandoff(c: V2AgentConfig, add: (f: Omit<ValidationFinding, "agentId">) => void): void {
   const h = c.handoff;
@@ -954,6 +972,7 @@ export function validateAgentConfig(agentId: string, data: ConfigValidationData)
   validateTeamClosures(agent.config, data.now ?? new Date(), add);
   validateFollowUps(agent.config, add);
   validateDepartmentHandoff(agent.config, add);
+  validateNoDestination(agent.config, add);
   validateDestinationOwnership(agent.config, add);
   validateAgenda(agent.config, add);
   validateVocabulary(agent.config, add);

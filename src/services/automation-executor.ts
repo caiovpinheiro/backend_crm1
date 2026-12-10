@@ -49,6 +49,7 @@ import {
   resolveStepDistributionScope,
   triggerTypeLabel,
   automationOptedIntoAiAttendance,
+  START_FLOWS_WHILE_AI_ATTENDS_KEY,
   automationTalksToClient,
 } from "@/lib/automation-workflow";
 import { defaultDealTitleForContact } from "@/lib/display-name";
@@ -6284,7 +6285,6 @@ async function humanizeBeforeStep(
 }
 
 /** Chave da org: fluxos que falam com o cliente começam mesmo com agente de IA atendendo? Padrão: não. */
-export const START_FLOWS_WHILE_AI_ATTENDS_KEY = "automations.startWhileAiAttends";
 
 /** Campanha e execução manual: o operador escolheu disparar; retomada já estava rodando. */
 const AI_GATE_EXEMPT_EVENTS = new Set(["campaign_trigger", "manual", "continue"]);

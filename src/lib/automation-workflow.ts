@@ -474,6 +474,8 @@ function asRecord(v: unknown): Record<string, unknown> {
  * Padrão desligado: fluxo que fala com o cliente não inicia nesse caso.
  * A chave da org `automations.startWhileAiAttends` continua valendo para todas.
  */
+export const START_FLOWS_WHILE_AI_ATTENDS_KEY = "automations.startWhileAiAttends";
+
 export function automationOptedIntoAiAttendance(triggerConfig: unknown): boolean {
   return asRecord(triggerConfig).startWhileAiAttends === true;
 }

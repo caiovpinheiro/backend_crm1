@@ -19,6 +19,7 @@
 
 import { createHash } from "node:crypto";
 
+import { ACCEPTED_COVERAGE_MODES } from "./config";
 import type {
   CoverageMode,
   CoverageOwner,
@@ -113,9 +114,15 @@ export type CoverageConversationState = {
    * conta a partir da âncora, como antes.
    */
   windowOpenSince?: Date | null;
-  /** Episódios já abertos para a conversa no dia (sem contar o atual). */
+  /**
+   * Episódios já abertos para a conversa "no dia" (sem contar o atual).
+   * FUSO: não há dia civil nem fuso horário aqui. "Dia" é a janela MÓVEL das
+   * últimas 24 h até `now` (em UTC, como todos os instantes), medida pelo
+   * `firstActAt` do episódio. Quem preenche (varredura em sombra) segue isso;
+   * virar a meia-noite local NÃO zera o contador.
+   */
   episodesTodayForConversation: number;
-  /** Episódios já abertos para a organização no dia (sem contar o atual). */
+  /** Episódios já abertos para a organização "no dia" (sem contar o atual). Mesma janela móvel de 24 h, sem fuso. */
   episodesTodayForOrg: number;
   /** Kill switch de envio proativo acionado (ou ilegível = acionado). */
   proactiveSendsStopped: boolean;
@@ -225,6 +232,11 @@ function whenAllows(when: CoverageRule["when"], open: boolean | null): "ok" | "o
   return open ? "outside" : "ok";
 }
 
+/** Data presente e válida (`new Date("x")` é objeto, mas com tempo NaN). */
+function validDate(d: Date | null | undefined): d is Date {
+  return d instanceof Date && !Number.isNaN(d.getTime());
+}
+
 const nope = (
   reason: CoverageBlockReason,
   ruleId: string | null = null,
@@ -256,6 +268,9 @@ export function decideHumanWaitCoverage(
   now: Date,
 ): CoverageDecision {
   if (!config.enabled || config.mode === "off") return nope("disabled");
+  // Defesa em profundidade: o parser já rejeita 'active', mas esta regra pura
+  // também recusa quando a configuração não passou por ele.
+  if (!(ACCEPTED_COVERAGE_MODES as readonly string[]).includes(config.mode)) return nope("disabled");
   if (state.status !== "OPEN") return nope("conversation_not_open");
 
   const match = matchCoverageRule(config, state);
@@ -268,7 +283,7 @@ export function decideHumanWaitCoverage(
     return nope("channel_not_allowed", rid);
   }
 
-  if (!state.anchorAt || !state.lastInboundAt) {
+  if (!validDate(state.anchorAt) || !validDate(state.lastInboundAt)) {
     return nope("no_pending_customer_message", rid);
   }
   if (state.humanRepliedAfterAnchor) return nope("human_replied", rid);
