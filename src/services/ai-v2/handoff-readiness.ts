@@ -432,11 +432,16 @@ export async function defaultReadinessDeps(organizationId: string): Promise<Read
       // Fora do módulo de Distribuição ou erro na consulta: não dá para julgar, vale como pronto.
       if (r.reason === "NOT_IN_DISTRIBUTION" || r.reason === "ELIGIBILITY_CHECK_FAILED") return { eligible: true, reasons: [] };
       let reasons = r.blockedReasons ?? (r.reason ? [r.reason] : []);
-      if (!r.eligible && reasons.includes("QUEUE_LIMIT_REACHED")) {
-        // Sem cadastro na Distribuição o padrão (fila 0) marcaria a pessoa como cheia à toa: só ativo/online/expediente valem.
+      if (!r.eligible && (reasons.includes("QUEUE_LIMIT_REACHED") || reasons.includes("OFFLINE"))) {
+        // Sem cadastro na Distribuição os padrões (fila 0, sem presença = OFFLINE) marcariam a pessoa à toa.
+        // Fila não vale; presença só bloqueia com registro explícito (como isAgentAvailable). Expediente continua valendo.
         const registered = await p.distributionResponsible.findFirst({ where: { userId: id }, select: { userId: true } });
         if (!registered) {
           reasons = reasons.filter((x) => x !== "QUEUE_LIMIT_REACHED");
+          if (reasons.includes("OFFLINE")) {
+            const presence = await p.agentStatus.findFirst({ where: { userId: id }, select: { status: true } });
+            if (!presence) reasons = reasons.filter((x) => x !== "OFFLINE");
+          }
           return { eligible: reasons.length === 0, reasons };
         }
       }
