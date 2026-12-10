@@ -3858,7 +3858,7 @@ export async function executeStep(
         ? await interpolateMessageVariables(contentRaw, rt, vars)
         : contentRaw;
 
-      log.debug(`Enviando WhatsApp: contato=${rt.contactId ?? "—"} destino=${to ?? recipient ?? "—"} texto="${content?.slice(0, 60) ?? "(vazio)"}"`);
+      log.debug({ contactId: rt.contactId ?? null, textLength: content?.length ?? 0 }, "Enviando WhatsApp");
 
       if (!content) {
         throw new Error("send_whatsapp_message: content obrigatório (mensagem vazia)");
@@ -5558,7 +5558,7 @@ export async function executeStep(
     case "question": {
       if (!rt.contactId) throw new Error("question: contactId ausente");
       const content = readString(cfg, "content") ?? readString(cfg, "message") ?? "";
-      log.debug(`Pergunta ao contato ${rt.contactId}: "${content.slice(0, 60)}"`);
+      log.debug({ contactId: rt.contactId, textLength: content.length }, "Pergunta ao contato");
       if (content) {
         const phoneRaw = rt.contact?.phone ?? "";
         const digits = phoneRaw.replace(/\D/g, "");

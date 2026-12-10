@@ -17,6 +17,7 @@
  * cliente.
  */
 
+import { recordAiInboundSkip } from "@/services/ai-v2/inbound-skip";
 import { isIdleClosingText, messageHasMedia } from "@/lib/ai-agents/tabulation-classify-policy";
 import { getLogger } from "@/lib/logger";
 import { getOrgSettingOrDefault } from "@/lib/org-settings";
@@ -125,6 +126,12 @@ export async function resolvePostCloseInbound(args: {
           { contactId: args.contactId, conversationId: recent.id, windowMinutes: returnMinutes },
           "[pós-encerramento] último atendimento foi de uma pessoa; ticket novo vai para a equipe, não para a IA",
         );
+        recordAiInboundSkip({
+          conversationId: recent.id,
+          contactId: args.contactId,
+          reason: "post_close_return_to_human",
+          detail: { windowMinutes: returnMinutes, previousConversation: true },
+        });
         return { kind: "return_to_human", conversation: recent, windowMinutes: returnMinutes };
       }
     }

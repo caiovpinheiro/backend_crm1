@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { recordAiInboundSkip } from "@/services/ai-v2/inbound-skip";
 import { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
@@ -412,7 +413,7 @@ async function applyContactPhoneChange(params: {
     // SSE é best-effort — log do banco já está consistente.
   }
 
-  log.info(`Contato ${contactId} trocou de número: ${oldPhone ?? "?"} → ${newPhone ?? "?"}`);
+  log.info({ contactId, hadOldPhone: !!oldPhone, hasNewPhone: !!newPhone }, "Contato trocou de número");
 
   return { updatedPhone: contactUpdates.phone ?? currentPhone, logged: true };
 }
@@ -3604,7 +3605,7 @@ export async function processMetaWebhookPayload(
               where: { id: conversation.id },
               data: { updatedAt: new Date() },
             }).catch(() => {});
-            log.debug(`Mensagem de sistema WhatsApp: ${parsed.text.substring(0, 120)}`);
+            log.debug({ conversationId: conversation.id, textLength: parsed.text?.length ?? 0 }, "Mensagem de sistema WhatsApp");
 
             // Detecta troca de número (`user_changed_number`) e: atualiza
             // o telefone do contato, grava o log auditável e dispara SSE.
@@ -3738,6 +3739,14 @@ export async function processMetaWebhookPayload(
                 },
                 "[ai-turn] skip_ai_inbound",
               );
+              recordAiInboundSkip({
+                organizationId: conversation.organizationId,
+                conversationId: conversation.id,
+                contactId: contact.id,
+                messageId: msgCreated.id,
+                reason: "post_close_courtesy",
+                detail: { messageType: inboundMsgType },
+              });
               continue;
             }
 
@@ -3795,6 +3804,14 @@ export async function processMetaWebhookPayload(
                 },
                 "[ai-turn] skip_ai_inbound",
               );
+              recordAiInboundSkip({
+                organizationId: conversation.organizationId,
+                conversationId: conversation.id,
+                contactId: contact.id,
+                messageId: msgCreated.id,
+                reason: "product_button",
+                detail: { messageType: inboundMsgType },
+              });
               continue;
             }
 
@@ -3920,9 +3937,17 @@ export async function processMetaWebhookPayload(
                 },
                 "[ai-turn] skip_ai_inbound",
               );
+              recordAiInboundSkip({
+                organizationId: conversation.organizationId,
+                conversationId: conversation.id,
+                contactId: contact.id,
+                messageId: msgCreated.id,
+                reason: isSystemMessage ? "system_message" : !parsed.text ? "no_text" : "automation_replied",
+                detail: { messageType: inboundMsgType },
+              });
             }
 
-            log.info(`Mensagem de ${contact.name}: ${parsed.text.substring(0, 60)}`);
+            log.info({ conversationId: conversation.id, contactId: contact.id, messageId: msgCreated.id, textLength: parsed.text?.length ?? 0 }, "Mensagem recebida");
           }
         } catch (err) {
           log.error("Erro ao processar mensagem:", err);

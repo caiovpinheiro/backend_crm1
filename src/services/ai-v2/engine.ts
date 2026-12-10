@@ -3,6 +3,7 @@
  * Nenhum domínio de cliente.
  */
 
+import { engineSkipReason, recordAiInboundSkip } from "@/services/ai-v2/inbound-skip";
 import { vocabularyOf } from "@/lib/ai-v2/vocabulary";
 import { prisma } from "@/lib/prisma";
 import { normalizeV2Config } from "@/lib/ai-v2/config";
@@ -802,7 +803,15 @@ async function logTurnWithoutResponse(input: V2TurnInput, error: string): Promis
     select: { organizationId: true, assignedTo: { select: { aiAgentConfig: { select: { id: true } } } } },
   });
   const agentId = conv?.assignedTo?.aiAgentConfig?.id;
-  if (!conv || !agentId) return;
+  if (!conv || !agentId) {
+    recordAiInboundSkip({
+      organizationId: conv?.organizationId ?? null,
+      conversationId: input.conversationId,
+      reason: engineSkipReason(error),
+      detail: { turnId: input.turnId ?? null },
+    });
+    return;
+  }
   await logV2Turn({
     organizationId: conv.organizationId,
     conversationId: input.conversationId,

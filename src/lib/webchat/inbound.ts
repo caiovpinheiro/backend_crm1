@@ -15,6 +15,7 @@
  * (organizationId, externalId) via `createMessageDedup`. Repetir o mesmo
  * `clientMessageId` devolve a mensagem já gravada sem novos efeitos.
  */
+import { recordAiInboundSkip } from "@/services/ai-v2/inbound-skip";
 import { Prisma } from "@prisma/client";
 
 import { touchInbound, warnTouchInboundFailed } from "@/lib/conversation-inbound";
@@ -428,6 +429,15 @@ export async function processWebchatInbound(args: {
   // IA: o turno abre como nos outros canais. A resposta sai pelo próprio
   // widget (`sendAgentMessage` grava a `out` como o composer); anexos e
   // envios da Meta seguem recusados para conversa webchat (outbound-guard).
+  if (!content?.trim()) {
+    recordAiInboundSkip({
+      organizationId,
+      conversationId: conversation.id,
+      contactId: contact.id,
+      messageId: msgCreated.id,
+      reason: "no_text",
+    });
+  }
   void onInboundMessageForAi({
     conversationId: conversation.id,
     contactId: contact.id,

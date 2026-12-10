@@ -1,4 +1,5 @@
 import type { WAMessage, WASocket } from "@whiskeysockets/baileys";
+import { recordAiInboundSkip } from "@/services/ai-v2/inbound-skip";
 import { downloadMediaMessage, getContentType } from "@whiskeysockets/baileys";
 import crypto from "crypto";
 
@@ -254,7 +255,7 @@ async function syncContactAvatar(
       },
     );
     if (!res.ok) {
-      log.debug(`Falha ao baixar avatar (HTTP ${res.status}) para ${jid}`);
+      log.debug({ status: res.status }, "Falha ao baixar avatar");
       return;
     }
     if (buffer.length === 0) return;
@@ -282,9 +283,9 @@ async function syncContactAvatar(
       avatarUrl: newUrl,
     });
 
-    log.debug(`Avatar atualizado: ${contact.name} (${contact.id})`);
+    log.debug({ contactId: contact.id }, "Avatar atualizado");
   } catch (err) {
-    log.debug(`Erro ao salvar avatar de ${jid}:`, (err as Error).message);
+    log.debug({ err: (err as Error).message }, "Erro ao salvar avatar");
   }
 }
 
@@ -929,6 +930,13 @@ export async function handleBaileysMessage(
         { event: "skip_ai_inbound", conversationId: conversation.id, messageId: msgCreated.id, reason: "post_close_courtesy", messageType: parsed.messageType },
         "[ai-turn] skip_ai_inbound",
       );
+      recordAiInboundSkip({
+        conversationId: conversation.id,
+        contactId: contact.id,
+        messageId: msgCreated.id,
+        reason: "post_close_courtesy",
+        detail: { messageType: parsed.messageType },
+      });
       return;
     }
 
@@ -985,9 +993,17 @@ export async function handleBaileysMessage(
         userMessage: parsed.text,
         channel: "baileys",
       });
+    } else {
+      recordAiInboundSkip({
+        conversationId: conversation.id,
+        contactId: contact.id,
+        messageId: msgCreated.id,
+        reason: "no_text",
+        detail: { messageType: parsed.messageType },
+      });
     }
 
-    log.info(`Mensagem de ${contact.name}: ${parsed.text.substring(0, 60)}`);
+    log.info({ conversationId: conversation.id, contactId: contact.id, messageId: msgCreated.id, textLength: parsed.text?.length ?? 0 }, "Mensagem recebida");
   } catch (err) {
     log.error("Erro ao processar mensagem:", err);
   }

@@ -56,6 +56,12 @@ vi.mock("@/lib/prisma-base", async () => ({
   withPgPoolRetry: <T,>(fn: () => Promise<T>) => fn(),
 }));
 
+// Observabilidade best-effort: não faz parte do contrato do corpus.
+vi.mock("../../inbound-skip", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../inbound-skip")>()),
+  recordAiInboundSkip: () => undefined,
+}));
+
 vi.mock("../../context", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../context")>()),
   ...(await import("./harness")).contextMock,

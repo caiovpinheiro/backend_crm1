@@ -189,7 +189,7 @@ export class Api4ComClient {
     const existing = await this.listExtensions();
     const reused = this.extensionFromEmail(existing, input.email);
     if (reused) {
-      log.warn(`[api4com] ramal ${reused.ramal} já existe para ${input.email} — reutilizando.`);
+      log.warn(`[api4com] ramal ${reused.ramal} já existe — reutilizando.`);
       return reused;
     }
 

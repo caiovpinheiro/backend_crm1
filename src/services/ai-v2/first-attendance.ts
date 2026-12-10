@@ -18,6 +18,7 @@
  * o agente leva só a conversa.
  */
 
+import { recordAiInboundSkip } from "@/services/ai-v2/inbound-skip";
 import { isRetiredWhatsAppChannel } from "@/lib/channels/retired-whatsapp";
 import { getLogger } from "@/lib/logger";
 import { getOrgSetting } from "@/lib/org-settings";
@@ -34,6 +35,17 @@ const log = getLogger("ai-v2.first-attendance");
 
 function logAi(event: string, payload: Record<string, unknown>) {
   log.info({ event, ...payload }, `[ai-attend] ${event}`);
+  if (event.startsWith("first_attendance_skip_") && typeof payload.conversationId === "string") {
+    recordAiInboundSkip({
+      conversationId: payload.conversationId,
+      contactId: typeof payload.contactId === "string" ? payload.contactId : null,
+      reason: event,
+      detail: {
+        triggerSource: typeof payload.triggerSource === "string" ? payload.triggerSource : undefined,
+        contexts: typeof payload.contexts === "number" ? payload.contexts : undefined,
+      },
+    });
+  }
 }
 
 /** Chave genérica `ai.firstAttendanceEnabled` (padrão ligado). */

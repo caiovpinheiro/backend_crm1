@@ -19,6 +19,7 @@
  * um humano assume antes de a IA falar.
  */
 
+import { recordAiInboundSkip } from "@/services/ai-v2/inbound-skip";
 import os from "node:os";
 
 import { Prisma, type ConversationTurn } from "@prisma/client";
@@ -1074,6 +1075,12 @@ async function runTurnInner(turn: RunnableTurn): Promise<void> {
           // Conversa sem agente v2 (responsável mudou entre o enfileiramento
           // e a execução): não há quem responder.
           logTurn("no_v2_agent", { turnId: turn.id, conversationId: turn.conversationId });
+          recordAiInboundSkip({
+            organizationId: turn.organizationId,
+            conversationId: turn.conversationId,
+            reason: "no_v2_agent",
+            detail: { turnId: turn.id },
+          });
         }
 
         await completeTurn(turn.id, turn.organizationId);
