@@ -6,13 +6,13 @@
  *
  * Lista de termos e excecoes justificadas: config/neutrality-terms.json.
  * - Ocorrencia nova (arquivo/termo fora da lista, ou acima de `max`) FALHA.
- * - Excecao vencida (prazo) FALHA; excecao sobrando (menos ocorrencias) so avisa.
+ * - Excecao vencida (prazo) FALHA; a 30 dias ou menos do prazo so avisa; excecao sobrando so avisa.
  * - Comentarios so geram aviso no console.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { countBy, scanRepo, scanText, splitCodeAndComments, compileTerms, type NeutralityConfig } from "./neutrality-scan";
+import { countBy, deadlineStatus, scanRepo, scanText, splitCodeAndComments, compileTerms, type NeutralityConfig } from "./neutrality-scan";
 
 const ROOT = path.resolve(__dirname, "../../../..");
 const config = JSON.parse(
@@ -49,10 +49,27 @@ describe("neutralidade de produto no motor", () => {
     expect(violations, `Vies de produto novo. Use configuracao/vocabulario neutro ou justifique em config/neutrality-terms.json:\n${violations.join("\n")}`).toEqual([]);
   });
 
-  it("nenhuma excecao esta vencida", () => {
+  it("prazos escalonados (nao vencem todos no mesmo dia)", () => {
+    const prazos = new Set(config.excecoes.map((e) => e.prazo));
+    expect(prazos.size).toBeGreaterThanOrEqual(3);
+  });
+
+  it("nenhuma excecao esta vencida (aviso 30 dias antes)", () => {
     const hoje = new Date().toISOString().slice(0, 10);
-    const vencidas = config.excecoes.filter((e) => e.prazo < hoje && (found.get(`${e.arquivo}::${e.termo}`) ?? 0) > 0);
+    const ativas = config.excecoes.filter((e) => (found.get(`${e.arquivo}::${e.termo}`) ?? 0) > 0);
+    const aVencer = ativas.filter((e) => deadlineStatus(e.prazo, hoje) === "a-vencer");
+    if (aVencer.length) {
+      console.warn(`[neutralidade] ${aVencer.length} excecao(oes) vencem em ate 30 dias: ` + aVencer.map((e) => `${e.arquivo}::${e.termo} (${e.prazo})`).join(", "));
+    }
+    const vencidas = ativas.filter((e) => deadlineStatus(e.prazo, hoje) === "vencida");
     expect(vencidas.map((e) => `${e.arquivo}::${e.termo} (prazo ${e.prazo})`)).toEqual([]);
+  });
+
+  it("deadlineStatus: vencida, a vencer em 30 dias, ok", () => {
+    expect(deadlineStatus("2027-01-09", "2027-01-10")).toBe("vencida");
+    expect(deadlineStatus("2027-01-10", "2027-01-10")).toBe("a-vencer");
+    expect(deadlineStatus("2027-02-09", "2027-01-10")).toBe("a-vencer");
+    expect(deadlineStatus("2027-02-10", "2027-01-10")).toBe("ok");
   });
 
   it("avisa (sem falhar) excecoes sobrando e termos em comentarios", () => {
@@ -82,6 +99,25 @@ describe("neutralidade de produto no motor", () => {
       const hits = scanText(s.code, terms, "x.ts");
       expect(hits.map((h) => h.linha)).toEqual([4, 5]);
       expect(scanText(s.comments, terms, "x.ts").map((h) => h.linha)).toEqual([1, 2, 6]);
+    });
+    it("nao se perde depois de regex com barra escapada nem de divisao", () => {
+      for (const src of [
+        'const re = /\\/\\//g; const t = "proibido";',
+        'const re = /\\/\\//g;\nconst t = "proibido";',
+        'const x = a / b; const t = "proibido"; // proibido',
+        "const re = /[/]proibido/;",
+      ]) {
+        const s = splitCodeAndComments(src);
+        expect(scanText(s.code, terms, "x.ts").length, src).toBe(1);
+      }
+      const s = splitCodeAndComments('const re = /\\/\\//g; // proibido\nconst ok = 1;');
+      expect(scanText(s.code, terms, "x.ts").length).toBe(0);
+      expect(scanText(s.comments, terms, "x.ts").length).toBe(1);
+    });
+    it("marca de instituicao respeita limite de palavra", () => {
+      const marca = compileTerms(config.termos.filter((t) => t.id === "instituicao-marca"));
+      expect(scanText('const a = "o cruzeiro";', marca, "x.ts").length).toBe(1);
+      expect(scanText('const a = "cogna" + "incognato" + "decognaX";', marca, "x.ts").length).toBe(1);
     });
     it("detecta cuid fixo", () => {
       const cuid = compileTerms(config.termos.filter((t) => t.id === "id-cuid-fixo"));

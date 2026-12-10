@@ -80,17 +80,8 @@ vi.mock("@/lib/ai-agents/tabulation-classify-policy", () => ({
 
 import { getOrgIdOrNull, runWithContext } from "@/lib/request-context";
 import {
-  isInFlightPlainSend,
-  markPausedTtl,
-  PAUSED_CONTEXT_TTL_MS,
-  pauseContext,
-  pausedStepTimeoutMs,
   processIncomingMessage,
-  processTimeout,
-  startTimeoutSweeper,
   stopTimeoutSweeper,
-  sweepExpiredTimeouts,
-  waitForReplyHijacksAiTurn,
   aiOwnsInboundOverFlow,
   PAUSING_STEP_TYPES,
 } from "@/services/automation-context";
@@ -120,10 +111,6 @@ const STEPS: Step[] = [
   { id: "step-finish", type: "finish", position: 6, config: {} },
 ];
 
-function withSteps(patch: Partial<Record<string, Partial<Step>>>): Step[] {
-  return STEPS.map((s) => (patch[s.id] ? { ...s, ...patch[s.id], config: { ...s.config, ...(patch[s.id]!.config ?? {}) } } : s));
-}
-
 function ctxRow(over: Record<string, unknown> = {}, steps: Step[] = STEPS) {
   return {
     id: "ctx-1",
@@ -146,10 +133,6 @@ function withOrg<T>(orgId: string, fn: () => Promise<T>): Promise<T> {
     { organizationId: orgId, userId: "user-1", isSuperAdmin: false },
     fn,
   ) as Promise<T>;
-}
-
-function updateData(callIndex = 0): Record<string, unknown> {
-  return (h.ctx.update.mock.calls[callIndex]![0] as { data: Record<string, unknown> }).data;
 }
 
 beforeEach(() => {
@@ -189,6 +172,14 @@ afterEach(() => {
   stopTimeoutSweeper();
   vi.useRealTimers();
 });
+
+/** O contexto saiu de cena: `cancelContext` grava COMPLETED, zera passo e cronometro. */
+function expectContextCancelled(id: string) {
+  expect(h.ctx.update).toHaveBeenCalledWith({
+    where: { id },
+    data: { status: "COMPLETED", currentStepId: null, timeoutAt: null },
+  });
+}
 
 const AI_ATTENDS = {
   assignedToId: "ai-1",
@@ -240,6 +231,7 @@ describe("Formulário FLOW esperando (sem Outra resposta) x IA", () => {
     );
     expect(out).toEqual({ handled: false, replied: false });
     expect(h.continueFromStep).not.toHaveBeenCalled();
+    expectContextCancelled("ctx-1");
   });
 
   it("IA atendendo + resposta do formulário (token certo): fica com o fluxo", async () => {
@@ -312,6 +304,7 @@ describe("Aguardar documento x IA", () => {
       processIncomingMessage("contact-1", "", { conversationId: "conv-1", messageType: "audio" }),
     );
     expect(out).toEqual({ handled: false, replied: false });
+    expectContextCancelled("ctx-1");
   });
 
   it("IA atendendo + texto: idem (não vai a textGotoStepId)", async () => {
@@ -322,6 +315,7 @@ describe("Aguardar documento x IA", () => {
     );
     expect(out).toEqual({ handled: false, replied: false });
     expect(h.continueFromStep).not.toHaveBeenCalled();
+    expectContextCancelled("ctx-1");
   });
 
   it("sem IA + áudio: permanece no passo (caracterização: devolve replied=true, nada é enviado ao cliente)", async () => {
@@ -333,6 +327,8 @@ describe("Aguardar documento x IA", () => {
     expect(h.continueFromStep).not.toHaveBeenCalled();
     // Hoje: handled+replied. Se a política mudar para "não consumir", ajustar aqui.
     expect(out.handled).toBe(true);
+    expect(out.replied).toBe(true);
+    expect(h.ctx.update).not.toHaveBeenCalled();
   });
 });
 

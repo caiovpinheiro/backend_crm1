@@ -53,39 +53,41 @@ export function listScopeFiles(root: string, escopo: string[]): string[] {
   return [...new Set(out)].sort();
 }
 
-/** Separa o texto em codigo (comentarios trocados por espacos, linhas preservadas) e comentarios. */
-export function splitCodeAndComments(source: string): { code: string; comments: string } {
-  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, source);
+/**
+ * Separa o texto em codigo (comentarios trocados por espacos, linhas preservadas) e comentarios.
+ * Usa a AST do TypeScript (o scanner cru nao distingue regex de divisao e se perde apos `/\//`):
+ * os comentarios sao os intervalos de trivia lidos nas bordas de cada token.
+ */
+export function splitCodeAndComments(
+  source: string,
+  fileName = "x.ts",
+): { code: string; comments: string } {
+  const kind = /\.tsx$/.test(fileName) ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, false, kind);
   const code = source.split("");
   const comments: string[] = source.split("").map((c) => (c === "\n" ? "\n" : " "));
-  const braceStack: Array<"template" | "other"> = [];
-  let tok = scanner.scan();
-  while (tok !== ts.SyntaxKind.EndOfFileToken) {
-    if (tok === ts.SyntaxKind.SingleLineCommentTrivia || tok === ts.SyntaxKind.MultiLineCommentTrivia) {
-      const s = scanner.getTokenStart();
-      const e = scanner.getTokenEnd();
-      for (let i = s; i < e; i++) {
-        if (source[i] !== "\n") {
-          comments[i] = source[i]!;
-          code[i] = " ";
-        }
+  const seen = new Set<number>();
+  const mark = (pos: number, end: number): void => {
+    if (seen.has(pos)) return;
+    seen.add(pos);
+    for (let i = pos; i < end; i++) {
+      if (source[i] !== "\n") {
+        comments[i] = source[i]!;
+        code[i] = " ";
       }
-    } else if (tok === ts.SyntaxKind.TemplateHead) {
-      braceStack.push("template");
-    } else if (tok === ts.SyntaxKind.OpenBraceToken) {
-      braceStack.push("other");
-    } else if (tok === ts.SyntaxKind.CloseBraceToken) {
-      const top = braceStack.pop();
-      if (top === "template") {
-        tok = scanner.reScanTemplateToken(false);
-        if (tok === ts.SyntaxKind.TemplateMiddle) braceStack.push("template");
-      }
-    } else if (tok === ts.SyntaxKind.SlashToken || tok === ts.SyntaxKind.SlashEqualsToken) {
-      // regex literal vs divisao: tenta reler como regex quando o token anterior nao e operando
-      // (simplificacao: nao reescaneia; literais regex nao carregam termos de dominio relevantes).
     }
-    tok = scanner.scan();
-  }
+  };
+  const visit = (node: ts.Node): void => {
+    if (node.kind === ts.SyntaxKind.JsxText) return; // texto de JSX nao tem comentarios
+    const children = node.getChildren(sf);
+    if (children.length === 0) {
+      ts.forEachLeadingCommentRange(source, node.pos, (pos, end) => mark(pos, end));
+      ts.forEachTrailingCommentRange(source, node.end, (pos, end) => mark(pos, end));
+      return;
+    }
+    for (const c of children) visit(c);
+  };
+  visit(sf);
   return { code: code.join(""), comments: comments.join("") };
 }
 
@@ -116,7 +118,7 @@ export function scanRepo(root: string, config: NeutralityConfig): { code: Hit[];
   const comments: Hit[] = [];
   for (const file of listScopeFiles(root, config.escopo)) {
     const rel = path.relative(root, file).split(path.sep).join("/");
-    const split = splitCodeAndComments(fs.readFileSync(file, "utf8"));
+    const split = splitCodeAndComments(fs.readFileSync(file, "utf8"), rel);
     code.push(...scanText(split.code, terms, rel));
     comments.push(...scanText(split.comments, terms, rel));
   }
@@ -130,4 +132,14 @@ export function countBy(hits: Hit[]): Map<string, number> {
     m.set(k, (m.get(k) ?? 0) + 1);
   }
   return m;
+}
+
+/** Dias de antecedencia para avisar (sem falhar) que uma excecao esta perto do prazo. */
+export const DEADLINE_WARN_DAYS = 30;
+
+/** `vencida` (prazo < hoje), `a-vencer` (ate DEADLINE_WARN_DAYS dias) ou `ok`. Datas `YYYY-MM-DD`. */
+export function deadlineStatus(prazo: string, hoje: string): "vencida" | "a-vencer" | "ok" {
+  if (prazo < hoje) return "vencida";
+  const dias = (Date.parse(prazo) - Date.parse(hoje)) / 86_400_000;
+  return dias <= DEADLINE_WARN_DAYS ? "a-vencer" : "ok";
 }

@@ -6,13 +6,16 @@
     "src/services/ai",
     "src/services/distribution",
     "src/services/automation-*.ts",
-    "src/lib/automation-templates*.ts",
-    "src/lib/meta-webhook"
+    "src/services/automations.ts",
+    "src/lib/automation-*.ts",
+    "src/lib/meta-webhook",
+    "src/workers/automation-worker*.ts",
+    "src/workers/meta-webhook-worker.ts"
   ],
   "termos": [
     {
       "id": "instituicao-marca",
-      "padrao": "cruzeiro|unicsul|uninter|anhanguera|est[aá]cio|kroton|cogna|bwipo",
+      "padrao": "\\b(?:cruzeiro|unicsul|uninter|anhanguera|est[aá]cio|kroton|cogna|bwipo)\\b",
       "flags": "i"
     },
     {
@@ -91,22 +94,22 @@
       "arquivo": "src/lib/ai-v2/config.ts",
       "termo": "consultor",
       "max": 4,
-      "justificativa": "Papel humano de atendimento chamado 'consultor' em nome de campo/log/contrato interno; trocar por rotulo de vocabulario configuravel (responsavel/atendente).",
-      "prazo": "2027-06-30"
+      "justificativa": "Palavras-chave/expressoes de reconhecimento de linguagem natural (pedido de humano, fala de transferencia) com 'consultor' fixo. Migrar para sinonimos configuraveis do papel humano; nao e identificador tecnico.",
+      "prazo": "2027-08-31"
     },
     {
       "arquivo": "src/lib/ai-v2/config.ts",
       "termo": "lead",
       "max": 1,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/lib/ai-v2/types.ts",
       "termo": "lead",
       "max": 1,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/lib/automation-templates-imported.ts",
@@ -119,7 +122,7 @@
       "arquivo": "src/lib/automation-templates-imported.ts",
       "termo": "consultor",
       "max": 12,
-      "justificativa": "Catalogo de modelos importados de uma operacao de ensino (textos ao cliente fixos no codigo). Migrar para modelos configuraveis por organizacao com padrao neutro e remover do codigo.",
+      "justificativa": "Catalogo de modelos importados de uma operacao de ensino: texto ao cliente fixo no codigo citando 'consultor'. Migrar para modelos configuraveis por organizacao com padrao neutro.",
       "prazo": "2027-06-30"
     },
     {
@@ -140,7 +143,7 @@
       "arquivo": "src/lib/automation-templates-imported.ts",
       "termo": "lead",
       "max": 209,
-      "justificativa": "Catalogo de modelos importados de uma operacao de ensino (textos ao cliente fixos no codigo). Migrar para modelos configuraveis por organizacao com padrao neutro e remover do codigo.",
+      "justificativa": "Catalogo de modelos importados de uma operacao de ensino (textos ao cliente fixos no codigo, com 'lead' em nomes e mensagens). Migrar para modelos configuraveis por organizacao com padrao neutro e remover do codigo.",
       "prazo": "2027-06-30"
     },
     {
@@ -186,6 +189,20 @@
       "prazo": "2027-06-30"
     },
     {
+      "arquivo": "src/lib/automation-workflow.ts",
+      "termo": "consultor",
+      "max": 3,
+      "justificativa": "Texto ao cliente/prompt fixo no codigo citando o papel humano como 'consultor'. Migrar para vocabulario configuravel (rotulo do papel humano, padrao neutro 'atendente') e remover do codigo.",
+      "prazo": "2027-03-31"
+    },
+    {
+      "arquivo": "src/lib/automation-workflow.ts",
+      "termo": "lead",
+      "max": 18,
+      "justificativa": "Texto exibido a usuario/cliente (rotulo, mensagem ou nome de gatilho) com 'lead' fixo no codigo. Migrar para vocabulario configuravel da organizacao com padrao neutro ('entrada'/'contato').",
+      "prazo": "2027-05-31"
+    },
+    {
       "arquivo": "src/lib/meta-webhook/handler.ts",
       "termo": "instituicao-marca",
       "max": 3,
@@ -196,330 +213,337 @@
       "arquivo": "src/lib/meta-webhook/handler.ts",
       "termo": "lead",
       "max": 9,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Texto exibido a usuario/cliente (rotulo, mensagem ou nome de gatilho) com 'lead' fixo no codigo. Migrar para vocabulario configuravel da organizacao com padrao neutro ('entrada'/'contato').",
+      "prazo": "2027-05-31"
     },
     {
       "arquivo": "src/lib/meta-webhook/messaging-handler.ts",
       "termo": "lead",
       "max": 1,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/ai-v2/action-policy.ts",
       "termo": "consultor",
       "max": 2,
-      "justificativa": "Papel humano de atendimento chamado 'consultor' em nome de campo/log/contrato interno; trocar por rotulo de vocabulario configuravel (responsavel/atendente).",
-      "prazo": "2027-06-30"
+      "justificativa": "Palavras-chave/expressoes de reconhecimento de linguagem natural (pedido de humano, fala de transferencia) com 'consultor' fixo. Migrar para sinonimos configuraveis do papel humano; nao e identificador tecnico.",
+      "prazo": "2027-08-31"
     },
     {
       "arquivo": "src/services/ai-v2/actions.ts",
       "termo": "lead",
       "max": 3,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/ai-v2/claim-check.ts",
       "termo": "consultor",
       "max": 3,
-      "justificativa": "Papel humano de atendimento chamado 'consultor' em nome de campo/log/contrato interno; trocar por rotulo de vocabulario configuravel (responsavel/atendente).",
-      "prazo": "2027-06-30"
+      "justificativa": "Palavras-chave/expressoes de reconhecimento de linguagem natural (pedido de humano, fala de transferencia) com 'consultor' fixo. Migrar para sinonimos configuraveis do papel humano; nao e identificador tecnico.",
+      "prazo": "2027-08-31"
     },
     {
       "arquivo": "src/services/ai-v2/config-validators.ts",
       "termo": "lead",
       "max": 3,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/ai-v2/context.ts",
       "termo": "lead",
       "max": 3,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Texto exibido a usuario/cliente (rotulo, mensagem ou nome de gatilho) com 'lead' fixo no codigo. Migrar para vocabulario configuravel da organizacao com padrao neutro ('entrada'/'contato').",
+      "prazo": "2027-05-31"
     },
     {
       "arquivo": "src/services/ai-v2/conversation-profile.ts",
       "termo": "consultor",
       "max": 2,
-      "justificativa": "Papel humano de atendimento chamado 'consultor' em nome de campo/log/contrato interno; trocar por rotulo de vocabulario configuravel (responsavel/atendente).",
-      "prazo": "2027-06-30"
+      "justificativa": "Texto ao cliente/prompt fixo no codigo citando o papel humano como 'consultor'. Migrar para vocabulario configuravel (rotulo do papel humano, padrao neutro 'atendente') e remover do codigo.",
+      "prazo": "2027-03-31"
     },
     {
       "arquivo": "src/services/ai-v2/ground-reply.ts",
       "termo": "lead",
       "max": 2,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/ai-v2/handoff-options.ts",
       "termo": "lead",
       "max": 5,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/ai-v2/handoff.ts",
       "termo": "lead",
       "max": 17,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Texto exibido a usuario/cliente (rotulo, mensagem ou nome de gatilho) com 'lead' fixo no codigo. Migrar para vocabulario configuravel da organizacao com padrao neutro ('entrada'/'contato').",
+      "prazo": "2027-05-31"
     },
     {
       "arquivo": "src/services/ai-v2/interactive.ts",
       "termo": "lead",
       "max": 2,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/ai-v2/leads-handoff.ts",
       "termo": "lead",
       "max": 3,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/ai-v2/no-source.ts",
       "termo": "consultor",
       "max": 3,
-      "justificativa": "Papel humano de atendimento chamado 'consultor' em nome de campo/log/contrato interno; trocar por rotulo de vocabulario configuravel (responsavel/atendente).",
-      "prazo": "2027-06-30"
+      "justificativa": "Palavras-chave/expressoes de reconhecimento de linguagem natural (pedido de humano, fala de transferencia) com 'consultor' fixo. Migrar para sinonimos configuraveis do papel humano; nao e identificador tecnico.",
+      "prazo": "2027-08-31"
     },
     {
       "arquivo": "src/services/ai-v2/output-guard.ts",
       "termo": "lead",
       "max": 4,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/ai-v2/reply-trim.ts",
       "termo": "lead",
       "max": 5,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/ai-v2/rules-export.ts",
       "termo": "consultor",
       "max": 1,
-      "justificativa": "Papel humano de atendimento chamado 'consultor' em nome de campo/log/contrato interno; trocar por rotulo de vocabulario configuravel (responsavel/atendente).",
-      "prazo": "2027-06-30"
+      "justificativa": "Palavras-chave/expressoes de reconhecimento de linguagem natural (pedido de humano, fala de transferencia) com 'consultor' fixo. Migrar para sinonimos configuraveis do papel humano; nao e identificador tecnico.",
+      "prazo": "2027-08-31"
     },
     {
       "arquivo": "src/services/ai-v2/rules-export.ts",
       "termo": "lead",
       "max": 6,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Texto exibido a usuario/cliente (rotulo, mensagem ou nome de gatilho) com 'lead' fixo no codigo. Migrar para vocabulario configuravel da organizacao com padrao neutro ('entrada'/'contato').",
+      "prazo": "2027-05-31"
     },
     {
       "arquivo": "src/services/ai/automation-copilot.ts",
       "termo": "lead",
       "max": 2,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/ai/human-queue-policy.ts",
       "termo": "consultor",
       "max": 12,
-      "justificativa": "Papel humano de atendimento chamado 'consultor' em nome de campo/log/contrato interno; trocar por rotulo de vocabulario configuravel (responsavel/atendente).",
-      "prazo": "2027-06-30"
+      "justificativa": "Texto ao cliente/prompt fixo no codigo citando o papel humano como 'consultor'. Migrar para vocabulario configuravel (rotulo do papel humano, padrao neutro 'atendente') e remover do codigo.",
+      "prazo": "2027-03-31"
     },
     {
       "arquivo": "src/services/ai/human-queue-policy.ts",
       "termo": "lead",
       "max": 1,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Texto exibido a usuario/cliente (rotulo, mensagem ou nome de gatilho) com 'lead' fixo no codigo. Migrar para vocabulario configuravel da organizacao com padrao neutro ('entrada'/'contato').",
+      "prazo": "2027-05-31"
     },
     {
       "arquivo": "src/services/ai/send-agent-message.ts",
       "termo": "lead",
       "max": 9,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/automation-context.ts",
       "termo": "consultor",
       "max": 3,
-      "justificativa": "Papel humano de atendimento chamado 'consultor' em nome de campo/log/contrato interno; trocar por rotulo de vocabulario configuravel (responsavel/atendente).",
-      "prazo": "2027-06-30"
+      "justificativa": "Texto ao cliente/prompt fixo no codigo citando o papel humano como 'consultor'. Migrar para vocabulario configuravel (rotulo do papel humano, padrao neutro 'atendente') e remover do codigo.",
+      "prazo": "2027-03-31"
     },
     {
       "arquivo": "src/services/automation-executor.ts",
       "termo": "consultor",
       "max": 1,
-      "justificativa": "Papel humano de atendimento chamado 'consultor' em nome de campo/log/contrato interno; trocar por rotulo de vocabulario configuravel (responsavel/atendente).",
-      "prazo": "2027-06-30"
+      "justificativa": "Texto ao cliente/prompt fixo no codigo citando o papel humano como 'consultor'. Migrar para vocabulario configuravel (rotulo do papel humano, padrao neutro 'atendente') e remover do codigo.",
+      "prazo": "2027-03-31"
     },
     {
       "arquivo": "src/services/automation-executor.ts",
       "termo": "lead",
       "max": 15,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Texto exibido a usuario/cliente (rotulo, mensagem ou nome de gatilho) com 'lead' fixo no codigo. Migrar para vocabulario configuravel da organizacao com padrao neutro ('entrada'/'contato').",
+      "prazo": "2027-05-31"
     },
     {
       "arquivo": "src/services/automation-restore-attendance.ts",
       "termo": "lead",
       "max": 1,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/automation-step-labels.ts",
       "termo": "lead",
       "max": 8,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Texto exibido a usuario/cliente (rotulo, mensagem ou nome de gatilho) com 'lead' fixo no codigo. Migrar para vocabulario configuravel da organizacao com padrao neutro ('entrada'/'contato').",
+      "prazo": "2027-05-31"
     },
     {
       "arquivo": "src/services/automation-triggers.ts",
       "termo": "lead",
       "max": 4,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
+    },
+    {
+      "arquivo": "src/services/automations.ts",
+      "termo": "lead",
+      "max": 5,
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/distribution/claim.ts",
       "termo": "lead",
       "max": 1,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/distribution/engine.ts",
       "termo": "lead",
       "max": 9,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Texto exibido a usuario/cliente (rotulo, mensagem ou nome de gatilho) com 'lead' fixo no codigo. Migrar para vocabulario configuravel da organizacao com padrao neutro ('entrada'/'contato').",
+      "prazo": "2027-05-31"
     },
     {
       "arquivo": "src/services/distribution/human-assignment-history.ts",
       "termo": "lead",
       "max": 1,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/distribution/index.ts",
       "termo": "lead",
       "max": 10,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/distribution/leads/department-rules-service.ts",
       "termo": "lead",
       "max": 13,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/distribution/leads/department-rules.ts",
       "termo": "lead",
       "max": 13,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/distribution/leads/eligibility-overrides.ts",
       "termo": "consultor",
       "max": 1,
-      "justificativa": "Papel humano de atendimento chamado 'consultor' em nome de campo/log/contrato interno; trocar por rotulo de vocabulario configuravel (responsavel/atendente).",
-      "prazo": "2027-06-30"
+      "justificativa": "Texto ao cliente/prompt fixo no codigo citando o papel humano como 'consultor'. Migrar para vocabulario configuravel (rotulo do papel humano, padrao neutro 'atendente') e remover do codigo.",
+      "prazo": "2027-03-31"
     },
     {
       "arquivo": "src/services/distribution/leads/eligibility-overrides.ts",
       "termo": "lead",
       "max": 17,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/distribution/leads/enabled.ts",
       "termo": "lead",
       "max": 3,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/distribution/leads/engine.ts",
       "termo": "lead",
       "max": 38,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Texto exibido a usuario/cliente (rotulo, mensagem ou nome de gatilho) com 'lead' fixo no codigo. Migrar para vocabulario configuravel da organizacao com padrao neutro ('entrada'/'contato').",
+      "prazo": "2027-05-31"
     },
     {
       "arquivo": "src/services/distribution/leads/participants.ts",
       "termo": "lead",
       "max": 20,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Texto exibido a usuario/cliente (rotulo, mensagem ou nome de gatilho) com 'lead' fixo no codigo. Migrar para vocabulario configuravel da organizacao com padrao neutro ('entrada'/'contato').",
+      "prazo": "2027-05-31"
     },
     {
       "arquivo": "src/services/distribution/leads/pending.ts",
       "termo": "lead",
       "max": 1,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/distribution/manual-dispatch.ts",
       "termo": "lead",
       "max": 6,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/distribution/mode.ts",
       "termo": "lead",
       "max": 3,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/distribution/pending-drain.ts",
       "termo": "consultor",
       "max": 7,
-      "justificativa": "Papel humano de atendimento chamado 'consultor' em nome de campo/log/contrato interno; trocar por rotulo de vocabulario configuravel (responsavel/atendente).",
-      "prazo": "2027-06-30"
+      "justificativa": "Texto ao cliente/prompt fixo no codigo citando o papel humano como 'consultor'. Migrar para vocabulario configuravel (rotulo do papel humano, padrao neutro 'atendente') e remover do codigo.",
+      "prazo": "2027-03-31"
     },
     {
       "arquivo": "src/services/distribution/pending-drain.ts",
       "termo": "lead",
       "max": 2,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/distribution/pending-inbound.ts",
       "termo": "lead",
       "max": 5,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Texto exibido a usuario/cliente (rotulo, mensagem ou nome de gatilho) com 'lead' fixo no codigo. Migrar para vocabulario configuravel da organizacao com padrao neutro ('entrada'/'contato').",
+      "prazo": "2027-05-31"
     },
     {
       "arquivo": "src/services/distribution/pending-shared.ts",
       "termo": "lead",
       "max": 4,
-      "justificativa": "'lead' como nome tecnico do modo de distribuicao/entidade de fila e em identificadores e logs; termo de funil comercial generico do produto, a ser renomeado para vocabulario configuravel ('entrada').",
-      "prazo": "2027-06-30"
+      "justificativa": "Identificador tecnico (nome de tipo, chave, valor de modo/gatilho ja persistido ou log) com 'lead'. Renomear exige migracao de dados e compatibilidade de API; fazer em lote proprio para vocabulario neutro ('entrada').",
+      "prazo": "2027-10-31"
     },
     {
       "arquivo": "src/services/distribution/redistribute.ts",
       "termo": "consultor",
       "max": 3,
-      "justificativa": "Papel humano de atendimento chamado 'consultor' em nome de campo/log/contrato interno; trocar por rotulo de vocabulario configuravel (responsavel/atendente).",
-      "prazo": "2027-06-30"
+      "justificativa": "Texto ao cliente/prompt fixo no codigo citando o papel humano como 'consultor'. Migrar para vocabulario configuravel (rotulo do papel humano, padrao neutro 'atendente') e remover do codigo.",
+      "prazo": "2027-03-31"
     }
   ]
 }

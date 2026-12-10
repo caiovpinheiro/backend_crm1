@@ -10441,7 +10441,6 @@
    "testes": [
     "src/app/api/public/webchat/__tests__/routes.test.ts",
     "src/lib/mcp/mcp-conversations.integration.test.ts",
-    "src/lib/meta-webhook/__tests__/ai-automation-routing.test.ts",
     "src/lib/meta-webhook/__tests__/product-button-click.test.ts",
     "src/lib/realtime-contract.test.ts",
     "src/lib/webchat/__tests__/identify.test.ts",

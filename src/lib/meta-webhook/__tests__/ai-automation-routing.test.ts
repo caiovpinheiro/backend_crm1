@@ -189,40 +189,6 @@ const CONVERSATION = {
   assignedToId: null,
 };
 
-let seq = 0;
-function interactiveBody(replyId: string, kind: "button_reply" | "list_reply" = "button_reply") {
-  seq += 1;
-  return {
-    object: "whatsapp_business_account",
-    entry: [
-      {
-        id: "waba-1",
-        changes: [
-          {
-            field: "messages",
-            value: {
-              metadata: { phone_number_id: PHONE_NUMBER_ID },
-              contacts: [{ wa_id: CONTACT.phone, profile: { name: "Maria" } }],
-              messages: [
-                {
-                  id: `wamid.pm-test-${seq}`,
-                  from: CONTACT.phone,
-                  timestamp: String(Math.floor(Date.now() / 1000)),
-                  type: "interactive",
-                  interactive: {
-                    type: kind,
-                    [kind]: { id: replyId, title: "Ver grade curricular" },
-                  },
-                },
-              ],
-            },
-          },
-        ],
-      },
-    ],
-  };
-}
-
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.prisma.channel.findMany.mockResolvedValue([
