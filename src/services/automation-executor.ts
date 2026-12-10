@@ -4129,7 +4129,7 @@ export async function executeStep(
       );
       if (!templateName) {
         throw new Error(
-          `send_whatsapp_template: templateName obrigatório; to=${to ?? "—"} bsuid=${recipient ?? "—"} templateName=(vazio)`,
+          `send_whatsapp_template: templateName obrigatório; hasPhone=${!!to} hasBsuid=${!!recipient}`,
         );
       }
       if (!to && !recipient) {

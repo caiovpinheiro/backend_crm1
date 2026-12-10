@@ -634,6 +634,17 @@ describe("motivo gravado em ai_inbound_skips", () => {
     expect(mocks.recordSkip).not.toHaveBeenCalled();
   });
 
+  it("conversa atribuída a pessoa: 0 linhas mesmo com allowlist/idle bloqueando", async () => {
+    mocks.baseConvFind.mockResolvedValue({ organizationId: "org-1", assignedTo: { type: "HUMAN" } });
+    mocks.allowed.mockResolvedValue(false);
+    await ensureInboundAiAttendance({ conversationId: "conv-1", contactId: "ct-1", messageId: "m-1" });
+    mocks.allowed.mockResolvedValue(true);
+    mocks.idleInbound.mockResolvedValue(true);
+    await ensureInboundAiAttendance({ conversationId: "conv-1", contactId: "ct-1", messageId: "m-2" });
+    await flush();
+    expect(mocks.recordSkip).not.toHaveBeenCalled();
+  });
+
   it("desvios esperados de conversa com pessoa não gravam", async () => {
     mocks.convFindUnique.mockResolvedValue(conv({ assignedToId: "h-1", assignedTo: { type: "HUMAN" }, hasHumanReply: true }));
     await ensureInboundAiAttendance({ conversationId: "conv-1", contactId: "ct-1", messageId: "m-1" });

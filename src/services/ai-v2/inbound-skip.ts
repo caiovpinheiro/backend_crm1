@@ -34,18 +34,68 @@ function cleanDetail(detail: AiInboundSkipInput["detail"]): Record<string, strin
   return Object.keys(out).length ? out : undefined;
 }
 
-/** Aguardável nos testes; no caminho quente use `recordAiInboundSkip`. */
+const AGENT_CACHE_TTL_MS = 60_000;
+const DEDUPE_TTL_MS = 10 * 60_000;
+const DEDUPE_MAX = 5000;
+const agentCache = new Map<string, { at: number; has: boolean }>();
+const recentMessages = new Map<string, number>();
+
+/** Só para testes. */
+export function resetAiInboundSkipCaches(): void {
+  agentCache.clear();
+  recentMessages.clear();
+}
+
+/** A organização tem ao menos um agente de IA ativo? Cache curto em memória. */
+async function orgHasActiveAiAgent(organizationId: string): Promise<boolean> {
+  const hit = agentCache.get(organizationId);
+  const now = Date.now();
+  if (hit && now - hit.at < AGENT_CACHE_TTL_MS) return hit.has;
+  const row = await prismaBase.aIAgentConfig.findFirst({
+    where: { organizationId, active: true },
+    select: { id: true },
+  });
+  agentCache.set(organizationId, { at: now, has: !!row });
+  return !!row;
+}
+
+/** Reserva a mensagem neste processo: a mesma mensagem não gera 2 linhas. */
+function claimMessage(conversationId: string, messageId: string): boolean {
+  const key = `${conversationId}:${messageId}`;
+  const now = Date.now();
+  const at = recentMessages.get(key);
+  if (at !== undefined && now - at < DEDUPE_TTL_MS) return false;
+  if (recentMessages.size >= DEDUPE_MAX) {
+    for (const [k, t] of recentMessages) if (now - t >= DEDUPE_TTL_MS) recentMessages.delete(k);
+    if (recentMessages.size >= DEDUPE_MAX) recentMessages.clear();
+  }
+  recentMessages.set(key, now);
+  return true;
+}
+
+/**
+ * Aguardável nos testes; no caminho quente use `recordAiInboundSkip`.
+ * Única camada que decide gravar: conversa de pessoa nunca grava, org sem
+ * agente de IA ativo não grava e a mesma mensagem grava uma linha só.
+ */
 export async function persistAiInboundSkip(input: AiInboundSkipInput): Promise<void> {
   try {
-    let organizationId = input.organizationId ?? null;
-    if (!organizationId) {
-      const conv = await prismaBase.conversation.findUnique({
-        where: { id: input.conversationId },
-        select: { organizationId: true },
-      });
-      organizationId = conv?.organizationId ?? null;
-    }
+    const conv = await prismaBase.conversation.findUnique({
+      where: { id: input.conversationId },
+      select: { organizationId: true, assignedTo: { select: { type: true } } },
+    });
+    if (conv?.assignedTo?.type === "HUMAN") return;
+    const organizationId = input.organizationId ?? conv?.organizationId ?? null;
     if (!organizationId) return;
+    if (!(await orgHasActiveAiAgent(organizationId))) return;
+    if (input.messageId) {
+      if (!claimMessage(input.conversationId, input.messageId)) return;
+      const existing = await prismaBase.aiInboundSkip.findFirst({
+        where: { conversationId: input.conversationId, messageId: input.messageId },
+        select: { id: true },
+      });
+      if (existing) return;
+    }
     await prismaBase.aiInboundSkip.create({
       data: {
         organizationId,

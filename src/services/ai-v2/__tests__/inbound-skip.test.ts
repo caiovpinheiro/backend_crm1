@@ -4,20 +4,28 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   findUnique: vi.fn(),
+  findFirst: vi.fn(),
+  agentFindFirst: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma-base", () => ({
   prismaBase: {
-    aiInboundSkip: { create: mocks.create },
+    aiInboundSkip: { create: mocks.create, findFirst: mocks.findFirst },
+    aIAgentConfig: { findFirst: mocks.agentFindFirst },
     conversation: { findUnique: mocks.findUnique },
   },
 }));
 
-import { engineSkipReason, persistAiInboundSkip, recordAiInboundSkip } from "../inbound-skip";
+import { engineSkipReason, persistAiInboundSkip, recordAiInboundSkip, resetAiInboundSkipCaches } from "../inbound-skip";
 
 beforeEach(() => {
   mocks.create.mockReset();
   mocks.findUnique.mockReset();
+  mocks.findFirst.mockReset();
+  mocks.agentFindFirst.mockReset();
+  mocks.findFirst.mockResolvedValue(null);
+  mocks.agentFindFirst.mockResolvedValue({ id: "a1" });
+  resetAiInboundSkipCaches();
 });
 
 describe("persistAiInboundSkip", () => {
@@ -49,6 +57,41 @@ describe("persistAiInboundSkip", () => {
     await persistAiInboundSkip({ conversationId: "c1", reason: "first_attendance_skip_allowlist" });
     expect(mocks.create.mock.calls[0][0].data.organizationId).toBe("orgX");
     expect(mocks.create.mock.calls[0][0].data.detail).toBeUndefined();
+  });
+
+  it("conversa atribuída a pessoa não grava nenhuma linha", async () => {
+    mocks.findUnique.mockResolvedValue({ organizationId: "o", assignedTo: { type: "HUMAN" } });
+    for (const reason of ["first_attendance_skip_idle_inbound", "idle_inbound", "allowlist", "no_v2_agent"]) {
+      await persistAiInboundSkip({ organizationId: "o", conversationId: "c1", messageId: `m-${reason}`, reason });
+    }
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it("1 linha por mensagem, mesmo vindo de camadas diferentes", async () => {
+    mocks.findUnique.mockResolvedValue({ organizationId: "o", assignedTo: null });
+    mocks.create.mockResolvedValue({});
+    await persistAiInboundSkip({ organizationId: "o", conversationId: "c1", messageId: "m1", reason: "first_attendance_skip_allowlist" });
+    await persistAiInboundSkip({ organizationId: "o", conversationId: "c1", messageId: "m1", reason: "allowlist" });
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    await persistAiInboundSkip({ organizationId: "o", conversationId: "c1", messageId: "m2", reason: "allowlist" });
+    expect(mocks.create).toHaveBeenCalledTimes(2);
+  });
+
+  it("outro processo já gravou a mensagem: não duplica", async () => {
+    mocks.findUnique.mockResolvedValue({ organizationId: "o", assignedTo: null });
+    mocks.findFirst.mockResolvedValue({ id: "x" });
+    await persistAiInboundSkip({ organizationId: "o", conversationId: "c1", messageId: "m1", reason: "allowlist" });
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it("org sem agente de IA ativo não grava; a consulta usa cache curto", async () => {
+    mocks.findUnique.mockResolvedValue({ organizationId: "o", assignedTo: null });
+    mocks.agentFindFirst.mockResolvedValue(null);
+    await persistAiInboundSkip({ organizationId: "o", conversationId: "c1", messageId: "m1", reason: "x" });
+    await persistAiInboundSkip({ organizationId: "o", conversationId: "c1", messageId: "m2", reason: "x" });
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.agentFindFirst).toHaveBeenCalledTimes(1);
+    expect(mocks.agentFindFirst.mock.calls[0][0].where).toEqual({ organizationId: "o", active: true });
   });
 
   it("não grava se a conversa não existe", async () => {
@@ -84,7 +127,7 @@ function forbiddenLogCalls(src: string): string[] {
   const out: string[] = [];
   const re = /\blog\.(trace|debug|info|warn|error)\(/g;
   const forbidden =
-    /\b(phone|oldPhone|newPhone|normalizedOld|jid|to|email|recipient|contactName|userMessage|text|content|body|subject|contact\.name|parsed\.text)\b/;
+    /\b(phone|oldPhone|newPhone|normalizedOld|jid|to|email|recipient|contactName|userMessage|text|content|body|subject|contact\.name|parsed\.text)\b|\b(?:contact|rt\.contact|ctx\.contact|conv\.contact)\b(?!\??\.(?:id|Id)\b)/;
   let m: RegExpExecArray | null;
   while ((m = re.exec(src))) {
     let i = m.index + m[0].length;
@@ -103,7 +146,7 @@ function forbiddenLogCalls(src: string): string[] {
       .replace(/(?:\w+\([^()]*\)|[\w.?]+)\.length\b/g, "")
       .replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, '""')
       .replace(/`(?:[^`\\]|\\.)*`/g, (t) => (t.match(/\$\{[^}]*\}/g) ?? []).join(" "))
-      .replace(/\b\w+\s*:(?!:)/g, " ");
+      .replace(/([{,]\s*)\w+\s*:(?!:)/g, "$1 ");
     if (forbidden.test(code)) {
       const line = src.slice(0, m.index).split("\n").length;
       out.push(`${line}: ${call.split("\n")[0]!.trim()}`);
@@ -137,12 +180,20 @@ describe("logs de entrada sem dado pessoal", () => {
       "log.info(`Mensagem de ${contact.name}`);",
       "log.debug({ jid }, 'x');",
       "log.info({ text: parsed.text }, 'x');",
+      "log.info({ who: ok ? phone : null }, 'x');",
+      "log.info({ who: ok ? 'a' : email }, 'x');",
+      "log.info({ who: ok ? to : '' }, 'x');",
+      "log.info({ contact }, 'x');",
+      "log.error({ payload: rt.contact }, 'x');",
+      "log.debug({ c: contact }, 'x');",
     ];
     for (const line of bad) expect(forbiddenLogCalls(line), line).toHaveLength(1);
     const ok = [
       "log.info({ contactId, hadOldPhone: !!oldPhone, hasNewPhone: !!newPhone }, 'Contato trocou de número');",
       "log.info({ textLength: parsed.text?.length ?? 0 }, 'Mensagem recebida');",
       "log.info({ phone: maskPhone(phone) }, 'x');",
+      "log.info({ hasPhone: phone ? true : false }, 'x');",
+      "log.info({ contactId: contact?.id ?? null }, 'x');",
     ];
     for (const line of ok) expect(forbiddenLogCalls(line), line).toEqual([]);
   });

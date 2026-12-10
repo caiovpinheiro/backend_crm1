@@ -66,7 +66,7 @@ async function recordFirstAttendanceSkip(
       where: { id: args.conversationId },
       select: { organizationId: true, assignedTo: { select: { type: true } } },
     });
-    if (!conv || conv.assignedTo?.type === "AI") return;
+    if (!conv || conv.assignedTo?.type === "AI" || conv.assignedTo?.type === "HUMAN") return;
     recordAiInboundSkip({
       organizationId: conv.organizationId,
       conversationId: args.conversationId,
