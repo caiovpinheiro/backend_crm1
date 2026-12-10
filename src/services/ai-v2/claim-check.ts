@@ -10,6 +10,8 @@
 import { generateWithTools } from "@/services/ai/provider";
 import { getLogger } from "@/lib/logger";
 import { foldTerm, termsRegex } from "@/lib/ai-v2/vocabulary";
+import { isUrlAllowed } from "./output-guard";
+import { noteV2Fact, peekV2Fact, traceStep } from "./trace";
 
 const log = getLogger("ai-v2.claim-check");
 
@@ -21,6 +23,72 @@ export const CLAIM_CHECK_TIMEOUT_MS = 8000;
  * mil cortava parte delas e o que a regra manda dizer era marcado "sem fonte".
  */
 const MAX_SOURCE_CHARS = 45000;
+/**
+ * Quando as fontes passam do limite: parte do limite reservada à evidência do
+ * turno (trechos recuperados, resultados de consulta e catálogo, cartões,
+ * domínios liberados, contexto do contato). O resto vai às fontes fixas
+ * (regras, instruções, tom), que são cortadas com aviso. Quando tudo cabe,
+ * a divisão não existe e a entrada é a de sempre.
+ */
+export const DEFAULT_EVIDENCE_SHARE = 0.5;
+const CUT_NOTICE = "\n[… fonte cortada por tamanho: o restante não foi enviado à conferência]";
+
+type SourceItem = { text: string; evidence: boolean; allow: number };
+
+/**
+ * Fontes que cabem no limite. Cabendo tudo: as mesmas, na mesma ordem e com o
+ * mesmo texto. Passando: a evidência (`evidence`) recebe a fatia reservada
+ * primeiro, as fixas ficam com o resto, e o que sobrar de um lado vai ao outro.
+ * Ordem original mantida; fonte fixa cortada leva aviso.
+ */
+export function fitClaimSources(
+  sources: string[],
+  opts: { evidence?: string[]; evidenceShare?: number; maxChars?: number } = {},
+): { kept: string[]; cutChars: number; cutSources: number; constrained: boolean } {
+  const max = opts.maxChars ?? MAX_SOURCE_CHARS;
+  const list = sources.map((x) => x.trim()).filter(Boolean);
+  const total = list.reduce((n, s) => n + s.length, 0);
+  if (total <= max || !opts.evidence?.length) {
+    // Comportamento de sempre (corte sequencial), também quando não há evidência marcada.
+    let budget = max;
+    const kept: string[] = [];
+    for (const s of list) {
+      if (budget <= 0) break;
+      const piece = s.length > budget ? `${s.slice(0, budget)}…` : s;
+      kept.push(piece);
+      budget -= piece.length;
+    }
+    return { kept, cutChars: Math.max(0, total - kept.reduce((n, s) => n + s.length, 0)), cutSources: list.length - kept.length, constrained: false };
+  }
+  const evidenceSet = new Set(opts.evidence.map((x) => x.trim()).filter(Boolean));
+  const share = Number.isFinite(opts.evidenceShare) ? Math.min(0.9, Math.max(0.1, opts.evidenceShare as number)) : DEFAULT_EVIDENCE_SHARE;
+  const items: SourceItem[] = list.map((text) => ({ text, evidence: evidenceSet.has(text), allow: 0 }));
+  const fill = (group: SourceItem[], budget: number) => {
+    let left = budget;
+    for (const it of group) {
+      if (left <= 0) break;
+      const room = it.text.length - it.allow;
+      if (room <= 0) continue;
+      const take = Math.min(room, left);
+      it.allow += take;
+      left -= take;
+    }
+  };
+  const ev = items.filter((i) => i.evidence);
+  const fixed = items.filter((i) => !i.evidence);
+  fill(ev, Math.floor(max * share));
+  fill(fixed, max - items.reduce((n, i) => n + i.allow, 0));
+  fill(ev, max - items.reduce((n, i) => n + i.allow, 0));
+  fill(fixed, max - items.reduce((n, i) => n + i.allow, 0));
+  const kept: string[] = [];
+  for (const it of items) {
+    if (it.allow <= 0) continue;
+    if (it.allow >= it.text.length) kept.push(it.text);
+    else kept.push(`${it.text.slice(0, it.allow)}${it.evidence ? "…" : CUT_NOTICE}`);
+  }
+  const used = items.reduce((n, i) => n + i.allow, 0);
+  return { kept, cutChars: total - used, cutSources: items.filter((i) => i.allow < i.text.length).length, constrained: true };
+}
 
 const CLAIM_CHECK_SYSTEM = `Você confere se a resposta de um atendente está sustentada pelas fontes da empresa.
 
@@ -90,14 +158,13 @@ export function claimBackedByArithmetic(claim: string, derivedAmounts: string[],
   return numbers.every((n) => pool.includes(norm(n.replace(/[.,]$/, ""))));
 }
 
-export function buildClaimCheckInput(args: { reply: string; sources: string[]; clientTexts: string[]; agentHistory?: string[]; clientDocuments?: string[]; derivedAmounts?: string[] }): string {
-  let budget = MAX_SOURCE_CHARS;
-  const kept: string[] = [];
-  for (const s of args.sources.map((x) => x.trim()).filter(Boolean)) {
-    if (budget <= 0) break;
-    const piece = s.length > budget ? `${s.slice(0, budget)}…` : s;
-    kept.push(piece);
-    budget -= piece.length;
+export function buildClaimCheckInput(args: { reply: string; sources: string[]; clientTexts: string[]; agentHistory?: string[]; clientDocuments?: string[]; derivedAmounts?: string[]; evidenceSources?: string[]; evidenceShare?: number }): string {
+  const fit = fitClaimSources(args.sources, { evidence: args.evidenceSources, evidenceShare: args.evidenceShare });
+  const kept = fit.kept;
+  // Corte registrado uma vez por turno (as leituras do checador repetem a chamada).
+  if (fit.constrained && peekV2Fact("claimSourcesCut") === undefined) {
+    noteV2Fact("claimSourcesCut", { chars: fit.cutChars, sources: fit.cutSources });
+    traceStep("verificação", `Fontes da conferência acima do limite: ${fit.cutChars} caracteres cortados em ${fit.cutSources} fonte(s); a evidência do turno teve fatia reservada`);
   }
   return [
     `Fontes da empresa:\n${kept.map((s, i) => `[${i + 1}] ${s}`).join("\n\n") || "(nenhuma)"}`,
@@ -158,6 +225,20 @@ const ACTION_VERBS = new Set(["acesse", "clique", "digite", "informe", "coloque"
 /** Palavras de conteúdo da afirmação (sem link, sem as que só ligam a frase). */
 function contentWordsOf(folded: string): string[] {
   return folded.replace(/https?:\/\/\S+/g, " ").split(/[^a-z0-9]+/).filter((w) => (w.length >= 4 && !STOP.has(w)) || /^\d+$/.test(w));
+}
+
+/**
+ * Link cujo domínio o operador liberou (`allowedDomains`) é fonte para o link:
+ * o endereço não precisa aparecer por extenso num material. O resto da
+ * afirmação continua conferido nas fontes; sem lista de domínios, nada vale.
+ */
+export function claimBackedByAllowedDomain(claim: string, allowedDomains: string[], sources: string[]): boolean {
+  if (allowedDomains.length === 0) return false;
+  const urls = [...claim.matchAll(/https?:\/\/[^\s"'<>)\]]+/g)].map((m) => m[0].replace(/[.,;:!?]+$/, ""));
+  if (urls.length === 0 || !urls.every((u) => isUrlAllowed(u, allowedDomains))) return false;
+  const rest = claim.replace(/https?:\/\/[^\s"'<>)\]]+/g, " ").replace(/\s+/g, " ").trim();
+  if (contentWordsOf(foldText(rest)).length < 3) return true;
+  return claimFoundInSources(rest, sources);
 }
 
 /**
@@ -606,6 +687,12 @@ export async function checkClaimsWithModel(args: {
   verifiableTerms?: string[];
   /** Grupos de frases equivalentes nos cartões (vocabulário do agente). */
   cardEquivalents?: string[][];
+  /** Fontes que são evidência do turno (RAG, consultas, cartões…): têm fatia reservada se o total passar do limite. */
+  evidenceSources?: string[];
+  /** Fatia do limite reservada à evidência (0,1 a 0,9; padrão DEFAULT_EVIDENCE_SHARE). */
+  evidenceShare?: number;
+  /** Domínios liberados do agente: link neles conta como fonte do link. */
+  allowedDomains?: string[];
 }): Promise<{ unsupported: string[]; inputTokens: number; outputTokens: number; ok: boolean }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -626,7 +713,7 @@ export async function checkClaimsWithModel(args: {
     ]);
     const flagged = parseClaimCheck(res.text, args.reply);
     const fromClient = (c: string) => notAFactClaim(c, args.verifiableTerms ?? []) || claimEchoesClient(c, args.clientTexts) || claimParaphrasesClient(c, args.clientTexts) || claimValueFromClient(c, args.clientTexts);
-    const backed = (c: string) => claimBackedByCitableValues(c, args.citableValues ?? []) || claimFoundInSources(c, args.sources) || claimBackedByArithmetic(c, args.derivedAmounts ?? [], args.clientDocuments ?? []) || claimBackedByProductCard(c, args.productCards ?? [], args.cardEquivalents ?? []);
+    const backed = (c: string) => claimBackedByCitableValues(c, args.citableValues ?? []) || claimFoundInSources(c, args.sources) || claimBackedByArithmetic(c, args.derivedAmounts ?? [], args.clientDocuments ?? []) || claimBackedByProductCard(c, args.productCards ?? [], args.cardEquivalents ?? []) || claimBackedByAllowedDomain(c, args.allowedDomains ?? [], args.sources);
     const kept = flagged.filter((c) => !fromClient(c) && !backed(c));
     // Marcação que junta o que tem fonte com o que não tem: fica só o que não tem.
     const unsupported = [...new Set(kept.flatMap((c) => narrowUnsupportedClaim(c, { fromClient, backed })))].slice(0, 5);

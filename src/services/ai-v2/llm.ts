@@ -2288,6 +2288,12 @@ export async function callV2LLM(args: {
       ...catalogSourceTexts.filter((t) => ![...cardTexts.values()].includes(t)),
     ].filter((s) => s && s.trim());
     const claimSources = [...fixedFirst, ...factSources.filter((s) => !fixedFirst.includes(s))];
+    // Evidência do turno: com o total acima do limite do checador, ela tem fatia reservada.
+    const claimEvidence = [
+      ...cardTexts.values(), ...turnCardTexts, contextJson, allowedDomainsLine,
+      ...linkedChunks.map((c) => `${c.docTitle}\n${c.content}`), ...lookupTexts, ...catalogSourceTexts,
+      ...factSources.filter((s) => !fixedFirst.includes(s)),
+    ].filter((s) => s && s.trim());
     const agentHistory = previousMessages.filter((m) => m.role === "assistant").map((m) => m.content);
     // O que o agente pode dizer do cadastro (inclui informações montadas):
     // valor literal nos dados é sustentado sem depender do modelo.
@@ -2319,7 +2325,7 @@ export async function callV2LLM(args: {
       const clientDocuments = clientDocumentTexts(clientTexts);
       const derivedAmounts = [...moneyDerivations(output.reply, sources), ...percentDerivations(output.reply, sources)].map((d) => `${d.token} = ${d.expr}`);
       if (derivedAmounts.length > 0) traceStep("verificação", `Conta conferida: ${derivedAmounts.join("; ")}`);
-      const checkArgs = { model: v2FastAuxModel(args.config.model), apiKey, reply: output.reply, sources: claimSources, clientTexts, agentHistory, citableValues, clientDocuments, derivedAmounts, productCards: [...cardTexts.values(), ...turnCardTexts, ...searchCardTexts(r.toolCalls)], verifiableTerms: vocab.verifiableTerms, cardEquivalents: vocab.cardEquivalents };
+      const checkArgs = { model: v2FastAuxModel(args.config.model), apiKey, reply: output.reply, sources: claimSources, clientTexts, agentHistory, citableValues, clientDocuments, derivedAmounts, productCards: [...cardTexts.values(), ...turnCardTexts, ...searchCardTexts(r.toolCalls)], verifiableTerms: vocab.verifiableTerms, cardEquivalents: vocab.cardEquivalents, evidenceSources: claimEvidence, evidenceShare: args.config.groundingEvidenceShare, allowedDomains: args.config.allowedDomains ?? [] };
       // As duas leituras saem juntas (em paralelo): a segunda serve de nova
       // tentativa quando a primeira falha e de confirmação quando ela marca
       // algo. Em série, cada uma somava até 8 s à espera do cliente.
