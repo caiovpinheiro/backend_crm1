@@ -274,6 +274,13 @@ describe("texto ao cliente", () => {
     "Nos próximos 5 minutos.",
     "Garantimos retorno.",
     "Prazo de resposta curto.",
+    "Logo retornaremos.",
+    "Daqui a pouco alguém responde.",
+    "Em até duas horas respondemos.",
+    "Respondemos o quanto antes.",
+    "Assim que possível retornamos.",
+    "Em seguida falamos com você.",
+    "Rapidinho alguém aparece.",
   ])("recusa promessa: %s", (t) => {
     expect(notifyTextProblems(t).join()).toMatch(/promete/);
   });

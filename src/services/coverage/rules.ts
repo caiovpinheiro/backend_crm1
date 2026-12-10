@@ -97,10 +97,22 @@ export type CoverageConversationState = {
   nonHumanOutboundAfterAnchor: boolean;
   pendingKind: CoveragePendingKind;
   customerOptedOut: boolean;
-  /** Espera de automação em curso (contato com fluxo pausado aguardando). */
+  /** Automação em andamento (contato com fluxo pausado aguardando). */
   automationWaitActive: boolean;
   /** `true`/`false` pela fonte de expediente; `null` = desconhecido. */
   businessOpen: boolean | null;
+  /**
+   * OPCIONAL (compatível com quem não informa). Instante em que a janela em
+   * que a regra vale abriu pela última vez: com `when=business`, a abertura
+   * do expediente corrente (ou a mais recente); com `when=outside`, o
+   * fechamento mais recente. Quem lê o calendário calcula e entrega aqui.
+   * Regra de relógio: X e X2 contam a partir do MAIS RECENTE entre a âncora e
+   * este instante, isto é, o relógio só corre dentro da janela em que a regra
+   * vale (mensagem às 22:00, expediente abre às 08:00, X=30: elegível às
+   * 08:30, não às 08:00). Ausente/null (sem calendário) ou `when=always`:
+   * conta a partir da âncora, como antes.
+   */
+  windowOpenSince?: Date | null;
   /** Episódios já abertos para a conversa no dia (sem contar o atual). */
   episodesTodayForConversation: number;
   /** Episódios já abertos para a organização no dia (sem contar o atual). */
@@ -262,7 +274,12 @@ export function decideHumanWaitCoverage(
     return nope("bot_reply_stops_clock", rid);
   }
 
-  const dueAt = new Date(state.anchorAt.getTime() + rule.waitMinutes * MINUTE_MS);
+  // O relógio só corre dentro da janela em que a regra vale (ver `windowOpenSince`).
+  const clockStart =
+    rule.when !== "always" && state.windowOpenSince && state.windowOpenSince.getTime() > state.anchorAt.getTime()
+      ? state.windowOpenSince
+      : state.anchorAt;
+  const dueAt = new Date(clockStart.getTime() + rule.waitMinutes * MINUTE_MS);
   if (now.getTime() < dueAt.getTime()) return nope("wait_not_elapsed", rid, dueAt);
 
   const hours = whenAllows(rule.when, state.businessOpen);
@@ -294,7 +311,7 @@ export function decideHumanWaitCoverage(
   if (rule.alert.owner && !done.has("alert_owner")) planned.push({ kind: "alert_owner" });
 
   const supervisorAt = rule.alert.supervisor
-    ? new Date(state.anchorAt.getTime() + rule.alert.supervisorAfterMinutes * MINUTE_MS)
+    ? new Date(clockStart.getTime() + rule.alert.supervisorAfterMinutes * MINUTE_MS)
     : null;
   if (supervisorAt && now.getTime() >= supervisorAt.getTime() && !done.has("alert_supervisor")) {
     planned.push({ kind: "alert_supervisor", userIds: [...rule.alert.supervisorUserIds] });

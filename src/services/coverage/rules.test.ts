@@ -511,3 +511,72 @@ describe("modo sombra: nenhuma função de envio é tocada", () => {
     walk(d);
   });
 });
+
+describe("relógio só corre dentro da janela da regra (windowOpenSince)", () => {
+  // Fuso BRT (UTC-3): 22:00 BRT = 01:00Z; 08:00 BRT = 11:00Z.
+  const at = (iso: string) => new Date(iso);
+  const night = at("2026-03-10T01:00:00.000Z"); // 22:00 BRT do dia 9
+  const open08 = at("2026-03-10T11:00:00.000Z"); // 08:00 BRT
+  const close18 = at("2026-03-10T21:00:00.000Z"); // 18:00 BRT
+  const base = (over: Partial<CoverageConversationState>) =>
+    st({ anchorAt: night, lastInboundAt: night, ...over });
+
+  it("business: mensagem às 22:00, abre 08:00, X=30: só elegível às 08:30", () => {
+    const c = cfg({ waitMinutes: 30 });
+    const s = base({ businessOpen: true, windowOpenSince: open08 });
+    const d = decideHumanWaitCoverage(c, s, at("2026-03-10T11:00:00.000Z"));
+    expect(d).toMatchObject({ kind: "not_eligible", reason: "wait_not_elapsed", retryAt: at("2026-03-10T11:30:00.000Z") });
+    expect(reason(c, s, at("2026-03-10T11:29:00.000Z"))).toBe("wait_not_elapsed");
+    expect(reason(c, s, at("2026-03-10T11:30:00.000Z"))).toBe("eligible");
+  });
+  it("sem windowOpenSince mantém o comportamento anterior (conta da âncora)", () => {
+    expect(reason(cfg({ waitMinutes: 30 }), base({ businessOpen: true }), open08)).toBe("eligible");
+  });
+  it("mensagem dentro do expediente: a âncora é mais recente que a abertura", () => {
+    const anchor = at("2026-03-10T13:00:00.000Z"); // 10:00 BRT
+    const s = st({ anchorAt: anchor, lastInboundAt: anchor, businessOpen: true, windowOpenSince: open08 });
+    const c = cfg({ waitMinutes: 30 });
+    expect(reason(c, s, at("2026-03-10T13:29:00.000Z"))).toBe("wait_not_elapsed");
+    expect(reason(c, s, at("2026-03-10T13:30:00.000Z"))).toBe("eligible");
+  });
+  it("X2 cruzando o fechamento conta da abertura seguinte", () => {
+    const anchor = at("2026-03-10T20:40:00.000Z"); // 17:40 BRT
+    const c = cfg({
+      waitMinutes: 10,
+      rules: [{ id: "r1", alert: { owner: true, supervisor: true, supervisorAfterMinutes: 30, supervisorUserIds: ["u1"] } }],
+    });
+    // 17:50: X vencido, dentro do expediente: alerta ao dono, sem supervisor.
+    const a = decideHumanWaitCoverage(c, st({ anchorAt: anchor, lastInboundAt: anchor, windowOpenSince: open08 }), at("2026-03-10T20:50:00.000Z"));
+    expect(a.kind === "eligible" && a.actions.map((x) => x.kind)).toEqual(["alert_owner"]);
+    // 18:10 (fechado): bloqueado.
+    expect(reason(c, st({ anchorAt: anchor, lastInboundAt: anchor, businessOpen: false, windowOpenSince: open08 }), at("2026-03-10T21:10:00.000Z"))).toBe("outside_hours");
+    // Dia seguinte, abre 08:00 BRT (11:00Z): X2 conta da abertura (08:30).
+    const nextOpen = at("2026-03-11T11:00:00.000Z");
+    const s = st({
+      anchorAt: anchor,
+      lastInboundAt: anchor,
+      windowOpenSince: nextOpen,
+      existingEpisode: { actionsDone: ["alert_owner"] },
+    });
+    const early = decideHumanWaitCoverage(c, s, at("2026-03-11T11:29:00.000Z"));
+    expect(early).toMatchObject({ kind: "not_eligible", reason: "nothing_to_do", retryAt: at("2026-03-11T11:30:00.000Z") });
+    const e = decideHumanWaitCoverage(c, s, at("2026-03-11T11:30:00.000Z"));
+    expect(e.kind === "eligible" && e.actions.map((x) => x.kind)).toEqual(["alert_supervisor"]);
+    expect(e.kind === "eligible" && e.supervisorAlertAt).toEqual(at("2026-03-11T11:30:00.000Z"));
+  });
+  it("outside: conta do mais recente entre a âncora e o fechamento", () => {
+    const c = cfg({ when: "outside", waitMinutes: 30 });
+    // Mensagem às 17:00 BRT (expediente); fecha 18:00 BRT; elegível 18:30, não 17:30.
+    const anchor = at("2026-03-10T20:00:00.000Z");
+    const s = st({ anchorAt: anchor, lastInboundAt: anchor, businessOpen: false, windowOpenSince: close18 });
+    expect(reason(c, s, at("2026-03-10T21:29:00.000Z"))).toBe("wait_not_elapsed");
+    expect(reason(c, s, at("2026-03-10T21:30:00.000Z"))).toBe("eligible");
+    // Mensagem já fora do expediente (22:00): conta da âncora.
+    const s2 = st({ anchorAt: night, lastInboundAt: night, businessOpen: false, windowOpenSince: at("2026-03-09T21:00:00.000Z") });
+    expect(reason(c, s2, at("2026-03-10T01:30:00.000Z"))).toBe("eligible");
+  });
+  it("always ignora windowOpenSince", () => {
+    const c = cfg({ when: "always", waitMinutes: 30 });
+    expect(reason(c, base({ businessOpen: null, windowOpenSince: open08 }), open08)).toBe("eligible");
+  });
+});

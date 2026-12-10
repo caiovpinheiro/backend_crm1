@@ -126,6 +126,11 @@ export function disabledCoverageConfig(): HumanWaitCoverageConfig {
 // Validação do texto ao cliente
 // ---------------------------------------------------------------------------
 
+/**
+ * Detecção por expressões comuns de promessa de prazo; NÃO é exaustiva (não
+ * apanha toda paráfrase). O texto é configurado por quem administra, e a
+ * revisão humana continua necessária.
+ */
 const PROMISE_PATTERNS: RegExp[] = [
   /\bem instantes\b/i,
   /\bem breve\b/i,
@@ -135,6 +140,14 @@ const PROMISE_PATTERNS: RegExp[] = [
   /\blogo (?:mais|em seguida)\b/i,
   /\bem alguns (?:minutos|instantes|segundos)\b/i,
   /\bem at[eé] \d+/i,
+  /\bem at[eé] (?:uma?|duas?|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|quinze|vinte|trinta|quarenta|cinquenta|sessenta|meia|algumas?|poucas?)\b/i,
+  /\blogo (?:retornaremos|retorno|voltamos|respondemos|responderemos|te respondemos|entramos)\b/i,
+  /\bdaqui a pouco\b/i,
+  /\bo quanto antes\b/i,
+  /\bassim que poss[ií]vel\b/i,
+  /\bem seguida\b/i,
+  /\brapidinho\b/i,
+  /\bem poucos? (?:minutos|instantes|segundos)\b/i,
   /\bdentro de \d+/i,
   /\bnos pr[oó]ximos \d+/i,
   /\bprazo de\b/i,
