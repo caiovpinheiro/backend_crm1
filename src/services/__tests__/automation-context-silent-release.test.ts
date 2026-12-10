@@ -22,6 +22,7 @@ const h = vi.hoisted(() => {
       findMany: vi.fn().mockResolvedValue([] as unknown[]),
     },
     conversation: { findFirst: vi.fn(), findMany: vi.fn().mockResolvedValue([] as unknown[]) },
+    activityEvent: { findFirst: vi.fn() },
     attendance: vi.fn(),
     continueFromStep: vi.fn().mockResolvedValue(undefined as unknown),
     automationLogCreate: vi.fn().mockResolvedValue({ id: "log-1" }),
@@ -41,6 +42,7 @@ vi.mock("@/lib/prisma", () => ({
     automationContext: h.ctx,
     message: h.message,
     conversation: h.conversation,
+    activityEvent: h.activityEvent,
     automationLog: { create: h.automationLogCreate },
   },
 }));
@@ -58,6 +60,7 @@ import {
   linkedConversationClosedAfterArmed,
   processIncomingMessage,
   resolveSilentReplyPolicy,
+  resolveStaleConversationPolicy,
 } from "@/services/automation-context";
 import { SILENT_STEP_TYPES } from "@/services/automation-silent-steps";
 
@@ -118,6 +121,8 @@ beforeEach(() => {
     hasHumanReply: false,
   });
   h.continueFromStep.mockResolvedValue(undefined);
+  h.activityEvent.findFirst.mockResolvedValue({ actorType: "HUMAN" });
+  h.message.findFirst.mockResolvedValue(null);
   h.orgPolicy.mockImplementation((_k: string, f: string) => Promise.resolve(f));
 });
 
@@ -144,7 +149,7 @@ describe("wait_for_reply", () => {
     expect(JSON.stringify(logs)).not.toContain("texto do cliente");
   });
 
-  it("sem configuração e sem setting: legado byte a byte ({true,true}), com kept_silent", async () => {
+  it("sem configuração e sem setting: decisão legada preservada ({true,true}), com uma escrita extra de telemetria (kept_silent)", async () => {
     const steps: Step[] = [{ id: "w", type: "wait_for_reply", position: 0, config: {} }];
     const out = await run([ctxRow(steps, "w")]);
     expect(out).toMatchObject({ handled: true, replied: true, outcome: "kept_silent" });
@@ -179,6 +184,38 @@ describe("wait_for_reply", () => {
       handled: false,
       replied: false,
       outcome: "released_silent",
+    });
+  });
+
+  it("received → passo de roteamento (transfer_department) silencioso: release com routed", async () => {
+    const steps: Step[] = [
+      { id: "w", type: "wait_for_reply", position: 0, config: { ...REL, receivedGotoStepId: "move" } },
+      move,
+      fin,
+    ];
+    h.continueFromStep.mockResolvedValueOnce({ executed: ["move"], talked: false, routed: true });
+    expect(await run([ctxRow(steps, "w")])).toMatchObject({
+      handled: false,
+      replied: false,
+      outcome: "released_silent",
+      routed: true,
+    });
+    h.continueFromStep.mockResolvedValueOnce({ executed: ["move"], talked: false, routed: false });
+    const out = await run([ctxRow(steps, "w")]);
+    expect(out.routed).toBeUndefined();
+  });
+
+  it("received → move_stage (talked, pode disparar automação de etapa): não libera", async () => {
+    const steps: Step[] = [
+      { id: "w", type: "wait_for_reply", position: 0, config: { ...REL, receivedGotoStepId: "move" } },
+      move,
+      fin,
+    ];
+    h.continueFromStep.mockResolvedValueOnce({ executed: ["move"], talked: true, routed: false });
+    expect(await run([ctxRow(steps, "w")])).toMatchObject({
+      handled: true,
+      replied: true,
+      outcome: "replied",
     });
   });
 
@@ -374,6 +411,41 @@ describe("conversa encerrada depois de armada", () => {
     expect(out).toMatchObject({ handled: true, replied: true, contextId: "ctx-2" });
   });
 
+  it("pergunta, encerramento por pessoa e resposta: released_stale", async () => {
+    h.conversation.findFirst.mockResolvedValueOnce({ closedAt: new Date(ARMED_AT.getTime() + 6_000) });
+    h.activityEvent.findFirst.mockResolvedValueOnce({ actorType: "HUMAN" });
+    h.message.findFirst.mockResolvedValueOnce(null);
+    expect(await run([stale()], "oi", NEW)).toMatchObject({ outcome: "released_stale" });
+    expect(h.message.findFirst.mock.calls[0]![0]).toMatchObject({
+      where: { conversationId: "conv-old", direction: "out", authorType: "bot" },
+    });
+  });
+
+  it("pergunta, encerramento, robô fala depois do encerramento e resposta: consome", async () => {
+    h.conversation.findFirst.mockResolvedValueOnce({ closedAt: new Date(ARMED_AT.getTime() + 6_000) });
+    h.message.findFirst.mockResolvedValueOnce({ id: "m-bot-after-close" });
+    expect(await run([stale()], "oi", NEW)).toMatchObject({ handled: true, replied: true });
+  });
+
+  it("encerramento por fluxo/automação ou sem evento: consome", async () => {
+    h.conversation.findFirst.mockResolvedValue({ closedAt: new Date(ARMED_AT.getTime() + 6_000) });
+    h.activityEvent.findFirst.mockResolvedValueOnce({ actorType: "AUTOMATION" });
+    expect(await run([stale()], "oi", NEW)).toMatchObject({ handled: true, replied: true });
+    h.activityEvent.findFirst.mockResolvedValueOnce(null);
+    expect(await run([stale()], "oi", NEW)).toMatchObject({ handled: true, replied: true });
+  });
+
+  it("closing_protocol: padrão consome mesmo com a org em release", async () => {
+    h.orgPolicy.mockImplementation(() => Promise.resolve("release"));
+    h.conversation.findFirst.mockResolvedValue({ closedAt: new Date(ARMED_AT.getTime() + 6_000) });
+    const steps: Step[] = [{ id: "w", type: "closing_protocol", position: 0, config: { silentReplyPolicy: "keep" } }];
+    const out = await run([ctxRow(steps, "w", { variables: { conversationId: "conv-old" } })], "oi", NEW);
+    expect(out.outcome).not.toBe("released_stale");
+    expect(await resolveStaleConversationPolicy({}, "closing_protocol")).toBe("consume");
+    expect(await resolveStaleConversationPolicy({ staleConversationPolicy: "release" }, "closing_protocol")).toBe("release");
+    expect(await resolveStaleConversationPolicy({}, "wait_for_reply")).toBe("release");
+  });
+
   it("encerrada ANTES de armar (gatilho de conversa tabulada): consome", async () => {
     h.conversation.findFirst.mockResolvedValueOnce({ closedAt: new Date(ARMED_AT.getTime() - 6_000) });
     expect(await run([stale()], "oi", NEW)).toMatchObject({ handled: true, replied: true });
@@ -433,7 +505,22 @@ describe("helpers", () => {
     ]) {
       expect(SILENT_STEP_TYPES.has(t)).toBe(false);
     }
-    for (const t of ["condition", "move_stage", "finish", "wait_for_reply", "wait_for_document", "set_variable"]) {
+    for (const t of [
+      "move_stage",
+      "move_to_stage",
+      "mark_deal_won",
+      "mark_deal_lost",
+      "add_tag",
+      "remove_tag",
+      "update_field",
+      "create_deal",
+      "execute_distribution",
+      "round_robin",
+      "assign_owner",
+    ]) {
+      expect(SILENT_STEP_TYPES.has(t)).toBe(false);
+    }
+    for (const t of ["condition", "finish", "wait_for_reply", "wait_for_document", "set_variable"]) {
       expect(SILENT_STEP_TYPES.has(t)).toBe(true);
     }
   });

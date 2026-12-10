@@ -87,7 +87,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
 import { getOrgIdOrNull, getRequestContext, runWithActor } from "@/lib/request-context";
-import { SILENT_STEP_TYPES } from "@/services/automation-silent-steps";
+import { ROUTING_STEP_TYPES, SILENT_STEP_TYPES } from "@/services/automation-silent-steps";
 import { touchConversationLastMessageAt } from "@/lib/conversation-last-message";
 import { botOutboundReplyMark } from "@/lib/conversation-reply-marking";
 import type { AutomationJobPayload } from "@/lib/queue";
@@ -6833,6 +6833,8 @@ export type ContinueFromStepResult = {
   executed: string[];
   /** Algum passo fora de SILENT_STEP_TYPES terminou com SUCCESS ou HELD. */
   talked: boolean;
+  /** Algum passo de atribuição/departamento/distribuição foi executado. */
+  routed: boolean;
 };
 
 export async function continueFromStep(
@@ -6989,6 +6991,7 @@ export async function continueFromStep(
   // Continuacao tambem roda como AUTOMATION (mesmo motivo do runAutomationInline).
   const contExecuted: string[] = [];
   let contTalked = false;
+  let contRouted = false;
   await runWithActor(
     { type: "AUTOMATION", label: automation.name, ref: automation.id },
     async () => {
@@ -7049,6 +7052,7 @@ export async function continueFromStep(
       }
       contExecuted.push(step.id);
       if (!SILENT_STEP_TYPES.has(step.type)) contTalked = true;
+      if (ROUTING_STEP_TYPES.has(step.type)) contRouted = true;
       if (result.setVariable) {
         flowVariables = { ...flowVariables, [result.setVariable.name]: result.setVariable.value };
         rt.data = { ...rt.data, ...flowVariables };
@@ -7100,6 +7104,9 @@ export async function continueFromStep(
         break;
       }
     } catch (err) {
+      // Passo que pode falar e caiu no catch: pode ter enviado antes de
+      // falhar, então conta como "falou" (legado: a mensagem não é devolvida).
+      if (!SILENT_STEP_TYPES.has(step.type)) contTalked = true;
       const msg = err instanceof Error ? err.message : String(err);
       const baseCfgForFail = step.config as Record<string, unknown>;
       const sendFail =
@@ -7212,5 +7219,5 @@ export async function continueFromStep(
   }
     },
   );
-  return { executed: contExecuted, talked: contTalked };
+  return { executed: contExecuted, talked: contTalked, routed: contRouted };
 }

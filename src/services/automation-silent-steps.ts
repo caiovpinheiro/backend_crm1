@@ -1,29 +1,22 @@
 /**
- * Passos que nunca falam com o cliente (lista fechada). Qualquer tipo fora
- * daqui conta como "falou" em `continueFromStep` e fica no comportamento
- * legado de `processIncomingMessage` (tipos novos, delay, webhook,
- * transferências, e-mail, encerrar/tabular conversa).
+ * Passos que nunca falam com o cliente e não disparam nada depois (lista
+ * fechada). Qualquer tipo fora daqui conta como "falou" em `continueFromStep`
+ * e fica no comportamento legado de `processIncomingMessage`: tipos novos,
+ * delay, webhook, e-mail, encerrar/tabular conversa e os passos que mudam
+ * negócio, etiqueta, campo ou dono (move_stage, mark_deal_won/lost,
+ * add_tag/remove_tag, update_field, create_deal, assign_owner,
+ * execute_distribution, round_robin), porque enfileiram gatilho ou
+ * distribuição que atende o cliente.
  */
 export const SILENT_STEP_TYPES: ReadonlySet<string> = new Set([
   "condition",
-  "move_stage",
-  "move_to_stage",
-  "mark_deal_won",
-  "mark_deal_lost",
-  "assign_owner",
   "transfer_department",
-  "execute_distribution",
-  "round_robin",
-  "add_tag",
-  "remove_tag",
-  "update_field",
   "create_activity",
   "update_lead_score",
   "set_variable",
   "goto",
   "finish",
   "stop_automation",
-  "create_deal",
   "create_conversation_note",
   "business_hours",
   "check_agent_status",
@@ -39,3 +32,14 @@ export const SILENT_STEP_TYPES: ReadonlySet<string> = new Set([
   "wait_for_document",
 ]);
 
+/**
+ * Passos silenciosos que mexem em responsável/departamento. Se o fluxo
+ * rodou um deles, o webhook não pode entregar a conversa ao 1º atendimento
+ * IA depois (a atribuição do fluxo vale).
+ */
+export const ROUTING_STEP_TYPES: ReadonlySet<string> = new Set([
+  "transfer_department",
+  "assign_owner",
+  "execute_distribution",
+  "round_robin",
+]);

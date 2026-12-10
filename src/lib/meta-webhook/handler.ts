@@ -3855,6 +3855,10 @@ export async function processMetaWebhookPayload(
             // Mensagem devolvida pela espera (consumiu sem falar): o gatilho
             // "mensagem recebida" não dispara a automação de origem de novo.
             let releasedFromAutomationId: string | undefined;
+            // Responsável depois do salesbot (o fluxo pode ter atribuído) e se
+            // o fluxo rodou passo de roteamento (não entrega à IA depois).
+            let assignedToIdAfterBot = conversation.assignedToId ?? null;
+            let flowRouted = false;
             try {
               const isFlowReply =
                 parsed.interactiveKind === "nfm_reply" ||
@@ -3876,11 +3880,22 @@ export async function processMetaWebhookPayload(
               });
               salesbotReplied = Boolean(salesbotResult?.replied);
               salesbotHandled = Boolean(salesbotResult?.handled);
+              // Só a espera silenciosa pula a automação de origem; na espera
+              // velha ela deve poder disparar na conversa nova.
+              if (salesbotResult?.outcome === "released_silent") {
+                releasedFromAutomationId = salesbotResult.automationId;
+                flowRouted = Boolean(salesbotResult.routed);
+              }
               if (
                 salesbotResult?.outcome === "released_silent" ||
                 salesbotResult?.outcome === "released_stale"
               ) {
-                releasedFromAutomationId = salesbotResult.automationId;
+                // assignedVia é relido dentro de maybeDistributeNewInboundTicket.
+                const fresh = await prisma.conversation.findUnique({
+                  where: { id: conversation.id },
+                  select: { assignedToId: true },
+                });
+                if (fresh) assignedToIdAfterBot = fresh.assignedToId ?? null;
               }
               // Espera velha encerrada: a conversa nova ainda não teve a
               // abertura da IA (o contexto ativo a pulou). Agora sem contexto.
@@ -3921,7 +3936,8 @@ export async function processMetaWebhookPayload(
               await maybeDistributeNewInboundTicket({
                 conversationId: conversation.id,
                 contactId: contact.id,
-                assignedToId: conversation.assignedToId ?? null,
+                assignedToId: assignedToIdAfterBot,
+                ...(flowRouted ? { skipAiFirstAttendance: true } : {}),
               }).catch((err) => log.warn("Falha ao distribuir após automação:", err));
             }
 

@@ -1307,6 +1307,11 @@ export type SalesbotProcessResult = {
   consumed?: boolean;
   /** Desfecho, para telemetria e testes. */
   outcome?: InboundOutcome;
+  /**
+   * O fluxo rodou passo de atribuição/departamento/distribuição antes de
+   * ficar em silêncio: o webhook não entrega a conversa ao 1º atendimento IA.
+   */
+  routed?: boolean;
   automationId?: string;
   contextId?: string;
 };
@@ -1366,9 +1371,13 @@ export async function resolveSilentReplyPolicy(
 
 export async function resolveStaleConversationPolicy(
   config: Record<string, unknown> | null | undefined,
+  stepType?: string,
 ): Promise<StaleConversationPolicy> {
   const fromStep = readPolicy(config?.staleConversationPolicy, ["release", "consume"] as const);
   if (fromStep) return fromStep;
+  // O protocolo de encerramento conversa com a conversa que encerra: a
+  // resposta depois do encerramento é dele.
+  if (stepType === "closing_protocol") return "consume";
   return readOrgPolicy(
     STALE_CONVERSATION_POLICY_KEY,
     ["release", "consume"] as const,
@@ -1386,6 +1395,37 @@ export function linkedConversationClosedAfterArmed(
   armedAt: Date,
 ): boolean {
   return Boolean(closedAt) && (closedAt as Date).getTime() > armedAt.getTime();
+}
+
+/**
+ * Espera velha de verdade: a conversa vinculada foi encerrada depois de
+ * armar, por uma pessoa (não por fluxo, IA ou mudança de negócio) e o robô
+ * não enviou nada depois do encerramento. Na dúvida (sem evento de
+ * encerramento), não é velha.
+ */
+async function linkedConversationIsStale(linkedConvId: string, armedAt: Date): Promise<boolean> {
+  const linked = await prisma.conversation.findFirst({
+    where: { id: linkedConvId },
+    select: { closedAt: true },
+  });
+  const closedAt = linked?.closedAt;
+  if (!closedAt || !linkedConversationClosedAfterArmed(closedAt, armedAt)) return false;
+  const closeEvent = await prisma.activityEvent.findFirst({
+    where: { conversationId: linkedConvId, type: "CONVERSATION_CLOSED" },
+    orderBy: { occurredAt: "desc" },
+    select: { actorType: true },
+  });
+  if (closeEvent?.actorType !== "HUMAN") return false;
+  const botSentAfterClose = await prisma.message.findFirst({
+    where: {
+      conversationId: linkedConvId,
+      direction: "out",
+      authorType: "bot",
+      createdAt: { gt: closedAt },
+    },
+    select: { id: true },
+  });
+  return !botSentAfterClose;
 }
 
 async function recordInboundOutcome(args: {
@@ -1733,6 +1773,7 @@ export async function processIncomingMessage(
     };
     // Consumiu a mensagem e o fluxo não falou: "release" devolve a mensagem
     // (gatilhos, IA, distribuição); "keep" é o legado.
+    let ranRouting = false;
     const silentExit = async (): Promise<SalesbotProcessResult> => {
       if ((await resolveSilentReplyPolicy(currentStep.type, config)) === "release") {
         await recordInboundOutcome({ ...outcomeBase, outcome: "released_silent" });
@@ -1741,6 +1782,7 @@ export async function processIncomingMessage(
           replied: false,
           consumed: true,
           outcome: "released_silent",
+          ...(ranRouting ? { routed: true } : {}),
           automationId: ctx.automationId,
           contextId: ctx.id,
         };
@@ -1780,13 +1822,9 @@ export async function processIncomingMessage(
       inboundConvForStale &&
       linkedConvId !== inboundConvForStale &&
       !shouldResumePausedMenuDespiteHumanAttendance(opts) &&
-      (await resolveStaleConversationPolicy(config)) === "release"
+      (await resolveStaleConversationPolicy(config, currentStep.type)) === "release"
     ) {
-      const linked = await prisma.conversation.findFirst({
-        where: { id: linkedConvId },
-        select: { closedAt: true },
-      });
-      if (linkedConversationClosedAfterArmed(linked?.closedAt, ctx.updatedAt)) {
+      if (await linkedConversationIsStale(linkedConvId, ctx.updatedAt)) {
         log.info(
           `processIncomingMessage released_stale — conversa vinculada encerrada depois de armar ctx=${ctx.id} auto=${ctx.automation.name}`,
         );
@@ -2300,6 +2338,7 @@ export async function processIncomingMessage(
           );
           // `undefined` (continuação sem retorno) mantém o legado.
           if (continued && continued.talked === false) continuedSilent = true;
+          if (continued && continued.routed) ranRouting = true;
           if (PAUSING_STEP_TYPES.has(targetStep.type)) {
             log.info(
               `próximo step (${targetStep.type}) executado e pausou o fluxo — auto=${ctx.automation.name} timeoutMs=${targetTimeoutMs ?? "—"}`,
