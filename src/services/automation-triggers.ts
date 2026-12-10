@@ -882,6 +882,15 @@ export async function fireTrigger(  event: string,
       if (typeof sourceAutomationId === "string" && sourceAutomationId === automation.id) {
         continue;
       }
+      // Mensagem devolvida por esta automação (espera que consumiu sem falar):
+      // não a dispara de novo, ou a saudação sairia a cada mensagem.
+      const releasedFromAutomationId = asRecord(context.data)?.releasedFromAutomationId;
+      if (
+        typeof releasedFromAutomationId === "string" &&
+        releasedFromAutomationId === automation.id
+      ) {
+        continue;
+      }
       if (
         idleInbound &&
         triggerStageIds(asRecord(automation.triggerConfig) ?? {}).length === 0
@@ -947,7 +956,7 @@ export async function fireTrigger(  event: string,
                     evento: event,
                     activeContextId: activeCtx.id,
                     ...(typeof skipData.content === "string" && skipData.content
-                      ? { mensagem: skipData.content.slice(0, 200) }
+                      ? { mensagemTamanho: skipData.content.length }
                       : {}),
                     ...(skipData.channel ? { canal: skipData.channel } : {}),
                     ...(typeof skipData.channelId === "string" && skipData.channelId

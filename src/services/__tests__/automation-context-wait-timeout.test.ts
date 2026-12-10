@@ -223,7 +223,7 @@ describe("processIncomingMessage — wait_for_reply", () => {
       processIncomingMessage("contact-1", "sim, quero", { conversationId: "conv-1" }),
     );
 
-    expect(out).toEqual({ handled: true, replied: true, automationId: "auto-1", contextId: "ctx-1" });
+    expect(out).toMatchObject({ handled: true, replied: true, automationId: "auto-1", contextId: "ctx-1" });
     expect(h.ctx.update).toHaveBeenCalledTimes(1);
     expect(h.ctx.update.mock.calls[0]![0]).toEqual({
       where: { id: "ctx-1" },

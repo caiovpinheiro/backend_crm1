@@ -90,7 +90,7 @@ void META_WEBHOOK_BUILD_MARKER;
 
 const log = getLogger("meta-webhook");
 import { processMetaWhatsappCallsWebhook } from "@/services/meta-whatsapp-calls-webhook";
-import { processIncomingMessage as processSalesbotMessage, contactHasPausedAutomation, pausedAutomationConversationId } from "@/services/automation-context";
+import { processIncomingMessage as processSalesbotMessage, contactHasPausedAutomation, pausedAutomationConversationId, pausedAutomationWaitIsStaleRelease } from "@/services/automation-context";
 import { logEvent, logMessageFailed, logMessageRead } from "@/services/activity-log";
 import { metaErrorReason, isMetaNonConversationErrorCode } from "@/lib/meta-whatsapp/error-catalog";
 import { notifyInboundMessage } from "@/lib/web-push";
@@ -3266,9 +3266,24 @@ export async function processMetaWebhookPayload(
             parsed.type !== "system" &&
             parsed.interactiveKind === "button_reply" &&
             parseButtonReplyId(parsed.interactiveButtonId) !== null;
-          const pausedReply = isProductButtonClick
-            ? null
-            : await reopenPausedAutomationConversation(contact.id);
+          // Espera PAUSADA velha (conversa vinculada encerrada por pessoa depois de
+          // armar) com política "release": não reabre a conversa (isso zeraria o
+          // closedAt e a espera nunca pareceria velha). A mensagem segue para a
+          // conversa atual e o salesbot devolve a espera (released_stale).
+          const pausedWaitIsStale =
+            isProductButtonClick || parsed.type === "system"
+              ? false
+              : await pausedAutomationWaitIsStaleRelease(contact.id, {
+                  interactiveId: parsed.interactiveButtonId,
+                  flowReply:
+                    parsed.interactiveKind === "nfm_reply" ||
+                    parsed.interactiveKind === "flow_reply" ||
+                    Boolean(parsed.flowPayload && Object.keys(parsed.flowPayload).length > 0),
+                });
+          const pausedReply =
+            isProductButtonClick || pausedWaitIsStale
+              ? null
+              : await reopenPausedAutomationConversation(contact.id);
           const campaignReply = pausedReply || isProductButtonClick
             ? null
             : await reopenCampaignReplyConversation(
@@ -3851,7 +3866,17 @@ export async function processMetaWebhookPayload(
             }
 
             let salesbotReplied = false;
+            let salesbotKeptSilent = false;
             let salesbotHandled = false;
+            // Mensagem devolvida pela espera (consumiu sem falar): o gatilho
+            // "mensagem recebida" não dispara a automação de origem de novo.
+            let releasedFromAutomationId: string | undefined;
+            // Responsável depois do salesbot (o fluxo pode ter atribuído) e se
+            // o fluxo rodou passo de roteamento (não entrega à IA depois).
+            let assignedToIdAfterBot = conversation.assignedToId ?? null;
+            let flowRouted = false;
+            // 1º atendimento IA (espera velha) já atribuiu ou distribuiu.
+            let distributedByAttendance = false;
             try {
               const isFlowReply =
                 parsed.interactiveKind === "nfm_reply" ||
@@ -3872,7 +3897,49 @@ export async function processMetaWebhookPayload(
                 messageType: inboundMsgType,
               });
               salesbotReplied = Boolean(salesbotResult?.replied);
+              salesbotKeptSilent = Boolean(salesbotResult?.keptSilent);
               salesbotHandled = Boolean(salesbotResult?.handled);
+              // Só a espera silenciosa pula a automação de origem; na espera
+              // velha ela deve poder disparar na conversa nova.
+              if (salesbotResult?.outcome === "released_silent") {
+                releasedFromAutomationId = salesbotResult.automationId;
+                flowRouted = Boolean(salesbotResult.routed);
+              }
+              // Espera velha encerrada: a conversa nova ainda não teve a
+              // abertura da IA (o contexto ativo a pulou). Agora sem contexto.
+              // Roda ANTES da releitura do responsável: pode atribuir a IA ou
+              // já distribuir (IA desligada); a distribuição adiada não repete.
+              if (
+                salesbotResult?.outcome === "released_stale" &&
+                !("suppressInboundAutomations" in conversation && conversation.suppressInboundAutomations) &&
+                !("returnToHuman" in conversation && conversation.returnToHuman)
+              ) {
+                try {
+                  const aiAssignee = await ensureInboundAiAttendance({
+                    conversationId: conversation.id,
+                    contactId: contact.id,
+                    userMessage: parsed.text,
+                    messageId: msgCreated.id,
+                    onDistributed: () => {
+                      distributedByAttendance = true;
+                    },
+                  });
+                  if (aiAssignee) distributedByAttendance = true;
+                } catch (err) {
+                  log.error("Falha no ensureInboundAiAttendance (espera velha):", err);
+                }
+              }
+              if (
+                salesbotResult?.outcome === "released_silent" ||
+                salesbotResult?.outcome === "released_stale"
+              ) {
+                // assignedVia é relido dentro de maybeDistributeNewInboundTicket.
+                const fresh = await prisma.conversation.findUnique({
+                  where: { id: conversation.id },
+                  select: { assignedToId: true },
+                });
+                if (fresh) assignedToIdAfterBot = fresh.assignedToId ?? null;
+              }
             } catch (err) {
               log.error("Falha no salesbot:", err);
             }
@@ -3890,12 +3957,14 @@ export async function processMetaWebhookPayload(
               "deferDistribution" in conversation &&
               conversation.deferDistribution &&
               !automationOwnsReply &&
-              !buttonCountsAsMessage
+              !buttonCountsAsMessage &&
+              !distributedByAttendance
             ) {
               await maybeDistributeNewInboundTicket({
                 conversationId: conversation.id,
                 contactId: contact.id,
-                assignedToId: conversation.assignedToId ?? null,
+                assignedToId: assignedToIdAfterBot,
+                ...(flowRouted ? { skipAiFirstAttendance: true } : {}),
               }).catch((err) => log.warn("Falha ao distribuir após automação:", err));
             }
 
@@ -3913,6 +3982,7 @@ export async function processMetaWebhookPayload(
                     waMessageId: parsed.waMessageId,
                     metaWebhookEventId,
                     siteRef: parsed.siteRef,
+                    ...(releasedFromAutomationId ? { releasedFromAutomationId } : {}),
                     ...(parsed.flowPayload
                       ? {
                           flowResponse: parsed.flowPayload,
@@ -3942,6 +4012,9 @@ export async function processMetaWebhookPayload(
                 messageId: msgCreated.id,
                 userMessage: parsed.text,
                 channel: "meta",
+                // Fluxo rodou passo de roteamento e ficou em silêncio: a IA não
+                // assume (o resolvedor atribuiria a conversa a ela).
+                ...(flowRouted ? { eligible: false } : {}),
               });
             } else {
               // Sem isto a mensagem ficava sem resposta e sem nenhum rastro
@@ -3951,7 +4024,7 @@ export async function processMetaWebhookPayload(
                   event: "skip_ai_inbound",
                   conversationId: conversation.id,
                   messageId: msgCreated.id,
-                  reason: isSystemMessage ? "system_message" : !parsed.text ? "no_text" : "automation_replied",
+                  reason: isSystemMessage ? "system_message" : !parsed.text ? "no_text" : salesbotKeptSilent ? "automation_consumed_silent" : "automation_replied",
                   messageType: inboundMsgType,
                 },
                 "[ai-turn] skip_ai_inbound",
@@ -3961,7 +4034,7 @@ export async function processMetaWebhookPayload(
                 conversationId: conversation.id,
                 contactId: contact.id,
                 messageId: msgCreated.id,
-                reason: isSystemMessage ? "system_message" : !parsed.text ? "no_text" : "automation_replied",
+                reason: isSystemMessage ? "system_message" : !parsed.text ? "no_text" : salesbotKeptSilent ? "automation_consumed_silent" : "automation_replied",
                 detail: { messageType: inboundMsgType },
               });
             }

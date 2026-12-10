@@ -130,6 +130,7 @@ vi.mock("@/services/automation-context", () => ({
   processIncomingMessage: mocks.processSalesbotMessage,
   contactHasPausedAutomation: mocks.contactHasPausedAutomation,
   pausedAutomationConversationId: mocks.pausedAutomationConversationId,
+  pausedAutomationWaitIsStaleRelease: async () => false,
 }));
 vi.mock("@/services/activity-log", () => ({
   logEvent: vi.fn(async () => {}),
