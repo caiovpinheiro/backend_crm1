@@ -2814,7 +2814,8 @@ export async function executeStep(
 
       const to = recipients.join(", ");
       log.debug(
-        `Enviando e-mail: contato=${rt.contactId ?? "—"} de=${account.email} para=${to} assunto="${subject.slice(0, 60)}"`,
+        { contactId: rt.contactId ?? null, accountId: account.id, recipientCount: recipients.length, subjectLength: subject.length },
+        "Enviando e-mail",
       );
       try {
         await sendEmail({
@@ -3858,7 +3859,7 @@ export async function executeStep(
         ? await interpolateMessageVariables(contentRaw, rt, vars)
         : contentRaw;
 
-      log.debug(`Enviando WhatsApp: contato=${rt.contactId ?? "—"} destino=${to ?? recipient ?? "—"} texto="${content?.slice(0, 60) ?? "(vazio)"}"`);
+      log.debug({ contactId: rt.contactId ?? null, textLength: content?.length ?? 0 }, "Enviando WhatsApp");
 
       if (!content) {
         throw new Error("send_whatsapp_message: content obrigatório (mensagem vazia)");
@@ -4122,10 +4123,13 @@ export async function executeStep(
         cfgRecipient || rt.contact?.whatsappBsuid?.trim() || undefined;
       const templateName = readString(cfg, "templateName");
       const langCode = readString(cfg, "languageCode") ?? "pt_BR";
-      log.debug(`Enviando template "${templateName}" (${langCode}) → ${to ?? recipient ?? "—"}`);
+      log.debug(
+        { contactId: rt.contactId ?? null, hasTemplateName: !!templateName, langCode, hasPhone: !!to, hasBsuid: !!recipient },
+        "Enviando template",
+      );
       if (!templateName) {
         throw new Error(
-          `send_whatsapp_template: templateName obrigatório; to=${to ?? "—"} bsuid=${recipient ?? "—"} templateName=(vazio)`,
+          `send_whatsapp_template: templateName obrigatório; hasPhone=${!!to} hasBsuid=${!!recipient}`,
         );
       }
       if (!to && !recipient) {
@@ -5558,7 +5562,7 @@ export async function executeStep(
     case "question": {
       if (!rt.contactId) throw new Error("question: contactId ausente");
       const content = readString(cfg, "content") ?? readString(cfg, "message") ?? "";
-      log.debug(`Pergunta ao contato ${rt.contactId}: "${content.slice(0, 60)}"`);
+      log.debug({ contactId: rt.contactId, textLength: content.length }, "Pergunta ao contato");
       if (content) {
         const phoneRaw = rt.contact?.phone ?? "";
         const digits = phoneRaw.replace(/\D/g, "");

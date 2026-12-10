@@ -3,6 +3,7 @@
  * Nenhum domínio de cliente.
  */
 
+import { engineSkipReason, recordAiInboundSkip } from "@/services/ai-v2/inbound-skip";
 import { vocabularyOf } from "@/lib/ai-v2/vocabulary";
 import { prisma } from "@/lib/prisma";
 import { normalizeV2Config } from "@/lib/ai-v2/config";
@@ -174,6 +175,11 @@ export type V2TurnInput = {
   userMessage: string;
   messageType?: string;
   turnId?: string;
+  /**
+   * Organização do turno. Permite gravar `engine_conversation_not_found` em
+   * `ai_inbound_skips` mesmo quando a conversa não existe mais.
+   */
+  organizationId?: string | null;
   /** Mensagens do cliente neste turno (áudio/imagem viram texto a partir delas). */
   messageIds?: string[];
   /** Tentativas anteriores deste turno (0 = primeira). */
@@ -802,7 +808,15 @@ async function logTurnWithoutResponse(input: V2TurnInput, error: string): Promis
     select: { organizationId: true, assignedTo: { select: { aiAgentConfig: { select: { id: true } } } } },
   });
   const agentId = conv?.assignedTo?.aiAgentConfig?.id;
-  if (!conv || !agentId) return;
+  if (!conv || !agentId) {
+    recordAiInboundSkip({
+      organizationId: conv?.organizationId ?? input.organizationId ?? null,
+      conversationId: input.conversationId,
+      reason: engineSkipReason(error),
+      detail: { turnId: input.turnId ?? null },
+    });
+    return;
+  }
   await logV2Turn({
     organizationId: conv.organizationId,
     conversationId: input.conversationId,

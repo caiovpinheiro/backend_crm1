@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { recordAiInboundSkip } from "@/services/ai-v2/inbound-skip";
 import { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
@@ -412,7 +413,7 @@ async function applyContactPhoneChange(params: {
     // SSE é best-effort — log do banco já está consistente.
   }
 
-  log.info(`Contato ${contactId} trocou de número: ${oldPhone ?? "?"} → ${newPhone ?? "?"}`);
+  log.info({ contactId, hadOldPhone: !!oldPhone, hasNewPhone: !!newPhone }, "Contato trocou de número");
 
   return { updatedPhone: contactUpdates.phone ?? currentPhone, logged: true };
 }
@@ -1279,7 +1280,12 @@ async function findOrCreateConversation(
         }),
       });
     }
-    return { ...created, deferDistribution, returnToHuman };
+    return {
+      ...created,
+      deferDistribution,
+      returnToHuman,
+      previousConversationId: postClose?.kind === "return_to_human" ? postClose.conversation.id : null,
+    };
   } catch (err) {
     // Corrida: dois webhooks/mensagens simultaneos do mesmo numero. O
     // indice unico parcial rejeita o 2o create com P2002 — reusa o
@@ -1459,14 +1465,14 @@ function parseInteractiveBlock(inter: Record<string, unknown>): {
     log.info("[whatsapp-flow] nfm_reply recebido", {
       keys: Object.keys(nfm),
       name: str(nfm.name) || null,
-      body: str(nfm.body) || null,
+      bodyLength: str(nfm.body).length,
       response_json_type: typeof nfm.response_json,
-      response_json_preview:
+      responseJsonLength:
         typeof nfm.response_json === "string"
-          ? nfm.response_json.slice(0, 500)
+          ? nfm.response_json.length
           : nfm.response_json
-            ? JSON.stringify(nfm.response_json).slice(0, 500)
-            : null,
+            ? JSON.stringify(nfm.response_json).length
+            : 0,
     });
     const parsedFlow = parseWhatsappFlowResponsePayload(nfm);
     if (parsedFlow) {
@@ -1492,14 +1498,14 @@ function parseInteractiveBlock(inter: Record<string, unknown>): {
     log.info("[whatsapp-flow] flow_reply recebido", {
       keys: Object.keys(flowReply),
       name: str(flowReply.name) || null,
-      body: str(flowReply.body) || null,
+      bodyLength: str(flowReply.body).length,
       response_json_type: typeof flowReply.response_json,
-      response_json_preview:
+      responseJsonLength:
         typeof flowReply.response_json === "string"
-          ? flowReply.response_json.slice(0, 500)
+          ? flowReply.response_json.length
           : flowReply.response_json
-            ? JSON.stringify(flowReply.response_json).slice(0, 500)
-            : null,
+            ? JSON.stringify(flowReply.response_json).length
+            : 0,
     });
     const parsedFlow = parseWhatsappFlowResponsePayload(flowReply);
     if (parsedFlow) {
@@ -3145,7 +3151,8 @@ export async function processMetaWebhookPayload(
                   whatsappUsername: byOld.whatsappUsername ?? null,
                 };
                 log.info(
-                  `Troca de número: contato antigo ${byOld.id} localizado pelo oldPhone ${normalizedOld} → novo ${sysEvent.newPhone ?? "?"}`,
+                  { contactId: byOld.id, hasNewPhone: !!sysEvent.newPhone },
+                  "Troca de número: contato antigo localizado pelo telefone anterior",
                 );
               }
             }
@@ -3161,7 +3168,8 @@ export async function processMetaWebhookPayload(
             }
             if (!contact) {
               log.warn(
-                `Ignorando system user_changed_number: não foi possível localizar contato antigo (old=${sysEvent.oldPhone ?? "?"} new=${sysEvent.newPhone ?? "?"} bsuid=${fromUserId || "?"})`,
+                { hadOldPhone: !!sysEvent.oldPhone, hasNewPhone: !!sysEvent.newPhone, hasBsuid: !!fromUserId },
+                "Ignorando system user_changed_number: não foi possível localizar contato antigo",
               );
               continue;
             }
@@ -3604,7 +3612,7 @@ export async function processMetaWebhookPayload(
               where: { id: conversation.id },
               data: { updatedAt: new Date() },
             }).catch(() => {});
-            log.debug(`Mensagem de sistema WhatsApp: ${parsed.text.substring(0, 120)}`);
+            log.debug({ conversationId: conversation.id, textLength: parsed.text?.length ?? 0 }, "Mensagem de sistema WhatsApp");
 
             // Detecta troca de número (`user_changed_number`) e: atualiza
             // o telefone do contato, grava o log auditável e dispara SSE.
@@ -3738,6 +3746,14 @@ export async function processMetaWebhookPayload(
                 },
                 "[ai-turn] skip_ai_inbound",
               );
+              recordAiInboundSkip({
+                organizationId: conversation.organizationId,
+                conversationId: conversation.id,
+                contactId: contact.id,
+                messageId: msgCreated.id,
+                reason: "post_close_courtesy",
+                detail: { messageType: inboundMsgType },
+              });
               continue;
             }
 
@@ -3795,9 +3811,27 @@ export async function processMetaWebhookPayload(
                 },
                 "[ai-turn] skip_ai_inbound",
               );
+              recordAiInboundSkip({
+                organizationId: conversation.organizationId,
+                conversationId: conversation.id,
+                contactId: contact.id,
+                messageId: msgCreated.id,
+                reason: "product_button",
+                detail: { messageType: inboundMsgType },
+              });
               continue;
             }
 
+            if ("returnToHuman" in conversation && conversation.returnToHuman) {
+              recordAiInboundSkip({
+                organizationId: conversation.organizationId,
+                conversationId: conversation.id,
+                contactId: contact.id,
+                messageId: msgCreated.id,
+                reason: "post_close_return_to_human",
+                detail: { previousConversationId: (conversation as { previousConversationId?: string | null }).previousConversationId ?? null },
+              });
+            }
             if (
               !("suppressInboundAutomations" in conversation && conversation.suppressInboundAutomations) &&
               // Voltou de um atendimento de pessoa: a equipe atende, não a IA.
@@ -3809,6 +3843,7 @@ export async function processMetaWebhookPayload(
                 conversationId: conversation.id,
                 contactId: contact.id,
                 userMessage: parsed.text,
+                messageId: msgCreated.id,
               });
             } catch (err) {
               log.error("Falha no ensureInboundAiAttendance:", err);
@@ -3901,6 +3936,7 @@ export async function processMetaWebhookPayload(
             // silenciar a IA aí deixava a mensagem sem nenhuma resposta.
             if (!isSystemMessage && parsed.text && !salesbotReplied) {
               void onInboundMessageForAi({
+                organizationId: conversation.organizationId,
                 conversationId: conversation.id,
                 contactId: contact.id,
                 messageId: msgCreated.id,
@@ -3920,9 +3956,17 @@ export async function processMetaWebhookPayload(
                 },
                 "[ai-turn] skip_ai_inbound",
               );
+              recordAiInboundSkip({
+                organizationId: conversation.organizationId,
+                conversationId: conversation.id,
+                contactId: contact.id,
+                messageId: msgCreated.id,
+                reason: isSystemMessage ? "system_message" : !parsed.text ? "no_text" : "automation_replied",
+                detail: { messageType: inboundMsgType },
+              });
             }
 
-            log.info(`Mensagem de ${contact.name}: ${parsed.text.substring(0, 60)}`);
+            log.info({ conversationId: conversation.id, contactId: contact.id, messageId: msgCreated.id, textLength: parsed.text?.length ?? 0 }, "Mensagem recebida");
           }
         } catch (err) {
           log.error("Erro ao processar mensagem:", err);

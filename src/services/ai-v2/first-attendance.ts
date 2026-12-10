@@ -18,6 +18,8 @@
  * o agente leva só a conversa.
  */
 
+import { recordAiInboundSkip } from "@/services/ai-v2/inbound-skip";
+import { prismaBase } from "@/lib/prisma-base";
 import { isRetiredWhatsAppChannel } from "@/lib/channels/retired-whatsapp";
 import { getLogger } from "@/lib/logger";
 import { getOrgSetting } from "@/lib/org-settings";
@@ -34,6 +36,48 @@ const log = getLogger("ai-v2.first-attendance");
 
 function logAi(event: string, payload: Record<string, unknown>) {
   log.info({ event, ...payload }, `[ai-attend] ${event}`);
+}
+
+/**
+ * Saídas que "engolem" a mensagem sem turno de IA e merecem registro em
+ * `ai_inbound_skips`. Ficam de fora os desvios esperados de conversa com
+ * pessoa (human_replied, human_assigned_here, handed_off, pending_human,
+ * keep_human_after_automation_close): ruído sem ação possível.
+ */
+const RECORDABLE_SKIPS = new Set([
+  "first_attendance_skip_idle_inbound",
+  "first_attendance_skip_allowlist",
+  "first_attendance_skip_retired_channel",
+  "first_attendance_skip_channel_off",
+  "first_attendance_skip_automation_waiting",
+]);
+
+/**
+ * Grava o motivo só quando a chamada vem do caminho de mensagem recebida
+ * (`messageId` presente) e a conversa ainda não é da IA. Fire-and-forget.
+ */
+async function recordFirstAttendanceSkip(
+  event: string,
+  args: { conversationId: string; contactId: string; messageId: string },
+  detail?: Record<string, number | undefined>,
+): Promise<void> {
+  try {
+    const conv = await prismaBase.conversation.findUnique({
+      where: { id: args.conversationId },
+      select: { organizationId: true, assignedTo: { select: { type: true } } },
+    });
+    if (!conv || conv.assignedTo?.type === "AI" || conv.assignedTo?.type === "HUMAN") return;
+    recordAiInboundSkip({
+      organizationId: conv.organizationId,
+      conversationId: args.conversationId,
+      contactId: args.contactId,
+      messageId: args.messageId,
+      reason: event,
+      detail,
+    });
+  } catch {
+    /* best-effort */
+  }
 }
 
 /** Chave genérica `ai.firstAttendanceEnabled` (padrão ligado). */
@@ -96,7 +140,22 @@ export async function tryAssignFirstAttendanceAi(args: {
   contactId: string;
   assignedToId?: string | null;
   userMessage?: string | null;
+  /**
+   * Origem: só `ensureInboundAiAttendance` (mensagem recebida) informa. Sem
+   * ele nenhum motivo é gravado (distribuição/engine chamam sem isto).
+   */
+  inboundMessageId?: string | null;
 }): Promise<string | null> {
+  const skip = (event: string, payload: Record<string, unknown>, detail?: Record<string, number | undefined>) => {
+    logAi(event, payload);
+    if (args.inboundMessageId && RECORDABLE_SKIPS.has(event)) {
+      void recordFirstAttendanceSkip(
+        event,
+        { conversationId: args.conversationId, contactId: args.contactId, messageId: args.inboundMessageId },
+        detail,
+      );
+    }
+  };
   if (!(await isAiAttendanceEnabled())) {
     const released = await releaseAiAssigneeIfDisabled({ conversationId: args.conversationId, contactId: args.contactId });
     logAi("first_attendance_kill_switch", { conversationId: args.conversationId, released });
@@ -112,7 +171,7 @@ export async function tryAssignFirstAttendanceAi(args: {
     try {
       const { shouldSkipIdleInboundAutomation } = await import("@/services/ai/idle-inbound");
       if (await shouldSkipIdleInboundAutomation({ content: args.userMessage })) {
-        logAi("first_attendance_skip_idle_inbound", { conversationId: args.conversationId, contactId: args.contactId });
+        skip("first_attendance_skip_idle_inbound", { conversationId: args.conversationId, contactId: args.contactId });
         return null;
       }
     } catch (e) {
@@ -122,7 +181,7 @@ export async function tryAssignFirstAttendanceAi(args: {
 
   try {
     if (!(await isContactAllowedForAi(args.contactId))) {
-      logAi("first_attendance_skip_allowlist", { conversationId: args.conversationId, contactId: args.contactId });
+      skip("first_attendance_skip_allowlist", { conversationId: args.conversationId, contactId: args.contactId });
       return null;
     }
   } catch (e) {
@@ -160,11 +219,11 @@ export async function tryAssignFirstAttendanceAi(args: {
   if (!contactId) return null;
 
   if (isRetiredWhatsAppChannel(conv.channelRef)) {
-    logAi("first_attendance_skip_retired_channel", { conversationId: conv.id, channel: conv.channelRef?.name });
+    skip("first_attendance_skip_retired_channel", { conversationId: conv.id, channel: conv.channelRef?.name });
     return null;
   }
   if (conv.channelRef && conv.channelRef.status !== "CONNECTED") {
-    logAi("first_attendance_skip_channel_off", { conversationId: conv.id, channel: conv.channelRef.name, status: conv.channelRef.status });
+    skip("first_attendance_skip_channel_off", { conversationId: conv.id, channel: conv.channelRef.name, status: conv.channelRef.status });
     return null;
   }
 
@@ -177,7 +236,7 @@ export async function tryAssignFirstAttendanceAi(args: {
     const { getContactActiveContexts } = await import("@/services/automation-context");
     const activeCtxs = await getContactActiveContexts(contactId);
     if (activeCtxs.length > 0) {
-      logAi("first_attendance_skip_automation_waiting", { conversationId: conv.id, contactId, contexts: activeCtxs.length });
+      skip("first_attendance_skip_automation_waiting", { conversationId: conv.id, contactId, contexts: activeCtxs.length }, { contexts: activeCtxs.length });
       return null;
     }
   } catch (e) {
@@ -328,6 +387,8 @@ export async function ensureInboundAiAttendance(args: {
   conversationId: string;
   contactId: string;
   userMessage?: string | null;
+  /** Mensagem recebida que originou a chamada (motivo de skip gravado com ela). */
+  messageId?: string | null;
 }): Promise<string | null> {
   try {
     if (!(await isAiAttendanceEnabled())) {
@@ -341,6 +402,7 @@ export async function ensureInboundAiAttendance(args: {
       contactId: args.contactId,
       assignedToId: null,
       userMessage: args.userMessage,
+      inboundMessageId: args.messageId ?? null,
     });
   } catch (e) {
     log.error({ err: e }, "[ai-v2] ensureInboundAiAttendance failed");

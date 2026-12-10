@@ -255,6 +255,16 @@ export const CONTACT_DATA_REGISTRY: readonly RegistryEntry[] = [
     note: "ai_agent_messages cai em cascata com o run.",
   },
   {
+    table: "ai_inbound_skips",
+    origin: "prisma",
+    category: "sem_fk",
+    keys: { contactId: "sem_fk", conversationId: "sem_fk" },
+    dataClass: "operacional",
+    deletion: "nao_alcanca",
+    retention: { column: "createdAt", days: 90, status: "declarado" },
+    note: "Só códigos e ids; nunca texto de cliente.",
+  },
+  {
     table: "ai_agent_survey_responses",
     origin: "prisma",
     category: "sem_fk",

@@ -7554,3 +7554,21 @@ model WebchatConversationRef {
   @@index([organizationId, ref])
   @@map("webchat_conversation_refs")
 }
+
+/// Motivo estruturado de toda mensagem recebida que NÃO gerou turno de IA.
+/// Só códigos e ids (nunca texto de cliente). Gravação best-effort.
+model AiInboundSkip {
+  id             String   @id @default(cuid())
+  organizationId String
+  conversationId String
+  contactId      String?
+  messageId      String?
+  reason         String
+  detail         Json?
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([conversationId])
+  @@index([createdAt])
+  @@map("ai_inbound_skips")
+}

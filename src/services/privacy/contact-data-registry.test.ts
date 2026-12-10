@@ -158,10 +158,10 @@ describe("(a) coerência interna do registro", () => {
     expect(bad).toEqual([]);
   });
 
-  it("cobre as 15 sem FK, as 14 com dado de contato sem chave e os 10 backups de produção", () => {
+  it("cobre as 16 sem FK, as 14 com dado de contato sem chave e os 10 backups de produção", () => {
     const by = (c: string) => CONTACT_DATA_REGISTRY.filter((e) => e.category === c).map((e) => e.table);
     const semFk = CONTACT_DATA_REGISTRY.filter((e) => Object.values(e.keys).includes("sem_fk")).map((e) => e.table);
-    expect(semFk).toHaveLength(15);
+    expect(semFk).toHaveLength(16);
     expect(by("pii_sem_chave")).toHaveLength(14);
     expect(by("backup")).toHaveLength(10);
   });

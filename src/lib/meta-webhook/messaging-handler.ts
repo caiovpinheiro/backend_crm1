@@ -14,6 +14,7 @@
  * `processMessagingWebhookPayload` (via `processStoredMetaWebhookEvent`).
  * Nada de Graph/Prisma pesado no processo da API.
  */
+import { recordAiInboundSkip } from "@/services/ai-v2/inbound-skip";
 import { createHash } from "node:crypto";
 
 import { NextResponse } from "next/server";
@@ -680,11 +681,20 @@ async function processEvent(
 
   if (content?.trim()) {
     void onInboundMessageForAi({
+      organizationId: hit.organizationId,
       conversationId: conversation.id,
       contactId: contact.id,
       messageId: msgCreated.id,
       userMessage: content,
       channel: "messaging",
+    });
+  } else {
+    recordAiInboundSkip({
+      organizationId: hit.organizationId,
+      conversationId: conversation.id,
+      contactId: contact.id,
+      messageId: msgCreated.id,
+      reason: "no_text",
     });
   }
 }

@@ -114,8 +114,13 @@ const mocks = vi.hoisted(() => {
     retired: vi.fn(() => false),
     pickAgent: vi.fn((agents: Array<{ id: string }>, _channelId: string | null, _phone: string | null): { id: string } | null => agents[0] ?? null),
     distribute: vi.fn(async () => undefined),
+    baseConvFind: vi.fn(async (): Promise<unknown> => ({ organizationId: "org-1", assignedTo: null })),
+    recordSkip: vi.fn(),
   };
 });
+
+vi.mock("@/lib/prisma-base", () => ({ prismaBase: { conversation: { findUnique: mocks.baseConvFind } } }));
+vi.mock("@/services/ai-v2/inbound-skip", () => ({ recordAiInboundSkip: mocks.recordSkip }));
 
 vi.mock("@/lib/org-settings", () => ({ getOrgSetting: mocks.orgSetting }));
 vi.mock("@/lib/prisma", () => ({
@@ -582,5 +587,83 @@ describe("1º atendimento: entry.firstAttendanceOwnership", () => {
     mocks.convFindUnique.mockResolvedValue(conv({ assignedToId: "h-1", assignedTo: { type: "HUMAN" }, hasHumanReply: true }));
     expect(await run()).toBeNull();
     expect(mocks.tx.conversation.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("motivo gravado em ai_inbound_skips", () => {
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.state.db = freshDb();
+    mocks.aiEnabled.mockResolvedValue(true);
+    mocks.orgSetting.mockResolvedValue(null);
+    mocks.idleInbound.mockResolvedValue(false);
+    mocks.allowed.mockResolvedValue(true);
+    mocks.keepHuman.mockResolvedValue(null);
+    mocks.handedOff.mockResolvedValue(false);
+    mocks.assignedHere.mockResolvedValue(false);
+    mocks.activeContexts.mockResolvedValue([]);
+    mocks.retired.mockReturnValue(false);
+    mocks.convFindUnique.mockResolvedValue(conv());
+    mocks.pendingFindFirst.mockResolvedValue(null);
+    mocks.baseConvFind.mockResolvedValue({ organizationId: "org-1", assignedTo: null });
+  });
+
+  it("pelo caminho de mensagem recebida (messageId): grava allowlist com a mensagem", async () => {
+    mocks.allowed.mockResolvedValue(false);
+    await ensureInboundAiAttendance({ conversationId: "conv-1", contactId: "ct-1", messageId: "m-1" });
+    await flush();
+    expect(mocks.recordSkip).toHaveBeenCalledTimes(1);
+    expect(mocks.recordSkip).toHaveBeenCalledWith(expect.objectContaining({
+      organizationId: "org-1", conversationId: "conv-1", contactId: "ct-1", messageId: "m-1", reason: "first_attendance_skip_allowlist",
+    }));
+  });
+
+  it("sem messageId (distribuição/engine chamam direto): não grava", async () => {
+    mocks.allowed.mockResolvedValue(false);
+    await tryAssignFirstAttendanceAi({ conversationId: "conv-1", contactId: "ct-1" });
+    await flush();
+    expect(mocks.recordSkip).not.toHaveBeenCalled();
+  });
+
+  it("conversa que já é da IA: não grava", async () => {
+    mocks.allowed.mockResolvedValue(false);
+    mocks.baseConvFind.mockResolvedValue({ organizationId: "org-1", assignedTo: { type: "AI" } });
+    await ensureInboundAiAttendance({ conversationId: "conv-1", contactId: "ct-1", messageId: "m-1" });
+    await flush();
+    expect(mocks.recordSkip).not.toHaveBeenCalled();
+  });
+
+  it("conversa atribuída a pessoa: 0 linhas mesmo com allowlist/idle bloqueando", async () => {
+    mocks.baseConvFind.mockResolvedValue({ organizationId: "org-1", assignedTo: { type: "HUMAN" } });
+    mocks.allowed.mockResolvedValue(false);
+    await ensureInboundAiAttendance({ conversationId: "conv-1", contactId: "ct-1", messageId: "m-1" });
+    mocks.allowed.mockResolvedValue(true);
+    mocks.idleInbound.mockResolvedValue(true);
+    await ensureInboundAiAttendance({ conversationId: "conv-1", contactId: "ct-1", messageId: "m-2" });
+    await flush();
+    expect(mocks.recordSkip).not.toHaveBeenCalled();
+  });
+
+  it("desvios esperados de conversa com pessoa não gravam", async () => {
+    mocks.convFindUnique.mockResolvedValue(conv({ assignedToId: "h-1", assignedTo: { type: "HUMAN" }, hasHumanReply: true }));
+    await ensureInboundAiAttendance({ conversationId: "conv-1", contactId: "ct-1", messageId: "m-1" });
+    mocks.convFindUnique.mockResolvedValue(conv());
+    mocks.handedOff.mockResolvedValue(true);
+    await ensureInboundAiAttendance({ conversationId: "conv-1", contactId: "ct-1", messageId: "m-2" });
+    mocks.handedOff.mockResolvedValue(false);
+    mocks.pendingFindFirst.mockResolvedValue({ id: "p", triggerSource: "AI_AGENT" });
+    await ensureInboundAiAttendance({ conversationId: "conv-1", contactId: "ct-1", messageId: "m-3" });
+    await flush();
+    expect(mocks.recordSkip).not.toHaveBeenCalled();
+  });
+
+  it("fluxo aguardando resposta grava com a contagem de contextos", async () => {
+    mocks.activeContexts.mockResolvedValue([{ id: "x" }]);
+    await ensureInboundAiAttendance({ conversationId: "conv-1", contactId: "ct-1", messageId: "m-1" });
+    await flush();
+    expect(mocks.recordSkip).toHaveBeenCalledWith(expect.objectContaining({
+      messageId: "m-1", reason: "first_attendance_skip_automation_waiting", detail: { contexts: 1 },
+    }));
   });
 });

@@ -18,6 +18,7 @@
  *   DB_RETENTION_AI_RUNS_DAYS           (120)  — AIAgentMessage cai por cascade
  *   DB_RETENTION_AUTOMATION_LOGS_DAYS   (120)
  *   DB_RETENTION_DISTRIBUTION_LOGS_DAYS (120)
+ *   DB_RETENTION_AI_INBOUND_SKIPS_DAYS (90)
  *
  * meta_webhook_events depende de dois índices (migration
  * 20261003120000_meta_webhook_retention_indexes — criar com CONCURRENTLY
@@ -95,6 +96,15 @@ export function retentionTargets(): RetentionTarget[] {
       table: "ai_agent_runs",
       column: "createdAt",
       days: envDays("DB_RETENTION_AI_RUNS_DAYS", 120),
+    },
+    {
+      // Só códigos e ids (nunca texto de cliente); sem valor de auditoria
+      // depois do diagnóstico da entrada de IA.
+      key: "ai_inbound_skips",
+      table: "ai_inbound_skips",
+      column: "createdAt",
+      days: envDays("DB_RETENTION_AI_INBOUND_SKIPS_DAYS", 90),
+      requiresIndexOn: [["ai_inbound_skips", "createdAt"]],
     },
     {
       key: "automation_logs",
