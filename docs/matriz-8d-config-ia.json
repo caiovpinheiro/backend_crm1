@@ -474,7 +474,9 @@
     "src/services/ai-v2/__tests__/agents-publish.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
-    "src/services/ai-v2/__tests__/publish-guard.test.ts"
+    "src/services/ai-v2/__tests__/publish-guard.test.ts",
+    "src/services/coverage/config.test.ts",
+    "src/services/coverage/rules.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -3890,6 +3892,7 @@
     "src/services/ai-v2/reset.ts",
     "src/services/ai-v2/rules.ts",
     "src/services/ai-v2/test-logs.ts",
+    "src/services/coverage/rules.ts",
     "src/lib/ai-v2/config.ts#funcoes-auxiliares"
    ],
    "papeis": [
@@ -3935,6 +3938,8 @@
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts",
+    "src/services/coverage/config.test.ts",
+    "src/services/coverage/rules.test.ts",
     "src/services/distribution/__tests__/leads-department-rules.test.ts",
     "src/services/distribution/__tests__/leads-engine.test.ts"
    ],
@@ -3982,6 +3987,8 @@
     "src/services/ai-v2/test-turn.ts",
     "src/services/ai/automation-copilot.ts",
     "src/services/automation-executor.ts",
+    "src/services/coverage/config.ts",
+    "src/services/coverage/rules.ts",
     "src/services/distribution/leads/department-rules-service.ts",
     "src/services/distribution/leads/engine.ts",
     "src/services/distribution/leads/participants.ts",
@@ -4032,6 +4039,8 @@
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts",
+    "src/services/coverage/config.test.ts",
+    "src/services/coverage/rules.test.ts",
     "src/services/distribution/__tests__/leads-engine.test.ts"
    ],
    "1_existencia": {
@@ -4185,6 +4194,8 @@
     "src/services/ai-v2/llm.ts",
     "src/services/ai-v2/reply-ending.ts",
     "src/services/ai-v2/rules.ts",
+    "src/services/coverage/config.ts",
+    "src/services/coverage/rules.ts",
     "src/services/distribution/human-window.ts",
     "src/services/distribution/leads/department-rules-service.ts",
     "src/services/distribution/leads/department-rules.ts"
@@ -4214,6 +4225,8 @@
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts",
+    "src/services/coverage/config.test.ts",
+    "src/services/coverage/rules.test.ts",
     "src/services/distribution/__tests__/leads-department-rules.test.ts",
     "src/services/distribution/__tests__/leads-engine.test.ts"
    ],
@@ -4469,7 +4482,8 @@
     "src/services/ai-v2/__tests__/rules.test.ts",
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
-    "src/services/ai-v2/__tests__/unit.test.ts"
+    "src/services/ai-v2/__tests__/unit.test.ts",
+    "src/services/coverage/rules.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -4550,6 +4564,7 @@
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts",
+    "src/services/coverage/rules.test.ts",
     "src/services/privacy/contact-data-registry.test.ts"
    ],
    "1_existencia": {
@@ -6269,7 +6284,8 @@
    "leitores": [
     "src/services/ai-v2/diagnose.ts",
     "src/services/ai-v2/engine.ts",
-    "src/services/ai-v2/limits.ts"
+    "src/services/ai-v2/limits.ts",
+    "src/services/coverage/rules.ts"
    ],
    "papeis": [
     "decisao",
@@ -6292,7 +6308,9 @@
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts",
-    "src/services/ai-v2/__tests__/voice.test.ts"
+    "src/services/ai-v2/__tests__/voice.test.ts",
+    "src/services/coverage/config.test.ts",
+    "src/services/coverage/rules.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -6304,7 +6322,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/engine.ts, src/services/ai-v2/limits.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/engine.ts, src/services/ai-v2/limits.ts, src/services/coverage/rules.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -10951,6 +10969,7 @@
     "src/services/ai-v2/__tests__/session-fixes.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts",
+    "src/services/coverage/rules.test.ts",
     "src/workers/baileys/baileys-manager.test.ts",
     "src/workers/baileys/baileys-session.test.ts",
     "src/workers/baileys/reconnect-policy.test.ts"
@@ -17234,6 +17253,7 @@
     "src/services/ai/__tests__/send-agent-message-webchat.test.ts",
     "src/services/ai/__tests__/turn-manager.test.ts",
     "src/services/calls.webhook.test.ts",
+    "src/services/coverage/rules.test.ts",
     "src/services/db-retention.test.ts",
     "src/services/deal-stage-snapshot-sweeper.test.ts",
     "src/services/distribution/__tests__/automation-ignores-kill-switch.test.ts",
@@ -17320,6 +17340,7 @@
     "src/services/ai-v2/__tests__/test-turn.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts",
     "src/services/ai-v2/__tests__/whatsapp-format.test.ts",
+    "src/services/coverage/rules.test.ts",
     "src/services/privacy/contact-data-registry.test.ts"
    ],
    "1_existencia": {

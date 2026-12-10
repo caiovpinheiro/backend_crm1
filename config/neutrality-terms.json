@@ -5,6 +5,7 @@
     "src/lib/ai-v2",
     "src/services/ai",
     "src/services/distribution",
+    "src/services/coverage",
     "src/services/automation-*.ts",
     "src/services/automations.ts",
     "src/lib/automation-*.ts",
