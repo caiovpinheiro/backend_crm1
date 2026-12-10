@@ -8,5 +8,10 @@
     "banco",
     "estado"
   ],
-  "allowedDifferences": []
+  "allowedDifferences": [
+    {
+      "path": "facts.source",
+      "reason": "E1.1/E1.4: o rótulo de produção ou teste passa a ser gravado também com a IA da organização desligada; mesma diferença declarada em expected-diffs.json."
+    }
+  ]
 }

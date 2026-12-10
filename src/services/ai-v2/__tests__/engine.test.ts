@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   continueAutomation: vi.fn(async () => undefined),
   costCap: vi.fn(async (): Promise<{ allowed: boolean; reason?: string }> => ({ allowed: true })),
   enrichMedia: vi.fn(async (args: { userMessage: string }): Promise<{ userMessage: string; understood: number; failed: number }> => ({ userMessage: args.userMessage, understood: 0, failed: 0 })),
+  versionFindFirst: vi.fn(async (_args?: unknown): Promise<{ id?: string; versionNumber: number } | null> => null),
 }));
 
 const agendaStoreMocks = vi.hoisted(() => ({ cancelOpenScheduledSends: vi.fn(async () => 0) }));
@@ -57,6 +58,7 @@ vi.mock("../sent-materials", async (importOriginal) => ({
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     aIAgentConfig: { findUnique: mocks.prismaAIAgentFindUnique },
+    aIAgentConfigVersion: { findFirst: mocks.versionFindFirst },
     conversation: { findUnique: mocks.prismaConversationFindUnique, updateMany: mocks.conversationUpdateMany },
     distributionPending: { findFirst: mocks.pendingFindFirst },
     aISimpleConversationState: { updateMany: mocks.stateUpdateMany },
@@ -4046,5 +4048,181 @@ describe("rastro da consulta repetida", () => {
     expect(describeToolCall({ toolName: "search_products", args: { query: "Ciências Contábeis" }, result: replay }))
       .toBe('search_products "Ciências Contábeis" → Ciências Contábeis (repetida: resultado da chamada anterior)');
     expect(describeToolCall({ toolName: "search_products", args: { query: "x" }, result: { total: 0, products: [] } })).toBe('search_products "x" → nada encontrado');
+  });
+});
+
+describe("linhagem do turno (E1.1)", () => {
+  type FindFirstArgs = { where: Record<string, unknown>; select: Record<string, unknown> };
+  // Versões publicadas por agente: a igualdade da configuração é a que o banco
+  // faria (jsonb); aqui, comparação do JSON.
+  const published: Record<string, Array<{ id: string; versionNumber: number; config: unknown }>> = {};
+  const captured: Array<Record<string, unknown>> = [];
+
+  const llmReply = (reply: string) => ({
+    output: {
+      reply,
+      confirmed: null,
+      handoff: false,
+      concluded: false,
+      outOfScope: false,
+      sentiment: "neutral",
+      collected: {},
+      reason: "Respondeu",
+      actions: [],
+    } satisfies V2LLMOutput,
+    inputTokens: 10,
+    outputTokens: 5,
+    latencyMs: 100,
+    toolCalls: [],
+    governorStats: { totalCalls: 0, replays: 0, denials: 0, limitHit: false },
+  });
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    for (const k of Object.keys(published)) delete published[k];
+    captured.length = 0;
+    const { takeV2Facts } = await import("../trace");
+    mocks.logTurn.mockImplementation(async () => {
+      captured.push(takeV2Facts() ?? {});
+    });
+    mocks.versionFindFirst.mockImplementation(async (raw?: unknown) => {
+      const args = raw as FindFirstArgs;
+      const rows = [...(published[String(args.where.agentId)] ?? [])]
+        .filter((v) => args.where.organizationId === "org-1")
+        .sort((a, b) => b.versionNumber - a.versionNumber);
+      if (!args.select.id) return rows[0] ? { versionNumber: rows[0].versionNumber } : null;
+      const gte = (args.where.versionNumber as { gte: number }).gte;
+      const want = JSON.stringify((args.where.config as { equals: unknown }).equals);
+      const hit = rows.find((v) => v.versionNumber >= gte && JSON.stringify(v.config) === want);
+      return hit ? { id: hit.id, versionNumber: hit.versionNumber } : null;
+    });
+    mocks.resolveAgent.mockResolvedValue({ userId: "user-1", agentConfigId: "agent-1", wasAssigned: false });
+    mocks.prismaConversationFindUnique.mockResolvedValue({ contactId: "contact-1", organizationId: "org-1" });
+    mocks.loadBridge.mockResolvedValue({ variables: {} });
+    mocks.mapBridgeVars.mockReturnValue({});
+    mocks.executeActions.mockResolvedValue({ results: [], anyHandoff: false, anyClose: false });
+    mocks.sendText.mockResolvedValue({ sent: true });
+    mocks.simpleHandoff.mockResolvedValue(undefined);
+    mocks.upsertState.mockResolvedValue(undefined);
+    mocks.attendanceEnabled.mockResolvedValue(true);
+    mocks.findInherited.mockResolvedValue(null);
+    mocks.writeSummary.mockResolvedValue(null);
+    mocks.loadPriorSummary.mockResolvedValue(null);
+    mocks.appliedRules.mockResolvedValue(new Set());
+    mocks.updateRunningSummary.mockResolvedValue(null);
+    mocks.messageFindMany.mockResolvedValue([]);
+    mocks.loadContext.mockResolvedValue({ contact: { name: "Pessoa" }, deals: [{ id: "deal-1" }], selectedDeal: { id: "deal-1" }, dealId: "deal-1" });
+  });
+
+  const run = async (text: string) => {
+    const { processV2Turn } = await import("../engine");
+    return processV2Turn({ conversationId: "conv-1", channel: "meta", userMessage: text });
+  };
+
+  it("conversa antiga: a versão gravada é a carregada no turno, não a do estado; o campo antigo continua", async () => {
+    const config = baseConfig({ tone: "Versão 7" } as Partial<V2AgentConfig>);
+    published["agent-1"] = [
+      { id: "ver-1-6", versionNumber: 6, config: baseConfig({ tone: "Versão 6" } as Partial<V2AgentConfig>) },
+      { id: "ver-1-7", versionNumber: 7, config },
+    ];
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true, organizationId: "org-1" });
+    // Estado de meses atrás, com o identificador antigo gravado.
+    mocks.getState.mockResolvedValue({ ...makeState("active"), versionId: "identificador-antigo" });
+    mocks.callLLM.mockResolvedValue(llmReply("Claro, posso ajudar."));
+
+    await run("tenho uma dúvida");
+
+    const facts = captured.at(-1)!;
+    expect(facts.loadedVersion).toEqual({
+      schemaVersion: 1,
+      agentId: "agent-1",
+      versionId: "ver-1-7",
+      versionNumber: 7,
+      match: "exact",
+      latestVersionNumber: 7,
+      basis: "loaded_in_turn",
+    });
+    expect(facts.source).toBe("production");
+    // O campo antigo não muda (quem já o lê continua lendo o mesmo).
+    expect(mocks.logTurn.mock.calls.at(-1)![0].versionId).toBe("identificador-antigo");
+  });
+
+  it("transferência entre agentes: o turno do agente que recebeu leva a versão dele, não a de quem passou", async () => {
+    const configA = baseConfig({ name: "Agente A" } as Partial<V2AgentConfig>);
+    const configB = baseConfig({ name: "Agente B" } as Partial<V2AgentConfig>);
+    published["agent-a"] = [{ id: "ver-a-12", versionNumber: 12, config: configA }];
+    published["agent-b"] = [{ id: "ver-b-3", versionNumber: 3, config: configB }];
+    mocks.resolveAgent.mockResolvedValue({ userId: "user-b", agentConfigId: "agent-b", wasAssigned: false });
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-b", simpleConfig: configB, active: true, organizationId: "org-1" });
+    // O estado da conversa ainda carrega o agente A e o identificador dele.
+    mocks.getState.mockResolvedValue({ ...makeState("active"), agentId: "agent-a", versionId: "agent-a" });
+    mocks.callLLM.mockResolvedValue(llmReply("Oi, sou eu quem continua."));
+
+    await run("continuando");
+
+    const facts = captured.at(-1)!;
+    expect(facts.loadedVersion).toMatchObject({ agentId: "agent-b", versionId: "ver-b-3", versionNumber: 3, match: "exact" });
+    // A comparação foi feita com a configuração que o turno carregou (a de B).
+    const hitQuery = mocks.versionFindFirst.mock.calls.map((c) => c[0] as FindFirstArgs).find((a) => a.select.id);
+    expect(hitQuery?.where.agentId).toBe("agent-b");
+    expect((hitQuery?.where.config as { equals: unknown }).equals).toBe(configB);
+  });
+
+  it("ticket novo que herda a janela pós-encerramento continua com a versão carregada no turno", async () => {
+    const config = baseConfig();
+    published["agent-1"] = [{ id: "ver-1-2", versionNumber: 2, config }];
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true, organizationId: "org-1" });
+    mocks.getState.mockResolvedValue(null);
+    mocks.findInherited.mockResolvedValue({ ...makeState("closed", "ninguem"), versionId: "agent-1", postCloseWindowEndAt: new Date(Date.now() + 3_600_000) });
+    mocks.upsertState.mockImplementation(async (a: Record<string, unknown>) => ({ ...makeState(String(a.stage ?? "closed"), String(a.owner ?? "ninguem")), versionId: a.versionId }));
+    mocks.callLLM.mockResolvedValue(llmReply("Posso ajudar em mais alguma coisa?"));
+
+    await run("oi de novo");
+
+    expect(captured.at(-1)!.loadedVersion).toMatchObject({ agentId: "agent-1", versionId: "ver-1-2", match: "exact" });
+  });
+
+  it("configuração escrita fora da publicação: registra que não casa e o turno segue igual", async () => {
+    const config = baseConfig({ tone: "Editado direto no banco" } as Partial<V2AgentConfig>);
+    published["agent-1"] = [{ id: "ver-1-4", versionNumber: 4, config: baseConfig() }];
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true, organizationId: "org-1" });
+    mocks.getState.mockResolvedValue(makeState("active"));
+    mocks.callLLM.mockResolvedValue(llmReply("Resposta do turno."));
+
+    const result = await run("pergunta");
+
+    expect(captured.at(-1)!.loadedVersion).toMatchObject({ versionId: null, match: "mismatch", latestVersionNumber: 4 });
+    expect(result.sentReply).toBe("Resposta do turno.");
+  });
+
+  it("falha na consulta das versões não derruba o turno", async () => {
+    const config = baseConfig();
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true, organizationId: "org-1" });
+    mocks.versionFindFirst.mockRejectedValue(new Error("banco fora"));
+    mocks.getState.mockResolvedValue(makeState("active"));
+    mocks.callLLM.mockResolvedValue(llmReply("Resposta mesmo assim."));
+
+    const result = await run("pergunta");
+
+    expect(captured.at(-1)!.loadedVersion).toMatchObject({ match: "lookup_failed", basis: "loaded_in_turn" });
+    expect(result.sentReply).toBe("Resposta mesmo assim.");
+  });
+
+  it("turno encerrado antes de responder (número fora da lista de teste) também sai com rótulo e versão", async () => {
+    const config = baseConfig({ allowedPhoneNumbers: ["5500000000001"] } as Partial<V2AgentConfig>);
+    published["agent-1"] = [{ id: "ver-1-1", versionNumber: 1, config }];
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true, organizationId: "org-1" });
+    mocks.prismaConversationFindUnique.mockImplementation(async (args: { select?: Record<string, unknown> }) => {
+      if (args?.select?.assignedTo) return { organizationId: "org-1", assignedTo: { aiAgentConfig: { id: "agent-1" } } };
+      if (args?.select?.contact) return { contact: { phone: "5500000000999" } };
+      return { contactId: "contact-1", organizationId: "org-1" };
+    });
+
+    const result = await run("oi");
+
+    expect(result.error).toBe("Phone number not in allowed test list");
+    const facts = captured.at(-1)!;
+    expect(facts.source).toBe("test");
+    expect(facts.loadedVersion).toMatchObject({ versionId: "ver-1-1", match: "exact" });
   });
 });
