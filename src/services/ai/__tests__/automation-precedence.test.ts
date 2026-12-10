@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   resolveAgent: vi.fn(),
   idleSkip: vi.fn(),
   allowed: vi.fn(),
+  gate: vi.fn(),
+  convFind: vi.fn(),
 }));
 
 vi.mock("@/lib/logger", () => ({
@@ -17,11 +19,24 @@ vi.mock("@/lib/prisma-base", () => ({
     organizationSetting: { findFirst: mocks.settingFindFirst },
     automationStep: { findMany: mocks.stepFindMany },
     aIAgentConfig: { findUnique: mocks.agentConfigFind },
+    conversation: { findUnique: mocks.convFind },
   },
 }));
 vi.mock("@/services/ai-v2/agent-resolver", () => ({ resolveV2AgentForConversation: mocks.resolveAgent }));
 vi.mock("@/services/ai/idle-inbound", () => ({ shouldSkipNewAiForIdleInbound: mocks.idleSkip }));
-vi.mock("@/services/ai/phone-allowlist", () => ({ isContactAllowedForAi: mocks.allowed }));
+vi.mock("@/services/ai/phone-allowlist", () => ({
+  isContactAllowedForAi: mocks.allowed,
+  normalizePhoneDigits: (raw: string | null | undefined) => {
+    let d = String(raw ?? "").replace(/\D/g, "");
+    if (d.startsWith("55") && d.length >= 12) d = d.slice(2);
+    return d;
+  },
+  phoneMatchesAllowlist: (phone: string | null | undefined, allow: Set<string>) => {
+    const n = String(phone ?? "").replace(/\D/g, "");
+    return [...allow].some((p) => n === p || n.endsWith(p));
+  },
+}));
+vi.mock("@/services/ai/attendance-gate", () => ({ isAiAttendanceEnabled: mocks.gate }));
 
 import {
   AUTOMATION_PRECEDENCE_KEY,
@@ -42,6 +57,8 @@ beforeEach(() => {
   mocks.resolveAgent.mockResolvedValue({ userId: "u", agentConfigId: "a", wasAssigned: false });
   mocks.idleSkip.mockResolvedValue(false);
   mocks.allowed.mockResolvedValue(true);
+  mocks.gate.mockResolvedValue(true);
+  mocks.convFind.mockResolvedValue({ contact: { phone: "5511999990000" } });
   mocks.agentConfigFind.mockResolvedValue({ simpleConfig: { name: "x", autonomyMode: "auto" } });
 });
 
@@ -74,24 +91,62 @@ describe("política de precedência", () => {
     expect(await readAutomationPrecedence("org-1")).toBe("both");
   });
 
-  it("hasImmediateSend: só envio alcançável de imediato", () => {
-    expect(hasImmediateSend(["send_whatsapp_message"])).toBe(true);
-    expect(hasImmediateSend(["add_tag", "move_stage", "send_whatsapp_template"])).toBe(true);
-    expect(hasImmediateSend(["business_hours", "send_whatsapp_message"])).toBe(false);
-    expect(hasImmediateSend(["condition", "send_whatsapp_message"])).toBe(false);
-    expect(hasImmediateSend(["delay", "send_whatsapp_message"])).toBe(false);
-    expect(hasImmediateSend(["wait_for_reply", "send_whatsapp_message"])).toBe(false);
-    expect(hasImmediateSend(["add_tag", "goto", "send_whatsapp_message"])).toBe(false);
-    expect(hasImmediateSend(["tipo_desconhecido", "send_whatsapp_message"])).toBe(false);
-    expect(hasImmediateSend(["add_tag", "webhook"])).toBe(false);
+  const st = (id: string, type: string, config: Record<string, unknown> = {}) => ({ id, type, config });
+  const SEND = "send_whatsapp_message";
+
+  it("hasImmediateSend: só envio alcançável de imediato (sem arestas, ordem do array)", () => {
+    expect(hasImmediateSend([st("a", SEND)])).toBe(true);
+    expect(hasImmediateSend([st("a", "add_tag"), st("b", "send_whatsapp_template")])).toBe(true);
+    for (const t of ["business_hours", "condition", "delay", "wait_for_reply", "goto", "tipo_desconhecido"]) {
+      expect(hasImmediateSend([st("a", t), st("b", SEND)])).toBe(false);
+    }
+    expect(hasImmediateSend([st("a", "add_tag"), st("b", "webhook")])).toBe(false);
     expect(hasImmediateSend([])).toBe(false);
   });
 
+  it("hasImmediateSend: segue nextStepId como o executor (ordem de criação do canvas)", () => {
+    // add_tag(pos0) -> condition(pos2) -> send(pos1): passa pela condição
+    expect(
+      hasImmediateSend([
+        st("a", "add_tag", { nextStepId: "c" }),
+        st("s", SEND),
+        st("c", "condition", { nextStepId: "s" }),
+      ]),
+    ).toBe(false);
+    // ordem do array tem condição no meio, mas a aresta pula direto ao envio
+    expect(
+      hasImmediateSend([
+        st("a", "add_tag", { nextStepId: "s" }),
+        st("c", "condition"),
+        st("s", SEND),
+      ]),
+    ).toBe(true);
+    // __none__, destino inexistente e __hasExplicitEdges sem próximo encerram
+    expect(hasImmediateSend([st("a", "add_tag", { nextStepId: "__none__" }), st("s", SEND)])).toBe(false);
+    expect(hasImmediateSend([st("a", "add_tag", { nextStepId: "apagado" }), st("s", SEND)])).toBe(false);
+    expect(hasImmediateSend([st("a", "add_tag", { __hasExplicitEdges: true }), st("s", SEND)])).toBe(false);
+    // ciclo de passagem não trava
+    expect(hasImmediateSend([st("a", "add_tag", { nextStepId: "b" }), st("b", "add_tag", { nextStepId: "a" })])).toBe(false);
+  });
+
+  it("hasImmediateSend: passos que abortam por padrão não são passagem", () => {
+    const s = st("s", SEND);
+    expect(hasImmediateSend([st("m", "move_stage", { stageId: "x" }), s])).toBe(false);
+    expect(hasImmediateSend([st("m", "move_to_stage", { stageId: "x", continueIfNoDeal: true }), s])).toBe(true);
+    expect(hasImmediateSend([st("m", "move_stage", { continueIfNoDeal: true }), s])).toBe(false);
+    expect(hasImmediateSend([st("u", "update_field", { entity: "deal", field: "title" }), s])).toBe(false);
+    expect(hasImmediateSend([st("u", "update_field", { entity: "contact", field: "name" }), s])).toBe(true);
+    expect(hasImmediateSend([st("u", "update_field", { field: "name" }), s])).toBe(true);
+    expect(hasImmediateSend([st("u", "update_field", { entity: "contact" }), s])).toBe(false);
+    expect(hasImmediateSend([st("c", "create_activity", { title: "t" }), s])).toBe(false);
+    expect(hasImmediateSend([st("c", "create_activity", { title: "t", userId: "u1" }), s])).toBe(true);
+  });
+
   it("automationSendsMessage lê passos em ordem de posição; erro = não", async () => {
-    mocks.stepFindMany.mockResolvedValue([{ type: "add_tag" }, { type: "send_whatsapp_message" }]);
+    mocks.stepFindMany.mockResolvedValue([st("a", "add_tag"), st("b", "send_whatsapp_message")]);
     expect(await automationSendsMessage("a1")).toBe(true);
     expect(mocks.stepFindMany.mock.calls[0][0].orderBy).toEqual({ position: "asc" });
-    mocks.stepFindMany.mockResolvedValue([{ type: "business_hours" }, { type: "send_whatsapp_message" }]);
+    mocks.stepFindMany.mockResolvedValue([st("a", "business_hours"), st("b", "send_whatsapp_message")]);
     expect(await automationSendsMessage("a1")).toBe(false);
     mocks.stepFindMany.mockResolvedValue([]);
     expect(await automationSendsMessage("a1")).toBe(false);
@@ -116,6 +171,18 @@ describe("aiWillAnswerInbound", () => {
     mocks.agentConfigFind.mockResolvedValueOnce(null);
     expect(await aiWillAnswerInbound(input)).toBe(false);
     mocks.agentConfigFind.mockRejectedValueOnce(new Error("falha simulada"));
+    expect(await aiWillAnswerInbound(input)).toBe(false);
+  });
+  it("kill switch ai.newAttendanceEnabled desligado: false", async () => {
+    mocks.gate.mockResolvedValueOnce(false);
+    expect(await aiWillAnswerInbound(input)).toBe(false);
+  });
+  it("lista de números de teste do agente: só responde a número da lista", async () => {
+    mocks.agentConfigFind.mockResolvedValue({ simpleConfig: { autonomyMode: "auto", allowedPhoneNumbers: ["11988887777"] } });
+    expect(await aiWillAnswerInbound(input)).toBe(false);
+    mocks.convFind.mockResolvedValue({ contact: { phone: "5511988887777" } });
+    expect(await aiWillAnswerInbound(input)).toBe(true);
+    mocks.convFind.mockResolvedValue({ contact: { phone: null } });
     expect(await aiWillAnswerInbound(input)).toBe(false);
   });
   it("ocioso, fora da lista, sem agente, só aviso de fila ou erro: false", async () => {

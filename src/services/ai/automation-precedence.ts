@@ -10,8 +10,9 @@
  *  - `both`             : padrão. Nada muda.
  *  - `ai_first`         : havendo agente de IA que vai responder a esta mensagem,
  *                         automações `message_received` que ENVIAM mensagem ao
- *                         cliente não disparam. As que só etiquetam/movem/atribuem
- *                         seguem. Sem IA elegível, tudo dispara como no padrão.
+ *                         cliente não disparam, e a automação inteira é suprimida
+ *                         (inclusive etiqueta/etapa/webhook que ela faria). As que só
+ *                         etiquetam/movem/atribuem seguem. Sem IA elegível, tudo dispara como no padrão.
  *  - `automation_first` : se uma automação `message_received` com envio ENTREGUE (ver
  *                         `automationWouldDeliverInConversation`) disparou, a
  *                         IA não abre turno para esta mensagem e o motivo fica em
@@ -99,6 +100,7 @@ export async function readAutomationPrecedence(organizationId: string | null | u
  * Só atravessando estes um envio conta como "imediato". Qualquer outro tipo
  * (condição, horário, atraso, espera, ramificação, transferência, desvio...) encerra a
  * busca: dali em diante o envio não é garantido nesta mensagem.
+ * Alguns abortam o fluxo por padrão; ver `passThroughNeverAborts`.
  */
 export const IMMEDIATE_PASS_THROUGH_STEP_TYPES: readonly string[] = [
   "add_tag",
@@ -112,15 +114,68 @@ export const IMMEDIATE_PASS_THROUGH_STEP_TYPES: readonly string[] = [
   "move_to_stage",
 ];
 
+export type PrecedenceStep = { id: string; type: string; config?: unknown };
+
+function cfgOf(step: PrecedenceStep): Record<string, unknown> {
+  const c = step.config;
+  return c !== null && typeof c === "object" && !Array.isArray(c) ? (c as Record<string, unknown>) : {};
+}
+
+function nonEmptyString(v: unknown): boolean {
+  return typeof v === "string" && v.trim() !== "";
+}
+
 /**
- * Dada a lista de tipos de passo em ordem de posição: o PRIMEIRO passo que não é
- * de passagem é de envio? Envio atrás de condição, horário, atraso ou espera não conta
- * (a automação pode disparar e não enviar nada; calar a IA deixaria o cliente sem resposta).
+ * O passo de passagem, com esta configuração, segue adiante mesmo sem negócio/usuário?
+ * Espelha os `throw` do executor: `move_stage` sem negócio aborta salvo `continueIfNoDeal`;
+ * `update_field` de negócio sem negócio aborta (campo de contato não); `create_activity`
+ * sem usuário definido depende de achar outro usuário. Dúvida = não conta (a IA responde).
  */
-export function hasImmediateSend(stepTypesInOrder: readonly string[]): boolean {
-  for (const t of stepTypesInOrder) {
-    if (MESSAGE_SENDING_STEP_TYPES.includes(t)) return true;
-    if (!IMMEDIATE_PASS_THROUGH_STEP_TYPES.includes(t)) return false;
+function passThroughNeverAborts(step: PrecedenceStep): boolean {
+  const cfg = cfgOf(step);
+  switch (step.type) {
+    case "move_stage":
+    case "move_to_stage":
+      return cfg.continueIfNoDeal === true && (nonEmptyString(cfg.stageId) || nonEmptyString(cfg.value));
+    case "update_field": {
+      const entity = typeof cfg.entity === "string" && cfg.entity ? cfg.entity : "contact";
+      return entity !== "deal" && nonEmptyString(cfg.field);
+    }
+    case "create_activity":
+      return nonEmptyString(cfg.userId) && nonEmptyString(cfg.title);
+    default:
+      return true;
+  }
+}
+
+/**
+ * Dados os passos na ordem do array do executor, o caminho que o executor segue a partir
+ * de `steps[0]` chega a um passo de envio antes de qualquer passo que decide, espera,
+ * desvia ou pode abortar? Segue `config.nextStepId` como `runAutomationInline`:
+ * `__none__` ou destino inexistente = fim; sem `nextStepId`, cai no próximo do array, salvo
+ * `__hasExplicitEdges` (fim de ramo). O canvas salva em ordem de criação, então a ordem do
+ * array não é a ordem de execução. Envio atrás de condição, horário, atraso ou espera não
+ * conta (calar a IA deixaria o cliente sem resposta).
+ */
+export function hasImmediateSend(steps: readonly PrecedenceStep[]): boolean {
+  const byId = new Map(steps.map((s) => [s.id, s]));
+  let current: PrecedenceStep | undefined = steps[0];
+  const seen = new Set<PrecedenceStep>();
+  while (current && !seen.has(current)) {
+    seen.add(current);
+    if (MESSAGE_SENDING_STEP_TYPES.includes(current.type)) return true;
+    if (!IMMEDIATE_PASS_THROUGH_STEP_TYPES.includes(current.type)) return false;
+    if (!passThroughNeverAborts(current)) return false;
+    const cfg = cfgOf(current);
+    const nid = typeof cfg.nextStepId === "string" ? cfg.nextStepId : null;
+    if (nid === "__none__") return false;
+    if (nid) {
+      current = byId.get(nid);
+    } else {
+      if (cfg.__hasExplicitEdges === true) return false;
+      const idx = steps.indexOf(current);
+      current = idx >= 0 ? steps[idx + 1] : undefined;
+    }
   }
   return false;
 }
@@ -131,10 +186,10 @@ export async function automationSendsMessage(automationId: string): Promise<bool
     const rows = await prismaBase.automationStep.findMany({
       where: { automationId },
       orderBy: { position: "asc" },
-      select: { type: true },
+      select: { id: true, type: true, config: true },
       take: 40,
     });
-    return hasImmediateSend(rows.map((r) => r.type));
+    return hasImmediateSend(rows);
   } catch {
     return false;
   }
@@ -194,7 +249,10 @@ export async function aiWillAnswerInbound(input: {
         return false;
       }
     }
-    const { isContactAllowedForAi } = await import("@/services/ai/phone-allowlist");
+    // Kill switch da org (`ai.newAttendanceEnabled`), como o engine: desligado = a IA não responde.
+    const { isAiAttendanceEnabled } = await import("@/services/ai/attendance-gate");
+    if (!(await isAiAttendanceEnabled())) return false;
+    const { isContactAllowedForAi, normalizePhoneDigits, phoneMatchesAllowlist } = await import("@/services/ai/phone-allowlist");
     if (!(await isContactAllowedForAi(input.contactId))) return false;
     const { resolveV2AgentForConversation } = await import("@/services/ai-v2/agent-resolver");
     const agent = await resolveV2AgentForConversation(input.conversationId, { dryRun: true });
@@ -206,8 +264,22 @@ export async function aiWillAnswerInbound(input: {
       where: { id: agent.agentConfigId },
       select: { simpleConfig: true },
     });
+    const cfg = row?.simpleConfig as { autonomyMode?: unknown; allowedPhoneNumbers?: unknown } | null | undefined;
     // Campo ausente = "suggest" (padrão do esquema da configuração).
-    return (row?.simpleConfig as { autonomyMode?: unknown } | null | undefined)?.autonomyMode === "auto";
+    if (cfg?.autonomyMode !== "auto") return false;
+    // Lista de números de teste do agente (como `isPhoneAllowed` do engine): fora dela a IA não responde.
+    const list = Array.isArray(cfg.allowedPhoneNumbers)
+      ? cfg.allowedPhoneNumbers.filter((p): p is string => typeof p === "string")
+      : [];
+    if (list.length > 0) {
+      const conv = await prismaBase.conversation.findUnique({
+        where: { id: input.conversationId },
+        select: { contact: { select: { phone: true } } },
+      });
+      const allow = new Set(list.map((p) => normalizePhoneDigits(p)).filter(Boolean));
+      if (!conv?.contact?.phone || !phoneMatchesAllowlist(conv.contact.phone, allow)) return false;
+    }
+    return true;
   } catch {
     return false;
   }
