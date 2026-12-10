@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   settingFindFirst: vi.fn(),
-  stepFindFirst: vi.fn(),
+  stepFindMany: vi.fn(),
+  agentConfigFind: vi.fn(),
   resolveAgent: vi.fn(),
   idleSkip: vi.fn(),
   allowed: vi.fn(),
@@ -14,7 +15,8 @@ vi.mock("@/lib/logger", () => ({
 vi.mock("@/lib/prisma-base", () => ({
   prismaBase: {
     organizationSetting: { findFirst: mocks.settingFindFirst },
-    automationStep: { findFirst: mocks.stepFindFirst },
+    automationStep: { findMany: mocks.stepFindMany },
+    aIAgentConfig: { findUnique: mocks.agentConfigFind },
   },
 }));
 vi.mock("@/services/ai-v2/agent-resolver", () => ({ resolveV2AgentForConversation: mocks.resolveAgent }));
@@ -26,6 +28,7 @@ import {
   MESSAGE_SENDING_STEP_TYPES,
   aiWillAnswerInbound,
   automationSendsMessage,
+  hasImmediateSend,
   fireMessageReceivedWithPrecedence,
   parseAutomationPrecedence,
   readAutomationPrecedence,
@@ -39,6 +42,7 @@ beforeEach(() => {
   mocks.resolveAgent.mockResolvedValue({ userId: "u", agentConfigId: "a", wasAssigned: false });
   mocks.idleSkip.mockResolvedValue(false);
   mocks.allowed.mockResolvedValue(true);
+  mocks.agentConfigFind.mockResolvedValue({ simpleConfig: { name: "x", autonomyMode: "auto" } });
 });
 
 const base = { organizationId: "org-1", conversationId: "cv", contactId: "ct", userMessage: "x", aiCandidate: true };
@@ -70,13 +74,28 @@ describe("política de precedência", () => {
     expect(await readAutomationPrecedence("org-1")).toBe("both");
   });
 
-  it("automationSendsMessage consulta só tipos da lista fechada", async () => {
-    mocks.stepFindFirst.mockResolvedValue({ id: "s" });
+  it("hasImmediateSend: só envio alcançável de imediato", () => {
+    expect(hasImmediateSend(["send_whatsapp_message"])).toBe(true);
+    expect(hasImmediateSend(["add_tag", "move_stage", "send_whatsapp_template"])).toBe(true);
+    expect(hasImmediateSend(["business_hours", "send_whatsapp_message"])).toBe(false);
+    expect(hasImmediateSend(["condition", "send_whatsapp_message"])).toBe(false);
+    expect(hasImmediateSend(["delay", "send_whatsapp_message"])).toBe(false);
+    expect(hasImmediateSend(["wait_for_reply", "send_whatsapp_message"])).toBe(false);
+    expect(hasImmediateSend(["add_tag", "goto", "send_whatsapp_message"])).toBe(false);
+    expect(hasImmediateSend(["tipo_desconhecido", "send_whatsapp_message"])).toBe(false);
+    expect(hasImmediateSend(["add_tag", "webhook"])).toBe(false);
+    expect(hasImmediateSend([])).toBe(false);
+  });
+
+  it("automationSendsMessage lê passos em ordem de posição; erro = não", async () => {
+    mocks.stepFindMany.mockResolvedValue([{ type: "add_tag" }, { type: "send_whatsapp_message" }]);
     expect(await automationSendsMessage("a1")).toBe(true);
-    expect(mocks.stepFindFirst.mock.calls[0][0].where.type.in).toEqual([...MESSAGE_SENDING_STEP_TYPES]);
-    mocks.stepFindFirst.mockResolvedValue(null);
+    expect(mocks.stepFindMany.mock.calls[0][0].orderBy).toEqual({ position: "asc" });
+    mocks.stepFindMany.mockResolvedValue([{ type: "business_hours" }, { type: "send_whatsapp_message" }]);
     expect(await automationSendsMessage("a1")).toBe(false);
-    mocks.stepFindFirst.mockRejectedValue(new Error("falha simulada"));
+    mocks.stepFindMany.mockResolvedValue([]);
+    expect(await automationSendsMessage("a1")).toBe(false);
+    mocks.stepFindMany.mockRejectedValue(new Error("falha simulada"));
     expect(await automationSendsMessage("a1")).toBe(false);
   });
 });
@@ -86,6 +105,18 @@ describe("aiWillAnswerInbound", () => {
   it("consulta sem atribuir (dryRun)", async () => {
     expect(await aiWillAnswerInbound(input)).toBe(true);
     expect(mocks.resolveAgent).toHaveBeenCalledWith("cv", { dryRun: true });
+  });
+  it("agente em modo sugestão (rascunho, padrão), sem config ou config inválida: false", async () => {
+    mocks.agentConfigFind.mockResolvedValueOnce({ simpleConfig: { name: "x" } });
+    expect(await aiWillAnswerInbound(input)).toBe(false);
+    mocks.agentConfigFind.mockResolvedValueOnce({ simpleConfig: { name: "x", autonomyMode: "suggest" } });
+    expect(await aiWillAnswerInbound(input)).toBe(false);
+    mocks.agentConfigFind.mockResolvedValueOnce({ simpleConfig: null });
+    expect(await aiWillAnswerInbound(input)).toBe(false);
+    mocks.agentConfigFind.mockResolvedValueOnce(null);
+    expect(await aiWillAnswerInbound(input)).toBe(false);
+    mocks.agentConfigFind.mockRejectedValueOnce(new Error("falha simulada"));
+    expect(await aiWillAnswerInbound(input)).toBe(false);
   });
   it("ocioso, fora da lista, sem agente, só aviso de fila ou erro: false", async () => {
     mocks.idleSkip.mockResolvedValueOnce(true);

@@ -34,6 +34,9 @@ export const AUTOMATION_PRECEDENCES: readonly AutomationPrecedence[] = ["both", 
  * conversa. Fora dela (etiquetar, mover etapa, atribuir, campo, tarefa, e-mail,
  * grupo da empresa, webhook, espera, condição...) a automação não conta como envio.
  * Não segue `transfer_automation`/`goto` para outra automação.
+ * Difere de `AUTOMATION_CONTACT_SEND_STEPS` (proactive-send-classify): ali entram
+ * `closing_protocol` (pausa e envia depois) e `ask_ai_agent` (sem execução); aqui só
+ * conta o que sai na hora da resposta.
  */
 export const MESSAGE_SENDING_STEP_TYPES: readonly string[] = [
   "send_whatsapp_message",
@@ -90,14 +93,47 @@ export async function readAutomationPrecedence(organizationId: string | null | u
   }
 }
 
-/** A automação tem ao menos um passo da lista fechada de envio? Erro = não (nunca bloqueia por dúvida). */
+/**
+ * Passos que seguem para o próximo sem decidir nem esperar nem trocar de dono.
+ * Só atravessando estes um envio conta como "imediato". Qualquer outro tipo
+ * (condição, horário, atraso, espera, ramificação, transferência, desvio...) encerra a
+ * busca: dali em diante o envio não é garantido nesta mensagem.
+ */
+export const IMMEDIATE_PASS_THROUGH_STEP_TYPES: readonly string[] = [
+  "add_tag",
+  "remove_tag",
+  "update_field",
+  "update_lead_score",
+  "create_activity",
+  "create_conversation_note",
+  "set_variable",
+  "move_stage",
+  "move_to_stage",
+];
+
+/**
+ * Dada a lista de tipos de passo em ordem de posição: o PRIMEIRO passo que não é
+ * de passagem é de envio? Envio atrás de condição, horário, atraso ou espera não conta
+ * (a automação pode disparar e não enviar nada; calar a IA deixaria o cliente sem resposta).
+ */
+export function hasImmediateSend(stepTypesInOrder: readonly string[]): boolean {
+  for (const t of stepTypesInOrder) {
+    if (MESSAGE_SENDING_STEP_TYPES.includes(t)) return true;
+    if (!IMMEDIATE_PASS_THROUGH_STEP_TYPES.includes(t)) return false;
+  }
+  return false;
+}
+
+/** A automação envia mensagem de imediato ao ser disparada? Erro ou dúvida = não (nunca cala a IA por dúvida). */
 export async function automationSendsMessage(automationId: string): Promise<boolean> {
   try {
-    const row = await prismaBase.automationStep.findFirst({
-      where: { automationId, type: { in: [...MESSAGE_SENDING_STEP_TYPES] } },
-      select: { id: true },
+    const rows = await prismaBase.automationStep.findMany({
+      where: { automationId },
+      orderBy: { position: "asc" },
+      select: { type: true },
+      take: 40,
     });
-    return row != null;
+    return hasImmediateSend(rows.map((r) => r.type));
   } catch {
     return false;
   }
@@ -106,7 +142,7 @@ export async function automationSendsMessage(automationId: string): Promise<bool
 /**
  * O agente de IA vai abrir turno para esta mensagem? Espelha as saídas de
  * `onInboundMessageForAi` (ocioso, allowlist, sem agente) SEM atribuir nada.
- * Dúvida ou erro = false (as automações disparam; nunca fica sem resposta).
+ * Só vale agente em modo autônomo (que envia sozinho). Dúvida ou erro = false (as automações disparam; nunca fica sem resposta).
  */
 export async function aiWillAnswerInbound(input: {
   conversationId: string;
@@ -125,7 +161,15 @@ export async function aiWillAnswerInbound(input: {
     const { resolveV2AgentForConversation } = await import("@/services/ai-v2/agent-resolver");
     const agent = await resolveV2AgentForConversation(input.conversationId, { dryRun: true });
     // Agente só de aviso de fila não conversa: a automação segue.
-    return Boolean(agent) && !agent?.queueOnly;
+    if (!agent || agent.queueOnly) return false;
+    // Modo sugestão (rascunho, o padrão) e webchat sem autonomia não enviam ao cliente:
+    // só conta como "IA responde" o agente em modo autônomo.
+    const row = await prismaBase.aIAgentConfig.findUnique({
+      where: { id: agent.agentConfigId },
+      select: { simpleConfig: true },
+    });
+    // Campo ausente = "suggest" (padrão do esquema da configuração).
+    return (row?.simpleConfig as { autonomyMode?: unknown } | null | undefined)?.autonomyMode === "auto";
   } catch {
     return false;
   }

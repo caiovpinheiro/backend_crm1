@@ -217,6 +217,7 @@ beforeEach(() => {
   resetAutomationPrecedenceCache();
   delete mocks.prismaBase.organizationSetting;
   delete mocks.prismaBase.automationStep;
+  delete mocks.prismaBase.aIAgentConfig;
   mocks.resolveAgent.mockResolvedValue({ userId: "ai-1", agentConfigId: "cfg-1", wasAssigned: false });
   mocks.idleSkip.mockResolvedValue(false);
   mocks.contactAllowed.mockResolvedValue(true);
@@ -367,7 +368,8 @@ function setPrecedence(mode: string | null, automationSends = true) {
   mocks.prismaBase.organizationSetting = {
     findFirst: vi.fn(async () => (mode ? { value: mode } : null)),
   };
-  mocks.prismaBase.automationStep = { findFirst: vi.fn(async () => (automationSends ? { id: "s1" } : null)) };
+  mocks.prismaBase.automationStep = { findMany: vi.fn(async () => (automationSends ? [{ type: "send_whatsapp_message" }] : [{ type: "add_tag" }])) };
+  mocks.prismaBase.aIAgentConfig = { findUnique: vi.fn(async () => ({ simpleConfig: { name: "x", autonomyMode: "auto" } })) };
 }
 
 describe("webhook Meta — precedência IA x automação (ai.automationPrecedence)", () => {
@@ -398,6 +400,13 @@ describe("webhook Meta — precedência IA x automação (ai.automationPrecedenc
     expect(mocks.fireTrigger.mock.calls[0][1]).toMatchObject({ sendingPolicy: "suppress" });
     expect(mocks.resolveAgent).toHaveBeenCalledWith("conv-1", { dryRun: true });
     expect(mocks.onInboundMessageForAi).toHaveBeenCalledTimes(1);
+  });
+
+  it("ai_first com agente em modo sugestão (rascunho): a automação dispara, ninguém fica sem resposta", async () => {
+    setPrecedence("ai_first");
+    mocks.prismaBase.aIAgentConfig = { findUnique: vi.fn(async () => ({ simpleConfig: { autonomyMode: "suggest" } })) };
+    await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+    expect(mocks.fireTrigger.mock.calls[0][1]).not.toHaveProperty("sendingPolicy");
   });
 
   it("ai_first sem agente de IA para a conversa: automações disparam normalmente (alguém responde)", async () => {

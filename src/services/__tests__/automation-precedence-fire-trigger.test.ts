@@ -27,7 +27,7 @@ vi.mock("@/lib/logger", () => ({
   getLogger: () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() }),
 }));
 vi.mock("@/lib/sse-bus", () => ({ sseBus: { publish: vi.fn() } }));
-vi.mock("@/lib/prisma-base", () => ({ prismaBase: { automationStep: { findFirst: stepFindFirst } } }));
+vi.mock("@/lib/prisma-base", () => ({ prismaBase: { automationStep: { findMany: stepFindFirst } } }));
 vi.mock("@/lib/webhook-context", () => ({
   withSystemContext: async (_c: unknown, fn: () => Promise<unknown>) => fn(),
 }));
@@ -52,7 +52,7 @@ beforeEach(() => {
   ]);
   prismaMock.automationContext.findFirst.mockResolvedValue(null);
   stepFindFirst.mockImplementation(async (args: { where: { automationId: string } }) =>
-    args.where.automationId === "a-envia" ? { id: "s1" } : null,
+    args.where.automationId === "a-envia" ? [{ type: "send_whatsapp_message" }] : [{ type: "add_tag" }],
   );
 });
 

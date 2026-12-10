@@ -109,6 +109,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetAutomationPrecedenceCache();
   delete mocks.prismaBase.organizationSetting;
+  delete mocks.prismaBase.aIAgentConfig;
   mocks.dedup.lose = false;
   mocks.prisma.message.findFirst.mockResolvedValue(null);
   mocks.prisma.contact.findUnique.mockResolvedValue(null);
@@ -359,6 +360,7 @@ describe("processWebchatInbound — precedência IA x automação", () => {
     });
   const mode = (value: string) => {
     mocks.prismaBase.organizationSetting = { findFirst: vi.fn(async () => ({ value })) };
+    mocks.prismaBase.aIAgentConfig = { findUnique: vi.fn(async () => ({ simpleConfig: { name: "x", autonomyMode: "auto" } })) };
   };
 
   it("padrão: gatilho sem política e IA abre turno", async () => {

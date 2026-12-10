@@ -341,6 +341,7 @@
     "src/services/ai-v2/__tests__/version-lineage.integration.test.ts",
     "src/services/ai-v2/__tests__/version-lineage.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts",
+    "src/services/ai/__tests__/automation-precedence.test.ts",
     "src/services/ai/__tests__/llm-retry.test.ts",
     "src/services/ai/__tests__/provider-retry.test.ts",
     "src/services/ai/__tests__/send-agent-media.test.ts",
@@ -8707,6 +8708,8 @@
     "log"
    ],
    "testes": [
+    "src/lib/meta-webhook/__tests__/ai-automation-routing.test.ts",
+    "src/lib/webchat/__tests__/inbound.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
@@ -8728,6 +8731,7 @@
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts",
+    "src/services/ai/__tests__/automation-precedence.test.ts",
     "src/services/ai/__tests__/send-agent-message-webchat.test.ts"
    ],
    "1_existencia": {
@@ -8736,7 +8740,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-executors.test.ts, src/services/ai-v2/__tests__/actions.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/meta-webhook/__tests__/ai-automation-routing.test.ts, src/lib/webchat/__tests__/inbound.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
