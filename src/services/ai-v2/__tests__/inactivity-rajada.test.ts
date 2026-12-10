@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   queryRaw: vi.fn(async (_sql: string, ..._p: unknown[]): Promise<unknown[]> => []),
   send: vi.fn(async (_a: { conversationId: string; text: string }): Promise<{ sent: boolean }> => ({ sent: true })),
   closeState: vi.fn(async (..._a: unknown[]) => undefined),
+  executeRaw: null as unknown as (sql: string, ...p: unknown[]) => Promise<number>,
 }));
 
 // Simula o UPDATE condicional (reserva, release e saveProgress) por conversa.

@@ -726,6 +726,7 @@ async function reserveIdleSend(row: IdleRow, step: string, now: Date): Promise<{
   if (!db.$executeRawUnsafe) return { ok: false, prev, claimed: null };
   const claimed = { ...(prev ?? {}), claim: { at: new Date().toISOString(), token: `${now.getTime()}-${Math.random().toString(36).slice(2)}`, step } };
   try {
+    // raw-sql-revisado: UPDATE por conversationId (id único da conversa, vem do retrato da própria passada) só em counters.idleFollowUp; params ligados.
     const n = await db.$executeRawUnsafe(
       `UPDATE "ai_simple_conversation_states"
           SET "counters" = jsonb_set(COALESCE("counters", '{}'::jsonb), '{idleFollowUp}', $3::jsonb, true)
@@ -746,6 +747,7 @@ async function reserveIdleSend(row: IdleRow, step: string, now: Date): Promise<{
 async function releaseIdleReservation(row: IdleRow, r: { prev: unknown; claimed: unknown }): Promise<void> {
   if (!row.has_state || !db.$executeRawUnsafe || !r.claimed) return;
   try {
+    // raw-sql-revisado: devolve counters.idleFollowUp por conversationId (id único da conversa), só se a reserva ainda for esta; params ligados.
     await db.$executeRawUnsafe(
       `UPDATE "ai_simple_conversation_states"
           SET "counters" = CASE WHEN $3::jsonb IS NULL THEN COALESCE("counters", '{}'::jsonb) - 'idleFollowUp'
