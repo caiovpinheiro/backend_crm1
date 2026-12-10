@@ -8,23 +8,23 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 517 | 92 |
-| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 252 | 24 |
+| `src/` inteiro | 518 | 92 |
+| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 253 | 24 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
 | org_no_texto | 278 | 111 |
-| sem_org_no_texto | 121 | 78 |
+| sem_org_no_texto | 122 | 79 |
 | catalogo_ou_ddl | 118 | 63 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 517 |
+| cru | 518 |
 
 | Método | Chamadas |
 |---|---|
 | $queryRaw | 173 |
-| $executeRawUnsafe | 161 |
+| $executeRawUnsafe | 162 |
 | $queryRawUnsafe | 143 |
 | $executeRaw | 40 |
 
@@ -36,8 +36,8 @@ Uma consulta pode ter mais de uma fonte, então a soma passa do total. `outro` =
 |---|---|---|
 | outro | 64 | 37 |
 | parametro | 63 | 49 |
-| constante | 20 | 16 |
-| derivado_de_consulta | 15 | 13 |
+| constante | 21 | 17 |
+| derivado_de_consulta | 16 | 14 |
 | contexto | 13 | 11 |
 | gerado | 9 | 9 |
 | nenhum | 3 | 0 |
@@ -78,6 +78,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai-v2/agent-task.ts` | `withAgentTaskLock` | cru | — | só pg_advisory_xact_lock(hashtext($1)); não lê nem grava tabela de nenhuma organização. |
 | `src/services/ai-v2/agents.ts` | `loadV2AgentPublishSnapshot` | cru | `ai_agent_configs` | filtra a linha do agente por id e "organizationId" (parâmetros $1 e $2). |
 | `src/services/ai-v2/agents.ts` | `publishV2AgentVersion` | cru | `ai_agent_configs` | trava a linha do agente filtrando por id e "organizationId" (parâmetros $1 e $2). |
+| `src/services/ai-v2/inactivity.ts` | `markTextSent` | cru | `ai_simple_conversation_states` | marca textSent em counters.idleFollowUp por conversationId (id único da conversa), só se a reserva ainda for esta; params ligados. |
 | `src/services/ai-v2/inactivity.ts` | `releaseIdleReservation` | cru | `ai_simple_conversation_states` | devolve counters.idleFollowUp por conversationId (id único da conversa), só se a reserva ainda for esta; params ligados. |
 | `src/services/ai-v2/inactivity.ts` | `reserveIdleSend` | cru | `ai_simple_conversation_states` | UPDATE por conversationId (id único da conversa, vem do retrato da própria passada) só em counters.idleFollowUp; params ligados. |
 | `src/services/ai-v2/publish-guard.ts` | `crossOrgReferenceFindings` | cru | — | a consulta é feita justamente para achar linha de OUTRA organização ("organizationId" IS DISTINCT FROM $2); só devolve id e tabela. |
@@ -135,7 +136,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai-v2/config-review.ts` | 14 | 8 | 4 | 2 | sim |
 | `src/services/ai-v2/ensure-schema.ts` | 18 | 0 | 0 | 18 | sim |
 | `src/services/ai-v2/feedback.ts` | 23 | 11 | 6 | 6 | sim |
-| `src/services/ai-v2/inactivity.ts` | 7 | 1 | 6 | 0 | sim |
+| `src/services/ai-v2/inactivity.ts` | 8 | 1 | 7 | 0 | sim |
 | `src/services/ai-v2/learn.ts` | 15 | 7 | 6 | 2 | sim |
 | `src/services/ai-v2/listen.ts` | 46 | 18 | 18 | 10 | sim |
 | `src/services/ai-v2/material-attachments.ts` | 13 | 6 | 3 | 4 | sim |
@@ -209,6 +210,7 @@ Motor primeiro (G1 e G2), depois o resto. A linha atual está em `raw-sql-except
 | `src/services/ai-v2/audit.ts` | `getEngineAudit` | SELECT | `conversations` | sim | derivado_de_consulta, outro, parametro |
 | `src/services/ai-v2/audit.ts` | `getEngineAudit` | SELECT | `contacts`, `conversations` | sim | derivado_de_consulta |
 | `src/services/ai-v2/inactivity.ts` | `followUpSequenceCovers` | SELECT | `deals`, `pipelines`, `stages` | sim | parametro |
+| `src/services/ai-v2/inactivity.ts` | `markTextSent` | UPDATE | `ai_simple_conversation_states` | sim | constante, derivado_de_consulta |
 | `src/services/ai-v2/inactivity.ts` | `releaseIdleReservation` | UPDATE | `ai_simple_conversation_states` | sim | constante, derivado_de_consulta, outro |
 | `src/services/ai-v2/inactivity.ts` | `reserveIdleSend` | UPDATE | `ai_simple_conversation_states` | sim | constante, derivado_de_consulta, outro |
 | `src/services/ai-v2/inactivity.ts` | `saveProgress` | UPDATE | `ai_simple_conversation_states` | sim | constante, derivado_de_consulta |
