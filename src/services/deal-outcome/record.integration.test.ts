@@ -73,6 +73,7 @@ describe.skipIf(!LOCAL)("desfecho ligado à conversa (Postgres local de teste)",
         channel: "whatsapp",
         contactId: w.contactId,
         status,
+        createdAt: new Date(Date.now() - 12 * DAY),
         closedAt,
         updatedAt: closedAt ?? new Date(),
         firstInboundAt: new Date(Date.now() - 10 * DAY),
@@ -94,7 +95,12 @@ describe.skipIf(!LOCAL)("desfecho ligado à conversa (Postgres local de teste)",
     await msg(w, c.id, { authorType: "human", isPrivate: true, messageType: "note", createdAt: new Date(Date.now() - 7 * DAY) });
     await msg(w, c.id, { authorType: "human", createdAt: new Date(Date.now() - 3 * DAY) });
     await db.activityEvent.create({
-      data: { organizationId: w.orgId, type: "MESSAGE_SENT", entityType: "MESSAGE", entityId: "m1", conversationId: c.id, actorType: "HUMAN", actorUserId: w.humanId },
+      data: { organizationId: w.orgId, type: "MESSAGE_SENT", entityType: "MESSAGE", entityId: "m1", conversationId: c.id, actorType: "HUMAN", actorUserId: w.humanId, occurredAt: new Date(Date.now() - 3 * DAY) },
+    });
+    // Depois do fechamento (automação pós-venda, atraso da fila): não entra na atribuição.
+    await msg(w, c.id, { authorType: "bot", createdAt: new Date(Date.now() + 5 * 60_000) });
+    await db.activityEvent.create({
+      data: { organizationId: w.orgId, type: "MESSAGE_SENT", entityType: "MESSAGE", entityId: "m2", conversationId: c.id, actorType: "HUMAN", actorUserId: w.aiId, occurredAt: new Date(Date.now() + 5 * 60_000) },
     });
 
     const r = await rec.recordDealOutcome({ dealId: w.dealId, outcome: "WON" });
