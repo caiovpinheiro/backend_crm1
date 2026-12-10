@@ -67,10 +67,32 @@ function excerptByReply(text: string, allow: number, reply?: string): string {
     }
   }
   if (picked.length === 0) return head;
-  picked.sort((a, b) => a.start - b.start);
+  // Sobra do orçamento: completa com os trechos sem palavra em comum, do começo
+  // em diante (ordem original), até o mesmo total de caracteres.
+  const lenOf = (rs: { start: number; end: number }[]) => rs.reduce((n, r, k) => n + (r.end - r.start) + (k > 0 && r.start !== rs[k - 1].end ? SEP.length : 0), 0);
+  let sel: { start: number; end: number }[] = [...picked].sort((a, b) => a.start - b.start);
+  const withRange = (r: { start: number; end: number }) => [...sel, r].sort((a, b) => a.start - b.start);
+  let partialDone = false;
+  for (const c of chunks) {
+    if (c.score > 0 || sel.includes(c)) continue;
+    const whole = withRange(c);
+    if (lenOf(whole) <= allow) {
+      sel = whole;
+      continue;
+    }
+    if (partialDone) continue;
+    for (let k = Math.min(c.end - c.start - 1, allow - lenOf(sel)); k > 0; k -= 1) {
+      const part = withRange({ start: c.start, end: c.start + k });
+      if (lenOf(part) <= allow) {
+        sel = part;
+        break;
+      }
+    }
+    partialDone = true;
+  }
   let out = "";
   let prevEnd = -1;
-  for (const c of picked) {
+  for (const c of sel) {
     out += (prevEnd >= 0 && c.start !== prevEnd ? SEP : "") + text.slice(c.start, c.end);
     prevEnd = c.end;
   }
@@ -387,6 +409,15 @@ function copiedFromSources(claim: string, sources: string[]): boolean {
   return false;
 }
 
+/** URL inteira na fonte: depois dela vem fim de texto ou caractere que não é de caminho (prefixo de outra URL não vale). */
+function urlInText(text: string, url: string): boolean {
+  for (let i = text.indexOf(url); i >= 0; i = text.indexOf(url, i + 1)) {
+    const next = text[i + url.length];
+    if (next === undefined || !/[a-z0-9\-._~%/?#=&+@:]/.test(next) || (/[.,;:!?]/.test(next) && !/[a-z0-9\-_~%/?#=&+@]/.test(text[i + url.length + 1] ?? " "))) return true;
+  }
+  return false;
+}
+
 export function claimFoundInSources(claim: string, sources: string[]): boolean {
   if (copiedFromSources(claim, sources)) return true;
   // Marcação com mais de uma frase ("Depois disso, sua conta fica pronta.
@@ -435,7 +466,7 @@ export function claimFoundInSources(claim: string, sources: string[]): boolean {
     const sentences = foldText(source).split(/(?<=[.!?])\s+|\n+/);
     for (let i = 0; i < sentences.length; i += 1) {
       const window = `${sentences[i]} ${sentences[i + 1] ?? ""} ${sentences[i + 2] ?? ""}`;
-      if (!urls.every((u) => window.includes(u))) continue;
+      if (!urls.every((u) => urlInText(window, u))) continue;
       const vocab = new Set(window.split(/[^a-z0-9]+/).filter(Boolean).map((w) => w.slice(0, 6)));
       const hit = words.filter((w) => vocab.has(w.slice(0, 6))).length;
       if (words.length === 0 || hit / words.length >= 0.8) return true;

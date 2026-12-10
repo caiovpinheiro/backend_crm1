@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/services/ai/provider", () => ({ generateWithTools: vi.fn() }));
 
-import { buildClaimCheckInput, claimBackedByAllowedDomain, fitClaimSources } from "../claim-check";
+import { buildClaimCheckInput, claimBackedByAllowedDomain, claimFoundInSources, fitClaimSources } from "../claim-check";
 import { runWithV2Trace, takeV2Facts, takeV2TraceForLog } from "../trace";
 
 const MAX = 45000;
@@ -165,5 +165,31 @@ describe("O1: fonte fixa cortada mantém os trechos da resposta", () => {
   it("cabendo tudo, a saída é idêntica com ou sem resposta", () => {
     const small = [rule(1, 3000), "Cartão: x"];
     expect(fitClaimSources(small, { evidence: ["Cartão: x"], reply: "taxa" })).toEqual(fitClaimSources(small, { evidence: ["Cartão: x"] }));
+  });
+});
+
+describe("O1: mesmo total de caracteres", () => {
+  const long = `Aceitamos PIX e cartão em até 12x. ${Array.from({ length: 250 }, (_, i) => `Item ${i} descreve algo comum sobre atendimento geral.`).join(" ")} Fato final: a taxa de reembolso parcelado é de quarenta e dois reais.`;
+  const rag = Array.from({ length: 5 }, (_, i) => `Trecho ${i}. ${"y".repeat(4400)}`);
+  const sources = [long, ...Array.from({ length: 9 }, (_, i) => rule(i + 2, 4490)), ...rag];
+  it("completa o orçamento e mantém o fato do começo quando a resposta também fala dele", () => {
+    const reply = "Aceitamos PIX e cartão em até 12x. A taxa de reembolso parcelado é de quarenta e dois reais.";
+    const withReply = fitClaimSources(sources, { evidence: rag, reply });
+    const base = fitClaimSources(sources, { evidence: rag });
+    const strip = (t: string) => t.replace(/\n\[… fonte cortada[^\]]*\]$/, "");
+    expect(strip(withReply.kept[0]).length).toBe(strip(base.kept[0]).length);
+    expect(withReply.kept.join("").length).toBe(base.kept.join("").length);
+    expect(withReply.kept[0]).toContain("Aceitamos PIX");
+    expect(withReply.kept[0]).toContain("Fato final: a taxa de reembolso parcelado");
+  });
+});
+
+describe("N1: URL que é prefixo de URL das fontes não vale", () => {
+  const src = ["Acesse https://portal.exemplo.test/area-do-aluno/financeiro/login para pagar a fatura."];
+  it.each(["/area", "/area-do-aluno", "/area-do-aluno/financeiro"])("%s barrado", (path) => {
+    expect(claimFoundInSources(`Acesse https://portal.exemplo.test${path} para pagar a fatura.`, src)).toBe(false);
+  });
+  it("URL inteira passa, com ponto final", () => {
+    expect(claimFoundInSources("Acesse https://portal.exemplo.test/area-do-aluno/financeiro/login para pagar a fatura.", src)).toBe(true);
   });
 });
