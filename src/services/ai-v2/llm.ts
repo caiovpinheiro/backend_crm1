@@ -2947,16 +2947,7 @@ export async function callV2LLM(args: {
           r.output.voice = true;
           traceStep("verificação", "A conferência mudou a resposta: continua por áudio (o roteiro falado é refeito)");
         }
-        // O passo final da resposta (pergunta ou "me avisa por aqui") não some
-        // por causa de um corte em outra frase (PRE2-02, PRE4-04, GER-08).
-        const closing = closingStepOf(replyBefore);
         const v = peekV2Fact("verification") as { unsupported?: string[]; trimmed?: string[]; rewritten?: boolean; onlyFallback?: boolean; replyCleared?: boolean } | undefined;
-        const flagged = [...(v?.trimmed ?? []), ...(v?.unsupported ?? [])].map((t) => t.replace(/^"|"$/g, "").replace(/\s*\(.*\)\s*$/, "").trim()).filter(Boolean);
-        const closingFlagged = closing && flagged.some((f) => closing.includes(f) || f.includes(closing));
-        if (closing && !closingFlagged && r.output.reply.trim() && !v?.onlyFallback && !v?.replyCleared && !endsWithStep(r.output.reply)) {
-          r.output.reply = `${r.output.reply.trim()} ${closing}`.trim();
-          traceStep("verificação", `A conferência tinha tirado o passo final — volta: "${closing}"`);
-        }
         // Depois do corte a resposta precisa ficar de pé: pontuação e conector
         // órfãos saem, frase repetida também; se o que sobra não é resposta
         // (vazio, só a linha "Por escrito:", fragmento), vale a reserva da
@@ -2966,7 +2957,7 @@ export async function callV2LLM(args: {
         const conferenceCut = v?.rewritten === true || (v?.trimmed?.length ?? 0) > 0;
         if (conferenceCut && !fallbackOutputs.has(r.output) && !v?.replyCleared && !(v as { prescribed?: boolean } | undefined)?.prescribed) {
           const tidy = tidyTrimmedReply(r.output.reply);
-          if (isUsableReply(tidy)) {
+          if (isUsableReply(tidy, replyBefore)) {
             if (tidy !== r.output.reply) {
               traceStep("verificação", "Depois do corte, pontuação e conector órfãos arrumados");
               r.output.reply = tidy;
@@ -2978,6 +2969,18 @@ export async function callV2LLM(args: {
             r.output = { ...r.output, reply: reserve, speech: undefined, attachments: [] };
             fallbackOutputs.add(r.output);
           }
+        }
+        // O passo final da resposta (pergunta ou "me avisa por aqui") não some
+        // por causa de um corte em outra frase (PRE2-02, PRE4-04, GER-08). Só
+        // volta depois da validação do corpo: colado antes, o fim da frase
+        // escondia o fragmento.
+        const closing = closingStepOf(replyBefore);
+        const vNow = peekV2Fact("verification") as { unsupported?: string[]; trimmed?: string[]; onlyFallback?: boolean; replyCleared?: boolean } | undefined;
+        const flagged = [...(vNow?.trimmed ?? []), ...(vNow?.unsupported ?? [])].map((t) => t.replace(/^"|"$/g, "").replace(/\s*\(.*\)\s*$/, "").trim()).filter(Boolean);
+        const closingFlagged = closing && flagged.some((f) => closing.includes(f) || f.includes(closing));
+        if (closing && !closingFlagged && r.output.reply.trim() && !vNow?.onlyFallback && !vNow?.replyCleared && !endsWithStep(r.output.reply)) {
+          r.output.reply = `${r.output.reply.trim()} ${closing}`.trim();
+          traceStep("verificação", `A conferência tinha tirado o passo final — volta: "${closing}"`);
         }
       }
       // "Por que respondeu isso?" descrevia a resposta do modelo antes da

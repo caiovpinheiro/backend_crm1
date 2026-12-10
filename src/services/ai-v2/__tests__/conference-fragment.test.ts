@@ -57,3 +57,33 @@ describe("o que sobra é resposta?", () => {
     expect(r?.reply).toBe("Que bom ter você por aqui! 😊 O cadastro leva poucos minutos pelo aplicativo. Posso ajudar em mais alguma coisa sobre o seu cadastro?");
   });
 });
+
+describe("falsos positivos da normalização", () => {
+  it("frases diferentes não somem (número, negação)", () => {
+    const a = "Você pode pagar em 3 vezes no boleto sem nenhum acréscimo. Você pode pagar em 6 vezes no boleto sem nenhum acréscimo com entrada.";
+    expect(tidyTrimmedReply(a)).toBe(a);
+    const b = "Aceitamos cartão de crédito em todas as lojas da rede. Não aceitamos cartão de crédito em todas as lojas da rede parcelado.";
+    expect(tidyTrimmedReply(b)).toBe(b);
+  });
+
+  it("frase repetida ainda sai", () => {
+    const t = "O prazo é de cinco dias úteis. O prazo é de cinco dias úteis.";
+    expect(tidyTrimmedReply(t)).toBe("O prazo é de cinco dias úteis.");
+  });
+
+  it("\"e\" solto no fim é nome, não conector", () => {
+    expect(tidyTrimmedReply("Temos o modelo E. Quer ver?")).toBe("Temos o modelo E. Quer ver?");
+    expect(isUsableReply("Temos o modelo E.")).toBe(true);
+    expect(isUsableReply("Temos o modelo A e")).toBe(false);
+  });
+
+  it("reticências que já estavam na resposta original não são fragmento", () => {
+    const reply = "O valor do plano mensal é de R$ 90 por mês, com tudo incluso no pacote. A entrega é grátis em todo o país. Deixa eu ver aqui as outras opções para você...";
+    const r = trimUnsupportedSentences(reply, ["A entrega é grátis em todo o país"]);
+    expect(r?.reply).toBe("O valor do plano mensal é de R$ 90 por mês, com tudo incluso no pacote. Deixa eu ver aqui as outras opções para você...");
+    expect(isUsableReply("Deixa eu ver aqui o seu cadastro...", "Deixa eu ver aqui o seu cadastro...")).toBe(true);
+    expect(isUsableReply("Seu cadastro está aprov…", "Seu cadastro está aprovado.")).toBe(false);
+    expect(isUsableReply("Seu cadastro está aprov… Quer seguir assim?")).toBe(false);
+  });
+});
+
