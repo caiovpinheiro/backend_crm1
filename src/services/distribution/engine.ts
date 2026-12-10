@@ -497,7 +497,7 @@ async function emitDistributionEvent(
         where: {
           type: "LEAD_DISTRIBUTION_FAILED",
           conversationId,
-          createdAt: { gte: new Date(Date.now() - LOG_COALESCE_WINDOW_MS) },
+          occurredAt: { gte: new Date(Date.now() - LOG_COALESCE_WINDOW_MS) },
         },
         select: { id: true },
       });
