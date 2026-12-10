@@ -1283,6 +1283,16 @@ export async function getContactAutomationHistory(contactId: string, limit = 20)
   });
 }
 
+/** Desfecho da mensagem do cliente numa espera (telemetria e testes). */
+export type InboundOutcome =
+  | "replied" // consumiu e falou (ou delegou)
+  | "kept_silent" // consumiu, não falou, política "keep" (legado)
+  | "released_silent" // consumiu ou ficou no passo, não falou, política "release"
+  | "released_stale" // espera de conversa encerrada depois de armada: contexto encerrado, mensagem devolvida
+  | "stayed"
+  | "handoff"
+  | "not_waiting";
+
 export type SalesbotProcessResult = {
   /** O robô consumiu a mensagem (o fluxo avançou ou foi encerrado por ela). */
   handled: boolean;
@@ -1293,9 +1303,108 @@ export type SalesbotProcessResult = {
    * `src/lib/meta-webhook/handler.ts` usa este campo, não `handled`.
    */
   replied: boolean;
+  /** O fluxo usou a mensagem (avançou ou gravou variável). */
+  consumed?: boolean;
+  /** Desfecho, para telemetria e testes. */
+  outcome?: InboundOutcome;
   automationId?: string;
   contextId?: string;
 };
+
+/**
+ * Política para a mensagem consumida sem que o fluxo fale:
+ * "release" devolve a mensagem (gatilhos, IA e distribuição) e "keep" mantém
+ * o legado (o webhook considera a mensagem respondida).
+ */
+export type SilentReplyPolicy = "release" | "keep";
+/** Espera de conversa encerrada depois de armada: "release" devolve, "consume" mantém o legado. */
+export type StaleConversationPolicy = "release" | "consume";
+
+export const SILENT_REPLY_POLICY_KEY = "automations.silentReplyPolicy";
+export const STALE_CONVERSATION_POLICY_KEY = "automations.staleConversationPolicy";
+/** Padrão do código. DECISÃO DO DONO (D1/D2): legado até a decisão. */
+export const DEFAULT_SILENT_REPLY_POLICY: SilentReplyPolicy = "keep";
+export const DEFAULT_STALE_CONVERSATION_POLICY: StaleConversationPolicy = "consume";
+
+function readPolicy<T extends string>(raw: unknown, allowed: readonly T[]): T | null {
+  if (typeof raw !== "string") return null;
+  const v = raw.trim().toLowerCase();
+  return (allowed as readonly string[]).includes(v) ? (v as T) : null;
+}
+
+async function readOrgPolicy<T extends string>(
+  key: string,
+  allowed: readonly T[],
+  fallback: T,
+): Promise<T> {
+  try {
+    const { getOrgSettingOrDefault } = await import("@/lib/org-settings");
+    return readPolicy(await getOrgSettingOrDefault(key, fallback), allowed) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * Precedência: config do passo, padrão do tipo (o protocolo de encerramento
+ * decide o silêncio por conta própria, então fica em "keep"), settings da
+ * org e padrão do código.
+ */
+export async function resolveSilentReplyPolicy(
+  stepType: string,
+  config: Record<string, unknown> | null | undefined,
+): Promise<SilentReplyPolicy> {
+  const fromStep = readPolicy(config?.silentReplyPolicy, ["release", "keep"] as const);
+  if (fromStep) return fromStep;
+  if (stepType === "closing_protocol") return "keep";
+  return readOrgPolicy(
+    SILENT_REPLY_POLICY_KEY,
+    ["release", "keep"] as const,
+    DEFAULT_SILENT_REPLY_POLICY,
+  );
+}
+
+export async function resolveStaleConversationPolicy(
+  config: Record<string, unknown> | null | undefined,
+): Promise<StaleConversationPolicy> {
+  const fromStep = readPolicy(config?.staleConversationPolicy, ["release", "consume"] as const);
+  if (fromStep) return fromStep;
+  return readOrgPolicy(
+    STALE_CONVERSATION_POLICY_KEY,
+    ["release", "consume"] as const,
+    DEFAULT_STALE_CONVERSATION_POLICY,
+  );
+}
+
+/**
+ * Espera armada e, depois disso, a conversa vinculada foi encerrada: a
+ * mensagem é de outra conversa e a espera ficou velha. Encerrada ANTES de
+ * armar é uso legítimo (gatilho "conversa tabulada").
+ */
+export function linkedConversationClosedAfterArmed(
+  closedAt: Date | null | undefined,
+  armedAt: Date,
+): boolean {
+  return Boolean(closedAt) && (closedAt as Date).getTime() > armedAt.getTime();
+}
+
+async function recordInboundOutcome(args: {
+  organizationId?: string | null;
+  automationId: string;
+  contactId: string;
+  stepId: string;
+  stepType: string;
+  outcome: InboundOutcome;
+}): Promise<void> {
+  try {
+    const { logInboundOutcome } = await import("@/lib/automation-route-log");
+    await logInboundOutcome(args);
+  } catch (err) {
+    log.warn(
+      `telemetria de desfecho ${args.outcome} falhou: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
 
 /** Janela da rajada: arquivo e legenda chegam como mensagens separadas no mesmo instante. */
 const INBOUND_FILE_BURST_MS = 60_000;
@@ -1505,6 +1614,10 @@ export async function processIncomingMessage(
   // Formulário FLOW esperando, sem "Outra resposta", recebeu mensagem comum:
   // a espera continua e a mensagem não é da automação.
   let flowWaitIgnoredPlainInbound = false;
+  // Espera velha devolvida (conversa vinculada encerrada depois de armada) e
+  // mensagem devolvida num passo que fica armado (política "release").
+  let staleReleased: { automationId: string; contextId: string } | null = null;
+  let stayReleased: { automationId: string; contextId: string } | null = null;
   for (const ctx of activeContexts) {
     if (!ctx.currentStepId) {
       // Ponteiro morto: cliente falou e o robô não estava esperando nada.
@@ -1611,6 +1724,79 @@ export async function processIncomingMessage(
     }
 
     const config = currentStep.config as Record<string, unknown>;
+    const outcomeBase = {
+      organizationId: ctx.organizationId,
+      automationId: ctx.automationId,
+      contactId,
+      stepId: currentStep.id,
+      stepType: currentStep.type,
+    };
+    // Consumiu a mensagem e o fluxo não falou: "release" devolve a mensagem
+    // (gatilhos, IA, distribuição); "keep" é o legado.
+    const silentExit = async (): Promise<SalesbotProcessResult> => {
+      if ((await resolveSilentReplyPolicy(currentStep.type, config)) === "release") {
+        await recordInboundOutcome({ ...outcomeBase, outcome: "released_silent" });
+        return {
+          handled: false,
+          replied: false,
+          consumed: true,
+          outcome: "released_silent",
+          automationId: ctx.automationId,
+          contextId: ctx.id,
+        };
+      }
+      await recordInboundOutcome({ ...outcomeBase, outcome: "kept_silent" });
+      return {
+        handled: true,
+        replied: true,
+        consumed: true,
+        outcome: "kept_silent",
+        automationId: ctx.automationId,
+        contextId: ctx.id,
+      };
+    };
+    const repliedExit = (): SalesbotProcessResult => ({
+      handled: true,
+      replied: true,
+      consumed: true,
+      outcome: "replied",
+      automationId: ctx.automationId,
+      contextId: ctx.id,
+    });
+    // Fica no passo (contexto e timeoutAt intactos); o laço segue como no #368.
+    const releaseStay = async () => {
+      await recordInboundOutcome({ ...outcomeBase, outcome: "released_silent" });
+      stayReleased = { automationId: ctx.automationId, contextId: ctx.id };
+    };
+
+    // Espera de conversa encerrada depois de armada: a mensagem é de outra
+    // conversa. Clique e resposta de formulário seguem consumindo.
+    const ctxVars = (ctx.variables as Record<string, unknown> | null) ?? {};
+    const linkedConvId =
+      typeof ctxVars.conversationId === "string" ? ctxVars.conversationId.trim() : "";
+    const inboundConvForStale = opts?.conversationId?.trim() ?? "";
+    if (
+      linkedConvId &&
+      inboundConvForStale &&
+      linkedConvId !== inboundConvForStale &&
+      !shouldResumePausedMenuDespiteHumanAttendance(opts) &&
+      (await resolveStaleConversationPolicy(config)) === "release"
+    ) {
+      const linked = await prisma.conversation.findFirst({
+        where: { id: linkedConvId },
+        select: { closedAt: true },
+      });
+      if (linkedConversationClosedAfterArmed(linked?.closedAt, ctx.updatedAt)) {
+        log.info(
+          `processIncomingMessage released_stale — conversa vinculada encerrada depois de armar ctx=${ctx.id} auto=${ctx.automation.name}`,
+        );
+        await cancelContext(ctx.id);
+        await recordInboundOutcome({ ...outcomeBase, outcome: "released_stale" });
+        staleReleased = { automationId: ctx.automationId, contextId: ctx.id };
+        continue;
+      }
+    }
+
     let nextStepId: string | null = null;
     // Saída tomada (chave do handle no canvas) — alimenta o % por saída.
     let routeKey: string | null = null;
@@ -1707,6 +1893,10 @@ export async function processIncomingMessage(
         log.info(
           `wait_for_document ignorou áudio/aviso sem arquivo — auto=${ctx.automation.name} contato=${contactId} type=${messageType || "-"} — permanece no passo`,
         );
+        if ((await resolveSilentReplyPolicy(currentStep.type, config)) === "release") {
+          await releaseStay();
+          continue;
+        }
         return {
           handled: true,
           replied: true,
@@ -1920,6 +2110,13 @@ export async function processIncomingMessage(
               ? `menu interativo stay (mídia/unsupported) — auto=${ctx.automation.name} step=${currentStep.id}`
               : `nfm_reply ignorado (token não casa com Flow em aberto) — auto=${ctx.automation.name} step=${currentStep.id}`,
           );
+          if (
+            stayForMedia &&
+            (await resolveSilentReplyPolicy(currentStep.type, config)) === "release"
+          ) {
+            await releaseStay();
+            continue;
+          }
           return {
             handled: true,
             replied: stayForMedia,
@@ -2026,6 +2223,7 @@ export async function processIncomingMessage(
       // resposta do cliente deve fazer o fluxo seguir".
       let currentTargetId: string = nextStepId;
       let cascade = 0;
+      let continuedSilent = false;
       const CASCADE_LIMIT = 20;
 
       while (cascade++ < CASCADE_LIMIT) {
@@ -2035,12 +2233,12 @@ export async function processIncomingMessage(
             `nextStepId=${currentTargetId} não existe na automação ${ctx.automation.name} — fechando contexto`,
           );
           await advanceContext(ctx.id, null, variables);
-          return { handled: true, replied: true, automationId: ctx.automationId, contextId: ctx.id };
+          return silentExit();
         }
         if (targetStep.type === "finish") {
           await advanceContext(ctx.id, null, variables);
           log.info(`fluxo finalizado — auto=${ctx.automation.name} contato=${contactId}`);
-          return { handled: true, replied: true, automationId: ctx.automationId, contextId: ctx.id };
+          return silentExit();
         }
 
         if (targetStep.type === "wait_for_reply") {
@@ -2052,7 +2250,7 @@ export async function processIncomingMessage(
                 `wait_for_reply (cascata) sem receivedGotoStepId — auto=${ctx.automation.name} step=${targetStep.id} → fim de ramo (conecte a saída "resposta recebida" no canvas)`,
               );
               await advanceContext(ctx.id, null, variables);
-              return { handled: true, replied: true, automationId: ctx.automationId, contextId: ctx.id };
+              return silentExit();
             }
             currentTargetId = fallback;
             log.info(
@@ -2094,7 +2292,14 @@ export async function processIncomingMessage(
 
         try {
           const { continueFromStep } = await import("@/services/automation-executor");
-          await continueFromStep(ctx.automationId, contactId, currentTargetId, variables);
+          const continued = await continueFromStep(
+            ctx.automationId,
+            contactId,
+            currentTargetId,
+            variables,
+          );
+          // `undefined` (continuação sem retorno) mantém o legado.
+          if (continued && continued.talked === false) continuedSilent = true;
           if (PAUSING_STEP_TYPES.has(targetStep.type)) {
             log.info(
               `próximo step (${targetStep.type}) executado e pausou o fluxo — auto=${ctx.automation.name} timeoutMs=${targetTimeoutMs ?? "—"}`,
@@ -2114,16 +2319,18 @@ export async function processIncomingMessage(
           `cascata de wait_for_reply excedeu ${CASCADE_LIMIT} saltos — auto=${ctx.automation.name} → fechando contexto (possível loop de configuração)`,
         );
         await advanceContext(ctx.id, null, variables);
-        return { handled: true, replied: true, automationId: ctx.automationId, contextId: ctx.id };
+        return silentExit();
       }
+      if (continuedSilent) return silentExit();
     } else {
       // nextStepId nulo: encerra o contexto (não cai em fallback de array
       // pra evitar disparar passos de outros ramos por engano).
       await advanceContext(ctx.id, null, variables);
       log.info(`fluxo finalizado (sem próximo) — auto=${ctx.automation.name} contato=${contactId}`);
+      return silentExit();
     }
 
-    return { handled: true, replied: true, automationId: ctx.automationId, contextId: ctx.id };
+    return repliedExit();
   }
 
   if (deferredUnmatchedFlowReply) {
@@ -2131,6 +2338,17 @@ export async function processIncomingMessage(
   }
 
   log.debug(`nenhum contexto interativo encontrado pra contato=${contactId}`);
+  if (stayReleased) {
+    const r = stayReleased as { automationId: string; contextId: string };
+    return {
+      handled: false,
+      replied: false,
+      consumed: false,
+      outcome: "released_silent",
+      automationId: r.automationId,
+      contextId: r.contextId,
+    };
+  }
   if (sawInFlightPlainSend || flowWaitIgnoredPlainInbound) {
     // Sem o leftover abaixo: a espera do formulário tem de continuar
     // armada mesmo com o timer já vencido e ainda não varrido.
@@ -2148,6 +2366,17 @@ export async function processIncomingMessage(
   }
   // Também chega aqui quando os contextos foram encerrados no loop acima
   // (ponteiro morto / step que não esperava resposta): ninguém respondeu.
+  if (staleReleased) {
+    const r = staleReleased as { automationId: string; contextId: string };
+    return {
+      handled: false,
+      replied: false,
+      consumed: false,
+      outcome: "released_stale",
+      automationId: r.automationId,
+      contextId: r.contextId,
+    };
+  }
   return { handled: false, replied: false };
 }
 

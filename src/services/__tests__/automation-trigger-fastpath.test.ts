@@ -193,6 +193,23 @@ describe("fireTrigger fast-path", () => {
     );
   });
 
+  it("message_received devolvida pela espera não dispara a automação de origem de novo", async () => {
+    prismaMock.automation.findFirst.mockResolvedValue({ id: "origem" });
+    prismaMock.automation.findMany.mockResolvedValue([
+      { id: "origem", name: "Saudação", triggerType: "message_received", triggerConfig: {} },
+      { id: "outra", name: "Outra", triggerType: "message_received", triggerConfig: {} },
+    ]);
+
+    await fireTrigger("message_received", {
+      contactId: "c1",
+      data: { content: "oi", releasedFromAutomationId: "origem" },
+    });
+
+    const ids = (enqueueAutomation.mock.calls as unknown as Array<[string]>).map((c) => c[0]);
+    expect(ids).toContain("outra");
+    expect(ids).not.toContain("origem");
+  });
+
   it("conversation_created dispara mesmo com assignee — inicio-pipe no inbound", async () => {
     vi.mocked(getHumanAttendanceForContact).mockResolvedValue({
       conversationId: "conv-1",

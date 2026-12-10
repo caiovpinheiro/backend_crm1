@@ -3852,6 +3852,9 @@ export async function processMetaWebhookPayload(
 
             let salesbotReplied = false;
             let salesbotHandled = false;
+            // Mensagem devolvida pela espera (consumiu sem falar): o gatilho
+            // "mensagem recebida" não dispara a automação de origem de novo.
+            let releasedFromAutomationId: string | undefined;
             try {
               const isFlowReply =
                 parsed.interactiveKind === "nfm_reply" ||
@@ -3873,6 +3876,29 @@ export async function processMetaWebhookPayload(
               });
               salesbotReplied = Boolean(salesbotResult?.replied);
               salesbotHandled = Boolean(salesbotResult?.handled);
+              if (
+                salesbotResult?.outcome === "released_silent" ||
+                salesbotResult?.outcome === "released_stale"
+              ) {
+                releasedFromAutomationId = salesbotResult.automationId;
+              }
+              // Espera velha encerrada: a conversa nova ainda não teve a
+              // abertura da IA (o contexto ativo a pulou). Agora sem contexto.
+              if (
+                salesbotResult?.outcome === "released_stale" &&
+                !("suppressInboundAutomations" in conversation && conversation.suppressInboundAutomations) &&
+                !("returnToHuman" in conversation && conversation.returnToHuman)
+              ) {
+                try {
+                  await ensureInboundAiAttendance({
+                    conversationId: conversation.id,
+                    contactId: contact.id,
+                    userMessage: parsed.text,
+                  });
+                } catch (err) {
+                  log.error("Falha no ensureInboundAiAttendance (espera velha):", err);
+                }
+              }
             } catch (err) {
               log.error("Falha no salesbot:", err);
             }
@@ -3913,6 +3939,7 @@ export async function processMetaWebhookPayload(
                     waMessageId: parsed.waMessageId,
                     metaWebhookEventId,
                     siteRef: parsed.siteRef,
+                    ...(releasedFromAutomationId ? { releasedFromAutomationId } : {}),
                     ...(parsed.flowPayload
                       ? {
                           flowResponse: parsed.flowPayload,
