@@ -16,6 +16,7 @@ const getOrgSetting = vi.fn();
 const conversationFindUnique = vi.fn();
 const departmentFindUnique = vi.fn();
 const departmentFindMany = vi.fn();
+const activityEventFindFirst = vi.fn(async (..._a: unknown[]) => null);
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
@@ -40,7 +41,9 @@ vi.mock("@/lib/prisma", () => ({
       update: vi.fn(async () => ({})),
       updateMany: vi.fn(async () => ({ count: 0 })),
     },
-    activityEvent: { findFirst: vi.fn(async () => null) },
+    activityEvent: {
+      findFirst: (...a: unknown[]) => activityEventFindFirst(...a),
+    },
     user: { findUnique: vi.fn(async () => ({ type: "HUMAN" })) },
     distributionResponsible: { upsert: vi.fn(async () => ({})) },
     $transaction: vi.fn(async () => undefined),
@@ -239,6 +242,18 @@ describe("distribuição pelo departamento do lead", () => {
     expect(getDistributionResponsibles).toHaveBeenCalledWith(
       expect.objectContaining({ departmentId: NOVO }),
     );
+    // Checagem de evento repetido no feed: ActivityEvent só tem occurredAt
+    // (createdAt quebrava o findFirst e o evento não era gravado).
+    expect(activityEventFindFirst).toHaveBeenCalledTimes(1);
+    const where = (
+      activityEventFindFirst.mock.calls[0]?.[0] as { where: Record<string, unknown> }
+    ).where;
+    expect(where).toMatchObject({
+      type: "LEAD_DISTRIBUTION_FAILED",
+      conversationId: CONV,
+      occurredAt: { gte: expect.any(Date) },
+    });
+    expect(where).not.toHaveProperty("createdAt");
   });
 
   it("departamento em modo leads fica fora da distribuição inteligente", async () => {
