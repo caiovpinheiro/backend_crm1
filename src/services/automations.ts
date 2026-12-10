@@ -1141,9 +1141,9 @@ export async function getAutomationLogs(automationId: string, params: GetAutomat
   } else if (params.stepId) {
     where.stepId = params.stepId;
     // `ROUTED` é telemetria da saída tomada (% no canvas), não linha de log.
-    where.status = statuses ? { in: statuses } : { not: "ROUTED" };
+    where.status = statuses ? { in: statuses } : { notIn: ["ROUTED", "INBOUND"] };
   } else {
-    where.status = statuses ? { in: statuses } : { not: "ROUTED" };
+    where.status = statuses ? { in: statuses } : { notIn: ["ROUTED", "INBOUND"] };
   }
 
   const [items, total] = await Promise.all([

@@ -87,6 +87,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
 import { getOrgIdOrNull, getRequestContext, runWithActor } from "@/lib/request-context";
+import { ROUTING_STEP_TYPES, SILENT_STEP_TYPES } from "@/services/automation-silent-steps";
 import { touchConversationLastMessageAt } from "@/lib/conversation-last-message";
 import { botOutboundReplyMark } from "@/lib/conversation-reply-marking";
 import type { AutomationJobPayload } from "@/lib/queue";
@@ -6827,12 +6828,21 @@ const STEP_TYPE_LABELS: Record<string, string> = {
   execute_distribution: "Executar distribuição",
 };
 
+export type ContinueFromStepResult = {
+  /** Ids dos passos executados com sucesso (ou retidos). */
+  executed: string[];
+  /** Algum passo fora de SILENT_STEP_TYPES terminou com SUCCESS ou HELD. */
+  talked: boolean;
+  /** Algum passo de atribuição/departamento/distribuição foi executado. */
+  routed: boolean;
+};
+
 export async function continueFromStep(
   automationId: string,
   contactId: string,
   fromStepId: string,
   variables: Record<string, unknown>
-): Promise<void> {
+): Promise<ContinueFromStepResult | void> {
   const automation = await prisma.automation.findUnique({
     where: { id: automationId },
     include: { steps: { orderBy: { position: "asc" } } },
@@ -6979,6 +6989,9 @@ export async function continueFromStep(
   });
 
   // Continuacao tambem roda como AUTOMATION (mesmo motivo do runAutomationInline).
+  const contExecuted: string[] = [];
+  let contTalked = false;
+  let contRouted = false;
   await runWithActor(
     { type: "AUTOMATION", label: automation.name, ref: automation.id },
     async () => {
@@ -7033,8 +7046,13 @@ export async function continueFromStep(
           status: result.proactiveExpired ? "HELD_EXPIRED" : "HELD",
           message: `${stepLabel} — ${result.note ?? "retido pelo kill switch"}`,
         });
+        contExecuted.push(step.id);
+        if (!SILENT_STEP_TYPES.has(step.type)) contTalked = true;
         break;
       }
+      contExecuted.push(step.id);
+      if (!SILENT_STEP_TYPES.has(step.type)) contTalked = true;
+      if (ROUTING_STEP_TYPES.has(step.type)) contRouted = true;
       if (result.setVariable) {
         flowVariables = { ...flowVariables, [result.setVariable.name]: result.setVariable.value };
         rt.data = { ...rt.data, ...flowVariables };
@@ -7086,6 +7104,9 @@ export async function continueFromStep(
         break;
       }
     } catch (err) {
+      // Passo que pode falar e caiu no catch: pode ter enviado antes de
+      // falhar, então conta como "falou" (legado: a mensagem não é devolvida).
+      if (!SILENT_STEP_TYPES.has(step.type)) contTalked = true;
       const msg = err instanceof Error ? err.message : String(err);
       const baseCfgForFail = step.config as Record<string, unknown>;
       const sendFail =
@@ -7198,4 +7219,5 @@ export async function continueFromStep(
   }
     },
   );
+  return { executed: contExecuted, talked: contTalked, routed: contRouted };
 }
