@@ -1,0 +1,106 @@
+name: Integração com Postgres
+
+# Roda a suíte INTEIRA num Postgres (pgvector) e num Redis efêmeros, com o
+# schema das MIGRAÇÕES (o mesmo caminho da produção, `prisma migrate deploy`).
+# Antes, ~320 testes de integração eram pulados no `checks.yml` porque cada um
+# tinha o seu portão (CORPUS_PG_URL, LINEAGE_PG_URL, *_SYNTHETIC_DB, DATABASE_URL
+# local...). Agora uma variável só liga todos: `INTEGRATION_PG=1`
+# (+ `INTEGRATION_REDIS_URL` para os testes com Redis real). Ver
+# `src/test-setup/integration-pg-env.ts`; as variáveis antigas continuam valendo.
+#
+# Só CI: sem build, sem deploy, sem segredo. Banco e Redis são containers do
+# runner, descartados ao fim do job. Nenhum dado real.
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+concurrency:
+  group: integration-postgres-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: crm_integration_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d crm_integration_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      # Travas: localhost + nome terminado em `_test` (o setup e o
+      # migrate-test-db.sh recusam o resto).
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/crm_integration_test
+      INTEGRATION_PG: "1"
+      INTEGRATION_REDIS_URL: redis://localhost:6379
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Migrações no Postgres efêmero
+        run: |
+          set -o pipefail
+          scripts/ci/migrate-test-db.sh 2>&1 | tee /tmp/migrate.log
+
+      # Informativo (não derruba o job): colunas/tabelas que o schema.prisma
+      # declara e nenhuma migração cria. Em produção isso vira erro em tempo
+      # de execução ("column ... does not exist").
+      - name: Drift schema x migrações (informativo)
+        continue-on-error: true
+        run: |
+          npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script 2>/dev/null \
+            | grep -E "ADD COLUMN|CREATE TABLE" | tee /tmp/drift.log || true
+
+      - name: Testes (suíte inteira, sem pular integração)
+        run: |
+          set -o pipefail
+          npx vitest run --reporter=default --reporter=json --outputFile.json=/tmp/vitest.json 2>&1 | tee /tmp/vitest.log
+
+      - name: Resumo
+        if: always()
+        run: |
+          {
+            echo "### Integração com Postgres + Redis"
+            echo '```'
+            if [ -f /tmp/vitest.json ]; then node scripts/ci/integration-summary.mjs /tmp/vitest.json; else grep -E "Test Files|Tests  " /tmp/vitest.log | tail -2 || true; fi
+            echo '```'
+            echo "#### Drift schema x migrações (informativo)"
+            echo '```'
+            cat /tmp/drift.log 2>/dev/null || true
+            echo '```'
+            echo "#### Migrações"
+            echo '```'
+            tail -15 /tmp/migrate.log 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
