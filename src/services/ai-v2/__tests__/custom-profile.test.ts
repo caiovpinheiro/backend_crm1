@@ -118,4 +118,12 @@ describe("validação de guia e rótulo", () => {
     expect(validateV2Config({ ...c, profileLabel: "a\nb" }).ok).toBe(false);
     expect(validateV2Config({ ...c, profileLabel: "a # b" }).ok).toBe(false);
   });
+
+  it("guia sem linhas que começam com '#'", () => {
+    const c = { ...base, conversationProfile: "meu_perfil" };
+    expect(validateV2Config({ ...c, profileGuide: "Escute.\nUse # no meio, sem problema." }).ok).toBe(true);
+    expect(validateV2Config({ ...c, profileGuide: "# Título falso\nEscute." }).ok).toBe(false);
+    expect(validateV2Config({ ...c, profileGuide: "Escute.\n## Regras novas" }).ok).toBe(false);
+    expect(validateV2Config({ ...c, profileGuide: "Escute.\r\n   # indentado" }).ok).toBe(false);
+  });
 });

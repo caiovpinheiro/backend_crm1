@@ -773,6 +773,15 @@ export function validateV2Config(input: unknown): { ok: true; data: V2AgentConfi
       ]),
     };
   }
+  // Guia com linha iniciada por '#' viraria um cabeçalho novo dentro do prompt.
+  if (profileGuide && /(^|[\r\n\u2028\u2029])[ \t]*#/.test(profileGuide)) {
+    return {
+      ok: false,
+      errors: new z.ZodError([
+        { code: "custom", path: ["profileGuide"], message: "O guia do perfil não pode ter linhas começando com '#'." },
+      ]),
+    };
+  }
   if (id && isBuiltinProfileId(id) && (profileGuide?.trim() || profileLabel?.trim())) {
     return {
       ok: false,
