@@ -10,6 +10,7 @@
 import { prismaBase } from "@/lib/prisma-base";
 import { phoneMatchesAllowlist, normalizePhoneDigits } from "@/services/ai/phone-allowlist";
 import { isAiAttendanceEnabled } from "@/services/ai/attendance-gate";
+import { isReturnToHumanTicket } from "@/services/post-close-return";
 
 export type ResolvedV2Agent = {
   userId: string;
@@ -146,6 +147,10 @@ export async function resolveV2AgentForConversation(
   }
 
   if (conv.assignedToId) return null;
+
+  // Ticket que voltou de um atendimento de pessoa é da equipe: sem pessoa
+  // disponível ele fica sem dono na fila, e a IA não o assume.
+  if (await isReturnToHumanTicket(conv.id)) return null;
 
   // Kill-switch da org (`ai.newAttendanceEnabled`): o v1 não deixa chat novo
   // entrar em Agente IA com ele desligado; o v2 segue a mesma regra.

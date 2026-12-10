@@ -10688,6 +10688,7 @@
     "src/services/__tests__/intentional-duplicate.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/__tests__/painel-service-primary-fallback.test.ts",
+    "src/services/__tests__/post-close-return.test.ts",
     "src/services/__tests__/system-presence-ping-throttle.test.ts",
     "src/services/__tests__/tab-counts-cache.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",

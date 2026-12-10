@@ -17,7 +17,7 @@ import {
 } from "@/services/conversations";
 import { maybeDistributeNewInboundTicket } from "@/services/distribution";
 import { inheritContactAssigneeForNewTicket } from "@/services/ai/attendance-gate";
-import { aiTurnSkipReason, conversationIsReturnToHuman } from "@/services/ai/inbound-turn-gate";
+import { aiTurnSkipReason, resolveReturnToHuman } from "@/services/ai/inbound-turn-gate";
 import { onInboundMessageForAi } from "@/services/ai/turn-manager";
 import { resolvePostCloseInbound } from "@/services/post-close-return";
 import { ensureInboundAiAttendance } from "@/services/ai-v2/first-attendance";
@@ -954,9 +954,12 @@ export async function handleBaileysMessage(
       channel: "WhatsApp",
     }).catch((err) => log.debug("Falha ao enviar push (não-fatal):", err));
 
+    // Voltou de um atendimento de pessoa (1ª mensagem ou as seguintes do
+    // ticket, até pessoa responder / janela expirar): a equipe atende, não a IA.
+    // O motivo é registrado aqui, uma vez; o turno de IA abaixo não o repete.
+    const returnToHuman = await resolveReturnToHuman(conversation);
     try {
-      // Voltou de um atendimento de pessoa: a equipe atende, não a IA.
-      if ("returnToHuman" in conversation && conversation.returnToHuman) {
+      if (returnToHuman) {
         recordAiInboundSkip({
           organizationId: contact.organizationId,
           conversationId: conversation.id,
@@ -1003,7 +1006,7 @@ export async function handleBaileysMessage(
 
     const aiSkipReason = aiTurnSkipReason({
       hasText: Boolean(parsed.text),
-      returnToHuman: conversationIsReturnToHuman(conversation),
+      returnToHuman,
     });
     if (!aiSkipReason) {
       void onInboundMessageForAi({
@@ -1014,7 +1017,7 @@ export async function handleBaileysMessage(
         userMessage: parsed.text,
         channel: "baileys",
       });
-    } else {
+    } else if (aiSkipReason !== "post_close_return_to_human") {
       recordAiInboundSkip({
         organizationId: contact.organizationId,
         conversationId: conversation.id,

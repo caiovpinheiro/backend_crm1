@@ -73,7 +73,7 @@ import {
 } from "@/services/whatsapp-call-consent-webhook";
 import { fireTrigger, buildMessageTriggerData, emitConversationCreated, openingMessageTriggerExtra } from "@/services/automation-triggers";
 import { resolveAdAndPersistAsync } from "@/services/meta-ad-resolver";
-import { aiTurnSkipReason, conversationIsReturnToHuman } from "@/services/ai/inbound-turn-gate";
+import { aiTurnSkipReason, resolveReturnToHuman } from "@/services/ai/inbound-turn-gate";
 import { onInboundMessageForAi } from "@/services/ai/turn-manager";
 import { resolvePostCloseInbound } from "@/services/post-close-return";
 import { ensureInboundAiAttendance } from "@/services/ai-v2/first-attendance";
@@ -3838,7 +3838,11 @@ export async function processMetaWebhookPayload(
               continue;
             }
 
-            if ("returnToHuman" in conversation && conversation.returnToHuman) {
+            // Voltou de um atendimento de pessoa (1ª mensagem ou as seguintes do
+            // ticket, até pessoa responder / janela expirar): a equipe atende.
+            // O motivo é registrado aqui, uma vez; o turno de IA abaixo não o repete.
+            const returnToHuman = await resolveReturnToHuman(conversation);
+            if (returnToHuman) {
               recordAiInboundSkip({
                 organizationId: conversation.organizationId,
                 conversationId: conversation.id,
@@ -3850,8 +3854,7 @@ export async function processMetaWebhookPayload(
             }
             if (
               !("suppressInboundAutomations" in conversation && conversation.suppressInboundAutomations) &&
-              // Voltou de um atendimento de pessoa: a equipe atende, não a IA.
-              !("returnToHuman" in conversation && conversation.returnToHuman)
+              !returnToHuman
             ) {
             // 1º atendimento IA ANTES do salesbot/INICIO-PIPE (allowlist).
             try {
@@ -4008,7 +4011,7 @@ export async function processMetaWebhookPayload(
             const aiSkipReason = aiTurnSkipReason({
               isSystemMessage,
               hasText: Boolean(parsed.text),
-              returnToHuman: conversationIsReturnToHuman(conversation),
+              returnToHuman,
               automationReplied: salesbotReplied,
               automationKeptSilent: salesbotKeptSilent,
             });
@@ -4037,7 +4040,7 @@ export async function processMetaWebhookPayload(
                 },
                 "[ai-turn] skip_ai_inbound",
               );
-              recordAiInboundSkip({
+              if (aiSkipReason !== "post_close_return_to_human") recordAiInboundSkip({
                 organizationId: conversation.organizationId,
                 conversationId: conversation.id,
                 contactId: contact.id,

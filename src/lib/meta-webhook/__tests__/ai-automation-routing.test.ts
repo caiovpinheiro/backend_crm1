@@ -116,7 +116,10 @@ vi.mock("@/services/ai/turn-manager", () => ({
   onInboundMessageForAi: mocks.onInboundMessageForAi,
 }));
 vi.mock("@/services/ai-v2/inbound-skip", () => ({ recordAiInboundSkip: mocks.recordSkip }));
-vi.mock("@/services/post-close-return", () => ({ resolvePostCloseInbound: async () => null }));
+vi.mock("@/services/post-close-return", () => ({
+  resolvePostCloseInbound: async () => null,
+  isReturnToHumanTicket: async () => false,
+}));
 vi.mock("@/services/ai-v2/first-attendance", () => ({
   ensureInboundAiAttendance: mocks.ensureInboundAiAttendance,
 }));

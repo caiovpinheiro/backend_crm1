@@ -7,6 +7,8 @@
  * resolvedor via a conversa sem dono e atribuía o agente de IA — o ticket
  * novo não tem estado de transferência, então nada o segurava.
  */
+import { isReturnToHumanTicket } from "@/services/post-close-return";
+
 export type AiTurnSkipReason =
   | "system_message"
   | "no_text"
@@ -33,4 +35,12 @@ export function aiTurnSkipReason(input: {
 /** A conversa devolvida à equipe vem marcada pelo `findOrCreateConversation` dos canais. */
 export function conversationIsReturnToHuman(conversation: object): boolean {
   return "returnToHuman" in conversation && Boolean((conversation as { returnToHuman?: unknown }).returnToHuman);
+}
+
+/**
+ * Marca da criação (rápida) ou, nas mensagens seguintes do ticket, o estado
+ * persistido: vale até uma pessoa responder ou a janela de retorno expirar.
+ */
+export async function resolveReturnToHuman(conversation: { id: string }): Promise<boolean> {
+  return conversationIsReturnToHuman(conversation) || (await isReturnToHumanTicket(conversation.id));
 }

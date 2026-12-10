@@ -19,8 +19,9 @@
 
 import { isIdleClosingText, messageHasMedia } from "@/lib/ai-agents/tabulation-classify-policy";
 import { getLogger } from "@/lib/logger";
-import { getOrgSettingOrDefault } from "@/lib/org-settings";
+import { getOrgSettingFor, getOrgSettingOrDefault } from "@/lib/org-settings";
 import { prisma } from "@/lib/prisma";
+import { prismaBase } from "@/lib/prisma-base";
 
 const log = getLogger("post-close-return");
 
@@ -132,5 +133,55 @@ export async function resolvePostCloseInbound(args: {
   } catch (err) {
     log.warn({ err: err instanceof Error ? err.message : String(err) }, "[pós-encerramento] decisão falhou; caminho normal");
     return null;
+  }
+}
+
+/**
+ * O ticket ainda é "retorno ao humano"? Deriva de dado persistido, sem coluna
+ * nova: o ticket nasceu logo depois (dentro da janela) de um atendimento
+ * encerrado em que uma pessoa respondeu, e segue assim até uma pessoa
+ * responder nele (`hasHumanReply`) ou a janela, contada do encerramento
+ * anterior, expirar. Vale para toda mensagem do ticket, não só a que o criou.
+ * Nunca lança: na dúvida, `false` (caminho normal).
+ */
+export async function isReturnToHumanTicket(conversationId: string, now: Date = new Date()): Promise<boolean> {
+  try {
+    const conv = await prismaBase.conversation.findUnique({
+      where: { id: conversationId },
+      select: {
+        organizationId: true,
+        contactId: true,
+        channel: true,
+        channelId: true,
+        status: true,
+        createdAt: true,
+        hasHumanReply: true,
+      },
+    });
+    if (!conv || conv.status === "RESOLVED" || conv.hasHumanReply) return false;
+    const raw = await getOrgSettingFor(conv.organizationId, POST_CLOSE_RETURN_TO_HUMAN_MINUTES_KEY);
+    const parsed = Number.parseInt(String(raw ?? "").trim(), 10);
+    const minutes = Number.isFinite(parsed) ? Math.max(0, parsed) : POST_CLOSE_RETURN_TO_HUMAN_MINUTES_DEFAULT;
+    if (minutes <= 0) return false;
+    const prev = await prismaBase.conversation.findFirst({
+      where: {
+        id: { not: conversationId },
+        organizationId: conv.organizationId,
+        contactId: conv.contactId,
+        channel: conv.channel,
+        status: "RESOLVED",
+        closedAt: { not: null, lte: conv.createdAt },
+        ...(conv.channelId ? { channelId: conv.channelId } : {}),
+      },
+      orderBy: { closedAt: "desc" },
+      select: { closedAt: true, hasHumanReply: true },
+    });
+    if (!prev?.closedAt || !prev.hasHumanReply) return false;
+    const windowMs = minutes * 60_000;
+    const closedMs = prev.closedAt.getTime();
+    return conv.createdAt.getTime() - closedMs <= windowMs && now.getTime() - closedMs <= windowMs;
+  } catch (err) {
+    log.warn({ err: err instanceof Error ? err.message : String(err) }, "[pós-encerramento] estado de retorno ao humano falhou; caminho normal");
+    return false;
   }
 }

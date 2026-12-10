@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => {
     maybeDistribute: vi.fn(),
     emitConversationCreated: vi.fn(),
     resolvePostCloseInbound: vi.fn(),
+    isReturnToHumanTicket: vi.fn(),
   };
 });
 
@@ -115,7 +116,10 @@ vi.mock("@/services/meta-ad-resolver", mocks.empty);
 vi.mock("@/services/ai/turn-manager", () => ({
   onInboundMessageForAi: mocks.onInboundMessageForAi,
 }));
-vi.mock("@/services/post-close-return", () => ({ resolvePostCloseInbound: mocks.resolvePostCloseInbound }));
+vi.mock("@/services/post-close-return", () => ({
+  resolvePostCloseInbound: mocks.resolvePostCloseInbound,
+  isReturnToHumanTicket: mocks.isReturnToHumanTicket,
+}));
 vi.mock("@/services/ai-v2/first-attendance", () => ({
   ensureInboundAiAttendance: mocks.ensureInboundAiAttendance,
 }));
@@ -255,6 +259,7 @@ beforeEach(() => {
   mocks.fireTrigger.mockResolvedValue(undefined);
   mocks.ensureInboundAiAttendance.mockResolvedValue(undefined);
   mocks.maybeDistribute.mockResolvedValue(undefined);
+  mocks.isReturnToHumanTicket.mockResolvedValue(false);
 });
 
 beforeEach(() => {
@@ -293,5 +298,39 @@ describe("webhook Meta — ticket que voltou de atendimento de pessoa", () => {
     expect(mocks.onInboundMessageForAi).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: "conv-new", channel: "meta", userMessage: "Quero saber o preço" }),
     );
+  });
+
+  // 2ª e N-ésima mensagem: o ticket já existe (sem a marca da criação). O estado
+  // persistido (`isReturnToHumanTicket`) decide, com ou sem pessoa disponível
+  // (assignedToId nulo = fila sem dono; preenchido = pessoa da equipe).
+  describe.each([
+    ["sem pessoa disponível", null],
+    ["com pessoa disponível", "user-humano"],
+  ])("mensagens seguintes do mesmo ticket — %s", (_nome, assignedToId) => {
+    beforeEach(() => {
+      mocks.resolvePostCloseInbound.mockResolvedValue(null);
+      mocks.prisma.conversation.findFirst.mockResolvedValue({ ...CONVERSATION, assignedToId });
+    });
+
+    it.each([2, 3, 7])("%ia mensagem: retorno ao humano persistido, 0 turno de IA e 0 1º atendimento", async (n) => {
+      mocks.isReturnToHumanTicket.mockResolvedValue(true);
+      for (let i = 1; i < n; i += 1) await processMetaWebhookPayload(textBody(`msg ${i}`), { metaWebhookEventId: null });
+      mocks.ensureInboundAiAttendance.mockClear();
+      mocks.onInboundMessageForAi.mockClear();
+
+      await processMetaWebhookPayload(textBody("Alguma novidade?"), { metaWebhookEventId: null });
+
+      expect(mocks.isReturnToHumanTicket).toHaveBeenCalledWith("conv-1");
+      expect(mocks.ensureInboundAiAttendance).not.toHaveBeenCalled();
+      expect(mocks.onInboundMessageForAi).not.toHaveBeenCalled();
+    });
+
+    it("pessoa assumiu ou prazo expirou (estado persistido falso): a IA volta ao normal", async () => {
+      mocks.isReturnToHumanTicket.mockResolvedValue(false);
+
+      await processMetaWebhookPayload(textBody("Quero outra coisa"), { metaWebhookEventId: null });
+
+      expect(mocks.onInboundMessageForAi).toHaveBeenCalledTimes(1);
+    });
   });
 });
