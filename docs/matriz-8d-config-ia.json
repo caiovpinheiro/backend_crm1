@@ -15652,6 +15652,7 @@
     "src/services/ai-v2/__tests__/rules-export.test.ts",
     "src/services/ai-v2/__tests__/summary-state-io.test.ts",
     "src/services/ai-v2/__tests__/tabulation.test.ts",
+    "src/services/ai-v2/__tests__/wait-estimate-later-effects.test.ts",
     "src/services/ai/__tests__/tabulation-classify.test.ts",
     "src/services/coverage/shadow/shadow-scan.test.ts"
    ],
@@ -18361,6 +18362,7 @@
     "src/services/ai-v2/__tests__/publish-guard-static.test.ts",
     "src/services/ai-v2/__tests__/tabulation.test.ts",
     "src/services/ai-v2/__tests__/wait-estimate-engine.test.ts",
+    "src/services/ai-v2/__tests__/wait-estimate-later-effects.test.ts",
     "src/services/ai/__tests__/tabulation-classify.test.ts"
    ],
    "1_existencia": {
