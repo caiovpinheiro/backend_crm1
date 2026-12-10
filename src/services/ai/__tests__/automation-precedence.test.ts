@@ -91,7 +91,15 @@ describe("política de precedência", () => {
     expect(await readAutomationPrecedence("org-1")).toBe("both");
   });
 
-  const st = (id: string, type: string, config: Record<string, unknown> = {}) => ({ id, type, config });
+  const VALID: Record<string, Record<string, unknown>> = {
+    send_whatsapp_message: { content: "oi" },
+    question: { content: "oi?" },
+    add_tag: { tagName: "t" },
+    set_variable: { name: "v" },
+    create_conversation_note: { content: "n" },
+  };
+  const st = (id: string, type: string, config: Record<string, unknown> = {}) => ({ id, type, config: { ...(VALID[type] ?? {}), ...config } });
+  const bare = (id: string, type: string) => ({ id, type, config: {} });
   const SEND = "send_whatsapp_message";
 
   it("hasImmediateSend: só envio alcançável de imediato (sem arestas, ordem do array)", () => {
@@ -140,6 +148,34 @@ describe("política de precedência", () => {
     expect(hasImmediateSend([st("u", "update_field", { entity: "contact" }), s])).toBe(false);
     expect(hasImmediateSend([st("c", "create_activity", { title: "t" }), s])).toBe(false);
     expect(hasImmediateSend([st("c", "create_activity", { title: "t", userId: "u1" }), s])).toBe(true);
+  });
+
+  it("hasImmediateSend: envio que o executor não entrega não conta", () => {
+    const only = (t: string) => st("s", t, { channelScope: "selected", channelIds: ["A"] });
+    for (const t of ["send_whatsapp_message", "send_whatsapp_template", "send_whatsapp_media", "send_whatsapp_interactive", "send_whatsapp_list", "send_whatsapp_flow", "send_product", "question"]) {
+      const step = t === "question" ? { ...only(t), config: { ...only(t).config, content: "oi" } } : only(t);
+      expect(hasImmediateSend([step], { conversationChannelId: "B" })).toBe(false);
+      expect(hasImmediateSend([step], { conversationChannelId: "A" })).toBe(true);
+      expect(hasImmediateSend([step])).toBe(true);
+    }
+    expect(hasImmediateSend([st("s", SEND, { channelScope: "all", channelIds: ["A"] })], { conversationChannelId: "B" })).toBe(true);
+    expect(hasImmediateSend([bare("q", "question")])).toBe(false);
+    expect(hasImmediateSend([{ id: "q", type: "question", config: { content: "  " } }])).toBe(false);
+    expect(hasImmediateSend([{ id: "q", type: "question", config: { message: "oi" } }])).toBe(true);
+  });
+
+  it("hasImmediateSend: passagem/envio com configuração que o executor rejeita não conta", () => {
+    const s = st("s", SEND, { content: "oi" });
+    expect(hasImmediateSend([bare("a", "add_tag"), s])).toBe(false);
+    expect(hasImmediateSend([st("a", "add_tag", { tagName: "x" }), s])).toBe(true);
+    expect(hasImmediateSend([bare("a", "set_variable"), s])).toBe(false);
+    expect(hasImmediateSend([st("a", "set_variable", { name: "v" }), s])).toBe(true);
+    expect(hasImmediateSend([bare("a", "create_conversation_note"), s])).toBe(false);
+    expect(hasImmediateSend([st("a", "create_conversation_note", { content: "n" }), s])).toBe(true);
+    expect(hasImmediateSend([st("a", "create_activity", { title: "t", userId: "u", type: "XX" }), s])).toBe(false);
+    expect(hasImmediateSend([st("a", "create_activity", { title: "t", userId: "u", type: "CALL" }), s])).toBe(true);
+    expect(hasImmediateSend([bare("s", SEND)])).toBe(false);
+    expect(hasImmediateSend([st("s", SEND, { content: "oi", phone: "5511999999999" })])).toBe(false);
   });
 
   it("automationSendsMessage lê passos em ordem de posição; erro = não", async () => {

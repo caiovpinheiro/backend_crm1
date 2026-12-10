@@ -1020,7 +1020,10 @@ export async function fireTrigger(  event: string,
         if (context.sendingPolicy && event === "message_received") {
           // Só conta o envio que o executor de fato entrega (canal Meta Cloud e trava de IA).
           sends =
-            (await automationSendsMessage(automation.id)) &&
+            (await automationSendsMessage(automation.id, {
+              conversationId: asRecord(context.data)?.conversationId as string | undefined,
+              channelId: asRecord(context.data)?.channelId as string | undefined,
+            })) &&
             (await automationWouldDeliverInConversation({
               conversationId: asRecord(context.data)?.conversationId as string | undefined,
               triggerConfig: automation.triggerConfig,

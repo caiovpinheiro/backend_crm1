@@ -22,6 +22,7 @@
  */
 import { getLogger } from "@/lib/logger";
 import { prismaBase } from "@/lib/prisma-base";
+import { readStepAllowedChannelIds } from "@/lib/automation-workflow";
 
 const log = getLogger("ai.automation-precedence");
 
@@ -131,6 +132,25 @@ function nonEmptyString(v: unknown): boolean {
  * `update_field` de negócio sem negócio aborta (campo de contato não); `create_activity`
  * sem usuário definido depende de achar outro usuário. Dúvida = não conta (a IA responde).
  */
+/**
+ * O passo de envio, neste canal, entrega de fato? Espelha o executor: `question` sem texto só
+ * pausa (não envia); passo restrito a outros canais lança em `resolveOutboundChannelId`.
+ * Dúvida = não conta.
+ */
+function sendStepDelivers(step: PrecedenceStep, conversationChannelId: string | null | undefined): boolean {
+  const cfg = cfgOf(step);
+  if (step.type === "question" && !nonEmptyString(cfg.content) && !nonEmptyString(cfg.message)) return false;
+  if (step.type === "send_whatsapp_message") {
+    // Sem texto o executor lança; com `phone` próprio envia a outro número, não ao cliente.
+    if (!nonEmptyString(cfg.content) || nonEmptyString(cfg.phone)) return false;
+  }
+  const allowed = readStepAllowedChannelIds(cfg);
+  if (allowed && conversationChannelId && !allowed.includes(conversationChannelId)) return false;
+  return true;
+}
+
+const ACTIVITY_TYPE_VALUES: readonly string[] = ["CALL", "EMAIL", "MEETING", "TASK", "NOTE", "WHATSAPP", "OTHER"];
+
 function passThroughNeverAborts(step: PrecedenceStep): boolean {
   const cfg = cfgOf(step);
   switch (step.type) {
@@ -141,8 +161,16 @@ function passThroughNeverAborts(step: PrecedenceStep): boolean {
       const entity = typeof cfg.entity === "string" && cfg.entity ? cfg.entity : "contact";
       return entity !== "deal" && nonEmptyString(cfg.field);
     }
-    case "create_activity":
-      return nonEmptyString(cfg.userId) && nonEmptyString(cfg.title);
+    case "create_activity": {
+      const type = typeof cfg.type === "string" && cfg.type.trim() ? cfg.type.trim() : "TASK";
+      return nonEmptyString(cfg.userId) && nonEmptyString(cfg.title) && ACTIVITY_TYPE_VALUES.includes(type);
+    }
+    case "add_tag":
+      return nonEmptyString(cfg.tagId) || nonEmptyString(cfg.tagName);
+    case "set_variable":
+      return nonEmptyString(cfg.name) || nonEmptyString(cfg.variableName);
+    case "create_conversation_note":
+      return nonEmptyString(cfg.content);
     default:
       return true;
   }
@@ -157,13 +185,18 @@ function passThroughNeverAborts(step: PrecedenceStep): boolean {
  * array não é a ordem de execução. Envio atrás de condição, horário, atraso ou espera não
  * conta (calar a IA deixaria o cliente sem resposta).
  */
-export function hasImmediateSend(steps: readonly PrecedenceStep[]): boolean {
+export function hasImmediateSend(
+  steps: readonly PrecedenceStep[],
+  opts?: { conversationChannelId?: string | null },
+): boolean {
   const byId = new Map(steps.map((s) => [s.id, s]));
   let current: PrecedenceStep | undefined = steps[0];
   const seen = new Set<PrecedenceStep>();
   while (current && !seen.has(current)) {
     seen.add(current);
-    if (MESSAGE_SENDING_STEP_TYPES.includes(current.type)) return true;
+    if (MESSAGE_SENDING_STEP_TYPES.includes(current.type)) {
+      return sendStepDelivers(current, opts?.conversationChannelId);
+    }
     if (!IMMEDIATE_PASS_THROUGH_STEP_TYPES.includes(current.type)) return false;
     if (!passThroughNeverAborts(current)) return false;
     const cfg = cfgOf(current);
@@ -181,15 +214,26 @@ export function hasImmediateSend(steps: readonly PrecedenceStep[]): boolean {
 }
 
 /** A automação envia mensagem de imediato ao ser disparada? Erro ou dúvida = não (nunca cala a IA por dúvida). */
-export async function automationSendsMessage(automationId: string): Promise<boolean> {
+export async function automationSendsMessage(
+  automationId: string,
+  opts?: { conversationId?: string | null; channelId?: string | null },
+): Promise<boolean> {
   try {
+    let channelId = opts?.channelId?.trim() || null;
+    if (!channelId && opts?.conversationId) {
+      const conv = await prismaBase.conversation.findUnique({
+        where: { id: opts.conversationId },
+        select: { channelId: true },
+      });
+      channelId = conv?.channelId?.trim() || null;
+    }
     const rows = await prismaBase.automationStep.findMany({
       where: { automationId },
       orderBy: { position: "asc" },
       select: { id: true, type: true, config: true },
       take: 40,
     });
-    return hasImmediateSend(rows);
+    return hasImmediateSend(rows, { conversationChannelId: channelId });
   } catch {
     return false;
   }
