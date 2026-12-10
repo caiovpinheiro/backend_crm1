@@ -84,7 +84,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 
 | Escopo | Campo | Situação | 1 | 2 | 5 | Leitores (papéis) |
 |---|---|---|---|---|---|---|
-| config | `name` | vivo | Sim | Sim | Sim | route.ts, route.ts +29 (decisao) |
+| config | `name` | vivo | Sim | Sim | Sim | route.ts, route.ts +30 (decisao) |
 | config | `flow` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
 | config | `channelIds` | vivo | Sim | Sim | Sim | automation-workflow.ts (decisao) |
 | config | `model` | vivo | Sim | Sim | Sim | route.ts, route.ts +16 (decisao/log/prompt) |

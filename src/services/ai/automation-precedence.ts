@@ -168,7 +168,7 @@ function passThroughNeverAborts(step: PrecedenceStep): boolean {
     case "add_tag":
       return nonEmptyString(cfg.tagId) || nonEmptyString(cfg.tagName);
     case "set_variable":
-      return nonEmptyString(cfg.name) || nonEmptyString(cfg.variableName);
+      return nonEmptyString(cfg["name"]) || nonEmptyString(cfg["variableName"]);
     case "create_conversation_note":
       return nonEmptyString(cfg.content);
     default:

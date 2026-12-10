@@ -59,7 +59,7 @@ beforeEach(() => {
   ]);
   prismaMock.automationContext.findFirst.mockResolvedValue(null);
   stepFindFirst.mockImplementation(async (args: { where: { automationId: string } }) =>
-    args.where.automationId === "a-envia" ? [{ type: "send_whatsapp_message" }] : [{ type: "add_tag" }],
+    args.where.automationId === "a-envia" ? [{ id: "s1", type: "send_whatsapp_message", config: { content: "oi" } }] : [{ type: "add_tag" }],
   );
 });
 
