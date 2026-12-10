@@ -72,6 +72,7 @@ const SCOPED_MODELS = new Set<Prisma.ModelName>([
   "CourseClass",
   "JobOpening",
   "ProductStakeholder",
+  "ProductCoupon",
   // Catálogo por capacidades (PRD catalogo-capacidades). Todos tenant-scoped.
   "Catalog",
   "CatalogCapability",

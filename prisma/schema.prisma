@@ -147,6 +147,7 @@ model Organization {
   courseClasses            CourseClass[]
   jobOpenings              JobOpening[]
   productStakeholders      ProductStakeholder[]
+  productCoupons           ProductCoupon[]
   // Catálogo por capacidades (aditivo).
   catalogs                 Catalog[]
   catalogCapabilities      CatalogCapability[]
@@ -1852,6 +1853,7 @@ model Product {
   courseConfig       CourseConfig?
   jobOpenings        JobOpening[]
   stakeholders       ProductStakeholder[]
+  coupons            ProductCoupon[]
   // Catálogo por capacidades (aditivo).
   capabilities       ProductCapability[]
   capacitySlots      CapacitySlot[]
@@ -2278,6 +2280,37 @@ model ProductStakeholder {
   @@index([jobOpeningId])
   @@index([contactId])
   @@map("product_stakeholders")
+}
+
+enum ProductCouponMode {
+  UNLIMITED
+  LIMITED
+}
+
+/// Cupom do produto (modal do produto). Separado das Cotas de desconto
+/// (`DiscountQuota`). O mesmo código pode existir em vários produtos, cada um
+/// com o seu saldo; no mesmo produto o código é único. `LIMITED`: `quantity` =
+/// saldo restante, decrementado a cada envio do produto
+/// (`services/product-coupons.ts`), nunca abaixo de 0. `UNLIMITED`: `quantity`
+/// nulo. `discountPct` é opcional e só informativo (não altera preço).
+model ProductCoupon {
+  id             String            @id @default(cuid())
+  organizationId String
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  productId      String
+  product        Product           @relation(fields: [productId], references: [id], onDelete: Cascade)
+  code           String
+  mode           ProductCouponMode @default(UNLIMITED)
+  quantity       Int?
+  discountPct    Decimal?          @db.Decimal(5, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([productId, code])
+  @@index([organizationId])
+  @@index([organizationId, code])
+  @@map("product_coupons")
 }
 
 // ──────────────────────────────────────────────────────────────────
