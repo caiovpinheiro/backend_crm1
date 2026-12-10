@@ -310,7 +310,7 @@ export function claimBackedByAllowedDomain(claim: string, allowedDomains: string
   if (allowedDomains.length === 0) return false;
   const urls = [...claim.matchAll(/https?:\/\/[^\s"'<>)\]]+/gi)].map((m) => m[0].replace(/[.,;:!?]+$/, ""));
   if (urls.length === 0 || !urls.every((u) => isUrlAllowed(u, allowedDomains))) return false;
-  const rest = claim.replace(/https?:\/\/[^\s"'<>)\]]+gi, " ").replace(/\s+/g, " ").trim();
+  const rest = claim.replace(/https?:\/\/[^\s"'<>)\]]+/gi, " ").replace(/\s+/g, " ").trim();
   // Resto com palavra de conteúdo, negação ou número: sempre conferido nas fontes.
   const folded = foldText(rest);
   const substantive = contentWordsOf(folded).length > 0 || /\b(nao|sem|nenhum|nenhuma|nunca|isent[oa]s?|gratuit[oa]s?|gratis)\b/.test(folded) || /\d/.test(folded);
