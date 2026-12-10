@@ -342,10 +342,13 @@ export function readersOfLlmField(field: string, sources: SourceFile[]): Reader[
   return out;
 }
 
+/** Testes que não provam efeito do campo (comparam prompt inteiro por hash): não contam como evidência. */
+export const EVIDENCE_EXCLUDED_TESTS = ["src/services/ai-v2/__tests__/profile-prompt-golden.test.ts"];
+
 export function testsMention(segs: Seg[] | string, sources: SourceFile[], llm = false): string[] {
   const out: string[] = [];
   for (const f of sources) {
-    if (!f.isTest) continue;
+    if (!f.isTest || EVIDENCE_EXCLUDED_TESTS.includes(f.file)) continue;
     const hit = llm
       ? new RegExp(`\\b${esc(segs as string)}\\b`).test(f.text)
       : new RegExp(`\\b${esc((segs as Seg[])[(segs as Seg[]).length - 1].name)}\\b`).test(f.text) &&

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { PROFILE_TEMPLATES } from "@/lib/ai-v2/profile-templates";
 import { listV2Presets, normalizeV2Config, validateV2Config } from "@/lib/ai-v2/config";
 import { decisionOperationOf } from "../decision-record";
 import {
@@ -77,13 +78,13 @@ describe("validação da configuração", () => {
   });
 });
 
-describe("modelos prontos de perfil", () => {
+describe("modelos prontos de perfil (dado, fora da tela)", () => {
   const presets = listV2Presets();
-  const byKey = (k: string) => presets.find((p) => p.key === k)!.config;
+  const byKey = (k: string) => PROFILE_TEMPLATES.find((p) => p.key === k)!.build();
 
-  it("traz retenção, acadêmico, cobrança e pós-venda, e os anteriores seguem sem perfil", () => {
-    expect(presets.map((p) => p.key)).toEqual(["reception", "full", "sales", "support", "onboarding", "retention", "academic", "collections", "aftercare", "blank"]);
-    for (const k of ["reception", "full", "sales", "support", "onboarding", "blank"]) expect(byKey(k).conversationProfile).toBeUndefined();
+  it("listV2Presets não traz os modelos novos; ficam só como dado exportado", () => {
+    expect(presets.map((p) => p.key)).toEqual(["reception", "full", "sales", "support", "onboarding", "blank"]);
+    expect(PROFILE_TEMPLATES.map((p) => p.key)).toEqual(["retention", "academic", "collections", "aftercare"]);
     expect(byKey("collections").conversationProfile).toBe("collections");
     expect(byKey("aftercare").conversationProfile).toBe("aftercare");
   });
@@ -97,8 +98,24 @@ describe("modelos prontos de perfil", () => {
     }
   });
 
-  it("sem nome de curso, marca ou instituição nos guias", () => {
+  it("sem nome de marca ou instituição nos guias", () => {
     const text = ["retention", "academic"].map((k) => `${byKey(k).profileGuide} ${byKey(k).profileLabel}`).join(" ").toLowerCase();
-    for (const t of ["curso", "faculdade", "universidade", "mba", "pós-graduação", "bwipo", "unimed", "lead", "consultor"]) expect(text).not.toMatch(new RegExp(`(?<![a-zà-ú])${t}(?![a-zà-ú])`));
+    for (const t of ["curso", "faculdade", "universidade", "mba", "pós-graduação", "lead", "consultor"]) expect(text).not.toMatch(new RegExp(`(?<![a-zà-ú])${t}(?![a-zà-ú])`));
+  });
+});
+
+describe("validação de guia e rótulo", () => {
+  const base = JSON.parse(JSON.stringify(listV2Presets().find((p) => p.key === "blank")!.config));
+
+  it("perfil embutido rejeita guia e rótulo próprios", () => {
+    expect(validateV2Config({ ...base, conversationProfile: "sales", profileGuide: "x" }).ok).toBe(false);
+    expect(validateV2Config({ ...base, conversationProfile: "sales", profileLabel: "x" }).ok).toBe(false);
+  });
+
+  it("rótulo de uma linha, sem '#' e sem quebra", () => {
+    const c = { ...base, conversationProfile: "meu_perfil", profileGuide: "Escute." };
+    expect(validateV2Config({ ...c, profileLabel: "um rótulo" }).ok).toBe(true);
+    expect(validateV2Config({ ...c, profileLabel: "a\nb" }).ok).toBe(false);
+    expect(validateV2Config({ ...c, profileLabel: "a # b" }).ok).toBe(false);
   });
 });

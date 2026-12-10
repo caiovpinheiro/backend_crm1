@@ -764,7 +764,27 @@ export type V2AgentConfigInput = z.input<typeof v2AgentConfigSchema>;
 export function validateV2Config(input: unknown): { ok: true; data: V2AgentConfig } | { ok: false; errors: z.ZodError } {
   const parsed = v2AgentConfigSchema.safeParse(input);
   if (!parsed.success) return { ok: false, errors: parsed.error };
-  const { conversationProfile: id, profileGuide } = parsed.data;
+  const { conversationProfile: id, profileGuide, profileLabel } = parsed.data;
+  if (profileLabel && /[#\r\n\u2028\u2029]/.test(profileLabel)) {
+    return {
+      ok: false,
+      errors: new z.ZodError([
+        { code: "custom", path: ["profileLabel"], message: "O rótulo do perfil deve ter uma linha só, sem '#' e sem quebra de linha." },
+      ]),
+    };
+  }
+  if (id && isBuiltinProfileId(id) && (profileGuide?.trim() || profileLabel?.trim())) {
+    return {
+      ok: false,
+      errors: new z.ZodError([
+        {
+          code: "custom",
+          path: [profileGuide?.trim() ? "profileGuide" : "profileLabel"],
+          message: "Perfil embutido não aceita guia nem rótulo próprios; use um id personalizado.",
+        },
+      ]),
+    };
+  }
   if (id && !isBuiltinProfileId(id) && !profileGuide?.trim()) {
     return {
       ok: false,
@@ -1144,10 +1164,6 @@ export function listV2Presets(): Array<{ key: string; label: string; config: V2A
     { key: "sales", label: "Vendedor", config: salesPreset() },
     { key: "support", label: "Suporte técnico", config: supportPreset() },
     { key: "onboarding", label: "Primeiros dias", config: onboardingPreset() },
-    { key: "retention", label: "Retenção", config: retentionPreset() },
-    { key: "academic", label: "Acadêmico", config: academicPreset() },
-    { key: "collections", label: "Cobrança", config: collectionsPreset() },
-    { key: "aftercare", label: "Pós-venda", config: aftercarePreset() },
     { key: "blank", label: "Em branco", config: blankPreset() },
   ];
 }
