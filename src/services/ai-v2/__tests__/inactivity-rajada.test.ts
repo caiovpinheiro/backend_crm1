@@ -149,6 +149,29 @@ describe("rajada de lembrete (incidente 10/12)", () => {
     expect(mocks.closeState).toHaveBeenCalledTimes(2);
   });
 
+  it("lembrete falha 2x e depois vence o prazo de encerramento: encerra 1x, texto de encerramento 1x", async () => {
+    const cfg = { name: "Agente", tone: "Objetivo", autonomyMode: "auto", inactivity: { enabled: true, nudgeAfter: 30, closeAfter: 120, closeMessage: "Vou encerrar por aqui." } };
+    const age = () => {
+      const cur = mocks.state.get("conv-1") as { claim: { at: string } } | undefined;
+      if (cur) mocks.state.set("conv-1", { ...cur, claim: { ...cur.claim, at: new Date(Date.now() - 10 * 60_000).toISOString() } });
+    };
+    mocks.send.mockResolvedValue({ sent: false });
+    mocks.queryRaw.mockImplementation(async () => [row({ simple_config: cfg, last_out_at: minutesAgo(45), idle_follow_up: mocks.state.get("conv-1") ?? null })]);
+    await processIdleV2(NOW); age();
+    await processIdleV2(NOW); age();
+    await processIdleV2(NOW); // teto do lembrete: sem 3o envio
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+    expect(mocks.closeState).not.toHaveBeenCalled();
+    // 90 min depois: prazo de encerramento; a falha do lembrete não bloqueia.
+    mocks.send.mockResolvedValue({ sent: true });
+    const later = new Date(NOW.getTime() + 90 * 60_000);
+    mocks.queryRaw.mockImplementation(async () => [row({ simple_config: cfg, last_out_at: minutesAgo(45), last_inbound_at: minutesAgo(50), idle_follow_up: mocks.state.get("conv-1") ?? null })]);
+    await processIdleV2(later);
+    expect(mocks.closeState).toHaveBeenCalledTimes(1);
+    expect(mocks.send).toHaveBeenCalledTimes(3);
+    expect(mocks.send.mock.calls[2][0].text).toBe("Vou encerrar por aqui.");
+  });
+
   it("envio que lança erro: reserva fica e não há rajada", async () => {
     mocks.send.mockRejectedValue(new Error("meta fora"));
     mocks.queryRaw.mockImplementation(async () => [row({ idle_follow_up: mocks.state.get("conv-1") ?? null })]);

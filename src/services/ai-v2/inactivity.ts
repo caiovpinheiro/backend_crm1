@@ -573,14 +573,18 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
     // falhou): não repete em rajada; no máximo UMA nova tentativa, depois de
     // 5 min. O envio pode ter lançado erro depois de entregue, então o limite
     // vale mesmo sem saber se saiu; o texto já enviado (textSent) não se repete.
+    // O teto e a espera valem POR ETAPA: lembrete que falhou não bloqueia o
+    // encerramento/transferência (outra etapa) no prazo dele.
+    const stepKey = decision.action === "followup" ? `followup:${decision.index}` : decision.action;
     const pendingClaim = row.idle_follow_up?.claim;
-    if (pendingClaim?.at && Date.now() - new Date(pendingClaim.at).getTime() < CLAIM_RETRY_MS) continue;
-    if (pendingClaim && (pendingClaim.attempts ?? 1) >= MAX_SEND_ATTEMPTS) continue;
+    const sameStepClaim = pendingClaim?.step === stepKey ? pendingClaim : undefined;
+    if (sameStepClaim?.at && Date.now() - new Date(sameStepClaim.at).getTime() < CLAIM_RETRY_MS) continue;
+    if (sameStepClaim && (sameStepClaim.attempts ?? 1) >= MAX_SEND_ATTEMPTS) continue;
     // Uma conversa por vez neste processo e reserva atômica no banco ANTES de
     // enviar: só quem ganhou envia (lembrete, transferência e encerramento).
     if (inFlightConversations.has(row.conversation_id)) continue;
     inFlightConversations.add(row.conversation_id);
-    const reservation = await reserveIdleSend(row, decision.action === "followup" ? `followup:${decision.index}` : decision.action, now)
+    const reservation = await reserveIdleSend(row, stepKey, now)
       .catch(() => ({ ok: false, prev: null as unknown, claimed: null as unknown, textSent: false }));
     if (!reservation.ok) {
       inFlightConversations.delete(row.conversation_id);
@@ -757,7 +761,7 @@ async function reserveIdleSend(row: IdleRow, step: string, now: Date): Promise<I
   if (!db.$executeRawUnsafe) return { ok: false, prev, claimed: null, textSent: false };
   const old = (prev as { claim?: IdleClaim } | null)?.claim;
   const sameStep = old?.step === step;
-  const attempts = (old ? (old.attempts ?? 1) : 0) + 1;
+  const attempts = (sameStep ? (old?.attempts ?? 1) : 0) + 1;
   if (attempts > MAX_SEND_ATTEMPTS) return { ok: false, prev, claimed: null, textSent: false };
   const textSent = sameStep && old?.textSent === true;
   const claimed = {
