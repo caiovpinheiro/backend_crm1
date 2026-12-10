@@ -46,7 +46,7 @@ export type RecordDealOutcomeInput = {
 };
 export type RecordDealOutcomeResult =
   | { recorded: true; conversationId: string | null }
-  | { recorded: false; reason: "disabled" | "deal_not_found" | "status_mismatch" | "duplicate" | "error" };
+  | { recorded: false; reason: "disabled" | "deal_not_found" | "status_mismatch" | "duplicate" | "no_closed_at" | "error" };
 
 type Db = typeof prismaBase;
 
@@ -87,7 +87,10 @@ export async function recordDealOutcome(
     // Reaberto ou refeito antes da gravação: a linha seria de outro desfecho.
     if (deal.status !== input.outcome) return { recorded: false, reason: "status_mismatch" };
 
-    const outcomeAt = deal.closedAt ?? new Date();
+    // Sem closedAt (importação histórica cria negócio fechado sem data de propósito):
+    // gravar "agora" criaria pico falso e linhas repetidas a cada gravação.
+    if (!deal.closedAt) return { recorded: false, reason: "no_closed_at" };
+    const outcomeAt = deal.closedAt;
     const lookbackDays = dealOutcomeLookbackDays(env);
     const orgId = deal.organizationId;
 
@@ -286,7 +289,8 @@ export function noteDealStatusForOutcome(
 ): void {
   try {
     if (toStatus !== "WON" && toStatus !== "LOST") return;
-    if (fromStatus === toStatus) return;
+    // Origem desconhecida (null/undefined): não dá para afirmar que houve transição.
+    if (!fromStatus || fromStatus === toStatus) return;
     enqueueDealOutcome({ dealId, outcome: toStatus, source });
   } catch {
     /* telemetria: nunca afeta o negócio */

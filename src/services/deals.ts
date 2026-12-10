@@ -1322,16 +1322,20 @@ export async function updateDeal(
     // Etapa Ganho/Perdido manda sobre o status pedido; em etapa comum a
     // reabertura só vale quando o caller não fixou `status`. Mesma etapa
     // (sem mudança) não mexe no status, como antes.
-    if (data.stageId !== undefined) {
+    // Status de origem do desfecho: lido sempre que o payload mexe em etapa ou status
+    // (null = desconhecido, e o gancho ignora).
+    if (data.stageId !== undefined || data.status !== undefined) {
       const [current, target] = await Promise.all([
         tx.deal.findUnique({ where: { id }, select: { stageId: true, status: true } }),
-        tx.stage.findUnique({
-          where: { id: data.stageId },
-          select: { isWon: true, isLost: true },
-        }),
+        data.stageId === undefined
+          ? Promise.resolve(null)
+          : tx.stage.findUnique({
+              where: { id: data.stageId },
+              select: { isWon: true, isLost: true },
+            }),
       ]);
       statusBefore = current?.status ?? null;
-      if (current && target && current.stageId !== data.stageId) {
+      if (data.stageId !== undefined && current && target && current.stageId !== data.stageId) {
         const sync = buildStatusSyncPatch(current.status, target, data.lostReason);
         if (target.isWon || target.isLost || data.status === undefined) {
           Object.assign(payload, sync);

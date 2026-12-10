@@ -139,7 +139,7 @@ describe("recordDealOutcome", () => {
       deal: {
         findUnique: vi.fn().mockResolvedValue({
           organizationId: "org1", contactId: null, stageId: "st1", ownerId: null,
-          dealRole: "COMMERCIAL", status: "LOST", closedAt: null, stage: { pipelineId: "pl1" },
+          dealRole: "COMMERCIAL", status: "LOST", closedAt: new Date("2026-12-08T00:00:00Z"), stage: { pipelineId: "pl1" },
         }),
       },
     });
@@ -161,6 +161,17 @@ describe("recordDealOutcome", () => {
 
     const reopened = fakeDb();
     expect(await recordDealOutcome({ dealId: "d1", outcome: "LOST" }, reopened.db)).toEqual({ recorded: false, reason: "status_mismatch" });
+
+    const noDate = fakeDb({
+      deal: {
+        findUnique: vi.fn().mockResolvedValue({
+          organizationId: "org1", contactId: "c1", stageId: "st1", ownerId: null,
+          dealRole: "COMMERCIAL", status: "WON", closedAt: null, stage: { pipelineId: "pl1" },
+        }),
+      },
+    });
+    expect(await recordDealOutcome({ dealId: "d1", outcome: "WON" }, noDate.db)).toEqual({ recorded: false, reason: "no_closed_at" });
+    expect(noDate.create).not.toHaveBeenCalled();
 
     const dup = fakeDb();
     dup.create.mockResolvedValue({ count: 0 });
@@ -224,7 +235,9 @@ describe("noteDealStatusForOutcome", () => {
     expect(mocks.deal.findUnique).not.toHaveBeenCalled();
 
     noteDealStatusForOutcome("d", "OPEN", "LOST", "automation_move_stage");
-    noteDealStatusForOutcome("e", null, "WON", "created_closed");
+    noteDealStatusForOutcome("e", "OPEN", "WON", "created_closed");
+    noteDealStatusForOutcome("f", null, "WON", "update_deal");
+    noteDealStatusForOutcome("g", undefined, "LOST", "automation_move_stage");
     await new Promise((r) => setTimeout(r, 10));
     expect(mocks.deal.findUnique).toHaveBeenCalledTimes(2);
   });
