@@ -15,10 +15,10 @@
  *    de uma janela (padrão 10 min). Reserva atômica (Redis SET NX) ANTES de
  *    enviar; se o envio falha de vez, a chave é liberada.
  * 2. Teto por conversa: no máximo N por janela (padrão 6 em 60 s) e, para
- *    envio proativo (escopo do E0.1), 2 a cada 10 min. Janela deslizante,
+ *    envio proativo (escopo do E0.1), 2 a cada 10 min, só nas origens que repetem lembrete (inatividade, agenda). Janela deslizante,
  *    atômica entre réplicas.
- * 3. Disjuntor por org (`outbound-guard-breaker`): bloqueios demais aciona o
- *    kill switch de envio proativo da org. Nunca religa sozinho.
+ * 3. Disjuntor por org (`outbound-guard-breaker`): bloqueios de DUPLICATA demais
+ *    (em muitas conversas) aciona o kill switch de envio proativo da org. Nunca religa sozinho.
  *
  * Bloqueio = retenção registrada, nunca falha que gere retry: o erro é terminal
  * para o BullMQ (`name` "UnrecoverableError", sem nova tentativa) e a mensagem fica com
@@ -143,7 +143,7 @@ export function isOutboundGuardDisabledByEnv(env: NodeJS.ProcessEnv = process.en
 // ───────────────────────── erro de bloqueio ─────────────────────────
 
 export type OutboundGuardReason = "duplicate" | "conversation_cap" | "proactive_cap";
-export type OutboundPoint = "meta" | "baileys" | "messenger" | "webchat";
+export type OutboundPoint = "meta" | "baileys" | "messenger" | "webchat" | "email";
 
 /**
  * Envio retido pela trava de última milha. Retenção, nunca retry: o BullMQ
@@ -233,6 +233,15 @@ redis.call('ZADD',k,now,ARGV[4]); redis.call('PEXPIRE',k,win)
 return 1`;
 
 const KEY_PREFIX = "outbound-guard:";
+
+/**
+ * Origens em que o teto proativo por destinatário vale: as que REPETEM o mesmo
+ * lembrete (inatividade, agenda; o caminho do incidente). Automação com várias
+ * mensagens de boas-vindas, grupo, stakeholder e aviso a gestor por API enviam
+ * legitimamente mais de 2 ao mesmo destino; para elas valem duplicata e teto
+ * por conversa.
+ */
+export const PROACTIVE_CAP_ORIGINS: ReadonlySet<string> = new Set(["inactivity", "agenda"]);
 
 type RedisLike = NonNullable<ReturnType<typeof getCacheClient>>;
 
@@ -420,6 +429,14 @@ export function fingerprintMessagingBody(body: unknown): OutboundFingerprint | n
   return { recipient, hash: sha(payload) };
 }
 
+/** E-mail ao contato (SMTP): destinatário + assunto + corpo normalizados. */
+export function fingerprintEmail(mail: { to: string; subject?: string; text?: string; html?: string }): OutboundFingerprint | null {
+  const recipient = String(mail.to ?? "").trim().toLowerCase();
+  if (!recipient) return null;
+  const body = normalizeOutboundText(mail.text) || normalizeOutboundText((mail.html ?? "").replace(/<[^>]*>/g, " "));
+  return { recipient, hash: sha(`email:${normalizeOutboundText(mail.subject)}|${body}`) };
+}
+
 // ───────────────────────── a trava ─────────────────────────
 
 export type OutboundReservation = {
@@ -470,7 +487,7 @@ export async function reserveOutbound(input: {
     const undo = () => guardStoreOp("release", (s) => s.release(dupKey)).catch(() => undefined);
     const now = Date.now();
     try {
-      if (proactive) {
+      if (proactive && PROACTIVE_CAP_ORIGINS.has(proactive.origin)) {
         const ok = await guardStoreOp("slide", (s) =>
           s.slide(`pc:${ns}:${subject}`, now, cfg.proactiveWindowSec * 1000, cfg.proactiveMax),
         );
@@ -515,7 +532,9 @@ async function block(
     `[outbound-guard] ${reason === "duplicate" ? "bloqueio_duplicata" : "bloqueio_teto"}: envio retido, não enviado`,
   );
   countMetric(metric, `${ctx.orgId ?? "_sem_org"}:${ctx.origin}`);
-  if (ctx.orgId) {
+  // Disjuntor conta só duplicata (assinatura da rajada). Teto retém tráfego
+  // legítimo e não pode virar kill switch da org inteira.
+  if (ctx.orgId && reason === "duplicate") {
     try {
       const { registerOutboundBlock } = await import("@/lib/outbound-guard-breaker");
       await registerOutboundBlock({ orgId: ctx.orgId, subject: ctx.subject, reason, origin: ctx.origin, cfg: ctx.cfg });

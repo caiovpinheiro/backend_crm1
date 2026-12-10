@@ -367,6 +367,72 @@ describe("disjuntor automático por org", () => {
   });
 });
 
+describe("falso disparo: tráfego legítimo não retém nem aciona o disjuntor", () => {
+  it("boas-vindas de 3 mensagens (automação proativa) para 10 leads: tudo sai, sem kill switch", async () => {
+    const { sent, send } = makeSender();
+    for (let i = 0; i < 10; i++) {
+      const to = `55119200000${String(i).padStart(2, "0")}`;
+      await withProactiveSendScope("automation", async () => {
+        await send("org-1", "AUTOMATION", to, "Olá, bem-vindo");
+        await send("org-1", "AUTOMATION", to, "Catálogo");
+        await send("org-1", "AUTOMATION", to, "Aviso");
+      }, "org-1");
+    }
+    expect(sent).toHaveLength(30);
+    expect(h.audits).toHaveLength(0);
+    expect(h.upserts).toHaveLength(0);
+  });
+
+  it("grupo/stakeholder/api_external: o teto proativo não vale, só duplicata e teto por conversa", async () => {
+    const { sent, send } = makeSender();
+    for (const origin of ["group_send", "stakeholder_notify", "api_external"] as const) {
+      await withProactiveSendScope(origin, async () => {
+        for (let i = 1; i <= 3; i++) await send("org-1", "AUTOMATION", `5511930000${origin.length}`, `${origin} ${i}`);
+      }, "org-1");
+    }
+    expect(sent).toHaveLength(9);
+  });
+
+  it("só bloqueio de teto, mesmo em massa e em muitas conversas, não aciona o disjuntor", async () => {
+    const { send } = makeSender();
+    for (let c = 0; c < 15; c++) {
+      const to = `55119400000${String(c).padStart(2, "0")}`;
+      for (let i = 1; i <= 8; i++) await send("org-1", "AUTOMATION", to, `m${i}`).catch(() => undefined);
+    }
+    expect(h.audits).toHaveLength(0);
+    expect(h.upserts).toHaveLength(0);
+    expect(h.push).not.toHaveBeenCalled();
+  });
+
+  it("inatividade segue com teto de 2 em 10 min", async () => {
+    const { sent, send } = makeSender();
+    const p = (b: string) => withProactiveSendScope("inactivity", () => send("org-1", "SYSTEM", "5511950000001", b), "org-1");
+    await p("a");
+    await p("b");
+    await expect(p("c")).rejects.toMatchObject({ reason: "proactive_cap" });
+    expect(sent).toHaveLength(2);
+  });
+});
+
+describe("e-mail ao contato", () => {
+  it("duplicata de e-mail automático é retida; humano é isento; outro assunto passa", async () => {
+    const { fingerprintEmail } = await import("./outbound-guard");
+    const mail = (subject: string) => ({ to: "Cliente@X.test", subject, text: "corpo" });
+    const sent: string[] = [];
+    const go = (actor: Actor, subject: string) =>
+      as("org-1", actor, () =>
+        guardedOutboundSend({ point: "email", channelKey: "email:conta@x.test", fingerprint: fingerprintEmail(mail(subject)) }, async () => {
+          sent.push(subject);
+        }),
+      );
+    await go("SYSTEM", "Recebemos");
+    await expect(go("SYSTEM", "Recebemos")).rejects.toMatchObject({ reason: "duplicate" });
+    await go("SYSTEM", "Outro assunto");
+    await go("HUMAN", "Recebemos");
+    expect(sent).toEqual(["Recebemos", "Outro assunto", "Recebemos"]);
+  });
+});
+
 describe("reserva sem conteúdo", () => {
   it("sem impressão digital (reação, leitura): reserva nula, sem tocar o armazenamento", async () => {
     const r = await reserveOutbound({ point: "meta", channelKey: "c", fingerprint: null });

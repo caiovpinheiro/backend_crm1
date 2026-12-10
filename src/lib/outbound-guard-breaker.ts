@@ -58,20 +58,27 @@ export async function registerOutboundBlock(input: {
   const reason =
     `Disjuntor automático da trava de envio: ${blocks} bloqueios em ${Math.round(cfg.breakerWindowSec / 60)} min ` +
     `(${conversations} conversas). Envios proativos parados; retomar é ação humana.`;
-  const result = await applyProactiveSendsStop({
-    db: prismaBase as unknown as ProactiveStopDb,
-    organizationId: orgId,
-    stopped: true,
-    holdMaxHours: BREAKER_HOLD_HOURS,
-    reason,
-    actorId: null,
-    actorEmail: BREAKER_ACTOR_LABEL,
-    onlyIfRunning: true,
-    extraMetadata: {
-      automatic: true,
-      breaker: { blocks, conversations, windowSec: cfg.breakerWindowSec, lastReason: input.reason, origin: input.origin },
-    },
-  });
+  let result;
+  try {
+    result = await applyProactiveSendsStop({
+      db: prismaBase as unknown as ProactiveStopDb,
+      organizationId: orgId,
+      stopped: true,
+      holdMaxHours: BREAKER_HOLD_HOURS,
+      reason,
+      actorId: null,
+      actorEmail: BREAKER_ACTOR_LABEL,
+      onlyIfRunning: true,
+      extraMetadata: {
+        automatic: true,
+        breaker: { blocks, conversations, windowSec: cfg.breakerWindowSec, lastReason: input.reason, origin: input.origin },
+      },
+    });
+  } catch (err) {
+    // Banco falhou: libera a trava para a próxima duplicata tentar de novo.
+    await guardStoreOp("breaker_unlock", (st) => st.release(`br-trip:${orgId}`)).catch(() => undefined);
+    throw err;
+  }
   if (!result.applied) {
     log.info({ org: orgId }, "[outbound-guard] limiar passou, mas o kill switch já estava acionado: nada a fazer");
     return "already_stopped";
