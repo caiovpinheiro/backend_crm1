@@ -820,6 +820,7 @@ export function buildAgentRulesMarkdown(args: {
 /** Linha do documento de regras para a previsão de espera (só quando ligada). */
 function waitEstimateLine(c: V2AgentConfig): string {
   const w = c.handoff?.waitEstimate;
-  const later = ({ keep_queue: "mantém na fila", close: "encerra", callback_task: "cria tarefa de retorno" } as Record<string, string>)[w?.laterAction ?? "keep_queue"];
+  const laterKey = w?.laterAction === "close" && !w.laterTabulationId ? "keep_queue" : (w?.laterAction ?? "keep_queue");
+  const later = ({ keep_queue: "mantém na fila", close: "encerra", callback_task: "cria tarefa de retorno" } as Record<string, string>)[laterKey];
   return `- Previsão de espera: ${w?.mode === "always" ? "sempre avisa" : `avisa acima de ${w?.thresholdMinutes ?? 10} min`} · botões ${q(w?.waitLabel ?? "Quero aguardar")} / ${q(w?.laterLabel ?? "Chamar depois")} · chamar depois: ${later}`;
 }

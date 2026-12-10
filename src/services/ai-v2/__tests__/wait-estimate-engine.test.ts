@@ -496,5 +496,30 @@ describe("previsão de espera no motor", () => {
       await run("Quero aguardar");
       expect(sentTexts().map((s) => s.text).join("|")).not.toContain("Combinado");
     });
+
+    describe("já na fila, modelo transfere para outro departamento (whileQueued answer)", () => {
+      const QUEUED = "Você já está na fila de atendimento. Em instantes alguém da equipe continua com você por aqui.";
+      const answerConfig = (waitEstimate?: Record<string, unknown>) =>
+        baseConfig({ handoff: { defaultDestination: { type: "department", id: "dep-2" }, message: "Vou transferir.", humanRequestKeywords: ["humano"], whileQueued: "answer", ...(waitEstimate ? { waitEstimate } : {}) } } as unknown as Partial<V2AgentConfig>);
+
+      it("opção ligada, oferta já feita: aviso de fila, sem nova oferta e sem a mensagem de transferência", async () => {
+        inQueue(answerConfig({ mode: "always" }), { waitOffer: { at: new Date().toISOString(), labels: ["Quero aguardar", "Chamar depois"], state: "busy", minutes: 20 } });
+        await run("Ainda estou esperando, alguém pode me atender?");
+        const texts = sentTexts().map((t) => t.text);
+        expect(texts.some((t) => t.includes(QUEUED))).toBe(true);
+        expect(texts.every((t) => !t.includes("Você quer aguardar"))).toBe(true);
+        expect(texts.every((t) => t !== "Vou transferir.")).toBe(true);
+        expect(mocks.upsertState.mock.calls[mocks.upsertState.mock.calls.length - 1]?.[0].counters?.waitOffer).toBeTruthy();
+      });
+
+      it("opção desligada: mesmo resultado (aviso de fila)", async () => {
+        inQueue(answerConfig(), {});
+        await run("Ainda estou esperando, alguém pode me atender?");
+        const texts = sentTexts().map((t) => t.text);
+        expect(waitMocks.gate).not.toHaveBeenCalled();
+        expect(texts.some((t) => t.includes(QUEUED))).toBe(true);
+        expect(texts.every((t) => t !== "Vou transferir.")).toBe(true);
+      });
+    });
   });
 });
