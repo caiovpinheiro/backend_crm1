@@ -342,7 +342,7 @@ export async function maybeDistributeNewInboundTicket(input: {
         // Fora do expediente a IA pode falar, mas o lead entra na espera
         // para distribuir quando o primeiro consultor ficar elegível.
         if (
-          !(await isHumanWindowOpenForConversation(input.conversationId)) &&
+          !(await isHumanWindowOpenForConversation(assignee)) &&
           (await systemInboundMayDistribute(
             input.conversationId,
             input.contactId,
@@ -497,7 +497,7 @@ export async function maybeDistributeNewInboundTicket(input: {
         }),
       );
       if (
-        !(await isHumanWindowOpenForConversation(input.conversationId)) &&
+        !(await isHumanWindowOpenForConversation(aiUserId)) &&
         (await systemInboundMayDistribute(
           input.conversationId,
           input.contactId,

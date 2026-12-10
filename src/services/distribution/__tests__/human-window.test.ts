@@ -1,15 +1,14 @@
 /**
- * Expediente humano na distribuição: sem configuração = padrão legado
- * (idêntico ao anterior); com configuração do agente = usa a dela.
+ * Expediente humano na distribuição: OPT-IN por `inboxPolicy.queueWindowSource`.
+ * Sem a chave (ou 'legacy') = padrão legado, idêntico ao main, mesmo com
+ * horários preenchidos no agente.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const convFind = vi.fn();
-const userFindMany = vi.fn();
+const userFind = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    conversation: { findUnique: (...a: unknown[]) => convFind(...a) },
-    user: { findMany: (...a: unknown[]) => userFindMany(...a) },
+    user: { findUnique: (...a: unknown[]) => userFind(...a) },
   },
 }));
 
@@ -19,6 +18,7 @@ import {
   HUMAN_ATTENDANCE_SATURDAY_END_HOUR,
   LEGACY_HUMAN_ATTENDANCE_DEFAULT,
   isHumanAttendanceWindowOpen,
+  normalizeQueueWindowSource,
 } from "@/services/ai/human-queue-policy";
 import {
   humanWindowFromAgentConfig,
@@ -65,90 +65,116 @@ describe("padrão legado (constante única)", () => {
   });
 });
 
-describe("humanWindowFromAgentConfig", () => {
-  it("sem configuração: null (usa o padrão legado)", () => {
-    expect(humanWindowFromAgentConfig(null)).toBeNull();
-    expect(humanWindowFromAgentConfig({})).toBeNull();
-    expect(
-      humanWindowFromAgentConfig({
-        inboxPolicy: { humanAttendanceHours: { enabled: false, timezone: "America/Sao_Paulo", weekdays: [] } },
-        businessHours: { enabled: true, timezone: "America/Sao_Paulo", weekdays: [] },
-        simpleConfig: { businessHours: { enabled: false } },
-      }),
-    ).toBeNull();
-  });
+const src = (queueWindowSource: unknown, extra: Record<string, unknown> = {}) => ({
+  inboxPolicy: { queueWindowSource, humanAttendanceHours: hours("10:00", "12:00") },
+  simpleConfig: { name: "x", tone: "t", businessHours: hours("13:00", "15:00") },
+  businessHours: hours("16:00", "17:00"),
+  ...extra,
+});
 
-  it("horário do atendente humano (inboxPolicy) vence", () => {
-    const cfg = {
-      inboxPolicy: { humanAttendanceHours: hours("10:00", "12:00") },
-      businessHours: hours("00:00", "23:59"),
-    };
-    expect(humanWindowFromAgentConfig(cfg, wed(11))).toBe(true);
-    expect(humanWindowFromAgentConfig(cfg, wed(15))).toBe(false); // padrão diria aberto
-  });
-
-  it("businessHours do agente v2 (simpleConfig) é usado", () => {
-    const cfg = { simpleConfig: { name: "x", businessHours: hours("10:00", "12:00") } };
-    expect(humanWindowFromAgentConfig(cfg, wed(11))).toBe(true);
-    expect(humanWindowFromAgentConfig(cfg, wed(15))).toBe(false);
-  });
-
-  it("businessHours da coluna do agente é usado", () => {
-    const cfg = { businessHours: hours("10:00", "12:00") };
-    expect(humanWindowFromAgentConfig(cfg, wed(11))).toBe(true);
-    expect(humanWindowFromAgentConfig(cfg, wed(15))).toBe(false);
-    expect(humanWindowFromAgentConfig(cfg, sun(11))).toBe(false);
+describe("normalizeQueueWindowSource (validação da chave)", () => {
+  it("aceita só os valores conhecidos; o resto vira legacy", () => {
+    expect(normalizeQueueWindowSource("inbox_policy")).toBe("inbox_policy");
+    expect(normalizeQueueWindowSource("agent_business_hours")).toBe("agent_business_hours");
+    expect(normalizeQueueWindowSource("legacy")).toBe("legacy");
+    for (const v of [undefined, null, "", "foo", 1, {}, "INBOX_POLICY"]) {
+      expect(normalizeQueueWindowSource(v)).toBe("legacy");
+    }
   });
 });
 
-describe("isHumanWindowOpenForConversation", () => {
-  beforeEach(() => {
-    convFind.mockReset();
-    userFindMany.mockReset();
-  });
-
-  const conv = (aiAgentConfig: unknown) => ({
-    organizationId: "org1",
-    channelId: null,
-    contact: { phone: null },
-    assignedTo: aiAgentConfig ? { type: "AI", aiAgentConfig } : null,
-  });
-
-  it("sem configuração: igual ao padrão legado em todos os horários", async () => {
-    convFind.mockResolvedValue(conv(null));
-    userFindMany.mockResolvedValue([{ aiAgentConfig: { simpleConfig: null, inboxPolicy: null, businessHours: null } }]);
-    for (const d of [wed(7), wed(8), wed(15), wed(18, 45), wed(22), sat(10), sat(16), sun(12)]) {
-      expect(await isHumanWindowOpenForConversation("c1", d)).toBe(isHumanAttendanceWindowOpen(d));
+describe("humanWindowFromAgentConfig", () => {
+  it("sem opt-in (ausente, legacy ou inválido): null = legado, mesmo com horários preenchidos", () => {
+    expect(humanWindowFromAgentConfig(null)).toBeNull();
+    expect(humanWindowFromAgentConfig({})).toBeNull();
+    for (const v of [undefined, null, "legacy", "xyz"]) {
+      expect(humanWindowFromAgentConfig(src(v), wed(11))).toBeNull();
     }
+    expect(
+      humanWindowFromAgentConfig({ simpleConfig: { businessHours: hours("10:00", "12:00") } }, wed(11)),
+    ).toBeNull();
   });
 
-  it("sem agente na org: padrão legado", async () => {
-    convFind.mockResolvedValue(conv(null));
-    userFindMany.mockResolvedValue([]);
-    expect(await isHumanWindowOpenForConversation("c1", wed(15))).toBe(true);
-    expect(await isHumanWindowOpenForConversation("c1", wed(22))).toBe(false);
+  it("inbox_policy: usa humanAttendanceHours (sem pausa pré-fim)", () => {
+    const cfg = src("inbox_policy");
+    expect(humanWindowFromAgentConfig(cfg, wed(11))).toBe(true);
+    expect(humanWindowFromAgentConfig(cfg, wed(11, 59))).toBe(true);
+    expect(humanWindowFromAgentConfig(cfg, wed(12))).toBe(false);
+    expect(humanWindowFromAgentConfig(cfg, wed(15))).toBe(false);
   });
 
-  it("erro de leitura: padrão legado", async () => {
-    convFind.mockRejectedValue(new Error("db"));
-    expect(await isHumanWindowOpenForConversation("c1", wed(15))).toBe(true);
+  it("inbox_policy sem faixas: legado (null)", () => {
+    expect(humanWindowFromAgentConfig({ inboxPolicy: { queueWindowSource: "inbox_policy" } }, wed(11))).toBeNull();
   });
 
-  it("com horário configurado no agente da conversa: usa o da org", async () => {
-    convFind.mockResolvedValue(
-      conv({ simpleConfig: null, inboxPolicy: null, businessHours: hours("10:00", "12:00") }),
+  it("agent_business_hours: usa o v2 (simpleConfig), com feriado fechado", () => {
+    const cfg = src("agent_business_hours");
+    expect(humanWindowFromAgentConfig(cfg, wed(14))).toBe(true);
+    expect(humanWindowFromAgentConfig(cfg, wed(11))).toBe(false);
+    const holiday = src("agent_business_hours", {
+      simpleConfig: { name: "x", tone: "t", businessHours: { ...hours("00:00", "23:59"), holidaysClosed: true } },
+    });
+    // Natal (25/12/2026, sexta): fechado por feriado.
+    expect(humanWindowFromAgentConfig(holiday, new Date(Date.UTC(2026, 11, 25, 15, 0)))).toBe(false);
+    expect(humanWindowFromAgentConfig(holiday, wed(11))).toBe(true);
+  });
+
+  it("agent_business_hours sem v2: coluna do agente; sem nada: legado", () => {
+    const cfg = { inboxPolicy: { queueWindowSource: "agent_business_hours" }, businessHours: hours("16:00", "17:00") };
+    expect(humanWindowFromAgentConfig(cfg, wed(16, 30))).toBe(true);
+    expect(humanWindowFromAgentConfig(cfg, wed(11))).toBe(false);
+    expect(humanWindowFromAgentConfig({ inboxPolicy: { queueWindowSource: "agent_business_hours" } }, wed(11))).toBeNull();
+  });
+});
+
+describe("isHumanWindowOpenForConversation (agente já conhecido)", () => {
+  beforeEach(() => userFind.mockReset());
+  const agent = (cfg: unknown) => ({ type: "AI", aiAgentConfig: cfg });
+
+  it("sem agente conhecido: legado, sem ler o banco", async () => {
+    expect(await isHumanWindowOpenForConversation(null, wed(15))).toBe(true);
+    expect(await isHumanWindowOpenForConversation(undefined, wed(22))).toBe(false);
+    expect(userFind).not.toHaveBeenCalled();
+  });
+
+  it("lê SÓ o agente informado (sem 'primeiro agente ativo da org')", async () => {
+    userFind.mockResolvedValue(agent(src("inbox_policy")));
+    await isHumanWindowOpenForConversation("ai1", wed(11));
+    expect(userFind).toHaveBeenCalledTimes(1);
+    expect(userFind.mock.calls[0][0].where).toEqual({ id: "ai1" });
+  });
+
+  it("erro de leitura, usuário humano ou sem config: legado", async () => {
+    userFind.mockRejectedValue(new Error("db"));
+    expect(await isHumanWindowOpenForConversation("ai1", wed(15))).toBe(true);
+    userFind.mockResolvedValue({ type: "HUMAN", aiAgentConfig: src("inbox_policy") });
+    expect(await isHumanWindowOpenForConversation("u1", wed(15))).toBe(true);
+    userFind.mockResolvedValue(null);
+    expect(await isHumanWindowOpenForConversation("ai1", wed(15))).toBe(true);
+  });
+
+  it("com opt-in inbox_policy: usa a janela do agente", async () => {
+    userFind.mockResolvedValue(agent(src("inbox_policy")));
+    expect(await isHumanWindowOpenForConversation("ai1", wed(11))).toBe(true);
+    expect(await isHumanWindowOpenForConversation("ai1", wed(15))).toBe(false);
+  });
+
+  it("agente com businessHours v2 ligado e SEM opt-in = legado minuto a minuto numa semana", async () => {
+    userFind.mockResolvedValue(
+      agent({
+        simpleConfig: { name: "x", tone: "t", businessHours: hours("10:00", "12:00") },
+        inboxPolicy: { humanAttendanceHours: hours("10:00", "12:00") },
+        businessHours: hours("10:00", "12:00"),
+      }),
     );
-    expect(await isHumanWindowOpenForConversation("c1", wed(11))).toBe(true);
-    expect(await isHumanWindowOpenForConversation("c1", wed(15))).toBe(false);
-    expect(userFindMany).not.toHaveBeenCalled();
-  });
-
-  it("conversa sem agente: usa o agente ativo da org", async () => {
-    convFind.mockResolvedValue(conv(null));
-    userFindMany.mockResolvedValue([
-      { aiAgentConfig: { simpleConfig: { businessHours: hours("10:00", "12:00") }, inboxPolicy: null, businessHours: null } },
-    ]);
-    expect(await isHumanWindowOpenForConversation("c1", wed(15))).toBe(false);
-    expect(await isHumanWindowOpenForConversation("c1", wed(11))).toBe(true);
+    const start = Date.UTC(2026, 11, 7, 3, 0); // seg 00:00 Brasília
+    let open = 0;
+    for (let i = 0; i < 7 * 24 * 60; i += 1) {
+      const d = new Date(start + i * 60_000);
+      const legacy = isHumanAttendanceWindowOpen(d);
+      if (legacy) open += 1;
+      expect(await isHumanWindowOpenForConversation("ai1", d)).toBe(legacy);
+    }
+    expect(open).toBeGreaterThan(0);
   });
 });

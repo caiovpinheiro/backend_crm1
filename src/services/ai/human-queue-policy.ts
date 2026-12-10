@@ -15,7 +15,28 @@ import {
 } from "@/lib/business-hours";
 
 /** Campos de política de fila que este módulo lê (configuração por agente). */
+/**
+ * Fonte do expediente que decide a FILA humana (distribuição). Opt-in:
+ * ausente/inválido = 'legacy' (horário fixo de sempre).
+ */
+export const QUEUE_WINDOW_SOURCES = [
+  "legacy",
+  "inbox_policy",
+  "agent_business_hours",
+] as const;
+export type QueueWindowSource = (typeof QUEUE_WINDOW_SOURCES)[number];
+
+/** Validação da chave: qualquer valor fora da lista vira 'legacy'. */
+export function normalizeQueueWindowSource(v: unknown): QueueWindowSource {
+  return typeof v === "string" &&
+    (QUEUE_WINDOW_SOURCES as readonly string[]).includes(v)
+    ? (v as QueueWindowSource)
+    : "legacy";
+}
+
 export type InboxPolicy = {
+  /// Opt-in da fonte do expediente na decisão de fila. Ausente = 'legacy'.
+  queueWindowSource?: QueueWindowSource | null;
   handoffMessage?: string | null;
   humanAttendanceHours?: BusinessHoursConfig | null;
   humanAttendancePreEndMinutes?: number | null;
