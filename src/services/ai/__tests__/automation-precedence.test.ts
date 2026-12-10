@@ -97,7 +97,7 @@ describe("política de precedência", () => {
     send_whatsapp_template: { templateName: "t" },
     send_whatsapp_media: { mediaUrl: "https://x/y.png" },
     send_whatsapp_interactive: { body: "b", buttons: [{ id: "1", title: "ok" }] },
-    send_whatsapp_list: { body: "b" },
+    send_whatsapp_list: { body: "b", rows: [{ id: "1", title: "um" }] },
     send_whatsapp_flow: { templateName: "f" },
     add_tag: { tagName: "t" },
     set_variable: { name: "v" },
@@ -205,6 +205,34 @@ describe("política de precedência", () => {
     expect(hasImmediateSend([st("a", "create_activity", { title: "t", userId: "u", type: "CALL" }), s])).toBe(false);
     expect(hasImmediateSend([bare("s", SEND)])).toBe(false);
     expect(hasImmediateSend([st("s", SEND, { content: "oi", phone: "5511999999999" })])).toBe(false);
+  });
+
+  it("hasImmediateSend: espelha cada throw do executor nos envios e na passagem", () => {
+    const s = st("s", SEND, { content: "oi" });
+    // set_variable: `name` string vazia vence `variableName` (readString ?? readString) e o executor lança.
+    expect(hasImmediateSend([st("a", "set_variable", { name: "", variableName: "x" }), s])).toBe(false);
+    expect(hasImmediateSend([st("a", "set_variable", { name: undefined, variableName: "x" }), s])).toBe(true);
+    expect(hasImmediateSend([st("a", "set_variable", { name: 5, variableName: "x" }), s])).toBe(true);
+    expect(hasImmediateSend([st("a", "set_variable", { name: "v", variableName: "" }), s])).toBe(true);
+    expect(hasImmediateSend([bare("a", "set_variable"), s])).toBe(false);
+    // lista: exige rows com ao menos 1 item
+    expect(hasImmediateSend([st("l", "send_whatsapp_list", { rows: [] })])).toBe(false);
+    expect(hasImmediateSend([st("l", "send_whatsapp_list", { rows: "x" })])).toBe(false);
+    expect(hasImmediateSend([st("l", "send_whatsapp_list", { rows: undefined })])).toBe(false);
+    expect(hasImmediateSend([st("l", "send_whatsapp_list")])).toBe(true);
+    // corpo só de variável não conta (interativo e lista)
+    expect(hasImmediateSend([st("i", "send_whatsapp_interactive", { body: "{{x}}" })])).toBe(false);
+    expect(hasImmediateSend([st("i", "send_whatsapp_interactive", { body: "oi {{x}}" })])).toBe(true);
+    expect(hasImmediateSend([st("l", "send_whatsapp_list", { body: "{{x}}" })])).toBe(false);
+    expect(hasImmediateSend([st("l", "send_whatsapp_list", { body: "oi {{x}}" })])).toBe(true);
+    // question só de variável não conta
+    expect(hasImmediateSend([st("q", "question", { content: "{{x}}" })])).toBe(false);
+    // template: URL de mídia do cabeçalho com variável pode resolver vazia e lançar
+    expect(hasImmediateSend([st("t", "send_whatsapp_template", { headerMediaUrl: "{{dealCustomFields.x}}" })])).toBe(false);
+    expect(hasImmediateSend([st("t", "send_whatsapp_template", { headerMediaUrl: "https://x/y.png" })])).toBe(true);
+    // flow: só `flowDefinitionId` depende de formulário publicado (consulta ao banco): não conta
+    expect(hasImmediateSend([st("f", "send_whatsapp_flow", { templateName: "", flowDefinitionId: "fd" })])).toBe(false);
+    expect(hasImmediateSend([st("f", "send_whatsapp_flow", { templateName: "f" })])).toBe(true);
   });
 
   it("automationSendsMessage lê passos em ordem de posição; erro = não", async () => {

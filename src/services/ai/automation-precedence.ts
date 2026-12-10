@@ -148,16 +148,22 @@ function sendStepDelivers(step: PrecedenceStep, conversationChannelId: string | 
       if (!nonEmptyString(cfg.mediaUrl)) return false;
       break;
     case "send_whatsapp_interactive":
-      if (!nonEmptyString(cfg.body) || !Array.isArray(cfg.buttons) || cfg.buttons.length === 0) return false;
+      // Corpo só de variável pode ficar vazio na interpolação; sem botão o executor lança.
+      if (!hasLiteralText(cfg.body) || !Array.isArray(cfg.buttons) || cfg.buttons.length === 0) return false;
       break;
     case "send_whatsapp_list":
-      if (!nonEmptyString(cfg.body)) return false;
+      // O executor lança sem `rows` (lista com ao menos 1 item) e sem corpo.
+      if (!hasLiteralText(cfg.body) || !Array.isArray(cfg.rows) || cfg.rows.length === 0) return false;
       break;
     case "send_whatsapp_template":
       if (!nonEmptyString(cfg.templateName)) return false;
+      // URL de mídia do cabeçalho com `{{…}}` que resolve vazia lança (TemplateHeaderMediaError). Dúvida = não conta.
+      if (typeof cfg.headerMediaUrl === "string" && cfg.headerMediaUrl.includes("{{")) return false;
       break;
     case "send_whatsapp_flow":
-      if (!nonEmptyString(cfg.templateName) && !nonEmptyString(cfg.flowDefinitionId)) return false;
+      // Só com `flowDefinitionId` o executor consulta o formulário publicado na Meta e lança se não houver:
+      // não dá para checar aqui. Dúvida = não conta; só vale o template com botão Flow.
+      if (!nonEmptyString(cfg.templateName)) return false;
       break;
     default:
       // `send_product` e desconhecidos: produto apagado lança e não dá para checar aqui. Dúvida = não conta.
@@ -195,8 +201,11 @@ function passThroughNeverAborts(step: PrecedenceStep): boolean {
     }
     case "add_tag":
       return nonEmptyString(cfg.tagId) || nonEmptyString(cfg.tagName);
-    case "set_variable":
-      return nonEmptyString(cfg["name"]) || nonEmptyString(cfg["variableName"]);
+    case "set_variable": {
+      // Como o executor: `readString(name) ?? readString(variableName)`; `name` string (mesmo vazia) vence.
+      const n = typeof cfg.name === "string" ? cfg.name : cfg.variableName;
+      return typeof n === "string" && n !== "";
+    }
     case "create_conversation_note":
       return hasLiteralText(cfg.content);
     default:
