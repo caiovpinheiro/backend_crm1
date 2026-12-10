@@ -430,6 +430,19 @@ describe("disjuntor conta teto no escopo proativo (laço de texto variável)", (
     expect(h.push).toHaveBeenCalledTimes(1);
   });
 
+  it("26 alertas diferentes para o mesmo grupo/gestor: uma conversa só nunca aciona o disjuntor", async () => {
+    const { sent, send } = makeSender();
+    for (const origin of ["group_send", "stakeholder_notify"] as const) {
+      for (let i = 0; i < 26; i++) {
+        await withProactiveSendScope(origin, () => send("org-1", "AUTOMATION", `5511990000${origin.length}`, `novo lead ${origin} ${i}`), "org-1").catch(() => undefined);
+      }
+    }
+    expect(sent).toHaveLength(12);
+    expect(h.audits).toHaveLength(0);
+    expect(h.upserts).toHaveLength(0);
+    expect(h.push).not.toHaveBeenCalled();
+  });
+
   it("origem proativa sem teto proativo (agent_flow): teto por conversa dentro do escopo também conta", async () => {
     const { send } = makeSender();
     for (let c = 0; c < 10; c++) {

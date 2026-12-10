@@ -18,7 +18,7 @@
  *    envio proativo (escopo do E0.1), 2 a cada 10 min, só nas origens que repetem lembrete (inatividade, agenda). Janela deslizante,
  *    atômica entre réplicas.
  * 3. Disjuntor por org (`outbound-guard-breaker`): bloqueios demais (duplicata,
- *    teto proativo e teto por conversa no escopo proativo) em muitas conversas aciona o kill switch de envio proativo da org. Nunca religa sozinho.
+ *    teto proativo; o teto por conversa no escopo proativo conta só no limiar de conversas distintas) aciona o kill switch de envio proativo da org. Nunca religa sozinho.
  *
  * Bloqueio = retenção registrada, nunca falha que gere retry: o erro é terminal
  * para o BullMQ (`name` "UnrecoverableError", sem nova tentativa) e a mensagem fica com

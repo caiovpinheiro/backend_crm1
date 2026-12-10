@@ -217,6 +217,9 @@ function isMetaSendFailureError(err: unknown): err is MetaSendFailureError {
 
 /** Converte rejeição Graph / enrich / timeout / canal em falha classificada. */
 function toMetaSendFailure(err: unknown): MetaSendFailureError {
+  // Retenção da trava de última milha não é falha de envio: sobe intacta
+  // (com o code) para o tratamento de retenção do executor.
+  if (isOutboundGuardBlockedError(err)) throw err;
   if (isMetaSendFailureError(err)) return err;
   return new MetaSendFailureError(formatMetaSendError(err), err);
 }
@@ -241,6 +244,7 @@ function formatOutboundChannelLabel(
 }
 
 function classifyMetaSendFailure(err: unknown): MetaSendFailureError | null {
+  if (isOutboundGuardBlockedError(err)) throw err;
   if (isMetaSendFailureError(err)) return err;
   if (err instanceof TemplateHeaderMediaError) return toMetaSendFailure(err);
   if (isMetaGraphError(err) || isMetaFlowEnrichError(err)) return toMetaSendFailure(err);
@@ -3924,6 +3928,7 @@ export async function executeStep(
         const result = await metaClient.sendText(to, content, recipient);
         externalId = result.messages?.[0]?.id ?? null;
       } catch (sendErr) {
+        if (isOutboundGuardBlockedError(sendErr)) throw sendErr;
         const errMsg = sendErr instanceof Error ? sendErr.message : String(sendErr);
         const isSessionError = /131047|re-engage|session|window/i.test(errMsg);
         const fallbackTemplate = readString(cfg, "fallbackTemplateName");
@@ -3961,6 +3966,7 @@ export async function executeStep(
             sentContent = `[Template fallback: ${fallbackTemplate}]`;
             msgType = "template";
           } catch (tplErr) {
+            if (isOutboundGuardBlockedError(tplErr)) throw tplErr;
             hardFailure = tplErr instanceof Error ? tplErr : new Error(String(tplErr));
           }
         } else {

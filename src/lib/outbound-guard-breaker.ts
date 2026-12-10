@@ -43,11 +43,15 @@ export async function registerOutboundBlock(input: {
   cfg: OutboundGuardConfig;
 }): Promise<BreakerOutcome> {
   const { orgId, cfg } = input;
+  // Teto por conversa conta só para o limiar de conversas DISTINTAS (membro
+  // marcado "c|"). Uma conversa sozinha (alertas em lote para o mesmo grupo ou
+  // gestor) nunca aciona o disjuntor; laço em muitas conversas aciona.
+  const isCap = input.reason === "conversation_cap";
   const members = await guardStoreOp("breaker_record", (s) =>
-    s.record(`br:${orgId}`, input.subject, Date.now(), cfg.breakerWindowSec * 1000, WINDOW_READ_LIMIT),
+    s.record(`br:${orgId}`, `${isCap ? "c" : "p"}|${input.subject}`, Date.now(), cfg.breakerWindowSec * 1000, WINDOW_READ_LIMIT),
   );
-  const blocks = members.length;
-  const conversations = new Set(members).size;
+  const blocks = members.filter((m) => !m.startsWith("c|")).length;
+  const conversations = new Set(members.map((m) => m.slice(2))).size;
   if (blocks < cfg.breakerBlocks && conversations < cfg.breakerConversations) return "below";
 
   const first = await guardStoreOp("breaker_lock", (s) => s.claim(`br-trip:${orgId}`, TRIP_LOCK_SEC));
