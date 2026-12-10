@@ -1,0 +1,79 @@
+{
+  "id": "posvenda-005-retorno-depois-do-encerramento-cortesia",
+  "layer": 1,
+  "operation": "posvenda",
+  "agent": "Pós-venda Exemplo",
+  "title": "Cliente agradece depois do encerramento: sem resposta e sem reabrir",
+  "covers": [
+    "pos-encerramento:cortesia",
+    "etapa:closed"
+  ],
+  "agentConfig": {
+    "tone": "Cordial e atencioso",
+    "globalRules": [
+      "Responda só com o que estiver nas fontes."
+    ],
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "ask_identification"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "department",
+        "id": "depto-relacionamento"
+      },
+      "message": "Vou chamar alguém da equipe.",
+      "humanRequestKeywords": [
+        "atendente",
+        "humano"
+      ]
+    },
+    "groundingCheck": "rules",
+    "enabledTools": [
+      "knowledge_search"
+    ],
+    "conversationProfile": "aftercare"
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Pedido Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "closed",
+    "owner": "ninguem",
+    "postCloseMinutesLeft": 60,
+    "closeReason": "concluded"
+  },
+  "history": [
+    {
+      "from": "cliente",
+      "text": "Oi, preciso de ajuda",
+      "minutesAgo": 6
+    },
+    {
+      "from": "agente",
+      "text": "Claro! Como posso ajudar?",
+      "minutesAgo": 5
+    }
+  ],
+  "turns": [
+    {
+      "message": "Obrigado!",
+      "expect": {
+        "outcome": "close",
+        "discardedActions": [
+          "no_reply"
+        ],
+        "stage": "closed",
+        "modelCalls": []
+      }
+    }
+  ]
+}

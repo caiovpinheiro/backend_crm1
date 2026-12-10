@@ -1,0 +1,12 @@
+{
+  "id": "cobranca-201-duvida-respondida-pela-base-no-postgres",
+  "layer": 2,
+  "operation": "cobranca",
+  "title": "Dúvida de cobrança respondida com a base de conhecimento (Postgres real)",
+  "replays": "cobranca-001-duvida-respondida-pela-base",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

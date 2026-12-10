@@ -1,0 +1,120 @@
+{
+  "id": "comercial-017-assume-so-se-nao-houver-dono-humano",
+  "layer": 1,
+  "operation": "comercial",
+  "agent": "Comercial Exemplo",
+  "title": "Destino take_over_unless_human: o modo vai com a transferência",
+  "covers": [
+    "transferencia:human_request",
+    "propriedade:take_over_unless_human"
+  ],
+  "agentConfig": {
+    "tone": "Consultivo",
+    "conversationProfile": "sales",
+    "entry": {
+      "confirmContact": false,
+      "onDealNotFound": "create_deal"
+    },
+    "handoff": {
+      "defaultDestination": {
+        "type": "distribution_rule",
+        "id": "regra-vendedores",
+        "ownership": "take_over_unless_human"
+      },
+      "message": "Vou chamar um consultor.",
+      "humanRequestKeywords": [
+        "vendedor"
+      ]
+    },
+    "groundingCheck": "rules",
+    "enabledTools": [
+      "move_stage",
+      "add_tag"
+    ],
+    "actionOptions": {
+      "tags": [
+        "qualificado"
+      ],
+      "stageIds": [
+        "etapa-qualificado"
+      ]
+    },
+    "contextFields": {
+      "contact": [
+        {
+          "key": "cidade",
+          "label": "Cidade",
+          "permissions": [
+            "read",
+            "write"
+          ]
+        },
+        {
+          "key": "interesse",
+          "label": "Interesse",
+          "permissions": [
+            "read",
+            "write"
+          ]
+        }
+      ],
+      "deal": []
+    }
+  },
+  "crm": {
+    "contact": {
+      "name": "Cliente Exemplo"
+    },
+    "deals": [
+      {
+        "id": "negocio-1",
+        "title": "Oportunidade Exemplo"
+      }
+    ]
+  },
+  "state": {
+    "stage": "active",
+    "owner": "agente"
+  },
+  "history": [
+    {
+      "from": "cliente",
+      "text": "Oi, preciso de ajuda",
+      "minutesAgo": 6
+    },
+    {
+      "from": "agente",
+      "text": "Claro! Como posso ajudar?",
+      "minutesAgo": 5
+    }
+  ],
+  "turns": [
+    {
+      "message": "Quero falar com um vendedor",
+      "llm": {
+        "principal": [
+          {
+            "output": {
+              "reply": "Vou chamar um consultor.",
+              "handoff": true,
+              "reason": "pediu vendedor"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "handoff",
+        "handoff": {
+          "cause": "human_request",
+          "destination": {
+            "type": "distribution_rule",
+            "id": "regra-vendedores"
+          }
+        },
+        "handoffRouting": {
+          "ownership": "take_over_unless_human"
+        }
+      }
+    }
+  ]
+}
