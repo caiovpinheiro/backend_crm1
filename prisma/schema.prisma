@@ -209,6 +209,7 @@ model Organization {
   aiSimpleConversationStates AISimpleConversationState[]
   aiSimpleTurnLogs         AISimpleTurnLog[]
   coverageEpisodes         ConversationCoverageEpisode[]
+  dealConversationOutcomes DealConversationOutcome[]
 
   @@index([status])
   @@map("organizations")
@@ -1313,6 +1314,8 @@ model Contact {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  dealConversationOutcomes DealConversationOutcome[]
+
   @@unique([organizationId, number])
   @@unique([organizationId, externalId])
   @@unique([organizationId, whatsappBsuid])
@@ -1735,6 +1738,8 @@ model Deal {
   quotas         DealQuota[]
   /// Empresas vinculadas ao negócio (uma pode ser a principal).
   companies      DealCompany[]
+  /// Atribuição do desfecho (ganho/perda) à conversa. Só ids/códigos/horários.
+  conversationOutcomes DealConversationOutcome[]
 
   /// Unidade (filial) associada ao deal — resolve `ProductOffer` e escopo
   /// de matching de cotas de desconto (RN-01). Aditivo: null = deals legados.
@@ -3277,6 +3282,7 @@ model Conversation {
   activityEvents         ActivityEvent[]
   webchatRefs            WebchatConversationRef[]
   coverageEpisodes       ConversationCoverageEpisode[]
+  dealOutcomes           DealConversationOutcome[]
 
   whatsappCallConsentStatus    WhatsappCallConsentStatus @default(NONE)
   whatsappCallConsentUpdatedAt DateTime?
@@ -7629,4 +7635,69 @@ model ConversationCoverageEpisode {
   @@index([organizationId, createdAt])
   @@index([createdAt])
   @@map("conversation_coverage_episodes")
+}
+
+/// Desfecho do negócio ligado à conversa (atribuição, telemetria). Uma linha por
+/// transição para GANHO/PERDIDO: org, negócio, contato, a conversa mais recente
+/// (aberta ou encerrada nos últimos N dias) e quem atendeu primeiro e por último
+/// (IA = id do agente; pessoa = id do usuário; robô). SÓ ids, códigos, contadores
+/// e horários — nenhum texto de mensagem, nome, telefone ou e-mail. Gravação
+/// best-effort (nunca derruba o fluxo do negócio); liga por padrão e desliga com
+/// DEAL_OUTCOME_ATTRIBUTION=0. Retenção: DB_RETENTION_DEAL_OUTCOMES_DAYS (730).
+/// Relatório: scripts/reports/desfecho-por-atendimento.sql.
+model DealConversationOutcome {
+  id                    String        @id @default(cuid())
+  organizationId        String
+  organization          Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  dealId                String
+  deal                  Deal          @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  contactId             String?
+  contact               Contact?      @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  conversationId        String?
+  conversation          Conversation? @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  pipelineId            String?
+  stageId               String?
+  dealRole              String?
+  /// WON | LOST.
+  outcome               String
+  /// Instante do desfecho (Deal.closedAt; senão o da gravação). Chave de idempotência.
+  outcomeAt             DateTime
+  /// Código do ponto de escrita (status_changed).
+  source                String        @default("status_changed")
+  /// Origem do contato (Contact.source, código curto) — par de comparação do relatório.
+  contactSource         String?
+  dealOwnerId           String?
+  /// Janela (dias) usada para achar a conversa encerrada.
+  lookbackDays          Int
+  /// open | closed_in_window | none.
+  linkReason            String
+  conversationChannel   String?
+  channelId             String?
+  departmentId          String?
+  conversationStatus    String?
+  conversationAssignedToId String?
+  conversationCreatedAt DateTime?
+  conversationClosedAt  DateTime?
+  firstInboundAt        DateTime?
+  /// ai | human | bot | none.
+  firstAttendantKind    String        @default("none")
+  /// Agente de IA (User.id do tipo AI) ou usuário (pessoa); null para robô/ninguém.
+  firstAttendantId      String?
+  firstAttendantAt      DateTime?
+  lastAttendantKind     String        @default("none")
+  lastAttendantId       String?
+  lastAttendantAt       DateTime?
+  aiOutCount            Int           @default(0)
+  humanOutCount         Int           @default(0)
+  botOutCount           Int           @default(0)
+  /// none | ai_only | human_only | bot_only | ai_then_human | human_then_ai | mixed.
+  attendanceKind        String        @default("none")
+  createdAt             DateTime      @default(now())
+
+  @@unique([dealId, outcome, outcomeAt], map: "deal_conversation_outcomes_deal_outcome_at_key")
+  @@index([organizationId, outcomeAt])
+  @@index([createdAt])
+  @@index([contactId])
+  @@index([conversationId])
+  @@map("deal_conversation_outcomes")
 }

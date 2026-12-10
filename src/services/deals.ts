@@ -61,6 +61,7 @@ import {
 } from "@/services/kanban-filters";
 import { NON_CHAT_MESSAGE_TYPES } from "@/lib/conversation-last-message";
 import { getLogger } from "@/lib/logger";
+import { noteDealEventForOutcome } from "@/services/deal-outcome/record";
 
 const log = getLogger("deals");
 
@@ -213,6 +214,9 @@ export async function createDealEventsMany(
     }
   }
 
+  // Desfecho (ganho/perda) ligado à conversa: telemetria best-effort, fila própria.
+  for (const r of rows) noteDealEventForOutcome(r.input.dealId, r.input.type, r.meta);
+
   const LOG_EVENT_CONCURRENCY = 3;
   let cursor = 0;
   const workers = Array.from(
@@ -256,6 +260,8 @@ export function createDealEvent(
   // `deal_events` legado quando o deal nao tem activity_events.
   const metaJson = withAutomationOriginMeta(meta);
   const { field, oldValue, newValue } = deriveDealEventColumns(meta);
+  // Desfecho (ganho/perda) ligado à conversa: telemetria best-effort, fila própria.
+  noteDealEventForOutcome(dealId, type, meta);
   // Placeholders do worker (`"system"` via withSystemContext) e ids que
   // não existem em `users` quebram `deal_events_userId_fkey`. Schema
   // permite null — não inventar user.

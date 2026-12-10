@@ -1,0 +1,217 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ deal: { findUnique: vi.fn() } }));
+vi.mock("@/lib/prisma-base", () => ({ prismaBase: mocks }));
+vi.mock("@/lib/conversation-last-message", () => ({
+  NON_CHAT_MESSAGE_TYPES: ["note", "ai_draft", "ai_summary", "whatsapp_call", "whatsapp_call_recording"],
+}));
+
+import {
+  dealOutcomeAttributionEnabled,
+  dealOutcomeLookbackDays,
+} from "./config";
+import {
+  enqueueDealOutcome,
+  noteDealEventForOutcome,
+  recordDealOutcome,
+  resetDealOutcomeQueueForTest,
+} from "./record";
+
+const T = new Date("2026-12-10T12:00:00Z");
+
+function fakeDb(over: Record<string, unknown> = {}) {
+  const create = vi.fn().mockResolvedValue({ count: 1 });
+  const db = {
+    deal: {
+      findUnique: vi.fn().mockResolvedValue({
+        organizationId: "org1",
+        contactId: "ct1",
+        stageId: "st1",
+        ownerId: "u9",
+        dealRole: "COMMERCIAL",
+        status: "WON",
+        closedAt: T,
+        stage: { pipelineId: "pl1" },
+      }),
+    },
+    contact: { findUnique: vi.fn().mockResolvedValue({ source: "site" }) },
+    conversation: {
+      findMany: vi.fn().mockResolvedValue([
+        { id: "cv1", status: "RESOLVED", closedAt: new Date("2026-12-08T00:00:00Z"), updatedAt: new Date("2026-12-08T00:00:00Z") },
+      ]),
+      findFirst: vi.fn().mockResolvedValue({
+        id: "cv1",
+        channel: "whatsapp",
+        channelId: "ch1",
+        departmentId: "dp1",
+        status: "RESOLVED",
+        assignedToId: "u2",
+        createdAt: new Date("2026-12-01T00:00:00Z"),
+        closedAt: new Date("2026-12-08T00:00:00Z"),
+        firstInboundAt: new Date("2026-12-01T00:00:00Z"),
+      }),
+    },
+    message: {
+      findFirst: vi
+        .fn()
+        .mockResolvedValueOnce({ authorType: "bot", aiAgentUserId: "ag1", createdAt: new Date("2026-12-01T00:01:00Z") })
+        .mockResolvedValueOnce({ authorType: "human", aiAgentUserId: null, createdAt: new Date("2026-12-07T00:00:00Z") }),
+      groupBy: vi.fn().mockResolvedValue([
+        { authorType: "bot", aiAgentUserId: "ag1", _count: { _all: 4 } },
+        { authorType: "human", aiAgentUserId: null, _count: { _all: 2 } },
+        { authorType: "bot", aiAgentUserId: null, _count: { _all: 1 } },
+      ]),
+    },
+    activityEvent: { findFirst: vi.fn().mockResolvedValue({ actorUserId: "u7" }) },
+    dealConversationOutcome: { createMany: create },
+    ...over,
+  };
+  return { db: db as never, create, raw: db };
+}
+
+describe("config", () => {
+  it("liga por padrão e desliga por env", () => {
+    expect(dealOutcomeAttributionEnabled({} as NodeJS.ProcessEnv)).toBe(true);
+    for (const v of ["0", "false", "off", "NO"]) {
+      expect(dealOutcomeAttributionEnabled({ DEAL_OUTCOME_ATTRIBUTION: v } as unknown as NodeJS.ProcessEnv)).toBe(false);
+    }
+    expect(dealOutcomeAttributionEnabled({ DEAL_OUTCOME_ATTRIBUTION: "1" } as unknown as NodeJS.ProcessEnv)).toBe(true);
+  });
+  it("janela padrão 30, limitada a 1..365", () => {
+    expect(dealOutcomeLookbackDays({} as NodeJS.ProcessEnv)).toBe(30);
+    expect(dealOutcomeLookbackDays({ DEAL_OUTCOME_LOOKBACK_DAYS: "7" } as unknown as NodeJS.ProcessEnv)).toBe(7);
+    expect(dealOutcomeLookbackDays({ DEAL_OUTCOME_LOOKBACK_DAYS: "9999" } as unknown as NodeJS.ProcessEnv)).toBe(365);
+    expect(dealOutcomeLookbackDays({ DEAL_OUTCOME_LOOKBACK_DAYS: "x" } as unknown as NodeJS.ProcessEnv)).toBe(30);
+    expect(dealOutcomeLookbackDays({ DEAL_OUTCOME_LOOKBACK_DAYS: "0" } as unknown as NodeJS.ProcessEnv)).toBe(30);
+  });
+});
+
+describe("recordDealOutcome", () => {
+  beforeEach(() => resetDealOutcomeQueueForTest());
+
+  it("grava a linha com primeiro/último atendente, contagens e janela", async () => {
+    const { db, create } = fakeDb();
+    const r = await recordDealOutcome({ dealId: "d1", outcome: "WON" }, db, { DEAL_OUTCOME_LOOKBACK_DAYS: "14" } as unknown as NodeJS.ProcessEnv);
+    expect(r).toEqual({ recorded: true, conversationId: "cv1" });
+    const row = create.mock.calls[0][0].data[0];
+    expect(row).toMatchObject({
+      organizationId: "org1",
+      dealId: "d1",
+      contactId: "ct1",
+      conversationId: "cv1",
+      outcome: "WON",
+      outcomeAt: T,
+      contactSource: "site",
+      lookbackDays: 14,
+      linkReason: "closed_in_window",
+      firstAttendantKind: "ai",
+      firstAttendantId: "ag1",
+      lastAttendantKind: "human",
+      lastAttendantId: "u7",
+      aiOutCount: 4,
+      humanOutCount: 2,
+      botOutCount: 1,
+      attendanceKind: "ai_then_human",
+    });
+    expect(create.mock.calls[0][0].skipDuplicates).toBe(true);
+  });
+
+  it("nunca lê texto: nenhuma consulta seleciona content/nome/telefone", async () => {
+    const { db, raw } = fakeDb();
+    await recordDealOutcome({ dealId: "d1", outcome: "WON" }, db, {} as NodeJS.ProcessEnv);
+    const selects = JSON.stringify([
+      (raw as any).deal.findUnique.mock.calls,
+      (raw as any).contact.findUnique.mock.calls,
+      (raw as any).conversation.findMany.mock.calls,
+      (raw as any).conversation.findFirst.mock.calls,
+      (raw as any).message.findFirst.mock.calls,
+      (raw as any).message.groupBy.mock.calls,
+      (raw as any).activityEvent.findFirst.mock.calls,
+    ]);
+    for (const banned of ['"content"', '"name"', '"phone', '"email"', "waJid", "senderName", "preview"]) {
+      expect(selects).not.toContain(banned);
+    }
+  });
+
+  it("sem contato: grava sem conversa (none)", async () => {
+    const { db, create } = fakeDb({
+      deal: {
+        findUnique: vi.fn().mockResolvedValue({
+          organizationId: "org1", contactId: null, stageId: "st1", ownerId: null,
+          dealRole: "COMMERCIAL", status: "LOST", closedAt: null, stage: { pipelineId: "pl1" },
+        }),
+      },
+    });
+    const r = await recordDealOutcome({ dealId: "d1", outcome: "LOST" }, db);
+    expect(r).toEqual({ recorded: true, conversationId: null });
+    expect(create.mock.calls[0][0].data[0]).toMatchObject({
+      linkReason: "none", conversationId: null, attendanceKind: "none", firstAttendantKind: "none",
+    });
+  });
+
+  it("não grava se desligado, sem negócio, status mudou ou duplicado", async () => {
+    const off = fakeDb();
+    expect(await recordDealOutcome({ dealId: "d1", outcome: "WON" }, off.db, { DEAL_OUTCOME_ATTRIBUTION: "0" } as unknown as NodeJS.ProcessEnv))
+      .toEqual({ recorded: false, reason: "disabled" });
+    expect((off.raw as any).deal.findUnique).not.toHaveBeenCalled();
+
+    const none = fakeDb({ deal: { findUnique: vi.fn().mockResolvedValue(null) } });
+    expect(await recordDealOutcome({ dealId: "d1", outcome: "WON" }, none.db)).toEqual({ recorded: false, reason: "deal_not_found" });
+
+    const reopened = fakeDb();
+    expect(await recordDealOutcome({ dealId: "d1", outcome: "LOST" }, reopened.db)).toEqual({ recorded: false, reason: "status_mismatch" });
+
+    const dup = fakeDb();
+    dup.create.mockResolvedValue({ count: 0 });
+    expect(await recordDealOutcome({ dealId: "d1", outcome: "WON" }, dup.db)).toEqual({ recorded: false, reason: "duplicate" });
+  });
+
+  it("falha do banco não lança", async () => {
+    const { db } = fakeDb({ deal: { findUnique: vi.fn().mockRejectedValue(new Error("boom")) } });
+    await expect(recordDealOutcome({ dealId: "d1", outcome: "WON" }, db)).resolves.toEqual({ recorded: false, reason: "error" });
+  });
+});
+
+describe("noteDealEventForOutcome", () => {
+  beforeEach(() => {
+    resetDealOutcomeQueueForTest();
+    mocks.deal.findUnique.mockReset().mockResolvedValue(null);
+  });
+
+  it("só reage a STATUS_CHANGED para WON/LOST com origem diferente", async () => {
+    noteDealEventForOutcome("d1", "STAGE_CHANGED", { from: "OPEN", to: "WON" });
+    noteDealEventForOutcome("d1", "STATUS_CHANGED", { from: "WON", to: "OPEN" });
+    noteDealEventForOutcome("d1", "STATUS_CHANGED", { from: "WON", to: "WON" });
+    noteDealEventForOutcome("d1", "STATUS_CHANGED", undefined);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(mocks.deal.findUnique).not.toHaveBeenCalled();
+
+    noteDealEventForOutcome("d2", "STATUS_CHANGED", { from: "OPEN", to: "LOST" });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(mocks.deal.findUnique).toHaveBeenCalledTimes(1);
+  });
+
+  it("lote grande roda com concorrência limitada", async () => {
+    let live = 0;
+    let peak = 0;
+    mocks.deal.findUnique.mockImplementation(async () => {
+      live++;
+      peak = Math.max(peak, live);
+      await new Promise((r) => setTimeout(r, 2));
+      live--;
+      return null;
+    });
+    for (let i = 0; i < 20; i++) enqueueDealOutcome({ dealId: `d${i}`, outcome: "WON" });
+    await new Promise((r) => setTimeout(r, 120));
+    expect(mocks.deal.findUnique).toHaveBeenCalledTimes(20);
+    expect(peak).toBeLessThanOrEqual(2);
+  });
+});
+
+describe("gancho em services/deals.ts", () => {
+  it("createDealEvent e createDealEventsMany chamam o gancho do desfecho", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("../deals.ts", import.meta.url), "utf8");
+    expect(src.match(/noteDealEventForOutcome\(/g)?.length).toBe(2);
+  });
+});
