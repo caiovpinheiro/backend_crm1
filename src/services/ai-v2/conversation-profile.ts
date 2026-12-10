@@ -5,15 +5,31 @@
  */
 
 import type { V2AgentConfig } from "@/lib/ai-v2/types";
+import { BUILTIN_PROFILE_IDS, isBuiltinProfileId } from "@/lib/ai-v2/profile-presets";
 import { foldTerm, termsRegex } from "@/lib/ai-v2/vocabulary";
 
-export type V2ConversationProfile = "support" | "sales" | "collections" | "aftercare";
+export type V2ConversationProfile = (typeof BUILTIN_PROFILE_IDS)[number];
 
-export const CONVERSATION_PROFILES: V2ConversationProfile[] = ["support", "sales", "collections", "aftercare"];
+export const CONVERSATION_PROFILES: V2ConversationProfile[] = [...BUILTIN_PROFILE_IDS];
 
+/** Perfil embutido da configuração; desconhecido ou personalizado = "support". */
 export function conversationProfileOf(config: Pick<V2AgentConfig, "conversationProfile">): V2ConversationProfile {
   const p = config.conversationProfile;
-  return p && CONVERSATION_PROFILES.includes(p) ? p : "support";
+  return isBuiltinProfileId(p) ? p : "support";
+}
+
+export type V2CustomProfile = { id: string; label: string; guide: string };
+
+/**
+ * Perfil personalizado da configuração: id fora dos embutidos E guia escrito.
+ * Sem o guia não há o que dizer ao modelo, então o motor segue como "support".
+ */
+export function customProfileOf(config: Pick<V2AgentConfig, "conversationProfile" | "profileGuide" | "profileLabel">): V2CustomProfile | null {
+  const id = config.conversationProfile;
+  if (!id || isBuiltinProfileId(id)) return null;
+  const guide = config.profileGuide?.trim();
+  if (!guide) return null;
+  return { id, label: config.profileLabel?.trim() || id, guide };
 }
 
 /**
@@ -51,7 +67,9 @@ const PROFILE_LABELS: Record<Exclude<V2ConversationProfile, "support">, string> 
 };
 
 /** Bloco do prompt com o jeito de conversar do perfil (vazio no "support"). */
-export function profilePromptSection(config: Pick<V2AgentConfig, "conversationProfile">): string {
+export function profilePromptSection(config: Pick<V2AgentConfig, "conversationProfile" | "profileGuide" | "profileLabel">): string {
+  const custom = customProfileOf(config);
+  if (custom) return `# Jeito de conversar (${custom.label})\n${custom.guide}`;
   const profile = conversationProfileOf(config);
   if (profile === "support") return "";
   return `# Jeito de conversar (${PROFILE_LABELS[profile]})\n${PROFILE_GUIDES[profile]}`;
@@ -130,10 +148,10 @@ export function askedQuestions(previousMessages: Array<{ role: "user" | "assista
 
 /** Bloco do prompt com as perguntas já feitas (só fora do perfil "support"). */
 export function askedQuestionsSection(
-  config: Pick<V2AgentConfig, "conversationProfile">,
+  config: Pick<V2AgentConfig, "conversationProfile" | "profileGuide" | "profileLabel">,
   previousMessages: Array<{ role: "user" | "assistant"; content: string }> | undefined,
 ): string {
-  if (conversationProfileOf(config) === "support") return "";
+  if (conversationProfileOf(config) === "support" && !customProfileOf(config)) return "";
   const qs = askedQuestions(previousMessages);
   if (qs.length === 0) return "";
   return ["# Perguntas que você já fez nesta conversa", ...qs.map((q) => `- ${q}`), "Não repita nenhuma delas, nem com outras palavras. Se a pessoa já respondeu, siga a partir da resposta; se não respondeu, siga a conversa de outro jeito."].join("\n");

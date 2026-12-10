@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { ACADEMIC_PROFILE, PROFILE_GUIDE_MAX, PROFILE_ID_PATTERN, PROFILE_LABEL_MAX, RETENTION_PROFILE, isBuiltinProfileId, type V2ProfilePreset } from "./profile-presets";
 import { V2_MODELS } from "./models";
 import { SYSTEM_MESSAGE_KEYS } from "./system-messages";
 import { MESSAGE_MODEL_MODES } from "./message-model-mode";
@@ -686,7 +687,11 @@ export const v2AgentConfigSchema = z.object({
   groundingFallback: z.enum(["handoff", "answer"]).optional(),
   // Finalidade da conversa: muda só o jeito de conduzir (venda consultiva,
   // cobrança, pós-venda). "support" (padrão) mantém o comportamento de antes.
-  conversationProfile: z.enum(["support", "sales", "collections", "aftercare"]).optional(),
+  // Também aceita um id livre de perfil personalizado (retenção, acadêmico…):
+  // vale com `profileGuide`; sem o guia, o motor trata como "support".
+  conversationProfile: z.string().trim().regex(PROFILE_ID_PATTERN).optional(),
+  profileGuide: z.string().trim().max(PROFILE_GUIDE_MAX).optional(),
+  profileLabel: z.string().trim().max(PROFILE_LABEL_MAX).optional(),
   // O que o agente guarda do que a pessoa conta (motivo, momento, objeção…).
   // Vazio no perfil "sales" usa a lista padrão; nos outros, nada.
   personMemory: z
@@ -759,6 +764,44 @@ export type V2AgentConfigInput = z.input<typeof v2AgentConfigSchema>;
 export function validateV2Config(input: unknown): { ok: true; data: V2AgentConfig } | { ok: false; errors: z.ZodError } {
   const parsed = v2AgentConfigSchema.safeParse(input);
   if (!parsed.success) return { ok: false, errors: parsed.error };
+  const { conversationProfile: id, profileGuide, profileLabel } = parsed.data;
+  if (profileLabel && /[#\r\n\u2028\u2029]/.test(profileLabel)) {
+    return {
+      ok: false,
+      errors: new z.ZodError([
+        { code: "custom", path: ["profileLabel"], message: "O rótulo do perfil deve ter uma linha só, sem '#' e sem quebra de linha." },
+      ]),
+    };
+  }
+  // Guia com linha iniciada por '#' viraria um cabeçalho novo dentro do prompt.
+  if (profileGuide && /(^|[\r\n\u2028\u2029])[ \t]*#/.test(profileGuide)) {
+    return {
+      ok: false,
+      errors: new z.ZodError([
+        { code: "custom", path: ["profileGuide"], message: "O guia do perfil não pode ter linhas começando com '#'." },
+      ]),
+    };
+  }
+  if (id && isBuiltinProfileId(id) && (profileGuide?.trim() || profileLabel?.trim())) {
+    return {
+      ok: false,
+      errors: new z.ZodError([
+        {
+          code: "custom",
+          path: [profileGuide?.trim() ? "profileGuide" : "profileLabel"],
+          message: "Perfil embutido não aceita guia nem rótulo próprios; use um id personalizado.",
+        },
+      ]),
+    };
+  }
+  if (id && !isBuiltinProfileId(id) && !profileGuide?.trim()) {
+    return {
+      ok: false,
+      errors: new z.ZodError([
+        { code: "custom", path: ["profileGuide"], message: "Perfil personalizado precisa do texto do guia (profileGuide)." },
+      ]),
+    };
+  }
   return { ok: true, data: parsed.data as V2AgentConfig };
 }
 
@@ -1083,6 +1126,43 @@ export function blankPreset(): V2AgentConfig {
   base.flow = "full";
   base.themes = [];
   base.rules = [];
+  return base;
+}
+
+/** Perfil personalizado pronto para o modelo de atendimento (só o perfil; o resto vem do preset base). */
+function profilePreset(name: string, profile: V2ProfilePreset): V2AgentConfig {
+  const base = basePreset();
+  base.name = name;
+  base.flow = "full";
+  base.conversationProfile = profile.id;
+  base.profileGuide = profile.guide;
+  base.profileLabel = profile.label;
+  return base;
+}
+
+export function retentionPreset(): V2AgentConfig {
+  return profilePreset("Retenção", RETENTION_PROFILE);
+}
+
+export function academicPreset(): V2AgentConfig {
+  return profilePreset("Acadêmico", ACADEMIC_PROFILE);
+}
+
+/** Cobrança: usa o perfil embutido "collections". */
+export function collectionsPreset(): V2AgentConfig {
+  const base = basePreset();
+  base.name = "Cobrança";
+  base.flow = "full";
+  base.conversationProfile = "collections";
+  return base;
+}
+
+/** Pós-venda: usa o perfil embutido "aftercare". */
+export function aftercarePreset(): V2AgentConfig {
+  const base = basePreset();
+  base.name = "Pós-venda";
+  base.flow = "full";
+  base.conversationProfile = "aftercare";
   return base;
 }
 
