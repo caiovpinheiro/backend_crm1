@@ -629,6 +629,44 @@ export interface V2HandoffConfig {
     treatFullQueueAsUnavailable?: boolean;
   };
   /**
+   * Previsão de espera na transferência. Ausente ou mode "off" (padrão) = nada
+   * é consultado e a mensagem de transferência é a de sempre. Ligada, calcula
+   * a espera pelo que está acontecendo (fila à frente, atendentes disponíveis,
+   * ritmo recente) e, no lugar do aviso de transferência, avisa o cliente e
+   * oferece "aguardar" ou "chamar depois". A transferência acontece na hora:
+   * quem não responde segue na fila.
+   * Modelos: {minutos}, {faixa}, {posicao_fila}, {horario_retorno}.
+   */
+  waitEstimate?: {
+    mode?: "off" | "above_threshold" | "always";
+    /** above_threshold: só avisa quando a previsão passa deste valor (min). Padrão 10. */
+    thresholdMinutes?: number;
+    /** Janela do ritmo recente (min), 15 a 240. Padrão 60. */
+    windowMinutes?: number;
+    /** Respostas na janela para confiar no ritmo medido (3 a 50). Padrão 5. */
+    minSamples?: number;
+    /** Pouca amostra: minutos por atendimento. Padrão 10. */
+    minutesPerService?: number;
+    /** Atendimentos simultâneos por atendente. Padrão 1. */
+    concurrentPerAgent?: number;
+    /** Piso e teto da previsão (min). Padrão 2 e 120. */
+    minMinutes?: number;
+    maxMinutes?: number;
+    /** Modelo do aviso com minutos. Vazio = texto padrão. */
+    busyMessage?: string;
+    /** Modelo quando não dá para estimar (ninguém disponível). Vazio = texto padrão. */
+    unknownMessage?: string;
+    /** Modelo fora do horário. Vazio = o aviso de horário de sempre. */
+    closedMessage?: string;
+    /** Rótulos dos botões (1 a 20 caracteres, diferentes). */
+    waitLabel?: string;
+    laterLabel?: string;
+    /** O que "chamar depois" faz. Padrão "keep_queue" (confirma e mantém na fila). */
+    laterAction?: "keep_queue" | "close" | "callback_task";
+    /** laterAction "close": tabulação aplicada ao encerrar. */
+    laterTabulationId?: string;
+  };
+  /**
    * O que a transferência leva. "follow_department" (padrão): vale o
    * "manter dono do negócio" do departamento. "conversation_only": troca só o
    * responsável da conversa; negócio e contato ficam com o dono humano atual.

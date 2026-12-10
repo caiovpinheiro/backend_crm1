@@ -36,6 +36,12 @@ export interface V2Counters {
   noDestinationKept?: number;
   /** Transferência sem destino: o aviso da fila já foi dito nesta conversa. */
   noDestinationNoticeSent?: boolean;
+  /**
+   * Previsão de espera: a oferta "aguardar ou chamar depois" já saiu nesta
+   * conversa (uma vez só). `labels` são os dois botões, separados de
+   * `pendingOptions`; `answered` marca a escolha do cliente.
+   */
+  waitOffer?: { at: string; labels: string[]; minutes?: number; state: "busy" | "unknown" | "closed"; answered?: "wait" | "later" };
   /** Agente de IA que passou esta conversa para o atual — não devolver para ele (ping-pong). */
   receivedFromAgentId?: string;
   /** Áudio: o cliente aceitou ou recusou receber resposta por voz. */
@@ -66,6 +72,23 @@ export function defaultV2Counters(): V2Counters {
   };
 }
 
+function parseWaitOffer(raw: unknown): Pick<V2Counters, "waitOffer"> {
+  if (!raw || typeof raw !== "object") return {};
+  const o = raw as Record<string, unknown>;
+  const labels = Array.isArray(o.labels) ? o.labels.filter((x): x is string => typeof x === "string").slice(0, 2) : [];
+  const state = o.state === "busy" || o.state === "unknown" || o.state === "closed" ? o.state : null;
+  if (!state || typeof o.at !== "string") return {};
+  return {
+    waitOffer: {
+      at: o.at,
+      labels,
+      ...(Number.isFinite(Number(o.minutes)) && o.minutes !== null && o.minutes !== undefined ? { minutes: Number(o.minutes) } : {}),
+      state,
+      ...(o.answered === "wait" || o.answered === "later" ? { answered: o.answered } : {}),
+    },
+  };
+}
+
 export function parseV2Counters(raw: unknown): V2Counters {
   if (!raw || typeof raw !== "object") return defaultV2Counters();
   const r = raw as Record<string, unknown>;
@@ -88,6 +111,7 @@ export function parseV2Counters(raw: unknown): V2Counters {
     ...(r.humanRequestPending === true ? { humanRequestPending: true } : {}),
     ...(Number(r.noDestinationKept) > 0 ? { noDestinationKept: Number(r.noDestinationKept) } : {}),
     ...(r.noDestinationNoticeSent === true ? { noDestinationNoticeSent: true } : {}),
+    ...parseWaitOffer(r.waitOffer),
     ...(typeof r.receivedFromAgentId === "string" && r.receivedFromAgentId ? { receivedFromAgentId: r.receivedFromAgentId } : {}),
     ...(r.voiceConsent === "granted" || r.voiceConsent === "denied" ? { voiceConsent: r.voiceConsent } : {}),
     ...(r.voiceAsked === true ? { voiceAsked: true } : {}),

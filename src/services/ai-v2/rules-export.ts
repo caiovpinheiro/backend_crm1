@@ -803,6 +803,7 @@ export function buildAgentRulesMarkdown(args: {
     `- Distribuição no departamento: ${DEPARTMENT_DISTRIBUTION_TEXT[c.handoff?.departmentDistribution ?? "org"]}${c.handoff?.leads?.enabled && (c.handoff?.departmentDistribution ?? "org") !== "org" ? " (não vale: a distribuição por leads está ligada)" : ""}`,
     `- O que a transferência leva: ${c.handoff?.transferScope === "conversation_only" ? "só a conversa (negócio e contato ficam com o dono atual)" : "segue o departamento (“manter dono do negócio”)"}`,
     `- Mensagem de transferência: ${q(c.handoff?.message)}`,
+    ...(c.handoff?.waitEstimate?.mode === "always" || c.handoff?.waitEstimate?.mode === "above_threshold" ? [waitEstimateLine(c)] : []),
     `- Pedido de pessoa: ${list([...(c.handoff?.humanRequestKeywords ?? []), ...HUMAN_REQUEST_PHRASES].map((w) => q(w)))}`,
     `- Enquanto espera na fila: ${c.handoff?.whileQueued === "answer" ? "responde" : "só avisa"} (${qd(c.handoff?.queuedMessage, "Você já está na fila de atendimento. Em instantes alguém da equipe continua com você por aqui.")})`,
     `- Horário de atendimento (usado pela condição “Fora do horário” dos atalhos): ${bh?.enabled ? ((bh.weekdays ?? []).length ? bh.weekdays.map((d) => `${WEEKDAY[d.day] ?? d.day} ${d.start}–${d.end}`).join(", ") : "ligado sem dias → sempre aberto") : "desligado"}`,
@@ -814,4 +815,11 @@ export function buildAgentRulesMarkdown(args: {
   );
 
   return out.join("\n").replace(/\n{3,}/g, "\n\n") + "\n";
+}
+
+/** Linha do documento de regras para a previsão de espera (só quando ligada). */
+function waitEstimateLine(c: V2AgentConfig): string {
+  const w = c.handoff?.waitEstimate;
+  const later = ({ keep_queue: "mantém na fila", close: "encerra", callback_task: "cria tarefa de retorno" } as Record<string, string>)[w?.laterAction ?? "keep_queue"];
+  return `- Previsão de espera: ${w?.mode === "always" ? "sempre avisa" : `avisa acima de ${w?.thresholdMinutes ?? 10} min`} · botões ${q(w?.waitLabel ?? "Quero aguardar")} / ${q(w?.laterLabel ?? "Chamar depois")} · chamar depois: ${later}`;
 }

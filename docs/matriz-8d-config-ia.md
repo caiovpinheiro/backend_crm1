@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 404 | 354 | 46 | 4 | 0 |
+| Configuração (`normalizeV2Config`) | 419 | 369 | 46 | 4 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -158,7 +158,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `themes[].replyEnding.info.phrases` | vivo | Sim | Sim | Sim | replay.ts, reply-ending.ts +1 (decisao/log) |
 | config | `themes[].replyEnding.info.buttons` | vivo | Sim | Sim | Sim | route.ts, automation-auditor.ts +6 (decisao) |
 | config | `themes[].messageModelMode` | vivo | Sim | Sim | Sim | message-model-mode.ts (decisao) |
-| config | `rules[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +37 (decisao/log/prompt) |
+| config | `rules[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +38 (decisao/log/prompt) |
 | config | `rules[].name` | vivo | Sim | Sim | Sim | route.ts, route.ts +26 (decisao/log/prompt) |
 | config | `rules[].order` | vivo | Sim | Sim | Sim | diagnose.ts, rules.ts (decisao/log) |
 | config | `rules[].enabled` | vivo | Sim | Sim | Sim | route.ts, route.ts +14 (decisao/prompt) |
@@ -184,14 +184,29 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `handoff.moveToStageId` | vivo | Sim | Sim | Sim | actions.ts, agenda-worker.ts +3 (decisao) |
 | config | `handoff.leads.enabled` | vivo | Sim | Sim | Sim | handoff-options.ts, handoff-readiness.ts +2 (decisao) |
 | config | `handoff.leads.roleIds` | vivo | Sim | Sim | Sim | handoff-readiness.ts, handoff.ts (decisao) |
-| config | `handoff.leads.userIds` | vivo | Sim | Sim | Sim | route.ts, tools-conversations.ts +4 (decisao/log) |
+| config | `handoff.leads.userIds` | vivo | Sim | Sim | Sim | route.ts, tools-conversations.ts +5 (decisao/log) |
 | config | `handoff.noDestination.mode` | vivo | Sim | Sim | Sim | handoff-readiness.ts (decisao) |
 | config | `handoff.noDestination.fallbackDestination.type` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
 | config | `handoff.noDestination.fallbackDestination.id` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
 | config | `handoff.noDestination.notice` | vivo | Sim | Sim | Sim | engine.ts, handoff-readiness.ts +1 (decisao) |
 | config | `handoff.noDestination.requireOnline` | vivo | Sim | Sim | Sim | handoff-readiness.ts (decisao) |
 | config | `handoff.noDestination.treatFullQueueAsUnavailable` | vivo | Sim | Parcial | Sim | handoff-readiness.ts (decisao) |
-| config | `handoff.departmentDistribution` | vivo | Sim | Sim | Sim | handoff-options.ts, handoff-readiness.ts +1 (decisao) |
+| config | `handoff.waitEstimate.mode` | vivo | Sim | Sim | Sim | wait-estimate.ts (decisao) |
+| config | `handoff.waitEstimate.thresholdMinutes` | vivo | Sim | Sim | Sim | wait-estimate.ts (decisao) |
+| config | `handoff.waitEstimate.windowMinutes` | vivo | Sim | Sim | Sim | engine.ts, test-turn.ts +1 (decisao) |
+| config | `handoff.waitEstimate.minSamples` | vivo | Sim | Sim | Sim | wait-estimate.ts (decisao) |
+| config | `handoff.waitEstimate.minutesPerService` | vivo | Sim | Sim | Sim | wait-estimate.ts (decisao) |
+| config | `handoff.waitEstimate.concurrentPerAgent` | vivo | Sim | Sim | Sim | wait-estimate.ts (decisao) |
+| config | `handoff.waitEstimate.minMinutes` | vivo | Sim | Sim | Sim | wait-estimate.ts (decisao) |
+| config | `handoff.waitEstimate.maxMinutes` | vivo | Sim | Sim | Sim | wait-estimate.ts (decisao) |
+| config | `handoff.waitEstimate.busyMessage` | vivo | Sim | Sim | Sim | wait-estimate.ts (decisao) |
+| config | `handoff.waitEstimate.unknownMessage` | vivo | Sim | Parcial | Sim | wait-estimate.ts (decisao) |
+| config | `handoff.waitEstimate.closedMessage` | vivo | Sim | Sim | Sim | wait-estimate.ts (decisao) |
+| config | `handoff.waitEstimate.waitLabel` | vivo | Sim | Sim | Sim | wait-estimate.ts (decisao) |
+| config | `handoff.waitEstimate.laterLabel` | vivo | Sim | Sim | Sim | wait-estimate.ts (decisao) |
+| config | `handoff.waitEstimate.laterAction` | vivo | Sim | Sim | Sim | engine.ts, wait-estimate.ts (decisao) |
+| config | `handoff.waitEstimate.laterTabulationId` | vivo | Sim | Sim | Sim | engine.ts, wait-estimate.ts (decisao) |
+| config | `handoff.departmentDistribution` | vivo | Sim | Sim | Sim | handoff-options.ts, handoff-readiness.ts +2 (decisao) |
 | config | `handoff.transferScope` | vivo | Sim | Sim | Sim | handoff-options.ts (decisao) |
 | config | `closure.summary.enabled` | vivo | Sim | Sim | Sim | summary.ts (decisao) |
 | config | `closure.summary.verbosity` | vivo | Sim | Sim | Sim | summary.ts (decisao) |
