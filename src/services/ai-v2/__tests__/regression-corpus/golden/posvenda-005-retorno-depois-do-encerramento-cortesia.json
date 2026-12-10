@@ -1,0 +1,52 @@
+[
+  {
+    "outcome": "close",
+    "sentMessages": 0,
+    "handoff": null,
+    "closed": true,
+    "error": null,
+    "executedActions": [],
+    "discardedActions": [
+      "no_reply"
+    ],
+    "actionDetails": {
+      "executed": [],
+      "discarded": [
+        "no_reply()"
+      ]
+    },
+    "tools": [],
+    "offeredTools": null,
+    "lookups": [],
+    "guards": [],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "pós-encerramento"
+    ],
+    "stage": "closed",
+    "owner": "ninguem",
+    "profile": "aftercare",
+    "promptSections": null,
+    "collectedKeys": [],
+    "onboarding": null,
+    "appliedRuleId": null,
+    "themeId": null,
+    "modelCalls": [],
+    "defaultedCalls": [],
+    "facts": {
+      "source": "production"
+    },
+    "effects": {
+      "handoffCalls": 0,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.update"
+      ]
+    },
+    "unscriptedCalls": []
+  }
+]

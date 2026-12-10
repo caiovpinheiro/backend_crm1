@@ -105,7 +105,7 @@ export const GUARD_CATEGORIES = new Set(["verificação", "guarda", "limites", "
 type TraceEntry = { step: string; detail: string };
 
 /** Parâmetros de ação que vêm da configuração (ids e nomes): entram no registro. Valores livres (texto, valor de campo) não. */
-const SAFE_ACTION_KEYS = ["entity", "field", "key", "stageId", "tag", "modelId", "flowId", "productId", "themeId"] as const;
+const SAFE_ACTION_KEYS = ["entity", "field", "key", "stageId", "tag", "modelId", "flowId", "productId", "themeId", "score"] as const;
 
 /** "move_stage(stageId=etapa-x)": tipo com os parâmetros seguros, em ordem fixa. */
 export function actionDetail(action: Record<string, unknown>): string {
@@ -127,6 +127,11 @@ type Capture = {
   executorActions: string[];
   executorDetails: string[];
   handoffs: Array<{ type: string; id: string | null }>;
+  /**
+   * O que a transferência levou, vindo da configuração (`handoffRoutingOptions`): modo de propriedade do destino
+   * e "manter dono do negócio". Só entra no registro quando a configuração define algum dos dois.
+   */
+  handoffRouting: Array<{ ownership: string | null; keepDealOwner: boolean | null }>;
   /** Ferramentas oferecidas ao modelo na primeira chamada principal (decisão do motor). */
   offeredTools: string[] | null;
   /** Buscas que o próprio motor faz (pré-busca na base, produtos citados), com argumentos estruturais. */
@@ -141,7 +146,7 @@ type Capture = {
 };
 
 function emptyCapture(): Capture {
-  return { sentTexts: 0, sentByActions: 0, executorActions: [], executorDetails: [], handoffs: [], offeredTools: null, lookups: [], promptSections: null, dealsCreated: 0, distributions: 0, logs: [], trace: [], facts: {} };
+  return { sentTexts: 0, sentByActions: 0, executorActions: [], executorDetails: [], handoffs: [], handoffRouting: [], offeredTools: null, lookups: [], promptSections: null, dealsCreated: 0, distributions: 0, logs: [], trace: [], facts: {} };
 }
 
 const defaultBackend = memoryBackend();
@@ -234,8 +239,9 @@ export const actionsMock = {
 
 /** `../handoff` (só `simpleHandoff`; `leadsHandoffOption` é o real). */
 export const handoffMock = {
-  simpleHandoff: vi.fn(async (args: { destination: { type: string; id?: string } }) => {
+  simpleHandoff: vi.fn(async (args: { destination: { type: string; id?: string }; ownership?: string; keepDealOwner?: boolean | null }) => {
     session.cap.handoffs.push({ type: args.destination.type, id: args.destination.id ?? null });
+    session.cap.handoffRouting.push({ ownership: args.ownership ?? null, keepDealOwner: args.keepDealOwner ?? null });
   }),
 };
 
@@ -530,6 +536,8 @@ async function buildRecord(result: { handoff: boolean; closed: boolean; error?: 
   const stateRow = await session.backend.stateRow();
   const handoff = result.handoff === true;
   const lastHandoff = cap.handoffs[cap.handoffs.length - 1] ?? null;
+  const lastRouting = cap.handoffRouting[cap.handoffRouting.length - 1] ?? null;
+  const handoffRouting = lastRouting && (lastRouting.ownership !== null || lastRouting.keepDealOwner !== null) ? lastRouting : null;
   const types = (list: unknown) => (Array.isArray(list) ? list.map((a) => (a as { type?: string; action?: { type?: string } }).type ?? (a as { action?: { type?: string } }).action?.type ?? "?") : []);
   const outcome: DecisionRecord["outcome"] = result.error
     ? "error"
@@ -575,6 +583,8 @@ async function buildRecord(result: { handoff: boolean; closed: boolean; error?: 
       dbWrites: session.backend.takeWrites() ?? [],
     },
     unscriptedCalls: [...session.llm.unscripted],
+    // Aditivo: a chave só existe quando a configuração definiu propriedade ou "só a conversa"; sem ela o registro é o de sempre.
+    ...(handoffRouting ? { handoffRouting } : {}),
   };
 }
 

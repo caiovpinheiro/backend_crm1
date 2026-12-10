@@ -1,0 +1,95 @@
+[
+  {
+    "outcome": "handoff",
+    "sentMessages": 2,
+    "handoff": {
+      "cause": "model",
+      "destination": {
+        "type": "department",
+        "id": "depto-financeiro"
+      }
+    },
+    "closed": false,
+    "error": null,
+    "executedActions": [],
+    "discardedActions": [],
+    "actionDetails": {
+      "executed": [],
+      "discarded": []
+    },
+    "tools": [],
+    "offeredTools": [
+      "knowledge_search"
+    ],
+    "lookups": [],
+    "guards": [
+      "verificação: Checagem por modelo desligada na configuração — só as regras fixas conferiram a resposta"
+    ],
+    "steps": [
+      "entrada",
+      "agente",
+      "estado",
+      "dados",
+      "regra",
+      "assunto",
+      "base",
+      "verificação",
+      "llm",
+      "resposta",
+      "transferência"
+    ],
+    "stage": "active",
+    "owner": "pessoa",
+    "profile": "collections",
+    "promptSections": [
+      "# Tom de voz",
+      "# Regras globais",
+      "# Escopo",
+      "# Pedido de atendente",
+      "# Fontes",
+      "# Como escrever",
+      "# Jeito de conversar (cobrança)",
+      "# Procedimentos e listas",
+      "# Tamanho das respostas",
+      "# Emojis",
+      "# Data de hoje",
+      "# Dados do cliente para consulta interna",
+      "# Dados que você pode citar na resposta",
+      "# Perguntas que você já fez nesta conversa",
+      "# Ferramentas de consulta",
+      "# Saída"
+    ],
+    "collectedKeys": [],
+    "onboarding": null,
+    "appliedRuleId": null,
+    "themeId": null,
+    "modelCalls": [
+      "principal"
+    ],
+    "defaultedCalls": [],
+    "facts": {
+      "handoffCause": "model",
+      "source": "production",
+      "theme": {
+        "method": "none",
+        "themeId": null
+      },
+      "prefetch": {
+        "searchable": true,
+        "searched": false,
+        "reason": "no_docs",
+        "docCount": 0,
+        "found": 0
+      }
+    },
+    "effects": {
+      "handoffCalls": 1,
+      "dealsCreated": 0,
+      "distributions": 0,
+      "dbWrites": [
+        "aISimpleConversationState.update"
+      ]
+    },
+    "unscriptedCalls": []
+  }
+]

@@ -24,7 +24,7 @@
  */
 
 import { noteV2Fact, peekV2Fact } from "./trace";
-import { CONVERSATION_PROFILES } from "./conversation-profile";
+import { CONVERSATION_PROFILES, customProfileOf } from "./conversation-profile";
 import type { V2ActionType, V2AgentConfig } from "@/lib/ai-v2/types";
 
 export const DECISION_SCHEMA_VERSION = 1;
@@ -113,7 +113,7 @@ export const TRACK_BY_CONVERSATION_PROFILE: Record<string, DecisionTrack> = {
   collections: "B",
 };
 
-export const DECISION_OPERATIONS = [...CONVERSATION_PROFILES, "unresolved"] as const;
+export const DECISION_OPERATIONS = [...CONVERSATION_PROFILES, "custom", "unresolved"] as const;
 /**
  * - `explicit_profile`: a configuração declara o perfil.
  * - `missing_profile_defaulted`: sem perfil; o motor trata como suporte. População própria.
@@ -122,10 +122,12 @@ export const DECISION_OPERATIONS = [...CONVERSATION_PROFILES, "unresolved"] as c
 export const DECISION_OPERATION_BASES = ["explicit_profile", "missing_profile_defaulted", "unresolved"] as const;
 export type DecisionOperation = { key: (typeof DECISION_OPERATIONS)[number]; basis: (typeof DECISION_OPERATION_BASES)[number] };
 
-export function decisionOperationOf(config: Pick<V2AgentConfig, "conversationProfile"> | null | undefined): DecisionOperation {
+export function decisionOperationOf(config: Pick<V2AgentConfig, "conversationProfile" | "profileGuide" | "profileLabel"> | null | undefined): DecisionOperation {
   if (!config) return { key: "unresolved", basis: "unresolved" };
   const p = config.conversationProfile;
-  if (p && (CONVERSATION_PROFILES as readonly string[]).includes(p)) return { key: p, basis: "explicit_profile" };
+  if (p && (CONVERSATION_PROFILES as readonly string[]).includes(p)) return { key: p as DecisionOperation["key"], basis: "explicit_profile" };
+  // Perfil personalizado (id livre com guia): população própria, não "suporte".
+  if (customProfileOf(config)) return { key: "custom", basis: "explicit_profile" };
   return { key: "support", basis: "missing_profile_defaulted" };
 }
 
@@ -270,7 +272,7 @@ export type V2DecisionRecord = {
 
 // --- anotações do motor (só fatos do turno; sem efeito) -----------------------
 
-export function noteDecisionOperation(config: Pick<V2AgentConfig, "conversationProfile">): void {
+export function noteDecisionOperation(config: Pick<V2AgentConfig, "conversationProfile" | "profileGuide" | "profileLabel">): void {
   noteV2Fact("decisionOperation", decisionOperationOf(config));
 }
 

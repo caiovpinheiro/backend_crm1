@@ -923,8 +923,16 @@ export interface V2AgentConfig {
   groundingFallback?: "handoff" | "answer";
   /** Frase de "vou confirmar" usada pelo groundingFallback="answer". */
   groundingFallbackMessage?: string;
-  /** Finalidade da conversa (venda, cobrança, pós-venda); padrão "support". */
-  conversationProfile?: "support" | "sales" | "collections" | "aftercare";
+  /**
+   * Finalidade da conversa; padrão "support". Embutidos: "support", "sales",
+   * "collections", "aftercare". Qualquer outro id (ex.: "retention") é perfil
+   * personalizado e só vale com `profileGuide`.
+   */
+  conversationProfile?: string;
+  /** Texto do guia de conversa do perfil personalizado (ignorado nos embutidos). */
+  profileGuide?: string;
+  /** Nome do perfil personalizado no título do bloco do prompt (padrão: o id). */
+  profileLabel?: string;
   /** O que guardar do que a pessoa conta; vazio no perfil "sales" usa a lista padrão. */
   personMemory?: Array<{ key: string; label: string }>;
   /** "split": até 3 mensagens curtas por resposta; padrão "single". */

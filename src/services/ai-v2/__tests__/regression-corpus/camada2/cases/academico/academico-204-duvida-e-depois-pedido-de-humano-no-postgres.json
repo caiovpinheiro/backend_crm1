@@ -1,0 +1,12 @@
+{
+  "id": "academico-204-duvida-e-depois-pedido-de-humano-no-postgres",
+  "layer": 2,
+  "operation": "academico",
+  "title": "Dúvida respondida e, no turno seguinte, pedido de humano em acadêmico (Postgres real)",
+  "replays": "academico-004-duvida-e-depois-pedido-de-humano",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

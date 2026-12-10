@@ -1,0 +1,12 @@
+{
+  "id": "posvenda-209-agente-transfere-por-julgamento-no-postgres",
+  "layer": 2,
+  "operation": "posvenda",
+  "title": "Problema que o agente não resolve: ele mesmo decide transferir (Postgres real)",
+  "replays": "posvenda-009-agente-transfere-por-julgamento",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}

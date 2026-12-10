@@ -1,0 +1,12 @@
+{
+  "id": "academico-203-fora-de-escopo-transfere-no-postgres",
+  "layer": 2,
+  "operation": "academico",
+  "title": "Assunto fora de escopo em acadêmico: o agente transfere (Postgres real)",
+  "replays": "academico-003-fora-de-escopo-transfere",
+  "components": [
+    "banco",
+    "estado"
+  ],
+  "allowedDifferences": []
+}
