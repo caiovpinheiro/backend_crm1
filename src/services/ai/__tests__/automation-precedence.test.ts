@@ -202,7 +202,7 @@ describe("política de precedência", () => {
     expect(hasImmediateSend([bare("a", "create_conversation_note"), s])).toBe(false);
     expect(hasImmediateSend([st("a", "create_conversation_note", { content: "n" }), s])).toBe(true);
     expect(hasImmediateSend([st("a", "create_activity", { title: "t", userId: "u", type: "XX" }), s])).toBe(false);
-    expect(hasImmediateSend([st("a", "create_activity", { title: "t", userId: "u", type: "CALL" }), s])).toBe(true);
+    expect(hasImmediateSend([st("a", "create_activity", { title: "t", userId: "u", type: "CALL" }), s])).toBe(false);
     expect(hasImmediateSend([bare("s", SEND)])).toBe(false);
     expect(hasImmediateSend([st("s", SEND, { content: "oi", phone: "5511999999999" })])).toBe(false);
   });

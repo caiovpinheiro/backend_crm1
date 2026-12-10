@@ -3829,6 +3829,7 @@
     "src/lib/automation-auditor.ts",
     "src/lib/meta-whatsapp/enrich-template-flow.ts",
     "src/services/ai-v2/reply-ending.ts",
+    "src/services/ai/automation-precedence.ts",
     "src/services/automation-context.ts",
     "src/services/automation-executor.ts",
     "src/workers/campaigns-worker.ts"
@@ -3843,7 +3844,8 @@
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/interactive.test.ts",
-    "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts"
+    "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
+    "src/services/ai/__tests__/automation-precedence.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -11971,6 +11973,7 @@
     "src/lib/automation-auditor.ts",
     "src/lib/meta-whatsapp/enrich-template-flow.ts",
     "src/services/ai-v2/reply-ending.ts",
+    "src/services/ai/automation-precedence.ts",
     "src/services/automation-context.ts",
     "src/services/automation-executor.ts",
     "src/workers/campaigns-worker.ts"
@@ -11985,7 +11988,8 @@
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/interactive.test.ts",
-    "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts"
+    "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
+    "src/services/ai/__tests__/automation-precedence.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",

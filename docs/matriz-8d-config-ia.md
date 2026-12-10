@@ -156,7 +156,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `themes[].replyEnding.procedure.buttons` | vivo | Sim | Sim | Sim | reply-ending.ts (decisao) |
 | config | `themes[].replyEnding.info.enabled` | vivo | Sim | Sim | Sim | pending-shared.ts (decisao) |
 | config | `themes[].replyEnding.info.phrases` | vivo | Sim | Sim | Sim | replay.ts, reply-ending.ts +1 (decisao/log) |
-| config | `themes[].replyEnding.info.buttons` | vivo | Sim | Sim | Sim | route.ts, automation-auditor.ts +5 (decisao) |
+| config | `themes[].replyEnding.info.buttons` | vivo | Sim | Sim | Sim | route.ts, automation-auditor.ts +6 (decisao) |
 | config | `themes[].messageModelMode` | vivo | Sim | Sim | Sim | message-model-mode.ts (decisao) |
 | config | `rules[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +36 (decisao/log/prompt) |
 | config | `rules[].name` | vivo | Sim | Sim | Sim | route.ts, route.ts +25 (decisao/log/prompt) |
@@ -344,7 +344,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `replyEnding.procedure.buttons` | vivo | Sim | Sim | Sim | reply-ending.ts (decisao) |
 | config | `replyEnding.info.enabled` | vivo | Sim | Sim | Sim | pending-shared.ts (decisao) |
 | config | `replyEnding.info.phrases` | vivo | Sim | Sim | Sim | replay.ts, reply-ending.ts +1 (decisao/log) |
-| config | `replyEnding.info.buttons` | vivo | Sim | Sim | Sim | route.ts, automation-auditor.ts +5 (decisao) |
+| config | `replyEnding.info.buttons` | vivo | Sim | Sim | Sim | route.ts, automation-auditor.ts +6 (decisao) |
 | config | `messageModelAdapt` | vivo | Sim | Parcial | Sim | actions.ts, llm.ts (decisao/prompt) |
 | config | `messageModelMode` | vivo | Sim | Sim | Sim | message-model-mode.ts (decisao) |
 | config | `groundingCheck` | vivo | Sim | Sim | Parcial | llm.ts (prompt) |
