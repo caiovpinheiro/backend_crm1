@@ -43,6 +43,9 @@ describe("o que sobra é resposta?", () => {
       expect(isUsableReply(ok)).toBe(true);
     }
     expect(isUsableReply("O valor é de R$ 200,00.\nPor escrito: R$ 200,00")).toBe(true);
+    expect(isUsableReply("Por escrito.")).toBe(false);
+    expect(isUsableReply("Por escrito")).toBe(false);
+    expect(isUsableReply("Por escrito, te mando o link agora.")).toBe(true);
   });
 
   it("corte que deixaria fragmento não sai (vale reescrita ou reserva)", () => {

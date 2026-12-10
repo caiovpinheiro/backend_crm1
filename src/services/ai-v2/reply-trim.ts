@@ -434,7 +434,8 @@ export function tidyTrimmedReply(text: string): string {
 }
 
 /** Linha de dados que acompanha o áudio ("Por escrito: …"): não é corpo de resposta. */
-const WRITTEN_LINE = /^\s*por escrito\s*:.*$/gim;
+// Também o rótulo sozinho ("Por escrito."): o arrumo troca o ":" do fim por ".".
+const WRITTEN_LINE = /^\s*por escrito\s*(?::.*|[.!…]*)$/gim;
 /** Conector que não fecha frase: "…, mas." (letra solta e "como?" não contam). "e"/"ou" só em minúscula: "modelo E" é nome. */
 const DANGLING_END = /(?:^|[\s(])(?:mas|por[ée]m|pois|porque)$/i;
 const DANGLING_END_LOWER = /(?:^|[\s(])(?:e|ou)$/;

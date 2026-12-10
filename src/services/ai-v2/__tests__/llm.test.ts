@@ -2264,6 +2264,19 @@ describe("conferência: frase mista e resposta de reserva sem linha crua do cart
     expect(r.output.handoff).toBeFalsy();
   });
 
+  it("a reescrita deixou só o rótulo \"Por escrito:\" (o arrumo troca o ':' por '.'): sai a reserva", async () => {
+    const reply = "A mensalidade fica R$ 250,00 no boleto.\nPor escrito: R$ 250,00";
+    (generateWithTools as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply, reason: "Respondeu", actions: [] })))
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply: "Por escrito:", reason: "Reescreveu", actions: [] })))
+      .mockResolvedValue(makeLLMResponse('{"unsupported": []}'));
+    const c = cfg({ fallback: { noSource: { message: "Isso eu te confirmo, tá?" } } } as Partial<V2AgentConfig>);
+    const r = await runWithV2Trace(() => callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: question, stage: "active", previousMessages: history }));
+    expect(r.output.reply).not.toMatch(/^Por escrito\.?$/);
+    expect(r.output.reply).toBe("Isso eu te confirmo, tá?");
+    expect(r.output.handoff).toBeFalsy();
+  });
+
   it("a resposta original fechava com pergunta: o fragmento também não sai, com o passo final colado", async () => {
     const reply = "Seu cadastro já foi aprovado e o boleto compensa na hora. Quer seguir assim?";
     (generateWithTools as ReturnType<typeof vi.fn>)
