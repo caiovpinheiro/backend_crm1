@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 396 | 346 | 46 | 4 | 0 |
+| Configuração (`normalizeV2Config`) | 397 | 347 | 46 | 4 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -190,6 +190,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `handoff.noDestination.fallbackDestination.id` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
 | config | `handoff.noDestination.notice` | vivo | Sim | Sim | Sim | engine.ts, handoff-readiness.ts +1 (decisao) |
 | config | `handoff.noDestination.requireOnline` | vivo | Sim | Sim | Sim | handoff-readiness.ts (decisao) |
+| config | `handoff.noDestination.treatFullQueueAsUnavailable` | vivo | Sim | Parcial | Sim | handoff-readiness.ts (decisao) |
 | config | `handoff.departmentDistribution` | vivo | Sim | Sim | Sim | handoff-options.ts, handoff-readiness.ts +1 (decisao) |
 | config | `handoff.transferScope` | vivo | Sim | Sim | Sim | handoff-options.ts (decisao) |
 | config | `closure.summary.enabled` | vivo | Sim | Sim | Sim | summary.ts (decisao) |
