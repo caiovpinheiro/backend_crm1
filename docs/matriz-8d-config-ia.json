@@ -7668,6 +7668,7 @@
    "testes": [
     "src/lib/media-byte-limits.test.ts",
     "src/lib/safe-fetch.test.ts",
+    "src/services/ai-v2/__tests__/agent-return-policy.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",

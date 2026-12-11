@@ -41,6 +41,8 @@ const mocks = vi.hoisted(() => ({
   costCap: vi.fn(async (): Promise<{ allowed: boolean; reason?: string }> => ({ allowed: true })),
   enrichMedia: vi.fn(async (args: { userMessage: string }): Promise<{ userMessage: string; understood: number; failed: number }> => ({ userMessage: args.userMessage, understood: 0, failed: 0 })),
   versionFindFirst: vi.fn(async (_args?: unknown): Promise<{ id?: string; versionNumber: number } | null> => null),
+  orgSettingFor: vi.fn(async (_orgId: string, _key: string): Promise<string | null> => null),
+  clearTheme: vi.fn(async (_a: { conversationId: string; previousAgentId: string }) => undefined),
 }));
 
 const agendaStoreMocks = vi.hoisted(() => ({ cancelOpenScheduledSends: vi.fn(async () => 0) }));
@@ -123,6 +125,7 @@ vi.mock("../state", () => ({
   getV2ConversationState: mocks.getState,
   upsertV2ConversationState: mocks.upsertState,
   findInheritablePostCloseState: mocks.findInherited,
+  clearThemeOnAgentChange: mocks.clearTheme,
   resetV2Counters: vi.fn(),
 }));
 
@@ -165,6 +168,7 @@ vi.mock("../ensure-schema", () => ({
 vi.mock("@/lib/org-settings", () => ({
   getOrgSetting: vi.fn(async () => null),
   getOrgSettingBool: vi.fn(async (_k: string, d: boolean) => d),
+  getOrgSettingFor: mocks.orgSettingFor,
 }));
 
 vi.mock("@/services/conversations", () => ({
@@ -250,6 +254,8 @@ describe("processV2Turn", () => {
     mocks.messageFindMany.mockResolvedValue([]);
     mocks.resolveInline.mockResolvedValue({ updated: 1, missing: 0 });
     mocks.distributeNewInbound.mockResolvedValue(undefined);
+    mocks.orgSettingFor.mockResolvedValue(null);
+    mocks.clearTheme.mockResolvedValue(undefined);
   });
 
   it("primeira mensagem sem deal e onDealNotFound=handoff => handoff", async () => {
@@ -1041,6 +1047,139 @@ describe("processV2Turn", () => {
     expect(mocks.simpleHandoff).toHaveBeenCalledWith(expect.objectContaining({ destination: { type: "department" } }));
     const saved = mocks.upsertState.mock.calls.map((c) => c[0] as { counters?: { receivedFromAgentId?: string } }).find((c) => c.counters?.receivedFromAgentId);
     expect(saved?.counters?.receivedFromAgentId).toBe("agent-0");
+  });
+
+  describe("retorno entre agentes (ai.v2.agentReturn)", () => {
+    const POLICY_ON = JSON.stringify({ returnAfterClientTurns: 1, maxHopsPerWindow: 3, hopWindowMinutes: 60, clearPreviousTheme: true });
+    const handoffTo = (id: string) => ({
+      output: {
+        reply: "", confirmed: null, handoff: true, concluded: false, outOfScope: true, sentiment: "neutral", collected: {},
+        reason: "Assunto de outro agente",
+        actions: [{ type: "handoff", destination: { type: "ai_agent", id } }],
+      } satisfies V2LLMOutput,
+      inputTokens: 10, outputTokens: 5, latencyMs: 100,
+    });
+    const setup = (state: Record<string, unknown>, orgId = "org-1") => {
+      mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: baseConfig(), active: true });
+      mocks.prismaConversationFindUnique.mockResolvedValue({ contactId: "contact-1", organizationId: orgId });
+      mocks.getState.mockResolvedValue(state);
+    };
+    const turn = async (text = "Pronto, o boleto foi resolvido. Agora quero falar da pós") => {
+      const { processV2Turn } = await import("../engine");
+      await processV2Turn({ conversationId: "conv-1", channel: "meta", userMessage: text });
+    };
+    const lastHandoffDestination = () => (mocks.simpleHandoff.mock.calls.at(-1)?.[0] as { destination: { type: string; id?: string } }).destination;
+    const savedCounters = () => mocks.upsertState.mock.calls.map((c) => (c[0] as { counters?: Record<string, unknown> }).counters).filter(Boolean).at(-1);
+
+    it("política ligada: B devolve a A depois de mensagem nova do cliente (caso 5C: SAC volta ao Comercial)", async () => {
+      mocks.orgSettingFor.mockResolvedValue(POLICY_ON);
+      setup({ ...makeState("active", "agente", { receivedFromAgentId: "agent-0" }), agentId: "agent-1" });
+      mocks.callLLM.mockResolvedValue(handoffTo("agent-0"));
+      await turn();
+      expect(mocks.simpleHandoff).toHaveBeenCalledTimes(1);
+      expect(lastHandoffDestination()).toEqual(expect.objectContaining({ type: "ai_agent", id: "agent-0" }));
+      expect(savedCounters()?.receivedFromAgentId).toBeUndefined();
+      expect(savedCounters()?.aiHopAt).toHaveLength(1);
+    });
+
+    it("sem a chave: o mesmo roteiro vai ao destino padrão (comportamento atual) e o marcador permanece", async () => {
+      setup({ ...makeState("active", "agente", { receivedFromAgentId: "agent-0" }), agentId: "agent-1" });
+      mocks.callLLM.mockResolvedValue(handoffTo("agent-0"));
+      await turn();
+      expect(lastHandoffDestination()).toEqual({ type: "department" });
+      expect(savedCounters()?.receivedFromAgentId).toBe("agent-0");
+    });
+
+    it("A→B→A→B sem fala nova do cliente: a cópia da transferência não libera o retorno, com a política ligada", async () => {
+      mocks.orgSettingFor.mockResolvedValue(POLICY_ON);
+      setup({ ...makeState("active", "pessoa", { aiTransferCount: 1, chainAgentIds: ["agent-0"] }), agentId: "agent-0" });
+      mocks.callLLM.mockResolvedValue(handoffTo("agent-0"));
+      await turn();
+      expect(lastHandoffDestination()).toEqual({ type: "department" });
+      expect(savedCounters()?.receivedFromAgentId).toBe("agent-0");
+    });
+
+    it("limite de saltos estourado vai ao destino padrão; fora da janela passa", async () => {
+      mocks.orgSettingFor.mockResolvedValue(POLICY_ON);
+      const at = (minAgo: number) => new Date(Date.now() - minAgo * 60_000).toISOString();
+      setup({ ...makeState("active", "agente", { aiHopAt: [at(50), at(30), at(10)] }), agentId: "agent-1" });
+      mocks.callLLM.mockResolvedValue(handoffTo("agent-2"));
+      await turn();
+      expect(lastHandoffDestination()).toEqual({ type: "department" });
+
+      mocks.simpleHandoff.mockClear();
+      setup({ ...makeState("active", "agente", { aiHopAt: [at(300), at(200), at(100)] }), agentId: "agent-1" });
+      await turn();
+      expect(lastHandoffDestination()).toEqual(expect.objectContaining({ type: "ai_agent", id: "agent-2" }));
+    });
+
+    it("assunto do agente anterior é limpo na troca; com clearPreviousTheme=false permanece (como hoje)", async () => {
+      mocks.orgSettingFor.mockResolvedValue(POLICY_ON);
+      setup({ ...makeState("active", "pessoa"), agentId: "agent-0", themeId: "tema-a" });
+      mocks.callLLM.mockResolvedValue({ output: { reply: "Olá!", confirmed: null, handoff: false, concluded: false, outOfScope: false, sentiment: "neutral", collected: {}, reason: "", actions: [] } satisfies V2LLMOutput, inputTokens: 1, outputTokens: 1, latencyMs: 1 });
+      await turn();
+      expect(mocks.clearTheme).toHaveBeenCalledWith({ conversationId: "conv-1", previousAgentId: "agent-0" });
+      expect(mocks.upsertState.mock.calls.some((c) => (c[0] as { themeId?: string }).themeId === "tema-a")).toBe(false);
+
+      mocks.clearTheme.mockClear();
+      mocks.orgSettingFor.mockResolvedValue('{"returnAfterClientTurns":1,"clearPreviousTheme":false}');
+      setup({ ...makeState("active", "pessoa"), agentId: "agent-0", themeId: "tema-a" });
+      await turn();
+      expect(mocks.clearTheme).not.toHaveBeenCalled();
+    });
+
+    it("duas réplicas: turno 1 num processo e turno 2 em outro (módulos isolados) decidem como um só", async () => {
+      vi.resetModules();
+      mocks.orgSettingFor.mockResolvedValue(POLICY_ON);
+      // Réplica 1: B recebe a cópia da transferência de A e grava o marcador.
+      setup({ ...makeState("active", "pessoa"), agentId: "agent-0" });
+      mocks.callLLM.mockResolvedValue({ output: { reply: "Oi!", confirmed: null, handoff: false, concluded: false, outOfScope: false, sentiment: "neutral", collected: {}, reason: "", actions: [] } satisfies V2LLMOutput, inputTokens: 1, outputTokens: 1, latencyMs: 1 });
+      await turn("Quero a pós");
+      const saved = savedCounters();
+      expect(saved?.receivedFromAgentId).toBe("agent-0");
+      expect(saved?.clientTurnsSinceReceived).toBeUndefined();
+
+      // Réplica 2: módulo novo, mesmo estado do banco e mesma chave da organização.
+      vi.resetModules();
+      mocks.upsertState.mockClear();
+      setup({ ...makeState("active", "agente", saved as Record<string, unknown>), agentId: "agent-1" });
+      mocks.callLLM.mockResolvedValue(handoffTo("agent-0"));
+      await turn("Voltei a falar do boleto");
+      expect(lastHandoffDestination()).toEqual(expect.objectContaining({ type: "ai_agent", id: "agent-0" }));
+    }, 60_000);
+
+    it("cross-org: a política de uma organização não vale para outra", async () => {
+      mocks.orgSettingFor.mockImplementation(async (orgId: string) => (orgId === "org-x" ? POLICY_ON : null));
+      setup({ ...makeState("active", "agente", { receivedFromAgentId: "agent-0" }), agentId: "agent-1" }, "org-x");
+      mocks.callLLM.mockResolvedValue(handoffTo("agent-0"));
+      await turn();
+      expect(lastHandoffDestination()).toEqual(expect.objectContaining({ type: "ai_agent", id: "agent-0" }));
+      expect(mocks.orgSettingFor).toHaveBeenCalledWith("org-x", "ai.v2.agentReturn");
+
+      mocks.simpleHandoff.mockClear();
+      setup({ ...makeState("active", "agente", { receivedFromAgentId: "agent-0" }), agentId: "agent-1" }, "org-y");
+      await turn();
+      expect(lastHandoffDestination()).toEqual({ type: "department" });
+      expect(mocks.orgSettingFor).toHaveBeenCalledWith("org-y", "ai.v2.agentReturn");
+    });
+
+    it("configuração com os valores do padrão restaura o comportamento antigo, mesmo após várias mensagens", async () => {
+      mocks.orgSettingFor.mockResolvedValue('{"returnAfterClientTurns":null,"maxHopsPerWindow":0,"clearPreviousTheme":false}');
+      setup({ ...makeState("active", "agente", { receivedFromAgentId: "agent-0", clientTurnsSinceReceived: 5 }), agentId: "agent-1", themeId: "tema-a" });
+      mocks.callLLM.mockResolvedValue(handoffTo("agent-0"));
+      await turn();
+      expect(lastHandoffDestination()).toEqual({ type: "department" });
+      expect(savedCounters()?.receivedFromAgentId).toBe("agent-0");
+      expect(mocks.clearTheme).not.toHaveBeenCalled();
+    });
+
+    it("erro ao ler a configuração: comportamento atual", async () => {
+      mocks.orgSettingFor.mockRejectedValue(new Error("redis fora"));
+      setup({ ...makeState("active", "agente", { receivedFromAgentId: "agent-0" }), agentId: "agent-1" });
+      mocks.callLLM.mockResolvedValue(handoffTo("agent-0"));
+      await turn();
+      expect(lastHandoffDestination()).toEqual({ type: "department" });
+    });
   });
 
   it("destino trocado (ping-pong): a mensagem do assunto não sai — sai a mensagem padrão de transferência", async () => {
