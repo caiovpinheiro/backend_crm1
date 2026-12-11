@@ -1797,6 +1797,34 @@ describe("processV2Turn — correções do motor", () => {
     ]);
   });
 
+  it("origem no histórico: o select pede aiAgentUserId e as quatro origens saem certas", async () => {
+    const config = baseConfig();
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    mocks.callLLM.mockResolvedValue(llmOut());
+    const all = [
+      { direction: "in", authorType: "contact", content: "quanto fica?" },
+      { direction: "out", authorType: "bot", aiAgentUserId: "agent-user", content: "Fica 120." },
+      { direction: "out", authorType: "human", aiAgentUserId: null, content: "Fecho por 100." },
+      { direction: "out", authorType: "bot", aiAgentUserId: null, messageType: "template", templateConfigId: null, senderName: "Campanha: x", content: "Aviso." },
+      { direction: "in", authorType: "contact", content: "fecha?" },
+    ];
+    // Como o Prisma: devolve só os campos do select.
+    mocks.messageFindMany.mockImplementation(async (args: { select: Record<string, boolean> }) =>
+      [...all].reverse().map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => args.select[k]))),
+    );
+
+    await run("fecha?");
+
+    const select = mocks.messageFindMany.mock.calls[0][0].select;
+    expect(select.aiAgentUserId).toBe(true);
+    expect(mocks.callLLM.mock.calls[0][0].previousMessages).toEqual([
+      { role: "user", content: "quanto fica?" },
+      { role: "assistant", content: "Fica 120." },
+      { role: "assistant", content: "Fecho por 100.", origin: "team" },
+      { role: "assistant", content: "Aviso.", origin: "system" },
+    ]);
+  });
+
   it("comando de atalho (\"#corrigir …\") e a resposta fixa dele não entram no histórico (28/11)", async () => {
     const config = baseConfig({
       rules: [{ id: "r-cor", name: "Correção em teste", order: 1, conditions: [{ type: "keywords", values: ["#corrigir"] }], actions: [{ type: "send_message", message: "Anotado ✍️" }] }],

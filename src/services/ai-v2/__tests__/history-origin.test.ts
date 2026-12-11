@@ -5,6 +5,7 @@ import {
   HISTORY_ORIGIN_NOTE,
   applyHistoryOrigins,
   historyOriginOf,
+  stripHistoryMarks,
 } from "../history-origin";
 
 const row = (o: Partial<Parameters<typeof historyOriginOf>[0]>) => ({ direction: "out", authorType: "human", ...o });
@@ -24,10 +25,16 @@ describe("origem das mensagens do histórico", () => {
     expect(historyOriginOf(row({ authorType: "system" }))).toBe("system");
   });
 
-  it("disparo com texto hidratado segue como fala do agente só quando ligado", () => {
-    const d = row({ authorType: "bot", aiAgentUserId: null, templateConfigId: "t1" });
-    expect(historyOriginOf(d, true)).toBeUndefined();
-    expect(historyOriginOf(d, false)).toBe("system");
+  it("disparo de campanha (modelo, sem agente de IA, com ou sem config) é sistema", () => {
+    const real = { direction: "out", authorType: "bot", aiAgentUserId: null, messageType: "template", templateConfigId: null, senderName: "Campanha: x" };
+    expect(historyOriginOf(real)).toBe("system");
+    expect(historyOriginOf({ ...real, templateConfigId: "t1" })).toBe("system");
+  });
+
+  it("a marca copiada no começo da resposta é tirada", () => {
+    expect(stripHistoryMarks("[equipe] Combinado.")).toBe("Combinado.");
+    expect(stripHistoryMarks("[Sistema] [equipe]  Oi")).toBe("Oi");
+    expect(stripHistoryMarks("Oi [equipe] tchau")).toBe("Oi [equipe] tchau");
   });
 
   it("fala da equipe chega marcada, no papel de assistente", () => {
@@ -51,9 +58,10 @@ describe("origem das mensagens do histórico", () => {
       { role: "assistant" as const, content: "olá, em que posso ajudar?" },
     ];
     const before = JSON.stringify(hist);
-    const r = applyHistoryOrigins(hist);
-    expect(r.marked).toBe(false);
-    expect(JSON.stringify(r.messages)).toBe(before);
+    for (const r of [applyHistoryOrigins(hist), applyHistoryOrigins(hist.map((m) => ({ ...m, origin: undefined })))]) {
+      expect(r.marked).toBe(false);
+      expect(JSON.stringify(r.messages)).toBe(before);
+    }
   });
 
   it("a instrução e as marcas não trazem termo de ramo", () => {

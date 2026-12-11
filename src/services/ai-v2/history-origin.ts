@@ -19,23 +19,20 @@ export interface HistoryOriginRow {
   direction: string;
   authorType: string;
   aiAgentUserId?: string | null;
-  templateConfigId?: string | null;
 }
 
 /**
  * Origem de uma mensagem enviada (direction "out" ou bot). Devolve undefined
  * quando é do cliente ou do próprio agente: nada muda no histórico.
- * `dispatchAsAgent`: o disparo de campanha com texto hidratado segue contando
- * como fala do agente (comportamento anterior).
+ * Automação (bot sem agente de IA), inclusive disparo de campanha, é sistema.
+ * Automação com sendAs=assignee grava authorType "human" e sai como equipe.
  */
-export function historyOriginOf(row: HistoryOriginRow, dispatchAsAgent = false): HistoryOrigin | undefined {
+export function historyOriginOf(row: HistoryOriginRow): HistoryOrigin | undefined {
   const sent = row.direction === "out" || row.authorType === "bot";
   if (!sent) return undefined;
   if (row.authorType === "system") return "system";
   if (row.authorType === "bot") {
-    if (row.aiAgentUserId) return undefined;
-    if (dispatchAsAgent && row.templateConfigId) return undefined;
-    return "system";
+    return row.aiAgentUserId ? undefined : "system";
   }
   if (row.authorType === "human") return "team";
   return undefined;
@@ -59,4 +56,10 @@ export function applyHistoryOrigins<T extends { role: "user" | "assistant"; cont
     return { role: m.role, content: markHistoryContent(m.origin, m.content) };
   });
   return { messages: out, marked };
+}
+
+/** Tira a marca de origem que o modelo copiou para o começo da resposta. */
+export function stripHistoryMarks(reply: string): string {
+  const marks = Object.values(HISTORY_MARKS).map((m) => m.replace(/[[\]]/g, "\\$&")).join("|");
+  return reply.replace(new RegExp(`^\\s*(?:(?:${marks})\\s*)+`, "i"), "");
 }

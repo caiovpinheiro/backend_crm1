@@ -3935,7 +3935,7 @@ async function callLLMWithTheme(
           senderName: m.senderName,
         });
       }
-      const origin = role === "assistant" ? historyOriginOf(m, config.useDispatchText === true) : undefined;
+      const origin = role === "assistant" ? historyOriginOf(m) : undefined;
       previousMessages.push(origin ? { role, content, origin } : { role, content });
     }
     // Tira do histórico só as bolhas do turno atual (já vão agregadas em

@@ -67,7 +67,7 @@ import { defaultV2Counters } from "./limits";
 import { voicePromptSection } from "./voice";
 import { actionsGuide, allowedActionTypes, allowedFlowIdsFor, allowedMessageModelIdsFor, queryToolRestriction, repairMessageModelId, schedulingGuideOptions, themeToolRestriction, writableFieldsForGuide } from "./action-policy";
 import { getLogger } from "@/lib/logger";
-import { HISTORY_ORIGIN_NOTE, applyHistoryOrigins, type HistoryOrigin } from "./history-origin";
+import { HISTORY_ORIGIN_NOTE, applyHistoryOrigins, stripHistoryMarks, type HistoryOrigin } from "./history-origin";
 import { askedQuestionsSection, bubblesPromptLine, memoryPromptSection, profileAllowsOpinion, profilePromptSection } from "./conversation-profile";
 
 const log = getLogger("ai-v2.llm");
@@ -2261,7 +2261,7 @@ export async function callV2LLM(args: {
     }
 
     // Aplica renderizador de mensagens em todas as respostas.
-    output.reply = breakInlineSteps(renderMessage(output.reply, renderVars) ?? output.reply);
+    output.reply = stripHistoryMarks(breakInlineSteps(renderMessage(output.reply, renderVars) ?? output.reply));
 
     return {
       output,
