@@ -98,7 +98,16 @@ describe("resumo da transferência com áudio do cliente", () => {
   it("conversa só de texto: o histórico enviado ao modelo não muda e não consulta transcrições", async () => {
     const { getMediaTexts } = await import("../media-understanding");
     await run([row("m1", "in", "Não consigo entrar", "10:00"), row("m2", "out", "Tenta de novo.", "10:01"), row("m3", "in", "Continua igual", "10:02")]);
+    expect((mocks.generate.mock.calls[0][0] as { system: string }).system).not.toContain("vale a correção mais recente");
+    expect(getMediaTexts).not.toHaveBeenCalled();
     expect(sentToModel()).toBe("Histórico:\n[07:00] Cliente: Não consigo entrar\n[07:01] Agente: Tenta de novo.\n[07:02] Cliente: Continua igual");
+  });
+
+  it("conversa só de texto, modelo fora do ar: o Motivo não ganha \"Última fala\"", async () => {
+    mocks.generate.mockRejectedValue(new Error("fora do ar"));
+    const text = await run([row("m1", "in", "Quero a segunda via do boleto", "10:00"), row("m2", "out", "Ok.", "10:01"), row("m3", "in", "obrigado", "10:02")]);
+    expect(text).toMatch(/^Motivo: Quero a segunda via do boleto$/m);
+    expect(text).not.toContain("Última fala");
   });
 
   it("cross-org: transcrição de outra organização nunca entra", async () => {

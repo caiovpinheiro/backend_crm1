@@ -153,6 +153,11 @@ function clip(s: string, n: number): string {
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 }
 
+/** Há fala do cliente por áudio (transcrita ou sem transcrição)? */
+export function hasClientAudio(transcript: TranscriptLine[]): boolean {
+  return transcript.some((l) => l.role === "cliente" && l.text.startsWith("[Áudio"));
+}
+
 /** Sem modelo (erro, sem chave, conversa curta): o resumo sai do próprio histórico. */
 export function fallbackSummaryItems(transcript: TranscriptLine[], outcome: string, moment: V2SummaryMoment): V2SummaryItems {
   const firstClient = transcript.find((l) => l.role === "cliente");
@@ -160,7 +165,8 @@ export function fallbackSummaryItems(transcript: TranscriptLine[], outcome: stri
   const last = transcript[transcript.length - 1];
   // Se o cliente falou de novo depois (correção), a última fala vai junto: vale a mais recente.
   const lastClient = [...transcript].reverse().find((l) => l.role === "cliente");
-  const correction = firstClient && lastClient && lastClient !== firstClient ? ` | Última fala do cliente: ${clip(lastClient.text, 120)}` : "";
+  // Só quando há áudio do cliente: conversa só de texto mantém o Motivo de sempre.
+  const correction = hasClientAudio(transcript) && firstClient && lastClient && lastClient !== firstClient ? ` | Última fala do cliente: ${clip(lastClient.text, 120)}` : "";
   return {
     motivo: firstClient ? `${clip(firstClient.text, 120)}${correction}` : "Sem mensagem do cliente",
     feito: lastAgent ? clip(lastAgent.text, 120) : "Nenhuma resposta enviada",
@@ -228,7 +234,7 @@ function strList(v: unknown): string[] {
   return Array.isArray(v) ? v.map(str).filter(Boolean).slice(0, 6) : [];
 }
 
-export function summaryPrompt(verbosity: V2SummaryVerbosity, outcome: string): string {
+export function summaryPrompt(verbosity: V2SummaryVerbosity, outcome: string, hasAudio = false): string {
   const size =
     verbosity === "minimal"
       ? "Cada item com no máximo 12 palavras."
@@ -240,7 +246,9 @@ export function summaryPrompt(verbosity: V2SummaryVerbosity, outcome: string): s
     "Itens: motivo (por que o cliente procurou), feito (o que foi informado ou feito), pendencia (o que ficou em aberto: pergunta sem resposta, dado prometido, procedimento a confirmar; \"Nenhuma\" se não houver), resultado (use exatamente o texto informado), proximo (o que quem assumir deve fazer; \"—\" se nada).",
     `Resultado deste atendimento: ${outcome}`,
     size,
-    "Linhas do cliente com \"[Áudio do cliente, transcrito]\" são o que ele disse por áudio; \"[Áudio] (sem transcrição disponível)\" é áudio de conteúdo desconhecido (diga isso, não deduza). Se o cliente corrigiu algo depois, vale a correção mais recente.",
+    ...(hasAudio
+      ? ["Linhas do cliente com \"[Áudio do cliente, transcrito]\" são o que ele disse por áudio; \"[Áudio] (sem transcrição disponível)\" é áudio de conteúdo desconhecido (diga isso, não deduza). Se o cliente corrigiu algo depois, vale a correção mais recente."]
+      : []),
     "Não invente fatos: só o que está no histórico. Documento, senha e cartão nunca entram no resumo.",
     'Responda APENAS um JSON: {"motivo":"...","feito":"...","pendencia":"...","resultado":"...","proximo":"...","dados":["..."],"marcos":["..."]}',
   ].join("\n\n");
@@ -267,7 +275,7 @@ async function generateSummaryItems(args: {
     const result = await generateWithTools({
       model: args.config.model,
       apiKey,
-      system: summaryPrompt(args.verbosity, args.outcome),
+      system: summaryPrompt(args.verbosity, args.outcome, hasClientAudio(args.transcript)),
       messages: [{ role: "user", content: `Histórico:\n${history}` }] as never,
       temperature: 0,
       maxOutputTokens: args.verbosity === "detailed" ? 700 : args.verbosity === "minimal" ? 200 : 400,

@@ -95,7 +95,7 @@ describe("resumo gravado para a equipe", () => {
     mocks.messageFindMany.mockResolvedValue([msg("in", "e agora?", "10:07"), msg("out", "Tenta de novo.", "10:05"), msg("in", "Não consigo entrar", "10:02")]);
     mocks.generate.mockRejectedValueOnce(new Error("timeout"));
     const cfg = config({ enabled: true, verbosity: "minimal" });
-    expect(await writeV2Summary({ organizationId: "org-1", conversationId: "conv-1", agentId: "agent-1", config: cfg, moment: "close", reason: "inactivity" })).toBe("Não consigo entrar | Última fala do cliente: e agora? → Encerrado por inatividade · Cliente escreveu por último, sem resposta");
+    expect(await writeV2Summary({ organizationId: "org-1", conversationId: "conv-1", agentId: "agent-1", config: cfg, moment: "close", reason: "inactivity" })).toBe("Não consigo entrar → Encerrado por inatividade · Cliente escreveu por último, sem resposta");
     mocks.generate.mockResolvedValueOnce({ text: "sem json" });
     expect(await writeV2Summary({ organizationId: "org-1", conversationId: "conv-1", agentId: "agent-1", config: cfg, moment: "close", reason: "deferred" })).toContain("Encerrado: cliente vai falar depois");
     mocks.messageCreate.mockRejectedValueOnce(new Error("db"));
