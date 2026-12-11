@@ -179,6 +179,46 @@ describe("reescrita: só a promessa do próprio agente transfere", () => {
   ];
   it.each(transfere)("transfere: %s", (t) => { expect(agentPromisesHandoff(t), t).toBe(true); });
   it.each(naoTransfere)("não transfere: %s", (t) => { expect(agentPromisesHandoff(t), t).toBe(false); });
+  // Sondas da revisão: negação distante (N1), clíticos/auxiliares (N2), 2º infinitivo (N3),
+  // presente (N4), alvo composto (N5), alvos e verbos faltantes (N6/N7), transferir sem alvo (N8).
+  const transfere2 = [
+    "Não se preocupe, vou passar seu caso para a equipe.",
+    "Não encontrei essa informação, vou te passar para a equipe.",
+    "Não tenho essa informação aqui, vou verificar com a equipe e te retorno.",
+    "Vou precisar te transferir para um atendente.",
+    "Vou só confirmar uma coisa com a equipe e já te retorno.",
+    "Vou estar te transferindo para um atendente.",
+    "Vou anotar sua dúvida e passar para a equipe.",
+    "Vou registrar sua solicitação e encaminhar para o setor responsável.",
+    "Te encaminho para a equipe agora.",
+    "Te transfiro para um atendente, só um instante.",
+    "Vou te transferir para o atendimento humano.",
+    "Vou te transferir para o atendimento.",
+    "Vou acionar o suporte técnico.",
+    "Vou encaminhar sua solicitação para a área de matrículas.",
+    "Vou passar para um colega.",
+    "Vou enviar seu caso para a equipe responsável.",
+    "Vou te mandar para a equipe.",
+    "Vou te transferir, só um instante.",
+    "Vou transferir seu atendimento para um de nossos especialistas.",
+    "Seu caso já está com a equipe.",
+  ];
+  const naoTransfere2 = [
+    "Vou te passar o contato da secretaria.",
+    "Vou te passar o e-mail do financeiro.",
+    "Vou te encaminhar o WhatsApp da secretaria.",
+    "Vou deixar aqui o contato do financeiro: secretaria@exemplo.com",
+    "Vou verificar o horário de funcionamento da secretaria.",
+    "Vou te encaminhar o contato de um consultor.",
+    "Vou encaminhar o contrato ao responsável financeiro.",
+    "Sua atividade já está com a equipe pedagógica para correção.",
+    "Seu documento já está com a secretaria para análise.",
+    "Não vou te passar para a equipe agora.",
+    "Vou encaminhar o link para a área do aluno.",
+    "Vou transferir você de turma.",
+  ];
+  it.each(transfere2)("transfere (sonda): %s", (t) => { expect(agentPromisesHandoff(t), t).toBe(true); });
+  it.each(naoTransfere2)("não transfere (sonda): %s", (t) => { expect(agentPromisesHandoff(t), t).toBe(false); });
   it("repassar só conta com pessoa ou setor", () => {
     expect(announcesTransfer("Vou repassar as informações do curso.")).toBe(false);
     expect(announcesTransfer("Vou repassar para a secretaria.")).toBe(true);
