@@ -1,13 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/prisma", () => ({ prisma: {} }));
-vi.mock("@/services/deals", () => ({ createDealEventsMany: vi.fn() }));
+const h = vi.hoisted(() => ({
+  prisma: {
+    dealProduct: { findMany: vi.fn(), updateMany: vi.fn() },
+    productPriceChange: { findMany: vi.fn(), createMany: vi.fn() },
+    $executeRaw: vi.fn(),
+  },
+  createDealEventsMany: vi.fn(),
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
+vi.mock("@/lib/prisma-helpers", () => ({ withOrgFromCtx: <T,>(d: T) => d }));
+vi.mock("@/services/deals", () => ({ createDealEventsMany: h.createDealEventsMany }));
 
 import {
   diffPriceChanges,
   isRegisteredPrice,
   planStaleFix,
   readPriceOptions,
+  replayPriceChanges,
+  repriceReopenedDeals,
 } from "@/services/deal-product-price-sync";
 
 describe("readPriceOptions", () => {
@@ -154,5 +165,103 @@ describe("planStaleFix", () => {
 
   it("produto sem cotas: não mexe", () => {
     expect(planStaleFix([{ price: 50, discount: null, channel: null }], 40, 0)).toBeNull();
+  });
+});
+
+const ch = (fd: number, td: number, price = 466.3) => ({
+  from: { price, discount: fd },
+  to: { price, discount: td },
+});
+
+describe("replayPriceChanges", () => {
+  it("encadeia salvamentos em ordem (35 → 25 → 20)", () => {
+    expect(replayPriceChanges({ price: 466.3, discount: 35 }, [[ch(35, 25)], [ch(25, 20)]])).toEqual({
+      price: 466.3,
+      discount: 20,
+    });
+  });
+
+  it("no mesmo salvamento aplica no máximo uma mudança (A→B e B→C não encadeiam)", () => {
+    expect(replayPriceChanges({ price: 466.3, discount: 30 }, [[ch(30, 25), ch(25, 20)]])).toEqual({
+      price: 466.3,
+      discount: 25,
+    });
+  });
+
+  it("item com valor que nenhuma mudança cita fica como está", () => {
+    expect(replayPriceChanges({ price: 466.3, discount: 12 }, [[ch(35, 25)]])).toBeNull();
+  });
+
+  it("produto sem cotas: muda o preço e mantém o desconto do item", () => {
+    const batch = [{ from: { price: 100, discount: null }, to: { price: 120, discount: null } }];
+    expect(replayPriceChanges({ price: 100, discount: 7 }, [batch])).toEqual({ price: 120, discount: 7 });
+  });
+
+  it("ida e volta ao mesmo valor: nada muda", () => {
+    expect(replayPriceChanges({ price: 466.3, discount: 30 }, [[ch(30, 25)], [ch(25, 30)]])).toBeNull();
+  });
+});
+
+describe("repriceReopenedDeals", () => {
+  const closedAt = new Date("2026-11-29T18:42:30Z");
+  const item = {
+    id: "item-1",
+    dealId: "deal-1",
+    productId: "prod-1",
+    unitPrice: "466.30",
+    discount: "35.00",
+    createdAt: new Date("2026-11-24T15:48:16Z"),
+    product: { name: "Engenharia Civil" },
+  };
+  const row = (at: string, fd: number, td: number) => ({
+    productId: "prod-1",
+    fromPrice: "466.30",
+    fromDiscount: String(fd),
+    toPrice: "466.30",
+    toDiscount: String(td),
+    createdAt: new Date(at),
+  });
+
+  it("reaplica só o que mudou depois do fechamento e registra na timeline", async () => {
+    vi.clearAllMocks();
+    h.prisma.dealProduct.findMany.mockResolvedValue([item]);
+    h.prisma.productPriceChange.findMany.mockResolvedValue([
+      row("2026-12-02T16:24:42Z", 35, 25),
+      row("2026-12-02T22:03:39Z", 25, 20),
+    ]);
+    h.prisma.dealProduct.updateMany.mockResolvedValue({ count: 1 });
+
+    const out = await repriceReopenedDeals([{ dealId: "deal-1", closedAt }]);
+
+    expect(out).toEqual({ items: 1, deals: 1 });
+    expect(h.prisma.productPriceChange.findMany.mock.calls[0][0].where.createdAt).toEqual({ gt: closedAt });
+    expect(h.prisma.dealProduct.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { unitPrice: 466.3, discount: 20 } }),
+    );
+    expect(h.prisma.$executeRaw).toHaveBeenCalled();
+    expect(h.createDealEventsMany.mock.calls[0][0][0]).toMatchObject({
+      dealId: "deal-1",
+      type: "PRODUCT_UPDATED",
+      meta: { reason: "price_sync_reopen", fromDiscount: 35, discount: 20 },
+    });
+  });
+
+  it("mudança anterior ao fechamento não é reaplicada", async () => {
+    vi.clearAllMocks();
+    h.prisma.dealProduct.findMany.mockResolvedValue([item]);
+    // Consulta filtra `createdAt > closedAt`; aqui simula o que sobrou.
+    h.prisma.productPriceChange.findMany.mockResolvedValue([row("2026-11-27T18:30:24Z", 30, 35)]);
+
+    const out = await repriceReopenedDeals([{ dealId: "deal-1", closedAt }]);
+
+    expect(out).toEqual({ items: 0, deals: 0 });
+    expect(h.prisma.dealProduct.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("sem histórico: nada a fazer", async () => {
+    vi.clearAllMocks();
+    h.prisma.dealProduct.findMany.mockResolvedValue([item]);
+    h.prisma.productPriceChange.findMany.mockResolvedValue([]);
+    expect(await repriceReopenedDeals([{ dealId: "deal-1", closedAt }])).toEqual({ items: 0, deals: 0 });
   });
 });

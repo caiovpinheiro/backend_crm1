@@ -29,6 +29,7 @@ import {
   isValidDealStatus,
   markDealLost,
   markDealWon,
+  repriceOnReopen,
   resolveBoardDealIds,
   syncBoardsAfterDealChanges,
   type ActiveDealMovedRow,
@@ -367,6 +368,7 @@ export async function POST(request: Request) {
             id: true,
             stageId: true,
             status: true,
+            closedAt: true,
             contactId: true,
             stage: {
               select: {
@@ -402,6 +404,7 @@ export async function POST(request: Request) {
         // loop o board é avisado (cache + deal_moved por card, até o teto).
         const boardChanges: DealBoardChange[] = [];
         const boardRows = new Map<string, ActiveDealMovedRow>();
+        const reopened: Array<{ dealId: string; closedAt: Date | null }> = [];
         for (const deal of deals) {
           if (deal.stageId !== stageId) {
             const pipelineChanged =
@@ -425,6 +428,9 @@ export async function POST(request: Request) {
               data: { stageId, ...statusPatch },
               select: activeDealMovedSelect,
             });
+            if ("status" in statusPatch && statusPatch.status === "OPEN") {
+              reopened.push({ dealId: deal.id, closedAt: deal.closedAt });
+            }
             boardChanges.push({
               dealId: deal.id,
               fromStageId: deal.stageId,
@@ -466,6 +472,7 @@ export async function POST(request: Request) {
             affected++;
           }
         }
+        repriceOnReopen(reopened);
         // Mesmo purge do `moveDeal` (origem e destino) + um `deal_moved` por
         // card quando o lote é pequeno.
         if (affected > 0) {

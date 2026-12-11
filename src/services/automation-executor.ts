@@ -109,6 +109,7 @@ import {
   markDealLost,
   markDealWon,
   propagateOwnerToContactAndChat,
+  repriceOnReopen,
   syncBoardsAfterDealChanges,
   type ActiveDealMovedRow,
   type DealBoardChange,
@@ -2916,6 +2917,7 @@ export async function executeStep(
         where: { id: dealId },
         select: {
           status: true,
+          closedAt: true,
           stageId: true,
           contactId: true,
           stage: { select: { name: true, pipelineId: true, isWon: true, isLost: true } },
@@ -2940,6 +2942,9 @@ export async function executeStep(
       });
       // Etapa Ganho/Perdido muda o status sem STATUS_CHANGED: desfecho aqui (depois do commit).
       noteDealStatusForOutcome(dealId, currentDeal?.status, updated.status, "automation_move_stage");
+      if (currentDeal && "status" in statusPatch && statusPatch.status === "OPEN") {
+        repriceOnReopen([{ dealId, closedAt: currentDeal.closedAt }]);
+      }
       // Só sincroniza Deal.status. NÃO encerrar conversa: fila ≠ funil.
       // Loga STAGE_CHANGED na timeline do negócio (paridade com o move
       // manual/kanban/bulk). Antes o move por automação não registrava o
@@ -3670,6 +3675,8 @@ export async function executeStep(
           let moveContactId: string | null = null;
           let fromPipelineId: string | null = null;
           let statusBeforeUpdate: string | null = null;
+          // `undefined` = não reabriu; senão o `closedAt` antes da reabertura.
+          let reopenClosedAt: Date | null | undefined;
           if (isStageMove) {
             const cur = await prisma.deal.findUnique({
               where: { id: targetDealId },
@@ -3677,6 +3684,7 @@ export async function executeStep(
                 stageId: true,
                 contactId: true,
                 status: true,
+                closedAt: true,
                 stage: { select: { pipelineId: true, isWon: true, isLost: true } },
               },
             });
@@ -3693,7 +3701,9 @@ export async function executeStep(
                 select: { isWon: true, isLost: true },
               });
               if (targetFlags) {
-                Object.assign(data, buildStatusSyncPatch(cur.status, targetFlags));
+                const sync = buildStatusSyncPatch(cur.status, targetFlags);
+                Object.assign(data, sync);
+                if (sync.status === "OPEN") reopenClosedAt = cur.closedAt;
               }
             }
           }
@@ -3711,6 +3721,9 @@ export async function executeStep(
               updated.status,
               "automation_update_field",
             );
+          }
+          if (isStageMove && reopenClosedAt !== undefined) {
+            repriceOnReopen([{ dealId: targetDealId, closedAt: reopenClosedAt }]);
           }
           if (isStageMove && prevStageId && prevStageId !== value) {
             void notifyDealStageChanged(targetDealId, prevStageId, value as string, {
