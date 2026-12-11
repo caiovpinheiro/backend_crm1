@@ -50,6 +50,12 @@ describe("propensidade: três casos", () => {
     expect(e).toMatchObject({ decidedBy: "engine_policy", propensity: { kind: "deterministic", value: 1 } });
   });
 
+  it("causa no_reply_release (soltura por regra de silêncio) entra no catálogo e não vira other", () => {
+    expect(DECISION_HANDOFF_CAUSES).toContain("no_reply_release");
+    const d = buildV2DecisionRecord(base({ handoff: true, inputTokens: 0, reply: undefined, facts: { handoffCause: "no_reply_release" } }));
+    expect(d.handoffCause).toBe("no_reply_release");
+  });
+
   it("desconhecida: o desfecho dependeu da saída do modelo → nunca 1", () => {
     const m = buildV2DecisionRecord(base({ llmOutput: llm, inputTokens: 10 }));
     expect(m).toMatchObject({ decidedBy: "model", modelInfluenced: true, propensity: { kind: "unknown", value: null } });
