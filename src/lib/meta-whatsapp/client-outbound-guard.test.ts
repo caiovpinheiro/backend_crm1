@@ -6,9 +6,11 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const h = vi.hoisted(() => ({ setting: null as string | null, breaker: vi.fn(async () => "below") }));
 vi.mock("@/lib/prisma-base", () => ({
-  prismaBase: { organizationSetting: { findFirst: vi.fn(async () => null) } },
+  prismaBase: { organizationSetting: { findFirst: vi.fn(async () => (h.setting === null ? null : { value: h.setting })) } },
 }));
+vi.mock("@/lib/outbound-guard-breaker", () => ({ registerOutboundBlock: h.breaker }));
 vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 
 import { MetaWhatsAppClient } from "./client";
@@ -25,6 +27,8 @@ describe("MetaWhatsAppClient — trava de última milha", () => {
 
   beforeEach(() => {
     vi.stubEnv("OUTBOUND_GUARD_DISABLED", "");
+    h.setting = null;
+    h.breaker.mockClear();
     __resetOutboundGuardForTests();
     __setOutboundGuardStoreForTests(createMemoryGuardStore());
     fetchMock.mockReset();
@@ -67,5 +71,66 @@ describe("MetaWhatsAppClient — trava de última milha", () => {
       await as("AI", () => client.sendReaction("5511999999999", "wamid.in", "👍"));
     }
     expect(fetchMock).toHaveBeenCalledTimes(16);
+  });
+
+  describe("erro ambíguo da Meta (timeout/5xx/conexão caída)", () => {
+    const timeout = () => Object.assign(new Error("timeout"), { name: "TimeoutError" });
+    const send = () => as("AI", () => client.sendText("5511999999999", "oi"));
+
+    it("timeout: a 2ª tentativa idêntica (retry da fila) é retida como duplicata, sem 2ª chamada à Meta", async () => {
+      fetchMock.mockImplementationOnce(async () => { throw timeout(); });
+      await expect(send()).rejects.toMatchObject({ name: "MetaGraphTimeoutError" });
+      const second = await send().catch((e) => e);
+      expect(isOutboundGuardBlockedError(second)).toBe(true);
+      expect(second.reason).toBe("duplicate_unconfirmed");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("conexão caída e 5xx esgotado (retries internos) também mantêm a chave", async () => {
+      fetchMock.mockImplementationOnce(async () => { throw new Error("ECONNRESET"); });
+      await expect(send()).rejects.toBeDefined();
+      expect(isOutboundGuardBlockedError(await send().catch((e) => e))).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("500 sem confirmação mantém a chave", async () => {
+      fetchMock.mockImplementationOnce(async () => new Response("{}", { status: 500 }));
+      await expect(as("AI", () => client.sendText("5511888888888", "x"))).rejects.toBeDefined();
+      await expect(as("AI", () => client.sendText("5511888888888", "x"))).rejects.toBeDefined();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("4xx definitivo com código claro: chave liberada, a nova tentativa sai", async () => {
+      fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ error: { message: "número inválido", code: 131026 } }), { status: 400 }));
+      await expect(send()).rejects.toBeDefined();
+      await send();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("sucesso: igual a hoje (a repetição é retida como duplicata comum)", async () => {
+      await send();
+      const second = await send().catch((e) => e);
+      expect(second.reason).toBe("duplicate");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("releaseOnAmbiguousError=true na org: comportamento antigo, timeout libera a chave", async () => {
+      h.setting = JSON.stringify({ releaseOnAmbiguousError: true });
+      fetchMock.mockImplementationOnce(async () => { throw timeout(); });
+      await expect(send()).rejects.toBeDefined();
+      await send();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("disjuntor: retentativas de envio sem confirmação não contam como bloqueio", async () => {
+      fetchMock.mockImplementationOnce(async () => { throw timeout(); });
+      await expect(send()).rejects.toBeDefined();
+      for (let i = 0; i < 30; i++) await send().catch(() => undefined);
+      expect(h.breaker).not.toHaveBeenCalled();
+      // duplicata comum (sucesso + repetição) continua contando
+      await as("AI", () => client.sendText("5511777777777", "y"));
+      await as("AI", () => client.sendText("5511777777777", "y")).catch(() => undefined);
+      expect(h.breaker).toHaveBeenCalledTimes(1);
+    });
   });
 });

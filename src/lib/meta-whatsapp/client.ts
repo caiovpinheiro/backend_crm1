@@ -12,7 +12,7 @@ import { maskPhone } from "@/lib/pii-mask";
 import { getLogger } from "@/lib/logger";
 import { looksLikeWebchatChannelConfig } from "@/lib/webchat/outbound-guard";
 import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
-import { fingerprintMetaBody, reserveOutbound, type OutboundReservation } from "@/lib/outbound-guard";
+import { fingerprintMetaBody, isDefinitiveSendRejection, reserveOutbound, type OutboundReservation } from "@/lib/outbound-guard";
 
 const log = getLogger("meta-whatsapp.client");
 
@@ -299,6 +299,11 @@ export function formatMetaSendError(err: unknown): string {
   return String(err);
 }
 
+/** 4xx da Graph com código claro, fora dos códigos transientes: não houve envio. */
+export function isDefinitiveMetaRejection(err: unknown): boolean {
+  return isDefinitiveSendRejection(err, isMetaTransientServiceCode);
+}
+
 export class MetaWhatsAppClient {
   constructor(
     private readonly accessToken: string,
@@ -361,7 +366,9 @@ export class MetaWhatsAppClient {
     try {
       return await this.graphFetchWithRetry<T>(path, init, held);
     } catch (err) {
-      await held.reservation?.release();
+      // Só rejeição definitiva (4xx) libera a chave; timeout/5xx/conexão caída
+      // mantêm até o TTL (a Meta pode ter entregue). Ver `outbound.guard`.
+      await held.reservation?.fail(isDefinitiveMetaRejection(err));
       throw err;
     }
   }
