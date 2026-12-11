@@ -18,6 +18,7 @@ import { metaClientFromConfig } from "@/lib/meta-whatsapp/client";
 import { isWebchatConversation } from "@/lib/webchat/outbound-guard";
 import type { AgentFaqMedia } from "@/services/ai/message-models-retrieval";
 import { traceStep } from "@/services/ai-v2/trace";
+import { isDefinitiveVoiceFailure } from "@/services/ai-v2/voice-delivery-state";
 import { getLogger } from "@/lib/logger";
 import { noteMessageRowChange } from "@/lib/cache/message-versions";
 
@@ -84,13 +85,17 @@ async function mediaSendBlockedReason(args: { conversationId: string; contactId:
  * Espera o worker tirar a mensagem de "pending": "sent" (saiu), "failed" ou
  * "pending" (o prazo acabou sem desfecho: entrega incerta).
  */
-async function waitUntilLeftPending(messageId: string, timeoutMs: number): Promise<"sent" | "failed" | "cancelled" | "pending"> {
+async function waitUntilLeftPending(messageId: string, timeoutMs: number): Promise<"sent" | "failed" | "failed_uncertain" | "cancelled" | "pending"> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 400));
     const row = await prisma.message.findUnique({ where: { id: messageId }, select: { sendStatus: true, sendError: true } }).catch(() => null);
     const status = (row?.sendStatus ?? "").toLowerCase();
-    if (status === "failed") return (row?.sendError ?? "").startsWith("cancelled:") ? "cancelled" : "failed";
+    if (status === "failed") {
+      const e = row?.sendError ?? "";
+      if (e.startsWith("cancelled:")) return "cancelled";
+      return isDefinitiveVoiceFailure(e) ? "failed" : "failed_uncertain";
+    }
     if (status && status !== "pending") return "sent";
   }
   return "pending";
@@ -334,8 +339,10 @@ export async function sendAgentFollowUpMedia(args: {
         cancelled.push(msgRow.id);
         continue;
       }
-      if (outcome === "failed") {
-        failedMessageIds.push(msgRow.id);
+      if (outcome === "failed" || outcome === "failed_uncertain") {
+        // Falha não definitiva (trava de envio, timeout): o áudio pode já ter chegado; com a espera "incerta" ligada, não vira texto de contingência.
+        if (outcome === "failed_uncertain" && args.uncertainOnTimeout) uncertain.push(msgRow.id);
+        else failedMessageIds.push(msgRow.id);
         continue;
       }
       if (outcome === "pending" && args.uncertainOnTimeout) {

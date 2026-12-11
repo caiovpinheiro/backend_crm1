@@ -66,20 +66,20 @@ describe("entrega de voz incerta", () => {
   });
 
   it("falha confirmada: o texto de contingência sai UMA vez, sem contar o áudio como duplicata (T-V6)", async () => {
-    mocks.rows = [row({ send_status: "failed", send_error: "meta 131000" })];
+    mocks.rows = [row({ send_status: "failed", send_error: "Não entregue (Meta: x) (code 131026, fbtrace=abc)" })];
     const s = await reconcileVoiceDeliveries(NOW);
     expect(s.fallbacks).toBe(1);
     expect(mocks.sendText).toHaveBeenCalledTimes(1);
     expect(mocks.sendText.mock.calls[0][0]).toMatchObject({ text: "Texto da resposta escrita.", dedupeExcludeMessageIds: ["audio-1"] });
     // segunda passada (outra réplica): perde o CAS, não envia de novo
-    mocks.rows = [row({ send_status: "failed", send_error: "meta 131000" })];
+    mocks.rows = [row({ send_status: "failed", send_error: "Não entregue (Meta: x) (code 131026, fbtrace=abc)" })];
     await reconcileVoiceDeliveries(NOW);
     expect(mocks.sendText).toHaveBeenCalledTimes(1);
   });
 
   it("reserva entre réplicas negada: nada sai", async () => {
     mocks.claim.mockResolvedValue(false);
-    mocks.rows = [row({ send_status: "failed", send_error: "meta 131000" })];
+    mocks.rows = [row({ send_status: "failed", send_error: "Não entregue (Meta: x) (code 131026, fbtrace=abc)" })];
     await reconcileVoiceDeliveries(NOW);
     expect(mocks.sendText).not.toHaveBeenCalled();
   });
@@ -105,24 +105,24 @@ describe("entrega de voz incerta", () => {
   });
 
   it("cliente escreveu depois: nada sai; pedido de parar também não (T-OPT)", async () => {
-    mocks.rows = [row({ send_status: "failed", send_error: "meta 131000" })];
+    mocks.rows = [row({ send_status: "failed", send_error: "Não entregue (Meta: x) (code 131026, fbtrace=abc)" })];
     mocks.inbound = [{ content: "e o valor?", messageType: "text" }];
     await reconcileVoiceDeliveries(NOW);
     expect(mocks.sendText).not.toHaveBeenCalled();
     mocks.casOk = true;
-    mocks.rows = [row({ send_status: "failed", send_error: "meta 131000" })];
+    mocks.rows = [row({ send_status: "failed", send_error: "Não entregue (Meta: x) (code 131026, fbtrace=abc)" })];
     mocks.inbound = [{ content: "pare de me mandar mensagem", messageType: "text" }];
     await reconcileVoiceDeliveries(NOW);
     expect(mocks.sendText).not.toHaveBeenCalled();
   });
 
   it("cortesia ('obrigado') não impede o texto; atendente humano assumiu: nada sai", async () => {
-    mocks.rows = [row({ send_status: "failed", send_error: "meta 131000" })];
+    mocks.rows = [row({ send_status: "failed", send_error: "Não entregue (Meta: x) (code 131026, fbtrace=abc)" })];
     mocks.inbound = [{ content: "obrigado", messageType: "text" }];
     await reconcileVoiceDeliveries(NOW);
     expect(mocks.sendText).toHaveBeenCalledTimes(1);
     vi.clearAllMocks(); mocks.casOk = true; mocks.claim.mockResolvedValue(true); mocks.owns = false; mocks.inbound = [];
-    mocks.rows = [row({ send_status: "failed", send_error: "meta 131000" })];
+    mocks.rows = [row({ send_status: "failed", send_error: "Não entregue (Meta: x) (code 131026, fbtrace=abc)" })];
     await reconcileVoiceDeliveries(NOW);
     expect(mocks.sendText).not.toHaveBeenCalled();
   });
@@ -132,5 +132,33 @@ describe("entrega de voz incerta", () => {
     const s = await reconcileVoiceDeliveries(NOW);
     expect(s.dropped).toBe(1);
     expect(mocks.sendText).not.toHaveBeenCalled();
+  });
+  it("falha NÃO definitiva (retida pela trava, timeout, erro transitório): sem texto; termina em uncertain_final", async () => {
+    const casos = [
+      "Retida pela trava de envio: o envio anterior desta mesma mensagem não teve confirmação da Meta (timeout ou erro ambíguo) e pode já ter chegado ao contato.",
+      "Retida pela trava de envio: mensagem idêntica já enviada a este contato há menos de 2 min.",
+      "The operation was aborted due to timeout",
+      "Algo deu errado (Meta: x) (code 131000, fbtrace=abc)",
+      "",
+    ];
+    for (const e of casos) {
+      mocks.casOk = true;
+      mocks.rows = [row({ send_status: "failed", send_error: e })];
+      const s = await reconcileVoiceDeliveries(NOW);
+      expect(s.fallbacks).toBe(0);
+    }
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    // passado o limite, fecha como incerto, sem texto
+    mocks.casOk = true;
+    mocks.rows = [row({ send_status: "failed", send_error: casos[0] }, { since: new Date(NOW.getTime() - 16 * MIN).toISOString() })];
+    const f = await reconcileVoiceDeliveries(NOW);
+    expect(f.finals).toBe(1);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+  });
+
+  it("cancelamento confirmado pelo job (cancelled:ack) segue sendo falha definitiva", async () => {
+    mocks.rows = [row({ send_status: "failed", send_error: "cancelled:ack" })];
+    const s = await reconcileVoiceDeliveries(NOW);
+    expect(s.fallbacks).toBe(1);
   });
 });

@@ -9,7 +9,8 @@
  *
  * Aqui, no tick da inatividade, o desfecho é decidido:
  * - áudio entregue (mesmo tarde): só a linha escrita, uma vez;
- * - falha confirmada (ou cancelamento confirmado pelo job): o texto de
+ * - falha DEFINITIVA (recusa clara da Meta, ou cancelamento confirmado pelo job; retida
+ *   pela trava ou erro ambíguo = incerta, sem texto): o texto de
  *   contingência, UMA vez, depois de reconferir (cliente não escreveu, a IA
  *   ainda é dona, sem pedido de parar, objetivo não cumprido, até 15 min);
  * - cliente escreveu depois: nada sai (o turno seguinte responde a tudo);
@@ -29,7 +30,7 @@ import { isOptOut } from "./agenda";
 import { findObjective, resolveObjectiveFact } from "./objective-facts";
 import { recordObjectiveDecision, type ObjectiveReason } from "./objective-decisions";
 import { stripAudioTags, voiceCompanionLine } from "./voice";
-import { VOICE_UNCERTAIN_CANCEL_MS, VOICE_UNCERTAIN_FINAL_MS, type VoiceDeliveryState } from "./voice-delivery-state";
+import { isDefinitiveVoiceFailure, VOICE_UNCERTAIN_CANCEL_MS, VOICE_UNCERTAIN_FINAL_MS, type VoiceDeliveryState } from "./voice-delivery-state";
 import { getV2ThemeById } from "./themes";
 
 const log = getLogger("ai-v2.voice-reconcile");
@@ -183,7 +184,8 @@ async function reconcileOne(row: Row, now: Date, sum: VoiceReconcileSummary): Pr
 
   // Cancelamento pedido e ainda sem confirmação do job: espera o "ack" (até o limite final).
   const awaitingAck = status === "failed" && err === "cancelled:request";
-  const failedConfirmed = status === "failed" && !awaitingAck;
+  // Só falha DEFINITIVA libera o texto (a trava de envio e o erro ambíguo contam como incertos).
+  const failedConfirmed = status === "failed" && !awaitingAck && isDefinitiveVoiceFailure(err);
 
   if (!failedConfirmed) {
     if (age >= VOICE_UNCERTAIN_FINAL_MS) {
