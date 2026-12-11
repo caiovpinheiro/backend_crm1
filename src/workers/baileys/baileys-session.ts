@@ -35,6 +35,7 @@ import { noteMessageChange } from "@/lib/cache/message-versions";
 import { decideReconnect, disconnectReasonName } from "./reconnect-policy";
 import { PROCESS_OWNER } from "./session-lock";
 import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
+import { fingerprintBaileysContent, guardedOutboundSend } from "@/lib/outbound-guard";
 
 const log = getLogger("worker.baileys.baileys-session");
 
@@ -747,10 +748,21 @@ export class BaileysSession {
     // Kill switch de envio proativo (E0.1): último passo antes do WhatsApp.
     // Só lê a chave dentro do escopo aberto pelo consumidor da fila.
     await assertProactiveScopeAllowed("baileys");
-    return this.socket.sendMessage(dest, content, {
-      ...base,
-      ...(opts?.quoted ? { quoted: opts.quoted } : {}),
-    });
+    const socket = this.socket;
+    // Trava de última milha (duplicata/teto), só para envio não humano.
+    return guardedOutboundSend(
+      {
+        point: "baileys",
+        channelKey: this.channelId,
+        organizationId: this.organizationId,
+        fingerprint: fingerprintBaileysContent(dest, content),
+      },
+      () =>
+        socket.sendMessage(dest, content, {
+          ...base,
+          ...(opts?.quoted ? { quoted: opts.quoted } : {}),
+        }),
+    );
   }
 
   /**

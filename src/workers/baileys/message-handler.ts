@@ -29,6 +29,7 @@ import { processIncomingMessage as processSalesbotMessage } from "@/services/aut
 import { notifyInboundMessage } from "@/lib/web-push";
 import { cancelPendingForConversation } from "@/services/scheduled-messages";
 import { touchInbound, warnTouchInboundFailed } from "@/lib/conversation-inbound";
+import { noteInboundFromContact } from "@/lib/outbound-guard";
 import { getLogger } from "@/lib/logger";
 import { maskPhone } from "@/lib/pii-mask";
 import { safeFetchBytes } from "@/lib/safe-fetch";
@@ -908,6 +909,11 @@ export async function handleBaileysMessage(
         channel: "whatsapp",
       }),
     );
+    // Contato falou: zera a trava de duplicata da conversa (época).
+    await noteInboundFromContact({
+      organizationId: channelOwner.organizationId,
+      recipients: [rawJid, jid].map((j) => String(j).replace(/@.*$/, "").replace(/:\d+$/, "")),
+    });
 
     // Cliente respondeu: cancela qualquer mensagem agendada pendente.
     cancelPendingForConversation(conversation.id, "client_reply").catch(

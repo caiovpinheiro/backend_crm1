@@ -32,6 +32,7 @@ import { fireTrigger } from "@/services/automation-triggers";
 import { maskPhone } from "@/lib/pii-mask";
 import { getLogger } from "@/lib/logger";
 import { noteMessageChange } from "@/lib/cache/message-versions";
+import { isOutboundGuardBlockedError } from "@/lib/outbound-guard-scope";
 import { isProactiveSendHeldError } from "@/lib/proactive-send-guard";
 
 const log = getLogger("jobs.whatsapp.meta-attach");
@@ -386,6 +387,8 @@ export async function processMetaAttach(
   } catch (err) {
     // Kill switch (E0.1): retenção, não falha — o consumidor reagenda o job.
     if (isProactiveSendHeldError(err)) throw err;
+    // Trava de última milha: retenção, sem nova tentativa (o worker marca a bolha).
+    if (isOutboundGuardBlockedError(err)) throw err;
     const errMsg = formatMetaSendError(err);
     log.error({ err: errMsg }, "[meta-attach] Falha ao enviar para Meta");
     metaSendError = errMsg;

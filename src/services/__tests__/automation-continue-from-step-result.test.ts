@@ -262,6 +262,29 @@ describe("continueFromStep: retorno { executed, talked, routed }", () => {
     expect(logs.map((l) => l.status)).toContain("FAILED");
   });
 
+  it("send_whatsapp_message retido pela trava de última milha: SKIPPED, nunca FAILED nem ramo de falha", async () => {
+    const guardErr = Object.assign(new Error("Envio retido pela trava"), {
+      code: "OUTBOUND_GUARD_BLOCKED",
+      reason: "duplicate",
+      origin: "automation",
+    });
+    metaClientFromConfig.mockReturnValue({
+      configured: true,
+      sendText: vi.fn(async () => {
+        throw guardErr;
+      }),
+      markAsRead: vi.fn(),
+      sendTypingIndicator: vi.fn(),
+    });
+    await run(
+      [{ id: "w", type: "send_whatsapp_message", config: { content: "Olá", failureAction: "goto", failureStepId: "x", ...end } }],
+      "w",
+    );
+    const statuses = logs.map((l) => l.status);
+    expect(statuses).toContain("SKIPPED");
+    expect(statuses).not.toContain("FAILED");
+  });
+
   it("automação inexistente: undefined (legado)", async () => {
     const { prisma } = await import("@/lib/prisma");
     vi.mocked(prisma.automation.findUnique).mockResolvedValue(null as never);

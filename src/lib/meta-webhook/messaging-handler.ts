@@ -48,6 +48,7 @@ import { insertContactWithNextNumber, isPrismaUniqueViolation } from "@/services
 import { sanitizeContactName } from "@/lib/display-name";
 import { notifyInboundMessage } from "@/lib/web-push";
 import { touchInbound, warnTouchInboundFailed } from "@/lib/conversation-inbound";
+import { noteInboundFromContact } from "@/lib/outbound-guard";
 import { getLogger } from "@/lib/logger";
 import { fireTrigger, buildMessageTriggerData, emitConversationCreated, openingMessageTriggerExtra } from "@/services/automation-triggers";
 import { ensureOpenDealForContact } from "@/services/auto-deals";
@@ -644,6 +645,8 @@ async function processEvent(
       channel: conversation.channel ?? platform,
     }),
   );
+  // Contato falou: zera a trava de duplicata da conversa (época).
+  await noteInboundFromContact({ organizationId: hit.organizationId, recipients: [senderId] });
 
   try {
     // Org do canal, não do contexto: o guard fail-closed do sse-bus

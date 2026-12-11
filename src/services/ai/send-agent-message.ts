@@ -37,6 +37,7 @@ import { rewriteMismatchedDaypartWish } from "@/lib/daypart-wish";
 import { cache } from "@/lib/cache";
 import { getLogger } from "@/lib/logger";
 import { isProactiveSendHeldError } from "@/lib/proactive-send-guard";
+import { isOutboundGuardBlockedError } from "@/lib/outbound-guard-scope";
 
 /**
  * Confirma que a conversa ainda está com um agente IA ativo e que
@@ -440,6 +441,8 @@ export async function sendAgentMessage(args: {
       } catch (err) {
         // Kill switch (E0.1): retido não vira texto nem rascunho.
         if (isProactiveSendHeldError(err)) throw err;
+        // Trava de última milha: retida, sem texto de reserva nem rascunho.
+        if (isOutboundGuardBlockedError(err)) return { status: "skipped", reason: "outbound_guard" };
         // Recusado (janela, formato): as opções seguem numeradas no texto.
         log.warn(
           { conv: args.conversationId, err },
@@ -460,6 +463,8 @@ export async function sendAgentMessage(args: {
       } catch (err) {
         // Kill switch (E0.1): retido não vira rascunho; a origem retém.
         if (isProactiveSendHeldError(err)) throw err;
+        // Trava de última milha: retida, sem rascunho (rascunho seria reenvio com um clique).
+        if (isOutboundGuardBlockedError(err)) return { status: "skipped", reason: "outbound_guard" };
         log.error(
           { conv: args.conversationId, err },
           "[ai-send] envio autônomo falhou. Gravando rascunho.",

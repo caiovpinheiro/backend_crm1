@@ -282,6 +282,15 @@ export async function resolveConversationOrganizationId(conversationId: string |
   }
 }
 
+/**
+ * Roda `fn` FORA de qualquer escopo proativo. Para trabalho interno (aviso
+ * aos administradores) que nasce dentro de um envio proativo retido mas não é
+ * envio proativo: sem isto o próprio aviso seria retido pelo kill switch.
+ */
+export function runOutsideProactiveSendScope<T>(fn: () => T): T {
+  return scopeStorage.exit(fn);
+}
+
 export function currentProactiveSendScope(): ProactiveSendScope | undefined {
   return scopeStorage.getStore();
 }

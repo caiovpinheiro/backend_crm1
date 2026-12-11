@@ -1206,7 +1206,12 @@ export async function sendV2TextMessage(args: {
   if (result?.status === "skipped") {
     // Antes o motor não sabia que o envio foi barrado — o turno parecia ter
     // respondido e o cliente não recebia nada.
-    traceStep("resposta", `NÃO enviada (${result.reason ?? "motivo desconhecido"}): "${preview}"`);
+    traceStep(
+      "resposta",
+      result.reason === "outbound_guard"
+        ? `Retida pela trava de envio (mensagem repetida ou excesso na conversa), não enviada: "${preview}"`
+        : `NÃO enviada (${result.reason ?? "motivo desconhecido"}): "${preview}"`,
+    );
     if (isSendFailureReason(result.reason)) noteTurnError("send_failed", { terminal: true });
     return { sent: false, reason: result.reason };
   }
