@@ -55,6 +55,7 @@ vi.mock("@/services/deals", () => ({
   isValidDealStatus: () => true,
   markDealLost: vi.fn(),
   markDealWon: vi.fn(),
+  repriceOnReopen: vi.fn(),
   resolveBoardDealIds: vi.fn(),
   syncBoardsAfterDealChanges: h.syncBoardsAfterDealChanges,
   StageFieldsRequiredError: class StageFieldsRequiredError extends Error {},

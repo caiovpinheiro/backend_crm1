@@ -23,6 +23,7 @@ import {
 import {
   diffPriceChanges,
   readPriceOptions,
+  recordPriceChanges,
   syncOpenDealPrices,
 } from "@/services/deal-product-price-sync";
 
@@ -603,6 +604,12 @@ export async function PUT(request: Request, context: RouteContext) {
         readPriceOptions(current.price, current.courseConfig?.pricingOptions),
         readPriceOptions(product.price, product.courseConfig?.pricingOptions),
       );
+      // Histórico: negócio fechado agora recebe estas mudanças ao reabrir.
+      try {
+        await recordPriceChanges({ productId: id, changes });
+      } catch (err) {
+        priceSyncLog.error({ err, productId: id }, "falha ao gravar histórico de preço");
+      }
       try {
         priceSync = await syncOpenDealPrices({
           productId: id,
