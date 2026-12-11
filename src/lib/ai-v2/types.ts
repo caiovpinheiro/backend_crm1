@@ -454,6 +454,8 @@ export interface V2VoiceConfig {
    * e entonação ficam em `voiceId`, `model` e `settings`, por agente.
    */
   scriptStyle?: "mission";
+  /** Com `scriptStyle` = "mission": frase que abre o 1º áudio se o roteiro não se identificar como assistente virtual. */
+  identityText?: string;
   /** Texto falado: roteiro do modelo (padrão) ou reescrita da resposta conferida. */
   speechFrom?: "model" | "rewrite";
   /** Teto de caracteres falados por áudio (cerca de 15 por segundo). */

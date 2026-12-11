@@ -163,6 +163,11 @@ export const VOICE_SCRIPT_LINES: readonly string[] = [
   "Escreva em português do Brasil, para ser ouvido: fala de WhatsApp, não leitura de texto.",
   "Frases curtas, uma ideia por frase, no ritmo de quem manda áudio para um conhecido.",
   "No máximo uma pergunta, e no fim.",
-  "Link, data, horário e valor ficam por escrito: no áudio, diga só que mandou por escrito.",
 ];
-export const VOICE_SCRIPT_IDENTITY_LINE = "Neste áudio, diga logo no começo que você é a assistente virtual da empresa (no masculino, se o seu nome for masculino).";
+/** Com a linha escrita junto do áudio: o que não se fala vai por escrito. */
+export const VOICE_SCRIPT_WRITTEN_LINE = "Link, data, horário e valor ficam por escrito, e o sistema manda a linha escrita junto: no áudio, diga só que mandou por escrito.";
+/** Sem linha escrita (`companionLine` = "off"): nada vai por escrito, então o áudio não promete isso. */
+export const VOICE_SCRIPT_NO_WRITTEN_LINE = "Nada vai por escrito junto deste áudio: não diga link, data, horário nem valor e não diga que mandou nada por escrito; fale só o que não depende deles.";
+export const VOICE_SCRIPT_IDENTITY_LINE = "Neste áudio, diga logo no começo que você é o assistente virtual da empresa. O sistema confere e, se faltar, acrescenta a identificação antes de enviar.";
+/** Frase de identificação do primeiro áudio quando o roteiro não a traz (configurável em `voice.identityText`). */
+export const VOICE_IDENTITY_DEFAULT = "Oi, aqui é o assistente virtual.";

@@ -16,7 +16,7 @@ import { decryptSecret, encryptSecret } from "@/lib/secret-crypto";
 import type { V2Counters } from "./limits";
 import { VOICE_UNCERTAIN_CANCEL_MS, VOICE_UNCERTAIN_FINAL_MS, type VoiceDeliveryState, type VoicePreSendCheck, type VoiceSupersedeReason } from "./voice-delivery-state";
 import { traceStep } from "./trace";
-import { VOICE_SCRIPT_IDENTITY_LINE, VOICE_SCRIPT_LINES } from "@/lib/ai-v2/profile-presets";
+import { VOICE_IDENTITY_DEFAULT, VOICE_SCRIPT_IDENTITY_LINE, VOICE_SCRIPT_LINES, VOICE_SCRIPT_NO_WRITTEN_LINE, VOICE_SCRIPT_WRITTEN_LINE } from "@/lib/ai-v2/profile-presets";
 import { VoiceProviderError, voiceModelInfo, voiceProviderFor } from "./voice-provider";
 import { generateWithTools } from "@/services/ai/provider";
 import { v2FastAuxModel } from "@/lib/ai-v2/models";
@@ -216,9 +216,31 @@ export function applyVoiceConsent(counters: V2Counters, answer: boolean | null |
  * Regras do roteiro falado no jeito da missão (vazio sem `scriptStyle`).
  * O primeiro áudio da conversa se identifica como assistente virtual.
  */
-export function voiceScriptLines(v: Pick<NonNullable<V2AgentConfig["voice"]>, "scriptStyle">, counters: Pick<V2Counters, "voiceCount">): string[] {
+export function voiceScriptLines(v: Pick<NonNullable<V2AgentConfig["voice"]>, "scriptStyle" | "companionLine">, counters: Pick<V2Counters, "voiceCount">): string[] {
   if (v.scriptStyle !== "mission") return [];
-  return [...VOICE_SCRIPT_LINES, ...((counters.voiceCount ?? 0) === 0 ? [VOICE_SCRIPT_IDENTITY_LINE] : [])];
+  // Só promete "mandei por escrito" quando a linha escrita realmente vai junto.
+  const written = v.companionLine === "off" ? VOICE_SCRIPT_NO_WRITTEN_LINE : VOICE_SCRIPT_WRITTEN_LINE;
+  return [...VOICE_SCRIPT_LINES, written, ...((counters.voiceCount ?? 0) === 0 ? [VOICE_SCRIPT_IDENTITY_LINE] : [])];
+}
+
+const IDENTITY_RE = /assistente\s+(virtual|digital)|intelig[eê]ncia\s+artificial/i;
+
+/**
+ * Conferência fixa da identificação: no 1º áudio de uma conversa com
+ * `scriptStyle` = "mission", o texto falado se apresenta como assistente
+ * virtual. Se o roteiro (do modelo, refeito ou a própria resposta) não trouxer,
+ * a frase configurada (`identityText`) entra na frente.
+ */
+export function withVoiceIdentity(
+  config: V2AgentConfig,
+  counters: Pick<V2Counters, "voiceCount">,
+  speak: { spoken: string; plain: string },
+): { spoken: string; plain: string } {
+  const v = config.voice;
+  if (!v || v.scriptStyle !== "mission" || (counters.voiceCount ?? 0) > 0) return speak;
+  if (IDENTITY_RE.test(speak.plain)) return speak;
+  const line = v.identityText?.trim() || VOICE_IDENTITY_DEFAULT;
+  return { spoken: `${line} ${speak.spoken}`, plain: `${line} ${speak.plain}` };
 }
 
 /** Trecho do prompt: quando e como marcar a resposta para áudio. Vazio = o modelo nem fica sabendo. */
@@ -241,7 +263,12 @@ export function voicePromptSection(args: {
     lines.push("Você pode mandar esta resposta por áudio: marque voice=true. O sistema confere se pode e, se não puder, manda em texto.");
     if (v.guidance?.trim()) lines.push(`Quando usar áudio:\n${v.guidance.trim()}`);
   }
-  lines.push(`Quando a resposta for por áudio, preencha também speech: o roteiro falado da mesma resposta, como quem grava um áudio para um conhecido — coloquial, frases curtas, sem lista, sem emoji e sem link, até ${v.maxChars} caracteres. O speech diz o mesmo que a reply, com os mesmos valores e datas, e nada que não esteja nela. A reply continua sendo a resposta escrita completa: fica no registro. Valor, data e link o sistema manda por escrito junto com o áudio.`);
+  if (v.scriptStyle === "mission") {
+    // No jeito da missão o roteiro tem exceções próprias (link, data, horário e valor ficam por escrito; identificação no 1º áudio): trocam a regra "diz o mesmo", não se somam a ela.
+    lines.push(`Quando a resposta for por áudio, preencha também speech: o roteiro falado da mesma resposta, como quem grava um áudio para um conhecido — coloquial, frases curtas, sem lista, sem emoji e sem link, até ${v.maxChars} caracteres. O speech traz os mesmos fatos da reply e nada que não esteja nela, salvo as exceções do roteiro abaixo. A reply continua sendo a resposta escrita completa: fica no registro.`);
+  } else {
+    lines.push(`Quando a resposta for por áudio, preencha também speech: o roteiro falado da mesma resposta, como quem grava um áudio para um conhecido — coloquial, frases curtas, sem lista, sem emoji e sem link, até ${v.maxChars} caracteres. O speech diz o mesmo que a reply, com os mesmos valores e datas, e nada que não esteja nela. A reply continua sendo a resposta escrita completa: fica no registro. Valor, data e link o sistema manda por escrito junto com o áudio.`);
+  }
   lines.push(voiceModelInfo(v.model).audioTags
     ? "No speech você pode pôr marcações de interpretação entre colchetes, antes do trecho a que se aplicam, como [animada] ou [confiante]. Elas mudam o jeito de falar e não são lidas em voz alta; use poucas."
     : "Não use colchetes nem marcações de interpretação no speech: seriam lidos em voz alta.");
@@ -482,6 +509,22 @@ Jeito de falar:
 - Sem link, lista, emoji, asterisco ou marcação.
 - Devolva só o texto falado.`;
 
+const SPOKEN_VERSION_SYSTEM_MISSION = `Você transforma a resposta escrita de um atendente no que ele falaria de improviso num áudio de WhatsApp para a pessoa com quem está conversando. Não é leitura do texto: é fala.
+
+Conteúdo:
+- Diga os mesmos fatos e nomes da resposta escrita. Não acrescente informação nem promessa que não esteja nela.
+- Exceções, que o "Roteiro do áudio" abaixo detalha: link, data, horário e valor não se falam (se a linha escrita vai junto, diga só que mandou por escrito); e o primeiro áudio da conversa abre se identificando como assistente virtual, mesmo que a resposta escrita não o faça.
+- Se a resposta escrita tiver muita coisa, fale o essencial e deixe o detalhe para o texto; nunca invente.
+
+Jeito de falar:
+- Frases curtas, de até 12 palavras, como alguém falando: comece reagindo ao que a pessoa disse ou com "olha", "então", "ó", "bom", e varie.
+- Use vírgulas e reticências onde a pessoa respiraria ou pensaria ("então... é bem tranquilo, tá?").
+- Linguagem do dia a dia: pra, tá, né, a gente, tipo, aí.
+- Nada de ponto e vírgula, parênteses, travessão ou palavras de texto formal (conforme, previsto, referente, disponível).
+- Números que você fala vão por extenso, do jeito que se fala.
+- Sem link, lista, emoji, asterisco ou marcação.
+- Devolva só o texto falado.`;
+
 const AUDIO_TAGS_HINT = "Este modelo de voz entende marcações de interpretação entre colchetes, antes do trecho: use de 1 a 3 por áudio para dar vida à fala, por exemplo [animado], [sorrindo], [pensativo], [confiante], [com calma]. Elas não são lidas em voz alta.";
 
 /**
@@ -494,7 +537,8 @@ export async function spokenVersion(args: { model: string; apiKey: string; reply
   try {
     const style = args.style?.trim();
     const system = [
-      SPOKEN_VERSION_SYSTEM,
+      // Com o roteiro da missão, as regras de conteúdo que o contradizem são trocadas, não somadas.
+      args.script?.length ? SPOKEN_VERSION_SYSTEM_MISSION : SPOKEN_VERSION_SYSTEM,
       args.audioTags ? AUDIO_TAGS_HINT : "",
       args.script?.length ? `Roteiro do áudio:\n${args.script.join("\n")}` : "",
       style ? `Jeito de falar desta empresa (use só o estilo, nunca como fonte de fato):\n${style.slice(0, 2000)}` : "",

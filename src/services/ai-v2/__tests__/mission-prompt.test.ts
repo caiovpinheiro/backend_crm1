@@ -52,7 +52,7 @@ vi.mock("../tools", () => ({
   knowledgeChunksContaining: vi.fn(async () => []),
 }));
 
-import { voicePromptSection, voiceScriptLines, speechMatchesReply, writtenData, stripAudioTags } from "../voice";
+import { voicePromptSection, voiceScriptLines, speechMatchesReply, writtenData, stripAudioTags, withVoiceIdentity, voiceCompanionLine, spokenVersion } from "../voice";
 import { defaultV2Counters } from "../limits";
 import { RETENTION_PROFILE } from "@/lib/ai-v2/profile-presets";
 import { elevenLabsProvider } from "../voice-provider";
@@ -246,6 +246,54 @@ describe("roteiro de voz da missão", () => {
     expect(later).toContain("No máximo uma pergunta");
     expect(later).not.toContain("assistente virtual");
     expect(voiceScriptLines({}, { voiceCount: 0 })).toEqual([]);
+  });
+
+  it("com a missão, as linhas que contradiziam são trocadas, não somadas", () => {
+    const base = section(voiceConfig());
+    expect(base).toContain("O speech diz o mesmo que a reply");
+    const m = section(voiceConfig({ scriptStyle: "mission" }), 0);
+    expect(m).not.toContain("O speech diz o mesmo que a reply");
+    expect(m).not.toContain("Valor, data e link o sistema manda por escrito junto");
+    expect(m).toContain("salvo as exceções do roteiro");
+  });
+
+  it("a reescrita (spokenVersion) usa regras de conteúdo sem conflito com o roteiro da missão", async () => {
+    const gen = vi.mocked(generateWithTools);
+    gen.mockResolvedValue({ text: "ok" } as never);
+    await spokenVersion({ model: "gpt-4o-mini", apiKey: "k", reply: "Oi", script: voiceScriptLines({ scriptStyle: "mission" }, { voiceCount: 0 }) });
+    const sysMission = String((gen.mock.calls.at(-1)![0] as { system: string }).system);
+    expect(sysMission).not.toContain("exatamente os mesmos fatos, números");
+    expect(sysMission).not.toContain("Não acrescente nada que não esteja nela");
+    expect(sysMission).not.toContain("Números por extenso, do jeito");
+    expect(sysMission).toContain("Roteiro do áudio");
+    await spokenVersion({ model: "gpt-4o-mini", apiKey: "k", reply: "Oi" });
+    const sysBase = String((gen.mock.calls.at(-1)![0] as { system: string }).system);
+    expect(sysBase).toContain("exatamente os mesmos fatos, números");
+  });
+
+  it("companionLine=off: o roteiro não promete 'mandei por escrito' e nada vai por escrito", () => {
+    const cfg = voiceConfig({ scriptStyle: "mission", companionLine: "off" });
+    expect(voiceCompanionLine(cfg, "Fecha em 15/12 às 18h.")).toBeNull();
+    const lines = voiceScriptLines(cfg.voice!, { voiceCount: 1 }).join("\n");
+    expect(lines).not.toContain("diga só que mandou por escrito");
+    expect(lines).toContain("não diga que mandou nada por escrito");
+    expect(section(cfg, 1)).not.toContain("diga só que mandou por escrito");
+    // com a linha escrita junto, a promessa é verdadeira
+    const on = voiceConfig({ scriptStyle: "mission", companionLine: "always" });
+    expect(voiceCompanionLine(on, "Fecha em 15/12.")).not.toBeNull();
+    expect(voiceScriptLines(on.voice!, { voiceCount: 1 }).join("\n")).toContain("diga só que mandou por escrito");
+  });
+
+  it("1º áudio: a identificação é conferida em código (frase configurável), só uma vez", () => {
+    const cfg = voiceConfig({ scriptStyle: "mission", identityText: "Oi, aqui é a assistente virtual da Escola Teste." });
+    const sem = { spoken: "Vi que sua prova está liberada.", plain: "Vi que sua prova está liberada." };
+    expect(withVoiceIdentity(cfg, { voiceCount: 0 }, sem).plain).toBe("Oi, aqui é a assistente virtual da Escola Teste. Vi que sua prova está liberada.");
+    expect(withVoiceIdentity(cfg, { voiceCount: 0 }, sem).spoken).toContain("Escola Teste");
+    const com = { spoken: "Oi! Sou o assistente virtual. Sua prova está liberada.", plain: "Oi! Sou o assistente virtual. Sua prova está liberada." };
+    expect(withVoiceIdentity(cfg, { voiceCount: 0 }, com)).toEqual(com);
+    expect(withVoiceIdentity(cfg, { voiceCount: 1 }, sem)).toEqual(sem);
+    expect(withVoiceIdentity(voiceConfig(), { voiceCount: 0 }, sem)).toEqual(sem);
+    expect(withVoiceIdentity(voiceConfig({ scriptStyle: "mission" }), { voiceCount: 0 }, sem).plain).toContain("assistente virtual");
   });
 
   it("o roteiro de exemplo da prova pendente cumpre as regras que o motor confere", () => {
