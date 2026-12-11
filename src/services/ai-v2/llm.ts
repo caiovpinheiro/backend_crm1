@@ -1857,11 +1857,14 @@ export async function callV2LLM(args: {
       traceStep("verificação", "A frase de reserva da conferência promete chamar a equipe → transfere de verdade, para a conversa não ficar sem dono");
       noteV2Fact("verification", { ...v, forcedHandoff: true, fallbackPromisedTeam: true });
       noteV2Fact("handoffCause", "verification", { keepFirst: true });
+      // Fica a parte já conferida; sai só a frase que promete a equipe (o
+      // motor manda a orientação antes do aviso de transferência).
+      const kept = out.reply.split(/(?<=[.!?])\s+|\n+/).map((x) => x.trim()).filter((x) => x && !promisesTeam(x)).join(" ");
       r.output = {
         ...out,
-        reply: "",
+        reply: kept,
         speech: undefined,
-        attachments: [],
+        attachments: kept ? out.attachments : [],
         handoff: true,
         actions: [...out.actions.filter((a) => a.type !== "handoff"), { type: "handoff" }],
         reason: [out.reason, "A conferência trocou a resposta por um aviso de chamar a equipe; a transferência foi feita."].filter(Boolean).join(" · "),
@@ -2318,8 +2321,12 @@ export async function callV2LLM(args: {
     // Fontes de fato: sem as mensagens da conversa (o que o cliente diz não
     // prova que a coisa existe). O texto lido de imagem ou documento enviado
     // neste turno vale como fonte sobre o caso dele.
+    // Fica fora das fontes da empresa (e do checador): um print editado com
+    // "matrícula grátis" não pode valer como política. Só as checagens fixas
+    // (termo entre aspas, caminho de menu, nome ligado a fato) o leem.
     const turnReadings = clientDocumentTexts([userMessage]).map(canonSource);
-    const factSources = [...sources.slice(1 + previousMessages.length), ...turnReadings];
+    const factSources = sources.slice(1 + previousMessages.length);
+    const readingSources = [...factSources, ...turnReadings];
     const clientTexts = [userMessage, ...previousMessages.filter((m) => m.role === "user").map((m) => m.content)];
     // Valores que o cliente informou sobre a própria situação ("a cobrança
     // veio R$ 480") contam como fonte nas regras: explicar a cobrança dele com
@@ -2367,9 +2374,9 @@ export async function callV2LLM(args: {
       // não está especificada" + "acesse o portal e confira a opção de X"):
       // sai só essa frase; o reconhecimento e o resto da resposta ficam.
       ...admittedMissingInstructions(reply, reason).map((s) => ({ label: `"${s}" (instrução sobre o que a própria decisão admite não estar no material)`, text: s })),
-      ...clientNamesBoundToFacts(reply, clientTexts, factSources).map((n) => ({ label: `"${n}" (nome citado pelo cliente que não está nas fontes, ligado a data ou valor)`, text: n })),
-      ...unsupportedQuotedTerms(reply, sources, factSources).map((t) => ({ label: `"${t}"`, text: t })),
-      ...unsupportedMenuPaths(reply, sources, factSources).map((t) => ({ label: `"${t}"`, text: t })),
+      ...clientNamesBoundToFacts(reply, clientTexts, readingSources).map((n) => ({ label: `"${n}" (nome citado pelo cliente que não está nas fontes, ligado a data ou valor)`, text: n })),
+      ...unsupportedQuotedTerms(reply, sources, readingSources).map((t) => ({ label: `"${t}"`, text: t })),
+      ...unsupportedMenuPaths(reply, sources, readingSources).map((t) => ({ label: `"${t}"`, text: t })),
       ...unsupportedFigures(reply, sources, clientTexts).map((t) => ({ label: t, text: t })),
       ...unsupportedFacts(reply, sources, clientTexts).map((t) => ({ label: t, text: t })),
       ...unsupportedHedges(reply, sources).map((h) => ({ label: `"${h}" (palpite sem fonte)`, text: h })),

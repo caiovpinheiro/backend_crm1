@@ -376,19 +376,25 @@ export function applyNoSourceGuard(args: {
 }
 
 /**
- * O texto promete que a equipe vai agir ("vou chamar a equipe", "vou te
- * encaminhar", "alguém da equipe te responde"). Mais estrito que
- * `announcesTransfer`: citar a equipe ("se quiser falar com a equipe, é só
- * pedir") não é promessa.
+ * O texto promete que a equipe vai agir ("vou chamar a equipe", "vou verificar
+ * com a equipe e te retorno", "já acionei a equipe", "nossa equipe vai entrar
+ * em contato", "já te transfiro"). Usa o mesmo reconhecimento de
+ * `announcesTransfer`, sem a oferta ("posso te encaminhar para a equipe?") e
+ * sem a condição ("se quiser falar com a equipe, é só pedir"): menção sem
+ * promessa não transfere.
  */
 export function promisesTeam(text: string): boolean {
   const t = text.trim();
   if (!t) return false;
-  return (
-    /\b(?:vou|irei|vamos|j[áa]\s+vou|posso)\s+(?:te\s+|lhe\s+)?(?:chamar|acionar|encaminhar|transferir|repassar|envolver|direcionar|passar\s+(?:voc[eê]\s+|o\s+caso\s+|isso\s+)?(?:para|pra))(?![\p{L}])/iu.test(t) ||
-    /\b(?:a\s+equipe|o\s+time|o\s+setor|algu[eé]m(?:\s+d[aoe]\s+\p{L}+)?|um\s+(?:atendente|especialista))\s+(?:j[áa]\s+)?(?:vai|ir[áa]|vem)\s+(?:te\s+|lhe\s+)?(?:atender|responder|chamar|ajudar|retornar|entrar\s+em\s+contato|falar\s+com\s+voc[eê])/iu.test(t) ||
-    /\b(?:a\s+equipe|o\s+time|algu[eé]m(?:\s+d[aoe]\s+\p{L}+)?)\s+(?:j[áa]\s+)?te\s+(?:chama|responde|atende|retorna)(?![\p{L}])/iu.test(t)
-  );
+  return t.split(/(?<=[.!?])\s+|\n+/).some((s) => {
+    const sentence = s.trim();
+    if (!sentence || !announcesTransfer(sentence)) return false;
+    // Oferta: pergunta ou "posso …" não é promessa.
+    if (/\?\s*$/.test(sentence) || /\bposso\b/i.test(sentence)) return false;
+    // Condição: "se quiser…", "caso precise…", "quando precisar…".
+    if (CONDITION.test(sentence) || /\b(?:quando|sempre que)\s+(?:voc[eê]\s+)?(?:quiser|precisar|preferir|desejar)\b/i.test(sentence)) return false;
+    return true;
+  });
 }
 
 /** Há para onde transferir: o destino padrão do agente existe (e tem id, quando o tipo exige). */

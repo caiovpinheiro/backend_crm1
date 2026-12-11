@@ -289,6 +289,7 @@
     "src/services/ai-v2/__tests__/agents-publish.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-publish.test.ts",
     "src/services/ai-v2/__tests__/calendar-config.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
@@ -588,6 +589,7 @@
     "src/services/ai-v2/__tests__/calendar-import.test.ts",
     "src/services/ai-v2/__tests__/checker-round3.test.ts",
     "src/services/ai-v2/__tests__/claim-check.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
@@ -666,6 +668,7 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
     "src/services/ai-v2/__tests__/deal-selection.test.ts",
@@ -730,6 +733,7 @@
     "src/services/ai-v2/__tests__/agents-publish.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-publish.test.ts",
     "src/services/ai-v2/__tests__/calendar-config.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -821,6 +825,7 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-config-material.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
@@ -849,7 +854,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/conferencia-config-material.test.ts, src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts, src/services/ai-v2/__tests__/conferencia-config-material.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -890,6 +895,7 @@
     "src/services/__tests__/manager-notify-proactive-kill-switch.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-config-material.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
@@ -959,6 +965,7 @@
     "src/services/__tests__/automation-proactive-kill-switch.test.ts",
     "src/services/__tests__/automation-soltura-ritmo.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
@@ -1074,6 +1081,7 @@
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
@@ -1135,6 +1143,7 @@
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
@@ -1217,6 +1226,7 @@
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agent-task.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
@@ -1465,6 +1475,7 @@
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
@@ -1546,6 +1557,7 @@
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
@@ -1854,6 +1866,7 @@
     "src/lib/meta-webhook/__tests__/stored-event-routing.test.ts",
     "src/lib/proactive-send-coverage.test.ts",
     "src/lib/realtime-contract.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
@@ -2032,6 +2045,7 @@
     "log"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
     "src/services/ai-v2/__tests__/deal-selection.test.ts",
@@ -2057,7 +2071,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts, src/services/ai-v2/__tests__/context.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts, src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -2079,6 +2093,7 @@
     "log"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
     "src/services/ai-v2/__tests__/deal-selection.test.ts",
@@ -2104,7 +2119,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts, src/services/ai-v2/__tests__/context.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts, src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -2340,6 +2355,7 @@
    "testes": [
     "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
@@ -2512,6 +2528,7 @@
    "testes": [
     "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
@@ -4144,6 +4161,7 @@
     "src/services/__tests__/email-rules-proactive-kill-switch.test.ts",
     "src/services/ai-v2/__tests__/claim-check-budget.test.ts",
     "src/services/ai-v2/__tests__/claim-check.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-config-material.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
@@ -4367,6 +4385,7 @@
     "src/lib/webchat/__tests__/automation-conditions.test.ts",
     "src/lib/webchat/s2s/__tests__/ingress.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
@@ -4767,6 +4786,7 @@
    ],
    "testes": [
     "src/lib/proactive-send-coverage.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
@@ -4799,7 +4819,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/proactive-send-coverage.test.ts, src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/proactive-send-coverage.test.ts, src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -4853,6 +4873,7 @@
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/closure.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
@@ -4927,6 +4948,7 @@
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
@@ -5256,6 +5278,7 @@
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-publish.integration.test.ts",
     "src/services/ai-v2/__tests__/audit.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-config-material.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
@@ -5362,6 +5385,7 @@
     "src/lib/ai-v2/first-attendance-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-publish.integration.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-config-material.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
@@ -5439,6 +5463,7 @@
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
@@ -5510,6 +5535,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
     "src/services/ai-v2/__tests__/deal-selection.test.ts",
@@ -5535,7 +5561,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts, src/services/ai-v2/__tests__/context.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts, src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -6777,6 +6803,7 @@
    "testes": [
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/closure.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
@@ -7602,6 +7629,7 @@
    "testes": [
     "src/lib/media-byte-limits.test.ts",
     "src/lib/safe-fetch.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
@@ -7960,6 +7988,8 @@
     "src/services/__tests__/whatsapp-group-media.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-config-material.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -8966,6 +8996,7 @@
    ],
    "testes": [
     "src/lib/ai-v2/liveness/liveness.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
     "src/services/ai-v2/__tests__/deal-selection.test.ts",
@@ -8993,7 +9024,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/liveness/liveness.test.ts, src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/liveness/liveness.test.ts, src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -9132,6 +9163,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
     "src/services/ai-v2/__tests__/deal-selection.test.ts",
@@ -9155,7 +9187,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-executors.test.ts, src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-executors.test.ts, src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -9207,6 +9239,7 @@
    "papeis": [],
    "testes": [
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
     "src/services/ai-v2/__tests__/deal-selection.test.ts",
@@ -9506,6 +9539,7 @@
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
@@ -10011,6 +10045,7 @@
    ],
    "testes": [
     "src/app/api/ai-agents-v2/[id]/review/[runId]/route.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
@@ -10039,7 +10074,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/review/[runId]/route.test.ts, src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/review/[runId]/route.test.ts, src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -10071,6 +10106,7 @@
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-list.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
@@ -10365,6 +10401,7 @@
    ],
    "testes": [
     "src/services/__tests__/automation-transfer-ai-agent.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
@@ -10383,7 +10420,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/__tests__/automation-transfer-ai-agent.test.ts, src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/__tests__/automation-transfer-ai-agent.test.ts, src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -12156,6 +12193,7 @@
     "src/services/__tests__/system-presence-ping-throttle.test.ts",
     "src/services/__tests__/tab-counts-cache.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -12239,6 +12277,7 @@
     "src/services/__tests__/system-presence-ping-throttle.test.ts",
     "src/services/__tests__/tab-counts-cache.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
@@ -12388,6 +12427,7 @@
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
@@ -12632,6 +12672,7 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
@@ -12650,7 +12691,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts, src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -12673,6 +12714,7 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
@@ -12691,7 +12733,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts, src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -13642,6 +13684,7 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
@@ -13657,7 +13700,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts, src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Parcial",
@@ -16034,6 +16077,7 @@
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
@@ -18586,6 +18630,7 @@
     "src/services/ai-v2/__tests__/claim-check-budget.test.ts",
     "src/services/ai-v2/__tests__/claim-check.test.ts",
     "src/services/ai-v2/__tests__/conference-fragment.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-config-material.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/dangling-clause.test.ts",
@@ -18808,6 +18853,7 @@
     "src/services/__tests__/whatsapp-groups-media.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/material-attachments.test.ts",
@@ -18950,6 +18996,7 @@
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-publish.integration.test.ts",
     "src/services/ai-v2/__tests__/audit.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-config-material.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
@@ -19156,6 +19203,7 @@
    "papeis": [],
    "testes": [
     "src/lib/ai-v2/liveness/liveness.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
     "src/services/ai-v2/__tests__/deal-selection.test.ts",
@@ -19466,6 +19514,7 @@
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/closure.test.ts",
+    "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",

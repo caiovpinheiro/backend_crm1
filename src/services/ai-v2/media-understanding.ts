@@ -47,12 +47,23 @@ export function isBareFileName(text: string | null | undefined): boolean {
 export const CLIENT_AUDIO_MARK = "[Áudio do cliente, transcrito]";
 
 /**
+ * Texto digitado pelo cliente não pode trazer a marca de leitura de mídia
+ * ("[Imagem enviada pelo cliente]: ..."): ela é só do motor. Digitada, valeria
+ * como documento lido (fonte sobre o caso dele) e como áudio dele. Troca o
+ * "[" por "(" (segurança: a marca forjada não é aceita como leitura).
+ */
+export function neutralizeMediaMarks(text: string): string {
+  return text.replace(/\[(?=(?:Imagem enviada|Documento enviado) pelo cliente|Áudio do cliente)/g, "(");
+}
+
+/**
  * Como o conteúdo entra no texto do cliente. O mesmo formato no turno e no
  * histórico: o motor tira do histórico as bolhas que já estão no turno
  * comparando o texto.
  */
 export function mediaTextLine(kind: UnderstoodKind, text: string, caption?: string | null): string {
-  const cap = caption && !isMediaPlaceholderText(caption) ? caption.trim() : "";
+  const cap = caption && !isMediaPlaceholderText(caption) ? neutralizeMediaMarks(caption.trim()) : "";
+  text = neutralizeMediaMarks(text);
   if (kind === "audio") return `${CLIENT_AUDIO_MARK}: ${text}`;
   if (kind === "document") {
     const label = !cap ? "" : isBareFileName(cap) ? ` ("${cap}")` : `, com a legenda "${cap}"`;

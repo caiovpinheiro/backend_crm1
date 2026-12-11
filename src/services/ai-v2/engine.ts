@@ -26,7 +26,7 @@ import { CLIENT_AUDIO_MARK } from "./media-understanding";
 import { startOfPeriod } from "./cost-guard";
 import { applyVoiceConsent, decideVoice, deliverVoiceReply, speechMatchesReply, stripAudioTags, traceVoiceSkipped, tryGetAgentVoiceKey, spokenVersion, voiceCharsSince, voiceCompanionLine, voiceConfigured, voicePromptSection } from "./voice";
 import { isMediaPlaceholderText } from "@/lib/ai-agents/media-placeholder";
-import { clientWordsOnly, getMediaTexts, isBareFileName, mediaTextLine, understoodKindOf } from "./media-understanding";
+import { clientWordsOnly, getMediaTexts, isBareFileName, mediaTextLine, neutralizeMediaMarks, understoodKindOf } from "./media-understanding";
 import { callV2LLM } from "./llm";
 import { themePromptText } from "./theme-prompt";
 import { actionValueAllowed, allowedActionTypes, allowedFlowIdsFor, allowedMessageModelIdsFor, humanRequestSubject, mentionsHumanRequest, normalizeAskOptions, productAllowedByPolicy } from "./action-policy";
@@ -1671,6 +1671,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // O turno junta as bolhas seguidas; só o tipo da última decidia. Texto +
   // áudio com "pedir texto" respondia "não consigo ouvir" ignorando o texto,
   // e áudio + texto nem transcrevia o áudio.
+  // A marca de leitura de mídia é só do motor: digitada pelo cliente, sai.
+  input = { ...input, userMessage: neutralizeMediaMarks(input.userMessage) };
   const turnLines = input.userMessage.split(/\r?\n/).filter((l) => l.trim());
   const turnHasText = turnLines.some(isClientText);
   // Imagem com legenda chega só com a legenda no texto (sem "[Imagem]").
@@ -3921,7 +3923,7 @@ async function callLLMWithTheme(
       if (role === "assistant" && commandReplies.size > 0 && commandReplies.has((m.content ?? "").trim())) continue;
       const kind = understoodKindOf(m.messageType);
       const understood = kind ? mediaTexts.get(m.id) : undefined;
-      let content = understood && kind ? mediaTextLine(kind, understood, m.content) : m.content ?? "";
+      let content = understood && kind ? mediaTextLine(kind, understood, m.content) : role === "user" ? neutralizeMediaMarks(m.content ?? "") : m.content ?? "";
       if (config.useDispatchText && role === "assistant") {
         content = await hydrateOutboundTemplateContent({
           content,
