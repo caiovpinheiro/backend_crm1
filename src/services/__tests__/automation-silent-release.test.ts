@@ -178,6 +178,8 @@ vi.mock("@/services/conversation-events", () => ({
 }));
 
 import {
+  AI_AGE_SLACK_MINUTES,
+  effectiveMaxAiAgeMinutes,
   parseSilentReleaseMaxAiAgeMinutes,
   parseSilentReleaseMinutes,
   releaseSilentAutomationConversations,
@@ -544,14 +546,16 @@ describe("espera do próprio contexto (a)", () => {
     seed("orgA", "c1", 15, "s1", { automationId: "au1", contextId: "cx1" });
     await releaseSilentAutomationConversations({ now: NOW });
     const sql = h.queries[0].sql;
-    expect(sql).toContain(`s.detail->>'contextId' IS NULL OR ac.id = s.detail->>'contextId'`);
+    expect(sql).toMatch(/s\.detail->>'contextId' IS NULL\s+OR ac\.id = s\.detail->>'contextId'\s+--[^\n]*\n\s+OR ac\."createdAt" >= s\."createdAt"/);
     expect(sql).toContain(`s.detail->>'contextId' AS context_id`);
   });
 
   it("reconferência filtra pelo contexto do skip: espera alheia não adia", async () => {
     seed("orgA", "c1", 15, "s1", { automationId: "au1", contextId: "cx1" });
     await releaseSilentAutomationConversations({ now: NOW });
-    expect(h.ctxWheres[0]).toMatchObject({ organizationId: "orgA", contactId: "ct-c1", id: "cx1" });
+    expect(h.ctxWheres[0]).toMatchObject({ organizationId: "orgA", contactId: "ct-c1" });
+    // Próprio contexto ou contexto criado depois do skip (transfer_automation); espera antiga alheia não adia.
+    expect(h.ctxWheres[0].OR).toEqual([{ id: "cx1" }, { createdAt: { gte: expect.any(Date) } }]);
   });
 
   it("espera do mesmo contexto ainda com prazo: nada, linha volta", async () => {
@@ -567,6 +571,7 @@ describe("espera do próprio contexto (a)", () => {
     seed("orgA", "c1");
     await releaseSilentAutomationConversations({ now: NOW });
     expect(h.ctxWheres[0].id).toBeUndefined();
+    expect(h.ctxWheres[0].OR).toBeUndefined();
     expect(h.ctxWheres[0].contactId).toBe("ct-c1");
   });
 });
@@ -623,15 +628,54 @@ describe("mensagem antiga demais para a IA (c)", () => {
   });
 
   it("limite configurável por organização", async () => {
-    seed("orgA", "c1", 15);
-    seed("orgB", "c2", 15);
-    h.settingByKey.set("orgA:automation.silentReleaseMaxAiAgeMinutes", "12");
+    seed("orgA", "c1", 45);
+    seed("orgB", "c2", 45);
+    h.settingByKey.set("orgA:automation.silentReleaseMaxAiAgeMinutes", "20");
     // A fila do mock é global; roda uma org por vez para não cruzar a pendência.
     await releaseSilentAutomationConversations({ now: NOW, organizationId: "orgB" });
     expect(h.queued).toHaveLength(0);
     expect(h.aiCalls.map((c) => c.conversationId)).toEqual(["c2"]);
     await releaseSilentAutomationConversations({ now: NOW, organizationId: "orgA" });
     expect(h.queued.map((q) => q.conversationId)).toEqual(["c1"]);
+  });
+
+  it("limite efetivo nunca fica abaixo de silentReleaseMinutes + folga", async () => {
+    expect(effectiveMaxAiAgeMinutes(60, 10)).toBe(60);
+    expect(effectiveMaxAiAgeMinutes(60, 90)).toBe(90 + AI_AGE_SLACK_MINUTES);
+    expect(effectiveMaxAiAgeMinutes(0, 90)).toBe(0);
+    // silentReleaseMinutes=90 com o limite padrão: soltura de 95 min ainda usa a IA.
+    h.settingByKey.set("orgA:automation.silentReleaseMinutes", "90");
+    seed("orgA", "c1", 95);
+    await releaseSilentAutomationConversations({ now: NOW });
+    expect(h.aiCalls.map((c) => c.conversationId)).toEqual(["c1"]);
+    expect(h.queued).toHaveLength(0);
+  });
+
+  it("mensagem velha com a fila bloqueada: a IA responde em vez de deixar órfã", async () => {
+    h.engineActs = false;
+    seed("orgA", "c1", 120);
+    const r = await releaseSilentAutomationConversations({ now: NOW });
+    expect(r.released).toBe(1);
+    expect(h.aiCalls.map((c) => c.conversationId)).toEqual(["c1"]);
+    expect(h.skips[0].detail).toMatchObject({ via: "ai", handled: "released" });
+  });
+
+  it("mensagem velha, fila bloqueada e sem IA: unreleasable, como antes", async () => {
+    h.engineActs = false;
+    h.agent = false;
+    seed("orgA", "c1", 120);
+    const r = await releaseSilentAutomationConversations({ now: NOW });
+    expect(r.released).toBe(0);
+    expect(h.skips[0].detail).toMatchObject({ handled: "unreleasable_engine_off" });
+  });
+
+  it("sem agente de IA, mensagem velha vai para a fila sem aiSkipped", async () => {
+    h.agent = false;
+    seed("orgA", "c1", 120);
+    await releaseSilentAutomationConversations({ now: NOW });
+    const released = h.skips.find((x) => x.reason === "automation_silent_released")!;
+    expect(released.detail).toMatchObject({ via: "queue" });
+    expect((released.detail as any).aiSkipped).toBeUndefined();
   });
 
   it('"0" desliga o limite: mensagem antiga ainda vai para a IA', async () => {

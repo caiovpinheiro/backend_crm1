@@ -10,7 +10,8 @@
  * Passados `automation.silentReleaseMinutes` (padrão 10; 0 desliga) sem saída
  * pública, sem dono, fora da fila e sem a espera com prazo DAQUELE contexto
  * (automationId/contextId gravados no skip; espera de outra automação do
- * contato não adia), a conversa é liberada: o agente de IA v2 do canal responde ao último
+ * contato não adia, exceto contexto criado depois do skip, p.ex. por
+ * transfer_automation), a conversa é liberada: o agente de IA v2 do canal responde ao último
  * inbound; sem agente, ela entra na fila humana com origem AUTOMATION.
  * Se a mensagem do cliente é mais velha que `automation.silentReleaseMaxAiAgeMinutes`
  * (padrão 60; 0 desliga o limite), a IA não responde com atraso: a conversa vai
@@ -19,9 +20,14 @@
  * resposta de pessoa nunca vai para a IA: segue para a fila da equipe.
  * Nunca envia mensagem ao cliente por conta própria.
  *
- * Idempotente e seguro com duas réplicas: a reserva é um `updateMany` atômico
- * nas linhas de skip da conversa (`consumed_silent` → `releasing`); quem não
- * reserva nenhuma linha não age. A linha reservada vira o próprio evento
+ * O limite de idade da IA nunca fica abaixo de `silentReleaseMinutes` + folga
+ * (AI_AGE_SLACK_MINUTES): senão toda soltura já nasceria "velha". Se a fila não
+ * pode agir (motor desligado, outro modo), a mensagem velha cai para a IA em vez
+ * de ficar sem resposta.
+ *
+ * Idempotente e seguro com duas réplicas: a reserva é um UPDATE atômico em SQL
+ * cru por linha de skip da conversa (`consumed_silent` → `releasing`, só se
+ * `handledAtMs` ainda é nulo); quem não reserva nenhuma linha não age.
  * Falha na soltura devolve as linhas ao estado original para a próxima rodada.
  * O motivo original `automation_consumed_silent` nunca é sobrescrito (a métrica
  * diária do incidente não cai): a linha ganha só `handledAtMs`/`via`, e a soltura
@@ -71,10 +77,18 @@ export const SILENT_RELEASE_MAX_AI_AGE_KEY = "automation.silentReleaseMaxAiAgeMi
  */
 export const DEFAULT_SILENT_RELEASE_MAX_AI_AGE_MINUTES = 60;
 export const MAX_SILENT_RELEASE_MAX_AI_AGE_MINUTES = 48 * 60;
+/** Folga entre `silentReleaseMinutes` e o limite de idade da IA (a soltura roda em ciclos). */
+export const AI_AGE_SLACK_MINUTES = 30;
+
+/** Limite efetivo: nunca abaixo de `minutes` + folga; 0 (sem limite) continua 0. */
+export function effectiveMaxAiAgeMinutes(configured: number, minutes: number): number {
+  if (configured <= 0) return 0;
+  return Math.max(configured, minutes + AI_AGE_SLACK_MINUTES);
+}
 
 export const SILENT_REASON = "automation_consumed_silent";
 export const RELEASING_REASON = "automation_silent_releasing";
-/** Evento auditável: a linha reservada vira este registro quando a soltura conclui. */
+/** Evento auditável: linha própria gravada quando a soltura conclui. */
 export const RELEASED_REASON = "automation_silent_released";
 /** Marca na linha original (sem mudar o motivo) de que a soltura já a tratou. */
 const HANDLED_KEY = "handledAtMs";
@@ -210,7 +224,12 @@ async function listCandidates(organizationId: string, cutoff: Date, since: Date,
           AND ac.status IN ('RUNNING', 'PAUSED')
           AND ac."timeoutAt" IS NOT NULL
           AND ac."timeoutAt" > ${graceCutoff}::timestamptz
-          AND (s.detail->>'contextId' IS NULL OR ac.id = s.detail->>'contextId')
+          AND (
+            s.detail->>'contextId' IS NULL
+            OR ac.id = s.detail->>'contextId'
+            -- Contexto criado a partir do skip (transfer_automation): o fluxo segue vivo.
+            OR ac."createdAt" >= s."createdAt"
+          )
       )
     ORDER BY s."createdAt" ASC, s.id ASC
     LIMIT ${BATCH_PER_ORG};
@@ -247,8 +266,8 @@ async function stillOrphan(organizationId: string, row: Candidate): Promise<bool
       contactId: row.contact_id,
       status: { in: ["RUNNING", "PAUSED"] },
       timeoutAt: { gt: new Date(Date.now() - TIMEOUT_GRACE_MS) },
-      // Só a espera do contexto que consumiu a mensagem; espera alheia não adia.
-      ...(row.context_id ? { id: row.context_id } : {}),
+      // Só a espera do contexto que consumiu a mensagem ou de contexto criado depois do skip; espera antiga alheia não adia.
+      ...(row.context_id ? { OR: [{ id: row.context_id }, { createdAt: { gte: row.skip_at } }] } : {}),
     },
     select: { id: true },
   });
@@ -388,11 +407,14 @@ async function releaseConversation(
   // Fluxo roteou para um departamento, ou pessoa já respondeu: é da equipe, não da IA.
   const teamOwned = Boolean(conv?.departmentId) || conv?.hasHumanReply === true;
   // Mensagem velha demais: a IA responderia com horas de atraso; vai para pessoas.
-  const tooOldForAi =
+  let tooOldForAi =
     opts.maxAiAgeMinutes > 0 && opts.now.getTime() - row.inbound_at.getTime() > opts.maxAiAgeMinutes * 60_000;
+  let blocked: string | null | undefined;
 
-  if (!teamOwned && !tooOldForAi) {
-    const lastInbound = row.message_id
+  let lastInbound: { id: string; content: string | null } | null = null;
+  let agent: Awaited<ReturnType<typeof resolveV2AgentForConversation>> = null;
+  if (!teamOwned) {
+    lastInbound = row.message_id
       ? await prismaBase.message.findFirst({
           where: { id: row.message_id, conversationId: row.conversation_id },
           select: { id: true, content: true },
@@ -402,33 +424,47 @@ async function releaseConversation(
           orderBy: { createdAt: "desc" },
           select: { id: true, content: true },
         });
-    const agent = lastInbound ? await resolveV2AgentForConversation(row.conversation_id, { dryRun: true }) : null;
-    // `queueOnly`: conversa já passada para pessoas; a IA só mandaria o aviso de fila.
-    if (agent && !agent.queueOnly && lastInbound) {
-      try {
-        await onInboundMessageForAi({
-          organizationId,
-          conversationId: row.conversation_id,
-          contactId: row.contact_id,
-          messageId: lastInbound.id,
-          userMessage: lastInbound.content ?? "",
-          channel: turnChannelOf(conv?.channelRef),
-        });
-      } catch (err) {
-        log.warn(
-          { conv: row.conversation_id, err: err instanceof Error ? err.message : String(err) },
-          "[silent-release] IA falhou; cai para a fila",
-        );
-      }
-      if (await aiTookOver(row.conversation_id, organizationId, agent.userId, startedAt)) return { via: "ai" };
-      log.warn({ conv: row.conversation_id }, "[silent-release] IA não assumiu; cai para a fila");
+    agent = lastInbound ? await resolveV2AgentForConversation(row.conversation_id, { dryRun: true }) : null;
+  }
+  // `queueOnly`: conversa já passada para pessoas; a IA só mandaria o aviso de fila.
+  const aiAvailable = Boolean(agent && !agent.queueOnly && lastInbound);
+  // Mensagem velha, mas a fila não pode agir: deixar órfã é pior que responder com atraso.
+  if (aiAvailable && tooOldForAi) {
+    blocked = await queueBlockedReason(row, organizationId);
+    if (blocked) {
+      tooOldForAi = false;
+      log.warn(
+        { conv: row.conversation_id, why: blocked },
+        "[silent-release] mensagem velha e fila bloqueada; IA responde com atraso",
+      );
     }
   }
 
-  const blocked = await queueBlockedReason(row, organizationId);
+  if (aiAvailable && !tooOldForAi && agent && lastInbound) {
+    try {
+      await onInboundMessageForAi({
+        organizationId,
+        conversationId: row.conversation_id,
+        contactId: row.contact_id,
+        messageId: lastInbound.id,
+        userMessage: lastInbound.content ?? "",
+        channel: turnChannelOf(conv?.channelRef),
+      });
+    } catch (err) {
+      log.warn(
+        { conv: row.conversation_id, err: err instanceof Error ? err.message : String(err) },
+        "[silent-release] IA falhou; cai para a fila",
+      );
+    }
+    if (await aiTookOver(row.conversation_id, organizationId, agent.userId, startedAt)) return { via: "ai" };
+    log.warn({ conv: row.conversation_id }, "[silent-release] IA não assumiu; cai para a fila");
+  }
+
+  if (blocked === undefined) blocked = await queueBlockedReason(row, organizationId);
   if (blocked) return { blocked };
   if (!(await releaseToQueue(row, organizationId, conv?.departmentId ?? null))) return null;
-  return tooOldForAi && !teamOwned ? { via: "queue", aiSkipped: "message_too_old" } : { via: "queue" };
+  // `aiSkipped` só quando havia IA para responder e a idade a impediu.
+  return tooOldForAi && aiAvailable ? { via: "queue", aiSkipped: "message_too_old" } : { via: "queue" };
 }
 
 type SkipLine = { id: string; detail: Record<string, unknown> };
@@ -524,16 +560,18 @@ async function processCandidate(
       );
       return "skipped";
     }
+    // Backlog: o silêncio pode ter horas; o texto diz o tempo real, não o limite configurado.
+    const silentFor = Math.max(minutes, Math.round((opts.now.getTime() - row.skip_at.getTime()) / 60_000));
     await withSystemContext(organizationId, () =>
       createConversationEvent({
         conversationId: row.conversation_id,
         action: "transferencia",
         text:
           result.via === "ai"
-            ? `Automação consumiu a mensagem em silêncio há ${minutes} min: conversa devolvida ao agente de IA`
+            ? `Automação consumiu a mensagem em silêncio há ${silentFor} min: conversa devolvida ao agente de IA`
             : result.aiSkipped === "message_too_old"
-              ? `Automação consumiu a mensagem em silêncio há ${minutes} min: conversa enviada para a fila da equipe (mensagem do cliente com mais de ${opts.maxAiAgeMinutes} min, a IA não responde)`
-              : `Automação consumiu a mensagem em silêncio há ${minutes} min: conversa enviada para a fila da equipe`,
+              ? `Automação consumiu a mensagem em silêncio há ${silentFor} min: conversa enviada para a fila da equipe (mensagem do cliente com mais de ${opts.maxAiAgeMinutes} min, a IA não responde)`
+              : `Automação consumiu a mensagem em silêncio há ${silentFor} min: conversa enviada para a fila da equipe`,
         actor: "Automação",
         authorType: "bot",
         dedupeStartsWith: ["Automação consumiu a mensagem em silêncio"],
@@ -594,7 +632,14 @@ export async function releaseSilentAutomationConversations(
     const minutes = await readMinutes(organizationId);
     if (minutes <= 0) continue;
     out.orgs++;
-    const maxAiAgeMinutes = await readMaxAiAgeMinutes(organizationId);
+    const configuredMaxAge = await readMaxAiAgeMinutes(organizationId);
+    const maxAiAgeMinutes = effectiveMaxAiAgeMinutes(configuredMaxAge, minutes);
+    if (maxAiAgeMinutes !== configuredMaxAge) {
+      log.warn(
+        { organizationId, configured: configuredMaxAge, effective: maxAiAgeMinutes, silentReleaseMinutes: minutes },
+        "[silent-release] limite de idade da IA abaixo de silentReleaseMinutes + folga; usa o efetivo",
+      );
+    }
     const cutoff = new Date(now.getTime() - minutes * 60_000);
     if (apply) await resumeStaleClaims(organizationId, since, now);
     const rows = await listCandidates(organizationId, cutoff, since, now);
