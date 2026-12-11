@@ -693,6 +693,16 @@ export interface V2HandoffConfig {
     laterTabulationId?: string;
   };
   /**
+   * Alerta de prazo da transferência. Ausente (padrão) = nenhum aviso. Com
+   * `minutes`, uma conversa transferida que passa desse prazo sem resposta de
+   * pessoa gera UMA notificação interna do CRM (nunca mensagem ao cliente) para
+   * `notify`: "admins" (padrão) ou "department" (equipe do departamento da conversa).
+   */
+  slaAlert?: {
+    minutes?: number;
+    notify?: "admins" | "department";
+  };
+  /**
    * O que a transferência leva. "follow_department" (padrão): vale o
    * "manter dono do negócio" do departamento. "conversation_only": troca só o
    * responsável da conversa; negócio e contato ficam com o dono humano atual.

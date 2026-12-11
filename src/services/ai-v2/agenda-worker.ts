@@ -656,7 +656,7 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
       bypassAssignee: data.conv!.assigned_to_id !== row.agentUserId,
     });
   };
-  const turnLog = (reply: string | undefined, executed: Array<{ action: { type: string; [k: string]: unknown }; ok: boolean }>, extra: { handoff?: boolean; closed?: boolean; owner?: "agente" | "pessoa" } = {}) =>
+  const turnLog = (reply: string | undefined, executed: Array<{ action: { type: string; [k: string]: unknown }; ok: boolean }>, extra: { handoff?: boolean; closed?: boolean; owner?: "agente" | "pessoa"; error?: string } = {}) =>
     logV2Turn({
       organizationId: row.organizationId,
       conversationId: row.conversationId,
@@ -668,6 +668,7 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
       executedActions: executed as never,
       discardedActions: [],
       handoff: extra.handoff === true,
+      ...(extra.error ? { error: extra.error } : {}),
       ...(extra.closed ? { closed: true } : {}),
       latencyMs: Date.now() - startedAt.getTime(),
       inputTokens: 0,
@@ -739,7 +740,7 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
   return "sent";
 }
 
-type TurnLogFn = (reply: string | undefined, executed: Array<{ action: { type: string; [k: string]: unknown }; ok: boolean }>, extra?: { handoff?: boolean; closed?: boolean; owner?: "agente" | "pessoa" }) => Promise<unknown>;
+type TurnLogFn = (reply: string | undefined, executed: Array<{ action: { type: string; [k: string]: unknown }; ok: boolean }>, extra?: { handoff?: boolean; closed?: boolean; owner?: "agente" | "pessoa"; error?: string }) => Promise<unknown>;
 type TraceFn = (step: string, detail: string) => void;
 
 /** Título fixo da tarefa da agenda: com ele, passos seguintes da mesma conversa reaproveitam a tarefa aberta. */
@@ -772,9 +773,10 @@ async function handleNoTemplate(row: AgendaRow, config: V2AgentConfig, label: st
       if (deduped) traceStep("agenda", `${label}: já existe tarefa aberta para este contato — não cria outra`);
     } else if (mode === "handoff") {
       const { simpleHandoff } = await import("./handoff");
+      const { handoffTurnRecord, handoffSlaMinutes, HANDOFF_FAILED } = await import("./handoff-outcome");
       const { handoffRoutingOptions } = await import("./handoff-options");
       const { upsertV2ConversationState } = await import("./state");
-      await simpleHandoff({
+      const outcome = await simpleHandoff({
         conversationId: row.conversationId,
         contactId: row.contactId,
         dealId: row.dealId ?? undefined,
@@ -782,7 +784,13 @@ async function handleNoTemplate(row: AgendaRow, config: V2AgentConfig, label: st
         ...handoffRoutingOptions(config, config.handoff.defaultDestination),
         moveToStageId: config.handoff?.moveToStageId,
       });
-      await upsertV2ConversationState({ organizationId: row.organizationId, conversationId: row.conversationId, agentId: row.agentId, owner: "pessoa" });
+      const slaMinutes = handoffSlaMinutes(config, config.handoff.defaultDestination, outcome);
+      await upsertV2ConversationState({
+        organizationId: row.organizationId, conversationId: row.conversationId, agentId: row.agentId,
+        owner: handoffTurnRecord(outcome).owner, ...(slaMinutes ? { handoffSla: { minutes: slaMinutes } } : {}),
+      });
+      // Rota que falhou não vira "ok": o registro e o estado da linha mostram a falha.
+      if (!outcome.ok) actionError = HANDOFF_FAILED;
     }
   } catch (err) {
     actionError = err instanceof Error ? err.message : String(err);
@@ -793,7 +801,7 @@ async function handleNoTemplate(row: AgendaRow, config: V2AgentConfig, label: st
     lastError: actionError ? `${mode === "task" ? "tarefa não criada" : "transferência falhou"}: ${actionError}` : null,
   });
   const handedOff = mode === "handoff" && !actionError;
-  await turnLog(undefined, [{ action: { type: mode === "task" ? "create_activity" : mode === "handoff" ? "handoff" : "no_reply", agenda: row.kind, ...(actionError ? { error: actionError } : {}), ...(deduped ? { deduped: true } : {}) }, ok: !actionError }], handedOff ? { handoff: true, owner: "pessoa" } : {});
+  await turnLog(undefined, [{ action: { type: mode === "task" ? "create_activity" : mode === "handoff" ? "handoff" : "no_reply", agenda: row.kind, ...(actionError ? { error: actionError } : {}), ...(deduped ? { deduped: true } : {}) }, ok: !actionError }], handedOff ? { handoff: true, owner: "pessoa" } : mode === "handoff" && actionError === "handoff_failed" ? { error: "handoff_failed" } : {});
   return "skipped";
 }
 
@@ -817,6 +825,7 @@ async function runEndAction(
   traceStep("agenda", `Follow-up "${seq.name || seq.id}" terminou sem resposta → ${end.action}`);
   let reply: string | undefined;
   const executed: Array<{ action: { type: string; [k: string]: unknown }; ok: boolean }> = [];
+  let endHandoff: { ok: boolean; owner: "agente" | "pessoa" } | null = null;
   try {
     const message = end.message?.trim() ? renderMessage(end.message, vars, defaultFormatter()) : "";
     if (end.action === "close") {
@@ -830,10 +839,11 @@ async function runEndAction(
       if (reopen) await reopenForAgent(row);
       if (message && canText && (await sendText(message)).sent) reply = message;
       const { simpleHandoff } = await import("./handoff");
+      const { handoffTurnRecord, handoffSlaMinutes, HANDOFF_FAILED } = await import("./handoff-outcome");
       const { handoffRoutingOptions } = await import("./handoff-options");
       const { upsertV2ConversationState } = await import("./state");
       const destination = end.destination?.type ? end.destination : config.handoff.defaultDestination;
-      await simpleHandoff({
+      const outcome = await simpleHandoff({
         conversationId: row.conversationId,
         contactId: row.contactId,
         dealId: row.dealId ?? undefined,
@@ -841,8 +851,15 @@ async function runEndAction(
         ...handoffRoutingOptions(config, destination),
         moveToStageId: config.handoff?.moveToStageId,
       });
-      await upsertV2ConversationState({ organizationId: row.organizationId, conversationId: row.conversationId, agentId: row.agentId, owner: "pessoa" });
-      executed.push({ action: { type: "handoff", destination }, ok: true });
+      const slaMinutes = handoffSlaMinutes(config, destination, outcome);
+      await upsertV2ConversationState({
+        organizationId: row.organizationId, conversationId: row.conversationId, agentId: row.agentId,
+        owner: handoffTurnRecord(outcome).owner, ...(slaMinutes ? { handoffSla: { minutes: slaMinutes } } : {}),
+      });
+      endHandoff = { ok: outcome.ok, owner: handoffTurnRecord(outcome).owner };
+      executed.push(outcome.ok
+        ? { action: { type: "handoff", destination }, ok: true }
+        : { action: { type: "handoff", destination, error: HANDOFF_FAILED }, ok: false });
     } else if (end.action === "move_stage" && end.stageId && row.dealId) {
       const { prisma } = await import("@/lib/prisma");
       const { updateDeal } = await import("@/services/deals");
@@ -866,9 +883,10 @@ async function runEndAction(
   }
   await finish(row.id, "SENT", { sentVia: "action" });
   await turnLog(reply, executed, {
-    handoff: end.action === "handoff",
+    handoff: end.action === "handoff" && endHandoff?.ok !== false,
     closed: end.action === "close",
-    owner: end.action === "handoff" ? "pessoa" : "agente",
+    owner: end.action === "handoff" ? (endHandoff?.owner ?? "pessoa") : "agente",
+    ...(endHandoff?.ok === false ? { error: "handoff_failed" } : {}),
   });
   return "sent";
 }

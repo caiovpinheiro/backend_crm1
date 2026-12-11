@@ -238,7 +238,7 @@ describe("processV2Turn", () => {
     mocks.getState.mockResolvedValue(null);
     mocks.executeActions.mockResolvedValue({ results: [], anyHandoff: false, anyClose: false });
     mocks.sendText.mockResolvedValue({ sent: true });
-    mocks.simpleHandoff.mockResolvedValue(undefined);
+    mocks.simpleHandoff.mockResolvedValue({ ok: true });
     mocks.upsertState.mockResolvedValue(undefined);
     mocks.logTurn.mockResolvedValue(undefined);
     mocks.attendanceEnabled.mockResolvedValue(true);
@@ -944,7 +944,7 @@ describe("processV2Turn", () => {
     mocks.logTurn.mockResolvedValue(undefined);
     mocks.loadPriorSummary.mockResolvedValue(null);
     mocks.appliedRules.mockResolvedValue(new Set());
-    mocks.simpleHandoff.mockResolvedValue(undefined);
+    mocks.simpleHandoff.mockResolvedValue({ ok: true });
     mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: baseConfig(), active: true });
     mocks.getState.mockResolvedValue({ ...makeState("active", "pessoa"), agentId: "agent-0" });
     mocks.messageFindMany.mockImplementation(async (args: { where?: { id?: { in?: string[] } } }) =>
@@ -1328,7 +1328,7 @@ describe("processV2Turn — correções do motor", () => {
     mocks.getState.mockResolvedValue(makeState("active"));
     mocks.executeActions.mockResolvedValue({ results: [], anyHandoff: false, anyClose: false });
     mocks.sendText.mockResolvedValue({ sent: true });
-    mocks.simpleHandoff.mockResolvedValue(undefined);
+    mocks.simpleHandoff.mockResolvedValue({ ok: true });
     mocks.upsertState.mockResolvedValue(undefined);
     mocks.logTurn.mockResolvedValue(undefined);
     mocks.attendanceEnabled.mockResolvedValue(true);
@@ -1397,7 +1397,7 @@ describe("processV2Turn — correções do motor", () => {
     mocks.callLLM.mockResolvedValue(llmOut({ actions: [{ type: "handoff" }] as any }));
     const order: string[] = [];
     mocks.sendText.mockImplementation(async () => { order.push("send"); return { sent: true }; });
-    mocks.simpleHandoff.mockImplementation(async () => { order.push("handoff"); });
+    mocks.simpleHandoff.mockImplementation(async () => { order.push("handoff"); return { ok: true }; });
 
     const result = await run("Quero falar com alguém");
 
@@ -1408,6 +1408,51 @@ describe("processV2Turn — correções do motor", () => {
     // O executor genérico não recebe o handoff (não transfere por conta própria).
     const executed = mocks.executeActions.mock.calls.flatMap((c) => c[0] as Array<{ type: string }>);
     expect(executed.some((a) => a.type === "handoff")).toBe(false);
+  });
+
+  it("transferência que falha e vai para a fila humana: registro sem ok falso, erro handoff_failed, dono pessoa", async () => {
+    const config = baseConfig();
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    mocks.callLLM.mockResolvedValue(llmOut({ actions: [{ type: "handoff" }] as any }));
+    mocks.simpleHandoff.mockResolvedValue({ ok: false, error: "handoff_failed", queued: true, keptWithAi: false });
+
+    await run("Quero falar com alguém");
+
+    const turn = mocks.logTurn.mock.calls.map((c) => c[0]).find((a) => a.prompt !== "media handoff");
+    expect(turn.handoff).toBe(false);
+    expect(turn.error).toBe("handoff_failed");
+    expect(turn.owner).toBe("pessoa");
+    expect(mocks.upsertState.mock.calls.at(-1)![0].owner).toBe("pessoa");
+  });
+
+  it("transferência que falha sem rota humana: a IA segue (dono agente) e o registro mostra a falha", async () => {
+    const config = baseConfig();
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    mocks.callLLM.mockResolvedValue(llmOut({ actions: [{ type: "handoff" }] as any }));
+    mocks.simpleHandoff.mockResolvedValue({ ok: false, error: "handoff_failed", queued: false, keptWithAi: true });
+
+    const result = await run("Quero falar com alguém");
+
+    expect(result.handoff).toBe(false);
+    const turn = mocks.logTurn.mock.calls.map((c) => c[0]).at(-1);
+    expect(turn.handoff).toBe(false);
+    expect(turn.error).toBe("handoff_failed");
+    expect(turn.owner).toBe("agente");
+    expect(mocks.upsertState.mock.calls.at(-1)![0].owner).toBe("agente");
+  });
+
+  it("alerta de prazo ligado: a transferência arma o prazo no estado; desligado, nada é armado", async () => {
+    const on = baseConfig();
+    (on.handoff as any).slaAlert = { minutes: 15, notify: "admins" };
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: on, active: true });
+    mocks.callLLM.mockResolvedValue(llmOut({ actions: [{ type: "handoff" }] as any }));
+    await run("Quero falar com alguém");
+    expect(mocks.upsertState.mock.calls.at(-1)![0].handoffSla).toEqual({ minutes: 15 });
+
+    mocks.upsertState.mockClear();
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: baseConfig(), active: true });
+    await run("Quero falar com alguém");
+    expect(mocks.upsertState.mock.calls.at(-1)![0]).not.toHaveProperty("handoffSla");
   });
 
   it("destino pedido na ação de handoff é respeitado", async () => {
@@ -3151,6 +3196,26 @@ describe("processV2Turn — correções do motor", () => {
     expect(facts?.handoffCause).toBe("human_request");
   });
 
+  it("atalho cuja transferência falha sem rota humana: não vai ao modelo (sem resposta dupla) e registra a falha", async () => {
+    const config = baseConfig({
+      handoff: { defaultDestination: { type: "department" }, message: "Vou transferir." },
+      rules: [{ id: "r1", name: "VIP", enabled: true, order: 0, conditions: [{ type: "keywords", values: ["vip"] }], actions: [{ type: "handoff", destination: { type: "department", departmentId: "dep-9" } }] }],
+    } as unknown as Partial<V2AgentConfig>);
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    mocks.simpleHandoff.mockResolvedValue({ ok: false, error: "handoff_failed", queued: false, keptWithAi: true });
+    mocks.callLLM.mockClear();
+    mocks.logTurn.mockClear();
+
+    const result = await run("sou vip");
+
+    expect(result.handoff).toBe(false);
+    expect(mocks.callLLM).not.toHaveBeenCalled();
+    expect(mocks.logTurn).toHaveBeenCalledTimes(1);
+    const turn = mocks.logTurn.mock.calls[0]![0];
+    expect(turn.handoff).toBe(false);
+    expect(turn.error).toBe("handoff_failed");
+  });
+
   it("transferência depois da conferência: sai o que foi conferido + o aviso configurado, nunca a frase de \"sem fonte\" sozinha", async () => {
     const config = baseConfig({ fallback: { noSource: { message: "Isso eu te confirmo aqui, tá?" } } } as unknown as Partial<V2AgentConfig>);
     mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
@@ -3532,7 +3597,7 @@ describe("processV2Turn — decisões sem cobertura", () => {
       anyClose: actions.some((a) => a.type === "close_conversation"),
     }));
     mocks.sendText.mockResolvedValue({ sent: true });
-    mocks.simpleHandoff.mockResolvedValue(undefined);
+    mocks.simpleHandoff.mockResolvedValue({ ok: true });
     mocks.upsertState.mockResolvedValue(undefined);
     mocks.logTurn.mockResolvedValue(undefined);
     mocks.attendanceEnabled.mockResolvedValue(true);
@@ -4279,7 +4344,7 @@ describe("linhagem do turno (E1.1)", () => {
     mocks.mapBridgeVars.mockReturnValue({});
     mocks.executeActions.mockResolvedValue({ results: [], anyHandoff: false, anyClose: false });
     mocks.sendText.mockResolvedValue({ sent: true });
-    mocks.simpleHandoff.mockResolvedValue(undefined);
+    mocks.simpleHandoff.mockResolvedValue({ ok: true });
     mocks.upsertState.mockResolvedValue(undefined);
     mocks.attendanceEnabled.mockResolvedValue(true);
     mocks.findInherited.mockResolvedValue(null);
@@ -4442,7 +4507,7 @@ describe("registro de decisão (E1.4)", () => {
     mocks.mapBridgeVars.mockReturnValue({});
     mocks.executeActions.mockImplementation(async (actions: Array<{ type: string }>) => ({ results: actions.map((a) => ({ action: a, ok: true })), anyHandoff: false, anyClose: false }));
     mocks.sendText.mockResolvedValue({ sent: true });
-    mocks.simpleHandoff.mockResolvedValue(undefined);
+    mocks.simpleHandoff.mockResolvedValue({ ok: true });
     mocks.upsertState.mockResolvedValue(undefined);
     mocks.attendanceEnabled.mockResolvedValue(true);
     mocks.findInherited.mockResolvedValue(null);

@@ -147,6 +147,19 @@ describe("relatório de ações", () => {
   });
 });
 
+describe("transferência que falhou", () => {
+  it("aparece como handoff 'failed' e o aviso não vira 'reply ok'", () => {
+    const ev = eventsFromRows(
+      [row({ reply: "Vou te transferir.", handoff: false, error: "handoff_failed", prompt: "rule", executedActions: [{ action: { type: "handoff" }, ok: false, error: "handoff_failed" }] }) as never],
+      config,
+      names,
+    );
+    expect(ev.map((e) => [e.type, e.status])).toEqual([["handoff", "failed"]]);
+    expect(ev[0]!.detail).toContain("transferência falhou");
+    expect(ev.some((e) => e.type === "reply")).toBe(false);
+  });
+});
+
 describe("turno ignorado gravado como código", () => {
   it.each(["engine_agent_inactive", "engine_phone_not_allowed", "engine_config_invalid", "Agent inactive"])("pula %s", (error) => {
     expect(eventsFromRows([row({ error }) as never], config, names)).toEqual([]);

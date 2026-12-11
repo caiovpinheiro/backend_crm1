@@ -26,6 +26,9 @@ export type V2ConversationStateRow = {
   identificationAttempts: number;
   counters: Record<string, unknown>;
   collectedVariables?: Record<string, unknown> | null;
+  handoffAt?: Date | null;
+  handoffSlaDueAt?: Date | null;
+  handoffSlaAlertedAt?: Date | null;
   updatedAt?: Date;
 };
 
@@ -59,6 +62,8 @@ export async function upsertV2ConversationState(args: {
   identificationAttempts?: number;
   counters?: V2Counters;
   collectedVariables?: Record<string, unknown>;
+  /** Transferência que chegou à equipe com `handoff.slaAlert` ligado: arma o prazo do aviso. */
+  handoffSla?: { minutes: number };
 }): Promise<V2ConversationStateRow> {
   const existing = await getV2ConversationState(args.conversationId);
   const data: Record<string, unknown> = {
@@ -80,6 +85,14 @@ export async function upsertV2ConversationState(args: {
     counters: args.counters ? (args.counters as unknown as Record<string, unknown>) : existing?.counters ?? {},
     collectedVariables: args.collectedVariables ?? existing?.collectedVariables ?? {},
   };
+  if (args.handoffSla) {
+    const now = new Date();
+    data.handoffAt = now;
+    // Um aviso por conversa: depois de reservado/enviado, uma nova transferência não rearma.
+    data.handoffSlaDueAt = existing?.handoffSlaAlertedAt
+      ? existing.handoffSlaDueAt ?? null
+      : new Date(now.getTime() + args.handoffSla.minutes * 60_000);
+  }
 
   if (existing) {
     const updated = await (prisma as unknown as {

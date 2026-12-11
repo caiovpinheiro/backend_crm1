@@ -629,8 +629,8 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
           } else if (theme?.idle?.onTimeout === "handoff") {
             // Fim do prazo neste assunto: transfere para o destino dele (ou o
             // padrão do agente), com a mensagem configurada, tabulação e resumo.
-            const [{ applyV2Tabulation }, { writeV2Summary }, { simpleHandoff }, { handoffRoutingOptions }, { upsertV2ConversationState }, { outsideHoursNote }] = await Promise.all([
-              import("./tabulation"), import("./summary"), import("./handoff"), import("./handoff-options"), import("./state"), import("./rules"),
+            const [{ applyV2Tabulation }, { writeV2Summary }, { simpleHandoff }, { handoffRoutingOptions }, { upsertV2ConversationState }, { outsideHoursNote }, { handoffTurnRecord, handoffSlaMinutes, HANDOFF_FAILED }] = await Promise.all([
+              import("./tabulation"), import("./summary"), import("./handoff"), import("./handoff-options"), import("./state"), import("./rules"), import("./handoff-outcome"),
             ]);
             const destination = theme.handoffDestination?.type ? theme.handoffDestination : config.handoff.defaultDestination;
             traceStep("inatividade", `Cliente sem responder há ${inactivity?.closeAfter} min no assunto "${theme.name}" → transfere (${destination.type}${destination.id ? ` ${destination.id}` : ""})`);
@@ -654,13 +654,16 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
               organizationId: row.organization_id, conversationId: row.conversation_id, contactId: row.contact_id,
               agentId: row.agent_config_id, config, moment: "transfer", reason: "inactivity", tabulation,
             });
-            await simpleHandoff({
+            const outcome = await simpleHandoff({
               conversationId: row.conversation_id, contactId: row.contact_id, dealId: row.deal_id ?? undefined,
               destination, ...handoffRoutingOptions(config, destination), moveToStageId: config.handoff?.moveToStageId,
             });
+            const rec = handoffTurnRecord(outcome);
+            const slaMinutes = handoffSlaMinutes(config, destination, outcome);
             await upsertV2ConversationState({
               organizationId: row.organization_id, conversationId: row.conversation_id, agentId: row.agent_config_id,
-              owner: "pessoa", ...(row.theme_id ? { themeId: row.theme_id } : {}),
+              owner: rec.owner, ...(row.theme_id ? { themeId: row.theme_id } : {}),
+              ...(slaMinutes ? { handoffSla: { minutes: slaMinutes } } : {}),
             });
             transferred++;
             await logV2Turn({
@@ -671,13 +674,14 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
               crmContext: { contact: null, deals: [], selectedDeal: null, fields: { contact: [], deal: [] } },
               prompt: "inactivity",
               ...(reply ? { reply } : {}),
-              executedActions: [{ action: { type: "handoff", destination }, ok: true }],
+              executedActions: [rec.ok ? { action: { type: "handoff", destination }, ok: true } : { action: { type: "handoff", destination }, ok: false, error: HANDOFF_FAILED }],
               discardedActions: [],
-              handoff: true,
+              handoff: rec.handoff,
+              ...(rec.error ? { error: rec.error } : {}),
               latencyMs: 0,
               inputTokens: 0,
               outputTokens: 0,
-              owner: "pessoa",
+              owner: rec.owner,
               stage: "active",
             });
             return;

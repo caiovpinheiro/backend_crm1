@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   executeRaw: vi.fn(async (..._args: unknown[]) => 1),
   apiKey: vi.fn(async (_id: string): Promise<string | null> => "chave"),
   generate: vi.fn(async (_args: Record<string, unknown>) => ({ text: "" })),
-  handoff: vi.fn(async (_args: Record<string, unknown>) => undefined),
+  handoff: vi.fn(async (_args: Record<string, unknown>): Promise<unknown> => ({ ok: true })),
   tabulation: vi.fn(async (_args: Record<string, unknown>): Promise<string | null> => "tab-1"),
   summary: vi.fn(async (_args: Record<string, unknown>): Promise<string | null> => null),
   upsertState: vi.fn(async (_args: Record<string, unknown>) => ({})),
@@ -136,6 +136,20 @@ describe("passada de inatividade", () => {
       expect(mocks.summary).toHaveBeenCalledWith(expect.objectContaining({ moment: "transfer", tabulation: "tab-1" }));
       expect(mocks.closeState).not.toHaveBeenCalled();
       expect(mocks.logTurn).toHaveBeenCalledWith(expect.objectContaining({ prompt: "inactivity", handoff: true }));
+    });
+
+    it("transferência do fim do prazo que falha: registro sem ok falso, erro handoff_failed, dono pessoa (fila)", async () => {
+      mocks.queryRaw.mockResolvedValue([row({
+        simple_config: config, theme_id: "t-saida",
+        last_out_content: "Ainda está por aí? Me conta o motivo para eu seguir.",
+        last_out_at: minutesAgo(25), last_inbound_at: minutesAgo(36),
+        idle_follow_up: { anchorAt: minutesAgo(35).toISOString(), sent: 1, lastAt: minutesAgo(25).toISOString(), kind: "question" },
+      })]);
+      mocks.handoff.mockResolvedValueOnce({ ok: false, error: "handoff_failed", queued: true, keptWithAi: false });
+      await processIdleV2(NOW);
+      const turn = mocks.logTurn.mock.calls.map((c) => c[0] as { prompt: string; executedActions: unknown[] }).find((a) => a.prompt === "inactivity");
+      expect(turn).toMatchObject({ handoff: false, error: "handoff_failed", owner: "pessoa" });
+      expect(turn?.executedActions[0]).toMatchObject({ ok: false, error: "handoff_failed" });
     });
 
     it("assunto sem regra própria: vale a do agente (encerra)", async () => {

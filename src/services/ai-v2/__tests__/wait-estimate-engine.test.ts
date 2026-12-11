@@ -241,7 +241,7 @@ describe("previsão de espera no motor", () => {
     mocks.getState.mockResolvedValue(makeState("active"));
     mocks.executeActions.mockResolvedValue({ results: [], anyHandoff: false, anyClose: false });
     mocks.sendText.mockResolvedValue({ sent: true });
-    mocks.simpleHandoff.mockResolvedValue(undefined);
+    mocks.simpleHandoff.mockResolvedValue({ ok: true });
     mocks.upsertState.mockResolvedValue(undefined);
     mocks.logTurn.mockResolvedValue(undefined);
     mocks.attendanceEnabled.mockResolvedValue(true);

@@ -11,7 +11,7 @@ import { noteV2Fact, peekV2Fact } from "./trace";
 export const TURN_ERROR_FACT = "turnError";
 
 const TOOL_NAME_RE = /^[a-z][a-z0-9_]{0,39}$/;
-const CODE_RE = /^(llm_timeout|llm_error|kb_error|send_failed|limit_tokens|limit_turns|limit_tools|media_failed|turn_resumed|engine_[a-z_]{1,40}|tool_error:[a-z][a-z0-9_]{0,39})$/;
+const CODE_RE = /^(llm_timeout|llm_error|kb_error|send_failed|handoff_failed|limit_tokens|limit_turns|limit_tools|media_failed|turn_resumed|engine_[a-z_]{1,40}|tool_error:[a-z][a-z0-9_]{0,39})$/;
 
 /** Códigos de limite: o motor parou de propósito, não houve defeito. */
 export function isLimitTurnError(code: string | null | undefined): boolean {

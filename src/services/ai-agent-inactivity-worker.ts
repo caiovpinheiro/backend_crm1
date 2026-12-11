@@ -146,6 +146,16 @@ async function tickRest(now: Date): Promise<void> {
     log.warn({ err: err instanceof Error ? err.message : err }, "[ai-inactivity] enqueue stuck-inbound falhou");
   }
 
+  // Alerta de prazo da transferência (opcional, desligado por padrão): sem conversa armada,
+  // a passada faz UMA leitura e sai. Sem sobreposição: o tick seguinte é pulado se esta ainda roda.
+  if (process.env.AI_V2_HANDOFF_SLA_WORKER !== "0") {
+    await import("@/services/ai-v2/handoff-sla-worker")
+      .then(({ runHandoffSlaGuarded }) => runHandoffSlaGuarded(now))
+      .catch((err) =>
+        log.warn({ err: err instanceof Error ? err.message : err }, "[ai-inactivity] alerta de prazo da transferência falhou"),
+      );
+  }
+
   // Pesquisa de satisfação (CSAT): roda DEPOIS da rede de inbound parado (um atraso dela não pode atrasar a
   // distribuição) e com orçamento de tempo próprio; desligada por padrão (chave de org
   // `csat.config` ausente). Sem org ligada, a passada faz UMA leitura e sai.

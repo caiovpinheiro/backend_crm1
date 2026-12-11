@@ -44,7 +44,7 @@ vi.mock("@/lib/webhook-context", () => ({ withSystemContext: async (_o: string, 
 vi.mock("../actions", () => ({ sendV2TextMessage: mocks.send, v2HumanBehavior: () => ({ simulateTyping: false }) }));
 vi.mock("../engine", () => ({ closeState: mocks.closeState }));
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
-vi.mock("../handoff", () => ({ simpleHandoff: async () => undefined, leadsHandoffOption: () => undefined }));
+vi.mock("../handoff", () => ({ simpleHandoff: async () => ({ ok: true }), leadsHandoffOption: () => undefined }));
 vi.mock("../tabulation", () => ({ applyV2Tabulation: async () => null }));
 vi.mock("../summary", () => ({ writeV2Summary: async () => null }));
 vi.mock("../state", () => ({ upsertV2ConversationState: async () => ({}) }));

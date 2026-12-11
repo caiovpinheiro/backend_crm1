@@ -38,7 +38,7 @@ const mocks = vi.hoisted(() => ({
   notifyStage: vi.fn(async () => undefined),
   sendFollowUpMedia: vi.fn(async (_args: Record<string, unknown>) => 1),
   publishNewMessage: vi.fn(),
-  simpleHandoff: vi.fn(async (_args?: unknown): Promise<undefined> => undefined),
+  simpleHandoff: vi.fn(async (_args?: unknown): Promise<{ ok: true }> => ({ ok: true })),
   touchLastMessage: vi.fn(async () => undefined),
 }));
 
