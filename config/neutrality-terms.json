@@ -311,7 +311,7 @@
     {
       "arquivo": "src/services/ai-v2/no-source.ts",
       "termo": "consultor",
-      "max": 3,
+      "max": 6,
       "justificativa": "Palavras-chave/expressoes de reconhecimento de linguagem natural (pedido de humano, fala de transferencia) com 'consultor' fixo. Migrar para sinonimos configuraveis do papel humano; nao e identificador tecnico.",
       "prazo": "2027-08-31"
     },
