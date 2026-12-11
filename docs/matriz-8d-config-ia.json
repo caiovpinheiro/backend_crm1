@@ -9,8 +9,8 @@
  },
  "resumo": {
   "config": {
-   "valores": 473,
-   "vivo": 423,
+   "valores": 474,
+   "vivo": 424,
    "morto": 46,
    "parcial": 4
   },
@@ -318,6 +318,7 @@
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-store.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -373,6 +374,7 @@
     "src/services/ai/__tests__/automation-precedence.test.ts",
     "src/services/ai/__tests__/llm-retry.test.ts",
     "src/services/ai/__tests__/provider-retry.test.ts",
+    "src/services/ai/__tests__/send-agent-media-wait.test.ts",
     "src/services/ai/__tests__/send-agent-media.test.ts",
     "src/services/ai/__tests__/send-agent-message-meta-guard.test.ts",
     "src/services/ai/__tests__/send-agent-message-near-duplicate.test.ts",
@@ -484,7 +486,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:633,1113 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:633,1116 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -527,7 +529,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:634,1114 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:634,1117 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -649,7 +651,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:635,751,1115 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:635,751,1118 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -696,7 +698,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:636,1116 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:636,1119 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -764,6 +766,7 @@
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-store.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -804,7 +807,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:637,1117 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:637,1120 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -862,7 +865,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:638,1120 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:638,1123 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -938,7 +941,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:316,639,1121 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:316,639,1124 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1122,7 +1125,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:640,1122 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:640,1125 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1185,7 +1188,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:641,1123 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:641,1126 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1519,7 +1522,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:642,1128 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:642,1131 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1919,7 +1922,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:646,1134 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:646,1137 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2090,7 +2093,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:505,1135 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:505,1138 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2139,7 +2142,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:506,1136 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:506,1139 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2167,7 +2170,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:507,1137 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:507,1140 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2198,7 +2201,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:508,1138 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:508,1141 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2254,7 +2257,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:510,613,1339 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:510,613,1342 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2424,7 +2427,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:647,1140 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:647,1143 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2699,7 +2702,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:183,1205,1217 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:183,1208,1220 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2756,7 +2759,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:184,497,1206 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:184,497,1209 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2794,7 +2797,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:185,609,1207 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:185,609,1210 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2830,7 +2833,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:186,740,1208 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:186,740,1211 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2862,7 +2865,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:187,741,1209 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:187,741,1212 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2896,7 +2899,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:188,610,1342 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:188,610,1345 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2924,7 +2927,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:189,611,1343 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:189,611,1346 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2961,7 +2964,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:190,713,1210 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:190,713,1213 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3025,7 +3028,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:40,192,1181 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:40,192,1184 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -3052,7 +3055,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:41,193,1182 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:41,193,1185 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -3077,7 +3080,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:42,194,1183 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:42,194,1186 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -3102,7 +3105,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:43,195,1184 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:43,195,1187 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -3127,7 +3130,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:44,196,1185 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:44,196,1188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -3152,7 +3155,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:45,197,1186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:45,197,1189 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -3186,7 +3189,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:46,198,1187 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:46,198,1190 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3377,7 +3380,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:201,1211,1223 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:201,1214,1226 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3425,7 +3428,6 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
-    "src/services/ai-v2/engine.ts",
     "src/services/ai-v2/inactivity.ts",
     "src/services/ai-v2/voice-delivery-reconcile.ts"
    ],
@@ -3445,7 +3447,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/engine.ts, src/services/ai-v2/inactivity.ts, src/services/ai-v2/voice-delivery-reconcile.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/inactivity.ts, src/services/ai-v2/voice-delivery-reconcile.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -3517,6 +3519,7 @@
    "testes": [
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
    ],
    "1_existencia": {
@@ -3545,6 +3548,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
    ],
    "1_existencia": {
@@ -3553,7 +3557,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine-params.test.ts, src/services/ai-v2/__tests__/inactivity.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine-params.test.ts, src/services/ai-v2/__tests__/inactivity-objective.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -3574,6 +3578,7 @@
    "testes": [
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
    ],
    "1_existencia": {
@@ -3828,7 +3833,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:210,834 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:210,837 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4053,6 +4058,7 @@
     "src/services/ai-v2/__tests__/handoff-golden-master.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -4178,7 +4184,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:212,838 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:212,841 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4242,6 +4248,7 @@
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -4274,7 +4281,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:648,1141 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:648,1144 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4364,6 +4371,7 @@
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/lost-deal-context.test.ts",
@@ -4466,6 +4474,7 @@
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -4530,7 +4539,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:263,1145 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:263,1148 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4582,6 +4591,7 @@
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -4650,7 +4660,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:267,1146 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:267,1149 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4862,6 +4872,7 @@
     "src/services/ai-v2/__tests__/grounding-sources.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -5031,6 +5042,7 @@
     "src/services/ai-v2/__tests__/grounding-sources.test.ts",
     "src/services/ai-v2/__tests__/grounding.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
@@ -5166,6 +5178,7 @@
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/harness.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
@@ -5386,6 +5399,7 @@
     "src/services/ai-v2/__tests__/handoff-sla-store.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-worker.test.ts",
     "src/services/ai-v2/__tests__/handoff.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -5430,7 +5444,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:649,1150 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:649,1153 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5511,7 +5525,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:650,706,1151 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:650,706,1154 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5565,6 +5579,7 @@
     "src/services/ai-v2/__tests__/handoff-readiness.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-store.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-worker.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/listen-extract.test.ts",
@@ -5643,7 +5658,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:652,708,1153 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:652,708,1156 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6921,7 +6936,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:710,1155 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:710,1158 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6979,6 +6994,7 @@
     "src/lib/mcp/mcp.integration.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -7073,7 +7089,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:531,1156 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:531,1159 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7294,7 +7310,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:540,1157 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:540,1160 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -7747,7 +7763,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:711,1159 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:711,1162 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7776,7 +7792,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:552,1160 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:552,1163 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7803,7 +7819,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:553,1161 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:553,1164 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7831,7 +7847,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:554,1162 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:554,1165 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7888,7 +7904,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:556,1163 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:556,1166 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8109,13 +8125,14 @@
     "src/services/ai-v2/__tests__/voice.test.ts",
     "src/services/ai-v2/__tests__/wait-estimate-engine.test.ts",
     "src/services/ai-v2/__tests__/wait-estimate-gaveta.test.ts",
+    "src/services/ai/__tests__/send-agent-media-wait.test.ts",
     "src/services/ai/__tests__/send-agent-media.test.ts",
     "src/services/db-retention.test.ts",
     "src/workers/baileys/__tests__/group-media.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:712,1165 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:712,1168 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8155,12 +8172,13 @@
     "src/services/ai-v2/__tests__/replay-import.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts",
+    "src/services/ai/__tests__/send-agent-media-wait.test.ts",
     "src/services/ai/__tests__/send-agent-media.test.ts",
     "src/workers/baileys/__tests__/group-media.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:573,1166 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:573,1169 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8330,7 +8348,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:574,1167 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:574,1170 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8489,7 +8507,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:575,1168 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:575,1171 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8625,7 +8643,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:576,1169 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:576,1172 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8706,7 +8724,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:190,713,1210 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:190,713,1213 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8770,7 +8788,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:40,192,1181 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:40,192,1184 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -8797,7 +8815,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:41,193,1182 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:41,193,1185 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -8822,7 +8840,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:42,194,1183 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:42,194,1186 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -8847,7 +8865,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:43,195,1184 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:43,195,1187 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -8872,7 +8890,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:44,196,1185 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:44,196,1188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -8897,7 +8915,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:45,197,1186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:45,197,1189 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -8931,7 +8949,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:46,198,1187 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:46,198,1190 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9111,7 +9129,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:714,1171 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:714,1174 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9275,7 +9293,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:715,1172 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:715,1175 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9516,7 +9534,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:455,618,1331 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:455,618,1334 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9689,7 +9707,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:600,1335,1348 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:600,1338,1351 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9736,7 +9754,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:602,1336,1349 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:602,1339,1352 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -9763,7 +9781,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:603,1337,1350 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:603,1340,1353 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9896,7 +9914,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:185,609,1207 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:185,609,1210 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -9921,7 +9939,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:188,610,1342 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:188,610,1345 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -9945,7 +9963,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:189,611,1343 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:189,611,1346 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -9973,7 +9991,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:612,1338,1351 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:612,1341,1354 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10001,7 +10019,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:510,613,1339 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:510,613,1342 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10024,7 +10042,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:614,1340,1353 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:614,1343,1356 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -10047,7 +10065,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:619,1359 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:619,1362 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -10070,7 +10088,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:620,1360 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:620,1363 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -10093,7 +10111,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:621,1361 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:621,1364 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -10169,7 +10187,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:717,1173 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:717,1176 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10217,6 +10235,7 @@
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/grounding-sources.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -10242,7 +10261,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:718,1174 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:718,1177 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10268,6 +10287,7 @@
     "src/services/ai-v2/__tests__/agenda-objective.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -10742,7 +10762,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:186,740,1208 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:186,740,1211 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10774,7 +10794,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:187,741,1209 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:187,741,1212 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10874,6 +10894,7 @@
    "testes": [
     "src/lib/audio-convert.test.ts",
     "src/lib/proactive-send-coverage.test.ts",
+    "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/publish-guard-static.test.ts",
     "src/services/ai-v2/__tests__/voice-reconcile.test.ts",
@@ -10904,6 +10925,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
    ],
@@ -10913,7 +10935,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/llm.test.ts, src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/llm.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -10937,6 +10959,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
    ],
@@ -10946,7 +10969,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/llm.test.ts, src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/llm.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -10966,6 +10989,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/publish-guard-static.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
    ],
@@ -10975,7 +10999,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/publish-guard-static.test.ts, src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/publish-guard-static.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -11002,16 +11026,17 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:635,751,1115 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:635,751,1118 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/llm.test.ts, src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/llm.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -11031,6 +11056,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/publish-guard-static.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
    ],
@@ -11040,7 +11066,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/publish-guard-static.test.ts, src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/publish-guard-static.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -11191,6 +11217,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
    ],
    "1_existencia": {
@@ -11199,7 +11226,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -11300,6 +11327,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
    ],
    "1_existencia": {
@@ -11308,7 +11336,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -11407,6 +11435,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
    ],
    "1_existencia": {
@@ -11415,11 +11444,38 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
     "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/engine.ts, src/services/ai-v2/voice.ts). Estático: o ramo exato não é provado."
+   }
+  },
+  {
+   "escopo": "config",
+   "campo": "voice.deliveryGuard",
+   "tipo": "valor",
+   "situacao": "vivo",
+   "leitores": [
+    "src/services/ai-v2/engine.ts"
+   ],
+   "papeis": [
+    "decisao"
+   ],
+   "testes": [
+    "src/services/ai-v2/__tests__/engine.test.ts"
+   ],
+   "1_existencia": {
+    "status": "Sim",
+    "evidencia": "Schema zod: config.ts:777 (linhas candidatas por nome do campo)."
+   },
+   "2_implementacao": {
+    "status": "Sim",
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
+   },
+   "5_influencia": {
+    "status": "Sim",
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/engine.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -11444,7 +11500,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:777 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:780 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11486,7 +11542,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:779 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:782 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11515,7 +11571,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:780 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:783 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11546,7 +11602,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:781 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:784 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11574,7 +11630,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:783 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:786 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -11604,7 +11660,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:784 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:787 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11634,7 +11690,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:787 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:790 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11704,7 +11760,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:798,825 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:801,828 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11770,7 +11826,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:800 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:803 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11801,7 +11857,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:801 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:804 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11831,7 +11887,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:802 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:805 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11890,7 +11946,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:804 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:807 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11926,7 +11982,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:808 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:811 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11963,7 +12019,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:812 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:815 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -12111,7 +12167,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:329,412,823 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:329,412,826 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -12147,7 +12203,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:330,413,824 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:330,413,827 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -12196,7 +12252,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:798,825 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:801,828 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -12223,7 +12279,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:831 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:834 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -12328,7 +12384,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:832 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:835 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -12482,6 +12538,7 @@
     "src/jobs/leads/bulk-mark-status.job.test.ts",
     "src/jobs/leads/bulk-move-stage.job.test.ts",
     "src/jobs/whatsapp/__tests__/meta-attach-media-id.test.ts",
+    "src/jobs/whatsapp/__tests__/meta-attach-voice-cancel.test.ts",
     "src/lib/__tests__/auth-helpers.test.ts",
     "src/lib/__tests__/conversation-last-message.test.ts",
     "src/lib/__tests__/outbound-status-signal.test.ts",
@@ -12563,6 +12620,7 @@
     "src/services/ai-v2/__tests__/handoff-readiness.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-store.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-worker.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/listen.test.ts",
@@ -12599,6 +12657,7 @@
     "src/services/ai/__tests__/automation-precedence.test.ts",
     "src/services/ai/__tests__/llm-retry.test.ts",
     "src/services/ai/__tests__/provider-retry.test.ts",
+    "src/services/ai/__tests__/send-agent-media-wait.test.ts",
     "src/services/ai/__tests__/send-agent-media.test.ts",
     "src/services/ai/__tests__/send-agent-message-meta-guard.test.ts",
     "src/services/ai/__tests__/send-agent-message-near-duplicate.test.ts",
@@ -13081,6 +13140,7 @@
     "src/services/ai-v2/__tests__/handoff-golden-master.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-store.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-worker.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/inbound-skip.test.ts",
@@ -13237,7 +13297,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:833 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:836 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13412,7 +13472,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:210,834 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:210,837 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13635,6 +13695,7 @@
     "src/services/ai-v2/__tests__/handoff-golden-master.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -13759,7 +13820,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:836 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:839 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -13787,7 +13848,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:212,838 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:212,841 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13823,7 +13884,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:841 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:844 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13851,7 +13912,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:845 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:848 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13876,7 +13937,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:848 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:851 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -13903,7 +13964,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:851 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:854 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13933,7 +13994,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:855 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:858 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13968,7 +14029,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:860 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:863 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -13998,7 +14059,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:861 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:864 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14027,7 +14088,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:862 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:865 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14055,7 +14116,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:865 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:868 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -14143,7 +14204,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:872 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:875 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14171,7 +14232,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:874 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:877 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14199,7 +14260,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:880 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:883 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14228,7 +14289,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:886 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:889 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14255,7 +14316,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:888 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:891 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14282,7 +14343,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:889 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:892 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14309,7 +14370,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:890 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:893 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14338,7 +14399,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:898 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:901 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14367,7 +14428,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:899 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:902 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14395,7 +14456,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:900 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:903 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14426,7 +14487,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:901 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:904 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14844,7 +14905,6 @@
    "tipo": "agregado",
    "situacao": "vivo",
    "leitores": [
-    "src/services/ai-v2/engine.ts",
     "src/services/ai-v2/inactivity.ts",
     "src/services/ai-v2/voice-delivery-reconcile.ts"
    ],
@@ -14862,6 +14922,7 @@
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -14876,7 +14937,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:902 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:905 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14884,7 +14945,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/engine.ts, src/services/ai-v2/inactivity.ts, src/services/ai-v2/voice-delivery-reconcile.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/inactivity.ts, src/services/ai-v2/voice-delivery-reconcile.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -14904,6 +14965,7 @@
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -14937,6 +14999,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -14948,7 +15011,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine-params.test.ts, src/services/ai-v2/__tests__/inactivity-opt-out.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine-params.test.ts, src/services/ai-v2/__tests__/inactivity-objective.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -14997,6 +15060,7 @@
    "testes": [
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -15102,7 +15166,6 @@
    "leitores": [
     "src/services/ai-v2/agenda-worker.ts",
     "src/services/ai-v2/agenda.ts",
-    "src/services/ai-v2/engine.ts",
     "src/services/ai-v2/inactivity.ts"
    ],
    "papeis": [
@@ -15121,7 +15184,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/agenda.ts, src/services/ai-v2/engine.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/agenda.ts, src/services/ai-v2/inactivity.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -15163,6 +15226,7 @@
    "testes": [
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
    ],
    "1_existencia": {
@@ -15192,6 +15256,7 @@
    "testes": [
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
    ],
    "1_existencia": {
@@ -15220,6 +15285,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
    ],
    "1_existencia": {
@@ -15228,7 +15294,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine-params.test.ts, src/services/ai-v2/__tests__/inactivity.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine-params.test.ts, src/services/ai-v2/__tests__/inactivity-objective.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -15249,6 +15315,7 @@
    "testes": [
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
    ],
    "1_existencia": {
@@ -15326,7 +15393,6 @@
    "situacao": "vivo",
    "leitores": [
     "src/services/ai-v2/agenda-worker.ts",
-    "src/services/ai-v2/engine.ts",
     "src/services/ai-v2/inactivity.ts",
     "src/services/ai-v2/objective-decisions.ts",
     "src/services/ai-v2/voice-delivery-reconcile.ts"
@@ -15335,6 +15401,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -15343,11 +15410,11 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/inactivity-objective.test.ts, src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/engine.ts, src/services/ai-v2/inactivity.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/inactivity.ts, src/services/ai-v2/objective-decisions.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -15379,7 +15446,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:903 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:906 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15438,7 +15505,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:328,411,923 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:328,411,926 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15467,7 +15534,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:329,412,823 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:329,412,826 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15496,7 +15563,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:330,413,824 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:330,413,827 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15656,7 +15723,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:316,639,1121 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:316,639,1124 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15847,7 +15914,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:904 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:907 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16023,7 +16090,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:905 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:908 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16187,7 +16254,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:455,618,1331 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:455,618,1334 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16250,6 +16317,7 @@
    "testes": [
     "src/services/ai-v2/__tests__/agenda-objective.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
+    "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/harness.ts"
    ],
@@ -16438,7 +16506,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:316,639,1121 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:316,639,1124 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16737,15 +16805,17 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/agenda-objective.test.ts",
+    "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:906 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:909 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16768,6 +16838,8 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/agenda-objective.test.ts",
+    "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -16776,7 +16848,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16796,6 +16868,8 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/agenda-objective.test.ts",
+    "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -16804,7 +16878,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16824,6 +16898,8 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/agenda-objective.test.ts",
+    "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -16832,7 +16908,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16852,6 +16928,8 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/agenda-objective.test.ts",
+    "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -16860,7 +16938,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16896,6 +16974,7 @@
     "src/services/ai-v2/__tests__/agenda-objective.test.ts",
     "src/services/ai-v2/__tests__/decision-record.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -16931,6 +17010,7 @@
     "src/services/ai-v2/__tests__/agenda-objective.test.ts",
     "src/services/ai-v2/__tests__/decision-record.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -16962,6 +17042,7 @@
     "src/lib/mcp/mcp.integration.test.ts",
     "src/lib/webchat/s2s/__tests__/ingress.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -17044,6 +17125,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -17052,7 +17134,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -17072,6 +17154,8 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/agenda-objective.test.ts",
+    "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -17080,7 +17164,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -17100,6 +17184,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/agenda-objective.test.ts",
+    "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -17108,7 +17193,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -17127,6 +17212,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -17135,7 +17221,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -17227,6 +17313,7 @@
     "src/services/ai-v2/__tests__/agenda-objective.test.ts",
     "src/services/ai-v2/__tests__/decision-record.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -17262,6 +17349,7 @@
     "src/services/ai-v2/__tests__/agenda-objective.test.ts",
     "src/services/ai-v2/__tests__/decision-record.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -17293,6 +17381,7 @@
     "src/lib/mcp/mcp.integration.test.ts",
     "src/lib/webchat/s2s/__tests__/ingress.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -17375,6 +17464,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -17383,7 +17473,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -17487,6 +17577,8 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/agenda-objective.test.ts",
+    "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -17495,7 +17587,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -17726,6 +17818,8 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/agenda-objective.test.ts",
+    "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -17734,7 +17828,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -17782,7 +17876,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:328,411,923 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:328,411,926 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -17809,7 +17903,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:329,412,823 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:329,412,826 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -17836,7 +17930,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:330,413,824 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:330,413,827 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -17860,6 +17954,8 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/agenda-objective.test.ts",
+    "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -17868,7 +17964,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -17887,6 +17983,8 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -17895,7 +17993,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/inactivity-objective.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -17914,6 +18012,8 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -17922,7 +18022,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/inactivity-objective.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -17941,6 +18041,8 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -17949,7 +18051,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/inactivity-objective.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -17970,6 +18072,8 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/agenda-objective.test.ts",
+    "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
    "1_existencia": {
@@ -17978,7 +18082,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -18011,6 +18115,7 @@
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -18026,7 +18131,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:907 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:910 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18052,6 +18157,7 @@
     "src/lib/mcp/mcp-conversations.integration.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -18223,6 +18329,7 @@
    "papeis": [],
    "testes": [
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/harness.ts",
     "src/services/coverage/shadow/shadow-scan.test.ts"
@@ -18318,7 +18425,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:184,497,1206 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:184,497,1209 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18345,7 +18452,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:908 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:911 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18399,7 +18506,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:909 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:912 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18457,7 +18564,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:910 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:913 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18912,7 +19019,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:912 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:915 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -19610,7 +19717,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:916 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:919 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -19703,7 +19810,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:919 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:922 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -19744,7 +19851,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:920 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:923 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -19784,7 +19891,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:328,411,923 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:328,411,926 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -19824,7 +19931,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:329,412,823 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:329,412,826 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -19864,7 +19971,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:330,413,824 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:330,413,827 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -19895,7 +20002,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:930 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:933 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -19918,7 +20025,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:931 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:934 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -19947,7 +20054,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:933 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:936 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -19975,7 +20082,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:935 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:938 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -20059,7 +20166,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:800 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:803 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -20087,7 +20194,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:801 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:804 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -20352,6 +20459,7 @@
     "src/app/api/team-chat/rooms/[id]/attachments/route.test.ts",
     "src/app/api/whatsapp-groups/[id]/attachments/__tests__/route.test.ts",
     "src/jobs/whatsapp/__tests__/meta-attach-media-id.test.ts",
+    "src/jobs/whatsapp/__tests__/meta-attach-voice-cancel.test.ts",
     "src/lib/api-cost-limit.test.ts",
     "src/lib/overload-guard.test.ts",
     "src/lib/proactive-send-coverage.test.ts",
@@ -20377,6 +20485,7 @@
     "src/services/ai-v2/__tests__/rules-export.test.ts",
     "src/services/ai-v2/__tests__/unsupported-claim-policy.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts",
+    "src/services/ai/__tests__/send-agent-media-wait.test.ts",
     "src/services/ai/__tests__/send-agent-media.test.ts"
    ],
    "1_existencia": {
@@ -20409,6 +20518,7 @@
    "testes": [
     "src/lib/audio-convert.test.ts",
     "src/lib/proactive-send-coverage.test.ts",
+    "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/publish-guard-static.test.ts",
     "src/services/ai-v2/__tests__/voice-reconcile.test.ts",
@@ -20440,6 +20550,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
    ],
    "1_existencia": {
@@ -20448,7 +20559,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -20467,6 +20578,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
    ],
    "1_existencia": {
@@ -20475,7 +20587,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -20541,6 +20653,7 @@
     "src/services/ai-v2/__tests__/handoff-sla-store.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-worker.test.ts",
     "src/services/ai-v2/__tests__/handoff.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -20617,6 +20730,7 @@
     "src/services/ai-v2/__tests__/grounding-sources.test.ts",
     "src/services/ai-v2/__tests__/grounding.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/no-source-promete-equipe.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts",
@@ -20940,6 +21054,7 @@
     "src/services/ai-v2/__tests__/handoff-readiness-eligibility.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/inbound-skip.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
@@ -21058,6 +21173,7 @@
     "src/services/ai-v2/__tests__/grounding.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",

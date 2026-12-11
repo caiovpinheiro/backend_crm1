@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 473 | 423 | 46 | 4 | 0 |
+| Configuração (`normalizeV2Config`) | 474 | 424 | 46 | 4 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -140,7 +140,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `themes[].productPolicy.priceChannel` | vivo | Sim | Parcial | Sim | actions.ts, llm.ts +1 (decisao/prompt) |
 | config | `themes[].handoffDestination` | vivo | Sim | Sim | Sim | engine.ts, handoff-options.ts +3 (decisao/log) |
 | config | `themes[].directHandoff` | vivo | Sim | Sim | Sim | engine.ts, test-turn.ts +1 (decisao) |
-| config | `themes[].objectiveId` | vivo | Sim | Sim | Sim | engine.ts, inactivity.ts +1 (decisao) |
+| config | `themes[].objectiveId` | vivo | Sim | Sim | Sim | inactivity.ts, voice-delivery-reconcile.ts (decisao) |
 | config | `themes[].idle.followUps[].after` | vivo | Sim | Sim | Sim | inactivity.ts (decisao) |
 | config | `themes[].idle.followUps[].mode` | vivo | Sim | Sim | Sim | inactivity.ts (decisao) |
 | config | `themes[].idle.followUps[].message` | vivo | Sim | Sim | Sim | inactivity.ts (decisao) |
@@ -339,6 +339,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `voice.maxChars` | vivo | Sim | Sim | Sim | voice.ts (decisao) |
 | config | `voice.maxPerConversation` | vivo | Sim | Parcial | Sim | voice.ts (decisao) |
 | config | `voice.dailyCharCap` | vivo | Sim | Sim | Sim | engine.ts, voice.ts (decisao) |
+| config | `voice.deliveryGuard` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
 | config | `responseLength` | vivo | Sim | Sim | Sim | diagnose.ts, llm.ts +1 (decisao/log/prompt) |
 | config | `privacy.greetingFirstNameOnly` | vivo | Sim | Sim | Sim | contact-privacy.ts (decisao) |
 | config | `privacy.contactPlaceholderNames` | vivo | Sim | Sim | Sim | agenda-worker.ts, context.ts +1 (decisao) |
@@ -414,14 +415,14 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `inactivity.closeAfter` | vivo | Sim | Sim | Sim | inactivity.ts (decisao) |
 | config | `inactivity.closeMessage` | vivo | Sim | Sim | Sim | inactivity.ts (decisao) |
 | config | `inactivity.lostDeal.enabled` | vivo | Sim | Parcial | Sim | inactivity.ts (decisao) |
-| config | `inactivity.lostDeal.stageId` | vivo | Sim | Sim | Sim | agenda-worker.ts, agenda.ts +2 (decisao) |
+| config | `inactivity.lostDeal.stageId` | vivo | Sim | Sim | Sim | agenda-worker.ts, agenda.ts +1 (decisao) |
 | config | `inactivity.lostDeal.reasonId` | vivo | Sim | Parcial | Sim | inactivity.ts (decisao) |
 | config | `inactivity.followUps[].after` | vivo | Sim | Sim | Sim | inactivity.ts (decisao) |
 | config | `inactivity.followUps[].mode` | vivo | Sim | Sim | Sim | inactivity.ts (decisao) |
 | config | `inactivity.followUps[].message` | vivo | Sim | Sim | Sim | inactivity.ts (decisao) |
 | config | `inactivity.followUps[].procedureMessage` | vivo | Sim | Sim | Sim | inactivity.ts (decisao) |
 | config | `inactivity.followUps[].questionMessage` | vivo | Sim | Sim | Sim | inactivity.ts (decisao) |
-| config | `inactivity.objectiveId` | vivo | Sim | Sim | Sim | agenda-worker.ts, engine.ts +3 (decisao) |
+| config | `inactivity.objectiveId` | vivo | Sim | Sim | Sim | agenda-worker.ts, inactivity.ts +2 (decisao) |
 | config | `autoSend.sendWindow[].day` | vivo | Sim | Sim | Sim | action-policy.ts, agenda.ts +1 (decisao) |
 | config | `autoSend.sendWindow[].start` | vivo | Sim | Sim | Sim | action-policy.ts, agenda.ts +1 (decisao) |
 | config | `autoSend.sendWindow[].end` | vivo | Sim | Sim | Sim | action-policy.ts, agenda.ts +1 (decisao) |

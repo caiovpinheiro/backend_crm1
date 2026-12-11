@@ -8,23 +8,23 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 553 | 99 |
-| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 277 | 30 |
+| `src/` inteiro | 554 | 99 |
+| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 278 | 30 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
-| org_no_texto | 300 | 129 |
+| org_no_texto | 301 | 130 |
 | sem_org_no_texto | 133 | 84 |
 | catalogo_ou_ddl | 120 | 64 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 553 |
+| cru | 554 |
 
 | Método | Chamadas |
 |---|---|
 | $queryRaw | 174 |
-| $queryRawUnsafe | 170 |
+| $queryRawUnsafe | 171 |
 | $executeRawUnsafe | 169 |
 | $executeRaw | 40 |
 
@@ -85,6 +85,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai-v2/agents.ts` | `publishV2AgentVersion` | cru | `ai_agent_configs` | trava a linha do agente filtrando por id e "organizationId" (parâmetros $1 e $2). |
 | `src/services/ai-v2/decision-report.ts` | `getDecisionReport` | cru | `ai_simple_turn_logs` | chaves de decisão e de versão do log de turno de um agente, organização como parâmetro ligado ($1), sem texto |
 | `src/services/ai-v2/inactivity.ts` | `idlePresendChanged` | cru | `conversations`, `messages` | relê só a data e o texto da última entrada da própria conversa (id da linha) para decidir; o texto não é registrado. |
+| `src/services/ai-v2/inactivity.ts` | `lastAutomationSince` | cru | `messages` | última mensagem de automação (robô sem agente) da conversa da linha, só a data; sem conteúdo. |
 | `src/services/ai-v2/inactivity.ts` | `markTextSent` | cru | `ai_simple_conversation_states` | marca textSent em counters.idleFollowUp por conversationId (id único da conversa), só se a reserva ainda for esta; params ligados. |
 | `src/services/ai-v2/inactivity.ts` | `releaseIdleReservation` | cru | `ai_simple_conversation_states` | devolve counters.idleFollowUp por conversationId (id único da conversa), só se a reserva ainda for esta; params ligados. |
 | `src/services/ai-v2/inactivity.ts` | `reserveIdleSend` | cru | `ai_simple_conversation_states` | UPDATE por conversationId (id único da conversa, vem do retrato da própria passada) só em counters.idleFollowUp; params ligados. |
@@ -172,7 +173,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai-v2/decision-report.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/ai-v2/ensure-schema.ts` | 18 | 0 | 0 | 18 | sim |
 | `src/services/ai-v2/feedback.ts` | 23 | 11 | 6 | 6 | sim |
-| `src/services/ai-v2/inactivity.ts` | 9 | 2 | 7 | 0 | sim |
+| `src/services/ai-v2/inactivity.ts` | 10 | 3 | 7 | 0 | sim |
 | `src/services/ai-v2/learn.ts` | 15 | 7 | 6 | 2 | sim |
 | `src/services/ai-v2/lineage-report.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/ai-v2/listen.ts` | 46 | 18 | 18 | 10 | sim |
