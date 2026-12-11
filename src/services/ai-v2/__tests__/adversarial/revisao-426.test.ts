@@ -387,7 +387,7 @@ describe("REV-07 mensagem intermediária já enviada antes da intervenção", ()
 
 describe("REV-N1 a mensagem que a própria IA envia não é resposta de pessoa", () => {
   it("N1 modelo do WhatsApp enviado no turno, gravado como o executor grava → o turno encerra normalmente", async () => {
-    const actual = executeSpy.getMockImplementation()!;
+    const actual = executeSpy.getMockImplementation()! as (a: unknown, c: unknown) => Promise<{ results: unknown[]; anyHandoff: boolean; anyClose: boolean }>;
     executeSpy.mockImplementation(async (actions: Array<{ type: string }>, ctx: unknown) => {
       const tpl = actions.filter((a) => a.type === "send_whatsapp_template");
       const rest = actions.filter((a) => a.type !== "send_whatsapp_template");
