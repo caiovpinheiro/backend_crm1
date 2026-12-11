@@ -901,7 +901,7 @@ export async function sendV2WhatsappTemplate(args: {
   const organizationId = getOrgIdOrNull() ?? (await resolveConversationOrganizationId(ctx.conversationId));
   const gate = await checkProactiveSend({ organizationId, origin });
   if (!gate.allowed) return { ok: false, error: PROACTIVE_SENDS_STOPPED_CODE };
-  return withProactiveSendScope(origin, () => sendV2WhatsappTemplateScoped(args, ctx, templateName, languageCode, bodyVariables), organizationId);
+  return withProactiveSendScope(origin, () => sendV2WhatsappTemplateScoped(args, ctx, templateName, languageCode, bodyVariables), organizationId, ctx.contactId);
 }
 
 async function sendV2WhatsappTemplateScoped(

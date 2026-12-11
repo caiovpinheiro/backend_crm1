@@ -330,6 +330,20 @@ describe("automação — opt-out gravado no contato", () => {
     }
   });
 
+  it("e-mail com 'Para' em variável: decide pelo endereço resolvido (interno passa; o do contato é barrado)", async () => {
+    optOut();
+    const internal = vi.fn(async () => ({ note: "enviado" }));
+    const vars = { vendedor: "vendas@empresa.test", cliente: "ana@cliente.test" };
+    expect(await runStepWithProactiveGuardWithContact(internal, { to: "{{vendedor}}", __variables: vars })).toEqual({ note: "enviado" });
+    expect(internal).toHaveBeenCalledTimes(1);
+    for (const to of ["{{cliente}}", "{{vendedor}}, {{cliente}}"]) {
+      const run = vi.fn(async () => ({}));
+      const r = await runStepWithProactiveGuardWithContact(run, { to, __variables: vars });
+      expect(run, to).not.toHaveBeenCalled();
+      expect(r).toMatchObject({ note: expect.stringContaining("CONTACT_OPTED_OUT") });
+    }
+  });
+
   it("gatilho de mensagem recebida (reativo) continua enviando: o cliente é atendido", async () => {
     optOut();
     const run = vi.fn(async () => ({ note: "enviado" }));

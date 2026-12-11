@@ -2721,16 +2721,19 @@ export const AUTOMATION_PROACTIVE_HOLD_MS = 5 * 60_000;
  */
 /**
  * `send_email` com "Para" literal e nenhum destinatário igual ao e-mail do
- * contato. "Para" vazio (= e-mail do contato) ou com variável `{{...}}` conta
- * como destino possível do contato (barra). Exportado para os testes.
+ * contato. "Para" vazio (= e-mail do contato) ou com variável `{{...}}` ainda
+ * não resolvida conta como destino possível do contato (barra). Com `resolvedTo`
+ * (variáveis já interpoladas) decide pelos endereços reais. Exportado para os testes.
  */
 export function isInternalAutomationEmail(
   origin: string,
   config: Record<string, unknown> | null | undefined,
   contactEmail: string | null | undefined,
+  /** "Para" já interpolado (variáveis resolvidas); sem ele usa o texto cru da configuração. */
+  resolvedTo?: string,
 ): boolean {
   if (origin !== "automation_email") return false;
-  const to = typeof config?.to === "string" ? config.to.trim() : "";
+  const to = (resolvedTo ?? (typeof config?.to === "string" ? config.to : "")).trim();
   if (!to || to.includes("{")) return false;
   const own = (contactEmail ?? "").trim().toLowerCase();
   return to
@@ -2765,7 +2768,13 @@ export async function runStepWithProactiveGuard(args: {
   // Falha de leitura retém o passo como o kill switch (nova tentativa em 5 min).
   // E-mail com "Para" fixo e interno (outro endereço que não o do contato) não é
   // proativo ao contato: não entra no opt-out nem leva o contato no escopo.
-  const optOutContactId = isInternalAutomationEmail(origin, args.config, args.rt.contact?.email) ? null : args.rt.contactId;
+  let resolvedTo: string | undefined;
+  const rawTo = origin === "automation_email" && typeof args.config?.to === "string" ? args.config.to.trim() : "";
+  if (rawTo.includes("{")) {
+    const vars = args.config?.["__variables"] as Record<string, unknown> | undefined;
+    resolvedTo = await interpolateMessageVariables(rawTo, args.rt, vars).catch(() => undefined);
+  }
+  const optOutContactId = isInternalAutomationEmail(origin, args.config, args.rt.contact?.email, resolvedTo) ? null : args.rt.contactId;
   const optOut = await checkContactProactiveOptOut({ organizationId, contactId: optOutContactId, origin });
   if (!optOut.allowed) {
     if (optOut.reason === "read_failed") {

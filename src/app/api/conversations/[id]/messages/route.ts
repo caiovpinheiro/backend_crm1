@@ -54,6 +54,11 @@ import {
 import { relabelFlowResponseContent } from "@/lib/meta-whatsapp/parse-flow-response";
 import { occurredAtWindow } from "@/lib/activity-events-window";
 import { getLogger } from "@/lib/logger";
+import { CONTACT_OPTED_OUT_CODE } from "@/lib/contact-optout";
+import {
+  checkContactProactiveOptOut,
+  PROACTIVE_SENDS_STOPPED_CODE,
+} from "@/lib/proactive-send-guard";
 import { notifyWebchatConversationStatus } from "@/lib/webchat/s2s/callback";
 import { recordConditionalResponse } from "@/lib/metrics";
 import {
@@ -1471,6 +1476,31 @@ export async function POST(request: Request, context: RouteContext) {
         ? b.messageType
         : "outgoing";
     const isPrivateNote = b.private === true || messageType === "note";
+
+    // Opt-out do contato: envio por token (API externa) é proativo. 409 com
+    // código próprio; falha de leitura = 423, como o kill switch.
+    if (authResult.viaToken && !isPrivateNote && conv.contactId) {
+      const optOut = await checkContactProactiveOptOut({
+        organizationId: authResult.user.organizationId,
+        contactId: conv.contactId,
+        origin: "api_external",
+      });
+      if (!optOut.allowed) {
+        if (optOut.reason === "read_failed") {
+          return NextResponse.json(
+            {
+              message: "Envios proativos estão parados nesta organização. Tente de novo depois.",
+              code: PROACTIVE_SENDS_STOPPED_CODE,
+            },
+            { status: 423 },
+          );
+        }
+        return NextResponse.json(
+          { message: "O contato pediu para não receber mensagens proativas.", code: CONTACT_OPTED_OUT_CODE },
+          { status: 409 },
+        );
+      }
+    }
 
     // Regra "reabrir = novo id": responder numa conversa ENCERRADA reabre
     // como NOVO ticket. A mensagem entra no ticket novo; o id antigo fica
