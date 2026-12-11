@@ -3185,6 +3185,9 @@ export async function callV2LLM(args: {
         r.output.actions = vault.restoreDeep(r.output.actions);
         r.output.reply = vault.display(r.output.reply);
       }
+      // As reescritas (repetição, eco, refazer, conferência) chamam o modelo de novo
+      // com o histórico marcado e trocam a resposta sem passar pela limpeza de attempt().
+      if (typeof r.output.reply === "string") r.output.reply = stripHistoryMarks(r.output.reply);
       return {
         ...r,
         toolCalls: [...prefetchCalls, ...(r.toolCalls ?? [])],

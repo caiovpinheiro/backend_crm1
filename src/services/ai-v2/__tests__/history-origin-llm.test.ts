@@ -118,4 +118,42 @@ describe("origem do histórico no provedor", () => {
     const { output } = await run("Combinado, fica por 100.");
     expect(output.reply).toBe("Combinado, fica por 100.");
   });
+  it("reescrita de repetição que copia a marca também sai sem ela", async () => {
+    const out = (reply: string) => ({ text: JSON.stringify({ reply, actions: [] }), inputTokens: 1, outputTokens: 1, toolCalls: [], steps: 1 });
+    mockGen.mockResolvedValueOnce(out("fecho por 100")).mockResolvedValue(out("[equipe] Combinado, sai por 100."));
+    const config = baseConfig();
+    const { output } = await runWithV2Trace(() =>
+      callV2LLM({
+        agentId: "agent-1", config,
+        context: { contact: null, deals: [], selectedDeal: null, fields: config.contextFields },
+        userMessage: "fecha?", stage: "active",
+        previousMessages: [
+          { role: "user", content: "quanto fica?" },
+          { role: "assistant", content: "fecho por 100", origin: "team" },
+        ],
+      }),
+    );
+    expect(mockGen.mock.calls.length).toBeGreaterThan(1);
+    expect(output.reply).toBe("Combinado, sai por 100.");
+  });
+
+  it("sem mensagem marcada, o system não ganha a nota e as messages seguem iguais", async () => {
+    mockGen.mockResolvedValue({ text: JSON.stringify({ reply: "Certo.", actions: [] }), inputTokens: 1, outputTokens: 1, toolCalls: [], steps: 1 });
+    const config = baseConfig();
+    const prev = [
+      { role: "user" as const, content: "quanto fica?" },
+      { role: "assistant" as const, content: "fecho por 100" },
+    ];
+    await runWithV2Trace(() =>
+      callV2LLM({
+        agentId: "agent-1", config,
+        context: { contact: null, deals: [], selectedDeal: null, fields: config.contextFields },
+        userMessage: "fecha?", stage: "active", previousMessages: prev,
+      }),
+    );
+    const call = mockGen.mock.calls[0][0];
+    expect(String(call.system)).not.toContain("# Origem das mensagens");
+    expect(JSON.stringify(call.messages)).not.toContain("[equipe]");
+    expect(call.messages.slice(0, 2)).toEqual(prev);
+  });
 });
