@@ -92,7 +92,7 @@ import { isAiAttendanceEnabled } from "@/services/ai/attendance-gate";
 import { ensureV2AgentSchema } from "./ensure-schema";
 import { checkV2CostCap } from "./cost-guard";
 import { getLogger } from "@/lib/logger";
-import { historyOriginOf, type HistoryOrigin } from "./history-origin";
+import { historyOriginOf, stripHistoryMarks, type HistoryOrigin } from "./history-origin";
 
 const log = getLogger("ai-v2.engine");
 
@@ -3223,7 +3223,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     };
     // "rewrite": o roteiro do modelo costuma copiar o texto escrito; a
     // reescrita dedicada à fala sai mais natural e é conferida do mesmo jeito.
-    let speech = config.voice?.speechFrom === "rewrite" ? "" : llmOutput.speech?.trim() || "";
+    let speech = config.voice?.speechFrom === "rewrite" ? "" : stripHistoryMarks(llmOutput.speech ?? "").trim();
     if (speech && !speechPasses(speech)) {
       traceStep("voz", "O roteiro falado trazia algo que não está na resposta conferida → refaz a partir da resposta");
       speech = "";

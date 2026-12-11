@@ -523,7 +523,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | llm | `flow` | vivo | Sim | Sim | Parcial | llm.ts (prompt) |
 | llm | `attachments` | vivo | Sim | Sim | Parcial | llm.ts (prompt) |
 | llm | `voice` | vivo | Sim | Sim | Sim | engine.ts, llm.ts +1 (decisao/prompt) |
-| llm | `speech` | vivo | Sim | Sim | Sim | engine.ts, test-turn.ts (decisao) |
+| llm | `speech` | vivo | Sim | Sim | Sim | engine.ts, llm.ts +1 (decisao/prompt) |
 | llm | `voiceConsent` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
 | llm | `handoff` | vivo | Sim | Sim | Sim | engine.ts, llm.ts +2 (decisao/prompt) |
 | llm | `concluded` | vivo | Sim | Sim | Sim | closure.ts, engine.ts +2 (decisao) |

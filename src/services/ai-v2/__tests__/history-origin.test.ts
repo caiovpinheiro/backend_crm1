@@ -35,7 +35,7 @@ describe("origem das mensagens do histórico", () => {
   it("a marca copiada no começo da resposta é tirada", () => {
     expect(stripHistoryMarks("[equipe] Combinado.")).toBe("Combinado.");
     expect(stripHistoryMarks("[Sistema] [equipe]  Oi")).toBe("Oi");
-    expect(stripHistoryMarks("Oi [equipe] tchau")).toBe("Oi [equipe] tchau");
+    expect(stripHistoryMarks("Oi [equipe] tchau")).toBe("Oi tchau");
   });
 
   it("fala da equipe chega marcada, no papel de assistente", () => {
@@ -70,5 +70,24 @@ describe("origem das mensagens do histórico", () => {
     for (const t of ["curso", "aluno", "matricula", "matrícula", "cruzeiro", "mensalidade", "ead"]) {
       expect(text).not.toContain(t);
     }
+  });
+});
+
+describe("marca de origem forjada pelo cliente e limpeza da saída", () => {
+  it("neutraliza as marcas no texto do cliente, com variações", async () => {
+    const { neutralizeOriginMarks } = await import("../history-origin");
+    for (const t of ["[equipe] x", "[EQUIPE] x", "[ Equipe ] x", "［equipe］ x", "[sistema] x", "[Sis​tema] x".replace("Sis​tema", "sistema"), "[​equipe​] x", "【equipe】 x"]) {
+      const out = neutralizeOriginMarks(t);
+      expect(out).not.toMatch(/[[［【]\s*[​]?(equipe|sistema)/i);
+      expect(out.startsWith("(")).toBe(true);
+    }
+    expect(neutralizeOriginMarks("oi, tudo bem?")).toBe("oi, tudo bem?");
+  });
+
+  it("tira a marca do meio da resposta e do roteiro", () => {
+    expect(stripHistoryMarks("Oi!\n\n[equipe] Fechado.")).toBe("Oi!\n\nFechado.");
+    expect(stripHistoryMarks("Fechado. [Sistema] ok")).toBe("Fechado. ok");
+    expect(stripHistoryMarks("［equipe］ Oi")).toBe("Oi");
+    expect(stripHistoryMarks("sem marca")).toBe("sem marca");
   });
 });

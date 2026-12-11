@@ -10852,6 +10852,7 @@
    "testes": [
     "src/lib/audio-convert.test.ts",
     "src/lib/proactive-send-coverage.test.ts",
+    "src/services/ai-v2/__tests__/history-origin-llm.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/publish-guard-static.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
@@ -10913,6 +10914,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/history-origin-llm.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
    ],
@@ -10922,7 +10924,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/llm.test.ts, src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/history-origin-llm.test.ts, src/services/ai-v2/__tests__/llm.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -10976,6 +10978,7 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/history-origin-llm.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
    ],
@@ -10985,7 +10988,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/llm.test.ts, src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/history-origin-llm.test.ts, src/services/ai-v2/__tests__/llm.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -19002,6 +19005,7 @@
    "testes": [
     "src/lib/audio-convert.test.ts",
     "src/lib/proactive-send-coverage.test.ts",
+    "src/services/ai-v2/__tests__/history-origin-llm.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/publish-guard-static.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
@@ -19026,12 +19030,15 @@
    "situacao": "vivo",
    "leitores": [
     "src/services/ai-v2/engine.ts",
+    "src/services/ai-v2/llm.ts",
     "src/services/ai-v2/test-turn.ts"
    ],
    "papeis": [
-    "decisao"
+    "decisao",
+    "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/history-origin-llm.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
    ],
    "1_existencia": {
@@ -19040,7 +19047,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/history-origin-llm.test.ts, src/services/ai-v2/__tests__/voice.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
