@@ -313,6 +313,8 @@ export async function rewriteKnowledgeQueries(args: {
   userMessage: string;
   previousMessages?: Array<{ role: "user" | "assistant"; content: string }>;
   materialTitles?: string[];
+  /** Corta a chamada ao modelo junto com o prazo da reformulação (sem cobrança até 60 s). */
+  timeoutMs?: number;
 }): Promise<string[]> {
   const recent = (args.previousMessages ?? []).slice(-4)
     .map((m) => `${m.role === "user" ? "Cliente" : "Atendente"}: ${m.content.slice(0, 300)}`)
@@ -336,6 +338,7 @@ export async function rewriteKnowledgeQueries(args: {
     temperature: 0,
     maxOutputTokens: 200,
     maxSteps: 1,
+    ...(args.timeoutMs ? { timeoutMs: args.timeoutMs } : {}),
   });
   const text = result.text.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
   let parsed: unknown;
@@ -486,6 +489,7 @@ async function prefetchKnowledge(args: {
       userMessage: args.userMessage,
       previousMessages: args.previousMessages,
       materialTitles: args.materialTitles,
+      timeoutMs: rewriteMs,
     }));
     rewriting.catch(() => undefined);
     // A frase original já achou um trecho forte: não espera a reformulação.

@@ -86,6 +86,14 @@ export function noteAuxDegraded(step: string, code: string, extra?: { timeoutMs?
   noteV2Fact(AUX_DEGRADED_FACT, [...list, { step, code, ...(extra?.timeoutMs ? { timeoutMs: extra.timeoutMs } : {}) }]);
 }
 
+/**
+ * Passo auxiliar que falhou e foi contornado: classifica a exceção (só o
+ * formato, nunca o texto) em llm_timeout/llm_error e anota o passo.
+ */
+export function noteAuxFailure(step: string, err: unknown, extra?: { timeoutMs?: number }): void {
+  noteAuxDegraded(step, classifyLlmError(err), extra);
+}
+
 export function peekTurnError(): string | undefined {
   const v = peekV2Fact(TURN_ERROR_TERMINAL_FACT) ?? peekV2Fact(TURN_ERROR_FACT);
   return isTurnErrorCode(v) ? v : undefined;

@@ -19,6 +19,7 @@ import { getAgentChatKey, tryGetAgentApiKey } from "@/services/ai/agent-key";
 import { generateWithTools } from "@/services/ai/provider";
 import { maskSensitive } from "./sensitive";
 import { traceStep } from "./trace";
+import { noteAuxFailure } from "./turn-error";
 import { noteMessageRowChange } from "@/lib/cache/message-versions";
 
 const log = getLogger("ai-v2.summary");
@@ -264,6 +265,7 @@ async function generateSummaryItems(args: {
     };
     return { items, source: "model" };
   } catch (err) {
+    noteAuxFailure("summary", err);
     log.warn({ err: err instanceof Error ? err.message : String(err) }, "[ai-v2 resumo] modelo falhou; resumo pelo histórico");
     return { items: fallback, source: "fallback" };
   }

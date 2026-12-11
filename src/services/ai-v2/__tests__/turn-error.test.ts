@@ -195,3 +195,29 @@ describe("noteAuxDegraded", () => {
     expect(out.err).toBeUndefined();
   });
 });
+
+describe("noteAuxFailure", () => {
+  it("classifica por formato do erro e não guarda o texto da exceção", async () => {
+    const { runWithV2Trace, takeV2Facts } = await import("../trace");
+    const { noteAuxFailure } = await import("../turn-error");
+    const facts = await runWithV2Trace(async () => {
+      noteAuxFailure("theme_select", new Error("tempo esgotado (4 s)"));
+      noteAuxFailure("tabulation_choice", new Error("no credits para cliente@exemplo.com"));
+      noteAuxFailure("summary", new Error("falhou"));
+      noteAuxFailure("message_adapt", "timeout");
+      return takeV2Facts();
+    });
+    expect(facts?.auxDegraded).toEqual([
+      { step: "theme_select", code: "llm_timeout" },
+      { step: "tabulation_choice", code: "llm_error" },
+      { step: "summary", code: "llm_error" },
+      { step: "message_adapt", code: "llm_timeout" },
+    ]);
+    expect(JSON.stringify(facts)).not.toContain("exemplo");
+  });
+
+  it("fora do turno não faz nada", async () => {
+    const { noteAuxFailure } = await import("../turn-error");
+    expect(() => noteAuxFailure("summary", new Error("x"))).not.toThrow();
+  });
+});
