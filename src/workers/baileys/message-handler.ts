@@ -24,6 +24,7 @@ import {
   fireMessageReceivedWithPrecedence,
 } from "@/services/ai/automation-precedence";
 import { resolvePostCloseInbound } from "@/services/post-close-return";
+import { recordPostCloseReturnUnrouted } from "@/services/distribution/return-route";
 import { ensureInboundAiAttendance } from "@/services/ai-v2/first-attendance";
 import { processIncomingMessage as processSalesbotMessage } from "@/services/automation-context";
 import { notifyInboundMessage } from "@/lib/web-push";
@@ -391,12 +392,23 @@ async function findOrCreateConversation(
         select: CONV_SELECT,
       }),
     );
+    if (postClose?.kind === "return_to_human_unrouted") {
+      recordPostCloseReturnUnrouted({
+        organizationId: postClose.conversation.organizationId,
+        conversationId: created.id,
+        contactId,
+        outcome: "released_to_ai",
+        cause: "no_human_route",
+        previousConversationId: postClose.conversation.id,
+      });
+    }
     await maybeDistributeNewInboundTicket({
       conversationId: created.id,
       contactId,
       assignedToId: inheritAssignee,
       // Voltou de atendimento de pessoa: a fila humana, não a IA.
       skipAiFirstAttendance: returnToHuman,
+      returnToHuman,
     });
     emitConversationCreated({
       contactId,

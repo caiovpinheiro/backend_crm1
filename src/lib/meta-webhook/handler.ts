@@ -81,6 +81,7 @@ import {
   fireMessageReceivedWithPrecedence,
 } from "@/services/ai/automation-precedence";
 import { resolvePostCloseInbound } from "@/services/post-close-return";
+import { recordPostCloseReturnUnrouted } from "@/services/distribution/return-route";
 import { ensureInboundAiAttendance } from "@/services/ai-v2/first-attendance";
 import { ensureOpenDealForContact, findExistingContactOnPhone } from "@/services/auto-deals";
 import { sanitizeContactName } from "@/lib/display-name";
@@ -1263,6 +1264,18 @@ async function findOrCreateConversation(
         select: convSelect,
       }),
     );
+    // Retorno após atendimento de pessoa em org sem rota humana: a IA atende
+    // como antes; fica o registro auditável.
+    if (postClose?.kind === "return_to_human_unrouted") {
+      recordPostCloseReturnUnrouted({
+        organizationId: postClose.conversation.organizationId,
+        conversationId: created.id,
+        contactId,
+        outcome: "released_to_ai",
+        cause: "no_human_route",
+        previousConversationId: postClose.conversation.id,
+      });
+    }
     // Novo ticket após RESOLVED: redistribui se ainda sem responsável.
     if (!deferDistribution) {
       await maybeDistributeNewInboundTicket({
@@ -1271,6 +1284,7 @@ async function findOrCreateConversation(
         assignedToId: inheritAssignee,
         // Voltou de atendimento de pessoa: a fila humana, não a IA.
         skipAiFirstAttendance: returnToHuman,
+        returnToHuman,
       });
     }
     if (!deferDistribution) {
@@ -3976,7 +3990,8 @@ export async function processMetaWebhookPayload(
                 conversationId: conversation.id,
                 contactId: contact.id,
                 assignedToId: assignedToIdAfterBot,
-                ...(flowRouted ? { skipAiFirstAttendance: true } : {}),
+                ...(flowRouted || returnToHuman ? { skipAiFirstAttendance: true } : {}),
+                ...(returnToHuman ? { returnToHuman: true } : {}),
               }).catch((err) => log.warn("Falha ao distribuir após automação:", err));
             }
 

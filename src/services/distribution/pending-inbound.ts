@@ -18,6 +18,8 @@ import {
 } from "@/services/distribution/assignee-eligibility";
 import { humanWasAssignedInThisConversation } from "@/services/distribution/human-assignment-history";
 import { keepHumanAfterAutomationClose } from "@/services/distribution/return-after-close";
+import { recordPostCloseReturnUnrouted } from "@/services/distribution/return-route";
+import { isReturnToHumanTicket } from "@/services/post-close-return";
 
 import { getLogger } from "@/lib/logger";
 
@@ -183,6 +185,43 @@ export async function purgeUnansweredFromPendingQueue(): Promise<number> {
 }
 
 /**
+ * Ticket de retorno após atendimento de pessoa sem dono: a IA está fora, então
+ * entra na fila humana com origem AUTOMATION (a fila mostra e a drenagem atende;
+ * SYSTEM não). Idempotente: promove uma pendência SYSTEM existente.
+ */
+async function queueReturnToHumanIfNeeded(
+  input: { conversationId: string; contactId: string; returnToHuman?: boolean },
+  cause: "no_eligible_responsible" | "auto_on_inbound_off",
+): Promise<void> {
+  try {
+    const orgId = getOrgIdOrNull();
+    if (!orgId) return;
+    const isReturn =
+      input.returnToHuman || (await isReturnToHumanTicket(input.conversationId));
+    if (!isReturn) return;
+    const conv = await prisma.conversation.findUnique({
+      where: { id: input.conversationId },
+      select: { assignedToId: true },
+    });
+    if (conv?.assignedToId) return;
+    await ensureConversationInWaitingQueue({
+      conversationId: input.conversationId,
+      contactId: input.contactId,
+      triggerSource: "AUTOMATION",
+    });
+    recordPostCloseReturnUnrouted({
+      organizationId: orgId,
+      conversationId: input.conversationId,
+      contactId: input.contactId,
+      outcome: "queued",
+      cause,
+    });
+  } catch (e) {
+    log.error({ err: e }, "[distribution] fila do retorno ao humano falhou");
+  }
+}
+
+/**
  * Inbound do cliente (ticket novo OU conversa OPEN reusada): tenta
  * atribuir um consultor elegível; sem elegíveis, entra na fila de espera.
  *
@@ -201,6 +240,12 @@ export async function maybeDistributeNewInboundTicket(input: {
    * não a IA — este caminho não pode entregar o ticket ao 1º atendimento IA.
    */
   skipAiFirstAttendance?: boolean;
+  /**
+   * Sinal próprio de retorno após atendimento de pessoa (só `return_to_human`).
+   * `skipAiFirstAttendance` tem outros usos (clique em produto, fluxo roteado)
+   * e não indica retorno.
+   */
+  returnToHuman?: boolean;
 }): Promise<void> {
   // Modo da org é Por Leads: o inbound do motor inteligente não roda.
   // Não reavalia fila, status nem expediente e não tira responsável.
@@ -554,6 +599,11 @@ export async function maybeDistributeNewInboundTicket(input: {
         "[DBG-e46688 maybeDist] skip autoOnInbound=false",
         () => JSON.stringify({ convId: input.conversationId }),
       );
+      // Voltou de atendimento de pessoa: sem dono e sem fila ninguém atende
+      // (a IA está fora). Vai para a fila humana com origem que a fila aceita.
+      if (!assignee) {
+        await queueReturnToHumanIfNeeded(input, "auto_on_inbound_off");
+      }
       return;
     }
 
@@ -572,6 +622,9 @@ export async function maybeDistributeNewInboundTicket(input: {
       select: { id: true },
     });
     if (alreadyQueued) {
+      // Mensagens seguintes do ticket de retorno: a pendência SYSTEM não aparece
+      // na fila nem na drenagem; promove para AUTOMATION.
+      await queueReturnToHumanIfNeeded(input, "no_eligible_responsible");
       await prisma.distributionPending.update({
         where: { id: alreadyQueued.id },
         data: {
@@ -608,6 +661,9 @@ export async function maybeDistributeNewInboundTicket(input: {
       // (departmentScoped=false), então não ficam presos.
       allowOrgWideFallback: false,
     });
+    if (!result.success) {
+      await queueReturnToHumanIfNeeded(input, "no_eligible_responsible");
+    }
     // #region agent log
     debugWarn(
       "[DBG-e46688 maybeDist] result",

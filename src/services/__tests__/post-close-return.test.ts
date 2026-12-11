@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   ticketFindUnique: vi.fn(),
   prevFindFirst: vi.fn(),
   settings: {} as Record<string, string>,
+  /** Orgs sem rota humana (distribuição desligada, Por Leads ou sem widget). */
+  noRouteOrgs: new Set<string>(),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: { conversation: { findFirst: mocks.conversationFindFirst } } }));
@@ -14,6 +16,9 @@ vi.mock("@/lib/prisma-base", () => ({
 vi.mock("@/lib/org-settings", () => ({
   getOrgSettingFor: async (_org: string, key: string) => mocks.settings[key] ?? null,
   getOrgSettingOrDefault: async (key: string, fallback: string) => mocks.settings[key] ?? fallback,
+}));
+vi.mock("@/services/distribution/return-route", () => ({
+  orgHasHumanRoute: async (org: string) => !mocks.noRouteOrgs.has(org),
 }));
 vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() }) }));
 
@@ -35,6 +40,7 @@ const base = { contactId: "contact-1", channel: "whatsapp", channelId: "ch-1", m
 describe("mensagem logo depois de uma conversa encerrada", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.noRouteOrgs.clear();
     for (const k of Object.keys(mocks.settings)) delete mocks.settings[k];
     mocks.conversationFindFirst.mockResolvedValue(null);
   });
@@ -61,6 +67,23 @@ describe("mensagem logo depois de uma conversa encerrada", () => {
     expect(out).toMatchObject({ kind: "return_to_human", windowMinutes: 60 });
     const where = mocks.conversationFindFirst.mock.calls[0][0].where as { closedAt: { gte: Date } };
     expect(where.closedAt.gte.getTime()).toBe(minutesAgo(60).getTime());
+  });
+
+  it("org sem rota humana: retorno após pessoa não vai para a equipe, a IA atende (unrouted)", async () => {
+    mocks.noRouteOrgs.add("org-1");
+    mocks.conversationFindFirst.mockResolvedValueOnce(resolved({ hasHumanReply: true, closedAt: minutesAgo(40) }));
+    const out = await resolvePostCloseInbound({ ...base, text: "A solicitação foi aberta?" });
+    expect(out).toMatchObject({ kind: "return_to_human_unrouted", conversation: { id: "conv-old" }, windowMinutes: 60 });
+  });
+
+  it("cross-org: sem rota na org B não muda a org A", async () => {
+    mocks.noRouteOrgs.add("org-B");
+    mocks.conversationFindFirst.mockResolvedValueOnce(resolved({ hasHumanReply: true, organizationId: "org-1" } as never));
+    const a = await resolvePostCloseInbound({ ...base, text: "A solicitação foi aberta?" });
+    expect(a).toMatchObject({ kind: "return_to_human" });
+    mocks.conversationFindFirst.mockResolvedValueOnce({ ...resolved({ hasHumanReply: true }), organizationId: "org-B" });
+    const b = await resolvePostCloseInbound({ ...base, text: "A solicitação foi aberta?" });
+    expect(b).toMatchObject({ kind: "return_to_human_unrouted" });
   });
 
   it("pergunta após atendimento do agente de IA: caminho normal (a IA pode atender)", async () => {
@@ -98,6 +121,8 @@ describe("mensagem logo depois de uma conversa encerrada", () => {
 });
 
 describe("estado persistido de retorno ao humano (isReturnToHumanTicket)", () => {
+  beforeEach(() => mocks.noRouteOrgs.clear());
+
   const ticket = (o: Record<string, unknown> = {}) => ({
     organizationId: "org-1",
     contactId: "contact-1",
@@ -132,6 +157,16 @@ describe("estado persistido de retorno ao humano (isReturnToHumanTicket)", () =>
     mocks.prevFindFirst.mockResolvedValue(prev());
     mocks.settings["conversation.postCloseReturnToHumanMinutes"] = "0";
     expect(await isReturnToHumanTicket("conv-1")).toBe(false);
+  });
+
+  it("org sem rota humana: o ticket sem dono não é da equipe, a IA pode atender; com pessoa dona segue dela", async () => {
+    mocks.noRouteOrgs.add("org-1");
+    expect(await isReturnToHumanTicket("conv-1")).toBe(false);
+    mocks.ticketFindUnique.mockResolvedValue(ticket({ assignedTo: { type: "HUMAN" } }));
+    expect(await isReturnToHumanTicket("conv-1")).toBe(true);
+    // Outra org com rota humana: nada muda.
+    mocks.ticketFindUnique.mockResolvedValue(ticket({ organizationId: "org-2" }));
+    expect(await isReturnToHumanTicket("conv-1")).toBe(true);
   });
 
   it("pessoa respondeu sem assumir: continua da equipe, a IA não assume", async () => {

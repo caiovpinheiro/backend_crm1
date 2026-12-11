@@ -401,6 +401,7 @@ describe("webhook Meta — clique em botão de produto (pm:)", () => {
         contactId: "contact-1",
         assignedToId: null,
         skipAiFirstAttendance: false,
+        returnToHuman: false,
       });
       expect(mocks.emitConversationCreated).toHaveBeenCalledTimes(1);
       expect(mocks.emitConversationCreated.mock.calls[0][0]).toMatchObject({
