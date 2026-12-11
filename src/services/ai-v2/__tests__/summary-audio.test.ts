@@ -83,6 +83,7 @@ describe("resumo da transferência com áudio do cliente", () => {
     ]);
     expect(text).toMatch(/^Motivo: \[Áudio do cliente, transcrito\]: Cobrança estranha no boleto de março\./);
     expect(text).not.toContain("Motivo: [Áudio]");
+    expect(text).toMatch(/Última fala do cliente: É de abril/); // a correção posterior aparece
   });
 
   it("áudio sem transcrição guardada: mantém o marcador e diz que não havia transcrição", async () => {
@@ -95,20 +96,24 @@ describe("resumo da transferência com áudio do cliente", () => {
   });
 
   it("conversa só de texto: o histórico enviado ao modelo não muda e não consulta transcrições", async () => {
+    const { getMediaTexts } = await import("../media-understanding");
     await run([row("m1", "in", "Não consigo entrar", "10:00"), row("m2", "out", "Tenta de novo.", "10:01"), row("m3", "in", "Continua igual", "10:02")]);
     expect(sentToModel()).toBe("Histórico:\n[07:00] Cliente: Não consigo entrar\n[07:01] Agente: Tenta de novo.\n[07:02] Cliente: Continua igual");
   });
 
   it("cross-org: transcrição de outra organização nunca entra", async () => {
     mocks.stored.set("org-2:m1", "Texto secreto de outra organização");
+    mocks.stored.set("org-1:m9", "Texto da org dois"); // mesmo id guardado na org-1: só a guarda de organização impede a busca
     const text = await run([row("m1", "in", "[Áudio]", "10:00", "audio"), row("m2", "out", "Ok.", "10:01"), row("m3", "in", "e então?", "10:02")]);
     expect(text).not.toContain("secreto");
     expect(sentToModel()).not.toContain("secreto");
     expect(sentToModel()).toContain("Cliente: [Áudio] (sem transcrição disponível)");
     // Mensagem de outra organização na mesma conversa também não busca transcrição.
     mocks.generate.mockClear();
-    mocks.stored.set("org-2:m9", "Texto da org dois");
-    await run([row("m9", "in", "[Áudio]", "10:00", "audio", "org-2"), row("m2", "out", "Ok.", "10:01"), row("m3", "in", "e então?", "10:02")]);
+    // org recebida (org-1) difere da linha mais nova (org-2): a linha de outra org não entra.
+    await run([row("m9", "in", "[Áudio]", "10:00", "audio", "org-2"), row("m2", "out", "Ok.", "10:01"), row("m3", "in", "e então?", "10:02", "text", "org-2")], "org-1");
     expect(sentToModel()).not.toContain("org dois");
+    const getMediaTexts = (await import("../media-understanding")).getMediaTexts as unknown as { mock: { calls: unknown[][] } };
+    expect(getMediaTexts.mock.calls.every((c) => !(c[1] as string[]).includes("m9"))).toBe(true);
   });
 });

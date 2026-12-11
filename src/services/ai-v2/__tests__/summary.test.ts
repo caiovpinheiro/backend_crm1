@@ -77,7 +77,7 @@ describe("resumo do atendimento — resultado e reserva", () => {
       "Transferido para a equipe",
       "transfer",
     );
-    expect(fb.motivo).toBe("Meu pedido não chegou");
+    expect(fb.motivo).toBe("Meu pedido não chegou | Última fala do cliente: E então?");
     expect(fb.feito).toBe("Vou verificar o rastreio para você.");
     expect(fb.pendencia).toBe("Cliente escreveu por último, sem resposta");
     expect(fb.resultado).toBe("Transferido para a equipe");

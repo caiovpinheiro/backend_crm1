@@ -158,8 +158,11 @@ export function fallbackSummaryItems(transcript: TranscriptLine[], outcome: stri
   const firstClient = transcript.find((l) => l.role === "cliente");
   const lastAgent = [...transcript].reverse().find((l) => l.role !== "cliente");
   const last = transcript[transcript.length - 1];
+  // Se o cliente falou de novo depois (correção), a última fala vai junto: vale a mais recente.
+  const lastClient = [...transcript].reverse().find((l) => l.role === "cliente");
+  const correction = firstClient && lastClient && lastClient !== firstClient ? ` | Última fala do cliente: ${clip(lastClient.text, 120)}` : "";
   return {
-    motivo: firstClient ? clip(firstClient.text, 120) : "Sem mensagem do cliente",
+    motivo: firstClient ? `${clip(firstClient.text, 120)}${correction}` : "Sem mensagem do cliente",
     feito: lastAgent ? clip(lastAgent.text, 120) : "Nenhuma resposta enviada",
     pendencia: last && last.role === "cliente" ? "Cliente escreveu por último, sem resposta" : "Nenhuma",
     resultado: outcome,
