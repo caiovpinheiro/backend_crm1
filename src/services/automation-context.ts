@@ -2841,7 +2841,22 @@ export async function processTimeout(contextId: string) {
     // Soltura em ritmo (opcional por org): retido e liberado sai no horário
     // reservado, não todos de uma vez. Sem ritmo configurado, segue direto.
     if (decision.allowed) {
-      const gate = await gateReleasedItem({ organizationId: ctx.organizationId, now: Date.now(), reservedSlot });
+      const gate = await gateReleasedItem({
+        organizationId: ctx.organizationId,
+        now: Date.now(),
+        reservedSlot,
+        resolveDeadline: async () =>
+          since === null ? null : since.getTime() + (await readProactiveHoldLimitMs(ctx.organizationId)),
+      });
+      if (!gate.go && gate.expired) {
+        // O próximo horário livre passa do prazo: encerra já, sem reservar horário.
+        noteProactiveHoldExpired("automation", "stopped", ctx.organizationId);
+        delete resumeVars[PROACTIVE_HOLD_SINCE_VAR];
+        log.warn(`passo retido sem horário de soltura dentro do prazo — fluxo encerrado sem envio auto=${ctx.automation.name} step=${step.id}`);
+        await advanceContext(ctx.id, null, resumeVars);
+        await recordHoldExpired(ctx, step, since);
+        return;
+      }
       if (!gate.go) {
         const deferredVars: Record<string, unknown> = {
           ...((ctx.variables as Record<string, unknown>) ?? {}),

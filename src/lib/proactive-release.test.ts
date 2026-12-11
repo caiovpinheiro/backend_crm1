@@ -251,6 +251,53 @@ describe("fila: soltura em ritmo, teto e backoff", () => {
     expect(await guardQueueJob(other, "t", input(other, "org-2"), () => NOW)).toMatchObject({ action: "proceed" });
   });
 
+  it("ritmo + teto: 1/min, teto 30 min, 500 retidos há 20 min: quem não cabe no prazo é descartado já e o contador fica em agora + teto", async () => {
+    setting("org-1", PROACTIVE_RELEASE_RATE_KEY, "1");
+    setting("org-1", PROACTIVE_HOLD_MAX_DELAY_MINUTES_KEY, "30");
+    const jobs = Array.from({ length: 500 }, () => job(held("org-1", NOW - 20 * MIN)));
+    let sent = 0;
+    let delayed = 0;
+    let discarded = 0;
+    let maxDelayedTo = 0;
+    const onExpired = vi.fn(async () => undefined);
+    for (const j of jobs) {
+      try {
+        const r = await guardQueueJob(j, "t", input(j, "org-1", onExpired), () => NOW);
+        if (r.action === "discard") discarded++;
+        else sent++;
+      } catch (e) {
+        expect(e).toBeInstanceOf(DelayedError);
+        delayed++;
+        maxDelayedTo = Math.max(maxDelayedTo, j.moveToDelayed.mock.calls.at(-1)![0]);
+      }
+    }
+    // Prazo = NOW + 10 min: horários NOW..NOW+10 min (11 itens) cabem; o resto é descartado.
+    expect(sent).toBe(1);
+    expect(delayed).toBe(10);
+    expect(discarded).toBe(489);
+    expect(onExpired).toHaveBeenCalledTimes(489);
+    expect(maxDelayedTo).toBe(NOW + 10 * MIN);
+    // O contador nunca passa de prazo + 1 intervalo; um item novo liberado depois não fica atrás de fantasmas.
+    expect(Number(db.rows.get(k("org-1", PROACTIVE_RELEASE_NEXT_SLOT_KEY))!.value)).toBe(NOW + 11 * MIN);
+    const fresh = job(held("org-1", NOW + HOUR - 1 * MIN));
+    await expect(guardQueueJob(fresh, "t", input(fresh), () => NOW + HOUR)).resolves.toMatchObject({ action: "proceed" });
+  });
+
+  it("gate: sem prazo (padrão) a reserva segue sem descartar; descarte não avança o contador", async () => {
+    setting("org-1", PROACTIVE_RELEASE_RATE_KEY, "1");
+    setting("org-1", PROACTIVE_RELEASE_NEXT_SLOT_KEY, String(NOW + 5 * MIN));
+    expect(await gateReleasedItem({ organizationId: "org-1", now: NOW })).toMatchObject({ go: false, slot: NOW + 5 * MIN });
+    const before = db.rows.get(k("org-1", PROACTIVE_RELEASE_NEXT_SLOT_KEY))!.value;
+    expect(
+      await gateReleasedItem({ organizationId: "org-1", now: NOW, resolveDeadline: async () => NOW + 2 * MIN }),
+    ).toEqual({ go: false, expired: true });
+    expect(db.rows.get(k("org-1", PROACTIVE_RELEASE_NEXT_SLOT_KEY))!.value).toBe(before);
+    // Org sem ritmo: o prazo nem é lido.
+    const resolve = vi.fn(async () => NOW);
+    expect(await gateReleasedItem({ organizationId: "org-2", now: NOW, resolveDeadline: resolve })).toEqual({ go: true });
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
   it("teto de atraso também vale com o freio ainda ligado (descarta em vez de segurar)", async () => {
     setting("org-1", PROACTIVE_HOLD_MAX_DELAY_MINUTES_KEY, "30");
     setting("org-1", PROACTIVE_SENDS_STOPPED_KEY, "true");

@@ -18,6 +18,11 @@
  * condicional (compare-and-swap) no banco. Duas réplicas nunca recebem o
  * mesmo horário; cada item guarda o horário reservado e, ao chegar nele, sai
  * sem reservar de novo.
+ *
+ * Ritmo e teto: o horário só é reservado se ainda cabe no prazo do item
+ * (retido desde + teto). Se o próximo horário livre já passa do prazo, o
+ * item é descartado na hora (`expired_on_hold`) e o contador NÃO avança, então
+ * ele nunca passa de agora + teto e quem vai vencer não gasta horário.
  */
 import { getLogger } from "@/lib/logger";
 import { prismaBase } from "@/lib/prisma-base";
@@ -160,17 +165,24 @@ export const prismaReleaseSlotStore: ReleaseSlotStore = {
   },
 };
 
+/** Resultado de `reserveReleaseSlot` quando o horário passaria do prazo do item. */
+export const RELEASE_SLOT_EXPIRED = "expired" as const;
+
 /**
  * Reserva o próximo horário livre da org (ms). Atômico entre réplicas: o
  * horário devolvido é seu e de mais ninguém. Devolve `null` se a disputa não
- * resolveu em poucas tentativas (quem chama adia e tenta de novo).
+ * resolveu em poucas tentativas (quem chama adia e tenta de novo). Com
+ * `deadline`, se o horário passa dele devolve `RELEASE_SLOT_EXPIRED` sem
+ * avançar o contador (a checagem vem antes da troca condicional).
  */
 export async function reserveReleaseSlot(args: {
   organizationId: string;
   ratePerMinute: number;
   now: number;
+  /** Prazo do item (ms epoch): horário além dele não é reservado. */
+  deadline?: number | null;
   store?: ReleaseSlotStore;
-}): Promise<number | null> {
+}): Promise<number | typeof RELEASE_SLOT_EXPIRED | null> {
   const store = args.store ?? prismaReleaseSlotStore;
   const intervalMs = Math.ceil(60_000 / args.ratePerMinute);
   for (let i = 0; i < MAX_CAS_ATTEMPTS; i++) {
@@ -178,6 +190,7 @@ export async function reserveReleaseSlot(args: {
     const parsed = row ? Number(row.value) : 0;
     const current = Number.isFinite(parsed) ? parsed : 0;
     const slot = Math.max(current, args.now);
+    if (args.deadline != null && slot > args.deadline) return RELEASE_SLOT_EXPIRED;
     const next = String(slot + intervalMs);
     if (!row) {
       if (await store.create(args.organizationId, next)) return slot;
@@ -190,8 +203,11 @@ export async function reserveReleaseSlot(args: {
 
 export type ReleaseGate =
   | { go: true }
+  /** O horário livre passaria do prazo do item: descartar (expired_on_hold), sem reservar. */
+  | { go: false; expired: true }
   | {
       go: false;
+      expired?: false;
       /** Quando tentar de novo (ms epoch). */
       at: number;
       /** Horário reservado para o item (guardar; sai nele sem reservar de novo); null = disputa. */
@@ -202,12 +218,15 @@ export type ReleaseGate =
 /**
  * Item retido e agora liberado: pode sair já? Sem ritmo configurado, sim
  * (padrão). Com horário já reservado antes (`reservedSlot`), sim. Senão
- * reserva um horário: se já chegou, sai; se não, adia até ele.
+ * reserva um horário: se já chegou, sai; se não, adia até ele. Se o horário
+ * passa do prazo do item (`resolveDeadline`), descarta já (`expired`).
  */
 export async function gateReleasedItem(args: {
   organizationId: string | null | undefined;
   now: number;
   reservedSlot?: number | null;
+  /** Prazo do item (retido desde + teto), lido só quando há ritmo e horário a reservar. */
+  resolveDeadline?: () => Promise<number | null>;
   store?: ReleaseSlotStore;
 }): Promise<ReleaseGate> {
   const orgId = args.organizationId?.trim();
@@ -215,7 +234,9 @@ export async function gateReleasedItem(args: {
   if (args.reservedSlot != null) return { go: true };
   const rate = await readReleaseRatePerMinute(orgId);
   if (rate === null) return { go: true };
-  const slot = await reserveReleaseSlot({ organizationId: orgId, ratePerMinute: rate, now: args.now, store: args.store });
+  const deadline = args.resolveDeadline ? await args.resolveDeadline() : null;
+  const slot = await reserveReleaseSlot({ organizationId: orgId, ratePerMinute: rate, now: args.now, deadline, store: args.store });
+  if (slot === RELEASE_SLOT_EXPIRED) return { go: false, expired: true };
   if (slot === null) {
     return { go: false, at: args.now + Math.ceil(60_000 / rate), slot: null, ratePerMinute: rate };
   }

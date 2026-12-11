@@ -190,4 +190,19 @@ describe("soltura em ritmo — passo de automação retido", () => {
     expect(h.continueFromStep).toHaveBeenCalledTimes(1);
     expect(h.logCreate).toHaveBeenCalledTimes(1);
   });
+
+  it("ritmo + teto: quem não cabe no prazo é encerrado já (expired_on_hold), sem reservar horário nem ficar RUNNING além do teto", async () => {
+    sset("org-1", "proactive.release.ratePerMinute", "1");
+    sset("org-1", "proactive.hold.maxDelayMinutes", "30");
+    for (let i = 0; i < 20; i++) addCtx(`y${i}`, "org-1", {}, 20 * MIN);
+    for (let i = 0; i < 20; i++) await run(`y${i}`);
+    // Prazo = agora + 10 min: 11 horários (1 agora + 10 adiados); os outros 9 encerrados.
+    expect(h.continueFromStep).toHaveBeenCalledTimes(1);
+    expect(deferrals()).toHaveLength(10);
+    const latest = Math.max(...deferrals().map((c) => (c[0] as { data: { timeoutAt: Date } }).data.timeoutAt.getTime()));
+    expect(latest).toBe(NOW.getTime() + 10 * MIN);
+    expect(h.logCreate).toHaveBeenCalledTimes(9);
+    expect(h.logCreate.mock.calls[0]![0]).toMatchObject({ data: { status: "HELD_EXPIRED", payload: { reason: "expired_on_hold" } } });
+    expect(Number(h.settings.get(sk("org-1", "proactive.release.nextSlotAt"))!.value)).toBe(NOW.getTime() + 11 * MIN);
+  });
 });

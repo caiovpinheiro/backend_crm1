@@ -158,14 +158,23 @@ async function paceReleasedJob(
   origin: ProactiveOrigin,
   organizationId: string | null,
   now: () => number,
-): Promise<void> {
-  if (input.payload?.proactiveHeldSince === undefined) return;
+): Promise<boolean> {
+  const since = input.payload?.proactiveHeldSince;
+  if (since === undefined) return false;
   const gate = await gateReleasedItem({
     organizationId,
     now: now(),
-    reservedSlot: input.payload.proactiveReleaseSlot ?? null,
+    reservedSlot: input.payload?.proactiveReleaseSlot ?? null,
+    resolveDeadline: async () => since + (await readProactiveHoldLimitMs(organizationId)),
   });
-  if (gate.go) return;
+  if (gate.go) return false;
+  if (gate.expired) {
+    // O próximo horário livre passa do prazo: descarta já, sem reservar horário.
+    noteProactiveHoldExpired(origin, "stopped", organizationId);
+    log.warn({ jobId: job.id, queue: input.queue, origin, event: "expired_on_hold" }, "[proactive-guard] sem horário de soltura dentro da validade: descartado");
+    await input.onExpired?.({ origin, reason: "stopped" }).catch(() => undefined);
+    return true;
+  }
   log.info(
     { jobId: job.id, queue: input.queue, origin, org: organizationId, at: gate.at, ratePerMinute: gate.ratePerMinute },
     "[proactive-guard] liberado em ritmo controlado: job adiado até o horário reservado",
@@ -231,7 +240,7 @@ export async function guardQueueJob(
       return expireOrHold(job, token, input, mark.origin, organizationId, d, now);
     }
     if (await expiredAfterRelease(job, input, mark.origin, organizationId, now)) return { action: "discard" };
-    await paceReleasedJob(job, token, input, mark.origin, organizationId, now);
+    if (await paceReleasedJob(job, token, input, mark.origin, organizationId, now)) return { action: "discard" };
     return { action: "proceed", mark: { origin: mark.origin, organizationId } };
   }
 
@@ -252,7 +261,7 @@ export async function guardQueueJob(
       return expireOrHold(job, token, input, "legacy_queue_job", organizationId, d, now);
     }
     if (await expiredAfterRelease(job, input, "legacy_queue_job", organizationId, now)) return { action: "discard" };
-    await paceReleasedJob(job, token, input, "legacy_queue_job", organizationId, now);
+    if (await paceReleasedJob(job, token, input, "legacy_queue_job", organizationId, now)) return { action: "discard" };
     return { action: "proceed", mark: null };
   }
 
