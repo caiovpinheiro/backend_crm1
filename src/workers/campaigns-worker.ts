@@ -1,5 +1,5 @@
 import { DelayedError, Queue, Worker, type Job } from "bullmq";
-import { recordNoOrgChannel } from "@/lib/outbound-no-channel";
+import { recordNoOrgChannelOnce } from "@/lib/outbound-no-channel";
 import IORedis from "ioredis";
 import { Prisma, type ChannelProvider } from "@prisma/client";
 
@@ -1009,10 +1009,11 @@ async function sendViaMetaCloudApi(
 ) {
   // Nunca montar cliente Meta manualmente via `config.accessToken`; usar
   // metaClientFromConfig para garantir decrypt/back-compat centralizados.
-  const client = metaClientFromConfig(config);
+  const client = metaClientFromConfig(config, { organizationId: campaign.organizationId });
 
   if (!client.configured) {
-    await recordNoOrgChannel({
+    // Uma linha por campanha (não por destinatário).
+    await recordNoOrgChannelOnce(`campaign:${campaignId}`, {
       organizationId: campaign.organizationId,
       source: "campaign",
       entityId: campaignId,

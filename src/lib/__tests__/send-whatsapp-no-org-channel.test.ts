@@ -55,6 +55,9 @@ describe("sendWhatsAppText × org sem canal", () => {
     const res = await sendWhatsAppText({ ...base, channelRef: null });
     expect(res.failed).toBe(true);
     expect(h.fetch).not.toHaveBeenCalled();
+    // org undefined (não null): `logAudit` assume a org do contexto.
+    const call = h.logAudit.mock.calls[0]?.[0] as { organizationId?: string | null };
+    expect(call.organizationId).toBeUndefined();
   });
 
   it("org com canal: envia pelo número do canal, nunca o do ambiente", async () => {

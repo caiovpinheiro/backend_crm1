@@ -363,10 +363,12 @@ async function dispatchOne(item: DueItem) {
   } else if (isBaileys || channelRef) {
     await sendViaText(item, channelRef, senderName);
   } else {
-    // Fallback: canal WhatsApp sem Channel configurado → tenta Meta global.
-    // Passa o canal da conversa: com `null` o envio caía no número das
-    // variáveis de ambiente (cross-org) e o Baileys nunca era usado.
-    await sendViaText(item, channelRef, senderName);
+    // Aqui `channelRef` é sempre null (só chega neste ramo sem canal e sem
+    // Baileys). Antes o envio caía no número das variáveis de ambiente
+    // (cross-org); agora a mensagem de texto agendada sem canal da org FALHA
+    // (no_org_channel, auditado em send-whatsapp) em vez de sair por outro número,
+    // exceto para orgs em META_ENV_FALLBACK_ORG_IDS.
+    await sendViaText(item, null, senderName);
   }
 
   await markAsSent(item.id, { sentMessageId: null });
@@ -461,7 +463,7 @@ async function sendViaMetaTemplate(
     await logAudit({
       entity: "outbound",
       action: "no_org_channel",
-      organizationId: orgId,
+      organizationId: orgId ?? undefined,
       entityId: item.id,
       metadata: { source: "scheduled_message_template", conversationId: conv.id },
     });

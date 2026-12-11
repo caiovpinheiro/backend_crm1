@@ -134,7 +134,8 @@ async function sendViaMeta(opts: SendTextOpts): Promise<SendTextResult> {
     await logAudit({
       entity: "outbound",
       action: "no_org_channel",
-      organizationId,
+      // null explícito gravaria sem org; undefined => org do contexto.
+      organizationId: organizationId ?? undefined,
       entityId: opts.messageId,
       metadata: { source: "send_whatsapp_text", conversationId: opts.conversationId },
     });

@@ -1935,7 +1935,14 @@ export async function POST(request: Request, context: RouteContext) {
     // número do ambiente — falha fechado com erro claro e auditoria.
     if (localOnly && process.env.NODE_ENV === "production") {
       const noChannelMsg = await recordNoOrgChannel({ source: "conversation_message", entityId: conv.id });
-      return NextResponse.json({ message: noChannelMsg, code: "no_org_channel" }, { status: 503 });
+      return NextResponse.json(
+        {
+          message: noChannelMsg,
+          code: "no_org_channel",
+          ...(reopenedConversationId ? { reopenedConversationId } : {}),
+        },
+        { status: 503 },
+      );
     }
 
     if (!useBaileys && !localOnly) {

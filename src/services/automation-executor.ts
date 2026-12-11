@@ -1096,7 +1096,7 @@ async function metaNotConfiguredError(
   await logAudit({
     entity: "outbound",
     action: "no_org_channel",
-    organizationId: ctx.organizationId,
+    organizationId: ctx.organizationId ?? undefined,
     metadata: {
       stepType,
       automationId: ctx.automationId,
