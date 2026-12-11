@@ -111,7 +111,7 @@ async function expireOrHold(
     await job.updateData(rest as never).catch(() => undefined);
   }
   const backoffCap = await readHoldBackoffMaxMs(organizationId);
-  return hold(job, token, now, holdRequeueDelayMs({ sinceMs: input.payload?.proactiveHeldSince ?? null, nowMs: now(), capMs: backoffCap }));
+  return hold(job, token, now, holdRequeueDelayMs({ sinceMs: input.payload?.proactiveHeldSince ?? null, nowMs: now(), capMs: backoffCap, deadlineMs: since == null ? null : since + d.maxHoldMs }));
 }
 
 /**

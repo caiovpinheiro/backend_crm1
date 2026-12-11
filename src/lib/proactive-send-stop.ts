@@ -13,6 +13,7 @@ import {
   PROACTIVE_HOLD_BACKOFF_MAX_MINUTES_KEY,
   PROACTIVE_HOLD_MAX_DELAY_MINUTES_KEY,
   PROACTIVE_RELEASE_RATE_KEY,
+  clearReleaseSlotCounter,
 } from "@/lib/proactive-release";
 import {
   parseProactiveSendsStopped,
@@ -86,6 +87,8 @@ export async function applyProactiveSendsStop(input: ApplyProactiveStopInput): P
       create: { organizationId: orgId, key: PROACTIVE_SENDS_STOPPED_KEY, value },
     });
   }
+  // O freio mudou (ligou ou desligou): os horários reservados não valem mais.
+  if (wasStopped !== input.stopped) await clearReleaseSlotCounter(db, orgId);
   const holdBefore = Math.round((await readProactiveHoldMaxMs(orgId)) / 3_600_000);
   if (input.holdMaxHours !== undefined && input.holdMaxHours !== holdBefore) {
     await db.organizationSetting.upsert({

@@ -49,6 +49,7 @@ vi.mock("@/lib/prisma-base", () => ({
 vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 
 import {
+  clearReleaseSlotCounter,
   gateReleasedItem,
   holdRequeueDelayMs,
   parseHoldBackoffMaxMs,
@@ -162,6 +163,41 @@ describe("backoff da nova leitura do retido", () => {
     };
     expect(run(5 * MIN)).toBe(240);
     expect(run(60 * MIN)).toBeLessThan(30);
+  });
+});
+
+describe("backoff respeita o prazo do teto", () => {
+  it("backoff 240 e teto 30 min: nunca passa do prazo; leituras em 5, 10, 20 e depois no prazo", () => {
+    const cap = 240 * MIN;
+    const deadline = 30 * MIN;
+    let t = 0;
+    const reads = [0];
+    while (t < deadline) {
+      t += holdRequeueDelayMs({ sinceMs: 0, nowMs: t, capMs: cap, deadlineMs: deadline });
+      reads.push(t);
+    }
+    // 1ª leitura (t=0, since=0) usa o piso de 5 min; o prazo é lido sem pulo.
+    expect(reads.every((r, i) => i === 0 || r - reads[i - 1] >= 5 * MIN)).toBe(true);
+    expect(reads.filter((r) => r <= deadline + 5 * MIN).length).toBe(reads.length);
+    expect(Math.min(...reads.filter((r) => r >= deadline))).toBeLessThanOrEqual(deadline + 5 * MIN);
+  });
+
+  it("item liberado aos 21 min é relido em 9 min (aos 30), não aos 40", () => {
+    expect(holdRequeueDelayMs({ sinceMs: 0, nowMs: 21 * MIN, capMs: 240 * MIN, deadlineMs: 30 * MIN })).toBe(9 * MIN);
+  });
+
+  it("piso de 5 min e sem prazo = backoff antigo", () => {
+    expect(holdRequeueDelayMs({ sinceMs: 0, nowMs: 29 * MIN, capMs: 240 * MIN, deadlineMs: 30 * MIN })).toBe(5 * MIN);
+    expect(holdRequeueDelayMs({ sinceMs: 0, nowMs: 21 * MIN, capMs: 240 * MIN })).toBe(21 * MIN);
+    expect(holdRequeueDelayMs({ sinceMs: 0, nowMs: 21 * MIN, capMs: 5 * MIN, deadlineMs: 30 * MIN })).toBe(5 * MIN);
+  });
+});
+
+describe("contador de horários ao mudar o freio", () => {
+  it("clearReleaseSlotCounter apaga só a chave do contador da org", async () => {
+    const calls: unknown[] = [];
+    await clearReleaseSlotCounter({ organizationSetting: { deleteMany: async (a) => void calls.push(a) } }, "org-1");
+    expect(calls).toEqual([{ where: { organizationId: "org-1", key: PROACTIVE_RELEASE_NEXT_SLOT_KEY } }]);
   });
 });
 

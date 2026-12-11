@@ -121,13 +121,34 @@ export async function readHoldBackoffMaxMs(organizationId: string | null | undef
 /**
  * Atraso até a próxima leitura de um retido. Sem estado: dobra a cada vez
  * (espera tanto quanto já ficou retido), de 5 min até `capMs`. Com `capMs`
- * ≤ 5 min devolve 5 min (comportamento anterior).
+ * ≤ 5 min devolve 5 min (comportamento anterior). Com `deadlineMs` (retido
+ * desde + teto), o atraso não passa do que falta até o prazo (mínimo 5 min),
+ * para o backoff nunca pular o prazo e descartar quem ainda estava dentro dele.
  */
-export function holdRequeueDelayMs(args: { sinceMs: number | null | undefined; nowMs: number; capMs: number }): number {
+export function holdRequeueDelayMs(args: {
+  sinceMs: number | null | undefined;
+  nowMs: number;
+  capMs: number;
+  deadlineMs?: number | null;
+}): number {
   const base = PROACTIVE_HOLD_BASE_REQUEUE_MS;
   if (args.capMs <= base || args.sinceMs == null) return base;
   const elapsed = Math.max(0, args.nowMs - args.sinceMs);
-  return Math.min(args.capMs, Math.max(base, elapsed));
+  const backoff = Math.min(args.capMs, Math.max(base, elapsed));
+  if (args.deadlineMs == null || !Number.isFinite(args.deadlineMs)) return backoff;
+  return Math.min(backoff, Math.max(base, args.deadlineMs - args.nowMs));
+}
+
+/**
+ * Apaga o contador de horários da org. Chamado quando o freio muda de estado:
+ * os horários reservados deixam de valer (itens voltam a ser retidos e perdem
+ * o horário), e o contador à frente atrasaria ou descartaria a próxima soltura.
+ */
+export async function clearReleaseSlotCounter(
+  db: { organizationSetting: { deleteMany?(args: unknown): Promise<unknown> } },
+  organizationId: string,
+): Promise<void> {
+  await db.organizationSetting.deleteMany?.({ where: { organizationId, key: PROACTIVE_RELEASE_NEXT_SLOT_KEY } });
 }
 
 /** Parte do banco usada na reserva (injetável nos testes). */

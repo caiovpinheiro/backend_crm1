@@ -2749,6 +2749,7 @@ async function holdAutomationStep(
     sinceMs: prior ? prior.getTime() : null,
     nowMs: Date.now(),
     capMs: await readHoldBackoffMaxMs(organizationId),
+    deadlineMs: since.getTime() + decision.maxHoldMs,
   });
   await persistPausedContext(rt, step.id, holdDelayMs, {
     ...flowVariables,
