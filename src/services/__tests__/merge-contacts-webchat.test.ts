@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   calls: [] as { op: string; args: unknown }[],
   contacts: new Map<string, { id: string; webchatVisitorId: string | null; externalId?: string | null }>(),
   optOuts: new Map<string, Record<string, unknown>>(),
+  probeError: null as unknown,
 }));
 
 vi.mock("@/lib/conversation-last-message", () => ({ carryContactLastMessage: vi.fn(async () => {}) }));
@@ -41,6 +42,13 @@ vi.mock("@/lib/prisma", () => {
       contact: {
         findUnique: vi.fn(async ({ where }: { where: { id: string } }) => h.contacts.get(where.id) ?? null),
       },
+      contactProactiveOptOut: {
+        findFirst: vi.fn(async () => {
+          h.calls.push({ op: "probe.contactProactiveOptOut.findFirst", args: null });
+          if (h.probeError) throw h.probeError;
+          return null;
+        }),
+      },
       $transaction: vi.fn(async (fn: (t: unknown) => unknown) => fn(tx)),
     },
   };
@@ -52,6 +60,7 @@ beforeEach(() => {
   h.calls.length = 0;
   h.contacts.clear();
   h.optOuts.clear();
+  h.probeError = null;
 });
 
 describe("mergeContacts × webchat", () => {
@@ -160,5 +169,25 @@ describe("mergeContacts × webchat", () => {
     h.contacts.set("ct-rm", { id: "ct-rm", webchatVisitorId: null });
     await mergeContacts("ct-keep", "ct-rm");
     expect(h.calls.filter((c) => c.op === "contactProactiveOptOut.update")).toEqual([]);
+  });
+
+  it("opt-out de proativas: tabela ausente (migração não aplicada) -> a fusão segue e não consulta a tabela dentro da transação", async () => {
+    h.contacts.set("ct-keep", { id: "ct-keep", webchatVisitorId: null });
+    h.contacts.set("ct-rm", { id: "ct-rm", webchatVisitorId: null });
+    h.optOuts.set("ct-rm", { id: "oo-rm", contactId: "ct-rm", active: true, optedOutAt: new Date("2026-12-01T00:00:00Z") });
+    h.probeError = Object.assign(new Error("The table `contact_proactive_optouts` does not exist"), { code: "P2021" });
+    const res = await mergeContacts("ct-keep", "ct-rm");
+    expect(res.ok).toBe(true);
+    const ops = h.calls.map((c) => c.op);
+    expect(ops).toContain("contact.delete");
+    expect(ops.filter((o) => o.startsWith("contactProactiveOptOut."))).toEqual([]);
+  });
+
+  it("opt-out de proativas: outro erro ao conferir a tabela não é engolido (não apaga o registro pela cascata)", async () => {
+    h.contacts.set("ct-keep", { id: "ct-keep", webchatVisitorId: null });
+    h.contacts.set("ct-rm", { id: "ct-rm", webchatVisitorId: null });
+    h.probeError = new Error("db down");
+    await expect(mergeContacts("ct-keep", "ct-rm")).rejects.toThrow("db down");
+    expect(h.calls.map((c) => c.op)).not.toContain("contact.delete");
   });
 });

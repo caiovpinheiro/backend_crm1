@@ -135,6 +135,34 @@ describe("inatividade v2 × pedido para parar", () => {
       expect(res).toEqual({ nudged: 0, closed: 0 });
     });
 
+    it("falha de leitura no prazo de encerramento: não fecha (nem manda) naquela passada; relida, a próxima passada fecha", async () => {
+      // Sem a retenção por falha de leitura, `!allowed` contaria como pedido para parar e fecharia aqui.
+      getOptOutFake().state.failReads = true;
+      mocks.queryRaw.mockResolvedValue([normal({ last_out_at: minutesAgo(300), last_inbound_at: minutesAgo(301) })]);
+      const held = await processIdleV2(NOW);
+      expect(mocks.send).not.toHaveBeenCalled();
+      expect(mocks.closeState).not.toHaveBeenCalled();
+      expect(held).toEqual({ nudged: 0, closed: 0 });
+
+      getOptOutFake().state.failReads = false;
+      record();
+      const next = await processIdleV2(NOW);
+      expect(mocks.send).not.toHaveBeenCalled();
+      expect(mocks.closeState).toHaveBeenCalledTimes(1);
+      expect(next.closed).toBe(1);
+    });
+
+    it("falha de leitura com lembrete devido: o lembrete fica retido; a passada seguinte, sem registro, envia", async () => {
+      getOptOutFake().state.failReads = true;
+      mocks.queryRaw.mockResolvedValue([normal()]);
+      await processIdleV2(NOW);
+      expect(mocks.send).not.toHaveBeenCalled();
+
+      getOptOutFake().state.failReads = false;
+      expect((await processIdleV2(NOW)).nudged).toBe(1);
+      expect(mocks.send).toHaveBeenCalledTimes(1);
+    });
+
     it("registro revogado: lembrete sai como antes", async () => {
       record();
       getOptOutFake().rows[0].active = false;
