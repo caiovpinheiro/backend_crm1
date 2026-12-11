@@ -1,0 +1,29 @@
+{
+  "_comentario": "Exemplo sintético (SAC): chamado aguardando o cliente. Fontes só de contato e conversa (sem negócio). Sem a etiqueta 'aguardando' o fato é desconhecido e, com unknownPolicy=cancel, o lembrete não sai. Etiquetas e variável são fictícias.",
+  "objectives": [
+    {
+      "id": "sac_aguardando_cliente",
+      "description": "Cliente envia o que falta para o chamado seguir",
+      "completionFact": [
+        { "ref": { "source": "collected_variable", "key": "documento_enviado" }, "operator": "filled", "missing": "no_match" },
+        { "ref": { "source": "contact_tag", "tag": "chamado_resolvido_SINTETICO" }, "operator": "present" }
+      ],
+      "pendingFact": { "ref": { "source": "contact_tag", "tag": "aguardando_cliente_SINTETICO" }, "operator": "present" },
+      "followupCondition": { "windowDays": 3, "maxFollowups": 2 },
+      "unknownPolicy": "cancel",
+      "sendEnabled": true
+    }
+  ],
+  "themes": [
+    {
+      "id": "segunda_via",
+      "name": "Envio de documento",
+      "instructions": "Conduza o cliente a enviar o documento que falta para o chamado seguir.",
+      "objectiveId": "sac_aguardando_cliente",
+      "idle": {
+        "followUps": [{ "after": 120, "mode": "fixed", "message": "Conseguiu separar o documento? Pode mandar por aqui." }],
+        "closeAfter": 2880
+      }
+    }
+  ]
+}

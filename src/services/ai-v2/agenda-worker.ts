@@ -17,12 +17,13 @@ import { firstNameOf, greetingFirstNameOnly, isPlaceholderContactName } from "@/
 import { randomUUID } from "node:crypto";
 import { normalizeV2Config } from "@/lib/ai-v2/config";
 import { buildVariableMap, defaultFormatter, renderMessage } from "@/lib/ai-v2/message-render";
-import type { V2AgentConfig, V2FollowUpSequence } from "@/lib/ai-v2/types";
+import type { V2AgentConfig, V2FollowUpSequence, V2Objective } from "@/lib/ai-v2/types";
 import { getLogger } from "@/lib/logger";
 import { prismaBase } from "@/lib/prisma-base";
 import {
   AGENDA_SENDING_LEASE_MS,
   AGENT_CLOSE_REASONS,
+  AUTOMATION_DEFER_MAX_DAYS,
   FOLLOWUP_STEP_FALLBACK_MESSAGE,
   SCHEDULE_FALLBACK_MESSAGE,
   agendaTimezone,
@@ -40,6 +41,11 @@ import {
   type TemplateCandidate,
 } from "./agenda";
 import { PROACTIVE_SENDS_STOPPED_CODE, ProactiveSendHeldError } from "@/lib/proactive-send-guard";
+import { evaluateObjective, gateReason } from "./objective-gate";
+import { findObjective, objectiveSendWindow, resolveObjectiveFact } from "./objective-facts";
+import { recordCompletionObserved, recordObjectiveDecision, type ObjectiveChannel, type ObjectiveEntryPoint, type ObjectiveReason } from "./objective-decisions";
+import type { FactResolution } from "./objective";
+import { VOICE_UNCERTAIN_FINAL_MS } from "./voice-delivery-state";
 
 const log = getLogger("ai-v2.agenda");
 
@@ -88,6 +94,8 @@ export type AgendaRow = {
   sequenceId: string | null;
   stepIndex: number | null;
   anchorMessageId: string | null;
+  /** Hora da âncora (mensagem do agente sem resposta que abriu a régua). */
+  anchorAt?: Date | null;
   dealId: string | null;
   dealStageIdAtCreate: string | null;
   dueAt: Date;
@@ -157,6 +165,28 @@ async function reschedule(id: string, at: Date): Promise<void> {
       WHERE "id" = $1 AND "status" = 'SENDING'`,
     id,
     at,
+  );
+}
+
+const OBJECTIVE_HOLD_MARK = "objective_hold_since=";
+
+/** Desde quando o fato do objetivo está desconhecido para esta linha (gravado na própria linha). */
+export function objectiveHeldSince(row: Pick<AgendaRow, "lastError">): Date | null {
+  const v = row.lastError ?? "";
+  if (!v.startsWith(OBJECTIVE_HOLD_MARK)) return null;
+  const d = new Date(v.slice(OBJECTIVE_HOLD_MARK.length));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** SENDING → PENDING até a próxima conferência do objetivo, guardando quando o desconhecido começou. */
+async function holdObjectiveRow(id: string, at: Date, since: Date): Promise<void> {
+  // raw-sql-revisado: worker de sistema sem contexto de org; atualiza por id a própria linha já lida em listDue (mesmo padrão de holdAgendaRow), sem dado pessoal
+  await db.$executeRawUnsafe(
+    `UPDATE "ai_v2_scheduled_sends" SET "status" = 'PENDING', "dueAt" = $2, "lastError" = $3, "updatedAt" = now()
+      WHERE "id" = $1 AND "status" = 'SENDING'`,
+    id,
+    at,
+    `${OBJECTIVE_HOLD_MARK}${since.toISOString()}`,
   );
 }
 
@@ -279,7 +309,15 @@ export function followUpAnchor(
   return lastOut;
 }
 
-async function insertFollowUpRow(c: PlanCandidate, seq: V2FollowUpSequence, anchor: { id: string; at: Date }, stepIndex: number, dueAt: Date, skipped: boolean): Promise<void> {
+async function insertFollowUpRow(
+  c: PlanCandidate,
+  seq: V2FollowUpSequence,
+  anchor: { id: string; at: Date },
+  stepIndex: number,
+  dueAt: Date,
+  skipped: boolean,
+  cancelled?: AgendaOutcome,
+): Promise<void> {
   await db.$executeRawUnsafe(
     `INSERT INTO "ai_v2_scheduled_sends"
        ("id","organizationId","conversationId","contactId","agentId","agentUserId","kind","sequenceId","stepIndex",
@@ -299,11 +337,41 @@ async function insertFollowUpRow(c: PlanCandidate, seq: V2FollowUpSequence, anch
     c.deal_id,
     c.deal_stage_id,
     dueAt,
-    skipped ? "SKIPPED" : "PENDING",
-    skipped ? "late" : null,
-    skipped ? new Date() : null,
+    cancelled ? "CANCELLED" : skipped ? "SKIPPED" : "PENDING",
+    cancelled ?? (skipped ? "late" : null),
+    cancelled || skipped ? new Date() : null,
     followUpKey(c.conversation_id, seq.id, anchor.id, stepIndex),
   );
+}
+
+/** O objetivo da régua já está cumprido na hora de planejar? Qualquer outro estado planeja como hoje (o despacho decide de verdade). */
+async function objectiveMetAtPlan(c: PlanCandidate, config: V2AgentConfig, seq: V2FollowUpSequence, anchor: { id: string; at: Date }, now: Date): Promise<boolean> {
+  const objective = findObjective(config, seq.objectiveId);
+  if (!objective) return false;
+  try {
+    const r = await resolveObjectiveFact({
+      organizationId: c.organization_id,
+      conversationId: c.conversation_id,
+      contactId: c.contact_id,
+      dealId: c.deal_id,
+      objective,
+      anchorAt: anchor.at,
+      rowCreatedAt: now,
+      now,
+      timeZone: agendaTimezone(config),
+    });
+    if (r.fact.state !== "concluded") return false;
+    const base = {
+      objective, organizationId: c.organization_id, conversationId: c.conversation_id, agentId: c.agent_config_id,
+      rawConfig: c.simple_config, factSources: r.fact.sources, completionEventId: r.fact.completionEventId ?? null,
+    };
+    await recordObjectiveDecision({ ...base, decision: "cancel", reason: "objective_met", entryPoint: "agenda_plan", channel: "none", factState: "concluded", attempt: `${seq.id}-${anchor.id}` });
+    await recordCompletionObserved({ ...base, entryPoint: "agenda_plan" });
+    return true;
+  } catch (err) {
+    log.warn({ conv: c.conversation_id, err: err instanceof Error ? err.message : err }, "[ai-v2 agenda] objetivo no planejamento falhou");
+    return false;
+  }
 }
 
 export async function planFollowUpsV2(now: Date): Promise<number> {
@@ -331,6 +399,14 @@ export async function planFollowUpsV2(now: Date): Promise<number> {
         timeZone: agendaTimezone(config),
       });
       if (plan.action === "none") continue;
+      // Objetivo já cumprido: o passo nasce CANCELADO (a régua para nesta âncora; a chave única impede outro plano).
+      if (plan.action === "plan" && seq.objectiveId) {
+        const met = await objectiveMetAtPlan(c, config, seq, anchor, now);
+        if (met) {
+          await insertFollowUpRow(c, seq, anchor, plan.stepIndex, plan.dueAt, false, "objective_met");
+          continue;
+        }
+      }
       await insertFollowUpRow(c, seq, anchor, plan.stepIndex, plan.action === "plan" ? plan.dueAt : now, plan.action === "skip");
       if (plan.action === "plan") planned++;
     } catch (err) {
@@ -345,7 +421,7 @@ export async function planFollowUpsV2(now: Date): Promise<number> {
 async function listDue(now: Date): Promise<AgendaRow[]> {
   return db.$queryRawUnsafe<AgendaRow[]>(
     `SELECT "id","organizationId","conversationId","contactId","agentId","agentUserId","kind","sequenceId","stepIndex",
-            "anchorMessageId","dealId","dealStageIdAtCreate","dueAt","reason","resumeContext","createdAt","lastError"
+            "anchorMessageId","anchorAt","dealId","dealStageIdAtCreate","dueAt","reason","resumeContext","createdAt","lastError"
        FROM "ai_v2_scheduled_sends"
       WHERE "status" = 'PENDING' AND "dueAt" <= $1
       ORDER BY "dueAt" ASC
@@ -460,7 +536,7 @@ const WRITER_SYSTEM = [
 ].join(" ");
 
 /** Texto escrito pelo agente com as últimas mensagens e o motivo; null = usa o texto fixo. */
-async function writeAgendaMessage(config: V2AgentConfig, agentConfigId: string, conversationId: string, purpose: string): Promise<string | null> {
+async function writeAgendaMessage(config: V2AgentConfig, agentConfigId: string, conversationId: string, purpose: string, usage?: { input: number; output: number }): Promise<string | null> {
   try {
     const { tryGetAgentApiKey } = await import("@/services/ai/agent-key");
     const apiKey = await tryGetAgentApiKey(agentConfigId).catch(() => null);
@@ -484,6 +560,10 @@ async function writeAgendaMessage(config: V2AgentConfig, agentConfigId: string, 
       maxOutputTokens: 120,
       maxSteps: 1,
     });
+    if (usage) {
+      usage.input += res.inputTokens ?? 0;
+      usage.output += res.outputTokens ?? 0;
+    }
     const { acceptableGeneratedFollowUp } = await import("./inactivity");
     return acceptableGeneratedFollowUp(res.text);
   } catch {
@@ -569,6 +649,210 @@ function autonomy(config: V2AgentConfig): "AUTONOMOUS" | "DRAFT" {
 
 type DispatchResult = "sent" | "cancelled" | "skipped" | "rescheduled" | "failed";
 
+// ───────────────────────── objetivo da missão ─────────────────────────
+
+/** Automação ou campanha falou com o cliente há menos que isto: o passo da IA espera (não duplica a régua da automação). */
+export const OBJECTIVE_AUTOMATION_QUIET_MS = 60 * 60_000;
+
+const GATE_OUTCOME: Record<string, AgendaOutcome> = {
+  objective_met: "objective_met",
+  objective_unknown: "objective_unknown",
+  objective_unknown_expired: "objective_unknown_expired",
+  window_closed: "objective_window_closed",
+  cap_reached: "objective_cap",
+};
+
+const OUTCOME_REASON: Partial<Record<AgendaOutcome, ObjectiveReason>> = {
+  opt_out: "opt_out", client_replied: "client_replied", human: "human", other_agent: "other_agent", stage_changed: "stage_changed",
+  deal_closed: "deal_closed", conversation_closed: "conversation_closed", conversation_missing: "conversation_missing",
+  daily_cap: "daily_cap", agent_off: "agent_off", channel: "channel", not_allowed: "not_allowed", automation_recent: "automation_recent",
+};
+
+type ObjectiveRun = {
+  objective: V2Objective;
+  fact: FactResolution;
+  heldSince: Date | null;
+  firstPendingAt: Date | null;
+  sent: number;
+  rawConfig: unknown;
+  /** Tokens do texto escrito pelo modelo (custo), acumulados no despacho. */
+  usage: { input: number; output: number };
+};
+
+async function lastAutomationAfter(row: AgendaRow, since: Date): Promise<Date | null> {
+  // raw-sql-revisado: última mensagem de automação (robô sem agente) da conversa da linha, só a data; sem conteúdo.
+  const [r] = await db.$queryRawUnsafe<Array<{ at: Date | null }>>(
+    `SELECT MAX(m."createdAt") AS "at" FROM "messages" m
+      WHERE m."conversationId" = $1 AND m."direction" = 'out' AND m."authorType" = 'bot' AND m."aiAgentUserId" IS NULL
+        AND COALESCE(m."isPrivate", false) = false AND m."messageType" <> 'note' AND m."createdAt" > $2`,
+    row.conversationId,
+    since,
+  );
+  return r?.at ? new Date(r.at) : null;
+}
+
+async function objectiveTotals(row: AgendaRow, config: V2AgentConfig, objective: V2Objective): Promise<{ sent: number; first: Date | null }> {
+  const seqIds = (config.followUpSequences ?? []).filter((s) => s.objectiveId === objective.id).map((s) => s.id);
+  // raw-sql-revisado: contagem e 1ª data das linhas da própria conversa, das réguas ligadas ao objetivo; sem dado pessoal.
+  const [agg] = await db.$queryRawUnsafe<Array<{ sent: number | null; first: Date | null }>>(
+    `SELECT COUNT(*) FILTER (WHERE "status" = 'SENT' AND "sentVia" IN ('text','template'))::int AS "sent", MIN("createdAt") AS "first"
+       FROM "ai_v2_scheduled_sends"
+      WHERE "conversationId" = $1 AND "kind" = 'followup' AND "sequenceId" = ANY($2::text[])`,
+    row.conversationId,
+    seqIds,
+  );
+  return { sent: agg?.sent ?? 0, first: agg?.first ? new Date(agg.first) : null };
+}
+
+function recordBase(row: AgendaRow, run: Pick<ObjectiveRun, "objective" | "rawConfig">) {
+  return {
+    objective: run.objective,
+    organizationId: row.organizationId,
+    conversationId: row.conversationId,
+    agentId: row.agentId,
+    scheduledSendId: row.id,
+    rawConfig: run.rawConfig,
+  };
+}
+
+/**
+ * Porta do objetivo na linha vencida. Roda DEPOIS de todas as travas atuais
+ * (`decideAgendaSend` fica intocada). Devolve `null` para seguir com o envio,
+ * ou o resultado do despacho quando a porta cancelou, segurou ou reagendou.
+ */
+async function applyObjectiveGate(args: {
+  row: AgendaRow; config: V2AgentConfig; objective: V2Objective; isEnd: boolean; now: Date; rawConfig: unknown; dealId: string | null;
+  traceStep: TraceFn; label: string;
+}): Promise<{ result: DispatchResult } | { run: ObjectiveRun }> {
+  const { row, config, objective, isEnd, now } = args;
+  const totals = await objectiveTotals(row, config, objective);
+  const heldSince = objectiveHeldSince(row);
+  const ev = await evaluateObjective({
+    objective,
+    organizationId: row.organizationId,
+    conversationId: row.conversationId,
+    contactId: row.contactId,
+    dealId: row.dealId ?? args.dealId,
+    anchorAt: row.anchorAt ? new Date(row.anchorAt) : null,
+    rowCreatedAt: new Date(row.createdAt),
+    now,
+    timeZone: agendaTimezone(config),
+    heldSince,
+    firstPendingAt: totals.first,
+    sentForObjective: totals.sent,
+    endStep: isEnd,
+  });
+  const run: ObjectiveRun = { objective, fact: ev.fact, heldSince, firstPendingAt: totals.first, sent: totals.sent, rawConfig: args.rawConfig, usage: { input: 0, output: 0 } };
+  const base = {
+    ...recordBase(row, run),
+    entryPoint: "agenda_gate" as ObjectiveEntryPoint,
+    channel: "none" as ObjectiveChannel,
+    factState: ev.fact.state,
+    factSources: ev.fact.sources,
+    completionEventId: ev.fact.completionEventId ?? null,
+  };
+  if (ev.fact.state === "concluded") await recordCompletionObserved({ ...base, entryPoint: "agenda_gate" });
+  const g = ev.gate;
+  if (g.action === "cancel") {
+    args.traceStep("agenda", `${args.label} cancelado pelo objetivo "${objective.id}" (${objective.description}): ${g.reason}`);
+    await finish(row.id, "CANCELLED", { outcome: GATE_OUTCOME[g.reason] ?? "objective_unknown" });
+    await recordObjectiveDecision({ ...base, decision: "cancel", reason: gateReason(g), attempt: "gate" });
+    return { result: "cancelled" };
+  }
+  if (g.action === "hold") {
+    if (g.until === null) {
+      // Envio desligado do objetivo (modo sombra): a decisão fica registrada e a linha não roda para sempre.
+      args.traceStep("agenda", `${args.label}: objetivo "${objective.id}" com envio desligado (modo sombra): nada sai`);
+      await finish(row.id, "CANCELLED", { outcome: "objective_send_disabled" });
+      await recordObjectiveDecision({ ...base, decision: "hold", reason: "send_disabled", shadowDecision: g.shadow ?? null, attempt: "gate" });
+      return { result: "cancelled" };
+    }
+    args.traceStep("agenda", `${args.label}: fato do objetivo "${objective.id}" desconhecido → reconfere às ${g.until.toISOString()}`);
+    await holdObjectiveRow(row.id, g.until, heldSince ?? now);
+    // Um registro por linha (o início da espera); as reconferências seguintes não repetem.
+    if (!heldSince) await recordObjectiveDecision({ ...base, decision: "hold", reason: gateReason(g), attempt: "gate" });
+    return { result: "rescheduled" };
+  }
+  // Passo da régua, não o "no fim": automação ou campanha que falou há pouco segura o passo.
+  if (!isEnd) {
+    const auto = await lastAutomationAfter(row, new Date(now.getTime() - OBJECTIVE_AUTOMATION_QUIET_MS));
+    if (auto) {
+      if (now.getTime() - new Date(row.createdAt).getTime() > AUTOMATION_DEFER_MAX_DAYS * DAY_MS) {
+        await finish(row.id, "CANCELLED", { outcome: "automation_recent" });
+        await recordObjectiveDecision({ ...base, decision: "cancel", reason: "automation_recent", attempt: "gate" });
+        return { result: "cancelled" };
+      }
+      args.traceStep("agenda", `${args.label}: automação falou com o cliente há pouco → espera`);
+      await reschedule(row.id, new Date(auto.getTime() + OBJECTIVE_AUTOMATION_QUIET_MS));
+      return { result: "rescheduled" };
+    }
+  }
+  return { run };
+}
+
+/**
+ * Reconferência logo antes do envio (o texto escrito pelo modelo leva
+ * segundos): mensagem nova do cliente, pedido de parar, objetivo e automação.
+ * `null` = pode enviar.
+ */
+async function agendaPresendCheck(args: {
+  row: AgendaRow; config: V2AgentConfig; run: ObjectiveRun | null; now: Date; startedAt: Date; dealId: string | null;
+}): Promise<null | { kind: "cancel"; outcome: AgendaOutcome; reason: ObjectiveReason; fact?: FactResolution } | { kind: "reschedule"; at: Date }> {
+  const { row, config, run } = args;
+  // raw-sql-revisado: mensagens de entrada do contato depois da criação da linha (mesma consulta de loadSnapshotData, com limite); só para decidir, conteúdo não é registrado.
+  const inbound = await db.$queryRawUnsafe<Array<{ content: string | null; createdAt: Date }>>(
+    `SELECT m."content", m."createdAt" FROM "messages" m
+       JOIN "conversations" c2 ON c2."id" = m."conversationId"
+      WHERE c2."contactId" = $1 AND c2."organizationId" = $2 AND m."direction" = 'in' AND m."createdAt" > $3
+      ORDER BY m."createdAt" DESC LIMIT 20`,
+    row.contactId,
+    row.organizationId,
+    new Date(row.createdAt),
+  );
+  const fresh = (inbound ?? []).filter((m) => new Date(m.createdAt).getTime() > new Date(row.createdAt).getTime());
+  if (fresh.length > 0) {
+    const optOut = fresh.some((m) => isOptOut(m.content, config.autoSend?.optOutTerms));
+    return { kind: "cancel", outcome: optOut ? "opt_out" : "client_replied", reason: optOut ? "opt_out" : "client_replied" };
+  }
+  if (run) {
+    const ev = await evaluateObjective({
+      objective: run.objective,
+      organizationId: row.organizationId,
+      conversationId: row.conversationId,
+      contactId: row.contactId,
+      dealId: row.dealId ?? args.dealId,
+      anchorAt: row.anchorAt ? new Date(row.anchorAt) : null,
+      rowCreatedAt: new Date(row.createdAt),
+      now: args.now,
+      timeZone: agendaTimezone(config),
+      heldSince: run.heldSince,
+      firstPendingAt: run.firstPendingAt,
+      sentForObjective: run.sent,
+    });
+    if (ev.gate.action !== "send") return { kind: "cancel", outcome: "objective_presend_changed", reason: "presend_changed", fact: ev.fact };
+    const auto = await lastAutomationAfter(row, args.startedAt);
+    if (auto) return { kind: "reschedule", at: new Date(auto.getTime() + OBJECTIVE_AUTOMATION_QUIET_MS) };
+  }
+  return null;
+}
+
+/** O último áudio da conversa segue sem desfecho conhecido (`counters.voiceDelivery`, estado incerto e recente)? */
+async function voiceDeliveryUncertain(row: AgendaRow, now: Date): Promise<boolean> {
+  try {
+    // raw-sql-revisado: lê só o estado da entrega de voz (código e data) da própria conversa da linha; sem conteúdo.
+    const [r] = await db.$queryRawUnsafe<Array<{ since?: string | null }>>(
+      `SELECT s."counters"->'voiceDelivery'->>'since' AS "since" FROM "ai_simple_conversation_states" s
+        WHERE s."conversationId" = $1 AND s."organizationId" = $2 AND s."counters"->'voiceDelivery'->>'state' = 'delivery_uncertain'`,
+      row.conversationId,
+      row.organizationId,
+    );
+    const since = typeof r?.since === "string" ? new Date(r.since).getTime() : NaN;
+    return Number.isFinite(since) && now.getTime() - since < VOICE_UNCERTAIN_FINAL_MS;
+  } catch {
+    return false;
+  }
+}
+
 /** Uma linha vencida (já em SENDING). Exportado para os testes. */
 export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<DispatchResult> {
   const [{ traceStep }, { logV2Turn }] = await Promise.all([import("./trace"), import("./log")]);
@@ -586,6 +870,9 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
   const data = await loadSnapshotData(row, config?.autoSend?.optOutDays ?? 30);
   const seq = row.kind === "followup" ? (config?.followUpSequences ?? []).find((s) => s.id === row.sequenceId) ?? null : null;
   const steps = seq ? sortedSteps(seq) : [];
+  // Objetivo ligado à régua. Id sem objetivo na configuração: ignorado (comportamento de antes); a publicação barra o id órfão.
+  const objective = config && seq?.objectiveId ? findObjective(config, seq.objectiveId) : null;
+  const rawConfig = data0[0]?.simpleConfig;
   const isEnd = row.kind === "followup" && seq != null && row.stepIndex === steps.length;
   const configured = row.kind === "scheduled"
     ? config?.scheduling?.enabled === true
@@ -614,7 +901,7 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     sentLast24h: isEnd ? 0 : data.sentLast24h,
     automationSentLast24h: isEnd ? 0 : data.automationLast24h,
     maxPerDay: config?.autoSend?.maxPerDay ?? 2,
-    window: config?.autoSend?.sendWindow,
+    window: config ? objectiveSendWindow(config, objective?.id) : undefined,
     timeZone: config ? agendaTimezone(config) : "America/Sao_Paulo",
   });
   const label = row.kind === "scheduled" ? "Retomada agendada" : `Follow-up "${seq?.name || row.sequenceId}" passo ${(row.stepIndex ?? 0) + 1}`;
@@ -623,6 +910,13 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     traceStep("agenda", `${label} cancelada: ${decision.outcome}`);
     await finish(row.id, "CANCELLED", { outcome: decision.outcome });
     log.info({ id: row.id, conv: row.conversationId, outcome: decision.outcome }, "[ai-v2 agenda] cancelado");
+    // Funil: a trava cortou antes da porta do objetivo (o fato não foi lido).
+    if (objective) {
+      await recordObjectiveDecision({
+        ...recordBase(row, { objective, rawConfig }), entryPoint: "agenda_gate", channel: "none", decision: "cancel",
+        reason: OUTCOME_REASON[decision.outcome] ?? "other", factState: "not_evaluated", factSources: [], attempt: "gate",
+      });
+    }
     return "cancelled";
   }
   if (decision.action === "reschedule") {
@@ -633,6 +927,52 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     await finish(row.id, "CANCELLED", { outcome: "agent_off" });
     return "cancelled";
   }
+
+  // Áudio da conversa com entrega incerta (pode ainda chegar): o passo espera, para não somar uma segunda mensagem.
+  if (await voiceDeliveryUncertain(row, now)) {
+    traceStep("agenda", `${label}: áudio anterior com entrega incerta → espera`);
+    await reschedule(row.id, new Date(now.getTime() + AGENDA_PROACTIVE_HOLD_MS));
+    return "rescheduled";
+  }
+
+  // Objetivo da missão: depois de todas as travas atuais, antes de escrever o texto.
+  let run: ObjectiveRun | null = null;
+  if (objective) {
+    const gated = await applyObjectiveGate({ row, config, objective, isEnd, now, rawConfig, dealId: null, traceStep, label });
+    if ("result" in gated) return gated.result;
+    run = gated.run;
+  }
+  const presend = objective != null || config.autoSend?.presendRecheck === true;
+  /** Reconferência logo antes do envio. `null` = sai; senão a linha já foi cancelada ou reagendada. */
+  const recheckBeforeSend = async (channelKind: ObjectiveChannel): Promise<DispatchResult | null> => {
+    if (!presend || isEnd) return null;
+    const c = await agendaPresendCheck({ row, config, run, now: new Date(), startedAt, dealId: null });
+    if (!c) return null;
+    if (c.kind === "reschedule") {
+      traceStep("agenda", `${label}: automação falou com o cliente durante a escrita → espera`);
+      await reschedule(row.id, c.at);
+      return "rescheduled";
+    }
+    traceStep("agenda", `${label} não enviado na reconferência: ${c.outcome}`);
+    await finish(row.id, "CANCELLED", { outcome: c.outcome });
+    if (run) {
+      await recordObjectiveDecision({
+        ...recordBase(row, run), entryPoint: "agenda_presend", channel: channelKind, decision: "cancel", reason: c.reason,
+        factState: c.fact?.state ?? run.fact.state, factSources: c.fact?.sources ?? run.fact.sources,
+        costTokens: run.usage.input + run.usage.output > 0 ? run.usage : null, attempt: "presend",
+      });
+    }
+    return "cancelled";
+  };
+  const recordSend = async (channelKind: ObjectiveChannel, messageId: string | null, reason: ObjectiveReason, ok: boolean) => {
+    if (!run) return;
+    await recordObjectiveDecision({
+      ...recordBase(row, run), entryPoint: "agenda_gate", channel: channelKind, decision: "send",
+      reason: ok ? (run.fact.state === "unknown" ? "objective_unknown" : reason) : "send_failed",
+      factState: run.fact.state, factSources: run.fact.sources, completionEventId: null, messageId,
+      costTokens: run.usage.input + run.usage.output > 0 ? run.usage : null, attempt: "send",
+    });
+  };
 
   // Nome de cadastro que é rótulo da org (origem, campanha) não é pessoa: sem
   // nome, como no contexto do turno. Primeiro nome pela mesma regra da saudação
@@ -691,7 +1031,7 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
   if (decision.via === "text") {
     let text: string;
     if (row.kind === "scheduled" || step?.mode === "generated") {
-      const written = await writeAgendaMessage(config, row.agentId, row.conversationId, purpose);
+      const written = await writeAgendaMessage(config, row.agentId, row.conversationId, purpose, run?.usage);
       const fallback = row.kind === "scheduled"
         ? config.scheduling?.fallbackMessage?.trim() || SCHEDULE_FALLBACK_MESSAGE
         : step?.message?.trim() || FOLLOWUP_STEP_FALLBACK_MESSAGE;
@@ -701,14 +1041,18 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
       text = renderMessage(step?.message?.trim() || FOLLOWUP_STEP_FALLBACK_MESSAGE, vars, defaultFormatter());
     }
     traceStep("agenda", `${label} → texto (dentro da janela de 24 h${channel === "baileys" ? " / WhatsApp QR" : ""})`);
+    const held = await recheckBeforeSend("text");
+    if (held) return held;
     const res = await sendText(text);
     if (!res.sent) {
       await finish(row.id, "FAILED", { outcome: "send_failed", lastError: res.reason ?? "não enviado" });
+      await recordSend("text", null, "objective_pending", false);
       await turnLog(undefined, [{ action: { type: "send_message", agenda: row.kind }, ok: false }]);
       return "failed";
     }
     const messageId = await lastAgentMessageId(row.conversationId, row.agentUserId, startedAt);
     await finish(row.id, "SENT", { sentVia: "text", sentMessageId: messageId });
+    await recordSend("text", messageId, "objective_pending", true);
     if (decision.reopen) await reopenForAgent(row);
     await turnLog(text, [{ action: { type: "send_message", agenda: row.kind }, ok: true }]);
     return "sent";
@@ -721,6 +1065,8 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     return handleNoTemplate(row, config, label, purpose, turnLog, traceStep);
   }
   traceStep("agenda", `${label} → modelo "${chosen.name}" (fora da janela de 24 h; ${candidates.length} candidato(s))`);
+  const heldTpl = await recheckBeforeSend("template");
+  if (heldTpl) return heldTpl;
   const { sendV2WhatsappTemplate } = await import("./actions");
   const res = await sendV2WhatsappTemplate({
     proactiveOrigin: "agenda",
@@ -737,10 +1083,12 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
   }
   if (!res.ok) {
     await finish(row.id, "FAILED", { outcome: "send_failed", templateName: chosen.name, lastError: res.error });
+    await recordSend("template", null, "objective_pending", false);
     await turnLog(undefined, [{ action: { type: "send_whatsapp_template", templateName: chosen.name, agenda: row.kind }, ok: false }]);
     return "failed";
   }
   await finish(row.id, "SENT", { sentVia: "template", templateName: chosen.name, sentMessageId: res.messageId });
+  await recordSend("template", res.messageId ?? null, "objective_pending", true);
   if (decision.reopen) await reopenForAgent(row);
   await turnLog(undefined, [{ action: { type: "send_whatsapp_template", templateName: chosen.name, agenda: row.kind }, ok: true }]);
   return "sent";

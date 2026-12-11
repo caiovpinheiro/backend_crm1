@@ -14,6 +14,7 @@ import { prismaBase } from "@/lib/prisma-base";
 import { decryptSecret, encryptSecret } from "@/lib/secret-crypto";
 
 import type { V2Counters } from "./limits";
+import { VOICE_UNCERTAIN_CANCEL_MS, VOICE_UNCERTAIN_FINAL_MS, type VoiceDeliveryState, type VoicePreSendCheck, type VoiceSupersedeReason } from "./voice-delivery-state";
 import { traceStep } from "./trace";
 import { VoiceProviderError, voiceModelInfo, voiceProviderFor } from "./voice-provider";
 import { generateWithTools } from "@/services/ai/provider";
@@ -29,6 +30,21 @@ export const VOICE_WRITTEN_PREFIX = "Por escrito:";
 export const VOICE_MIN_CHARS = 40;
 /** Quanto o motor espera o áudio sair antes de mandar a linha escrita. */
 const VOICE_SEND_WAIT_MS = 30_000;
+export { VOICE_UNCERTAIN_CANCEL_MS, VOICE_UNCERTAIN_FINAL_MS, type VoiceDeliveryState, type VoiceSupersedeReason, type VoicePreSendCheck };
+
+export type VoiceDeliveryResult = {
+  sent: boolean;
+  reason?: string;
+  /** Entre a síntese e o envio algo mudou (mensagem nova, opt-out, objetivo): nem áudio nem texto saem. */
+  superseded?: boolean;
+  supersedeReason?: VoiceSupersedeReason;
+  /** O áudio seguia "pending" depois da espera: pode ainda chegar. Nada de texto de contingência. */
+  uncertain?: boolean;
+  /** Linha do áudio (incerto ou com falha confirmada). */
+  messageId?: string;
+  /** A falha do áudio foi confirmada dentro da espera (a linha existe, com o texto da resposta). */
+  failedMessageId?: string;
+};
 
 // ─── Texto falado e texto escrito ───────────────────────────────────────
 
@@ -361,7 +377,14 @@ export async function deliverVoiceReply(args: {
   plain: string;
   /** Texto gravado na mensagem de voz, para a equipe e para o histórico. */
   record: string;
-}): Promise<{ sent: boolean; reason?: string }> {
+  /**
+   * Conferência DEPOIS da síntese (leva segundos) e antes do envio: se falhar,
+   * nem áudio nem texto saem. O custo da síntese já foi gravado.
+   */
+  preSendCheck?: VoicePreSendCheck;
+  /** O job de envio cancela o áudio se o cliente escrever depois deste instante. */
+  supersedeAfter?: Date;
+}): Promise<VoiceDeliveryResult> {
   const v = args.config.voice;
   const voiceId = v?.voiceId?.trim();
   if (!v || !voiceId) return { sent: false, reason: "sem voz escolhida" };
@@ -380,6 +403,12 @@ export async function deliverVoiceReply(args: {
     const saved = await saveFile({ orgId: args.organizationId, bucket: "automation-media", fileName, buffer: audio.buffer });
     url = saved.url;
     mime = audio.mime;
+    if (args.preSendCheck) {
+      const check = await args.preSendCheck();
+      if (!check.ok) {
+        return { sent: false, superseded: true, supersedeReason: check.reason, reason: `superado: ${check.reason}` };
+      }
+    }
   } catch (err) {
     const reason = err instanceof VoiceProviderError ? err.message : "não foi possível gerar ou guardar o áudio";
     log.warn({ agentId: args.agentId, status: err instanceof VoiceProviderError ? err.status : undefined, reason }, "[ai-v2 voz] geração falhou");
@@ -395,13 +424,19 @@ export async function deliverVoiceReply(args: {
       agentUserId: args.agentUserId,
       attachments: [{ url, mimeType: mime, name: fileName, caption: args.record, voiceOnly: true, normalizeLoudness: true }],
       waitForSendMs: VOICE_SEND_WAIT_MS,
+      uncertainOnTimeout: true,
+      ...(args.supersedeAfter ? { supersedeAfter: args.supersedeAfter } : {}),
       report: (r) => {
         report = r;
       },
     });
     if (sent > 0) return { sent: true };
+    // Ainda "pending" depois da espera: pode chegar. Nada de texto de contingência (duplicaria).
+    if (report?.uncertain?.length) {
+      return { sent: false, uncertain: true, messageId: report.uncertain[0], reason: "entrega do áudio incerta (ainda pendente)" };
+    }
     const why = report?.blocked ? mediaNotSentTrace("Áudio", report) : "o áudio não pôde sair como mensagem de voz";
-    return { sent: false, reason: why };
+    return { sent: false, reason: why, ...(report?.failedMessageIds?.[0] ? { failedMessageId: report.failedMessageIds[0] } : {}) };
   } catch (err) {
     log.warn({ agentId: args.agentId, err: err instanceof Error ? err.message : err }, "[ai-v2 voz] envio falhou");
     return { sent: false, reason: "falha ao enviar o áudio" };

@@ -42,7 +42,15 @@ function mimeFromName(name: string | null, fallback: string | null): string {
 }
 
 /** Anexos que não saíram e por quê. `blocked`: trava do envio (a mesma do texto). */
-export type MediaSendReport = { otherOrg: string[]; alreadySent: string[]; blocked?: string };
+export type MediaSendReport = {
+  otherOrg: string[];
+  alreadySent: string[];
+  blocked?: string;
+  /** Mensagens que seguiam "pending" quando o prazo de espera acabou: entrega incerta (só com `uncertainOnTimeout`). */
+  uncertain?: string[];
+  /** Mensagens cuja falha foi confirmada dentro do prazo de espera. */
+  failedMessageIds?: string[];
+};
 
 const BLOCKED_REASON: Record<string, string> = {
   phone_allowlist: "o número do cliente está fora da lista de teste",
@@ -70,17 +78,20 @@ async function mediaSendBlockedReason(args: { conversationId: string; contactId:
   return auth.ok ? null : auth.reason;
 }
 
-/** Espera o worker tirar a mensagem de "pending". `true` = saiu (ou não deu para saber no prazo). */
-async function waitUntilLeftPending(messageId: string, timeoutMs: number): Promise<boolean> {
+/**
+ * Espera o worker tirar a mensagem de "pending": "sent" (saiu), "failed" ou
+ * "pending" (o prazo acabou sem desfecho: entrega incerta).
+ */
+async function waitUntilLeftPending(messageId: string, timeoutMs: number): Promise<"sent" | "failed" | "pending"> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 400));
     const row = await prisma.message.findUnique({ where: { id: messageId }, select: { sendStatus: true } }).catch(() => null);
     const status = (row?.sendStatus ?? "").toLowerCase();
-    if (status === "failed") return false;
-    if (status && status !== "pending") return true;
+    if (status === "failed") return "failed";
+    if (status && status !== "pending") return "sent";
   }
-  return true;
+  return "pending";
 }
 
 /** Linha do rastro para anexos que não saíram, com o motivo real. */
@@ -114,6 +125,13 @@ export async function sendAgentFollowUpMedia(args: {
    * Para quando uma mensagem de texto precisa chegar depois do arquivo.
    */
   waitForSendMs?: number;
+  /**
+   * Com `waitForSendMs`: o prazo esgotado com a mensagem ainda "pending" NÃO
+   * conta como enviada (vai em `report.uncertain`). Padrão: conta, como antes.
+   */
+  uncertainOnTimeout?: boolean;
+  /** Áudio: o job cancela se o cliente escrever depois deste instante (ver `MetaAttachPayload.supersedeAfter`). */
+  supersedeAfter?: Date;
 }): Promise<number> {
   const orgId = getOrgIdOrThrow();
   const nameOf = (att: AgentFaqMedia) => att.name?.trim() || "arquivo";
@@ -140,8 +158,11 @@ export async function sendAgentFollowUpMedia(args: {
       });
   const sent = new Set(already.map((m) => m.mediaUrl).filter(Boolean));
   const pending = allowed.filter((a) => !sent.has(a.url));
-  args.report?.({ otherOrg, alreadySent: allowed.filter((a) => sent.has(a.url)).map(nameOf) });
+  const alreadySentNames = allowed.filter((a) => sent.has(a.url)).map(nameOf);
+  args.report?.({ otherOrg, alreadySent: alreadySentNames });
   if (pending.length === 0) return 0;
+  const uncertain: string[] = [];
+  const failedMessageIds: string[] = [];
 
   const blocked = await mediaSendBlockedReason(args);
   if (blocked) {
@@ -276,6 +297,7 @@ export async function sendAgentFollowUpMedia(args: {
       ...(mediaId ? { mediaId } : {}),
       ...(kind === "audio" && att.voiceOnly ? { voiceOnly: true } : {}),
       ...(kind === "audio" && att.normalizeLoudness ? { normalizeLoudness: true } : {}),
+      ...(kind === "audio" && args.supersedeAfter ? { supersedeAfter: args.supersedeAfter.toISOString() } : {}),
     };
     // No rastro do turno: se mesmo assim a entrega falhar com "Arquivo não
     // encontrado no storage", o worker de WhatsApp está na versão antiga.
@@ -303,10 +325,23 @@ export async function sendAgentFollowUpMedia(args: {
       void noteMessageRowChange(msgRow, "upd");
       continue;
     }
-    if (args.waitForSendMs && args.waitForSendMs > 0 && !(await waitUntilLeftPending(msgRow.id, args.waitForSendMs))) continue;
+    if (args.waitForSendMs && args.waitForSendMs > 0) {
+      const outcome = await waitUntilLeftPending(msgRow.id, args.waitForSendMs);
+      if (outcome === "failed") {
+        failedMessageIds.push(msgRow.id);
+        continue;
+      }
+      if (outcome === "pending" && args.uncertainOnTimeout) {
+        uncertain.push(msgRow.id);
+        continue;
+      }
+    }
     sentCount += 1;
   }
 
+  if (uncertain.length > 0 || failedMessageIds.length > 0) {
+    args.report?.({ otherOrg, alreadySent: alreadySentNames, ...(uncertain.length ? { uncertain } : {}), ...(failedMessageIds.length ? { failedMessageIds } : {}) });
+  }
   return sentCount;
 }
 

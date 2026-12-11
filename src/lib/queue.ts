@@ -222,6 +222,11 @@ export type MetaAttachPayload = {
   /** Padroniza o volume na conversão para nota de voz (voz gerada). */
   normalizeLoudness?: boolean;
   /**
+   * Resposta de voz do agente: se o cliente escreveu (além de cortesia) depois
+   * deste instante (ISO), o job não chama a Meta e marca `cancelled:superseded`.
+   */
+  supersedeAfter?: string;
+  /**
    * Envio proativo (kill switch E0.1): carimbado pelo enfileiramento quando
    * roda num escopo proativo. O consumidor relê a chave antes do provedor.
    * Ausente = reativo/humano (ou job anterior a este campo).

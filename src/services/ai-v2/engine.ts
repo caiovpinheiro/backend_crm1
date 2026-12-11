@@ -24,7 +24,7 @@ import { detectV2MediaKinds, evaluateV2Media } from "./media";
 import { enrichTurnWithMedia } from "./media-turn";
 import { CLIENT_AUDIO_MARK } from "./media-understanding";
 import { startOfPeriod } from "./cost-guard";
-import { applyVoiceConsent, decideVoice, deliverVoiceReply, speechMatchesReply, stripAudioTags, traceVoiceSkipped, tryGetAgentVoiceKey, spokenVersion, voiceCharsSince, voiceCompanionLine, voiceConfigured, voicePromptSection } from "./voice";
+import { applyVoiceConsent, decideVoice, deliverVoiceReply, speechMatchesReply, stripAudioTags, traceVoiceSkipped, tryGetAgentVoiceKey, spokenVersion, voiceCharsSince, voiceCompanionLine, voiceConfigured, voicePromptSection, VOICE_UNCERTAIN_FINAL_MS, type VoicePreSendCheck } from "./voice";
 import { isMediaPlaceholderText } from "@/lib/ai-agents/media-placeholder";
 import { clientWordsOnly, getMediaTexts, isBareFileName, mediaTextLine, neutralizeMediaMarks, understoodKindOf } from "./media-understanding";
 import { callV2LLM } from "./llm";
@@ -42,6 +42,9 @@ import { findInheritablePostCloseState, getV2ConversationState, upsertV2Conversa
 import { isCourtesyOnly, scheduleReplyNote } from "./agenda";
 import { logV2Turn } from "./log";
 import { resolveLoadedVersion, turnSourceOf } from "./version-lineage";
+import { isOptOut } from "./agenda";
+import { findObjective, resolveObjectiveFact } from "./objective-facts";
+import { recordObjectiveDecision } from "./objective-decisions";
 import { noteDecisionDiscard, noteDecisionEligible, noteDecisionMoment, noteDecisionObservation, noteDecisionOperation } from "./decision-record";
 import { classifyLlmError, noteTurnError } from "./turn-error";
 import { noteV2Fact, peekV2Fact, runWithV2Trace, traceStep, v2TraceWasLogged } from "./trace";
@@ -609,6 +612,33 @@ async function newerInboundArrived(conversationId: string, messageIds: string[] 
   }
 }
 
+
+/**
+ * Mensagens do cliente DEPOIS das que este turno está respondendo, sem as de
+ * cortesia (mesmo critério de `newerInboundArrived`). Devolve o texto só para
+ * reconhecer pedido de parar; nunca é registrado.
+ */
+async function newerInboundTexts(conversationId: string, messageIds: string[] | undefined): Promise<{ arrived: boolean; texts: string[]; lastAt: Date | null }> {
+  if (!messageIds?.length) return { arrived: false, texts: [], lastAt: null };
+  try {
+    const db = prisma as unknown as {
+      message: { findMany: (args: unknown) => Promise<Array<{ createdAt?: Date; content?: string | null; messageType?: string | null }>> };
+    };
+    const own = await db.message.findMany({ where: { id: { in: messageIds } }, select: { createdAt: true } });
+    if (own.length === 0) return { arrived: false, texts: [], lastAt: null };
+    const last = new Date(Math.max(...own.map((m) => new Date(m.createdAt ?? 0).getTime())));
+    const newer = await db.message.findMany({
+      where: { conversationId, direction: "in", id: { notIn: messageIds }, createdAt: { gt: last } },
+      select: { content: true, messageType: true },
+      orderBy: { createdAt: "asc" },
+      take: 5,
+    });
+    const real = newer.filter((m) => !isCourtesyOnlyInbound(m.content, m.messageType));
+    return { arrived: real.length > 0, texts: real.map((m) => m.content ?? ""), lastAt: last };
+  } catch {
+    return { arrived: false, texts: [], lastAt: null };
+  }
+}
 
 /** Conversa transferida esperando atendente (pendência de distribuição aberta). */
 async function isWaitingInQueue(conversationId: string): Promise<boolean> {
@@ -3204,6 +3234,9 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // conferida. Qualquer impedimento (permissão, limite, falha do provedor ou
   // da conversão) deixa a resposta seguir em texto, logo abaixo.
   let voiceDelivered = false;
+  /** Áudio superado ou com entrega incerta: nem texto de contingência nem nova síntese neste turno. */
+  let voiceHeld = false;
+  let voiceFailedMessageId: string | undefined;
   const wantsVoice = clientAudioThisTurn || llmOutput.voice === true;
   if (wantsVoice && voiceConfigured(config) && !anyHandoff && !anyClose && replyText.trim() && !humanTookOver && !stopLimits.blocksReply) {
     const cap = config.voice?.dailyCharCap ?? 0;
@@ -3259,8 +3292,42 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       replyText = decision.question;
       outboundActions = [];
       traceStep("voz", "O cliente ainda não autorizou áudio → o agente pergunta antes; a resposta fica para depois do sim");
+    } else if (decision.action === "speak" && counters.voiceDelivery?.state === "delivery_uncertain"
+      && Date.now() - new Date(counters.voiceDelivery.since).getTime() < VOICE_UNCERTAIN_FINAL_MS) {
+      // Áudio anterior sem desfecho conhecido: outra síntese poderia entregar duas respostas. Esta sai em texto.
+      traceVoiceSkipped("o áudio anterior ainda tem entrega incerta → esta resposta vai em texto, sem nova síntese");
     } else if (decision.action === "speak" && (await ownsTurn())) {
+      const voiceObjective = findObjective(config, getV2ThemeById(config, themeId)?.objectiveId ?? config.inactivity?.objectiveId);
+      const preSendCheck: VoicePreSendCheck = async () => {
+        try {
+          const newer = await newerInboundTexts(input.conversationId, input.messageIds);
+          if (newer.arrived) {
+            return { ok: false, reason: newer.texts.some((t) => isOptOut(t, config.autoSend?.optOutTerms)) ? "opt_out" : "superseded" };
+          }
+          if (voiceObjective) {
+            const r = await resolveObjectiveFact({
+              organizationId: orgId, conversationId: input.conversationId, contactId: contactId!, dealId: loadedContext.dealId ?? null,
+              objective: voiceObjective, anchorAt: null, rowCreatedAt: null, now: new Date(), timeZone: config.businessHours?.timezone || "America/Sao_Paulo",
+            });
+            if (r.fact.state === "concluded") {
+              await recordObjectiveDecision({
+                objective: voiceObjective, organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId,
+                entryPoint: "voice_presend", channel: "voice", decision: "cancel", reason: "objective_met", factState: "concluded",
+                factSources: r.fact.sources, completionEventId: r.fact.completionEventId ?? null, costTts: { chars: decision.plain.length },
+                attempt: input.messageIds?.[0] ?? "turn",
+              });
+              return { ok: false, reason: "objective_met" };
+            }
+          }
+          return { ok: true };
+        } catch {
+          // Na dúvida sobre a conferência, o áudio segue como seguia antes.
+          return { ok: true };
+        }
+      };
       const voiceRes = await deliverVoiceReply({
+        preSendCheck,
+        supersedeAfter: (await newerInboundTexts(input.conversationId, input.messageIds)).lastAt ?? new Date(),
         organizationId: orgId,
         agentId: resolved!.agentConfigId,
         agentUserId: resolved!.userId,
@@ -3272,7 +3339,23 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
         // Na mensagem fica o texto escrito e conferido, não o roteiro.
         record: stripAudioTags(replyText),
       });
-      if (voiceRes.sent) {
+      if (voiceRes.superseded) {
+        // Superada entre a síntese e o envio: nem áudio nem texto. O próximo turno responde a tudo.
+        voiceHeld = true;
+        noteV2Fact("send", { sent: false, reason: "superseded" });
+        traceStep("voz", `Áudio não enviado: ${voiceRes.supersedeReason ?? "superado"} durante a síntese (nem áudio nem texto de contingência)`);
+      } else if (voiceRes.uncertain && voiceRes.messageId) {
+        // Sem desfecho depois de 30 s: pode chegar. Texto de contingência e nova síntese ficam bloqueados; o reconciliador decide.
+        voiceHeld = true;
+        counters.voiceDelivery = {
+          messageId: voiceRes.messageId,
+          state: "delivery_uncertain",
+          since: new Date().toISOString(),
+          companion: !!voiceCompanionLine(config, replyText),
+        };
+        noteV2Fact("send", { sent: false, reason: "delivery_uncertain" });
+        traceStep("voz", "Entrega do áudio incerta (ainda pendente depois de 30 s) → sem texto de contingência; o reconciliador decide");
+      } else if (voiceRes.sent) {
         voiceDelivered = true;
         counters.voiceCount = (counters.voiceCount ?? 0) + 1;
         // Linha escrita junto (o que tem número ou link, ou a linha padrão), se a configuração pedir.
@@ -3283,6 +3366,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
         traceStep("voz", `Resposta enviada por áudio (${decision.plain.length} caracteres falados${speech ? ", com o roteiro falado" : ""})${line.sent ? " + linha escrita" : ""}`);
       } else {
         traceVoiceSkipped(voiceRes.reason ?? "o áudio não saiu");
+        // Falha confirmada: a linha do áudio guarda o texto da resposta e não pode barrar o texto de contingência.
+        if (voiceRes.failedMessageId) voiceFailedMessageId = voiceRes.failedMessageId;
       }
     } else if (decision.action === "none") {
       traceVoiceSkipped(decision.reason);
@@ -3301,7 +3386,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   }
 
   // Envia reply se houver e não for handoff/close
-  if (!voiceDelivered && !anyHandoff && !anyClose && replyText.trim()) {
+  if (!voiceDelivered && !voiceHeld && !anyHandoff && !anyClose && replyText.trim()) {
     const withOptions = replyOptions.length > 0 ? buildV2Interactive(replyText, replyOptions, optionTexts) : null;
     let outText = withOptions ? withOptions.fallbackText : replyText;
     // Balões: as primeiras partes saem antes, cada uma com o seu "digitando…";
@@ -3335,7 +3420,10 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       }
     }
     // A saudação é conferida de novo depois do "digitando…".
-    const res = await sendReply(outText, withOptions?.payload, { dropIfSuperseded: greetingOnlyReply || asksSomething });
+    const res = await sendReply(outText, withOptions?.payload, {
+      dropIfSuperseded: greetingOnlyReply || asksSomething,
+      ...(voiceFailedMessageId ? { dedupeExcludeMessageIds: [voiceFailedMessageId] } : {}),
+    });
     noteV2Fact("send", { sent: res.sent, reason: res.sent ? null : (res.reason ?? "unknown") });
     if (res.sent) {
       sentReply = [...sentBubbles, outText].join("\n\n");
@@ -3824,7 +3912,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   async function sendReply(
     text: string,
     interactive?: V2InteractivePayload | null,
-    opts?: { dropIfSuperseded?: boolean; bypassDuplicateGuard?: boolean },
+    opts?: { dropIfSuperseded?: boolean; bypassDuplicateGuard?: boolean; dedupeExcludeMessageIds?: readonly string[] },
   ): Promise<{ sent: boolean; reason?: string }> {
     if (!text.trim()) return { sent: false, reason: "empty" };
     if (humanTookOver) return { sent: false, reason: "human_took_over" };
@@ -3840,6 +3928,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       text,
       dedupeIgnore: replyEndingPhrases(config),
       ...(opts?.bypassDuplicateGuard ? { bypassDuplicateGuard: true } : {}),
+      ...(opts?.dedupeExcludeMessageIds?.length ? { dedupeExcludeMessageIds: opts.dedupeExcludeMessageIds } : {}),
       channel: input.channel,
       autonomyMode: mapV2AutonomyToPrisma(config.autonomyMode),
       humanBehavior: opts?.dropIfSuperseded

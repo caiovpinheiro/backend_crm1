@@ -52,6 +52,8 @@ export interface V2Counters {
   voiceClientAudio?: boolean;
   /** Áudio: quantos o agente já mandou nesta conversa. */
   voiceCount?: number;
+  /** Áudio: entrega sem desfecho conhecido (ver `VoiceDeliveryState` em voice.ts). Nunca guarda texto. */
+  voiceDelivery?: { messageId: string; state: "delivery_uncertain" | "fallback_claimed" | "delivered_late" | "failed_confirmed" | "dropped" | "uncertain_final"; since: string; companion: boolean; cancelRequestedAt?: string };
   /**
    * Lembretes de inatividade já mandados desde a última mensagem do agente:
    * `anchorAt` é essa mensagem, `lastAt` o último lembrete (para saber que a
@@ -92,6 +94,24 @@ function parseWaitOffer(raw: unknown): Pick<V2Counters, "waitOffer"> {
   };
 }
 
+const VOICE_DELIVERY_STATES = ["delivery_uncertain", "fallback_claimed", "delivered_late", "failed_confirmed", "dropped", "uncertain_final"] as const;
+
+function parseVoiceDelivery(raw: unknown): Pick<V2Counters, "voiceDelivery"> {
+  if (!raw || typeof raw !== "object") return {};
+  const o = raw as Record<string, unknown>;
+  const state = (VOICE_DELIVERY_STATES as readonly unknown[]).includes(o.state) ? (o.state as (typeof VOICE_DELIVERY_STATES)[number]) : null;
+  if (!state || typeof o.messageId !== "string" || !o.messageId || typeof o.since !== "string") return {};
+  return {
+    voiceDelivery: {
+      messageId: o.messageId,
+      state,
+      since: o.since,
+      companion: o.companion === true,
+      ...(typeof o.cancelRequestedAt === "string" ? { cancelRequestedAt: o.cancelRequestedAt } : {}),
+    },
+  };
+}
+
 export function parseV2Counters(raw: unknown): V2Counters {
   if (!raw || typeof raw !== "object") return defaultV2Counters();
   const r = raw as Record<string, unknown>;
@@ -120,6 +140,7 @@ export function parseV2Counters(raw: unknown): V2Counters {
     ...(r.voiceAsked === true ? { voiceAsked: true } : {}),
     ...(r.voiceClientAudio === true ? { voiceClientAudio: true } : {}),
     ...(Number(r.voiceCount) > 0 ? { voiceCount: Number(r.voiceCount) } : {}),
+    ...parseVoiceDelivery(r.voiceDelivery),
     ...(Array.isArray(r.pendingOptions) && r.pendingOptions.length > 0
       ? { pendingOptions: r.pendingOptions.filter((o): o is string => typeof o === "string").slice(0, 10) }
       : {}),

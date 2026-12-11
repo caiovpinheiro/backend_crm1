@@ -177,6 +177,20 @@ async function markFailed(
   };
 }
 
+/**
+ * Cancelamento antes de sair (resposta de voz superada por mensagem nova do
+ * cliente, ou pedido do reconciliador): a Meta não é chamada. Não marca erro
+ * na conversa — não é falha de envio.
+ */
+async function markCancelled(payload: MetaAttachPayload, reason: string): Promise<MetaAttachResult> {
+  await prisma.message
+    .updateMany({ where: { id: payload.messageId, sendStatus: "pending" }, data: { sendStatus: "failed", sendError: reason } })
+    .catch(() => {});
+  void noteMessageChange(payload.organizationId, payload.conversationId, "upd", payload.messageId);
+  publishStatus(payload.organizationId, payload.conversationId, payload.messageId, "failed", reason);
+  return { sendStatus: "failed", audioDelivery: null, metaError: reason, messageType: "audio", externalId: null };
+}
+
 export async function processMetaAttach(
   payload: MetaAttachPayload,
 ): Promise<MetaAttachResult> {
@@ -185,6 +199,7 @@ export async function processMetaAttach(
     select: {
       id: true,
       sendStatus: true,
+      sendError: true,
       externalId: true,
       mediaUrl: true,
       messageType: true,
@@ -223,6 +238,39 @@ export async function processMetaAttach(
       messageType: msg.messageType,
       externalId: msg.externalId,
     };
+  }
+
+  // Cancelado antes de sair: o reconciliador da entrega de voz pediu
+  // (`cancelled:request`) e este job confirma (`cancelled:ack`) sem chamar a Meta.
+  const cancelledBefore = (msg.sendError ?? "").startsWith("cancelled:");
+  if (current === "failed" && cancelledBefore) {
+    if (msg.sendError === "cancelled:request") {
+      await prisma.message
+        .updateMany({ where: { id: payload.messageId, sendStatus: "failed", sendError: "cancelled:request" }, data: { sendError: "cancelled:ack" } })
+        .catch(() => {});
+      void noteMessageChange(payload.organizationId, payload.conversationId, "upd", payload.messageId);
+    }
+    return { sendStatus: "failed", audioDelivery: null, metaError: "cancelled", messageType: msg.messageType, externalId: null };
+  }
+  // Resposta de voz superada: o cliente escreveu (além de cortesia) depois da
+  // última mensagem que ela respondia. Cobre conversão e fila lentas.
+  if (payload.supersedeAfter && kind === "audio") {
+    const since = new Date(payload.supersedeAfter);
+    if (!Number.isNaN(since.getTime())) {
+      const newer = await prisma.message
+        .findMany({
+          where: { conversationId: payload.conversationId, direction: "in", createdAt: { gt: since } },
+          select: { content: true, messageType: true },
+          take: 5,
+        })
+        .catch(() => []);
+      if (newer.length > 0) {
+        const { isCourtesyOnlyInbound } = await import("@/services/post-close-return");
+        if (newer.some((m) => !isCourtesyOnlyInbound(m.content, m.messageType))) {
+          return markCancelled(payload, "cancelled:superseded");
+        }
+      }
+    }
   }
 
   // Quem enfileirou já subiu o arquivo para a Meta (a API, onde ele existe):

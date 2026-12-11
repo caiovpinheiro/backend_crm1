@@ -111,6 +111,8 @@ export interface V2InactivityConfig {
   closeMessage?: string;
   /** Lembretes antes de encerrar (até 3). Vazio: vale o aviso único (nudgeAfter). */
   followUps?: V2FollowUpStep[];
+  /** Objetivo (`objectives[].id`) que decide se o lembrete sai. */
+  objectiveId?: string;
   /**
    * Depois da mensagem de encerramento, move o negócio para uma etapa de
    * perdido com um motivo do catálogo. Desligado: a conversa encerra e o
@@ -181,6 +183,12 @@ export interface V2AutoSendConfig {
   optOutTerms?: string[];
   /** Por quantos dias o pedido de parar vale. */
   optOutDays?: number;
+  /**
+   * Reconfere mensagem nova e pedido de parar logo antes de cada envio
+   * automático (retomada, régua, lembrete). Padrão: não (como antes). Linha
+   * com objetivo sempre reconfere.
+   */
+  presendRecheck?: boolean;
 }
 
 /** "Me manda amanhã": o agente agenda a retomada. */
@@ -194,6 +202,52 @@ export interface V2SchedulingConfig {
   fallbackMessage?: string;
   /** Cancela a retomada se o negócio mudou de etapa. Padrão: não. */
   stopOnStageChange?: boolean;
+}
+
+/** Fonte de um fato do CRM para o objetivo da missão. */
+export type V2FactRef =
+  | { source: "deal_field"; key: string }
+  | { source: "contact_field"; key: string }
+  | { source: "contact_tag"; tag: string }
+  | { source: "deal_tag"; tag: string }
+  | { source: "deal_stage" }
+  | { source: "deal_event"; eventType: string; metaKey?: string; since?: "anchor" | "row_created" | "any" }
+  | { source: "collected_variable"; key: string };
+
+export type V2FactOperator =
+  | "equals" | "not_equals" | "in" | "not_in" | "filled" | "empty"
+  | "present" | "absent" | "gte" | "lte" | "date_passed" | "date_future" | "occurred";
+
+export interface V2FactCondition {
+  ref: V2FactRef;
+  operator: V2FactOperator;
+  value?: string | string[];
+  /** Fonte sem valor: "unknown" (padrão) ou "no_match". */
+  missing?: "unknown" | "no_match";
+}
+
+/**
+ * Objetivo da missão: o que o follow-up quer ver cumprido. O motor confere o
+ * fato antes de enviar (e de novo logo antes de sair). Sem objetivo ligado, o
+ * follow-up segue como sempre.
+ */
+export interface V2Objective {
+  id: string;
+  description: string;
+  completionFact: V2FactCondition[];
+  pendingFact?: V2FactCondition[];
+  followupCondition: {
+    windowDays?: number;
+    deadline?: V2FactRef;
+    maxFollowups: number;
+    sendWindow?: V2BusinessHoursSlot[];
+  };
+  unknownPolicy: "hold" | "cancel" | "send";
+  onConflict: "unknown" | "completion";
+  recheckMinutes: number;
+  holdMaxMinutes: number;
+  /** false: decide e registra, não envia (modo sombra). */
+  sendEnabled: boolean;
 }
 
 export interface V2FollowUpSequenceStep {
@@ -216,6 +270,8 @@ export interface V2FollowUpSequence {
   steps: V2FollowUpSequenceStep[];
   /** Para se o negócio mudar de etapa. Padrão: sim. */
   stopOnStageChange?: boolean;
+  /** Objetivo (`objectives[].id`) que decide se o passo sai. */
+  objectiveId?: string;
   /** Depois do último passo sem resposta. */
   onEnd?: {
     action: "none" | "close" | "handoff" | "move_stage" | "add_tag";
@@ -430,6 +486,8 @@ export interface V2Theme {
   handoffDestination?: V2Destination;
   /** Assunto que vai direto para o destino, sem resposta do agente. */
   directHandoff?: boolean;
+  /** Objetivo (`objectives[].id`) da inatividade deste assunto. */
+  objectiveId?: string;
   /** Cliente sem responder neste assunto (vazio = a regra do agente). */
   idle?: V2ThemeIdle;
   /** Material + mensagem pronta neste assunto (vazio = o do agente). */
@@ -1123,6 +1181,8 @@ export interface V2AgentConfig {
   scheduling?: V2SchedulingConfig;
   /** Réguas de follow-up por etapa do negócio. */
   followUpSequences?: V2FollowUpSequence[];
+  /** Objetivos da missão que o follow-up confere antes de enviar (até 5). */
+  objectives?: V2Objective[];
   /** Tabulação ao encerrar/transferir. */
   tabulation?: V2TabulationConfig;
   themeRecognition?: V2ThemeRecognitionConfig;

@@ -1,0 +1,38 @@
+{
+  "_comentario": "Trecho de configuração do agente (mesclar na config publicada). Prova pendente como 1º caso do objetivo da missão. sendEnabled=false ENQUANTO a fonte oficial da prova (parte 1, decisão D1) for indefinida: o motor decide e registra (modo sombra), mas NÃO envia. A etiqueta de resultado vence as de andamento (onConflict=completion), porque as etiquetas se acumulam no negócio. Ids de etiqueta de resultado vêm da parte 1 (configuração da Cruzeiro Comercial); as de andamento são pelo nome. Nenhuma lógica de produto no motor: tudo aqui é configuração.",
+  "objectives": [
+    {
+      "id": "prova_pendente",
+      "description": "Candidato inscrito conclui a prova online",
+      "completionFact": [
+        { "ref": { "source": "deal_tag", "tag": "cmwza0u1d01oep6016ooyzk71" }, "operator": "present" },
+        { "ref": { "source": "deal_tag", "tag": "cmwza0u5z0136o601pub59irn" }, "operator": "present" }
+      ],
+      "pendingFact": [
+        { "ref": { "source": "deal_tag", "tag": "Prova liberada" }, "operator": "present" },
+        { "ref": { "source": "deal_tag", "tag": "Prova liberada - Redação" }, "operator": "present" },
+        { "ref": { "source": "deal_tag", "tag": "Abriu a prova" }, "operator": "present" },
+        { "ref": { "source": "deal_tag", "tag": "Prova não aberta" }, "operator": "present" },
+        { "ref": { "source": "deal_tag", "tag": "Prova não concluída" }, "operator": "present" }
+      ],
+      "onConflict": "completion",
+      "followupCondition": { "windowDays": 10, "maxFollowups": 3 },
+      "unknownPolicy": "hold",
+      "recheckMinutes": 60,
+      "holdMaxMinutes": 1440,
+      "sendEnabled": false
+    }
+  ],
+  "followUpSequences": [
+    {
+      "id": "seq-prova",
+      "name": "Lembrete da prova",
+      "objectiveId": "prova_pendente",
+      "dealStages": ["Processo Seletivo"],
+      "steps": [
+        { "after": 240, "mode": "generated", "message": "Oi! Passando para lembrar da sua prova. É só abrir o link que te enviei." },
+        { "after": 1440, "mode": "generated", "message": "Oi! Sua prova ainda está liberada. Se travou em algo, me conta que eu te ajudo." }
+      ]
+    }
+  ]
+}
