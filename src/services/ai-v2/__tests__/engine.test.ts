@@ -4823,6 +4823,20 @@ describe("processV2Turn — resposta por áudio: entrega protegida (voice.delive
     expect(call?.[0].dedupeExcludeMessageIds).toEqual(["audio-1"]);
   });
 
+  it("chave ligada, erro na reconferência do áudio: o áudio NÃO sai (não libera por erro); a resposta segue em texto", async () => {
+    setup(true);
+    mocks.messageFindMany.mockRejectedValue(new Error("db fora"));
+    voiceMocks.deliver.mockImplementation(async (a: { preSendCheck: () => Promise<{ ok: boolean; reason?: string }> }) => {
+      const c = await a.preSendCheck();
+      return c.ok ? { sent: true } : { sent: false, superseded: true, supersedeReason: c.reason, reason: "superado" };
+    });
+    await run();
+    expect(voiceMocks.deliver.mock.calls[0][0].preSendCheck).toBeDefined();
+    const check = await voiceMocks.deliver.mock.calls[0][0].preSendCheck();
+    expect(check).toEqual({ ok: false, reason: "check_failed" });
+    expect(sentTexts()).toContain(REPLY);
+  });
+
   it("objetivo concluído NÃO segura a resposta ao cliente (objetivo é porta de follow-up)", async () => {
     setup(true, {}, { objectives: [{ id: "o1", description: "d", completionFact: [{ ref: { source: "contact_tag", tag: "resolvido" }, operator: "present" }], followupCondition: { maxFollowups: 1 }, unknownPolicy: "hold", onConflict: "unknown", recheckMinutes: 10, holdMaxMinutes: 60, sendEnabled: true }], themes: [] } as Partial<V2AgentConfig>);
     voiceMocks.deliver.mockResolvedValue({ sent: true });

@@ -15642,6 +15642,7 @@
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/closure.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts"
    ],
@@ -16081,14 +16082,16 @@
    "papeis": [
     "decisao"
    ],
-   "testes": [],
+   "testes": [
+    "src/services/ai-v2/__tests__/inactivity-objective.test.ts"
+   ],
    "1_existencia": {
     "status": "Sim",
     "evidencia": "Schema zod: config.ts:338 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
-    "status": "Parcial",
-    "evidencia": "Há leitor, mas nenhum teste cita o campo. Correção do efeito não verificável estaticamente."
+    "status": "Sim",
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/inactivity-objective.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -17328,6 +17331,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-objective.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
@@ -17337,7 +17341,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -17667,6 +17671,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-objective.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/objective.test.ts"
    ],
@@ -17676,7 +17681,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/objective.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-objective.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",

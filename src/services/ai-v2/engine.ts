@@ -616,7 +616,7 @@ async function newerInboundArrived(conversationId: string, messageIds: string[] 
  * cortesia (mesmo critério de `newerInboundArrived`). Devolve o texto só para
  * reconhecer pedido de parar; nunca é registrado.
  */
-async function newerInboundTexts(conversationId: string, messageIds: string[] | undefined): Promise<{ arrived: boolean; texts: string[]; lastAt: Date | null }> {
+async function newerInboundTexts(conversationId: string, messageIds: string[] | undefined): Promise<{ arrived: boolean; texts: string[]; lastAt: Date | null; failed?: true }> {
   if (!messageIds?.length) return { arrived: false, texts: [], lastAt: null };
   try {
     const db = prisma as unknown as {
@@ -634,7 +634,8 @@ async function newerInboundTexts(conversationId: string, messageIds: string[] | 
     const real = newer.filter((m) => !isCourtesyOnlyInbound(m.content, m.messageType));
     return { arrived: real.length > 0, texts: real.map((m) => m.content ?? ""), lastAt: last };
   } catch {
-    return { arrived: false, texts: [], lastAt: null };
+    // Leitura falhou: não se sabe se chegou mensagem nova (quem chama não trata como "nada chegou").
+    return { arrived: false, texts: [], lastAt: null, failed: true };
   }
 }
 
@@ -3307,13 +3308,14 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       const preSendCheck: VoicePreSendCheck = async () => {
         try {
           const newer = await newerInboundTexts(input.conversationId, input.messageIds);
+          if (newer.failed) return { ok: false, reason: "check_failed" };
           if (newer.arrived) {
             return { ok: false, reason: newer.texts.some((t) => isOptOut(t, config.autoSend?.optOutTerms)) ? "opt_out" : "superseded" };
           }
           return { ok: true };
         } catch {
-          // Na dúvida sobre a conferência, o áudio segue como seguia antes.
-          return { ok: true };
+          // Conferência com erro NÃO libera o áudio (desconhecido = não envia).
+          return { ok: false, reason: "check_failed" };
         }
       };
       const voiceRes = await deliverVoiceReply({
@@ -3331,7 +3333,10 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
         // Na mensagem fica o texto escrito e conferido, não o roteiro.
         record: stripAudioTags(replyText),
       });
-      if (voiceRes.superseded) {
+      if (voiceRes.superseded && voiceRes.supersedeReason === "check_failed") {
+        // Não deu para conferir mensagem nova / pedido de parar: o áudio não sai. A resposta ao cliente segue em texto (porta própria), sem nova síntese.
+        traceVoiceSkipped("não foi possível reconferir antes do envio → o áudio não saiu; a resposta segue em texto");
+      } else if (voiceRes.superseded) {
         // Superada entre a síntese e o envio: nem áudio nem texto. O próximo turno responde a tudo.
         voiceHeld = true;
         noteV2Fact("send", { sent: false, reason: "superseded" });

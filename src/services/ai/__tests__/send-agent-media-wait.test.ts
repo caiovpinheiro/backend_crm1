@@ -72,6 +72,14 @@ describe("espera do áudio: desfechos", () => {
     expect(report?.cancelled).toBeUndefined();
   });
 
+  it("falha vinda da trava de duplicata/sem confirmação: com a entrega protegida é INCERTA (nada de texto de contingência)", async () => {
+    mocks.status.mockResolvedValue({ sendStatus: "failed", sendError: "Retida pela trava de envio: o envio anterior desta mesma mensagem não teve confirmação da Meta e pode já ter chegado ao contato." });
+    const guarded = await run({ uncertainOnTimeout: true });
+    expect(guarded.sent).toBe(0);
+    expect(guarded.report?.uncertain).toEqual(["m-1"]);
+    expect(guarded.report?.failedMessageIds).toBeUndefined();
+  });
+
   it("ainda pendente no prazo: padrão conta como enviado (como antes); com uncertainOnTimeout é incerto", async () => {
     mocks.status.mockResolvedValue({ sendStatus: "pending", sendError: null });
     expect((await run()).sent).toBe(1);

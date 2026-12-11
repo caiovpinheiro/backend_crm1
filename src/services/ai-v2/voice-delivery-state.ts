@@ -9,7 +9,7 @@ export const VOICE_UNCERTAIN_CANCEL_MS = 5 * 60_000;
 export const VOICE_UNCERTAIN_FINAL_MS = 15 * 60_000;
 
 /** Por que a resposta de voz foi superada entre a síntese e o envio. */
-export type VoiceSupersedeReason = "superseded" | "opt_out" | "objective_met" | "human";
+export type VoiceSupersedeReason = "superseded" | "opt_out" | "objective_met" | "human" | "check_failed";
 export type VoicePreSendCheck = () => Promise<{ ok: true } | { ok: false; reason: VoiceSupersedeReason }>;
 
 /** Estado da entrega de uma resposta de voz cujo desfecho não se sabe (guardado em `counters.voiceDelivery`). */

@@ -21,6 +21,8 @@ type Db = {
   tags: string[];
   totals: { sent: number; first: Date | null };
   automationAt: Date | null;
+  /** A leitura do estado de entrega do áudio falha. */
+  voiceReadFails?: boolean;
 };
 
 const mocks = vi.hoisted(() => ({
@@ -37,6 +39,7 @@ function queryRaw(sql: string): unknown[] {
   mocks.queries.push(sql.replace(/\s+/g, " ").trim());
   const d = mocks.db;
   if (sql.includes("to_regclass")) return [{ ok: true }];
+  if (d.voiceReadFails && sql.includes(`'voiceDelivery'->>'since'`)) throw new Error("banco fora");
   if (sql.includes(`FROM "deal_custom_field_values"`)) {
     const v = d.fieldReads.length > 1 ? d.fieldReads.shift()! : d.fieldReads[0];
     return v === null || v === undefined ? [] : [{ customFieldId: "cf_prova", value: v }];
@@ -247,6 +250,14 @@ describe("Objetivo da missão na agenda", () => {
     await processAgendaV2(NOW);
     expect(mocks.sendText).not.toHaveBeenCalled();
     expect(finish()).toBeNull(); // não terminou: foi reagendado
+  });
+
+  it("estado do áudio ilegível (erro de leitura): na dúvida o passo espera, nada sai nem é cancelado", async () => {
+    setDb({ config: CONFIG_OBJ(), fieldReads: ["liberada"], voiceReadFails: true });
+    await processAgendaV2(NOW);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(finish()).toBeNull(); // reagendado, não terminou
+    expect(mocks.exec.some((e) => e.sql.includes(`"status" = 'PENDING'`))).toBe(true);
   });
 
   it("repetição do job: a mesma linha processada duas vezes envia uma vez só", async () => {

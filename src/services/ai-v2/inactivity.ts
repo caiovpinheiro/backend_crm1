@@ -754,7 +754,12 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
             traceStep("inatividade", `Cliente sem responder há ${minutes} min → lembrete ${decision.index + 1} (${mode === "fixed" ? "texto fixo" : mode === "by_reply" ? "conforme a última mensagem" : "escrito pelo agente"})`);
             // Reconferência: mensagem nova ou pedido de parar durante a escrita, e o objetivo de novo.
             if (objectiveRun || config.autoSend?.presendRecheck === true) {
-              const changed = await idlePresendChanged(row, config).catch(() => null);
+              // Erro na reconferência NÃO libera o envio: desconhecido = não envia. O lembrete fica retido
+              // (reserva devolvida) e a próxima passada reconfere; nada é gravado além do motivo.
+              const changed: Awaited<ReturnType<typeof idlePresendChanged>> | "recheck_failed" = await idlePresendChanged(row, config).catch((err) => {
+                log.warn({ conv: row.conversation_id, err: err instanceof Error ? err.message : err }, "[ai-v2 inatividade] reconferência falhou: lembrete retido");
+                return "recheck_failed" as const;
+              });
               let objectiveChanged = false;
               if (!changed && objectiveRun && await lastAutomationSince(row, new Date(now.getTime() - IDLE_AUTOMATION_QUIET_MS)).catch(() => new Date())) {
                 objectiveChanged = true;
@@ -773,8 +778,9 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
                 if (objectiveRun) {
                   await recordObjectiveDecision({
                     objective: objectiveRun.objective, organizationId: row.organization_id, conversationId: row.conversation_id, agentId: row.agent_config_id,
-                    rawConfig: row.simple_config, entryPoint: "inactivity", channel: "text", decision: "cancel",
-                    reason: changed === "opt_out" ? "opt_out" : changed === "client_replied" ? "client_replied" : "presend_changed",
+                    rawConfig: row.simple_config, entryPoint: "inactivity", channel: "text",
+                    decision: changed === "recheck_failed" ? "hold" : "cancel",
+                    reason: changed === "recheck_failed" ? "other" : changed === "opt_out" ? "opt_out" : changed === "client_replied" ? "client_replied" : "presend_changed",
                     factState: objectiveRun.fact.state, factSources: objectiveRun.fact.sources, attempt: `presend-${decision.index}-${progress.anchorAt.getTime()}`,
                   });
                 }

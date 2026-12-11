@@ -92,6 +92,15 @@ describe("job de anexo Meta — resposta de voz superada", () => {
     expect(mocks.readStoredFile).not.toHaveBeenCalled();
   });
 
+  it("erro ao ler mensagem nova: na dúvida não envia (cancelled:check_failed), a Meta não é chamada", async () => {
+    mocks.findMany.mockRejectedValue(new Error("db fora"));
+    const res = await processMetaAttach({ ...audio, supersedeAfter: "2026-12-11T15:00:00.000Z" });
+    expect(res.sendStatus).toBe("failed");
+    expect(res.metaError).toBe("cancelled:check_failed");
+    expect(mocks.sendMediaById).not.toHaveBeenCalled();
+    expect(mocks.readStoredFile).not.toHaveBeenCalled();
+  });
+
   it("só cortesia depois do instante: segue o envio (não cancela)", async () => {
     mocks.findMany.mockResolvedValue([{ content: "obrigado", messageType: "text" }]);
     mocks.readStoredFile.mockResolvedValue(null);

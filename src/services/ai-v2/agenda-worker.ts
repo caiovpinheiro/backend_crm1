@@ -848,8 +848,10 @@ async function voiceDeliveryUncertain(row: AgendaRow, now: Date): Promise<boolea
     );
     const since = typeof r?.since === "string" ? new Date(r.since).getTime() : NaN;
     return Number.isFinite(since) && now.getTime() - since < VOICE_UNCERTAIN_FINAL_MS;
-  } catch {
-    return false;
+  } catch (err) {
+    // Sem ler o estado do áudio, não se sabe se há entrega pendente: o passo espera (desconhecido = não envia).
+    log.warn({ id: row.id, err: err instanceof Error ? err.message : err }, "[ai-v2 agenda] estado do áudio ilegível: passo espera");
+    return true;
   }
 }
 

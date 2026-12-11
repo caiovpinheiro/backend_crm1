@@ -439,7 +439,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `autoSend.noTemplate` | vivo | Sim | Parcial | Sim | agenda-worker.ts (decisao) |
 | config | `autoSend.optOutTerms` | vivo | Sim | Sim | Sim | agenda-worker.ts, closure.ts +3 (decisao) |
 | config | `autoSend.optOutDays` | vivo | Sim | Parcial | Sim | agenda-worker.ts (decisao) |
-| config | `autoSend.presendRecheck` | vivo | Sim | Parcial | Sim | agenda-worker.ts, inactivity.ts (decisao) |
+| config | `autoSend.presendRecheck` | vivo | Sim | Sim | Sim | agenda-worker.ts, inactivity.ts (decisao) |
 | config | `scheduling.enabled` | vivo | Sim | Sim | Sim | action-policy.ts, agenda-worker.ts +1 (decisao) |
 | config | `scheduling.maxDaysAhead` | vivo | Sim | Sim | Sim | action-policy.ts, agenda.ts (decisao) |
 | config | `scheduling.laterDefaultHours` | vivo | Sim | Sim | Sim | action-policy.ts, agenda.ts (decisao) |

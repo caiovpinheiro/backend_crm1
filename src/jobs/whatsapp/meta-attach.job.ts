@@ -263,7 +263,9 @@ export async function processMetaAttach(
           select: { content: true, messageType: true },
           take: 5,
         })
-        .catch(() => []);
+        .catch(() => null);
+      // Não deu para ler as mensagens novas: desconhecido = não envia (cancela como falha de conferência, sem chamar a Meta).
+      if (newer === null) return markCancelled(payload, "cancelled:check_failed");
       if (newer.length > 0) {
         const { isCourtesyOnlyInbound } = await import("@/services/post-close-return");
         if (newer.some((m) => !isCourtesyOnlyInbound(m.content, m.messageType))) {

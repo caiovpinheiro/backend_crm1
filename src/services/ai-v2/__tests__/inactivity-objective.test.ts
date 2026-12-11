@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   list: [] as Array<Record<string, unknown>>,
-  presend: null as null | { last_inbound_at: Date | null; last_in_content: string | null },
+  presend: null as null | "throw" | { last_inbound_at: Date | null; last_in_content: string | null },
   automationAt: null as Date | null,
   facts: [] as Array<{ state: "pending" | "concluded" | "unknown" } | "throw">,
   factCalls: 0,
@@ -23,7 +23,10 @@ vi.mock("@/services/ai/provider", () => ({ generateWithTools: async () => ({ tex
 vi.mock("@/lib/prisma-base", () => ({
   prismaBase: {
     $queryRawUnsafe: vi.fn(async (sql: string) => {
-      if (sql.includes("AS last_in_content") && sql.includes("FROM \"conversations\" c WHERE c.\"id\" = $1")) return mocks.presend ? [mocks.presend] : [];
+      if (sql.includes("AS last_in_content") && sql.includes("FROM \"conversations\" c WHERE c.\"id\" = $1")) {
+        if (mocks.presend === "throw") throw new Error("banco fora");
+        return mocks.presend ? [mocks.presend] : [];
+      }
       if (sql.includes(`"authorType" = 'bot'`)) return [{ at: mocks.automationAt }];
       if (sql.includes("AS agent_config_id")) return mocks.list;
       return [];
@@ -132,6 +135,25 @@ describe("inatividade v2 × objetivo da missão", () => {
     await processIdleV2(NOW);
     expect(mocks.send).not.toHaveBeenCalled();
     expect(mocks.decisions.find((d) => d.decision === "cancel")).toMatchObject({ reason: "presend_changed" });
+  });
+
+  it("reconferência com erro: o lembrete NÃO sai, a reserva é devolvida e a decisão registra 'segurar' sem conteúdo", async () => {
+    mocks.presend = "throw";
+    const res = await processIdleV2(NOW);
+    expect(res.nudged).toBe(0);
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.decisions.find((d) => d.decision === "hold")).toMatchObject({ entryPoint: "inactivity", reason: "other" });
+    expect(mocks.decisions.find((d) => d.decision === "send")).toBeUndefined();
+    // sem progresso gravado (a próxima passada reconfere)
+    expect(mocks.exec.some((q) => q.includes("idleFollowUp") && q.includes("sent"))).toBe(false);
+  });
+
+  it("reconferência com erro, sem objetivo e com presendRecheck ligado: também não envia", async () => {
+    mocks.presend = "throw";
+    mocks.list = [row({ simple_config: config({ autoSend: { presendRecheck: true }, inactivity: { enabled: true, nudgeAfter: 15, closeAfter: 2000, followUps: [{ after: 15, mode: "fixed", message: "Conseguiu mandar o que faltava?" }] } }) })];
+    const res = await processIdleV2(NOW);
+    expect(res.nudged).toBe(0);
+    expect(mocks.send).not.toHaveBeenCalled();
   });
 
   it("reconferência: cliente respondeu durante a escrita → não envia", async () => {
