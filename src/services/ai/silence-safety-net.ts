@@ -87,7 +87,7 @@ async function stillSilentAndOwnedByAgent(agent: AgentRow, row: ConvRow): Promis
         none: {
           direction: "out",
           messageType: { not: "note" },
-          OR: [{ isPrivate: false }, { isPrivate: null }],
+          isPrivate: false,
           createdAt: { gt: row.last_inbound_at },
         },
       },
