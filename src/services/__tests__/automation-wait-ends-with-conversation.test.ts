@@ -87,6 +87,7 @@ import {
   endConversationWaitsOnClose,
   markArmedAt,
   markCloseHandoff,
+  markPausedTtl,
   processIncomingMessage,
   processTimeout,
   resolveStaleConversationPolicy,
@@ -642,12 +643,56 @@ describe("T11 e T15 hora do arme", () => {
     expect(vars).toEqual({ a: 1, __armedAt: ISO(T_ARM) });
   });
 
-  it("markArmedAt limpa as marcas de encerramento da espera anterior", () => {
+  it("markArmedAt limpa só a marca de menu mantido; a do encerramento pela IA fica", () => {
     const vars = markArmedAt(
       { a: 1, __linkClosedAt: ISO(T_CLOSE), __closeHandoffConversationId: "conv-1" },
       T_ARM,
     );
-    expect(vars).toEqual({ a: 1, __armedAt: ISO(T_ARM) });
+    expect(vars).toEqual({ a: 1, __armedAt: ISO(T_ARM), __closeHandoffConversationId: "conv-1" });
+  });
+});
+
+describe("IA encerra com continuação que arma nova espera (estado gravado, encadeado)", () => {
+  const T_CONT = new Date("2026-12-10T10:29:00Z");
+  const MENU_T: Step = {
+    ...MENU,
+    config: { ...MENU.config, timeoutMs: 60_000 },
+  };
+  /** Imita persistPausedContext: lê o banco e grava markArmedAt(markPausedTtl(...)). */
+  function executorArm(stepId: string, timeoutMs: number) {
+    const r = byId("ctx-1");
+    r.variables = markArmedAt(markPausedTtl({ ...r.variables }, stepId, timeoutMs), T_CONT);
+    r.currentStepId = stepId;
+  }
+
+  it("espera de texto: o hook não encerra, o cliente continua o fluxo", async () => {
+    seed([row(WAIT)], [WAIT, SEND]);
+    await withOrg(() => markCloseHandoff("ctx-1", "conv-1"));
+    executorArm("w", 60_000);
+    const res = await withOrg(() => close({ closedBy: "ai" }));
+    expect(res).toEqual({ ended: 0, kept: 0 });
+    expect(byId("ctx-1").status).toBe("RUNNING");
+    expect(byId("ctx-1").variables).not.toHaveProperty("__linkClosedAt");
+    expect(waitLogs()).toHaveLength(0);
+    continuationSilent();
+    const out = await inbound("oi", { conversationId: "conv-1" });
+    expect(out.handled).toBe(true);
+    expect(h.continueFromStep).toHaveBeenCalled();
+    expect(byId("ctx-1").status).not.toBe("COMPLETED");
+  });
+
+  it("menu: o hook não marca __linkClosedAt e o prazo segue o ramo 'sem resposta'", async () => {
+    seed([row(WAIT)], [WAIT, MENU_T, SEND]);
+    await withOrg(() => markCloseHandoff("ctx-1", "conv-1"));
+    executorArm("m", 60_000);
+    const res = await withOrg(() => close({ closedBy: "ai" }));
+    expect(res).toEqual({ ended: 0, kept: 0 });
+    expect(byId("ctx-1").variables).not.toHaveProperty("__linkClosedAt");
+    byId("ctx-1").timeoutAt = new Date(Date.now() - 1000);
+    await withOrg(() => processTimeout("ctx-1"));
+    expect(waitLogs()).toHaveLength(0);
+    expect(h.continueFromStep).toHaveBeenCalled();
+    expect(h.continueFromStep.mock.calls[0]![2]).toBe("send");
   });
 });
 

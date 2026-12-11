@@ -327,11 +327,12 @@ export function markArmedAt(
   variables: Record<string, unknown>,
   now: Date = new Date(),
 ): Record<string, unknown> {
-  // Armar de novo é uma espera nova: as marcas do encerramento anterior (#422)
-  // pertencem à espera antiga e não podem valer para esta.
+  // Armar de novo é uma espera nova: a marca de menu mantido (#422) pertence à
+  // espera antiga e não vale para esta. A marca do encerramento pela IA
+  // (`__closeHandoffConversationId`) fica: a continuação arma a espera ANTES do
+  // hook do encerramento, que precisa vê-la para não encerrar essa espera.
   const next: Record<string, unknown> = { ...variables, [ARMED_AT_VAR]: now.toISOString() };
   delete next[LINK_CLOSED_AT_VAR];
-  delete next[CLOSE_HANDOFF_CONVERSATION_VAR];
   return next;
 }
 
