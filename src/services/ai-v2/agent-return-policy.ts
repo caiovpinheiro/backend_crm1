@@ -19,6 +19,7 @@
  */
 import { getLogger } from "@/lib/logger";
 import { getOrgSettingFor } from "@/lib/org-settings";
+import { MAX_AI_HOPS_KEPT } from "./limits";
 
 const log = getLogger("ai-v2.agent-return-policy");
 
@@ -27,13 +28,16 @@ export const AGENT_RETURN_POLICY_KEY = "ai.v2.agentReturn";
 export type AgentReturnPolicy = {
   /** Mensagens novas do cliente no agente atual para o marcador cair; `null` = nunca (atual). */
   returnAfterClientTurns: number | null;
-  /** Teto de saltos IA → IA por janela; `0` = sem teto (atual). */
+  /** Teto de saltos IA → IA por janela (1 a 10); `0` = sem teto (atual), só aceito com retorno desligado. */
   maxHopsPerWindow: number;
   /** Janela do teto, em minutos (1 a 1440). */
   hopWindowMinutes: number;
   /** Descarta o assunto do agente anterior ao receber a conversa. */
   clearPreviousTheme: boolean;
 };
+
+/** Teto aplicado quando o retorno está ligado e a organização não definiu um. */
+export const DEFAULT_MAX_HOPS_WHEN_RETURN_ON = 3;
 
 export const LEGACY_AGENT_RETURN_POLICY: AgentReturnPolicy = Object.freeze({
   returnAfterClientTurns: null,
@@ -58,9 +62,14 @@ export function parseAgentReturnPolicy(raw: string | null | undefined): AgentRet
   }
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) return legacy;
   const r = obj as Record<string, unknown>;
+  const returnAfterClientTurns = isInt(r.returnAfterClientTurns) && r.returnAfterClientTurns >= 1 ? r.returnAfterClientTurns : legacy.returnAfterClientTurns;
+  // O estado guarda só os últimos MAX_AI_HOPS_KEPT saltos: teto maior nunca dispararia, então é limitado a esse valor.
+  let maxHopsPerWindow = isInt(r.maxHopsPerWindow) && r.maxHopsPerWindow >= 0 ? Math.min(r.maxHopsPerWindow, MAX_AI_HOPS_KEPT) : legacy.maxHopsPerWindow;
+  // Retorno ligado exige teto: sem ele o vai e volta a cada mensagem do cliente não teria fim.
+  if (returnAfterClientTurns !== null && maxHopsPerWindow === 0) maxHopsPerWindow = DEFAULT_MAX_HOPS_WHEN_RETURN_ON;
   return {
-    returnAfterClientTurns: isInt(r.returnAfterClientTurns) && r.returnAfterClientTurns >= 1 ? r.returnAfterClientTurns : legacy.returnAfterClientTurns,
-    maxHopsPerWindow: isInt(r.maxHopsPerWindow) && r.maxHopsPerWindow >= 0 ? r.maxHopsPerWindow : legacy.maxHopsPerWindow,
+    returnAfterClientTurns,
+    maxHopsPerWindow,
     hopWindowMinutes: isInt(r.hopWindowMinutes) && r.hopWindowMinutes >= 1 && r.hopWindowMinutes <= 1440 ? r.hopWindowMinutes : legacy.hopWindowMinutes,
     clearPreviousTheme: r.clearPreviousTheme === true,
   };

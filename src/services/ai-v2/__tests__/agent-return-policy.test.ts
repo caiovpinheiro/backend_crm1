@@ -20,6 +20,17 @@ describe("parseAgentReturnPolicy", () => {
     });
   });
 
+  it("teto acima de MAX_AI_HOPS_KEPT é limitado a 10, para o teto poder disparar", () => {
+    expect(parseAgentReturnPolicy('{"returnAfterClientTurns":1,"maxHopsPerWindow":12}').maxHopsPerWindow).toBe(10);
+    expect(parseAgentReturnPolicy('{"maxHopsPerWindow":999}').maxHopsPerWindow).toBe(10);
+  });
+
+  it("retorno ligado com teto 0 ou ausente recebe teto 3; retorno desligado mantém 0", () => {
+    expect(parseAgentReturnPolicy('{"returnAfterClientTurns":1,"maxHopsPerWindow":0}').maxHopsPerWindow).toBe(3);
+    expect(parseAgentReturnPolicy('{"returnAfterClientTurns":2}').maxHopsPerWindow).toBe(3);
+    expect(parseAgentReturnPolicy('{"returnAfterClientTurns":null,"maxHopsPerWindow":0}').maxHopsPerWindow).toBe(0);
+  });
+
   it("campo fora da faixa ou do tipo recebe o padrão, sem derrubar os outros", () => {
     expect(
       parseAgentReturnPolicy('{"returnAfterClientTurns":0,"maxHopsPerWindow":-1,"hopWindowMinutes":5000,"clearPreviousTheme":"sim"}'),
