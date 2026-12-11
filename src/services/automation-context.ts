@@ -321,6 +321,22 @@ export const ARMED_AT_VAR = "__armedAt";
 export const LINK_CLOSED_AT_VAR = "__linkClosedAt";
 /** Contexto continuado pela IA ao encerrar a conversa: pertence à conversa que encerra, não é tocado. */
 export const CLOSE_HANDOFF_CONVERSATION_VAR = "__closeHandoffConversationId";
+/**
+ * A continuação do encerramento já armou a espera protegida pela marca acima.
+ * Vida da marca: vale para UMA espera (a armada pela continuação). Morre na
+ * primeira resposta consumida (processIncomingMessage) ou no rearme seguinte
+ * sem encerramento (`markArmedAt` vê esta marca e apaga as duas).
+ */
+export const CLOSE_HANDOFF_ARMED_VAR = "__closeHandoffArmed";
+
+/** A espera foi armada pela continuação do encerramento da conversa vinculada? */
+function isCloseHandoffWait(vars: Record<string, unknown>, linkedConvId: string): boolean {
+  return (
+    linkedConvId !== "" &&
+    vars[CLOSE_HANDOFF_CONVERSATION_VAR] === linkedConvId &&
+    vars[CLOSE_HANDOFF_ARMED_VAR] === true
+  );
+}
 
 /** Grava `__armedAt` (agora) nas variáveis de um contexto que acaba de pausar. */
 export function markArmedAt(
@@ -333,6 +349,16 @@ export function markArmedAt(
   // hook do encerramento, que precisa vê-la para não encerrar essa espera.
   const next: Record<string, unknown> = { ...variables, [ARMED_AT_VAR]: now.toISOString() };
   delete next[LINK_CLOSED_AT_VAR];
+  if (typeof next[CLOSE_HANDOFF_CONVERSATION_VAR] === "string") {
+    if (next[CLOSE_HANDOFF_ARMED_VAR] === true) {
+      // Segundo arme depois do encerramento: a marca já cumpriu o papel.
+      delete next[CLOSE_HANDOFF_CONVERSATION_VAR];
+      delete next[CLOSE_HANDOFF_ARMED_VAR];
+    } else {
+      // Primeiro arme depois da marca: é a espera da continuação.
+      next[CLOSE_HANDOFF_ARMED_VAR] = true;
+    }
+  }
   return next;
 }
 
@@ -1111,7 +1137,13 @@ export async function markCloseHandoff(contextId: string, conversationId: string
   const vars = (row?.variables as Record<string, unknown> | null) ?? {};
   await prisma.automationContext.update({
     where: { id: contextId },
-    data: { variables: { ...vars, [CLOSE_HANDOFF_CONVERSATION_VAR]: conversationId } as Prisma.InputJsonValue },
+    data: {
+      variables: {
+        ...vars,
+        [CLOSE_HANDOFF_CONVERSATION_VAR]: conversationId,
+        [CLOSE_HANDOFF_ARMED_VAR]: false,
+      } as Prisma.InputJsonValue,
+    },
   });
 }
 
@@ -1722,6 +1754,8 @@ export async function pausedAutomationWaitIsStaleRelease(
     const config = (step.config as Record<string, unknown> | null) ?? {};
     const policy = await resolveStaleConversationPolicy(config, step.type);
     if (policy !== "release" && policy !== "end") return false;
+    // Espera armada pela continuação do encerramento pela IA: não é velha.
+    if (policy === "end" && isCloseHandoffWait(vars, linkedConvId)) return false;
     return await linkedConversationIsStale(
       linkedConvId,
       policy === "end" ? contextArmedAt(vars, ctx.updatedAt) : ctx.updatedAt,
@@ -2134,12 +2168,15 @@ export async function processIncomingMessage(
       const stalePolicy = await resolveStaleConversationPolicy(config, currentStep.type);
       if (stalePolicy === "end") {
         // Guarda da entrada (#422), para qualquer autor do encerramento.
+        // Espera armada pela continuação do encerramento pela IA (#427): o
+        // cliente volta no ticket novo e a resposta segue o fluxo.
         if (
-          await linkedConversationIsStale(
+          !isCloseHandoffWait(ctxVars, linkedConvId) &&
+          (await linkedConversationIsStale(
             linkedConvId,
             contextArmedAt(ctxVars, ctx.updatedAt),
             "end",
-          )
+          ))
         ) {
           if (stepKeepsForClick(currentStep)) {
             // Menu: devolve o texto e mantém o passo para o clique.
@@ -2191,6 +2228,7 @@ export async function processIncomingMessage(
     // A entrada consome a espera: marcas do encerramento (#422) não seguem adiante.
     delete variables[LINK_CLOSED_AT_VAR];
     delete variables[CLOSE_HANDOFF_CONVERSATION_VAR];
+    delete variables[CLOSE_HANDOFF_ARMED_VAR];
 
     if (currentStep.type === "closing_protocol") {
       const {

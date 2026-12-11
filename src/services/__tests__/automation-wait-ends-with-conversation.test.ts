@@ -648,7 +648,19 @@ describe("T11 e T15 hora do arme", () => {
       { a: 1, __linkClosedAt: ISO(T_CLOSE), __closeHandoffConversationId: "conv-1" },
       T_ARM,
     );
-    expect(vars).toEqual({ a: 1, __armedAt: ISO(T_ARM), __closeHandoffConversationId: "conv-1" });
+    expect(vars).toEqual({
+      a: 1,
+      __armedAt: ISO(T_ARM),
+      __closeHandoffConversationId: "conv-1",
+      __closeHandoffArmed: true,
+    });
+  });
+
+  it("markArmedAt: segundo arme depois da marca apaga a marca do encerramento", () => {
+    const first = markArmedAt({ __closeHandoffConversationId: "conv-1" }, T_ARM);
+    expect(first.__closeHandoffArmed).toBe(true);
+    const second = markArmedAt(first, T_AFTER);
+    expect(second).toEqual({ __armedAt: ISO(T_AFTER) });
   });
 });
 
@@ -665,7 +677,7 @@ describe("IA encerra com continuação que arma nova espera (estado gravado, enc
     r.currentStepId = stepId;
   }
 
-  it("espera de texto: o hook não encerra, o cliente continua o fluxo", async () => {
+  it("espera de texto: o hook não encerra, o cliente responde no ticket novo (conv-2) e segue o fluxo", async () => {
     seed([row(WAIT)], [WAIT, SEND]);
     await withOrg(() => markCloseHandoff("ctx-1", "conv-1"));
     executorArm("w", 60_000);
@@ -674,11 +686,67 @@ describe("IA encerra com continuação que arma nova espera (estado gravado, enc
     expect(byId("ctx-1").status).toBe("RUNNING");
     expect(byId("ctx-1").variables).not.toHaveProperty("__linkClosedAt");
     expect(waitLogs()).toHaveLength(0);
+    h.conversation.findFirst.mockResolvedValue({ closedAt: T_CLOSE });
     continuationSilent();
-    const out = await inbound("oi", { conversationId: "conv-1" });
+    const out = await inbound("oi", { conversationId: "conv-2" });
     expect(out.handled).toBe(true);
     expect(h.continueFromStep).toHaveBeenCalled();
     expect(byId("ctx-1").status).not.toBe("COMPLETED");
+    expect(waitLogs()).toHaveLength(0);
+    // a marca morre na primeira resposta consumida
+    expect(byId("ctx-1").variables).not.toHaveProperty("__closeHandoffConversationId");
+    expect(byId("ctx-1").variables).not.toHaveProperty("__closeHandoffArmed");
+  });
+
+  it("menu armado pela continuação: texto e clique em conv-2 seguem o fluxo", async () => {
+    seed([row(WAIT)], [WAIT, MENU_T, SEND]);
+    await withOrg(() => markCloseHandoff("ctx-1", "conv-1"));
+    executorArm("m", 60_000);
+    await withOrg(() => close({ closedBy: "ai" }));
+    h.conversation.findFirst.mockResolvedValue({ closedAt: T_CLOSE });
+    const click = await inbound("Sim", { conversationId: "conv-2", interactiveId: "b0" });
+    expect(click.handled).toBe(true);
+    expect(waitLogs()).toHaveLength(0);
+    expect(byId("ctx-1").variables).not.toHaveProperty("__closeHandoffConversationId");
+  });
+
+  it("menu armado pela continuação: texto livre em conv-2 não encerra a espera", async () => {
+    seed([row(WAIT)], [WAIT, MENU_T, SEND]);
+    await withOrg(() => markCloseHandoff("ctx-1", "conv-1"));
+    executorArm("m", 60_000);
+    await withOrg(() => close({ closedBy: "ai" }));
+    h.conversation.findFirst.mockResolvedValue({ closedAt: T_CLOSE });
+    await inbound("oi", { conversationId: "conv-2" });
+    expect(waitLogs()).toHaveLength(0);
+    expect(inboundLogs().map((l) => l.message)).not.toContain("released_stale");
+    expect(byId("ctx-1").status).not.toBe("COMPLETED");
+  });
+
+  it("espera de texto armada ANTES de um encerramento comum (sem continuação) ainda termina com a conversa", async () => {
+    seed([row(WAIT)], [WAIT, SEND]);
+    const res = await withOrg(() => close({ closedBy: "human" }));
+    expect(res.ended).toBe(1);
+    expect(byId("ctx-1").status).toBe("COMPLETED");
+  });
+
+  it("sem continuação a resposta em conv-2 a uma espera velha segue devolvida (released_stale)", async () => {
+    seed([row(WAIT)], [WAIT, SEND]);
+    h.conversation.findFirst.mockResolvedValue({ closedAt: T_CLOSE });
+    const out = await inbound("oi", { conversationId: "conv-2" });
+    expect(out.handled).toBe(false);
+    expect(byId("ctx-1").status).toBe("COMPLETED");
+    expect(waitLogs()).toHaveLength(1);
+  });
+
+  it("a marca não protege para sempre: rearme sem encerramento a apaga e o encerramento comum seguinte termina a espera", async () => {
+    seed([row(WAIT)], [WAIT, { ...WAIT, id: "w2", config: {} }, SEND]);
+    await withOrg(() => markCloseHandoff("ctx-1", "conv-1"));
+    executorArm("w", 60_000); // espera da continuação
+    executorArm("w2", 60_000); // rearme (prazo venceu e o ramo armou outra espera) sem encerramento
+    expect(byId("ctx-1").variables).not.toHaveProperty("__closeHandoffConversationId");
+    const res = await withOrg(() => close({ closedBy: "human", closedAt: new Date(T_CONT.getTime() + 1000) }));
+    expect(res.ended).toBe(1);
+    expect(byId("ctx-1").status).toBe("COMPLETED");
   });
 
   it("menu: o hook não marca __linkClosedAt e o prazo segue o ramo 'sem resposta'", async () => {

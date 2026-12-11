@@ -166,6 +166,49 @@ describe.skipIf(!ON)("espera termina com a conversa (Postgres real)", () => {
     expect((await ctx("orgB")).status).toBe("RUNNING");
   });
 
+  it("IA encerra conv-1, a continuação arma a espera de texto antes do encerramento e o cliente responde em conv-2 (#427)", async () => {
+    await reset();
+    const p = await db();
+    const ac = await import("@/services/automation-context");
+    const { runWithContext } = await import("@/lib/request-context");
+    const run = <T,>(fn: () => Promise<T>) =>
+      runWithContext({ organizationId: ids.orgA, userId: "u", isSuperAdmin: false }, fn) as Promise<T>;
+    const conv1 = await p.conversation.create({
+      data: { organizationId: ids.orgA, channel: "whatsapp", contactId: ids.contactA, status: "OPEN", number: 9001 },
+    });
+    const ctxId = await addCtx("handoff", "wait", { conversationId: conv1.id });
+    // closeState: continueV2AutomationOnClose -> markCloseHandoff -> persistPausedContext (lê do banco)
+    await run(() => ac.markCloseHandoff(ctxId, conv1.id));
+    const before = await p.automationContext.findUniqueOrThrow({ where: { id: ctxId } });
+    const armed = ac.markArmedAt(
+      ac.markPausedTtl({ ...(before.variables as object) }, steps.wait!, 3_600_000),
+      new Date(Date.now() - 5 * 60_000),
+    );
+    await run(() => ac.advanceContext(ctxId, steps.wait!, armed, 3_600_000));
+    // closeState: resolveConversationsInline grava closedAt e chama o hook
+    const closed = await p.conversation.update({
+      where: { id: conv1.id },
+      data: { status: "RESOLVED", closedAt: new Date() },
+    });
+    const res = await ac.endConversationWaitsOnClose({
+      organizationId: ids.orgA,
+      conversationId: conv1.id,
+      contactId: ids.contactA,
+      closedAt: closed.closedAt!,
+      closedBy: "ai",
+    });
+    expect(res).toEqual({ ended: 0, kept: 0 });
+    // ticket novo (reabrir = novo id): a resposta segue o fluxo, a espera não morre como velha
+    const conv2 = await p.conversation.create({
+      data: { organizationId: ids.orgA, channel: "whatsapp", contactId: ids.contactA, status: "OPEN", number: 9002 },
+    });
+    await run(() => ac.processIncomingMessage(ids.contactA, "oi", { conversationId: conv2.id }));
+    expect(await p.automationLog.count({ where: { organizationId: ids.orgA, status: "WAIT_ENDED" } })).toBe(0);
+    const after = await ctx("handoff");
+    expect(after.variables).not.toHaveProperty("__closeHandoffConversationId");
+    await p.conversation.deleteMany({ where: { id: { in: [conv1.id, conv2.id] } } });
+  });
+
   it("política consume na organização: o hook não faz nada", async () => {
     await reset();
     const p = await db();

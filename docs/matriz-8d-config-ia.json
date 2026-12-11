@@ -5317,6 +5317,7 @@
     "src/lib/ai-v2/liveness/liveness.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-keep-running-on-agent-reply.test.ts",
+    "src/services/__tests__/automation-wait-ends.integration.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
@@ -5511,6 +5512,7 @@
    ],
    "testes": [
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
+    "src/services/__tests__/automation-wait-ends.integration.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
@@ -5569,7 +5571,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/__tests__/automation-context-wait-timeout.test.ts, src/services/ai-v2/__tests__/actions-executors.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/__tests__/automation-context-wait-timeout.test.ts, src/services/__tests__/automation-wait-ends.integration.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -19094,6 +19096,7 @@
     "src/lib/ai-v2/liveness/liveness.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-keep-running-on-agent-reply.test.ts",
+    "src/services/__tests__/automation-wait-ends.integration.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
