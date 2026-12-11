@@ -253,7 +253,7 @@ const db = prismaBase as unknown as {
  * Conversas de agentes v2 com inatividade ligada, abertas, sem resposta de
  * pessoa, com o agente como último a falar e já no prazo mínimo (o menor
  * entre o primeiro lembrete e o encerramento). Fica de fora quem está na fila
- * ou encerrado.
+ * (inclusive quando a última fala do agente foi aviso de fila) ou encerrado.
  */
 async function listIdleV2(now: Date, withAgenda = false): Promise<IdleRow[]> {
   // Colunas da agenda só com a tabela no banco (código no ar antes da migration).
@@ -308,6 +308,16 @@ async function listIdleV2(now: Date, withAgenda = false): Promise<IdleRow[]> {
         -- "é algo novo?" e o cliente não respondeu: ele ficava aberto para sempre.
         AND (s."id" IS NULL OR (s."owner" <> 'pessoa' AND (s."stage" <> 'closed' OR s."counters"->>'postCloseAsked' = 'true')))
         AND (c."lastInboundAt" IS NULL OR c."lastInboundAt" <= last_out."createdAt")
+        -- A última fala do agente foi aviso de fila (turno "queued", gravado
+        -- depois do envio): o cliente espera a equipe, não o agente. Antes a
+        -- conversa devolvida ao agente horas depois era encerrada na hora
+        -- com "não tivemos mais retorno". Se o agente voltou a responder
+        -- depois da fila, a fala nova é posterior ao turno e o timer vale.
+        AND NOT EXISTS (
+          SELECT 1 FROM "ai_simple_turn_logs" tl
+           WHERE tl."conversationId" = c."id"
+             AND tl."createdAt" >= last_out."createdAt"
+             AND (tl."prompt" = 'queued' OR tl."discardedActions" @> '[{"reason":"queued"}]'::jsonb))
         AND last_out."createdAt" < $1::timestamptz - make_interval(mins => LEAST(
               COALESCE(NULLIF((a."simpleConfig"->'inactivity'->'followUps'->0->>'after')::int, 0), 1000000),
               COALESCE(NULLIF((a."simpleConfig"->'inactivity'->>'nudgeAfter')::int, 0), 1000000),
