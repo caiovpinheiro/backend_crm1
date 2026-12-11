@@ -5,7 +5,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ fake: null as null | ReturnType<typeof import("@/test-setup/contact-optout-fake").createOptOutFake>, config: null as string | null, audit: [] as unknown[] }));
+const h = vi.hoisted(() => ({ fake: null as null | ReturnType<typeof import("@/test-setup/contact-optout-fake").createOptOutFake>, config: null as string | null, messageTimes: [] as Date[], audit: [] as unknown[] }));
 
 vi.mock("@/lib/prisma-base", async () => {
   const { createOptOutFake } = await import("@/test-setup/contact-optout-fake");
@@ -13,6 +13,7 @@ vi.mock("@/lib/prisma-base", async () => {
   return {
     prismaBase: {
       contactProactiveOptOut: h.fake.model,
+      message: { findMany: vi.fn(async () => h.messageTimes.map((createdAt) => ({ createdAt }))) },
       organizationSetting: { findFirst: vi.fn(async () => (h.config === null ? null : { value: h.config })) },
     },
   };
@@ -40,6 +41,7 @@ beforeEach(() => {
   h.fake!.state.failReads = false;
   h.config = null;
   h.audit.length = 0;
+  h.messageTimes = [];
   __resetContactOptOutConfigCache();
 });
 
@@ -146,6 +148,26 @@ describe("volta do cliente (mensagem recebida)", () => {
     expect(isOptIn("pode retomar o contato")).toBe(false);
   });
 
+  it("frase de recusa NÃO é volta: negação, pedido de parar e termos largos", () => {
+    for (const t of [
+      "não quero voltar a receber",
+      "nao pode mandar mensagem",
+      "não aceito receber isso",
+      "não pode me mandar mensagem, pare de mandar",
+      "nunca mais quero voltar a receber mensagens",
+      "pode mandar mensagem pro meu marido",
+      "aceito receber o boleto por email",
+      "quero voltar a receber, mas não quero mais ligações",
+    ]) expect(isOptIn(t), t).toBe(false);
+    for (const t of ["quero voltar a receber mensagens", "Pode voltar a mandar, obrigado", "Pode voltar a me mandar"]) {
+      expect(isOptIn(t), t).toBe(true);
+    }
+  });
+
+  it("recusa com negação também não vale para frase própria da organização", () => {
+    expect(isOptIn("não pode retomar o contato", ["pode retomar o contato"])).toBe(false);
+  });
+
   it("sem registro e sem frase de volta, nem toca o banco", async () => {
     const before = h.fake!.state.reads;
     expect(await noteInboundForOptOut({ organizationId: "org-1", contactId: "ct-1", text: "bom dia", at: T1 })).toBe(false);
@@ -164,6 +186,21 @@ describe("configuração da organização", () => {
 
 describe("captura pela IA no encerramento do turno", () => {
   const turn = (text: string) => captureOptOutFromTurn({ organizationId: "org-1", contactId: "ct-1", conversationId: "cv-1", agentConfigId: "ag-1", channel: "meta", text, optOutTerms: undefined });
+
+  it("hora do pedido = hora da mensagem do cliente: gravação atrasada não desfaz reversão mais nova", async () => {
+    h.config = JSON.stringify({ captureFromAi: true });
+    await recordContactOptOut({ organizationId: "org-1", contactId: "ct-1", source: "human", eventAt: T0 });
+    await revokeContactOptOut({ organizationId: "org-1", contactId: "ct-1", source: "client", eventAt: T2 });
+    h.messageTimes = [T1];
+    expect(await captureOptOutFromTurn({ organizationId: "org-1", contactId: "ct-1", conversationId: "cv-1", agentConfigId: "ag-1", channel: "meta", text: "para de mandar mensagem", optOutTerms: undefined, messageIds: ["m-1"] })).toBe(false);
+    expect(await readContactOptOut("org-1", "ct-1")).toMatchObject({ optedOut: false });
+    // sem mensagens, cai no claim do turno (também anterior à reversão)
+    h.messageTimes = [];
+    expect(await captureOptOutFromTurn({ organizationId: "org-1", contactId: "ct-1", conversationId: "cv-1", agentConfigId: "ag-1", channel: "meta", text: "para de mandar mensagem", optOutTerms: undefined, messageIds: ["m-1"], claimedAt: T1 })).toBe(false);
+    // pedido mais novo que a reversão reativa
+    h.messageTimes = [new Date("2026-12-11T13:00:00Z")];
+    expect(await captureOptOutFromTurn({ organizationId: "org-1", contactId: "ct-1", conversationId: "cv-1", agentConfigId: "ag-1", channel: "meta", text: "para de mandar mensagem", optOutTerms: undefined, messageIds: ["m-1"] })).toBe(true);
+  });
 
   it("padrão (captureFromAi desligado): não grava nada", async () => {
     expect(await turn("para de mandar mensagem")).toBe(false);

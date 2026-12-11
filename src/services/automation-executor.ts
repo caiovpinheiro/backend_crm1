@@ -2719,12 +2719,35 @@ export const AUTOMATION_PROACTIVE_HOLD_MS = 5 * 60_000;
  * curto e o sweeper executa o mesmo passo de novo (nada é descartado). Dentro
  * do passo o escopo faz o provedor reler a chave (acionamento no meio).
  */
+/**
+ * `send_email` com "Para" literal e nenhum destinatário igual ao e-mail do
+ * contato. "Para" vazio (= e-mail do contato) ou com variável `{{...}}` conta
+ * como destino possível do contato (barra). Exportado para os testes.
+ */
+export function isInternalAutomationEmail(
+  origin: string,
+  config: Record<string, unknown> | null | undefined,
+  contactEmail: string | null | undefined,
+): boolean {
+  if (origin !== "automation_email") return false;
+  const to = typeof config?.to === "string" ? config.to.trim() : "";
+  if (!to || to.includes("{")) return false;
+  const own = (contactEmail ?? "").trim().toLowerCase();
+  return to
+    .split(/[,;]/)
+    .map((x) => x.trim().toLowerCase())
+    .filter(Boolean)
+    .every((x) => x !== own);
+}
+
 /** Exportado para os testes. */
 export async function runStepWithProactiveGuard(args: {
   event: string | null | undefined;
   step: { id: string; type: string };
   rt: RuntimeContext;
   flowVariables: Record<string, unknown>;
+  /** Configuração do passo: só lida para saber se o e-mail vai para o próprio contato. */
+  config?: Record<string, unknown> | null;
   run: () => Promise<StepResult>;
 }): Promise<StepResult> {
   const origin = automationStepProactiveOrigin({
@@ -2740,7 +2763,10 @@ export async function runStepWithProactiveGuard(args: {
   if (!gate.allowed) return holdAutomationStep(args, gate, origin, organizationId);
   // Opt-out do contato: o passo é PULADO (o fluxo segue) com motivo só em código.
   // Falha de leitura retém o passo como o kill switch (nova tentativa em 5 min).
-  const optOut = await checkContactProactiveOptOut({ organizationId, contactId: args.rt.contactId, origin });
+  // E-mail com "Para" fixo e interno (outro endereço que não o do contato) não é
+  // proativo ao contato: não entra no opt-out nem leva o contato no escopo.
+  const optOutContactId = isInternalAutomationEmail(origin, args.config, args.rt.contact?.email) ? null : args.rt.contactId;
+  const optOut = await checkContactProactiveOptOut({ organizationId, contactId: optOutContactId, origin });
   if (!optOut.allowed) {
     if (optOut.reason === "read_failed") {
       return holdAutomationStep(
@@ -2754,7 +2780,7 @@ export async function runStepWithProactiveGuard(args: {
   }
   try {
     // Execução disparada por campanha: duplicata conta como "campaign" na trava.
-    const run = () => withProactiveSendScope(origin, args.run, organizationId, args.rt.contactId);
+    const run = () => withProactiveSendScope(origin, args.run, organizationId, optOutContactId);
     return await (args.event === "campaign_trigger" || args.rt.event === "campaign_trigger"
       ? withOutboundGuardScope({ campaignTrigger: true }, run)
       : run());
@@ -6665,6 +6691,7 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
         step,
         rt,
         flowVariables,
+        config: enrichedConfig as Record<string, unknown>,
         run: async () =>
           runWithAutomationOrigin(
             buildStepOrigin(rt, automation.name, step, automation.steps),
@@ -7148,6 +7175,7 @@ export async function continueFromStep(
         step,
         rt,
         flowVariables,
+        config: stepConfig as Record<string, unknown>,
         run: async () =>
           runWithAutomationOrigin(
             buildStepOrigin(rt, automation.name, step, automation.steps),

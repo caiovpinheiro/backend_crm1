@@ -19,6 +19,7 @@ import { Prisma } from "@prisma/client";
 
 import { touchInbound, warnTouchInboundFailed } from "@/lib/conversation-inbound";
 import { noteInboundFromContact } from "@/lib/outbound-guard";
+import { noteInboundForOptOut } from "@/lib/contact-optout";
 import { noteMessageRowChange } from "@/lib/cache/message-versions";
 import { getLogger } from "@/lib/logger";
 import { createMessageDedup } from "@/lib/message-dedup";
@@ -381,6 +382,8 @@ export async function processWebchatInbound(args: {
   );
   // Contato falou: zera a trava de duplicata da conversa (época).
   await noteInboundFromContact({ organizationId, recipients: [conversation.id] });
+  // Volta explícita do cliente ("quero voltar a receber") revoga o opt-out; nunca bloqueia nem lança.
+  void noteInboundForOptOut({ organizationId, contactId: contact.id, text: content, at: timestamp });
 
   try {
     publishNewMessage({

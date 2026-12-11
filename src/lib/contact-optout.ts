@@ -22,7 +22,7 @@ import { logAudit } from "@/lib/audit/log";
 import { getLogger } from "@/lib/logger";
 import { prismaBase } from "@/lib/prisma-base";
 import type { ProactiveOrigin } from "@/lib/proactive-send-guard";
-import { DEFAULT_OPT_OUT_TERMS, isCourtesyOnly, isOptOut } from "@/services/ai-v2/agenda";
+import { DEFAULT_OPT_OUT_TERMS, isCourtesyOnly, isOptOut, normalizeForMatch } from "@/services/ai-v2/agenda";
 
 const log = getLogger("contact-optout");
 
@@ -49,14 +49,15 @@ export const CONTACT_OPTOUT_ORIGINS: ReadonlySet<ProactiveOrigin> = new Set<Proa
   "csat",
 ]);
 
+/** Termos estreitos de propósito: só a volta explícita ("voltar a"), nunca "pode mandar" solto. */
 export const DEFAULT_OPT_IN_TERMS = [
   "quero voltar a receber",
   "pode voltar a mandar",
-  "aceito receber",
-  "pode mandar mensagem",
-  "pode me mandar mensagem",
+  "pode voltar a me mandar",
   "voltar a receber mensagens",
 ];
+
+const NEGATION_WORDS = new Set(["nao", "nunca", "jamais", "nem", "sem"]);
 
 const contactOptOutConfigSchema = z
   .object({
@@ -106,9 +107,26 @@ export function isContactOptOutEnforceDisabledByEnv(env: NodeJS.ProcessEnv = pro
   return env[CONTACT_OPTOUT_ENFORCE_DISABLED_ENV]?.trim() === "1";
 }
 
-/** Espelho de `isOptOut` para a volta explícita do cliente. */
+/**
+ * Volta explícita do cliente. Recusa também é uma frase com o termo: por isso
+ * NÃO conta se o texto casa com opt-out (pedido de parar vence) nem se há
+ * negação nas 3 palavras antes do termo ("não quero voltar a receber").
+ */
 export function isOptIn(text: string | null | undefined, terms?: string[]): boolean {
-  return isOptOut(text, terms && terms.length > 0 ? terms : DEFAULT_OPT_IN_TERMS);
+  const list = terms && terms.length > 0 ? terms : DEFAULT_OPT_IN_TERMS;
+  if (!isOptOut(text, list)) return false;
+  if (isOptOut(text, undefined)) return false;
+  const padded = ` ${normalizeForMatch(text)} `;
+  return list.map(normalizeForMatch).filter(Boolean).some((t) => {
+    let from = 0;
+    for (;;) {
+      const at = padded.indexOf(` ${t} `, from);
+      if (at < 0) return false;
+      const before = padded.slice(0, at).trim().split(" ").slice(-3);
+      if (!before.some((w) => NEGATION_WORDS.has(w))) return true;
+      from = at + 1;
+    }
+  });
 }
 
 /** Termos de opt-out de um agente: a lista dele, senão a padrão. */

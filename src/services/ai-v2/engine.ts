@@ -3601,7 +3601,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       if ((await sendReply(replyText)).sent) sentReply = replyText;
       traceStep("encerramento", "Sem despedida configurada → envia a resposta do modelo e encerra");
     }
-    await captureOptOutFromTurn({ organizationId: orgId, contactId: loadedContext.contactId, conversationId: input.conversationId, agentConfigId: resolved!.agentConfigId, channel: input.channel, text: input.userMessage, optOutTerms: config.autoSend?.optOutTerms });
+    await captureOptOutFromTurn({ organizationId: orgId, contactId: loadedContext.contactId, conversationId: input.conversationId, agentConfigId: resolved!.agentConfigId, channel: input.channel, text: input.userMessage, optOutTerms: config.autoSend?.optOutTerms, messageIds: input.messageIds, claimedAt: input.claimedAt });
     await closeState(orgId, input.conversationId, resolved!.agentConfigId, loadedContext.dealId, config, versionId, llmOutput.concluded ? "resolved" : "transferred", loadedContext.contactId, collectedVariables, activeTheme);
   } else {
     if (summaryEnabled(config)?.everyTurn && sentReply && !anyHandoff) {

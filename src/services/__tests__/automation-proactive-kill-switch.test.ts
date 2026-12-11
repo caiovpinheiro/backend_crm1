@@ -70,13 +70,14 @@ const rt = {
 const inOrg = <T>(fn: () => Promise<T>) =>
   runWithContext({ organizationId: "org-1", userId: "system", isSuperAdmin: false }, fn) as Promise<T>;
 
-function guard(event: string, stepType: string, run: () => Promise<Record<string, unknown>> = vi.fn(async () => ({ note: "enviado" })), contactId: string | null = "ct-1") {
+function guard(event: string, stepType: string, run: () => Promise<Record<string, unknown>> = vi.fn(async () => ({ note: "enviado" })), contactId: string | null = "ct-1", config?: Record<string, unknown>) {
   return inOrg(() =>
     runStepWithProactiveGuard({
       event,
       step: { id: "step-1", type: stepType },
       rt: { ...rt, contactId: contactId ?? undefined } as never,
       flowVariables: { nome: "Ana" },
+      config,
       run,
     }),
   );
@@ -277,6 +278,19 @@ describe("automação — backoff da nova leitura do retido (opcional por org)",
   });
 });
 
+function runStepWithProactiveGuardWithContact(run: () => Promise<Record<string, unknown>>, config: Record<string, unknown>) {
+  return inOrg(() =>
+    runStepWithProactiveGuard({
+      event: "stage_changed",
+      step: { id: "step-1", type: "send_email" },
+      rt: { ...rt, contact: { email: "ana@cliente.test", organizationId: "org-1" } } as never,
+      flowVariables: {},
+      config,
+      run,
+    }),
+  );
+}
+
 describe("automação — opt-out gravado no contato", () => {
   const optOut = (org = "org-1", contact = "ct-1") =>
     getOptOutFake().rows.push({
@@ -296,6 +310,24 @@ describe("automação — opt-out gravado no contato", () => {
       expect(r).not.toMatchObject({ proactiveHeld: true });
     }
     expect(h.createContext).not.toHaveBeenCalled();
+  });
+
+  it("e-mail com 'Para' fixo e interno não é barrado e não leva o contato no escopo; sem 'Para' ou igual ao do contato, é barrado", async () => {
+    optOut();
+    let seen: unknown = null;
+    const internal = vi.fn(async () => {
+      seen = currentProactiveSendScope();
+      return { note: "enviado" };
+    });
+    expect(await guard("stage_changed", "send_email", internal, "ct-1", { to: "vendas@empresa.test" })).toEqual({ note: "enviado" });
+    expect(seen).toMatchObject({ origin: "automation_email" });
+    expect((seen as { contactId?: string }).contactId).toBeUndefined();
+    for (const config of [{}, { to: "" }, { to: "{{contact.email}}" }, { to: "vendas@empresa.test, ana@cliente.test" }]) {
+      const run = vi.fn(async () => ({}));
+      const r = await runStepWithProactiveGuardWithContact(run, config);
+      expect(run, JSON.stringify(config)).not.toHaveBeenCalled();
+      expect(r).toMatchObject({ note: expect.stringContaining("CONTACT_OPTED_OUT") });
+    }
   });
 
   it("gatilho de mensagem recebida (reativo) continua enviando: o cliente é atendido", async () => {
