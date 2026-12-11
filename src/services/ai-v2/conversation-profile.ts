@@ -5,7 +5,7 @@
  */
 
 import type { V2AgentConfig } from "@/lib/ai-v2/types";
-import { BUILTIN_PROFILE_IDS, BUILTIN_PROFILE_PRESETS, isBuiltinProfileId, renderPresetGuide } from "@/lib/ai-v2/profile-presets";
+import { BUILTIN_PROFILE_IDS, BUILTIN_PROFILE_PRESETS, CONVERSATION_CRAFT_LINES, isBuiltinProfileId, renderPresetGuide } from "@/lib/ai-v2/profile-presets";
 import { foldTerm, termsRegex } from "@/lib/ai-v2/vocabulary";
 
 export type V2ConversationProfile = (typeof BUILTIN_PROFILE_IDS)[number];
@@ -50,6 +50,16 @@ export function resolvedProfileOf(config: Pick<V2AgentConfig, "conversationProfi
 export function profilePromptSection(config: Pick<V2AgentConfig, "conversationProfile" | "profileGuide" | "profileLabel" | "personMemory">): string {
   const p = resolvedProfileOf(config);
   return p ? `# Jeito de conversar (${p.label})\n${p.guide}` : "";
+}
+
+/**
+ * Condução da conversa: trecho comum a todos os perfis. Vazio quando `conversationCraft.enabled` não está ligado
+ * (o prompt fica como sempre foi).
+ */
+export function craftPromptSection(config: Pick<V2AgentConfig, "conversationCraft">): string {
+  const craft = config.conversationCraft;
+  if (!craft?.enabled) return "";
+  return `# Condução da conversa\n${CONVERSATION_CRAFT_LINES.join("\n")}`;
 }
 
 /**

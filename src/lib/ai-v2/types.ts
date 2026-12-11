@@ -1155,6 +1155,12 @@ export interface V2AgentConfig {
   profileGuide?: string;
   /** Nome do perfil personalizado no título do bloco do prompt (padrão: o id). */
   profileLabel?: string;
+  /**
+   * Condução da conversa (desligada por padrão: sem isto o prompt é o de
+   * sempre). `enabled`: trecho comum a todos os perfis (responder ao que a
+   * pessoa disse, aproveitar o que contou, aceitar correção, próximo passo).
+   */
+  conversationCraft?: { enabled: boolean };
   /** O que guardar do que a pessoa conta; vazio no perfil "sales" usa a lista padrão. */
   personMemory?: Array<{ key: string; label: string }>;
   /** "split": até 3 mensagens curtas por resposta; padrão "single". */

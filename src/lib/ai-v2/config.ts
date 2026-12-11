@@ -864,6 +864,13 @@ export const v2AgentConfigSchema = z.object({
   conversationProfile: z.string().trim().regex(PROFILE_ID_PATTERN).optional(),
   profileGuide: z.string().trim().max(PROFILE_GUIDE_MAX).optional(),
   profileLabel: z.string().trim().max(PROFILE_LABEL_MAX).optional(),
+  // Condução da conversa: trecho comum + bloco da missão. Desligada por padrão.
+  conversationCraft: z
+    .object({
+      enabled: z.boolean().optional().default(false),
+    })
+    .optional()
+    .catch(undefined),
   // O que o agente guarda do que a pessoa conta (motivo, momento, objeção…).
   // Vazio no perfil "sales" usa a lista padrão; nos outros, nada.
   personMemory: z
