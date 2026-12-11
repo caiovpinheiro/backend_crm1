@@ -257,3 +257,35 @@ describe("claimBackedByAllowedDomain: URL colada a marcação", () => {
     expect(claimBackedByAllowedDomain("https://sub.portal.exemplo.test", dom, src)).toBe(false);
   });
 });
+
+describe("conferência: cortesia e adiamento não viram afirmação sem fonte", () => {
+  it.each([
+    "Claro",
+    "vale olhar com calma",
+    "Claro, vale conferir se a empresa paga!",
+    "Sem pressa, fica à vontade.",
+  ])("notAFactClaim aceita %s", (c) => {
+    expect(notAFactClaim(c)).toBe(true);
+  });
+
+  it("afirmação de fato sem fonte continua marcada", () => {
+    expect(notAFactClaim("O curso tem desconto de 20% para quem paga à vista")).toBe(false);
+    expect(notAFactClaim("A matrícula é gratuita")).toBe(false);
+    expect(notAFactClaim("Vale a pena: a taxa é de R$ 30")).toBe(false);
+    expect(notAFactClaim("Vale conferir: não oferecemos esse plano")).toBe(false);
+    expect(notAFactClaim("Claro, o prazo de entrega é de 5 dias")).toBe(false);
+  });
+
+  it("checkClaimsWithModel: despedida marcada pelo modelo é descartada; fato sem fonte permanece", async () => {
+    const { generateWithTools } = await import("@/services/ai/provider");
+    const { checkClaimsWithModel } = await import("../claim-check");
+    const mock = generateWithTools as ReturnType<typeof vi.fn>;
+    const reply = "Claro, vale olhar com calma. A matrícula tem 30% de desconto até sexta.";
+    mock.mockResolvedValue({ text: '{"unsupported": ["Claro", "vale olhar com calma", "A matrícula tem 30% de desconto até sexta"]}', inputTokens: 1, outputTokens: 1 });
+    const out = await checkClaimsWithModel({ model: "m", apiKey: "k", reply, sources: ["Matrícula: R$ 100"], clientTexts: ["ok, vou verificar com calma"] });
+    expect(out.unsupported).toEqual(["A matrícula tem 30% de desconto até sexta"]);
+    mock.mockResolvedValue({ text: '{"unsupported": ["Claro", "vale olhar com calma"]}', inputTokens: 1, outputTokens: 1 });
+    const only = await checkClaimsWithModel({ model: "m", apiKey: "k", reply: "Claro, vale olhar com calma.", sources: [], clientTexts: ["ok, vou verificar com calma"] });
+    expect(only.unsupported).toEqual([]);
+  });
+});
