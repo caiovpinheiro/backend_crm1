@@ -583,7 +583,8 @@ function handoffClauses(sentence: string): string[] {
 }
 
 function clausePromisesHandoff(clause: string): boolean {
-  const raw = clause.split(/\s+/);
+  // "pro" = "para o".
+  const raw = clause.replace(/(?<![\p{L}])pro(?![\p{L}])/giu, "para o").split(/\s+/);
   const lower = raw.map((w) => w.toLowerCase().replace(/[,()"“”]/g, ""));
   const stops = raw.map((w) => /,$/.test(w));
   if (/^(?:se|caso)$/iu.test(lower[0] ?? "")) return false;
@@ -615,7 +616,16 @@ function clausePromisesHandoff(clause: string): boolean {
     if (/^(?:vou|vamos|irei|iremos)$/u.test(w)) {
       if (negBefore(i)) continue;
       const cands = [skipAux(i + 1)];
-      for (let k = i + 1; k < lower.length; k++) if (lower[k] === "e") cands.push(skipAux(k + 1));
+      for (let k = i + 1; k < lower.length; k++) {
+        if (lower[k] !== "e") continue;
+        // "e" dentro de oração de finalidade ("para você preencher e enviar ao financeiro"): o verbo depois dele não é do compromisso.
+        let inPurpose = false;
+        for (let p = i + 1; p < k; p++) {
+          if (/^(?:para|pra)$/u.test(lower[p]!) && RE_PURPOSE.test(lower[p + 1] ?? "") && !targetAfter(lower, p + 1)) { inPurpose = true; break; }
+        }
+        if (inPurpose) break;
+        cands.push(skipAux(k + 1));
+      }
       if (cands.some((c) => RE_VERB.test(lower[c] ?? "") && !negBefore(c) && verbCommits(lower, c, stops))) return true;
       continue;
     }
@@ -628,6 +638,7 @@ function clausePromisesHandoff(clause: string): boolean {
       else if (lower[i + 1] === "entrar" && lower[i + 2] === "em" && lower[i + 3] === "contato" && lower[i + 4] === "com" && withYou(lower[i + 5])) end = i + 6;
       else if (lower[i + 1] === "entrar" && lower[i + 2] === "em" && lower[i + 3] === "contato" && lower[i + 4] === "contigo") end = i + 5;
       else if (lower[i + 1] === "falar" && lower[i + 2] === "com" && withYou(lower[i + 3])) end = i + 4;
+      else if (lower[i + 1] === "falar" && lower[i + 2] === "contigo") end = i + 3;
       else if (lower[i + 1] === "retornar") {
         if (i + 2 >= lower.length) end = i + 2;
         else if (/^(?:para|pra|com)$/u.test(lower[i + 2]!) && withYou(lower[i + 3])) end = i + 4;
