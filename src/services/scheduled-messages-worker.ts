@@ -45,7 +45,8 @@ import { withOrgFromCtx } from "@/lib/prisma-helpers";
 // withSystemContext da org do item).
 import { prismaBase } from "@/lib/prisma-base";
 import { withSystemContext } from "@/lib/webhook-context";
-import { metaClientFromConfig, metaWhatsApp } from "@/lib/meta-whatsapp/client";
+import { metaClientFromConfig } from "@/lib/meta-whatsapp/client";
+import { logAudit } from "@/lib/audit/log";
 import { enrichTemplateComponentsForFlowSend } from "@/lib/meta-whatsapp/enrich-template-flow";
 import { scheduledMessageBaileysJobId } from "@/lib/queue";
 import { sendWhatsAppText } from "@/lib/send-whatsapp";
@@ -363,7 +364,9 @@ async function dispatchOne(item: DueItem) {
     await sendViaText(item, channelRef, senderName);
   } else {
     // Fallback: canal WhatsApp sem Channel configurado → tenta Meta global.
-    await sendViaText(item, null, senderName);
+    // Passa o canal da conversa: com `null` o envio caía no número das
+    // variáveis de ambiente (cross-org) e o Baileys nunca era usado.
+    await sendViaText(item, channelRef, senderName);
   }
 
   await markAsSent(item.id, { sentMessageId: null });
@@ -445,12 +448,26 @@ async function sendViaMetaTemplate(
   channelRef: { id: string; provider: string; config: unknown } | null,
   senderName: string,
 ) {
+  const orgId = item.organizationId ?? conv.organizationId ?? null;
   const client = channelRef
-    ? metaClientFromConfig(channelRef.config as Record<string, unknown> | null | undefined)
-    : metaWhatsApp;
+    ? metaClientFromConfig(
+        channelRef.config as Record<string, unknown> | null | undefined,
+        { organizationId: orgId },
+      )
+    : metaClientFromConfig(null, { organizationId: orgId });
 
   if (!client.configured) {
-    throw new Error("Meta WhatsApp API não configurada para enviar template");
+    // Sem canal próprio da org: não usa o número do ambiente (no_org_channel).
+    await logAudit({
+      entity: "outbound",
+      action: "no_org_channel",
+      organizationId: orgId,
+      entityId: item.id,
+      metadata: { source: "scheduled_message_template", conversationId: conv.id },
+    });
+    throw new Error(
+      "no_org_channel: a organização não tem canal Meta com credenciais para enviar template",
+    );
   }
 
   const contact = await prisma.contact.findUnique({

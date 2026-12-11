@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { recordNoOrgChannel } from "@/lib/outbound-no-channel";
 import { NextResponse } from "next/server";
 
 import { authenticateApiRequest, runWithApiUserContext } from "@/lib/api-auth";
@@ -1930,6 +1931,12 @@ export async function POST(request: Request, context: RouteContext) {
     // mensagem no banco para que o chat funcione localmente; apenas pulamos
     // o envio externo e avisamos via metaError.
     const localOnly = !useBaileys && !metaClient.configured;
+    // Produção: org sem canal com credencial não "finge" envio local nem usa o
+    // número do ambiente — falha fechado com erro claro e auditoria.
+    if (localOnly && process.env.NODE_ENV === "production") {
+      const noChannelMsg = await recordNoOrgChannel({ source: "conversation_message", entityId: conv.id });
+      return NextResponse.json({ message: noChannelMsg, code: "no_org_channel" }, { status: 503 });
+    }
 
     if (!useBaileys && !localOnly) {
       if (!conv.contactId) {

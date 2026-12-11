@@ -1,4 +1,5 @@
 import { DelayedError, Queue, Worker, type Job } from "bullmq";
+import { recordNoOrgChannel } from "@/lib/outbound-no-channel";
 import IORedis from "ioredis";
 import { Prisma, type ChannelProvider } from "@prisma/client";
 
@@ -1011,7 +1012,12 @@ async function sendViaMetaCloudApi(
   const client = metaClientFromConfig(config);
 
   if (!client.configured) {
-    throw new Error("Canal Meta Cloud API não configurado (token ou phone number ID ausente).");
+    await recordNoOrgChannel({
+      organizationId: campaign.organizationId,
+      source: "campaign",
+      entityId: campaignId,
+    });
+    throw new Error("no_org_channel: Canal Meta Cloud API não configurado (token ou phone number ID ausente).");
   }
   const phoneNumberId =
     typeof config.phoneNumberId === "string" && config.phoneNumberId.trim().length > 0

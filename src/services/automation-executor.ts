@@ -62,9 +62,11 @@ import {
   resolveCompanyGroupTargets,
   sendToCompanyGroups,
 } from "@/services/company-group-send";
+import { logAudit } from "@/lib/audit/log";
 import {
   metaWhatsApp,
   metaClientFromConfig,
+  envFallbackAllowedForOrg,
   formatMetaSendError,
   isMetaGraphError,
   MetaWhatsAppClient,
@@ -1045,10 +1047,66 @@ async function resolveAutomationMetaClient(opts: {
     }
   }
 
+  // Falha fechada: sem canal da PRÓPRIA org não há número para enviar. Antes
+  // caía no singleton do .env e a mensagem saía pelo número de outra org.
+  // Exceção parametrizada por org: `META_ENV_FALLBACK_ORG_IDS`.
+  if (resolvedOrgId && envFallbackAllowedForOrg(resolvedOrgId)) {
+    log.warn(
+      `Nenhum canal META_CLOUD_API da org (automation=${opts.automationId ?? "—"}, conv=${opts.conversationId ?? "—"}, org=${resolvedOrgId}) — fallback de ambiente liberado para esta org (META_ENV_FALLBACK_ORG_IDS).`,
+    );
+    return metaWhatsApp;
+  }
   log.warn(
-    `Nenhum canal META_CLOUD_API encontrado (automation=${opts.automationId ?? "—"}, conv=${opts.conversationId ?? "—"}, org=${resolvedOrgId ?? "—"}) — caindo para singleton (env vars). MULTI-TENANCY EM RISCO!`,
+    `Nenhum canal META_CLOUD_API da org (automation=${opts.automationId ?? "—"}, conv=${opts.conversationId ?? "—"}, org=${resolvedOrgId ?? "—"}) — envio bloqueado (no_org_channel).`,
   );
-  return metaWhatsApp;
+  const blocked = new MetaWhatsAppClient("", "", "");
+  noOrgChannelClients.set(blocked, {
+    organizationId: resolvedOrgId,
+    automationId: opts.automationId ?? null,
+    conversationId: opts.conversationId ?? null,
+  });
+  return blocked;
+}
+
+/** Clientes vazios devolvidos por falta de canal da org (e não por webchat). */
+const noOrgChannelClients = new WeakMap<
+  MetaWhatsAppClient,
+  {
+    organizationId: string | null;
+    automationId: string | null;
+    conversationId: string | null;
+  }
+>();
+
+/**
+ * Erro do passo de envio quando o cliente não está configurado. Se o motivo é
+ * falta de canal da org, grava auditoria `no_org_channel` e prefixa a mensagem
+ * (o passo fica com status de erro claro; nada é enviado).
+ */
+async function metaNotConfiguredError(
+  client: MetaWhatsAppClient,
+  stepType: string,
+): Promise<MetaSendFailureError> {
+  const ctx = noOrgChannelClients.get(client);
+  if (!ctx) {
+    return new MetaSendFailureError(
+      `${stepType}: nenhum canal META_CLOUD_API configurado para esta organização.`,
+    );
+  }
+  await logAudit({
+    entity: "outbound",
+    action: "no_org_channel",
+    organizationId: ctx.organizationId,
+    metadata: {
+      stepType,
+      automationId: ctx.automationId,
+      conversationId: ctx.conversationId,
+      reason: "org sem canal META_CLOUD_API conectado; fallback de ambiente bloqueado",
+    },
+  });
+  return new MetaSendFailureError(
+    `no_org_channel: ${stepType}: a organização não tem canal META_CLOUD_API conectado; envio bloqueado (não usa o número de outra org).`,
+  );
 }
 
 /**
@@ -3927,9 +3985,7 @@ export async function executeStep(
       });
       rt.activeChannelId = resolvedChannelId;
       if (!metaClient.configured) {
-        throw new MetaSendFailureError(
-          "send_whatsapp_message: nenhum canal META_CLOUD_API configurado para esta organização."
-        );
+        throw await metaNotConfiguredError(metaClient, "send_whatsapp_message");
       }
 
       let externalId: string | null = null;
@@ -4204,9 +4260,7 @@ export async function executeStep(
       });
       rt.activeChannelId = tplChannelId;
       if (!tplMetaClient.configured) {
-        throw new MetaSendFailureError(
-          "send_whatsapp_template: nenhum canal META_CLOUD_API configurado para esta organização."
-        );
+        throw await metaNotConfiguredError(tplMetaClient, "send_whatsapp_template");
       }
 
       const tplChannelRow = tplChannelId
@@ -4492,9 +4546,7 @@ export async function executeStep(
       });
       rt.activeChannelId = mediaChannelId;
       if (!mediaMetaClient.configured) {
-        throw new MetaSendFailureError(
-          "send_whatsapp_media: nenhum canal META_CLOUD_API configurado para esta organização."
-        );
+        throw await metaNotConfiguredError(mediaMetaClient, "send_whatsapp_media");
       }
 
       let sendResult: { messages: Array<{ id: string }> };
@@ -4683,9 +4735,7 @@ export async function executeStep(
       });
       rt.activeChannelId = interactiveChannelId;
       if (!interactiveMetaClient.configured) {
-        throw new MetaSendFailureError(
-          "send_whatsapp_interactive: nenhum canal META_CLOUD_API configurado para esta organização."
-        );
+        throw await metaNotConfiguredError(interactiveMetaClient, "send_whatsapp_interactive");
       }
 
       let externalId: string | null = null;
@@ -4864,9 +4914,7 @@ export async function executeStep(
       });
       rt.activeChannelId = listChannelId;
       if (!listMetaClient.configured) {
-        throw new MetaSendFailureError(
-          "send_whatsapp_list: nenhum canal META_CLOUD_API configurado para esta organização.",
-        );
+        throw await metaNotConfiguredError(listMetaClient, "send_whatsapp_list");
       }
 
       const sections = [
@@ -5001,9 +5049,7 @@ export async function executeStep(
       });
       rt.activeChannelId = flowChannelId;
       if (!flowMetaClient.configured) {
-        throw new MetaSendFailureError(
-          "send_whatsapp_flow: nenhum canal META_CLOUD_API configurado para esta organização.",
-        );
+        throw await metaNotConfiguredError(flowMetaClient, "send_whatsapp_flow");
       }
 
       let flowToken: string = randomUUID();
@@ -5638,9 +5684,7 @@ export async function executeStep(
         });
         rt.activeChannelId = questionChannelId;
         if (!questionMetaClient.configured) {
-          throw new MetaSendFailureError(
-            "question: nenhum canal META_CLOUD_API configurado para esta organização."
-          );
+          throw await metaNotConfiguredError(questionMetaClient, "question");
         }
         let externalId: string | null = null;
         try {

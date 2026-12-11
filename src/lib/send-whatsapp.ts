@@ -1,8 +1,8 @@
 import {
-  metaWhatsApp,
   metaClientFromConfig,
   formatMetaSendError,
 } from "@/lib/meta-whatsapp/client";
+import { logAudit } from "@/lib/audit/log";
 import { getContactWhatsAppTargets } from "@/lib/contact-whatsapp-target";
 import {
   BaileysOutboundAlreadyQueuedError,
@@ -104,24 +104,45 @@ export async function sendWhatsAppText(opts: SendTextOpts): Promise<SendTextResu
   return sendViaMeta(opts);
 }
 
+/**
+ * Cliente Meta da conversa. Sem canal com credencial, devolve cliente NÃO
+ * configurado (nunca o singleton do .env): a mensagem de uma org não pode sair
+ * pelo número de outra. Exceção por org: `META_ENV_FALLBACK_ORG_IDS`.
+ */
 async function getMetaClient(channelRef: ChannelInfo) {
+  let organizationId: string | null = null;
   if (channelRef?.id) {
     const ch = await prisma.channel.findUnique({
       where: { id: channelRef.id },
-      select: { config: true },
+      select: { config: true, organizationId: true },
     });
+    organizationId = ch?.organizationId ?? null;
     const cfg = ch?.config as Record<string, unknown> | null | undefined;
-    const client = metaClientFromConfig(cfg);
-    if (client.configured) return client;
+    const client = metaClientFromConfig(cfg, { organizationId });
+    if (client.configured) return { client, organizationId };
   }
-  return metaWhatsApp;
+  return {
+    client: metaClientFromConfig(null, { organizationId }),
+    organizationId,
+  };
 }
 
 async function sendViaMeta(opts: SendTextOpts): Promise<SendTextResult> {
-  const client = await getMetaClient(opts.channelRef);
+  const { client, organizationId } = await getMetaClient(opts.channelRef);
 
   if (!client.configured) {
-    return markFailed(opts, "Meta WhatsApp API não configurada.", "api");
+    await logAudit({
+      entity: "outbound",
+      action: "no_org_channel",
+      organizationId,
+      entityId: opts.messageId,
+      metadata: { source: "send_whatsapp_text", conversationId: opts.conversationId },
+    });
+    return markFailed(
+      opts,
+      "no_org_channel: a organização não tem canal Meta com credenciais; envio bloqueado.",
+      "api",
+    );
   }
 
   const waTarget = await getContactWhatsAppTargets(opts.contactId);
