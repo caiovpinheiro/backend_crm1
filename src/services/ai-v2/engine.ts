@@ -2022,6 +2022,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     Object.assign(collectedVariables, variablesFromActions(res.results));
 
     let ruleReply: string | undefined;
+    let ruleKeptWithAi = false;
     if (ruleHandoff) {
       // Atalho que casa as palavras de "pedir atendente" é pedido de pessoa.
       noteV2Fact("handoffCause", mentionsHumanRequest(config, input.userMessage) ? "human_request" : "rule", { keepFirst: true });
@@ -2030,7 +2031,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       const ruleFailed = failedHandoffRecord();
       executedActions.push(ruleFailed ? { action: ruleHandoff, ok: false, error: HANDOFF_FAILED } : { action: ruleHandoff, ok: true });
       // Falhou e a IA segue com a conversa: não houve transferência, o turno continua com o agente.
-      anyHandoff = !(ruleFailed && ruleFailed.owner === "agente");
+      ruleKeptWithAi = !!ruleFailed && ruleFailed.owner === "agente";
+      anyHandoff = !ruleKeptWithAi;
     }
 
     // Silêncio de regra que solta a conversa (opcional, `releaseTo`): sai da IA
@@ -2098,6 +2100,16 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
         owner: "pessoa", counters: counters as V2Counters, versionId: versionId, collectedVariables, ...slaArm(),
       });
       return { handoff: true, closed: false, sentReply: ruleReply };
+    }
+    // Transferência do atalho falhou e a IA segue com a conversa: o aviso já
+    // saiu, então não vai ao modelo (evita resposta dupla). A IA responde no
+    // próximo turno.
+    if (ruleKeptWithAi && !anyClose) {
+      await upsertV2ConversationState({
+        organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId,
+        counters: counters as V2Counters, versionId: versionId, collectedVariables,
+      });
+      return { handoff: false, closed: false, sentReply: ruleReply };
     }
     if (anyClose) {
       return { handoff: false, closed: true };

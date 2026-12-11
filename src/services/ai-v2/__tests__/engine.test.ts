@@ -3196,6 +3196,26 @@ describe("processV2Turn — correções do motor", () => {
     expect(facts?.handoffCause).toBe("human_request");
   });
 
+  it("atalho cuja transferência falha sem rota humana: não vai ao modelo (sem resposta dupla) e registra a falha", async () => {
+    const config = baseConfig({
+      handoff: { defaultDestination: { type: "department" }, message: "Vou transferir." },
+      rules: [{ id: "r1", name: "VIP", enabled: true, order: 0, conditions: [{ type: "keywords", values: ["vip"] }], actions: [{ type: "handoff", destination: { type: "department", departmentId: "dep-9" } }] }],
+    } as unknown as Partial<V2AgentConfig>);
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    mocks.simpleHandoff.mockResolvedValue({ ok: false, error: "handoff_failed", queued: false, keptWithAi: true });
+    mocks.callLLM.mockClear();
+    mocks.logTurn.mockClear();
+
+    const result = await run("sou vip");
+
+    expect(result.handoff).toBe(false);
+    expect(mocks.callLLM).not.toHaveBeenCalled();
+    expect(mocks.logTurn).toHaveBeenCalledTimes(1);
+    const turn = mocks.logTurn.mock.calls[0]![0];
+    expect(turn.handoff).toBe(false);
+    expect(turn.error).toBe("handoff_failed");
+  });
+
   it("transferência depois da conferência: sai o que foi conferido + o aviso configurado, nunca a frase de \"sem fonte\" sozinha", async () => {
     const config = baseConfig({ fallback: { noSource: { message: "Isso eu te confirmo aqui, tá?" } } } as unknown as Partial<V2AgentConfig>);
     mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });

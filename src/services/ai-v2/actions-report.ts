@@ -304,7 +304,9 @@ export function eventsFromRows(
 
     // Na transferência a resposta é o aviso ao cliente: vai no detalhe dela.
     const replied = !!r.reply || r.replied === "true";
-    if (replied && !r.handoff) push("reply", "ok", r.reply ? clip(r.reply, 2000) : "");
+    // Transferência que falhou: o aviso não é uma resposta "ok"; vai no detalhe da falha.
+    const handoffFailed = r.error === "handoff_failed" && !r.handoff;
+    if (replied && !r.handoff && !handoffFailed) push("reply", "ok", r.reply ? clip(r.reply, 2000) : "");
     for (const x of asArray(r.executedActions)) {
       const res = asRecord(x);
       const a = asRecord(res.action);
@@ -325,6 +327,11 @@ export function eventsFromRows(
       }
       if (!type || INTERNAL.has(type) || !(ACTION_EVENT_TYPES as readonly string[]).includes(type)) continue;
       push(type as ActionEventType, "discarded", actionDetail(a, names));
+    }
+    if (handoffFailed) {
+      const cause = typeof facts.handoffCause === "string" ? facts.handoffCause : r.prompt === "rule" ? "rule" : null;
+      const why = cause ? HANDOFF_CAUSE_LABEL[cause] ?? cause : "";
+      push("handoff", "failed", [why, "transferência falhou", r.reply ? clip(r.reply, 2000) : ""].filter(Boolean).join(" — "), { handoffCause: cause });
     }
     if (r.handoff) {
       const cause = typeof facts.handoffCause === "string" ? facts.handoffCause : r.prompt === "rule" ? "rule" : null;
