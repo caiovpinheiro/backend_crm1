@@ -172,6 +172,14 @@ describe("skipAiFirstAttendance sem returnToHuman (clique em produto, fluxo rote
     expect(h.skips).toEqual([]);
   });
 
+  it("autoOnInbound=false, sem sinal mas estado gravado de retorno: enfileira com AUTOMATION", async () => {
+    h.autoOnInbound = false;
+    h.isReturn = true;
+    await maybeDistributeNewInboundTicket({ ...input, skipAiFirstAttendance: true });
+    expect(h.ensureWaiting).toHaveBeenCalledWith(expect.objectContaining({ conversationId: "c1", triggerSource: "AUTOMATION" }));
+    expect(h.skips[0]).toMatchObject({ detail: expect.objectContaining({ outcome: "queued", cause: "auto_on_inbound_off" }) });
+  });
+
   it("autoOnInbound=true sem elegível: não promove para AUTOMATION nem grava evento", async () => {
     await maybeDistributeNewInboundTicket({ ...input, skipAiFirstAttendance: true });
     expect(h.ensureWaiting).not.toHaveBeenCalled();

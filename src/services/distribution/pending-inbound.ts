@@ -191,7 +191,7 @@ export async function purgeUnansweredFromPendingQueue(): Promise<number> {
  */
 async function queueReturnToHumanIfNeeded(
   input: { conversationId: string; contactId: string; returnToHuman?: boolean },
-  cause: "no_eligible_responsible",
+  cause: "no_eligible_responsible" | "auto_on_inbound_off",
 ): Promise<void> {
   try {
     const orgId = getOrgIdOrNull();
@@ -601,20 +601,8 @@ export async function maybeDistributeNewInboundTicket(input: {
       );
       // Voltou de atendimento de pessoa: sem dono e sem fila ninguém atende
       // (a IA está fora). Vai para a fila humana com origem que a fila aceita.
-      const returnOrgId = getOrgIdOrNull();
-      if (input.returnToHuman && !assignee && returnOrgId) {
-        await ensureConversationInWaitingQueue({
-          conversationId: input.conversationId,
-          contactId: input.contactId,
-          triggerSource: "AUTOMATION",
-        });
-        recordPostCloseReturnUnrouted({
-          organizationId: returnOrgId,
-          conversationId: input.conversationId,
-          contactId: input.contactId,
-          outcome: "queued",
-          cause: "auto_on_inbound_off",
-        });
+      if (!assignee) {
+        await queueReturnToHumanIfNeeded(input, "auto_on_inbound_off");
       }
       return;
     }
