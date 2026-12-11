@@ -13,6 +13,7 @@ import { applyConfirmationIdentity, buildVariableMap, confirmationIdentityValues
 import { fieldMasks } from "@/lib/ai-v2/field-mask";
 import { createDeal } from "@/services/deals";
 import { resolveV2AgentForConversation } from "./agent-resolver";
+import { contactPiiOf } from "./pii-echo";
 import { loadV2Context, buildAskDealMessage, describeV2ContextForTrace, tryParseDealChoice, type V2LoadedContext } from "./context";
 import { detectV2Sentiment, shouldActOnSentiment } from "./sentiment";
 import { evaluateV2Rules, isCommandRule, isWithinV2BusinessHours, messageIsRuleCommand, outsideHoursNote } from "./rules";
@@ -339,6 +340,21 @@ function mergeCollectedVariables(
   collected: Record<string, string>,
 ): Record<string, unknown> {
   return { ...existing, ...collected };
+}
+
+/** O agente (bot) já mandou alguma mensagem ao cliente nesta conversa. */
+async function agentAlreadySpoke(conversationId: string): Promise<boolean> {
+  try {
+    const row = await (prisma as unknown as {
+      message: { findFirst: (args: unknown) => Promise<{ id: string } | null> };
+    }).message.findFirst({
+      where: { conversationId, direction: "out", isPrivate: false, authorType: "bot", messageType: { notIn: ["note", SUMMARY_MESSAGE_TYPE] } },
+      select: { id: true },
+    });
+    return !!row;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -1076,6 +1092,13 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       traceStep("limites", "Contador de repetição zerado: a mensagem é a mesma que o agente anterior recebeu, não uma repetição do cliente");
     }
   }
+  // Volta da fila para este mesmo agente (a atribuição zera o estado para
+  // "idle"): com `entry.onQueueReturn = "continue"` não refaz boas-vindas nem
+  // confirmação de cadastro. Padrão "present": como antes.
+  if (!handedByAnotherAgent && !!stateRow && stage === "idle" && config.entry.onQueueReturn === "continue" && (await agentAlreadySpoke(input.conversationId))) {
+    traceStep("entrada", "Conversa voltou da fila para este agente: sem boas-vindas nem confirmação de cadastro — responde direto ao pedido");
+    stage = "active";
+  }
   // Mensagem nova do cliente (não a cópia de uma transferência): o contador
   // de transferências entre IAs volta a zero. Ele barra LOOP — agentes se
   // passando a conversa no mesmo turno —, não a cadeia legítima de um
@@ -1240,6 +1263,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       fieldLabels: [...config.contextFields.contact, ...config.contextFields.deal],
       sources: [loadedContext.contactRaw, loadedContext.selectedDealRaw, loadedContext.contact, loadedContext.selectedDeal],
       masks: fieldMasks(config),
+      privacy: config.privacy,
     }));
   }
 
@@ -2764,6 +2788,9 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       ...Object.values(collectedVariables ?? {}).filter((v): v is string => typeof v === "string"),
     ],
     ownerTexts: [...knowledgeChunkTexts(toolCalls), ...chosenModelTexts],
+    // Privacidade (sempre): dado pessoal do próprio contato que o cliente não escreveu não sai.
+    contactPii: contactPiiOf(context.contactRaw),
+    customerTexts: [input.userMessage, ...clientHistory],
   };
   const guard = guardV2Output(llmOutput.reply, config.allowedDomains, guardContext, systemMessage(config, "returnPromiseHandoff"));
   // Negrito conforme "Quem é o agente › Destaques em negrito".
@@ -2791,6 +2818,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     }
   }
   if (guard.warnings.length > 0) traceStep("guarda", guard.warnings.join("; "));
+  // Só contagem, nunca o conteúdo.
+  if (guard.piiEchoBlocked) noteV2Fact("pii_echo_blocked", guard.piiEchoBlocked);
   if (guard.forceHandoff) {
     if (!wantsHandoff) noteDecisionDiscard({ kind: "strategy", type: "reply", reason: "guard_handoff", layer: "guard" });
     wantsHandoff = true;

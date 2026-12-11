@@ -402,6 +402,8 @@ const entryConfigSchema = z.object({
   maxAttempts: z.number().int().min(1).optional().default(2),
   /** Ao receber conversa de outro agente de IA: apresenta-se ou segue como se fosse o mesmo. */
   onAiTransfer: z.enum(["present", "continue"]).optional().default("present"),
+  /** Volta da fila para o mesmo agente: refaz boas-vindas/confirmação ("present") ou segue ("continue"). */
+  onQueueReturn: z.enum(["present", "continue"]).optional().catch(undefined),
   /**
    * 1º atendimento: o que o agente leva ao assumir uma conversa sem responsável.
    * Ausente = `take_unowned` (contato e negócio em escopo sem dono ou com dono IA).
@@ -665,6 +667,11 @@ export const v2AgentConfigSchema = z.object({
     })
     .optional(),
   responseLength: z.enum(["short", "medium", "long"]).optional().default("medium"),
+  /** Privacidade do contato nas mensagens. Ausente = primeiro nome apenas (padrão). */
+  privacy: z.object({
+    greetingFirstNameOnly: z.boolean().optional().catch(undefined),
+    contactPlaceholderNames: z.array(z.string().min(1).max(60)).max(50).optional().catch(undefined),
+  }).optional().catch(undefined),
   emojis: z.enum(["none", "light", "moderate"]).optional().default("none"),
   bold: z.enum(["auto", "key", "off"]).optional(),
   // Avisos temporários. Linha sem texto ou sem início (recém-adicionada na

@@ -543,6 +543,12 @@ export interface V2EntryConfig {
    */
   onAiTransfer?: "present" | "continue";
   /**
+   * Conversa que volta da fila para o mesmo agente (atribuída de novo à IA):
+   * "present" (padrão) refaz boas-vindas e confirmação de cadastro; "continue"
+   * segue de onde parou, sem repetir nenhuma das duas.
+   */
+  onQueueReturn?: "present" | "continue";
+  /**
    * 1º atendimento (conversa que chega sem responsável): "take_unowned"
    * (ausente = padrão) leva também o contato e o negócio em escopo quando
    * estão sem dono ou com dono IA; "conversation_only" leva só a conversa.
@@ -1005,6 +1011,22 @@ export interface V2AgentConfig {
   voice?: V2VoiceConfig;
   /** Tamanho preferido das respostas. */
   responseLength?: "short" | "medium" | "long";
+  /**
+   * Privacidade do contato. `greetingFirstNameOnly` (padrão ligado; só `false`
+   * explícito desliga): saudações, mensagens com @nome e os dados que o modelo
+   * pode citar usam só o primeiro nome. E-mail, telefone e CPF do contato que o
+   * cliente não escreveu no turno saem mascarados da resposta, sempre.
+   */
+  privacy?: {
+    greetingFirstNameOnly?: boolean;
+    /**
+     * Nomes de cadastro que a org usa como rótulo (origem, campanha) e não são
+     * pessoa: o contato com esse nome fica "sem nome" para o agente (não é
+     * chamado por ele nem entra em informação montada do nome). Vazio = só a
+     * lista padrão do motor.
+     */
+    contactPlaceholderNames?: string[];
+  };
   /** Quanto emoji o agente usa nas respostas. */
   emojis?: "none" | "light" | "moderate";
   /**
