@@ -61,7 +61,7 @@ const MATRIX: Record<string, Entry> = {
 
 
   // ── Reativas (isentas) ──
-  "src/services/ai-v2/engine.ts": { klass: "reativa", calls: 8, origem: "A1 resposta do turno" },
+  "src/services/ai-v2/engine.ts": { klass: "reativa", calls: 9, origem: "A1 resposta do turno (inclui a confirmação do clique na previsão de espera)" },
   "src/services/ai-v2/reset.ts": { klass: "reativa", calls: 1, origem: "confirmação do comando #reset" },
   "src/services/ai-v2/voice.ts": { klass: "reativa", calls: 1, origem: "A4 nota de voz da resposta" },
   "src/services/whatsapp-inbound-call-routing.ts": { klass: "reativa", calls: 1, origem: "D3 resposta a chamada recebida" },

@@ -10,6 +10,7 @@
  */
 
 import { isValidFallbackDestination } from "./handoff-readiness";
+import { WAIT_LABEL_MAX, WAIT_MESSAGE_MAX_CHARS } from "./wait-estimate";
 import { notifyTextProblems } from "@/services/coverage/config";
 import { NOTICE_DEFAULT_HOURS, noticeInstant, noticeWindow } from "./notices";
 import { prisma } from "@/lib/prisma";
@@ -626,6 +627,46 @@ export function validateNoDestination(c: V2AgentConfig, add: (f: Omit<Validation
   }
 }
 
+/** Previsão de espera na transferência (só quando ligada): números, rótulos, modelos e encerramento. */
+export function validateWaitEstimate(c: V2AgentConfig, data: Pick<ConfigValidationData, "tabulations">, add: (f: Omit<ValidationFinding, "agentId">) => void): void {
+  const w = c.handoff?.waitEstimate;
+  if (!w || (w.mode !== "above_threshold" && w.mode !== "always")) return;
+  const P = "handoff.waitEstimate";
+  const block = (code: string, path: string, message: string) => add({ code, severity: "bloqueia", path: `${P}.${path}`, message });
+  const min = w.minMinutes ?? 2;
+  const max = w.maxMinutes ?? 120;
+  if (min >= max) block("previsao_minmax", "minMinutes", "Previsão de espera: o mínimo precisa ser menor que o máximo. Vale o padrão (2 e 120).");
+  if (w.mode === "above_threshold") {
+    const t = w.thresholdMinutes ?? 10;
+    if (t < min || t > max) block("previsao_limite", "thresholdMinutes", `Previsão de espera: o limite (${t} min) precisa estar entre o mínimo (${min}) e o máximo (${max}).`);
+  }
+  if (w.windowMinutes !== undefined && (w.windowMinutes < 15 || w.windowMinutes > 240)) block("previsao_janela", "windowMinutes", "Previsão de espera: a janela do ritmo recente vai de 15 a 240 minutos.");
+  if (w.minSamples !== undefined && (w.minSamples < 3 || w.minSamples > 50)) block("previsao_amostras", "minSamples", "Previsão de espera: o mínimo de atendimentos para confiar no ritmo vai de 3 a 50.");
+  const wait = (w.waitLabel ?? "").trim();
+  const later = (w.laterLabel ?? "").trim();
+  for (const [key, label] of [["waitLabel", wait], ["laterLabel", later]] as const) {
+    if (label.length > WAIT_LABEL_MAX) block("previsao_rotulo", key, `Previsão de espera: o rótulo do botão tem no máximo ${WAIT_LABEL_MAX} caracteres.`);
+  }
+  if (wait && later && wait.toLowerCase() === later.toLowerCase()) block("previsao_rotulo_igual", "laterLabel", "Previsão de espera: os dois botões precisam ter rótulos diferentes.");
+  const busy = (w.busyMessage ?? "").trim();
+  if (busy && !/\{(?:faixa|minutos)\}/.test(busy)) block("previsao_modelo", "busyMessage", "Previsão de espera: o modelo com a previsão precisa ter {faixa} ou {minutos}. Vale o texto padrão.");
+  for (const key of ["busyMessage", "unknownMessage", "closedMessage"] as const) {
+    if ((w[key] ?? "").length > WAIT_MESSAGE_MAX_CHARS) block("previsao_modelo_longo", key, `Previsão de espera: o modelo passa de ${WAIT_MESSAGE_MAX_CHARS} caracteres. Vale o texto padrão.`);
+  }
+  if (w.laterAction === "close") {
+    const tab = (w.laterTabulationId ?? "").trim();
+    if (!tab) block("previsao_encerrar_sem_tabulacao", "laterTabulationId", "Previsão de espera: encerrar em \"chamar depois\" exige uma tabulação. Sem ela a conversa só segue na fila.");
+    else if (!data.tabulations.some((t) => t.id === tab)) block("tabulacao_inexistente", "laterTabulationId", "Previsão de espera: a tabulação de \"chamar depois\" não existe mais ou está inativa.");
+  }
+  const dest = c.handoff?.defaultDestination?.type;
+  if (dest === "ai_agent" || dest === "automation") {
+    add({ code: "previsao_destino_sem_calculo", severity: "avisa", path: `${P}.mode`, message: "Previsão de espera: o destino padrão é um agente de IA ou automação, para onde a previsão não é calculada." });
+  }
+  if (!c.businessHours?.enabled) {
+    add({ code: "previsao_sem_horario", severity: "avisa", path: `${P}.closedMessage`, message: "Previsão de espera: o horário de atendimento está desligado, então o aviso \"fora do horário\" nunca acontece." });
+  }
+}
+
 /** Distribuição do departamento e "o que transferir": opção que nunca é usada. */
 function validateDepartmentHandoff(c: V2AgentConfig, add: (f: Omit<ValidationFinding, "agentId">) => void): void {
   const h = c.handoff;
@@ -973,6 +1014,7 @@ export function validateAgentConfig(agentId: string, data: ConfigValidationData)
   validateFollowUps(agent.config, add);
   validateDepartmentHandoff(agent.config, add);
   validateNoDestination(agent.config, add);
+  validateWaitEstimate(agent.config, data, add);
   validateDestinationOwnership(agent.config, add);
   validateAgenda(agent.config, add);
   validateVocabulary(agent.config, add);

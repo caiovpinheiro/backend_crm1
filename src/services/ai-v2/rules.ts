@@ -205,7 +205,7 @@ function formatOpening(at: Date, timeZone: string): string {
 }
 
 /** "na terça-feira, 13/10, às 08:00" (ou "no próximo horário" sem cálculo possível). */
-function teamReturnPhrase(config: Pick<V2AgentConfig, "businessHours">, now: Date): { when: string; sentence: string; unusual: boolean; reason: string } {
+export function teamReturnPhrase(config: Pick<V2AgentConfig, "businessHours">, now: Date): { when: string; sentence: string; unusual: boolean; reason: string } {
   const next = nextTeamOpening(config, now);
   if (!next || !config.businessHours) return { when: "no próximo horário", sentence: "", unusual: false, reason: "" };
   const when = `na ${formatOpening(next.at, config.businessHours.timezone)}`.replace(/^na (domingo|sábado)/, "no $1");
