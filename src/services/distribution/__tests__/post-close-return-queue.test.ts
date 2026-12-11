@@ -12,6 +12,8 @@ const h = vi.hoisted(() => ({
   tryAssignFirstAttendanceAi: vi.fn(async (..._a: unknown[]): Promise<string | null> => null),
   skips: [] as Array<Record<string, unknown>>,
   org: "org1" as string | null,
+  isReturn: false,
+  alreadyQueued: false,
 }));
 
 vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() }) }));
@@ -33,6 +35,7 @@ vi.mock("@/services/distribution/assignee-eligibility", () => ({
 }));
 vi.mock("@/services/distribution/human-assignment-history", () => ({ humanWasAssignedInThisConversation: vi.fn(async () => false) }));
 vi.mock("@/services/distribution/return-after-close", () => ({ keepHumanAfterAutomationClose: vi.fn(async () => null) }));
+vi.mock("@/services/post-close-return", () => ({ isReturnToHumanTicket: vi.fn(async () => h.isReturn) }));
 vi.mock("@/services/distribution/engine", () => ({ executeDistribution: (...a: unknown[]) => h.execute(...a) }));
 vi.mock("@/services/distribution/enabled", () => ({ isDistributionEnabled: vi.fn(async () => true) }));
 vi.mock("@/services/distribution/mode", () => ({
@@ -56,7 +59,7 @@ vi.mock("@/lib/prisma", () => ({
       })),
     },
     department: { findUnique: vi.fn(async () => ({ distributionMode: "smart" })) },
-    distributionPending: { findFirst: vi.fn(async () => null), updateMany: vi.fn(async () => ({ count: 0 })) },
+    distributionPending: { findFirst: vi.fn(async () => (h.alreadyQueued ? { id: "p1" } : null)), update: vi.fn(async () => ({})), updateMany: vi.fn(async () => ({ count: 0 })) },
   },
 }));
 
@@ -70,6 +73,9 @@ describe("retorno após atendimento de pessoa — fila humana", () => {
     h.autoOnInbound = true;
     h.org = "org1";
     h.skips.length = 0;
+    h.isReturn = false;
+    h.alreadyQueued = false;
+    h.execute.mockImplementation(async () => ({ success: false }));
   });
 
   it("autoOnInbound=false: conversa enfileirada com origem que a fila aceita, sem IA, com registro auditável", async () => {
@@ -103,6 +109,7 @@ describe("retorno após atendimento de pessoa — fila humana", () => {
   });
 
   it("rota humana ok (autoOnInbound ligado): nada muda, o motor distribui e nada é enfileirado à parte", async () => {
+    h.execute.mockImplementation(async () => ({ success: true }));
     await maybeDistributeNewInboundTicket({ ...input, skipAiFirstAttendance: true });
     expect(h.execute).toHaveBeenCalledTimes(1);
     expect(h.ensureWaiting).not.toHaveBeenCalled();
@@ -116,5 +123,33 @@ describe("retorno após atendimento de pessoa — fila humana", () => {
     expect(h.ensureWaiting).not.toHaveBeenCalled();
     expect(h.execute).not.toHaveBeenCalled();
     expect(h.skips).toEqual([]);
+  });
+
+  it("autoOnInbound ligado, ninguém elegível (noite): o retorno vai para a fila com AUTOMATION", async () => {
+    await maybeDistributeNewInboundTicket({ ...input, skipAiFirstAttendance: true });
+    expect(h.execute).toHaveBeenCalledTimes(1);
+    expect(h.ensureWaiting).toHaveBeenCalledWith(expect.objectContaining({ conversationId: "c1", triggerSource: "AUTOMATION" }));
+    expect(h.tryAssignFirstAttendanceAi).not.toHaveBeenCalled();
+    expect(h.skips[0]).toMatchObject({ detail: expect.objectContaining({ outcome: "queued", cause: "no_eligible_responsible" }) });
+  });
+
+  it("2ª mensagem do ticket de retorno (sem flag, pendência SYSTEM já existe): promove para AUTOMATION", async () => {
+    h.isReturn = true;
+    h.alreadyQueued = true;
+    await maybeDistributeNewInboundTicket(input);
+    expect(h.ensureWaiting).toHaveBeenCalledWith(expect.objectContaining({ triggerSource: "AUTOMATION" }));
+    expect(h.execute).not.toHaveBeenCalled();
+  });
+
+  it("2ª mensagem do ticket de retorno sem pendência: motor falha e vai para a fila com AUTOMATION", async () => {
+    h.isReturn = true;
+    await maybeDistributeNewInboundTicket(input);
+    expect(h.ensureWaiting).toHaveBeenCalledWith(expect.objectContaining({ triggerSource: "AUTOMATION" }));
+  });
+
+  it("ticket comum sem elegível: nada é enfileirado à parte", async () => {
+    await maybeDistributeNewInboundTicket(input);
+    expect(h.execute).toHaveBeenCalledTimes(1);
+    expect(h.ensureWaiting).not.toHaveBeenCalled();
   });
 });

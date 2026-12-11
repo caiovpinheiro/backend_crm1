@@ -19,6 +19,7 @@ import {
 import { humanWasAssignedInThisConversation } from "@/services/distribution/human-assignment-history";
 import { keepHumanAfterAutomationClose } from "@/services/distribution/return-after-close";
 import { recordPostCloseReturnUnrouted } from "@/services/distribution/return-route";
+import { isReturnToHumanTicket } from "@/services/post-close-return";
 
 import { getLogger } from "@/lib/logger";
 
@@ -181,6 +182,43 @@ export async function purgeUnansweredFromPendingQueue(): Promise<number> {
     );
   }
   return res.count;
+}
+
+/**
+ * Ticket de retorno após atendimento de pessoa sem dono: a IA está fora, então
+ * entra na fila humana com origem AUTOMATION (a fila mostra e a drenagem atende;
+ * SYSTEM não). Idempotente: promove uma pendência SYSTEM existente.
+ */
+async function queueReturnToHumanIfNeeded(
+  input: { conversationId: string; contactId: string; skipAiFirstAttendance?: boolean },
+  cause: "no_eligible_responsible",
+): Promise<void> {
+  try {
+    const orgId = getOrgIdOrNull();
+    if (!orgId) return;
+    const isReturn =
+      input.skipAiFirstAttendance || (await isReturnToHumanTicket(input.conversationId));
+    if (!isReturn) return;
+    const conv = await prisma.conversation.findUnique({
+      where: { id: input.conversationId },
+      select: { assignedToId: true },
+    });
+    if (conv?.assignedToId) return;
+    await ensureConversationInWaitingQueue({
+      conversationId: input.conversationId,
+      contactId: input.contactId,
+      triggerSource: "AUTOMATION",
+    });
+    recordPostCloseReturnUnrouted({
+      organizationId: orgId,
+      conversationId: input.conversationId,
+      contactId: input.contactId,
+      outcome: "queued",
+      cause,
+    });
+  } catch (e) {
+    log.error({ err: e }, "[distribution] fila do retorno ao humano falhou");
+  }
 }
 
 /**
@@ -590,6 +628,9 @@ export async function maybeDistributeNewInboundTicket(input: {
       select: { id: true },
     });
     if (alreadyQueued) {
+      // Mensagens seguintes do ticket de retorno: a pendência SYSTEM não aparece
+      // na fila nem na drenagem; promove para AUTOMATION.
+      await queueReturnToHumanIfNeeded(input, "no_eligible_responsible");
       await prisma.distributionPending.update({
         where: { id: alreadyQueued.id },
         data: {
@@ -626,6 +667,9 @@ export async function maybeDistributeNewInboundTicket(input: {
       // (departmentScoped=false), então não ficam presos.
       allowOrgWideFallback: false,
     });
+    if (!result.success) {
+      await queueReturnToHumanIfNeeded(input, "no_eligible_responsible");
+    }
     // #region agent log
     debugWarn(
       "[DBG-e46688 maybeDist] result",

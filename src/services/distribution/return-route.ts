@@ -48,7 +48,7 @@ export function recordPostCloseReturnUnrouted(input: {
   contactId?: string | null;
   messageId?: string | null;
   outcome: "queued" | "released_to_ai";
-  cause: "auto_on_inbound_off" | "no_human_route";
+  cause: "auto_on_inbound_off" | "no_human_route" | "no_eligible_responsible";
   previousConversationId?: string | null;
 }): void {
   log.warn(
