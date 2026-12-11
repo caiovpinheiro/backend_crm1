@@ -452,10 +452,10 @@ export function hasHandoffDestination(config: Pick<V2AgentConfig, "handoff">): b
  * promessa: o fato fica no texto.
  */
 const HANDOFF_TARGET = String.raw`(?:equipe|time|setor|atendentes?|atendimento|consultor(?:a|es|as)?|especialistas?|secretaria|financeiro|comercial|coordena[çc][ãa]o|tutor(?:a|es|as)?|respons[áa]ve(?:l|is)|algu[eé]m|suporte|[áa]rea|departamento|colegas?)`;
-const HANDOFF_VERBS = String.raw`(?:chamar|acionar|encaminhar|transferir|repassar|passar|levar|pedir|solicitar|conectar|consultar|ver|verificar|confirmar|checar|falar|deixar|avisar|envolver|direcionar|sinalizar|notificar|colocar|enviar|mandar)`;
-const HANDOFF_PAST = String.raw`(?:chamei|acionei|passei|encaminhei|deixei|pedi|transferi|repassei|avisei|sinalizei|notifiquei|solicitei|levei|conectei|consultei|verifiquei|confirmei|chequei|coloquei|direcionei|enviei|mandei)`;
-const HANDOFF_GERUND = String.raw`(?:chamando|acionando|encaminhando|transferindo|repassando|passando|levando|pedindo|solicitando|conectando|consultando|vendo|verificando|confirmando|checando|falando|deixando|avisando|envolvendo|direcionando|sinalizando|notificando|colocando|enviando|mandando)`;
-const HANDOFF_PRESENT = String.raw`(?:chamo|aciono|encaminho|transfiro|passo|repasso|levo|envio|mando|aviso|conecto|direciono|notifico|sinalizo|solicito|pe[çc]o|consulto|verifico|confirmo|checo|coloco|deixo|envolvo)`;
+const HANDOFF_VERBS = String.raw`(?:chamar|acionar|encaminhar|transferir|repassar|passar|levar|pedir|solicitar|conectar|consultar|ver|verificar|confirmar|checar|falar|deixar|avisar|envolver|direcionar|sinalizar|notificar|colocar|enviar|mandar|abrir)`;
+const HANDOFF_PAST = String.raw`(?:chamei|acionei|passei|encaminhei|deixei|pedi|transferi|repassei|avisei|sinalizei|notifiquei|solicitei|levei|conectei|consultei|verifiquei|confirmei|chequei|coloquei|direcionei|enviei|mandei|abri)`;
+const HANDOFF_GERUND = String.raw`(?:chamando|acionando|encaminhando|transferindo|repassando|passando|levando|pedindo|solicitando|conectando|consultando|vendo|verificando|confirmando|checando|falando|deixando|avisando|envolvendo|direcionando|sinalizando|notificando|colocando|enviando|mandando|abrindo)`;
+const HANDOFF_PRESENT = String.raw`(?:chamo|aciono|encaminho|transfiro|passo|repasso|levo|envio|mando|aviso|conecto|direciono|notifico|sinalizo|solicito|pe[çc]o|consulto|verifico|confirmo|checo|coloco|deixo|envolvo|abro)`;
 const HANDOFF_BLOCK = /^(?:sobre|como|quando|enquanto|porque|se|depois|ap[óo]s|onde|qual|quais|quanto)$/iu;
 const HANDOFF_TARGET_RE = new RegExp(String.raw`^${HANDOFF_TARGET}$`, "iu");
 const RE_VERB = new RegExp(String.raw`^(?:${HANDOFF_VERBS}|${HANDOFF_GERUND})$`, "u");
@@ -470,24 +470,31 @@ const RE_CLITIC = /^(?:te|lhe|voc[eê])$/u;
 const RE_SKIP = /^(?:te|lhe|voc[eê]|j[áa]|agora|logo|ainda|s[óo]|apenas|tamb[ée]m|primeiro|rapidinho|precisar|estar)$/u;
 const RE_LEAD = /^(?:te|lhe|voc[eê]|j[áa]|agora|logo|ainda|s[óo]|apenas|tamb[ée]m|ent[ãa]o|eu)$/u;
 const RE_TRANSFER = /^(?:transferir|transferindo|transferi|transfiro)$/u;
+/** "Para" + infinitivo ou "você" é oração de finalidade ("para falar com…", "pra você falar…"), não destino. */
+const RE_PURPOSE = /^(?:voc[eê]|\p{L}{1,}(?:ar|er|ir))$/u;
+/** Depois de "e": novo sujeito ou novo verbo, a oração do alvo acabou. */
+const RE_NEW_CLAUSE = /^(?:voc[eê]|ele|ela|eles|elas|eu|n[óo]s|vai|v[ãa]o|vou|pode|podem|\p{L}+(?:ei|ou))$/u;
+/** Objeto que é endereço/portal: "área de inscrição" ali é página, não setor. */
+const RE_LINK_OBJ = /^(?:link|links|site|p[áa]gina|formul[áa]rio|endere[çc]o|url|portal|plataforma)$/u;
 const RE_NEG = /^(?:n[ãa]o|nunca|jamais)$/u;
 const RE_CASE_SUBJECT = /^(?:(?:seu|sua|o|a|esse|essa|este|esta)\s+)?(?:caso|atendimento|conversa|chamado|demanda)$/u;
 
 /** Alvo (pessoa ou setor) na posição k. "Responsável financeiro" (quem paga) e "área do aluno" (portal) não são alvo. */
-function isTarget(words: string[], k: number): boolean {
+function isTarget(words: string[], k: number, linkObj = false): boolean {
   const w = words[k];
   if (!w || !HANDOFF_TARGET_RE.test(w)) return false;
   const next = words[k + 1] ?? "";
   if (/^respons[áa]ve(?:l|is)$/u.test(w) && /^(?:financeir\p{L}*|legal|legais)$/u.test(next)) return false;
   if (/^[áa]rea$/u.test(w) && /^(?:do|da|dos|das|restrita|logada|virtual)$/u.test(next)) return false;
+  if (linkObj && /^[áa]rea$/u.test(w) && next === "de") return false;
   return true;
 }
 
 /** Alvo logo na posição k, pulando artigos ("para [a] equipe", "com [um] atendente"). */
-function targetAfter(words: string[], k: number): boolean {
+function targetAfter(words: string[], k: number, linkObj = false): boolean {
   let n = 0;
   while (k < words.length && n < 3 && RE_DET.test(words[k]!)) { k++; n++; }
-  return isTarget(words, k);
+  return isTarget(words, k, linkObj);
 }
 
 /**
@@ -505,13 +512,19 @@ function handoffTargetNear(words: string[], from: number, verb: string): boolean
   for (let i = from, gap = 0; i < words.length && gap <= 5; i++, gap++) {
     const w = words[i]!;
     if (HANDOFF_BLOCK.test(w)) return false;
+    // "e você fala…", "e vai…": outra oração, o alvo dela não é destino deste verbo.
+    if (w === "e" && RE_NEW_CLAUSE.test(words[i + 1] ?? "")) return false;
     // "que" só liga o alvo depois de pedir/solicitar ("solicitar que a equipe…").
     if (w === "que") {
       if (!RE_ASK.test(verb)) return false;
       if (targetAfter(words, i + 1)) return true;
       continue;
     }
-    if (/^(?:para|pra|ao|aos|à|com)$/u.test(w) && targetAfter(words, i + 1)) return true;
+    if (/^(?:para|pra|ao|aos|à|com)$/u.test(w)) {
+      if (/^(?:para|pra)$/u.test(w) && !targetAfter(words, i + 1) && RE_PURPOSE.test(words[i + 1] ?? "")) return false;
+      const linkObj = words.slice(from, i).some((x) => RE_LINK_OBJ.test(x));
+      if (targetAfter(words, i + 1, linkObj)) return true;
+    }
   }
   return false;
 }
@@ -521,7 +534,7 @@ function transferAlone(words: string[], from: number): boolean {
   let k = from;
   while (k < words.length && RE_CLITIC.test(words[k]!)) k++;
   const rest = words.slice(k).join(" ");
-  return rest === "" || /^(?:s[óo]|apenas|agora|j[áa]|imediatamente|rapidinho|em breve|em instantes|um (?:instante|momento|minutinho)|(?:seu|sua) (?:atendimento|caso|conversa|chamado)(?![\p{L}]))/u.test(rest);
+  return rest === "" || /^(?:(?:s[óo]|apenas|agora|j[áa]|mesmo|imediatamente|rapidinho|em breve|em instantes|um (?:instante|momento|minutinho))(?:\s+|$))+$/u.test(rest) || /^(?:seu|sua) (?:atendimento|caso|conversa|chamado)(?![\p{L}])/u.test(rest);
 }
 
 function verbCommits(words: string[], idx: number): boolean {
@@ -557,9 +570,12 @@ function clausePromisesHandoff(clause: string): boolean {
   };
   for (let i = 0; i < lower.length; i++) {
     const w = lower[i]!;
-    // "já está com a equipe": só com a conversa como sujeito (ou sem sujeito), não um item ("sua atividade já está com…")
+    // "já está com a equipe": só com a conversa como sujeito (ou sem sujeito), não um item ("sua atividade já está com…").
+    // O sujeito são as palavras depois da última vírgula ("Pronto, já está com…", "Não se preocupe, já está com…").
     if (/^j[áa]$/u.test(w) && /^est[áa]$/u.test(lower[i + 1] ?? "") && lower[i + 2] === "com") {
-      if (!negBefore(i) && (i === 0 || RE_CASE_SUBJECT.test(lower.slice(0, i).join(" "))) && targetAfter(lower, i + 3)) return true;
+      let from = i;
+      while (from > 0 && !/,$/.test(raw[from - 1]!)) from--;
+      if (!negBefore(i) && (i === from || RE_CASE_SUBJECT.test(lower.slice(from, i).join(" "))) && targetAfter(lower, i + 3)) return true;
       continue;
     }
     // vou/vamos/irei/iremos + verbo (e o infinitivo que vem depois de "e": "vou anotar e passar para a equipe")
@@ -568,6 +584,12 @@ function clausePromisesHandoff(clause: string): boolean {
       const cands = [skipAux(i + 1)];
       for (let k = i + 1; k < lower.length; k++) if (lower[k] === "e") cands.push(skipAux(k + 1));
       if (cands.some((c) => RE_VERB.test(lower[c] ?? "") && !negBefore(c) && verbCommits(lower, c))) return true;
+      continue;
+    }
+    // "Um atendente vai te chamar": a própria equipe diz que vai procurar o cliente
+    if (/^(?:vai|v[ãa]o)$/u.test(w) && i > 0 && RE_CLITIC.test(lower[i + 1] ?? "") && /^(?:chamar|atender|contatar|ligar|procurar)$/u.test(lower[i + 2] ?? "")) {
+      let k = i - 1;
+      if (isTarget(lower, k) && !negBefore(i) && lower.slice(0, k).every((x) => RE_DET.test(x))) return true;
       continue;
     }
     // estou/estamos + gerúndio

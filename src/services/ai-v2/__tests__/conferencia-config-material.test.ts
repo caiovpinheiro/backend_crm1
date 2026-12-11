@@ -219,6 +219,24 @@ describe("reescrita: só a promessa do próprio agente transfere", () => {
   ];
   it.each(transfere2)("transfere (sonda): %s", (t) => { expect(agentPromisesHandoff(t), t).toBe(true); });
   it.each(naoTransfere2)("não transfere (sonda): %s", (t) => { expect(agentPromisesHandoff(t), t).toBe(false); });
+  // Revisão do PR #410: oração de finalidade (R1, falso positivo) e "já está com" após vírgula (R2, falso negativo).
+  const tabela: Array<[string, boolean]> = [
+    ["Vou te passar o contato pra você falar com a secretaria.", false],
+    ["Vou te passar o WhatsApp pra você falar com a secretaria.", false],
+    ["Vou te passar o telefone para falar com a secretaria.", false],
+    ["Te passo o link para falar com a equipe.", false],
+    ["Vou te mandar o link para a área de inscrição.", false],
+    ["Vou te mandar o link e você fala com a secretaria por lá.", false],
+    ["Vou te encaminhar o formulário para enviar à secretaria.", false],
+    ["Vou te transferir agora o valor do reembolso.", false],
+    ["Pronto, já está com a equipe.", true],
+    ["Tudo certo, já está com a equipe.", true],
+    ["Certo, seu atendimento já está com a equipe.", true],
+    ["Não se preocupe, já está com a equipe.", true],
+    ["Vou abrir um chamado para a equipe técnica.", true],
+    ["Um atendente vai te chamar em instantes.", true],
+  ];
+  it.each(tabela)("tabela PR 410: %s -> %s", (t, esperado) => { expect(agentPromisesHandoff(t), t).toBe(esperado); });
   it("repassar só conta com pessoa ou setor", () => {
     expect(announcesTransfer("Vou repassar as informações do curso.")).toBe(false);
     expect(announcesTransfer("Vou repassar para a secretaria.")).toBe(true);
