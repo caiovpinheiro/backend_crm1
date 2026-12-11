@@ -16,6 +16,7 @@ import { prismaBase } from "@/lib/prisma-base";
 import { normalizeV2Config } from "@/lib/ai-v2/config";
 import { withSystemContext } from "@/lib/webhook-context";
 import { executeGenericDepartmentHandoff } from "@/services/ai/department-handoff";
+import { upsertV2ConversationState } from "@/services/ai-v2/state";
 import { createConversationEvent } from "@/services/conversation-events";
 import { getLogger } from "@/lib/logger";
 
@@ -133,6 +134,16 @@ export async function releaseSilentAiConversations(
             conversationId: row.conversation_id,
             contactId: row.contact_id,
             reason: `IA em silêncio há ${minutes} min — rede de segurança do silêncio`,
+          });
+          // Dono "pessoa" no estado, como na soltura da regra e na rota de
+          // transferência. Sem isso, com a distribuição desligada ou fila sem
+          // ninguém elegível, o resolver devolve a conversa sem responsável à IA
+          // na próxima mensagem do cliente.
+          await upsertV2ConversationState({
+            organizationId: agent.organizationId,
+            conversationId: row.conversation_id,
+            agentId: agent.id,
+            owner: "pessoa",
           });
           await createConversationEvent({
             conversationId: row.conversation_id,

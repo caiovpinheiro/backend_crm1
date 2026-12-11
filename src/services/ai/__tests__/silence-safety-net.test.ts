@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   failFor: new Set<string>(),
   stale: new Set<string>(),
   rechecks: [] as any[],
+  upserts: [] as any[],
 }));
 
 vi.mock("@/lib/prisma-base", () => ({
@@ -50,6 +51,10 @@ vi.mock("@/services/conversation-events", () => ({
   createConversationEvent: vi.fn(async (a: { conversationId: string }) => { h.events.push(a.conversationId); return { id: "e" }; }),
 }));
 
+vi.mock("@/services/ai-v2/state", () => ({
+  upsertV2ConversationState: vi.fn(async (a: any) => { h.upserts.push(a); return a; }),
+}));
+
 import { releaseSilentAiConversations, silenceNetMinutes } from "../silence-safety-net";
 
 const full = (silenceSafetyNet?: Record<string, unknown>) => ({
@@ -68,6 +73,7 @@ beforeEach(() => {
   h.failFor.clear();
   h.stale.clear();
   h.rechecks = [];
+  h.upserts = [];
 });
 
 describe("silenceNetMinutes", () => {
@@ -177,5 +183,13 @@ describe("releaseSilentAiConversations", () => {
       lastInboundAt: new Date("2026-12-11T10:00:00Z"),
     });
     expect(h.rechecks[0].messages.none).toMatchObject({ direction: "out", createdAt: { gt: new Date("2026-12-11T10:00:00Z") } });
+  });
+
+  it("depois do handoff grava o estado com dono 'pessoa' (o resolver não devolve a conversa à IA), só das soltas", async () => {
+    h.agents = [{ id: "a1", organizationId: "o1", userId: "u1", simpleConfig: on() }];
+    h.rowsByUser.set("u1", [row("c1"), row("c2")]);
+    h.stale.add("c1");
+    await releaseSilentAiConversations({ now: NOW });
+    expect(h.upserts).toEqual([{ organizationId: "o1", conversationId: "c2", agentId: "a1", owner: "pessoa" }]);
   });
 });

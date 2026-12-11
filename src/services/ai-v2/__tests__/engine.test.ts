@@ -3816,6 +3816,23 @@ describe("processV2Turn — decisões sem cobertura", () => {
       expect(sentTexts()).toEqual([]);
     });
 
+    it("conversa já na fila em modo 'responder': não solta de novo (simpleHandoff 0 vezes)", async () => {
+      const config = baseConfig({
+        handoff: { ...baseConfig().handoff, whileQueued: "answer" },
+        rules: [ruleWith({ type: "no_reply", releaseTo: "queue" })],
+      } as unknown as Partial<V2AgentConfig>);
+      mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+      mocks.resolveAgent.mockResolvedValue({ userId: "user-1", agentConfigId: "agent-1", wasAssigned: false, queueOnly: true });
+      mocks.getState.mockResolvedValue(makeState("active", "pessoa"));
+      vipContext();
+      mocks.executeActions.mockImplementation(noReplyOk);
+      mocks.callLLM.mockResolvedValue(llmOut({ reply: "Segue na fila." }));
+
+      await run("Oi de novo");
+
+      expect(mocks.simpleHandoff).not.toHaveBeenCalled();
+    });
+
     it("falha ao soltar não derruba o turno: segue como silêncio de sempre", async () => {
       setConfig({ rules: [ruleWith({ type: "no_reply", releaseTo: "queue" })] } as unknown as Partial<V2AgentConfig>);
       vipContext();

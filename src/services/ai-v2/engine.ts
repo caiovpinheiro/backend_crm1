@@ -2026,8 +2026,10 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     // Silêncio de regra que solta a conversa (opcional, `releaseTo`): sai da IA
     // e entra na fila humana pela rota da transferência, sem mensagem ao cliente.
     // Sem a opção nada disto roda. A conversa deixa de ser da IA, então o
-    // silêncio não se repete no próximo turno.
-    if (!ruleHandoff && !anyClose) {
+    // silêncio não se repete no próximo turno. Conversa já na fila (inclusive a
+    // que o agente pegou só durante o turno em "responder enquanto espera") não
+    // é solta de novo: vai para a fila uma vez.
+    if (!ruleHandoff && !anyClose && !resolved?.queueOnly && !peekV2Fact("answerWhileQueued")) {
       const releaseTo = noReplyReleaseDestination(otherRuleActions, config);
       if (releaseTo) {
         try {
