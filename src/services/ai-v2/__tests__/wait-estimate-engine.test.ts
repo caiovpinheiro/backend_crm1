@@ -484,6 +484,69 @@ describe("previsão de espera no motor", () => {
       expect(sentTexts()[0].text).not.toContain("é só nos chamar novamente");
     });
 
+    // Leituras de posse (select só do responsável): 1ª antes dos efeitos, 2ª (stillQueued) antes do encerramento,
+    // 3ª dentro de closeState (depois da tabulação e do resumo). Depois que os efeitos rodaram, erro de leitura
+    // não impede encerrar (como origin/main); só pessoa que assumiu impede.
+    const ownerReads = (plan: Array<"ok" | "erro" | "pessoa">) => {
+      let n = 0;
+      mocks.prismaConversationFindUnique.mockImplementation(async (a: { select?: Record<string, unknown> }) => {
+        const keys = Object.keys(a?.select ?? {});
+        if (keys.length === 1 && keys[0] === "assignedToId") {
+          const step = plan[Math.min(n, plan.length - 1)];
+          n += 1;
+          if (step === "erro") throw new Error("leitura falhou");
+          if (step === "pessoa") return { assignedToId: "pessoa-9" };
+          return { assignedToId: "user-1" };
+        }
+        return { assignedToId: "user-1", contactId: "contact-1", departmentId: "dep-1" };
+      });
+    };
+    const closeWithReads = async (plan: Array<"ok" | "erro" | "pessoa">) => {
+      waitMocks.later.mockResolvedValue({ tabulated: true });
+      ownerReads(plan);
+      inQueue(withWait({ mode: "always", laterAction: "close", laterTabulationId: "tab-1" }));
+      return run("Chamar depois");
+    };
+
+    it("B1: erro na 2ª leitura (depois dos efeitos) → encerra como origin/main (nunca aberta, sem dono e sem pendência)", async () => {
+      const r = await closeWithReads(["ok", "erro", "ok"]);
+      expect(waitMocks.later).toHaveBeenCalledTimes(1);
+      expect(mocks.resolveInline).toHaveBeenCalledTimes(1);
+      expect(r.closed).toBe(true);
+    });
+
+    it("B2: erro na 3ª leitura (dentro de closeState) → encerra", async () => {
+      const r = await closeWithReads(["ok", "ok", "erro"]);
+      expect(waitMocks.later).toHaveBeenCalledTimes(1);
+      expect(mocks.resolveInline).toHaveBeenCalledTimes(1);
+      expect(r.closed).toBe(true);
+    });
+
+    it("B2b: erro em todas as leituras depois da 1ª → encerra", async () => {
+      const r = await closeWithReads(["ok", "erro"]);
+      expect(mocks.resolveInline).toHaveBeenCalledTimes(1);
+      expect(r.closed).toBe(true);
+    });
+
+    it("B3: pessoa assume entre a 1ª e a 2ª leitura → não encerra (a conversa tem dono)", async () => {
+      const r = await closeWithReads(["ok", "pessoa"]);
+      expect(mocks.resolveInline).not.toHaveBeenCalled();
+      expect(r.closed).toBe(false);
+    });
+
+    it("B4: pessoa assume entre a 2ª e a 3ª leitura → não encerra (a conversa tem dono)", async () => {
+      const r = await closeWithReads(["ok", "ok", "pessoa"]);
+      expect(mocks.resolveInline).not.toHaveBeenCalled();
+      expect(r.closed).toBe(false);
+    });
+
+    it("B5: falha de leitura ANTES dos efeitos segue mantendo na fila (nada foi tabulado nem cancelado)", async () => {
+      const r = await closeWithReads(["erro"]);
+      expect(waitMocks.later).not.toHaveBeenCalled();
+      expect(mocks.resolveInline).not.toHaveBeenCalled();
+      expect(r.closed).toBe(false);
+    });
+
     it("close com tabulação não aplicada (ok:false): mantém na fila", async () => {
       waitMocks.later.mockResolvedValue({ tabulated: false });
       inQueue(withWait({ mode: "always", laterAction: "close", laterTabulationId: "tab-1" }));

@@ -89,8 +89,8 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `channelIds` | vivo | Sim | Sim | Sim | automation-workflow.ts, store.ts (decisao) |
 | config | `model` | vivo | Sim | Sim | Sim | route.ts, route.ts +16 (decisao/log/prompt) |
 | config | `responseBehavior` | parcial | Sim | Parcial | Parcial | agents.ts, llm.ts (decisao/prompt) |
-| config | `tone` | vivo | Sim | Sim | Sim | agenda-worker.ts, agents.ts +6 (decisao/log/prompt) |
-| config | `globalRules` | vivo | Sim | Sim | Sim | agents.ts, diagnose.ts +7 (decisao/log/prompt) |
+| config | `tone` | vivo | Sim | Sim | Sim | agenda-worker.ts, agents.ts +5 (decisao/log/prompt) |
+| config | `globalRules` | vivo | Sim | Sim | Sim | agents.ts, diagnose.ts +6 (decisao/log/prompt) |
 | config | `variables[].key` | vivo | Sim | Sim | Sim | route.ts, message-render.ts +7 (decisao/log/prompt) |
 | config | `variables[].value` | vivo | Sim | Sim | Sim | route.ts, message-render.ts +9 (decisao/log/prompt) |
 | config | `contextFields.contact[].key` | vivo | Sim | Sim | Sim | field-mask.ts, message-render.ts +7 (decisao/log/prompt) |
@@ -165,10 +165,10 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `rules[].enabled` | vivo | Sim | Sim | Sim | route.ts, route.ts +14 (decisao/prompt) |
 | config | `rules[].conditions[].type` | vivo | Sim | Sim | Sim | automation-workflow.ts, dispatch.ts +5 (decisao) |
 | config | `rules[].conditions[].values` | vivo | Sim | Sim | Sim | engine.ts, rules.ts +1 (decisao) |
-| config | `rules[].conditions[].field` | vivo | Sim | Sim | Sim | automation-workflow.ts, engine.ts +2 (decisao) |
+| config | `rules[].conditions[].field` | vivo | Sim | Sim | Sim | automation-workflow.ts, rules.ts +1 (decisao) |
 | config | `rules[].conditions[].expected` | vivo | Sim | Parcial | Sim | rules.ts (decisao) |
 | config | `rules[].conditions[].negate` | vivo | Sim | Sim | Sim | rules.ts (decisao) |
-| config | `rules[].actions[].type` | vivo | Sim | Sim | Sim | scan.ts, actions.ts +20 (decisao/log/prompt) |
+| config | `rules[].actions[].type` | vivo | Sim | Sim | Sim | scan.ts, actions.ts +19 (decisao/log/prompt) |
 | config | `rules[].actions[].message` | vivo | Sim | Sim | Sim | actions.ts, diagnose.ts +8 (decisao/log/prompt) |
 | config | `rules[].actions[].themeId` | vivo | Sim | Sim | Sim | actions.ts, engine.ts +3 (decisao/prompt) |
 | config | `rules[].actions[].destination` | vivo | Sim | Sim | Sim | actions.ts, engine.ts +3 (decisao) |

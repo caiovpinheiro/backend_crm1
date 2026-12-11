@@ -1414,8 +1414,19 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     if (closing) {
       // Conversa na fila, sem responsável: a IA não tem posse, mas resolver só vale se continua sem responsável.
       // Tabulação e resumo chamam o modelo: se alguém pegou a conversa nesse meio tempo, ela não é resolvida.
+      // Os efeitos (tabulação, espera cancelada na distribuição, "encerrado" ao cliente) JÁ rodaram: daqui em
+      // diante só a constatação positiva de que uma pessoa assumiu impede o encerramento (a conversa tem dono).
+      // Erro de leitura não impede: sem isso a conversa ficaria aberta, sem responsável e sem pendência de distribuição.
       const lastQueuedCheck: { v: OwnershipCheck } = { v: { ok: true } };
-      const stillQueued = async () => { lastQueuedCheck.v = await readConversationStillUnclaimed({ conversationId: input.conversationId, agentUserId: resolved!.userId }); return lastQueuedCheck.v.ok; };
+      const stillQueued = async () => {
+        lastQueuedCheck.v = await readConversationStillUnclaimed({ conversationId: input.conversationId, agentUserId: resolved!.userId });
+        if (!lastQueuedCheck.v.ok && lastQueuedCheck.v.reason === "unverified") {
+          traceStep("previsão", `Durante o encerramento: ${ownershipLossText("unverified")} → encerra mesmo assim (os efeitos já rodaram; só pessoa que assumiu impede)`);
+          noteV2Fact("ownershipUnverifiedAfterEffects", { effect: "close_conversation" }, { keepFirst: true });
+          return true;
+        }
+        return lastQueuedCheck.v.ok;
+      };
       const closedQueued = await stillQueued() && await closeState(orgId, input.conversationId, resolved!.agentConfigId, loadedContext.dealId, config, versionId, "resolved", contactId, (stateRow?.collectedVariables as Record<string, unknown> | null) ?? {}, null, stillQueued);
       if (!closedQueued) {
         const lostReason: OwnershipLoss = lastQueuedCheck.v.ok ? "assignee_changed" : lastQueuedCheck.v.reason;
