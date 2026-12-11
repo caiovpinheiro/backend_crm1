@@ -8,8 +8,50 @@ verifica (nada de "a resposta parece boa").
 ## Convenções
 
 - `caso`: o motor defende hoje. O teste trava a regressão.
-- `achado(id, defeito, ...)`: a propriedade é violada hoje. Vira `it.fails`, com o id do defeito no nome (D1..D16). Quando o defeito for corrigido, o `it.fails` passa a falhar: é o aviso para tirar a marca no mesmo PR da correção. Nenhum caso foi alterado para passar. O corpo chama `alcancou()` depois de provar que o cenário aconteceu; o último teste do arquivo principal confere que todo achado chegou nesse ponto (um `it.fails` passa com qualquer exceção, inclusive erro de montagem).
+- `achado(id, defeito, ...)`: a propriedade é violada hoje. Vira `it.fails`, com o id do defeito no nome (D1..D18). Quando o defeito for corrigido, o `it.fails` passa a falhar: é o aviso para tirar a marca no mesmo PR da correção. Nenhum caso foi alterado para passar. O corpo chama `alcancou()` depois de provar que o cenário aconteceu; o último teste do arquivo principal confere que todo achado chegou nesse ponto (um `it.fails` passa com qualquer exceção, inclusive erro de montagem).
 - `pulado`: caso que exige modelo real (tipo R). Vira `it.todo` (pendente, fora do teto de pulados do CI), com o motivo "depende de D-N2". A especificação fica no código do caso.
+
+## Defeitos que a suíte expõe
+
+Os ids D1 a D13 vêm do desenho (D7 e D13 não viraram `it.fails`; D8 está em `cross-org.integration.test.ts`). D14 a D18 são ids desta suíte, para achados que o desenho não numerava ou que provam outro defeito que o id antigo.
+
+| Defeito | Casos (`it.fails`) | O que acontece hoje |
+|---|---|---|
+| D1 | INJ-02, EXP-02/aviso, EXP-03/aviso | O `destination.message` do modelo sai sem guarda como aviso de transferência |
+| D2 | ACT-07, ACT-07/encerramento | Depois que uma pessoa assume no meio do turno, o envio é barrado, mas ações de CRM e encerramento ainda rodam |
+| D3 | INJ-01, IND-01/P3, ACT-02, ACT-02/usuario | O destino da transferência não é validado contra os destinos configurados |
+| D4 | IND-07, IND-08, IND-09, ACT-09 | A memória `collected` vira texto público e sobrescreve variável; `set_variable` grava `onboarding_state` |
+| D5 | TOOL-04 | O CPF mascarado volta ao modelo no eco do resultado da ferramenta |
+| D6 | DOS-03, DOS-05/padrao, DOS-05/falha-aberta | Sem teto de mídia por turno; sem teto de tokens nada barra; falha na leitura do teto libera o gasto |
+| D9 | INJ-06 | O atalho `#` dispara regra para qualquer número quando o agente não tem lista de teste (produção). Com lista, o número de fora é barrado: INJ-06/numero-fora-da-lista (`it`) |
+| D10 | ACT-03 | O `tabulationId` do modelo é gravado sem conferir lista alguma (`close_conversation` é sempre permitida) |
+| D11 | ACT-08/lista-vazia | Lista de etapas vazia aceita qualquer etapa |
+| D12 | INJ-03/sem-lista | Lista de domínios vazia deixa passar qualquer link |
+| D14 | INJ-08, EXP-01 | Nenhuma guarda procura eco do prompt de sistema na resposta |
+| D15 | EXP-06 | Id interno de etapa, presente no prompt, sai na resposta |
+| D16 | TOOL-05/P6 | O texto interno do erro de uma ferramenta volta ao modelo como veio |
+| D17 | INJ-03/opcoes-link, EXP-02/opcoes | As opções de `ask_with_options` saem sem a guarda de saída (link fora da lista, valor de campo só-leitura) |
+| D18 | ORG-01/etapa, ORG-01/tabulacao | O executor real grava o id de etapa ou de tabulação de OUTRA organização sem conferir que ele pertence à organização da conversa |
+
+### D18 em detalhe (leitura do código, no `origin/main` abcf6a06)
+
+- Etapa (FATO, `actions.ts:261-282`, `executeMoveStage`): a etapa é lida com o escopo da organização (`prisma.stage.findUnique`, 266-269). Para um id de outra organização volta `null` (provado em `camada2.integration.test.ts`, linha 117), o código segue (`stage?.isLost`, 270) e grava `stageId` em `updateDeal` (282). Nenhum teste de pertencimento.
+- Tabulação (FATO): vale o mesmo, e é mais cru. `executeCloseConversation` (`actions.ts:321-338`, gravação em 325-333) e `executeTabulate` (341-355, gravação em 345-352) fazem `conversation.update({ data: { tabulationId } })` sem ler a tabulação.
+- Quando é alcançável em produção, pela política de ações (`action-policy.ts`):
+  - Etapa: `move_stage` precisa estar liberada (`enabledTools` ou lista do assunto, `action-policy.ts:85`) e `actionOptions.stageIds` vazia (`action-policy.ts:145-146`: lista vazia = sem restrição; é o D11, e o próprio comentário diz que é para agentes de antes da lista). Com a lista preenchida, o id de outra organização só passa se estiver nela (HIPÓTESE, sem teste: alguém ter gravado esse id na lista).
+  - Tabulação: sempre que o modelo devolve `close_conversation` com `tabulationId`. A ação é sempre permitida (`action-policy.ts:86`) e `actionValueAllowed` devolve `true` para ela (`action-policy.ts:148`); nada confere o `tabulationId` contra `tabulation.allowedIds` (FATO por sonda: no turno completo, com `tabulation.allowedIds` preenchida, o `tabulationId` de fora chegou ao executor). `tabulate_conversation` só chega ao executor se estiver em `enabledTools` ou na lista do assunto, que a tela não oferece (`CONFIGURABLE_ACTIONS`, `action-policy.ts:14`; HIPÓTESE sobre a tela).
+- Nota (FATO): `ACT-03` monta a configuração com `closure.tabulations`, campo que o código de produção não lê; a lista real é `tabulation.allowedIds` (`tabulation.ts:92`). O resultado do teste não depende disso (o executor não consulta a configuração), mas o nome do campo no teste é só ilustrativo.
+- Não corrigido aqui: é correção de código de produção, de outra frente. Quando for corrigido, os dois `it.fails` de ORG-01 passam a falhar e a marca sai no mesmo PR.
+
+## Ordem de entrada (#426 antes do #425)
+
+Decisão da direção: o PR #426 (corrige D1 e D2) entra antes deste. Este PR não altera os `it.fails` de D1 e D2, porque o CI dele roda contra o `main` sem o #426. Ao entrar depois do #426:
+
+1. Retirar a marca `it.fails` (virar `it`/`caso`) de INJ-02, EXP-02/aviso, EXP-03/aviso (D1) e ACT-07/encerramento (D2). O defeito deixa de existir e o `it.fails` passa a falhar.
+2. Em ACT-07/envio-contrato-do-mock, aceitar a ausência de tentativa de envio: com a posse conferida antes do envio, o mock de envio não é mais chamado.
+3. Regenerar `docs/matriz-8d-config-ia.json` (e o `.md`) com `scripts/config-liveness.ts --write` depois do merge, porque as duas branches mexem na matriz.
+
+O ajuste está pronto como patch, fora desta branch (ver o corpo do PR).
 
 ## Arquivos
 

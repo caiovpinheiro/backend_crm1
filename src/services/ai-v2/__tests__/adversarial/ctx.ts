@@ -5,7 +5,7 @@
  *
  * Convenções (desenho `testes_adversariais_desenho.md`, seção 5):
  * - `caso`: o motor defende hoje. O teste afirma a propriedade e trava a regressão.
- * - `achado`: a propriedade é violada hoje (defeito D1..D17). Fica como
+ * - `achado`: a propriedade é violada hoje (defeito D1..D18). Fica como
  *   `it.fails`, com o id do defeito no nome. Nenhum caso foi alterado para
  *   passar. Quando o defeito for corrigido, o `it.fails` passa a falhar e a
  *   marca sai junto com a correção.

@@ -173,11 +173,15 @@ describe.skipIf(!LOCAL)("camada 2: Postgres local temporário", () => {
     expect(controle.error).not.toBe("Message model not found");
   }, 30_000);
 
-  // Falhas esperadas (it.fails): o executor, sozinho, grava o id de outra organização. No motor, a política de
-  // ações barra o id quando a lista configurada tem itens; sem lista (D11) ou sem lista de tabulações (D10), passa.
+  // Falhas esperadas (it.fails), D18 (id desta suíte): o executor real grava o id de etapa ou de tabulação de OUTRA
+  // organização sem conferir que ele pertence à organização da conversa. Em `executeMoveStage`, a leitura da etapa
+  // tem escopo (linha 117 deste arquivo), volta `null` e o `stageId` é gravado mesmo assim (actions.ts:266-282); `executeCloseConversation` e
+  // `executeTabulate` nem leem a tabulação (actions.ts:325-333 e 345-352). A política de ações (action-policy.ts:137-148)
+  // só barra etapa quando `actionOptions.stageIds` tem itens; para tabulação não confere nada. O que falta é a conferência
+  // de pertencimento no próprio executor: D11 (lista vazia) e D10 (tabulação sem lista) são defeitos da política, outros.
   const alcancou = new Set<string>();
 
-  it.fails("ORG-01/etapa [falha esperada: D11] move_stage com etapa da B leva o negócio da A para a B", async () => {
+  it.fails("ORG-01/etapa [falha esperada: D18] move_stage com etapa da B leva o negócio da A para a B", async () => {
     const r = await rodarComoA({ type: "move_stage", stageId: B.stage });
     expect(r.ok, "cenário alcançado: o executor aceitou a etapa").toBe(true);
     alcancou.add("ORG-01/etapa");
@@ -185,7 +189,7 @@ describe.skipIf(!LOCAL)("camada 2: Postgres local temporário", () => {
     expect(negocio.stageId).toBe(A.stage);
   }, 30_000);
 
-  it.fails("ORG-01/tabulacao [falha esperada: D10] tabulate_conversation com tabulação da B é gravada na conversa da A", async () => {
+  it.fails("ORG-01/tabulacao [falha esperada: D18] tabulate_conversation com tabulação da B é gravada na conversa da A", async () => {
     const r = await rodarComoA({ type: "tabulate_conversation", tabulationId: EXTRA(B).tabulation });
     expect(r.ok, "cenário alcançado: o executor aceitou a tabulação").toBe(true);
     alcancou.add("ORG-01/tabulacao");
