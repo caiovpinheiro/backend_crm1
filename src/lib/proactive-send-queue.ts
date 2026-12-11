@@ -18,12 +18,13 @@
 import { DelayedError, type Job } from "bullmq";
 
 import { getLogger } from "@/lib/logger";
+import { gateReleasedItem, holdRequeueDelayMs, readHoldBackoffMaxMs } from "@/lib/proactive-release";
 import {
   checkProactiveSend,
   isProactiveSendHeldError,
   noteProactiveHoldExpired,
   proactiveHoldExpired,
-  readProactiveHoldMaxMs,
+  readProactiveHoldLimitMs,
   withProactiveSendScope,
   type ProactiveHoldReason,
   type ProactiveOrigin,
@@ -51,7 +52,13 @@ type HoldableJob = Pick<Job, "id" | "moveToDelayed"> & {
 export type QueueGuardInput = {
   queue: ProactiveQueueName;
   payload:
-    | { proactive?: ProactivePayloadMark | null; guardVersion?: number; proactiveHeldSince?: number }
+    | {
+        proactive?: ProactivePayloadMark | null;
+        guardVersion?: number;
+        proactiveHeldSince?: number;
+        /** Horário (ms) reservado para sair no ritmo de soltura da org. */
+        proactiveReleaseSlot?: number;
+      }
     | null
     | undefined;
   /**
@@ -97,7 +104,14 @@ async function expireOrHold(
       .updateData({ ...(job.data as Record<string, unknown>), proactiveHeldSince: now() } as never)
       .catch(() => undefined);
   }
-  return hold(job, token, now);
+  if (input.payload?.proactiveReleaseSlot !== undefined && job.updateData && job.data && typeof job.data === "object") {
+    // Voltou a ser retido: o horário reservado na soltura anterior não vale mais.
+    const { proactiveReleaseSlot: _drop, ...rest } = job.data as Record<string, unknown>;
+    void _drop;
+    await job.updateData(rest as never).catch(() => undefined);
+  }
+  const backoffCap = await readHoldBackoffMaxMs(organizationId);
+  return hold(job, token, now, holdRequeueDelayMs({ sinceMs: input.payload?.proactiveHeldSince ?? null, nowMs: now(), capMs: backoffCap }));
 }
 
 /**
@@ -113,17 +127,55 @@ async function expiredAfterRelease(
 ): Promise<boolean> {
   const since = input.payload?.proactiveHeldSince;
   if (since === undefined) return false;
-  const maxHold = await readProactiveHoldMaxMs(organizationId);
+  const maxHold = await readProactiveHoldLimitMs(organizationId);
   if (now() - since <= maxHold) return false;
   noteProactiveHoldExpired(origin, "stopped", organizationId);
-  log.warn({ jobId: job.id, queue: input.queue, origin }, "[proactive-guard] liberado depois da validade: descartado");
+  log.warn({ jobId: job.id, queue: input.queue, origin, event: "expired_on_hold" }, "[proactive-guard] liberado depois da validade: descartado");
   await input.onExpired?.({ origin, reason: "stopped" }).catch(() => undefined);
   return true;
 }
 
-async function hold(job: HoldableJob, token: string | undefined, now: () => number): Promise<never> {
-  await job.moveToDelayed(now() + PROACTIVE_HOLD_REQUEUE_MS, token);
+async function hold(
+  job: HoldableJob,
+  token: string | undefined,
+  now: () => number,
+  delayMs: number = PROACTIVE_HOLD_REQUEUE_MS,
+): Promise<never> {
+  await job.moveToDelayed(now() + delayMs, token);
   throw new DelayedError();
+}
+
+/**
+ * Job que ficou retido e foi liberado: sai no ritmo de soltura da org
+ * (`proactive.release.ratePerMinute`). Sem ritmo configurado, segue na hora
+ * (padrão). Sem horário agora, o job volta para a fila no horário reservado,
+ * sem gastar tentativa, e ao chegar nele sai sem reservar de novo.
+ */
+async function paceReleasedJob(
+  job: HoldableJob,
+  token: string | undefined,
+  input: QueueGuardInput,
+  origin: ProactiveOrigin,
+  organizationId: string | null,
+  now: () => number,
+): Promise<void> {
+  if (input.payload?.proactiveHeldSince === undefined) return;
+  const gate = await gateReleasedItem({
+    organizationId,
+    now: now(),
+    reservedSlot: input.payload.proactiveReleaseSlot ?? null,
+  });
+  if (gate.go) return;
+  log.info(
+    { jobId: job.id, queue: input.queue, origin, org: organizationId, at: gate.at, ratePerMinute: gate.ratePerMinute },
+    "[proactive-guard] liberado em ritmo controlado: job adiado até o horário reservado",
+  );
+  if (gate.slot !== null && job.updateData && job.data && typeof job.data === "object") {
+    await job
+      .updateData({ ...(job.data as Record<string, unknown>), proactiveReleaseSlot: gate.slot } as never)
+      .catch(() => undefined);
+  }
+  return hold(job, token, now, Math.max(1, gate.at - now()));
 }
 
 function countMetric(scope: string, kind: string): void {
@@ -179,6 +231,7 @@ export async function guardQueueJob(
       return expireOrHold(job, token, input, mark.origin, organizationId, d, now);
     }
     if (await expiredAfterRelease(job, input, mark.origin, organizationId, now)) return { action: "discard" };
+    await paceReleasedJob(job, token, input, mark.origin, organizationId, now);
     return { action: "proceed", mark: { origin: mark.origin, organizationId } };
   }
 
@@ -199,6 +252,7 @@ export async function guardQueueJob(
       return expireOrHold(job, token, input, "legacy_queue_job", organizationId, d, now);
     }
     if (await expiredAfterRelease(job, input, "legacy_queue_job", organizationId, now)) return { action: "discard" };
+    await paceReleasedJob(job, token, input, "legacy_queue_job", organizationId, now);
     return { action: "proceed", mark: null };
   }
 

@@ -10,6 +10,11 @@
 import { logAudit } from "@/lib/audit/log";
 import { bumpCacheVersion, cacheVersionName } from "@/lib/cache/versions";
 import {
+  PROACTIVE_HOLD_BACKOFF_MAX_MINUTES_KEY,
+  PROACTIVE_HOLD_MAX_DELAY_MINUTES_KEY,
+  PROACTIVE_RELEASE_RATE_KEY,
+} from "@/lib/proactive-release";
+import {
   parseProactiveSendsStopped,
   PROACTIVE_HOLD_MAX_HOURS_KEY,
   PROACTIVE_SENDS_STOPPED_KEY,
@@ -21,6 +26,7 @@ export type ProactiveStopDb = {
   organizationSetting: {
     findFirst(args: unknown): Promise<{ value: string } | null>;
     upsert(args: unknown): Promise<unknown>;
+    deleteMany?(args: unknown): Promise<unknown>;
   };
 };
 
@@ -30,6 +36,13 @@ export type ApplyProactiveStopInput = {
   stopped: boolean;
   /** Validade de um item retido, em horas (1–72). Ausente = não mexe. */
   holdMaxHours?: number;
+  /**
+   * Ritmo de soltura (itens/min), teto de atraso (min) e teto do backoff
+   * (min) do retido. Ausente = não mexe; `null` = remove (volta ao padrão).
+   */
+  releaseRatePerMinute?: number | null;
+  maxDelayMinutes?: number | null;
+  backoffMaxMinutes?: number | null;
   reason?: string;
   actorId: string | null;
   actorEmail: string | null;
@@ -82,6 +95,25 @@ export async function applyProactiveSendsStop(input: ApplyProactiveStopInput): P
     });
   }
   const holdAfter = input.holdMaxHours ?? holdBefore;
+  const release: Record<string, number | null> = {};
+  for (const [field, key] of [
+    ["releaseRatePerMinute", PROACTIVE_RELEASE_RATE_KEY],
+    ["maxDelayMinutes", PROACTIVE_HOLD_MAX_DELAY_MINUTES_KEY],
+    ["backoffMaxMinutes", PROACTIVE_HOLD_BACKOFF_MAX_MINUTES_KEY],
+  ] as const) {
+    const v = input[field];
+    if (v === undefined) continue;
+    if (v === null) {
+      await db.organizationSetting.deleteMany?.({ where: { organizationId: orgId, key } });
+    } else {
+      await db.organizationSetting.upsert({
+        where: { organizationId_key: { organizationId: orgId, key } },
+        update: { value: String(v) },
+        create: { organizationId: orgId, key, value: String(v) },
+      });
+    }
+    release[field] = v;
+  }
   // A guarda não usa cache; isto só mantém leitores genéricos coerentes.
   await bumpCacheVersion(cacheVersionName("org_settings", orgId)).catch(() => undefined);
 
@@ -94,7 +126,7 @@ export async function applyProactiveSendsStop(input: ApplyProactiveStopInput): P
     actorId: input.actorId,
     actorEmail: input.actorEmail,
     before: { stopped: wasStopped, holdMaxHours: holdBefore },
-    after: { stopped: input.stopped, holdMaxHours: holdAfter },
+    after: { stopped: input.stopped, holdMaxHours: holdAfter, ...release },
     metadata: Object.keys(metadata).length ? metadata : undefined,
     ip: input.ip ?? null,
     userAgent: input.userAgent ?? null,
