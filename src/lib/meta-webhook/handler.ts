@@ -4234,7 +4234,7 @@ export async function processMetaWebhookPayload(
                     ? { automationId: salesbotAutomationId, contextId: salesbotContextId }
                     : {}),
                 },
-                // Alimenta a soltura da conversa órfã, com ou sem agente de IA na org.
+                // Alimenta a soltura da conversa órfã; sem agente de IA só grava se a soltura estiver ligada na org.
                 ...(aiSkipReason === "automation_consumed_silent" ? { alwaysRecord: true } : {}),
               });
             }

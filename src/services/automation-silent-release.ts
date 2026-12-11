@@ -7,7 +7,7 @@
  * Se o fluxo termina ali, a conversa fica aberta, sem dono, sem departamento e
  * sem saída — o cliente espera para sempre (Cruzeiro EaD, 11/12/2026).
  *
- * Passados `automation.silentReleaseMinutes` (padrão 10; 0 desliga) sem saída
+ * Passados `automation.silentReleaseMinutes` (padrão 0 = desligada; só age com valor > 0) sem saída
  * pública, sem dono, fora da fila e sem a espera com prazo DAQUELE contexto
  * (automationId/contextId gravados no skip; espera de outra automação do
  * contato não adia, exceto contexto criado depois do skip, p.ex. por
@@ -51,6 +51,13 @@ import { withSystemContext } from "@/lib/webhook-context";
 import { resolveV2AgentForConversation } from "@/services/ai-v2/agent-resolver";
 import { onInboundMessageForAi, turnChannelOf } from "@/services/ai/turn-manager";
 import { createConversationEvent } from "@/services/conversation-events";
+import {
+  SILENT_RELEASE_MINUTES_KEY,
+  DEFAULT_SILENT_RELEASE_MINUTES,
+  MAX_SILENT_RELEASE_MINUTES,
+  parseSilentReleaseMinutes,
+  readSilentReleaseMinutes,
+} from "@/services/automation-silent-release-config";
 import { canEngineAct } from "@/services/ai/stuck-inbound-distribution";
 import { executeDistribution } from "@/services/distribution/engine";
 import { getOrgDistributionModeFresh } from "@/services/distribution/mode";
@@ -58,16 +65,12 @@ import { ensureConversationInWaitingQueue } from "@/services/distribution/pendin
 
 const log = getLogger("automation.silent-release");
 
-export const SILENT_RELEASE_MINUTES_KEY = "automation.silentReleaseMinutes";
-/**
- * Padrão 10 min: não é preferência de produto, é correção de corretude contra
- * conversa órfã (cliente sem resposta para sempre). Desligado por padrão a
- * correção não valeria para ninguém. 10 min cobre com folga a execução inline
- * de um fluxo e o ciclo do sweeper de timeouts (30 s); org que não quer a
- * soltura grava "0".
- */
-export const DEFAULT_SILENT_RELEASE_MINUTES = 10;
-export const MAX_SILENT_RELEASE_MINUTES = 24 * 60;
+export {
+  SILENT_RELEASE_MINUTES_KEY,
+  DEFAULT_SILENT_RELEASE_MINUTES,
+  MAX_SILENT_RELEASE_MINUTES,
+  parseSilentReleaseMinutes,
+};
 
 export const SILENT_RELEASE_MAX_AI_AGE_KEY = "automation.silentReleaseMaxAiAgeMinutes";
 /**
@@ -104,14 +107,6 @@ export const CLAIM_EXPIRY_MS = 5 * 60 * 1000;
 export type SilentReleaseResult = { orgs: number; released: number; skipped: number; failed: number };
 export type SilentReleaseVia = "ai" | "queue";
 
-/** "0" desliga; ausente ou inválido cai no padrão; teto de 24 h. */
-export function parseSilentReleaseMinutes(raw: unknown): number {
-  if (raw === null || raw === undefined) return DEFAULT_SILENT_RELEASE_MINUTES;
-  const text = String(raw).trim();
-  if (!/^\d+$/.test(text)) return DEFAULT_SILENT_RELEASE_MINUTES;
-  return Math.min(Number(text), MAX_SILENT_RELEASE_MINUTES);
-}
-
 /** "0" desliga o limite; ausente ou inválido cai no padrão; teto de 48 h. */
 export function parseSilentReleaseMaxAiAgeMinutes(raw: unknown): number {
   if (raw === null || raw === undefined) return DEFAULT_SILENT_RELEASE_MAX_AI_AGE_MINUTES;
@@ -132,19 +127,7 @@ type Candidate = {
   automation_id?: string | null;
 };
 
-async function readMinutes(organizationId: string): Promise<number> {
-  try {
-    return await withSystemContext(organizationId, async () =>
-      parseSilentReleaseMinutes(await getOrgSettingOrDefault(SILENT_RELEASE_MINUTES_KEY, "")),
-    );
-  } catch (err) {
-    log.warn(
-      { organizationId, err: err instanceof Error ? err.message : String(err) },
-      "[silent-release] configuração não lida; usa o padrão",
-    );
-    return DEFAULT_SILENT_RELEASE_MINUTES;
-  }
-}
+const readMinutes = readSilentReleaseMinutes;
 
 async function readMaxAiAgeMinutes(organizationId: string): Promise<number> {
   try {

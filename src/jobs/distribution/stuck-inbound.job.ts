@@ -44,7 +44,7 @@ export async function processDistributionStuckInboundJob(
     ctx.warn({ err: err instanceof Error ? err.message : err }, "silence-net falhou");
   }
   // Mensagem consumida em silêncio por automação: conversa órfã volta para a IA
-  // ou a fila (`automation.silentReleaseMinutes`, padrão 10; "0" desliga).
+  // ou a fila (`automation.silentReleaseMinutes`, padrão 0 = desligada).
   try {
     const silent = await releaseSilentAutomationConversations({
       apply: payload.apply ?? true,

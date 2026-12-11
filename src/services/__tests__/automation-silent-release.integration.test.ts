@@ -160,7 +160,31 @@ describe.skipIf(!RUN)("soltura de automação silenciosa (Postgres local)", () =
     h.engineOk = true;
     h.aiWorks = true;
     h.settings.clear();
+    // Mecanismo testado com a soltura ligada (valor explícito); a chave ausente tem teste próprio.
+    h.settings.set("automation.silentReleaseMinutes", "10");
     await reset();
+  });
+
+  describe("(0) chave ausente (padrão desligada)", () => {
+    it("nenhum candidato é solto; nenhuma linha de fila, evento ou skip novo; skip original intacto", async () => {
+      h.agent = true;
+      h.settings.clear();
+      await conv("c1", 600, { messageType: "text" });
+      await conv("c2", 15, { messageType: "text" });
+      const snap = async () =>
+        JSON.stringify({
+          skips: await db.$queryRawUnsafe(`SELECT id, reason, detail FROM ai_inbound_skips WHERE "organizationId"=$1 ORDER BY id`, ORG),
+          pending: await db.$queryRawUnsafe(`SELECT id FROM distribution_pending WHERE "organizationId"=$1`, ORG),
+          turns: await db.$queryRawUnsafe(`SELECT id FROM conversation_turns WHERE "organizationId"=$1`, ORG),
+          events: await db.$queryRawUnsafe(`SELECT id FROM conversation_events WHERE "organizationId"=$1`, ORG).catch(() => []),
+        });
+      const before = await snap();
+      expect(await run()).toEqual({ orgs: 0, released: 0, skipped: 0, failed: 0 });
+      expect(h.queued).toHaveLength(0);
+      expect(h.aiCalls).toHaveLength(0);
+      expect(await released()).toHaveLength(0);
+      expect(await snap()).toBe(before);
+    });
   });
 
   describe("(a) espera de contexto", () => {

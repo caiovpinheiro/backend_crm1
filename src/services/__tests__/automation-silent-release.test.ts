@@ -35,6 +35,8 @@ const h = vi.hoisted(() => ({
   ctxWheres: [] as any[],
   afterSiblingsRead: null as null | (() => void),
   settingByKey: new Map<string, string>(),
+  /** Valor da chave de minutos quando a org não tem o seu; undefined = chave ausente (padrão, desligada). */
+  defaultMinutes: undefined as string | undefined,
   eventTexts: [] as string[],
   rawCalls: [] as Array<{ strings: string[]; values: unknown[] }>,
 }));
@@ -149,7 +151,7 @@ vi.mock("@/lib/webhook-context", () => ({
 vi.mock("@/lib/org-settings", () => ({
   getOrgSettingOrDefault: vi.fn(async (k: string, d: string) =>
     h.settingByKey.get(`${h.org}:${k}`) ??
-    (k === "automation.silentReleaseMinutes" ? h.orgSetting.get(h.org ?? "") : undefined) ??
+    (k === "automation.silentReleaseMinutes" ? (h.orgSetting.get(h.org ?? "") ?? h.defaultMinutes) : undefined) ??
     d),
 }));
 vi.mock("@/services/ai-v2/agent-resolver", () => ({
@@ -225,23 +227,48 @@ beforeEach(() => {
   h.ctxWheres = [];
   h.afterSiblingsRead = null;
   h.settingByKey.clear();
+  // Os testes de mecanismo presumem a soltura ligada com 10 min; a chave ausente tem testes próprios.
+  h.defaultMinutes = "10";
   h.eventTexts = [];
   h.rawCalls = [];
 });
 
 describe("parseSilentReleaseMinutes", () => {
-  it("padrão 10, 0 desliga, inválido volta ao padrão, teto de 24 h", () => {
-    expect(parseSilentReleaseMinutes(null)).toBe(10);
-    expect(parseSilentReleaseMinutes("")).toBe(10);
+  it("padrão 0 (desligada): ausente, vazio ou inválido = 0; valor explícito vale; teto de 24 h", () => {
+    expect(parseSilentReleaseMinutes(null)).toBe(0);
+    expect(parseSilentReleaseMinutes(undefined)).toBe(0);
+    expect(parseSilentReleaseMinutes("")).toBe(0);
     expect(parseSilentReleaseMinutes("0")).toBe(0);
+    expect(parseSilentReleaseMinutes("10")).toBe(10);
     expect(parseSilentReleaseMinutes("25")).toBe(25);
-    expect(parseSilentReleaseMinutes("abc")).toBe(10);
-    expect(parseSilentReleaseMinutes("-5")).toBe(10);
+    expect(parseSilentReleaseMinutes("abc")).toBe(0);
+    expect(parseSilentReleaseMinutes("-5")).toBe(0);
     expect(parseSilentReleaseMinutes("999999")).toBe(1440);
   });
 });
 
 describe("releaseSilentAutomationConversations", () => {
+  it("chave ausente (padrão): nenhum candidato é solto, nenhuma consulta de candidatos, nenhum evento, fila, IA ou linha nova", async () => {
+    h.defaultMinutes = undefined;
+    seed("orgA", "c1", 600);
+    seed("orgB", "c2", 600);
+    const before = JSON.stringify(h.skips);
+    const r = await releaseSilentAutomationConversations({ now: NOW });
+    expect(r).toEqual({ orgs: 0, released: 0, skipped: 0, failed: 0 });
+    expect(h.queries).toHaveLength(0);
+    expect(h.aiCalls).toHaveLength(0);
+    expect(h.queued).toHaveLength(0);
+    expect(h.distributions).toHaveLength(0);
+    expect(h.events).toHaveLength(0);
+    expect(h.rawCalls).toHaveLength(0);
+    expect(h.staleRevertCalls).toHaveLength(0);
+    expect(JSON.stringify(h.skips)).toBe(before);
+    // dry-run também não conta candidatos
+    expect(await releaseSilentAutomationConversations({ now: NOW, apply: false })).toEqual({ orgs: 0, released: 0, skipped: 0, failed: 0 });
+    expect(h.queries).toHaveLength(0);
+  });
+
+
   it("silêncio + 10 min sem saída, com agente de IA: a IA responde ao último inbound", async () => {
     seed("orgA", "c1");
     const r = await releaseSilentAutomationConversations({ now: NOW });
