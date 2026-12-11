@@ -22,6 +22,9 @@ import { CSAT_STATUS, parseCsatScore } from "./eligibility";
 
 const log = getLogger("csat-answer");
 
+/** Reentrega da mesma nota (job reprocessado, outra réplica, wamid em paralelo): vale por este tempo. */
+export const CSAT_REDELIVERY_WINDOW_MS = 15 * 60_000;
+
 export type CsatAnswerOutcome =
   | { kind: "answered"; conversationId: string; score: number }
   | { kind: "opted_out" };
@@ -53,26 +56,46 @@ export async function captureCsatReply(args: {
 
     const now = args.now ?? new Date();
     const since = new Date(now.getTime() - config.answerWindowHours * 3_600_000);
+    const score = parseCsatScore(args.text);
+    const channelWhere = args.channelId ? { channelId: args.channelId } : {};
     const pending = await prismaBase.conversationCsat.findFirst({
       where: {
         organizationId: args.organizationId,
         contactId: args.contactId,
         status: CSAT_STATUS.sent,
         sentAt: { gte: since, lte: now },
-        ...(args.channelId ? { channelId: args.channelId } : {}),
+        ...channelWhere,
       },
       orderBy: { sentAt: "desc" },
       select: { id: true, conversationId: true },
     });
-    if (!pending) return null;
 
-    const score = parseCsatScore(args.text);
+    // Idempotência: sem pedido `sent` (ou perdi a corrida), uma linha `answered` recente do
+    // mesmo contato e canal é a mesma nota reentregue; vale como resposta, sem regravar.
+    const redelivered = async (): Promise<CsatAnswerOutcome | null> => {
+      if (score === null) return null;
+      const done = await prismaBase.conversationCsat.findFirst({
+        where: {
+          organizationId: args.organizationId as string,
+          contactId: args.contactId,
+          status: CSAT_STATUS.answered,
+          answeredAt: { gte: new Date(now.getTime() - CSAT_REDELIVERY_WINDOW_MS), lte: now },
+          ...channelWhere,
+        },
+        orderBy: { answeredAt: "desc" },
+        select: { conversationId: true },
+      });
+      return done ? { kind: "answered", conversationId: done.conversationId, score } : null;
+    };
+
+    if (!pending) return await redelivered();
+
     if (score !== null) {
       const r = await prismaBase.conversationCsat.updateMany({
         where: { id: pending.id, organizationId: args.organizationId, status: CSAT_STATUS.sent },
         data: { status: CSAT_STATUS.answered, score, answeredAt: now },
       });
-      return r.count === 1 ? { kind: "answered", conversationId: pending.conversationId, score } : null;
+      return r.count === 1 ? { kind: "answered", conversationId: pending.conversationId, score } : await redelivered();
     }
 
     if (isOptOut(args.text, config.optOutTerms)) {

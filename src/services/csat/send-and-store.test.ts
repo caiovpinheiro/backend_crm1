@@ -125,6 +125,44 @@ describe("consultas (isolamento e o que fica de fora)", () => {
     expect(where.OR).toEqual([{ aiTestModeUntil: null }, { aiTestModeUntil: { lte: NOW } }]);
   });
 
+  it("candidatas: o sorteio roda antes do corte (1000 encerradas juntas não travam a fila)", async () => {
+    const { isSampled, sampleBucketOf } = await import("./eligibility");
+    const cfg = parseCsatConfigOrDisabled(JSON.stringify({ enabled: true, sampleRate: 0.2 }))!;
+    const rows = Array.from({ length: 1000 }, (_, i) => ({ id: `conv-${i}`, closedAt: NOW }));
+    m.convFindMany.mockResolvedValue(rows);
+    const out = await prismaCsatStore.listCandidates({ organizationId: "org-a", config: cfg, from: new Date(NOW.getTime() - 900_000), to: NOW, now: NOW, limit: 300 });
+    const sampled = rows.filter((r) => isSampled(sampleBucketOf(r.id), 0.2));
+    expect(out.length).toBe(Math.min(300, sampled.length));
+    expect(out.every((c) => isSampled(sampleBucketOf(c.id), 0.2))).toBe(true);
+    // A leitura não corta em `limit` antes do sorteio.
+    expect(m.convFindMany.mock.calls[0][0].take).toBeGreaterThan(300);
+  });
+
+  it("classe do atendente: a última saída considerada é de IA ou de pessoa (automação não conta)", async () => {
+    m.convFindMany.mockReset();
+    const { prismaBase } = await import("@/lib/prisma-base");
+    const mb = prismaBase as unknown as Record<string, Record<string, unknown>>;
+    const msgFindFirst = vi.fn(async (a: { where: { direction?: string; OR?: unknown } }) =>
+      a.where.direction === "in" ? { content: "oi", messageType: "text" } : { id: "m9", authorType: "human", aiAgentUserId: null },
+    );
+    mb.conversation.findFirst = vi.fn(async () => ({ id: "c1", organizationId: "org-a", contactId: "k", channel: "whatsapp", channelId: null, departmentId: null, tabulationId: null, waJid: null, status: "RESOLVED", closedAt: NOW, createdAt: NOW, lastInboundAt: NOW }));
+    mb.message = {
+      findFirst: msgFindFirst,
+      groupBy: vi.fn(async () => [
+        { authorType: "bot", aiAgentUserId: "ai-1", _count: { _all: 2 } },
+        { authorType: "human", aiAgentUserId: null, _count: { _all: 1 } },
+        { authorType: "bot", aiAgentUserId: null, _count: { _all: 1 } },
+      ]),
+    };
+    mb.aISimpleConversationState = { findFirst: vi.fn(async () => null) };
+    mb.activityEvent = { findFirst: vi.fn(async () => null) };
+    const f = await prismaCsatStore.loadFacts("org-a", "c1");
+    // IA, depois pessoa, depois automação: ia_pessoa (e não pessoa_ia).
+    expect(f?.attendedBy).toBe("ia_pessoa");
+    const lastCall = msgFindFirst.mock.calls.map((c) => c[0].where).find((w) => w.OR);
+    expect(lastCall?.OR).toEqual([{ authorType: "human" }, { aiAgentUserId: { not: null } }]);
+  });
+
   it("frequência e opt-out são sempre por org + contato", async () => {
     m.csatFindFirst.mockResolvedValue(null);
     await prismaCsatStore.lastSentAt("org-a", "contact-1");

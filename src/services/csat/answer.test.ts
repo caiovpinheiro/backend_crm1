@@ -88,15 +88,33 @@ describe("resposta da pesquisa", () => {
     expect(m.updateMany).not.toHaveBeenCalled();
   });
 
-  it("sem pedido aberto (vencido, outro contato, já respondido): caminho normal", async () => {
+  it("sem pedido aberto e sem resposta recente (vencido, outro contato): caminho normal", async () => {
     m.findFirst.mockResolvedValue(null);
     expect(await captureCsatReply({ ...base, organizationId: "org-a", text: "5", readConfig: async () => ON })).toBeNull();
     expect(m.updateMany).not.toHaveBeenCalled();
   });
 
-  it("perdeu a corrida (já respondido): não conta de novo", async () => {
+  it("perdeu a corrida e não há resposta recente: não conta de novo", async () => {
+    m.findFirst.mockResolvedValueOnce({ id: "csat-1", conversationId: "conv-old" }).mockResolvedValueOnce(null);
     m.updateMany.mockResolvedValue({ count: 0 });
     expect(await captureCsatReply({ ...base, organizationId: "org-a", text: "5", readConfig: async () => ON })).toBeNull();
+  });
+
+  it("reentrega da mesma nota (sem pedido sent, linha answered recente do mesmo contato e canal): vale como resposta, sem regravar", async () => {
+    m.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ conversationId: "conv-old" });
+    const out = await captureCsatReply({ ...base, organizationId: "org-a", text: "5", readConfig: async () => ON });
+    expect(out).toEqual({ kind: "answered", conversationId: "conv-old", score: 5 });
+    expect(m.updateMany).not.toHaveBeenCalled();
+    const where = m.findFirst.mock.calls[1][0].where;
+    expect(where).toMatchObject({ organizationId: "org-a", contactId: "contact-1", status: "answered", channelId: "ch-1" });
+    expect(where.answeredAt.gte.getTime()).toBe(NOW.getTime() - 15 * 60_000);
+  });
+
+  it("reentrega com a corrida perdida no updateMany: também vale como resposta", async () => {
+    m.findFirst.mockResolvedValueOnce({ id: "csat-1", conversationId: "conv-old" }).mockResolvedValueOnce({ conversationId: "conv-old" });
+    m.updateMany.mockResolvedValue({ count: 0 });
+    const out = await captureCsatReply({ ...base, organizationId: "org-a", text: "4", readConfig: async () => ON });
+    expect(out).toEqual({ kind: "answered", conversationId: "conv-old", score: 4 });
   });
 
   it("opt-out marca opted_out e a mensagem segue o caminho normal", async () => {

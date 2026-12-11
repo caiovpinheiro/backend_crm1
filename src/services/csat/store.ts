@@ -10,7 +10,7 @@ import { CSAT_CONFIG_KEY, type CsatConfig } from "@/lib/csat/config";
 import { prismaBase } from "@/lib/prisma-base";
 import { attendantKindOf, type AttendantKind } from "@/services/deal-outcome/classify";
 
-import { attendedByOf, countAttendants, type AttendedByOrNone, type CsatStatus } from "./eligibility";
+import { attendedByOf, countAttendants, isSampled, sampleBucketOf, type AttendedByOrNone, type CsatStatus } from "./eligibility";
 
 export type CsatCandidate = { id: string; closedAt: Date };
 
@@ -72,6 +72,9 @@ export type CsatStore = {
   sweep(organizationId: string, now: Date, answerWindowHours: number): Promise<{ expired: number; failed: number }>;
 };
 
+/** Teto de ids lidos da faixa (só id e closedAt) antes do sorteio. */
+export const CANDIDATE_SCAN_CAP = 20_000;
+
 const RESERVED_STALE_MS = 10 * 60_000;
 
 const outboundWhere = (organizationId: string, conversationId: string, closedAt: Date) => ({
@@ -109,10 +112,14 @@ export const prismaCsatStore: CsatStore = {
         csats: { none: {} },
       },
       orderBy: { closedAt: "asc" },
-      take: limit,
+      // Só ids: o sorteio roda ANTES do corte, para a fila andar mesmo com encerramento em massa.
+      take: CANDIDATE_SCAN_CAP,
       select: { id: true, closedAt: true },
     });
-    return rows.flatMap((r) => (r.closedAt ? [{ id: r.id, closedAt: r.closedAt }] : []));
+    return rows
+      .filter((r) => isSampled(sampleBucketOf(r.id), config.sampleRate))
+      .slice(0, limit)
+      .flatMap((r) => (r.closedAt ? [{ id: r.id, closedAt: r.closedAt }] : []));
   },
 
   async loadFacts(organizationId, conversationId) {
@@ -147,8 +154,9 @@ export const prismaCsatStore: CsatStore = {
       where,
       _count: { _all: true },
     });
+    // Última saída de IA ou de pessoa (desenho 3.3): automação, aviso e agendada não contam.
     const last = await prismaBase.message.findFirst({
-      where,
+      where: { ...where, OR: [{ authorType: "human" }, { aiAgentUserId: { not: null } }] },
       orderBy: { createdAt: "desc" },
       select: { id: true, authorType: true, aiAgentUserId: true },
     });
