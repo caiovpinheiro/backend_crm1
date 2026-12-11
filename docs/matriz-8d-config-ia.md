@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 419 | 369 | 46 | 4 | 0 |
+| Configuração (`normalizeV2Config`) | 422 | 372 | 46 | 4 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -369,6 +369,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `messageModelAdapt` | vivo | Sim | Parcial | Sim | actions.ts, llm.ts (decisao/prompt) |
 | config | `messageModelMode` | vivo | Sim | Sim | Sim | message-model-mode.ts (decisao) |
 | config | `groundingCheck` | vivo | Sim | Sim | Parcial | llm.ts (prompt) |
+| config | `offerNameCheck` | vivo | Sim | Sim | Parcial | llm.ts (prompt) |
 | config | `groundingEvidenceShare` | vivo | Sim | Parcial | Parcial | llm.ts (prompt) |
 | config | `groundingFallback` | vivo | Sim | Sim | Sim | no-source.ts (decisao) |
 | config | `conversationProfile` | parcial | Sim | Parcial | Parcial | conversation-profile.ts, decision-record.ts +1 (decisao/prompt) |
@@ -393,6 +394,8 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `vocabulary.verifiableTerms` | vivo | Sim | Sim | Sim | vocabulary.ts, claim-check.ts +2 (decisao/log/prompt) |
 | config | `vocabulary.cardEquivalents` | vivo | Sim | Sim | Sim | vocabulary.ts, claim-check.ts +2 (decisao/log/prompt) |
 | config | `vocabulary.processSteps` | vivo | Sim | Sim | Sim | vocabulary.ts, engine.ts +1 (decisao) |
+| config | `vocabulary.offerTerms` | vivo | Sim | Sim | Sim | vocabulary.ts, claim-check.ts +2 (decisao/prompt) |
+| config | `vocabulary.offerNameIgnore` | vivo | Sim | Sim | Sim | vocabulary.ts, llm.ts (decisao/prompt) |
 | config | `inactivity.enabled` | vivo | Sim | Sim | Sim | inactivity.ts (decisao) |
 | config | `inactivity.nudgeAfter` | vivo | Sim | Sim | Sim | inactivity.ts (decisao) |
 | config | `inactivity.nudgeMessage` | vivo | Sim | Sim | Sim | inactivity.ts (decisao) |

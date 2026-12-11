@@ -34,6 +34,7 @@ import type {
 } from "@/lib/ai-v2/types";
 import {
   findV2ProductsNamedIn,
+  listV2ProductNames,
   searchV2Products,
   searchV2CrmRecords,
   searchV2Knowledge,
@@ -43,6 +44,7 @@ import {
 import { knowledgeDocTitleMapByIds } from "@/services/ai/knowledge-docs";
 import { describeV2MessageModels, type V2MessageModelSummary } from "./tools";
 import { knowledgeDocIdsFor } from "./themes";
+import { unsupportedOfferNames } from "./offer-name-check";
 import { asksBackOwnData, echoesClientText, clientNamesBoundToFacts, hasSearchableQuestion, admittedMissingInstructions, isNearDuplicateReply, repeatFallback, knowledgeChunkTexts, lookupResultTexts, moneyDerivations, percentDerivations, unsupportedFacts, unsupportedFigures, unsupportedHedges, unsupportedMenuPaths, unsupportedQuotedTerms } from "./ground-reply";
 import { noteV2Fact, peekV2Fact, sliceWholeChars, traceStep } from "./trace";
 import { classifyLlmError, noteTurnDegraded, noteTurnError, toolErrorCode } from "./turn-error";
@@ -2243,6 +2245,12 @@ export async function callV2LLM(args: {
       if (kept.length < list.length) traceStep("verificação", `Confirmação do retorno combinado não passa pela conferência: ${confirmations.map((c) => `"${c}"`).join(", ")}`);
       return kept;
     };
+    // Nome de oferta inventado (`offerNameCheck`): "off" (padrão) não lê nada.
+    // Sem `offerTerms` a checagem é inerte e nem busca o catálogo.
+    const offerCheckOn = args.config.offerNameCheck === "flag" && vocab.offerTerms.length > 0;
+    const offerCatalogNames = offerCheckOn
+      ? await listV2ProductNames({ allowedIds: args.config.productPolicy?.enabled ? args.config.productPolicy.allowedProductIds : undefined }).catch(() => [] as string[])
+      : [];
     const unsupportedOf = (reply: string, reason?: string): Unsupported[] => withoutSchedulingConfirmations(reply, rawUnsupportedOf(reply, reason));
     const rawUnsupportedOf = (reply: string, reason?: string): Unsupported[] => [
       // Tempo verbal que a data desmente e que não se conserta só no verbo
@@ -2258,6 +2266,10 @@ export async function callV2LLM(args: {
       ...unsupportedFigures(reply, sources, clientTexts).map((t) => ({ label: t, text: t })),
       ...unsupportedFacts(reply, sources, clientTexts).map((t) => ({ label: t, text: t })),
       ...unsupportedHedges(reply, sources).map((h) => ({ label: `"${h}" (palpite sem fonte)`, text: h })),
+      ...(offerCheckOn
+        ? unsupportedOfferNames({ reply, offerTerms: vocab.offerTerms, catalogNames: offerCatalogNames, sources: factSources, clientTexts, ignore: vocab.offerNameIgnore })
+            .map((n) => ({ label: `"${n}" (nome de oferta que não está no catálogo nem nas fontes)`, text: n }))
+        : []),
     ];
     // Checagem por modelo: o que as regras não pegam (política sem número,
     // conhecimento geral, recurso ou material que não existe). Só roda
@@ -2327,7 +2339,7 @@ export async function callV2LLM(args: {
       const clientDocuments = clientDocumentTexts(clientTexts);
       const derivedAmounts = [...moneyDerivations(output.reply, sources), ...percentDerivations(output.reply, sources)].map((d) => `${d.token} = ${d.expr}`);
       if (derivedAmounts.length > 0) traceStep("verificação", `Conta conferida: ${derivedAmounts.join("; ")}`);
-      const checkArgs = { model: v2FastAuxModel(args.config.model), apiKey, reply: output.reply, sources: claimSources, clientTexts, agentHistory, citableValues, clientDocuments, derivedAmounts, productCards: [...cardTexts.values(), ...turnCardTexts, ...searchCardTexts(r.toolCalls)], verifiableTerms: vocab.verifiableTerms, cardEquivalents: vocab.cardEquivalents, evidenceSources: claimEvidence, evidenceShare: args.config.groundingEvidenceShare, allowedDomains: args.config.allowedDomains ?? [] };
+      const checkArgs = { model: v2FastAuxModel(args.config.model), apiKey, reply: output.reply, sources: claimSources, clientTexts, agentHistory, citableValues, clientDocuments, derivedAmounts, productCards: [...cardTexts.values(), ...turnCardTexts, ...searchCardTexts(r.toolCalls)], verifiableTerms: vocab.verifiableTerms, cardEquivalents: vocab.cardEquivalents, evidenceSources: claimEvidence, evidenceShare: args.config.groundingEvidenceShare, allowedDomains: args.config.allowedDomains ?? [], ...(args.config.offerNameCheck === "flag" ? { offerTerms: vocab.offerTerms } : {}) };
       // As duas leituras saem juntas (em paralelo): a segunda serve de nova
       // tentativa quando a primeira falha e de confirmação quando ela marca
       // algo. Em série, cada uma somava até 8 s à espera do cliente.
