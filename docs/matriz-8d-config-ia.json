@@ -10897,6 +10897,7 @@
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/publish-guard-static.test.ts",
+    "src/services/ai-v2/__tests__/voice-delivery-state.test.ts",
     "src/services/ai-v2/__tests__/voice-reconcile.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
    ],
@@ -20521,6 +20522,7 @@
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/publish-guard-static.test.ts",
+    "src/services/ai-v2/__tests__/voice-delivery-state.test.ts",
     "src/services/ai-v2/__tests__/voice-reconcile.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts"
    ],
