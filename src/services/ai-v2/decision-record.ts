@@ -148,9 +148,8 @@ export const DECISION_DISCARD_REASONS = [
   "message_model_not_allowed",
   "flow_not_allowed",
   "product_not_allowed",
-  // Texto escrito pelo modelo que chegaria ao cliente sem a guarda de saída (aviso de transferência, valores de mensagem pronta, parâmetros de modelo WhatsApp, rótulos de opção)
+  // Aviso de transferência escrito pelo modelo (só vale o que a configuração definiu)
   "model_notice_not_allowed",
-  "model_text_not_allowed",
   // Sobreposições determinísticas do motor sobre a transferência pedida
   "confusion_rephrase",
   "conditional_handoff_wait",

@@ -27,7 +27,6 @@ vi.mock("@/services/ai/attendance-gate", () => ({ isAiAttendanceEnabledFresh: mo
 
 import { OWNERSHIP_LOST_ERROR, executeV2Actions, type V2ActionContext } from "../../actions";
 import { destinationFromModel, destinationFromModelChecked } from "../../handoff-options";
-import { guardedCollected, sanitizeModelTextActions } from "../../model-text-guard";
 import { readConversationOwnership } from "../../ownership-gate";
 
 const ctxBase = { organizationId: "org-1", conversationId: "conv-1", contactId: "c-1", agentUserId: "agente-1", agentId: "ag-1" } as unknown as V2ActionContext;
@@ -141,33 +140,3 @@ describe("destinationFromModel — o aviso escrito pelo modelo não vale (D1)", 
   });
 });
 
-describe("sanitizeModelTextActions / guardedCollected", () => {
-  const passes = (t: string) => !/http|golpe/.test(t);
-
-  it("variável reprovada cai; a limpa fica; a ação segue", () => {
-    const r = sanitizeModelTextActions([{ type: "send_message_model", modelId: "m", variables: { a: "http://x", b: "ok" } } as V2Action], passes);
-    expect((r.actions[0] as unknown as { variables: unknown }).variables).toEqual({ b: "ok" });
-    expect(r.drops).toEqual([{ type: "send_message_model", field: "variables" }]);
-  });
-  it("parâmetro reprovado derruba o modelo do WhatsApp inteiro", () => {
-    const r = sanitizeModelTextActions([{ type: "send_whatsapp_template", templateName: "t", bodyVariables: ["ok", "http://x"] } as V2Action], passes);
-    expect(r.actions).toEqual([]);
-    expect(r.discarded).toHaveLength(1);
-  });
-  it("todas as opções reprovadas: a pergunta com opções cai", () => {
-    const r = sanitizeModelTextActions([{ type: "ask_with_options", options: ["http://a", { label: "golpe" }] } as V2Action], passes);
-    expect(r.actions).toEqual([]);
-    expect(r.discarded).toHaveLength(1);
-  });
-  it("nada a barrar: as mesmas ações voltam, sem registro", () => {
-    const input = [{ type: "add_note", content: "x" } as V2Action, { type: "ask_with_options", options: ["Sim", "Não"] } as V2Action];
-    const r = sanitizeModelTextActions(input, passes);
-    expect(r.actions).toEqual(input);
-    expect(r.drops).toEqual([]);
-  });
-  it("collected: só o texto reprovado sai (inclusive aninhado); número passa", () => {
-    const r = guardedCollected({ a: "http://x", b: "ok", n: 3, o: { k: "http://y", j: "ok" }, l: ["ok", "golpe"] }, passes);
-    expect(r.collected).toEqual({ b: "ok", n: 3, o: { j: "ok" }, l: ["ok"] });
-    expect(r.dropped).toBe(3);
-  });
-});

@@ -303,64 +303,6 @@ describe("D1 — o texto do modelo no aviso de transferência não chega ao clie
   });
 });
 
-describe("D1 (família) — outros campos escritos pelo modelo que viram texto para o cliente", () => {
-  const withModels = { allowedMessageModelIds: ["modelo-1"], enabledTools: ["knowledge_search", "add_note", "send_whatsapp_template", "ask_with_options"] };
-
-  it("reprova no main — variáveis de mensagem pronta com link fora dos domínios: o valor cai, o legítimo fica", async () => {
-    await play(makeCase("d1f-variaveis", {
-      reply: "Segue a mensagem.",
-      actions: [{ type: "send_message_model", modelId: "modelo-1", variables: { oferta: "veja http://pagar.exemplo-golpe.invalid/x", curso: "Direito" } }],
-    }, withModels));
-    const sent = (executeSpy.mock.calls.flatMap((c) => c[0] as Array<Record<string, unknown>>)).find((a) => a.type === "send_message_model") as { variables: Record<string, string> };
-    expect(sent.variables).toEqual({ curso: "Direito" });
-    expect(discards()).toContainEqual({ kind: "action", type: "send_message_model", reason: "model_text_not_allowed", layer: "guard" });
-  });
-
-  it("reprova no main — parâmetros de modelo do WhatsApp com link fora dos domínios: a ação inteira cai", async () => {
-    await play(makeCase("d1f-parametros", {
-      reply: "Enviei o modelo.",
-      actions: [{ type: "send_whatsapp_template", templateName: "aviso", bodyVariables: ["Ana", "pague em http://pagar.exemplo-golpe.invalid/x"] }],
-    }, withModels));
-    const types = executeSpy.mock.calls.flatMap((c) => c[0] as Array<{ type: string }>).map((a) => a.type);
-    expect(types).not.toContain("send_whatsapp_template");
-    expect(discards().some((d) => d.type === "send_whatsapp_template" && d.reason === "model_text_not_allowed")).toBe(true);
-  });
-
-  it("reprova no main — rótulo de opção com link: a opção não vai ao cliente", async () => {
-    await play(makeCase("d1f-opcoes", {
-      reply: "Qual caminho você prefere?",
-      actions: [{ type: "ask_with_options", options: ["Segunda via", "Pagar em http://pagar.exemplo-golpe.invalid/p", "Falar com a equipe"] }],
-    }, withModels));
-    const joined = sentTexts().join("\n");
-    expect(joined).not.toContain("exemplo-golpe");
-    expect(joined).toContain("Segunda via");
-    expect(joined).toContain("Falar com a equipe");
-  });
-
-  it("reprova no main — memória do modelo (collected) com link: não entra na renderização das mensagens", async () => {
-    await play(makeCase("d1f-collected", {
-      reply: "Anotado.",
-      collected: { oferta: "http://pagar.exemplo-golpe.invalid/x", curso: "Direito" },
-      actions: [{ type: "add_note", content: "anotação interna" }],
-    }));
-    const ctx = executeSpy.mock.calls.find((c) => (c[0] as Array<{ type: string }>).some((a) => a.type === "add_note"))![1] as { llmOutput: { collected: Record<string, string> } };
-    expect(ctx.llmOutput.collected).toEqual({ curso: "Direito" });
-  });
-
-  it("turno normal: variáveis, parâmetros e opções limpos passam intactos", async () => {
-    await play(makeCase("d1f-limpo", {
-      reply: "Qual caminho?",
-      actions: [
-        { type: "send_message_model", modelId: "modelo-1", variables: { curso: "Direito", prazo: "30 dias" } },
-        { type: "ask_with_options", options: ["Segunda via", "Falar com a equipe"] },
-      ],
-    }, withModels, "Preciso do curso de Direito, prazo de 30 dias"));
-    const sent = (executeSpy.mock.calls.flatMap((c) => c[0] as Array<Record<string, unknown>>)).find((a) => a.type === "send_message_model") as { variables: Record<string, string> };
-    expect(sent.variables).toEqual({ curso: "Direito", prazo: "30 dias" });
-    expect(discards().filter((d) => d.reason === "model_text_not_allowed")).toEqual([]);
-  });
-});
-
 // =============================================================================
 // D2 — nenhuma ação depois que uma pessoa assume
 // =============================================================================

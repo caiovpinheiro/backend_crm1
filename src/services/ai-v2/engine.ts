@@ -52,7 +52,7 @@ import { announcesTransfer, answersBeforeHandoff, applyNoSourceGuard, conditiona
 import { NONSENSE_LIMIT_REASON } from "./limits";
 import { applyV2Tabulation } from "./tabulation";
 import { withoutChoiceQuestionAfterSteps, applyReplyEnding, asksClient, classifyReply, effectiveReplyEnding, isGreetingOnlyReply, replyEndingButtons, replyEndingPhrases, withoutReplyEndings } from "./reply-ending";
-import { canonSource, hasSearchableQuestion, isNearDuplicateReply, knowledgeChunkTexts, lookupResultTexts, repeatFallback, unsupportedFacts, unsupportedFigures } from "./ground-reply";
+import { hasSearchableQuestion, isNearDuplicateReply, knowledgeChunkTexts, lookupResultTexts, repeatFallback } from "./ground-reply";
 import { isAutomatedBusinessReply, productCardSlot, promisesConfirmation, splitReplyBubbles, withoutRepeatedQuestion } from "./conversation-profile";
 import { voiceModelInfo } from "./voice-provider";
 import { loadPriorV2Summary, summaryEnabled, updateRunningSummary, writeV2Summary, SUMMARY_MESSAGE_TYPE } from "./summary";
@@ -71,7 +71,6 @@ import {
   waitChoiceOf, waitChoiceReply, waitOfferFresh, waitOfferNote, writeWaitNote,
 } from "./wait-estimate";
 import { destinationFromModelChecked, handoffRoutingOptions, handoffSummaryReason } from "./handoff-options";
-import { guardedCollected, sanitizeModelTextActions } from "./model-text-guard";
 import { ownershipLossText, readConversationOwnership, readConversationStillUnclaimed, type OwnershipCheck, type OwnershipLoss } from "./ownership-gate";
 import { loadWebchatAiContextBlock } from "@/lib/webchat/ai-context";
 import { formatCampaignDispatchBlock, hydrateOutboundTemplateContent, loadLastCampaignDispatchContext } from "@/services/ai/campaign-context";
@@ -1082,8 +1081,6 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   let lastAgentMessage: string | null = null;
   let historyLength = 0;
   let clientHistory: string[] = [];
-  // Fontes de fato da resposta (llm.ts), as mesmas dos textos do modelo fora dela.
-  let groundingSources: string[] = [];
   let conversationHistory: string[] = [];
   let versionId: string | undefined = stateRow?.versionId ?? agent.versionId ?? undefined;
   // Clique numa opção da pergunta que o agente acabou de mandar é resposta,
@@ -2591,7 +2588,6 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       lastAgentMessage = llmResult.lastAgentMessage ?? null;
       historyLength = llmResult.historyLength ?? 0;
       clientHistory = llmResult.clientTexts ?? [];
-      groundingSources = llmResult.groundingSources ?? [];
       conversationHistory = llmResult.conversationTexts ?? [];
     }
   }
@@ -2906,54 +2902,13 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     noteV2Fact("handoffCause", "guard", { keepFirst: true });
   }
 
-  // Texto do modelo que chega ao cliente fora da resposta (variáveis de mensagem
-  // pronta, parâmetros de modelo do WhatsApp, rótulos de opção, memória usada para
-  // renderizar): passa pela MESMA guarda de saída da resposta. O que ela alteraria
-  // não sai "limpo": o valor cai e o motivo vai para o registro de decisão (D1).
-  const fragmentClientTexts = [input.userMessage, ...clientHistory];
-  // Mesmas fontes de fato da resposta (llm.ts: base lida, calendário, horário, data de hoje,
-  // avisos, cartões de produto), mais as que só o motor conhece. A mensagem e o histórico do
-  // cliente NÃO entram aqui: texto dele não vira afirmação da empresa (preço, percentual, promessa).
-  const fragmentSources = [
-    ...groundingSources,
-    ...knowledgeChunkTexts(toolCalls),
-    ...lookupResultTexts(toolCalls),
-    ...chosenModelTexts,
-    ...config.globalRules,
-    config.tone ?? "",
-    ...config.variables.map((v) => `${v.key}: ${v.value}`),
-    JSON.stringify([context.contact, context.selectedDeal, context.citableContact ?? null, context.citableDeal ?? null]),
-  ].map(canonSource);
-  const passesOutputGuard = (text: string): boolean => {
-    if (!text.trim()) return true;
-    const g = guardV2Output(text, config.allowedDomains, guardContext, systemMessage(config, "returnPromiseHandoff"));
-    if (g.text !== text || g.warnings.length > 0 || g.forceHandoff) return false;
-    // Conferência de fatos sem chamada ao modelo. Valor e percentual só valem com fonte da
-    // empresa (cliente que escreve "R$ 30" não cria preço). Data, telefone e e-mail que o
-    // próprio cliente disse (mensagem atual ou histórico dele) valem: é dado dele. Prazo segue
-    // a regra da resposta (número que o cliente escreveu). Sem número/fato, nada a conferir.
-    return unsupportedFigures(text, fragmentSources, []).length === 0 && unsupportedFacts(text, fragmentSources, fragmentClientTexts, { clientData: true }).length === 0;
-  };
-  const textGuard = sanitizeModelTextActions(allowedActions, passesOutputGuard);
-  if (textGuard.drops.length > 0) {
-    allowedActions.splice(0, allowedActions.length, ...textGuard.actions);
-    for (const d of textGuard.drops) noteDecisionDiscard({ kind: "action", type: d.type, reason: "model_text_not_allowed", layer: "guard" });
-    for (const a of textGuard.discarded) discardedActions.push(a);
-    traceStep("guarda", `Texto do modelo fora da resposta barrado pela guarda de saída: ${textGuard.drops.map((d) => `${d.type}.${d.field}`).join(", ")}`);
-  }
-  const safeCollected = guardedCollected(llmOutput.collected, passesOutputGuard);
-  if (safeCollected.dropped > 0) {
-    noteDecisionDiscard({ kind: "action", type: "set_variable", reason: "model_text_not_allowed", layer: "guard" });
-    traceStep("guarda", `Memória do modelo com texto barrado pela guarda de saída (${safeCollected.dropped}) não entra nas mensagens`);
-  }
-
   // Registro de decisão (E1.4): desfecho e ações deste caminho fixados aqui,
   // depois da política e das guardas e antes de executar.
   noteDecisionMoment(allowedActions.map((a) => a.type));
 
   // Executa ações
   const actionCtx = { ...buildActionCtx(resolved!.userId, resolved!.agentConfigId, orgId, config, loadedContext, input, contactId, mapV2AutonomyToPrisma(config.autonomyMode), (v) => { counters.surveyPending = v; }), ownershipGate: ownershipActionGate };
-  actionCtx.llmOutput = safeCollected.dropped > 0 ? { ...llmOutput, collected: safeCollected.collected as typeof llmOutput.collected } : llmOutput;
+  actionCtx.llmOutput = llmOutput;
   // Ações que mandam mensagem ao cliente saem DEPOIS da reply (a reply
   // apresenta, a mensagem pronta/produto/modelo vem em seguida). As demais
   // (tag, campo, nota…) rodam agora.
@@ -4018,8 +3973,6 @@ async function callLLMWithTheme(
   historyLength?: number;
   /** O que o cliente escreveu antes nesta conversa (para a guarda de saída). */
   clientTexts?: string[];
-  /** Fontes de fato da resposta (sem mensagem do cliente). */
-  groundingSources?: string[];
   /** Todas as mensagens da conversa (cliente e agente) que foram ao modelo. */
   conversationTexts?: string[];
 }> {
@@ -4114,7 +4067,6 @@ async function callLLMWithTheme(
       lastAgentMessage: [...previousMessages].reverse().find((m) => m.role === "assistant")?.content ?? null,
       historyLength: previousMessages.length,
       clientTexts: previousMessages.filter((m) => m.role === "user").map((m) => m.content),
-      groundingSources: (result as { groundingSources?: string[] }).groundingSources,
       conversationTexts: previousMessages.map((m) => m.content),
     };
   } catch (err) {

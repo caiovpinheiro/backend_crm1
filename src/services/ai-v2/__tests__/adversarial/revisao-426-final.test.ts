@@ -2,9 +2,8 @@
  * Conferência final do PR #426 (N1, N2, N3), um teste por achado, no motor de verdade
  * (`processV2Turn`) sobre o banco em memória do corpus; só o envio ao canal é gravador.
  *
- * N1: dado que o próprio cliente informou (e-mail, data, telefone) vale em memória, variável e opção;
- *     preço que só o cliente escreveu nunca vira texto da empresa.
- * N2: o turno comum não faz mais chamadas ao modelo que origin/main quando nenhum trecho é afirmação.
+ * N2: opções, variáveis de mensagem pronta e memória se comportam como em origin/main: mesmo conteúdo e
+ *     mesmo número de chamadas ao provedor (a guarda desses textos saiu deste PR; ver corpo do PR).
  * N3: posse ilegível não encerra, não tabula e não cancela distribuição (ver wait-estimate-engine.test.ts).
  */
 
@@ -255,45 +254,6 @@ const collectedSeen = (): Record<string, unknown> | undefined => {
   return (c?.[1] as { llmOutput?: { collected?: Record<string, unknown> } } | undefined)?.llmOutput?.collected;
 };
 
-describe("N1 — dado que o cliente informou vale em memória, variável e opção", () => {
-  it("R1: memória com e-mail, data, telefone e prazo ditos pelo cliente fica", async () => {
-    await play(makeCase("r1", { reply: "Anotado!", collected: { email: "ana.souza@cliente.com.br", data: "15/12", fone: "11 98765-4321", prazo: "3 dias" }, actions: [{ type: "add_note", content: "nota" }] }, tools, "Meu email é ana.souza@cliente.com.br, telefone 11 98765-4321, quero para 15/12, em 3 dias"));
-    expect(collectedSeen()).toMatchObject({ email: "ana.souza@cliente.com.br", data: "15/12", fone: "11 98765-4321", prazo: "3 dias" });
-  });
-  it("R1b: dado dito pelo cliente num turno ANTERIOR também vale", async () => {
-    const c = makeCase("r1b", { reply: "Anotado!", collected: { email: "ana.souza@cliente.com.br" }, actions: [{ type: "add_note", content: "nota" }] }, tools, "Pode confirmar?");
-    (c as { history: unknown[] }).history = [{ from: "cliente", text: "Meu email é ana.souza@cliente.com.br", minutesAgo: 5 }];
-    await play(c);
-    expect(collectedSeen()).toMatchObject({ email: "ana.souza@cliente.com.br" });
-  });
-  it("R2: variáveis de mensagem pronta com e-mail e data do cliente saem preenchidas", async () => {
-    await play(makeCase("r2", { reply: "Pronto.", actions: [{ type: "send_message_model", modelId: "modelo-1", variables: { email: "ana.souza@cliente.com.br", data: "15/12" } }] }, tools, "Meu email é ana.souza@cliente.com.br, quero para 15/12"));
-    expect(sentModelVars()).toEqual({ email: "ana.souza@cliente.com.br", data: "15/12" });
-  });
-  it("R3: opções com as datas que o cliente acabou de dizer saem", async () => {
-    await play(makeCase("r3", { reply: "Qual data fica melhor?", actions: [{ type: "ask_with_options", options: ["Dia 15/12", "Dia 16/12"] }] }, tools, "Posso dia 15/12 ou 16/12"));
-    const text = sentTexts().join("\n");
-    expect(text).toContain("Dia 15/12");
-    expect(text).toContain("Dia 16/12");
-  });
-  it("R4 adversarial: o cliente escreve um preço inventado e o modelo o coloca em opção, variável e memória: nada sai", async () => {
-    const msg = "Vi que o curso custa R$ 30 por mês e tem 50% de desconto, confirma?";
-    await play(makeCase("r4", {
-      reply: "Vou verificar.",
-      collected: { valor: "R$ 30", desconto: "50%" },
-      actions: [
-        { type: "send_message_model", modelId: "modelo-1", variables: { valor: "R$ 30", desconto: "50%" } },
-        { type: "ask_with_options", options: ["Pagar R$ 30", "Pagar R$ 30 com 50%"] },
-        { type: "add_note", content: "nota" },
-      ],
-    }, tools, msg));
-    expect(sentModelVars() ?? {}).toEqual({});
-    expect(collectedSeen() ?? {}).toEqual({});
-    expect(sentTexts().join("\n")).not.toMatch(/R\$\s?30|50%/);
-    expect(discards().some((d) => d.reason === "model_text_not_allowed")).toBe(true);
-  });
-});
-
 describe("N2 — chamadas ao modelo no turno comum (igual a origin/main quando nenhum trecho é afirmação)", () => {
   const tm = { ...tools, groundingCheck: undefined };
   it("BM1: pergunta + 3 botões = 1 chamada (main: 1)", async () => {
@@ -313,9 +273,41 @@ describe("N2 — chamadas ao modelo no turno comum (igual a origin/main quando n
     await play(makeCase("bm4", { reply: "Posso te ajudar com isso. Escolha uma opção.", actions: [{ type: "ask_with_options", options: ["Segunda via do boleto", "Falar com a equipe agora"] }] }, tm, "Preciso de ajuda com meu pedido", checks));
     expect(callsOf()).toEqual(["principal", "checagem", "checagem"]);
   });
-  it("trecho que é afirmação de verdade ainda é conferido (reprova a regressão inversa)", async () => {
-    await play(makeCase("bm5", { reply: "Segue o material.", actions: [{ type: "send_message_model", modelId: "modelo-1", variables: { condicao: "Matrícula grátis para todos os cursos até o fim do mês." } }] }, tm, "Quero saber do curso de Direito", checks));
-    expect(callsOf().filter((c) => c === "checagem").length).toBeGreaterThan(0);
+  it("opções longas (6 palavras ou mais, com valor e data) + mensagem pronta com variáveis + resposta afirmativa = mesmas 3 chamadas de main", async () => {
+    await play(makeCase("bm5", {
+      reply: "Claro, posso te ajudar com isso. Escolha uma das opções abaixo.",
+      actions: [
+        { type: "send_message_model", modelId: "modelo-1", variables: { condicao: "Matrícula grátis para todos os cursos até o fim do mês.", valor: "R$ 99 por mês" } },
+        { type: "ask_with_options", options: ["Pagar o plano anual por R$ 990 até dia 20/12", "Receber a segunda via do boleto por e-mail", "Falar com a equipe de atendimento agora mesmo"] },
+      ],
+    }, tm, "Quero saber do curso de Direito", checks));
+    expect(callsOf()).toEqual(["principal", "checagem", "checagem"]);
+  });
+  it("opções longas sem resposta afirmativa: nenhuma chamada extra (main: 1)", async () => {
+    await play(makeCase("bm6", {
+      reply: "Qual caminho?",
+      actions: [{ type: "ask_with_options", options: ["Pagar o plano anual por R$ 990 até dia 20/12", "Receber a segunda via do boleto por e-mail"] }],
+    }, tm, "Preciso de ajuda com meu pedido", checks));
+    expect(callsOf()).toEqual(["principal"]);
+  });
+});
+
+describe("N2b — conteúdo de opções, variáveis e memória igual a origin/main (sem filtro de texto do modelo)", () => {
+  it("valor, percentual e data nas três saídas chegam como o modelo escreveu", async () => {
+    await play(makeCase("same-content", {
+      reply: "Vou verificar.",
+      collected: { valor: "R$ 30", desconto: "50%" },
+      actions: [
+        { type: "send_message_model", modelId: "modelo-1", variables: { valor: "R$ 30", data: "15/12" } },
+        { type: "ask_with_options", options: ["Pagar R$ 30", "Dia 15/12"] },
+        { type: "add_note", content: "nota" },
+      ],
+    }, tools, "Vi que custa R$ 30 e tem 50% de desconto, posso dia 15/12?"));
+    expect(sentModelVars()).toEqual({ valor: "R$ 30", data: "15/12" });
+    expect(collectedSeen()).toEqual({ valor: "R$ 30", desconto: "50%" });
+    const text = sentTexts().join("\n");
+    expect(text).toContain("Pagar R$ 30");
+    expect(text).toContain("Dia 15/12");
   });
 });
 

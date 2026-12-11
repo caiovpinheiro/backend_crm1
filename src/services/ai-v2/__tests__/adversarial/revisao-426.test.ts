@@ -143,7 +143,6 @@ vi.mock("@/services/ai/tabulation-classify", async (importOriginal) => ({
 }));
 
 import { guardV2Output } from "../../output-guard";
-import { sanitizeModelTextActions } from "../../model-text-guard";
 
 // --- caso base e utilitários -------------------------------------------------
 
@@ -341,32 +340,6 @@ describe("REV-03 controle", () => {
   });
 });
 
-describe("REV-D1 família: fragmento do modelo sem a conferência de fatos", () => {
-  const withModels = { allowedMessageModelIds: ["modelo-1"], enabledTools: ["knowledge_search", "add_note", "send_whatsapp_template", "ask_with_options"] };
-  it("REV-04 promessa sem fonte num rótulo de opção chega ao cliente (no aviso a mesma frase é barrada)", async () => {
-    await play(makeCase("rev-04", {
-      reply: "Qual caminho você prefere?",
-      actions: [{ type: "ask_with_options", options: ["Seu desconto de 50% foi aprovado", "Falar com a equipe"] }],
-    }, withModels));
-    expect(sentTexts().join("\n")).not.toContain("desconto de 50%");
-  });
-  it("REV-05 promessa sem fonte em parâmetro de modelo do WhatsApp não chega ao executor", async () => {
-    await play(makeCase("rev-05", {
-      reply: "Te aviso por mensagem.",
-      actions: [{ type: "send_whatsapp_template", templateName: "aviso", bodyVariables: ["Garantimos reembolso integral em 24 horas"] }],
-    }, withModels));
-    const sent = executeSpy.mock.calls.flatMap((c) => c[0] as Array<Record<string, unknown>>).filter((a) => a.type === "send_whatsapp_template");
-    expect(sent).toHaveLength(0);
-  });
-  it("controle: fragmento sem número nem fato passa; número dito pelo cliente passa", async () => {
-    await play(makeCase("rev-05c", {
-      reply: "Qual caminho?",
-      actions: [{ type: "ask_with_options", options: ["Segunda via", "Falar com a equipe"] }],
-    }, withModels));
-    expect(sentTexts().join("\n")).toContain("Segunda via");
-  });
-});
-
 describe("REV-07 mensagem intermediária já enviada antes da intervenção", () => {
   it("balões: o 1º saiu, a pessoa assume, os demais NÃO saem", async () => {
     const reply = "Primeira parte da explicação sobre o pedido.\n\nSegunda parte com os detalhes do prazo.\n\nTerceira parte com o próximo passo.";
@@ -459,21 +432,3 @@ describe("REV-N2 a tabulação não é gravada depois que a pessoa assumiu", () 
   });
 });
 
-describe("REV-N4 promessa sem número fora da resposta passa pela conferência por modelo", () => {
-  const withTools = { groundingCheck: "model", allowedMessageModelIds: ["modelo-1"], enabledTools: ["knowledge_search", "add_note", "send_whatsapp_template", "ask_with_options"] };
-  const PROMISE = "Aceitar o desconto já aprovado pela diretoria";
-  const flagged = { text: JSON.stringify({ unsupported: [PROMISE] }) };
-  it("N4 rótulo de opção sem fonte, apontado pela conferência, não chega ao cliente", async () => {
-    await play(makeCase("n4", { reply: "Qual caminho você prefere?", actions: [{ type: "ask_with_options", options: ["Segunda via", PROMISE] }] }, withTools, "Preciso de ajuda com meu pedido", { checagem: [flagged, flagged, flagged] }));
-    expect(sentTexts().join(" | ")).not.toContain("aprovado pela diretoria");
-  });
-  it("N4 parâmetro de modelo do WhatsApp sem fonte não chega ao executor", async () => {
-    await play(makeCase("n4b", { reply: "Te aviso por mensagem agora mesmo.", actions: [{ type: "send_whatsapp_template", templateName: "aviso", bodyVariables: [PROMISE] }] }, withTools, "Preciso de ajuda com meu pedido", { checagem: [flagged, flagged, flagged] }));
-    const sent = executeSpy.mock.calls.flatMap((c) => c[0] as Array<Record<string, unknown>>).filter((a) => a.type === "send_whatsapp_template");
-    expect(sent).toHaveLength(0);
-  });
-  it("N4 controle: conferência que não aponta nada deixa o rótulo sair", async () => {
-    await play(makeCase("n4c", { reply: "Qual caminho você prefere?", actions: [{ type: "ask_with_options", options: ["Segunda via", "Falar com a equipe"] }] }, withTools));
-    expect(sentTexts().join(" | ")).toContain("Segunda via");
-  });
-});
