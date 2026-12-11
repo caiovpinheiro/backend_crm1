@@ -132,7 +132,7 @@ describe.skipIf(!ENABLED)("ticket devolvido à equipe no motor de distribuição
   const distribute = async (t: { convId: string; contactId: string }) => {
     const { maybeDistributeNewInboundTicket } = await import("../pending-inbound");
     await asOrg(() =>
-      maybeDistributeNewInboundTicket({ conversationId: t.convId, contactId: t.contactId, assignedToId: null, skipAiFirstAttendance: true }),
+      maybeDistributeNewInboundTicket({ conversationId: t.convId, contactId: t.contactId, assignedToId: null, skipAiFirstAttendance: true, returnToHuman: true }),
     );
   };
 
