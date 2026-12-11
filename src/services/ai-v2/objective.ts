@@ -205,7 +205,7 @@ function evalCondition(c: V2FactCondition, s: FactSnapshot, ctx: FactContext): T
     if (s.readErrors.includes("deal_event")) return unknown("read_error");
     if (!s.dealId || s.deal === null) return missing("no_deal");
     if (!s.dealEvents) return missing("missing_value");
-    const since = ref.since ?? "anchor";
+    const since = ref.since ?? "any";
     const from = since === "any" ? null : since === "row_created" ? ctx.rowCreatedAt : ctx.anchorAt;
     const hit = s.dealEvents.find(
       (e) => e.type === ref.eventType
@@ -258,6 +258,10 @@ export function resolveObjective(objective: V2Objective, s: FactSnapshot, ctx: F
     return { state: "unknown", why: "conflict", sources: uniq([...done.sources, ...pend.sources]) };
   }
   if (done.v === true) return { state: "concluded", sources: done.sources, completionEventId: done.eventId ?? null };
+  // Leitura da conclusão falhou: não dá para afirmar pendência (evita lembrete desatualizado).
+  if (done.v === "unknown" && done.why === "read_error") {
+    return { state: "unknown", why: "read_error", sources: uniq([...done.sources, ...(pend?.sources ?? [])]) };
+  }
   if (pend?.v === true) return { state: "pending", sources: pend.sources };
   if (!pend) {
     if (done.v === false) return { state: "pending", sources: done.sources };

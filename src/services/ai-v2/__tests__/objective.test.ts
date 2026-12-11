@@ -112,6 +112,32 @@ describe("T-RES: resolvedor de fato (3 estados)", () => {
   });
 });
 
+describe("N1/N2: lacunas da contra-revisão", () => {
+  it("N1: leitura da conclusão falhou e pendência verdadeira → desconhecido (não envia)", () => {
+    const o = objective({
+      completionFact: [{ ref: { source: "deal_event", eventType: "prova_concluida", since: "any" }, operator: "occurred", missing: "unknown" }],
+      pendingFact: [{ ref: { source: "deal_tag", tag: "pendente" }, operator: "present", missing: "unknown" }],
+    });
+    const r = resolveObjective(o, snap({ readErrors: ["deal_event"], dealTags: ["pendente"] } as Partial<FactSnapshot>), ctx);
+    expect(r).toMatchObject({ state: "unknown", why: "read_error" });
+    expect(decideObjectiveGate({ now: NOW, heldSince: null, firstPendingAt: null, deadlinePassed: null, sentForObjective: 0, objective: o, fact: r })).toMatchObject({ action: "hold" });
+  });
+
+  it("N2: evento de conclusão anterior à âncora conta por padrão (since = any)", () => {
+    const parsed = validateV2Config({ ...fullAgentPreset(), objectives: [{
+      id: "obj_n2", description: "x",
+      completionFact: { ref: { source: "deal_event", eventType: "prova_concluida" }, operator: "occurred" },
+      followupCondition: {},
+    }] });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const o = parsed.data.objectives![0];
+    const before = new Date(ctx.anchorAt!.getTime() - HOUR).toISOString();
+    const r = resolveObjective(o, snap({ dealEvents: [{ id: "ev1", type: "prova_concluida", createdAt: before, metaKeys: [] }] } as Partial<FactSnapshot>), ctx);
+    expect(r).toMatchObject({ state: "concluded", completionEventId: "ev1" });
+  });
+});
+
 describe("porta do objetivo (T-UNK, T-SHADOW, T-WIN, T-CAP)", () => {
   const base = { now: NOW, heldSince: null, firstPendingAt: new Date(NOW.getTime() - 2 * 24 * HOUR), deadlinePassed: null as boolean | null, sentForObjective: 0 };
   const fact = (state: "pending" | "concluded" | "unknown", why?: "conflict" | "no_deal") => ({ state, sources: ["deal_field"], ...(why ? { why } : {}) });

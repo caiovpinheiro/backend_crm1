@@ -347,8 +347,9 @@ const schedulingSchema = z.object({
 }).optional();
 
 // ─── Objetivo da missão (follow-up orientado a resultado) ───────────────
-// Generaliza o "critério de cumprido" do onboarding (field_filled, stage) para
-// fontes do CRM e liga o resultado ao follow-up (régua, assunto, inatividade).
+// Esquema próprio de objetivo (NÃO reaproveita ainda o completionCriteria do
+// onboarding nem o leitor de context.ts: decisão do dono pendente, ver PR).
+// Liga o resultado ao follow-up (régua, assunto, inatividade).
 // Sem a chave `objectives` nada muda. Nenhum termo de produto aqui.
 
 /** Mesmo formato de id de `decision-record.ts` (só caracteres seguros). */
@@ -371,8 +372,8 @@ const factRefSchema = z.discriminatedUnion("source", [
     source: z.literal("deal_event"),
     eventType: z.string().trim().min(1),
     metaKey: z.string().trim().min(1).optional(),
-    /** A partir de quando o evento conta. */
-    since: z.enum(["anchor", "row_created", "any"]).optional().default("anchor"),
+    /** A partir de quando o evento conta. Padrão "any": conclusão anterior à âncora (última mensagem do agente) também vale. */
+    since: z.enum(["anchor", "row_created", "any"]).optional().default("any"),
   }),
   /** Variável coletada na conversa. */
   z.object({ source: z.literal("collected_variable"), key: z.string().trim().min(1) }),
