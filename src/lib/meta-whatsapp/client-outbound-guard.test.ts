@@ -16,6 +16,7 @@ vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(
 import { MetaWhatsAppClient } from "./client";
 import { __resetOutboundGuardForTests, __setOutboundGuardStoreForTests, createMemoryGuardStore, isOutboundGuardBlockedError } from "@/lib/outbound-guard";
 import { runWithContext } from "@/lib/request-context";
+import { withOutboundGuardScope } from "@/lib/outbound-guard-scope";
 
 const ok = () => new Response(JSON.stringify({ messages: [{ id: "wamid.ok" }] }), { status: 200, headers: { "content-type": "application/json" } });
 const as = <T>(actor: "HUMAN" | "AI", fn: () => Promise<T>) =>
@@ -145,6 +146,47 @@ describe("MetaWhatsAppClient — trava de última milha", () => {
       await expect(send()).rejects.toBeDefined();
       await send();
       expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    const tr = (status: number) => async () => new Response(JSON.stringify({ error: { message: "indisponível", code: 2 } }), { status });
+    const definitive = async () => new Response(JSON.stringify({ error: { message: "número inválido", code: 131026 } }), { status: 400 });
+    const mixedKey = () => as("AI", () => client.sendText("5511666666666", "misto"));
+
+    it("erro misto: 502 e depois ENOTFOUND (pré-envio) mantém a chave", async () => {
+      fetchMock.mockImplementationOnce(tr(502)).mockImplementationOnce(async () => { throw fetchFailed("ENOTFOUND"); });
+      await expect(mixedKey()).rejects.toMatchObject({ name: "MetaGraphNetworkError" });
+      expect((await mixedKey().catch((e) => e)).reason).toBe("duplicate_unconfirmed");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("erro misto: 503 e depois 4xx definitivo mantém a chave", async () => {
+      fetchMock.mockImplementationOnce(tr(503)).mockImplementationOnce(definitive);
+      await expect(mixedKey()).rejects.toBeDefined();
+      expect((await mixedKey().catch((e) => e)).reason).toBe("duplicate_unconfirmed");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("campanha: erro ambíguo libera a chave por padrão (comportamento antigo)", async () => {
+      const camp = () => withOutboundGuardScope({ origin: "campaign" }, () => send());
+      fetchMock.mockImplementationOnce(async () => { throw timeout(); });
+      await expect(camp()).rejects.toBeDefined();
+      await camp();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("campanha com holdCampaignOnAmbiguousError=true: mantém a chave", async () => {
+      h.setting = JSON.stringify({ holdCampaignOnAmbiguousError: true });
+      const camp = () => withOutboundGuardScope({ origin: "campaign" }, () => send());
+      fetchMock.mockImplementationOnce(async () => { throw timeout(); });
+      await expect(camp()).rejects.toBeDefined();
+      expect((await camp().catch((e) => e)).reason).toBe("duplicate_unconfirmed");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("fila meta-outbound (não campanha) segue retendo com a chave de campanha ligada ou desligada", async () => {
+      fetchMock.mockImplementationOnce(async () => { throw timeout(); });
+      await expect(withOutboundGuardScope({ origin: "ai" }, () => send())).rejects.toBeDefined();
+      expect((await send().catch((e) => e)).reason).toBe("duplicate_unconfirmed");
     });
 
     it("disjuntor: retentativas de envio sem confirmação não contam como bloqueio", async () => {

@@ -320,6 +320,9 @@ export function isDefinitiveMetaRejection(err: unknown): boolean {
   return isDefinitiveSendRejection(err, isMetaTransientServiceCode);
 }
 
+/** Reserva da trava + marca de que alguma tentativa do envio foi ambígua. */
+type HeldReservation = { reservation?: OutboundReservation; ambiguous?: boolean };
+
 export class MetaWhatsAppClient {
   constructor(
     private readonly accessToken: string,
@@ -378,13 +381,15 @@ export class MetaWhatsAppClient {
     if (!isGraphMessageSend(path, init)) return this.graphFetchWithRetry<T>(path, init, {});
     // Trava de última milha: a reserva nasce UMA vez por envio (na 1ª tentativa,
     // depois do kill switch) e é liberada se o envio falhar de vez.
-    const held: { reservation?: OutboundReservation } = {};
+    const held: HeldReservation = {};
     try {
       return await this.graphFetchWithRetry<T>(path, init, held);
     } catch (err) {
       // Só rejeição definitiva (4xx) libera a chave; timeout/5xx/conexão caída
-      // mantêm até o TTL (a Meta pode ter entregue). Ver `outbound.guard`.
-      await held.reservation?.fail(isDefinitiveMetaRejection(err));
+      // mantêm até o TTL (a Meta pode ter entregue). Erro misto: QUALQUER
+      // tentativa ambígua (ex.: 502 e depois ENOTFOUND, ou 503 e depois 4xx)
+      // mantém a chave; só libera se nenhuma foi ambígua. Ver `outbound.guard`.
+      await held.reservation?.fail(!held.ambiguous && isDefinitiveMetaRejection(err));
       throw err;
     }
   }
@@ -392,7 +397,7 @@ export class MetaWhatsAppClient {
   private async graphFetchWithRetry<T>(
     path: string,
     init: RequestInit & { maxAttempts?: number },
-    held: { reservation?: OutboundReservation },
+    held: HeldReservation,
   ): Promise<T> {
     const { maxAttempts = graphTransientMaxAttempts(), ...fetchInit } = init;
     const isSend = isGraphMessageSend(path, fetchInit);
@@ -413,6 +418,7 @@ export class MetaWhatsAppClient {
         return await this.graphFetchOnce<T>(path, fetchInit);
       } catch (err) {
         lastErr = err;
+        if (isSend && !isDefinitiveMetaRejection(err)) held.ambiguous = true;
         const transient =
           isMetaGraphError(err) &&
           (isMetaTransientServiceCode(err.code) ||

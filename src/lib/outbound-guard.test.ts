@@ -267,7 +267,7 @@ describe("configuração e emergência", () => {
     await send("org-1", "AI", "5511900000042", "b");
     await expect(send("org-1", "AI", "5511900000042", "c")).rejects.toMatchObject({ reason: "conversation_cap" });
     expect(sent).toHaveLength(2);
-    expect(parseOutboundGuardConfig(null)).toMatchObject({ enabled: true, dupWindowSec: 600, convMax: 6, convWindowSec: 60, proactiveMax: 2, proactiveWindowSec: 600, breakerBlocks: 20, breakerWindowSec: 300, breakerConversations: 10, releaseOnAmbiguousError: false });
+    expect(parseOutboundGuardConfig(null)).toMatchObject({ enabled: true, dupWindowSec: 600, convMax: 6, convWindowSec: 60, proactiveMax: 2, proactiveWindowSec: 600, breakerBlocks: 20, breakerWindowSec: 300, breakerConversations: 10, releaseOnAmbiguousError: false, holdCampaignOnAmbiguousError: false });
     expect(parseOutboundGuardConfig("lixo")).toMatchObject({ enabled: true, convMax: 6 });
     expect(parseOutboundGuardConfig(JSON.stringify({ convMax: -3, enabled: "nao" }))).toMatchObject({ enabled: true, convMax: 6 });
   });

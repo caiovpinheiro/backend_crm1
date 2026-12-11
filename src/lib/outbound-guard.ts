@@ -89,6 +89,14 @@ export type OutboundGuardConfig = {
    * fica até o fim da janela; true = comportamento antigo (libera em qualquer erro).
    */
   releaseOnAmbiguousError: boolean;
+  /**
+   * Campanha (origem `campaign`) FORA da trava em erro ambíguo por padrão: se
+   * `releaseOnAmbiguousError` for false, a campanha ainda se comporta como se
+   * fosse true (libera a chave e reenvia nos códigos transientes, como antes).
+   * true = a campanha também mantém a chave no erro ambíguo. A trava em timeout
+   * segue valendo para a fila meta-outbound (inbox, IA, automação).
+   */
+  holdCampaignOnAmbiguousError: boolean;
 };
 
 export const OUTBOUND_GUARD_DEFAULTS: OutboundGuardConfig = {
@@ -102,10 +110,11 @@ export const OUTBOUND_GUARD_DEFAULTS: OutboundGuardConfig = {
   breakerWindowSec: 300,
   breakerConversations: 10,
   releaseOnAmbiguousError: false,
+  holdCampaignOnAmbiguousError: false,
 };
 
 /** Limites aceitos por campo (fora disso, volta ao padrão do campo). */
-const RANGES: Record<Exclude<keyof OutboundGuardConfig, "enabled" | "releaseOnAmbiguousError">, [number, number]> = {
+const RANGES: Record<Exclude<keyof OutboundGuardConfig, "enabled" | "releaseOnAmbiguousError" | "holdCampaignOnAmbiguousError">, [number, number]> = {
   dupWindowSec: [10, 86_400],
   convMax: [1, 1_000],
   convWindowSec: [5, 3_600],
@@ -134,6 +143,7 @@ export function parseOutboundGuardConfig(raw: string | null | undefined): Outbou
   const o = obj as Record<string, unknown>;
   if (o.enabled === false) cfg.enabled = false;
   if (o.releaseOnAmbiguousError === true) cfg.releaseOnAmbiguousError = true;
+  if (o.holdCampaignOnAmbiguousError === true) cfg.holdCampaignOnAmbiguousError = true;
   for (const [k, [min, max]] of Object.entries(RANGES)) {
     const v = o[k];
     if (typeof v === "number" && Number.isInteger(v) && v >= min && v <= max) {
@@ -535,7 +545,8 @@ export type OutboundReservation = {
    * Envio falhou. `definitive` = o provedor rejeitou sem enviar: libera a chave.
    * Ambíguo (`definitive:false`: timeout, 5xx, conexão caída): mantém a chave até
    * o fim da janela e marca-a como "sem confirmação", salvo
-   * `releaseOnAmbiguousError` da org. Idempotente.
+   * `releaseOnAmbiguousError` da org e da campanha (fora por padrão, ver
+   * `holdCampaignOnAmbiguousError`). Idempotente.
    */
   fail(definitive: boolean): Promise<void>;
 };
@@ -547,7 +558,10 @@ const NOOP_RESERVATION: OutboundReservation = { release: async () => undefined, 
  * Graph) com corpo de erro estruturado, ou falha de conexão anterior ao envio
  * (DNS, recusada, TLS). Ficam de fora e são ambíguos: timeout,
  * conexão caída depois do envio (ECONNRESET), 5xx, 408 e os códigos transientes da Meta (1, 2, 131000,
- * 131016, 133004) que podem vir com 4xx sem garantia de não envio. Duck-typed (sem
+ * 131016, 133004) que podem vir com 4xx sem garantia de não envio. EHOSTUNREACH e
+ * ENETUNREACH (rota/rede inalcançável) também ficam de fora DE PROPÓSITO: podem
+ * surgir no meio de uma conexão já estabelecida, então seguem ambíguos (mantêm a
+ * chave; o custo é uma retentativa retida, nunca uma cópia). Duck-typed (sem
  * importar o cliente da Meta).
  */
 export function isDefinitiveSendRejection(err: unknown, isTransientCode?: (code: number) => boolean): boolean {
@@ -681,6 +695,8 @@ export async function reserveOutbound(input: {
       throw err;
     }
     let settled = false;
+    // Campanha fica fora da trava em erro ambíguo (padrão): age como release.
+    const releaseOnAmbiguous = cfg.releaseOnAmbiguousError || (origin === "campaign" && !cfg.holdCampaignOnAmbiguousError);
     return {
       release: async () => {
         if (settled) return;
@@ -690,7 +706,7 @@ export async function reserveOutbound(input: {
       fail: async (definitive) => {
         if (settled) return;
         settled = true;
-        if (definitive || cfg.releaseOnAmbiguousError) return void (await undo());
+        if (definitive || releaseOnAmbiguous) return void (await undo());
         // Ambíguo: a chave continua até o TTL. Marca "sem confirmação" para a
         // próxima cópia não contar no disjuntor.
         await guardStoreOp("amb_mark", (s) => s.bump(ambiguousKey(dupKey), cfg.dupWindowSec)).catch(() => undefined);
