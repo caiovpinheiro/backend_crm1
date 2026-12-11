@@ -289,12 +289,15 @@ async function queueTookEffect(row: Candidate, organizationId: string): Promise<
  */
 async function queueBlockedReason(row: Candidate, organizationId: string): Promise<string | null> {
   if (!(await canEngineAct(organizationId))) return "engine_off";
-  if ((await getOrgDistributionModeFresh()) === "leads") return "org_leads_mode";
+  // Só o motor padrão ("smart") usa a fila de espera; qualquer outro modo tem distribuição própria.
+  if ((await getOrgDistributionModeFresh()) !== "smart") return "org_other_mode";
   const route = await prismaBase.conversation.findUnique({
     where: { id: row.conversation_id },
     select: { routeMode: true, department: { select: { distributionMode: true } } },
   });
-  if (route?.routeMode === "leads" || route?.department?.distributionMode === "leads") return "conversation_leads_mode";
+  if ((route?.routeMode ?? "smart") !== "smart" || (route?.department?.distributionMode ?? "smart") !== "smart") {
+    return "conversation_other_mode";
+  }
   return null;
 }
 
