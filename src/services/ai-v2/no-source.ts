@@ -386,7 +386,7 @@ export function promisesTeam(text: string): boolean {
   if (!t) return false;
   return (
     /\b(?:vou|irei|vamos|j[áa]\s+vou|posso)\s+(?:te\s+|lhe\s+)?(?:chamar|acionar|encaminhar|transferir|repassar|envolver|direcionar|passar\s+(?:voc[eê]\s+|o\s+caso\s+|isso\s+)?(?:para|pra))(?![\p{L}])/iu.test(t) ||
-    /\b(?:a\s+equipe|o\s+time|o\s+setor|algu[eé]m(?:\s+d[aoe]\s+\p{L}+)?|um\s+(?:atendente|especialista|consultor))\s+(?:j[áa]\s+)?(?:vai|ir[áa]|vem)\s+(?:te\s+|lhe\s+)?(?:atender|responder|chamar|ajudar|retornar|entrar\s+em\s+contato|falar\s+com\s+voc[eê])/iu.test(t) ||
+    /\b(?:a\s+equipe|o\s+time|o\s+setor|algu[eé]m(?:\s+d[aoe]\s+\p{L}+)?|um\s+(?:atendente|especialista))\s+(?:j[áa]\s+)?(?:vai|ir[áa]|vem)\s+(?:te\s+|lhe\s+)?(?:atender|responder|chamar|ajudar|retornar|entrar\s+em\s+contato|falar\s+com\s+voc[eê])/iu.test(t) ||
     /\b(?:a\s+equipe|o\s+time|algu[eé]m(?:\s+d[aoe]\s+\p{L}+)?)\s+(?:j[áa]\s+)?te\s+(?:chama|responde|atende|retorna)(?![\p{L}])/iu.test(t)
   );
 }
