@@ -24,7 +24,7 @@ import {
   denialPayload,
   type ToolCallLimits,
 } from "@/services/ai/tool-governor";
-import { vocabularyOf, foldTerm, termsRegex, displayTerms, categoryOf, categoriesIn } from "@/lib/ai-v2/vocabulary";
+import { vocabularyOf, foldTerm, termsRegex, textHasTerm, displayTerms, categoryOf, categoriesIn } from "@/lib/ai-v2/vocabulary";
 import type { V2Vocabulary } from "@/lib/ai-v2/types";
 import type {
   V2Action,
@@ -187,6 +187,51 @@ export function catalogPriceSentence(product: { name: string; priceFormatted?: s
   const list = String(product.listPriceFormatted ?? "").trim();
   const name = product.name.replace(/[*_~]/g, "").replace(/\s+/g, " ").trim();
   return `${name}: ${list && list !== price ? `de ${list} por ${price}` : price}.`;
+}
+
+/**
+ * A pessoa diz que JÁ concluiu o produto de nome `productName` ("sou formada
+ * em X", "me formei em X", "já fiz X"): o nome casou com o que ela fez, não com
+ * o que quer. Marcadores neutros no código; os do negócio vêm de
+ * `vocabulary.completedMarkers`.
+ */
+export function mentionsCompletedCourse(text: string, productName: string, extraMarkers: string[] = []): boolean {
+  const name = foldName(productName);
+  if (!name || !text) return false;
+  const extra = extraMarkers.map((m) => foldName(m).replace(/ /g, "\\s+")).filter(Boolean);
+  const marker = `(?:formad[ao]\\s+em|sou\\s+formad[ao]|me\\s+formei|conclu\\w*|ja\\s+fiz|graduad[ao]\\s+em${extra.map((m) => `|${m}`).join("")})`;
+  const filler = "(?:(?:em|a|o|na|no|de|do|da)\\s+)*";
+  const re = new RegExp(`(?:^|\\s)${marker}\\s+${filler}${name}(?:\\s|$)`);
+  return re.test(` ${foldName(text)} `);
+}
+
+/** A conversa pede o nível avançado: a mensagem ou o histórico recente citam um termo de `vocabulary.advancedLevelTerms`. */
+export function isAdvancedLevelConversation(advancedTerms: string[], ...texts: Array<string | null | undefined>): boolean {
+  return texts.some((t) => textHasTerm(t, advancedTerms));
+}
+
+/**
+ * O produto é do nível avançado (nível/grau do cadastro ou nome citam um termo
+ * de `advancedLevelTerms`). Sem nível no cadastro e sem pista no nome: null.
+ */
+export function isAdvancedLevelProduct(
+  product: { name: string; course?: { level?: string; degree?: string } | null },
+  advancedTerms: string[],
+): boolean | null {
+  if (textHasTerm(product.name, advancedTerms)) return true;
+  const level = `${product.course?.level ?? ""} ${product.course?.degree ?? ""}`.trim();
+  return level ? textHasTerm(level, advancedTerms) : null;
+}
+
+/** Produto que a pessoa já concluiu, ou fora do nível que a conversa pede: o nome casou por engano. */
+export function productMismatchesIntent(
+  product: { name: string; course?: { level?: string; degree?: string } | null },
+  texts: Array<string | null | undefined>,
+  vocab: Pick<V2Vocabulary, "advancedLevelTerms" | "completedMarkers">,
+): "concluido" | "nivel" | null {
+  if (texts.some((t) => t && mentionsCompletedCourse(t, product.name, vocab.completedMarkers))) return "concluido";
+  if (isAdvancedLevelConversation(vocab.advancedLevelTerms, ...texts) && isAdvancedLevelProduct(product, vocab.advancedLevelTerms) === false) return "nivel";
+  return null;
 }
 
 /** Resposta que foge do valor: o padrão neutro mais os termos de preço do vocabulário. */
@@ -2825,6 +2870,11 @@ export async function callV2LLM(args: {
     const exact = catalogMatches.filter((p) => phrase.includes(` ${foldName(p.name)} `));
     const product = catalogMatches.length === 1 ? catalogMatches[0] : exact.length === 1 ? exact[0] : null;
     if (!product) return;
+    const mismatch = productMismatchesIntent(product, [userMessage, recentHistory], vocab);
+    if (mismatch) {
+      traceStep("catálogo", `Cartão de "${product.name}" não vai: ${mismatch === "concluido" ? "a pessoa disse que já concluiu esse produto" : "a conversa pede outro nível e o produto não é desse nível"}`);
+      return;
+    }
     const o = r.output;
     if (o.handoff || o.concluded || o.outOfScope || o.messageModel?.id) return;
     if ((o.actions ?? []).some((a) => a.type === "send_product")) return;
@@ -2848,6 +2898,11 @@ export async function callV2LLM(args: {
     const pool = catalogMatches?.length ? catalogMatches : historyCatalog ?? [];
     const product = pool.length === 1 && pool[0].priceFormatted ? pool[0] : null;
     if (!product) return;
+    const mismatch = productMismatchesIntent(product, [userMessage, recentHistory], vocab);
+    if (mismatch) {
+      traceStep("verificação", `Preço de "${product.name}" não entra: ${mismatch === "concluido" ? "a pessoa disse que já concluiu esse produto" : "a conversa pede outro nível e o produto não é desse nível"}`);
+      return;
+    }
     const o = r.output;
     // Pergunta que só cita o termo de preço: transferência ou resposta sem
     // valor não são por preço; só o "não tenho o valor" escrito conta.

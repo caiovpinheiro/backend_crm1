@@ -18,6 +18,8 @@ const EMPTY: V2Vocabulary = {
   processSteps: [],
   offerTerms: [],
   offerNameIgnore: [],
+  advancedLevelTerms: [],
+  completedMarkers: [],
 };
 
 const list = (v: unknown): string[] =>
@@ -40,6 +42,8 @@ export function vocabularyOf(config: Pick<V2AgentConfig, "vocabulary"> | null | 
     processSteps: list(v.processSteps),
     offerTerms: list(v.offerTerms),
     offerNameIgnore: list(v.offerNameIgnore),
+    advancedLevelTerms: list(v.advancedLevelTerms),
+    completedMarkers: list(v.completedMarkers),
   };
 }
 
