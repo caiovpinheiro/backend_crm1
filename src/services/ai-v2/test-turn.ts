@@ -5,6 +5,7 @@
  * fonte e o que o cliente receberia ao transferir.
  */
 
+import { stripHistoryMarks } from "./history-origin";
 import { vocabularyOf } from "@/lib/ai-v2/vocabulary";
 import type { V2Action, V2AgentConfig, V2CRMContext, V2Destination, V2Rule, V2Stage } from "@/lib/ai-v2/types";
 import { evaluateV2Rules, isWithinV2BusinessHours, outsideHoursNote } from "./rules";
@@ -961,7 +962,7 @@ export async function simulateV2Turn(
   let voiceText: string | undefined;
   if (!handoff && !closed && nextStage === "active" && voiceConfigured(config) && output.voice === true) {
     // Roteiro falado, com a mesma conferência da produção (mesmos números, sem link).
-    let speech = output.speech?.trim() || "";
+    let speech = stripHistoryMarks(output.speech ?? "").trim();
     if (speech && !speechMatchesReply(speech, reply)) {
       traceStep("voz", "O roteiro falado trazia algo que não está na resposta conferida → o áudio usa a própria resposta");
       speech = "";

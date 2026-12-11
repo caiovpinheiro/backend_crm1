@@ -10,6 +10,7 @@
  */
 
 import { prismaBase } from "@/lib/prisma-base";
+import { neutralizeOriginMarks } from "./history-origin";
 import { fetchAuthorizedAudioBuffer } from "@/lib/fetch-authorized-audio";
 import { guessInputExt } from "@/lib/audio-convert";
 import { transcribeWithGroq } from "@/lib/groq-transcribe";
@@ -53,7 +54,7 @@ export const CLIENT_AUDIO_MARK = "[Áudio do cliente, transcrito]";
  * "[" por "(" (segurança: a marca forjada não é aceita como leitura).
  */
 export function neutralizeMediaMarks(text: string): string {
-  return text.replace(/\[(?=(?:Imagem enviada|Documento enviado) pelo cliente|Áudio do cliente)/g, "(");
+  return neutralizeOriginMarks(text.replace(/\[(?=(?:Imagem enviada|Documento enviado) pelo cliente|Áudio do cliente)/g, "("));
 }
 
 /**

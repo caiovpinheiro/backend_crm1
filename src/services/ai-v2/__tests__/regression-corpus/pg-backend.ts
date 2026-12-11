@@ -44,6 +44,7 @@ export function postgresBackend(db: Db): CorpusBackend & { cleanup(): Promise<vo
     authorType: str(row.authorType, "human"),
     isPrivate: row.isPrivate === true,
     senderName: typeof row.senderName === "string" ? row.senderName : null,
+    aiAgentUserId: typeof row.aiAgentUserId === "string" ? row.aiAgentUserId : null,
     createdAt: dateOr(row.createdAt, new Date()),
   });
 
