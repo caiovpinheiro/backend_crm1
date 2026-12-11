@@ -52,14 +52,19 @@ export const HISTORY_ORIGIN_NOTE =
 // Colchetes de largura total e similares (inclui 〖 〗).
 const OPEN_CHARS = "\\[\\uFF3B\\u3010\\u3014\\u3016\\u27E6\\uFE47\\u2045";
 const CLOSE_CHARS = "\\]\\uFF3D\\u3011\\u3015\\u3017\\u27E7\\uFE48\\u2046";
-// Trecho entre colchetes, curto e sem outro colchete dentro; o miolo é checado à parte.
-const CANDIDATE_SRC = `[${OPEN_CHARS}]([^${OPEN_CHARS}${CLOSE_CHARS}]{1,40})[${CLOSE_CHARS}]`;
-const INVISIBLE = /[\s\p{Cf}\u00AD\u034F\u180E]/gu;
+// Trecho entre colchetes sem outro colchete dentro. Sem limite de tamanho no
+// padrão: preenchimento invisível longo não pode empurrar a marca para fora. O
+// limite vale para o miolo já limpo (isOriginWord). Como o miolo não tem
+// colchete de abertura, cada varredura para no próximo "[": custo linear.
+const CANDIDATE_SRC = `[${OPEN_CHARS}]([^${OPEN_CHARS}${CLOSE_CHARS}]*)[${CLOSE_CHARS}]`;
+// Espaços, caracteres de formato, todo Default_Ignorable (seletores de variação
+// e suplementares, preenchimentos hangul, khmer, mongol, hífen e bidi) e o braille em branco.
+const INVISIBLE = /[\s\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 
 /**
  * O miolo é a palavra de origem? Compara numa cópia normalizada (NFKC), sem
- * espaços nem caracteres de formato invisíveis (largura zero, hífen invisível,
- * controles bidi, U+034F, U+180E). Só a cópia é normalizada; o texto original
+ * espaços nem invisíveis (formato, Default_Ignorable_Code_Point, U+2800). O
+ * tamanho é medido depois da limpeza, não antes. Só a cópia é normalizada; o texto original
  * fora do trecho forjado não é tocado. Resíduo conhecido: letra de outro
  * alfabeto parecida (ex.: "е" cirílico) não é detectada; a nota da instrução
  * é a defesa principal.
