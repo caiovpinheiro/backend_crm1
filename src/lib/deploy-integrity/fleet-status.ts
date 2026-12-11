@@ -4,7 +4,7 @@
  */
 import IORedis from "ioredis";
 
-import { evaluateFleet, type FleetReport } from "./evaluate";
+import { evaluateFleet, type DeployEnv, type FleetReport } from "./evaluate";
 import {
   normalizeGitSha,
   readRuntimeInstances,
@@ -45,6 +45,7 @@ export type FleetStatusResult =
  */
 export async function getFleetStatus(args: {
   expectedParam: string | null;
+  deployEnv?: DeployEnv | null;
   manifest?: DeployManifest;
   redis?: HeartbeatRedis;
   now?: number;
@@ -59,7 +60,7 @@ export async function getFleetStatus(args: {
       const real = redis as unknown as IORedis;
       if (real.status === "wait") await real.connect();
     }
-    instances = await readRuntimeInstances(redis);
+    instances = await readRuntimeInstances(redis, args.now);
   } catch {
     return { ok: false, error: "não consegui ler o sinal de vida no Redis" };
   }
@@ -74,6 +75,7 @@ export async function getFleetStatus(args: {
       instances,
       expectedSha,
       expectedSource,
+      env: args.deployEnv ?? null,
       now: args.now,
     }),
   };

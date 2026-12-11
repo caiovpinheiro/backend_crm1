@@ -8,10 +8,13 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 /**
- * GET /api/health/deploy-integrity[?expected=<sha>]
+ * GET /api/health/deploy-integrity[?expected=<sha>][&env=prod|dev]
  *
  * Versão esperada × versão executada por serviço (manifesto
  * `deploy/services.json` + sinal de vida no Redis). Só leitura.
+ *
+ * `env` limita a cobrança aos serviços obrigatórios daquele ambiente (o DEV
+ * não tem todos os serviços da produção). Sem `env`, cobra o manifesto inteiro.
  *
  * Acesso: `HEALTH_TOKEN` (`X-Health-Token` ou `Authorization: Bearer`, o mesmo
  * do detalhe de /api/health) ou sessão de super-admin. Sem credencial, 401.
@@ -33,7 +36,9 @@ export async function GET(request: Request) {
   // A própria API também declara o sinal de vida (lazy, idempotente).
   startRuntimeHeartbeat();
   const expected = new URL(request.url).searchParams.get("expected");
-  const result = await getFleetStatus({ expectedParam: expected });
+  const envParam = new URL(request.url).searchParams.get("env");
+  const env = envParam === "prod" || envParam === "dev" ? envParam : null;
+  const result = await getFleetStatus({ expectedParam: expected, deployEnv: env });
   if (!result.ok) {
     return NextResponse.json({ error: result.error }, { status: 503, headers: NO_STORE });
   }

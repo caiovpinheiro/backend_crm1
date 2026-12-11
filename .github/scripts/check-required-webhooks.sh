@@ -13,7 +13,7 @@
 #   STRICT      "1" = o step FALHA (exit 1) se faltar gatilho obrigatório.
 #               Qualquer outro valor (padrão) = SÓ RELATA: o erro aparece como
 #               anotação e no resumo, mas o step sai 0 e a publicação segue
-#               exatamente como hoje. Vem de `vars.DEPLOY_STRICT_WEBHOOKS`.
+#               exatamente como hoje. Vem de `vars.DEPLOY_STRICT_WEBHOOKS_DEV` ou `_PROD`.
 #   MANIFEST    caminho do manifesto (padrão deploy/services.json)
 #
 # Só nomes de serviço e de secret aparecem na saída; nenhum valor.
@@ -78,7 +78,7 @@ echo "Gatilhos obrigatórios ($DEPLOY_ENV): $TOTAL no manifesto; sem gatilho: ${
 for name in $MISSING; do
   SECRET=$(jq -r --arg env "$DEPLOY_ENV" --arg n "$name" '.services[] | select(.name == $n) | .[$env].webhookSecret' "$MANIFEST")
   WAVE=$(jq -r --arg n "$name" '.services[] | select(.name == $n) | .wave' "$MANIFEST")
-  echo "::error title=SEM GATILHO ($MODE)::$name ($DEPLOY_ENV) não tem Deploy Hook cadastrado (secret $SECRET). A promoção NÃO atualiza esse serviço: ele segue na imagem do último Deploy manual. Reiniciar não troca a imagem; só o Deploy no Easypanel."
+  echo "::error title=SEM GATILHO ($MODE)::$name ($DEPLOY_ENV) não tem Deploy Hook cadastrado (secret $SECRET). A promoção NÃO atualiza esse serviço: ele segue na imagem do último Deploy manual. Hipótese a confirmar na tela: Reiniciar não troca a imagem; o Deploy no Easypanel troca."
   echo "- **SEM GATILHO:** \`$name\` (secret \`$SECRET\`, onda $WAVE). A publicação não o atualiza." >> "$SUMMARY"
 done
 for name in $UNKNOWN; do
@@ -87,7 +87,7 @@ for name in $UNKNOWN; do
 done
 
 if [ "$STRICT" = "1" ] && { [ -n "$MISSING" ] || [ -n "$UNKNOWN" ]; }; then
-  echo "::error title=Publicação bloqueada::DEPLOY_STRICT_WEBHOOKS=1 e há serviço obrigatório sem gatilho. Nada foi reapontado nem reimplantado."
+  echo "::error title=Publicação bloqueada::DEPLOY_STRICT_WEBHOOKS_(DEV|PROD)=1 e há serviço obrigatório sem gatilho. Nada foi reapontado nem reimplantado."
   exit 1
 fi
 exit 0

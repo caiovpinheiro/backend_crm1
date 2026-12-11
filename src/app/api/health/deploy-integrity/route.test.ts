@@ -26,8 +26,17 @@ vi.mock("ioredis", () => ({
     del() {
       return Promise.resolve(1);
     }
-    scan() {
-      return Promise.resolve(["0", mocks.instances.map((_, i) => `deploy-integrity:hb:k${i}`)]);
+    zadd() {
+      return Promise.resolve(1);
+    }
+    zrem() {
+      return Promise.resolve(1);
+    }
+    zremrangebyscore() {
+      return Promise.resolve(0);
+    }
+    zrangebyscore() {
+      return Promise.resolve(mocks.instances.map((_, i) => `deploy-integrity:hb:k${i}`));
     }
     mget() {
       return Promise.resolve(mocks.instances.map((v) => JSON.stringify(v)));
@@ -90,6 +99,20 @@ describe("GET /api/health/deploy-integrity", () => {
     expect(byName["worker-leads"]).toBe("SEM_SINAL");
     // serviços do manifesto aparecem mesmo sem nenhum sinal
     expect(body.services.length).toBe(11);
+  });
+
+  it("env=dev cobra só os serviços obrigatórios do DEV", async () => {
+    mocks.instances = [live("api", SHA)];
+    const res = await GET(req({ "x-health-token": "token-de-teste" }, `?expected=${SHA}&env=dev`));
+    const body = await res.json();
+    expect(body.env).toBe("dev");
+    const names = body.services.map((s: { name: string }) => s.name);
+    expect(names).not.toContain("api-public");
+    expect(names).not.toContain("worker-distribution");
+    expect(names).not.toContain("crm-mcp");
+    expect(names).toContain("worker-campaigns");
+    const prod = await (await GET(req({ "x-health-token": "token-de-teste" }, `?expected=${SHA}&env=prod`))).json();
+    expect(prod.services.length).toBe(11);
   });
 
   it("sem ?expected usa o SHA da própria API e diz isso", async () => {

@@ -121,3 +121,22 @@ describe("evaluateFleet", () => {
     ]);
   });
 });
+
+describe("ambiente", () => {
+  it("env=dev não cobra serviço opcional no DEV (sem falso SEM_SINAL)", () => {
+    const m: DeployManifest = {
+      ...manifest,
+      services: manifest.services.map((s) =>
+        s.name === "worker-distribution" ? { ...s, dev: { ...s.dev, required: false } } : s,
+      ),
+    };
+    const args = { manifest: m, instances: [inst("api", NEW), inst("worker-campaigns", NEW)], expectedSha: NEW, expectedSource: "param" as const, now: NOW };
+    const dev = evaluateFleet({ ...args, env: "dev" });
+    expect(dev.env).toBe("dev");
+    expect(dev.services.map((s) => s.name)).not.toContain("worker-distribution");
+    expect(dev.summary.blocking).toBe(0);
+    const prod = evaluateFleet({ ...args, env: "prod" });
+    expect(prod.services.find((s) => s.name === "worker-distribution")?.state).toBe("SEM_SINAL");
+    expect(evaluateFleet(args).env).toBeNull();
+  });
+});

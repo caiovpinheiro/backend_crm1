@@ -51,7 +51,7 @@
       },
       "dev": {
         "webhookSecret": "EASYPANEL_WEBHOOK_DEV_API_PUBLIC",
-        "required": true
+        "required": false
       }
     },
     {
@@ -68,7 +68,7 @@
       },
       "dev": {
         "webhookSecret": "EASYPANEL_WEBHOOK_DEV_MCP",
-        "required": true
+        "required": false
       }
     },
     {
@@ -204,7 +204,7 @@
       },
       "dev": {
         "webhookSecret": "EASYPANEL_WEBHOOK_DEV_WORKER_DISTRIBUTION",
-        "required": true
+        "required": false
       }
     },
     {

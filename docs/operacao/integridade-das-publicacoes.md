@@ -13,7 +13,7 @@ variáveis da seção 7. O que ficou para depois está na seção 8.
 |---|---|---|
 | Manifesto de serviços | `deploy/services.json` | Lista os 11 serviços, o modo, a onda de publicação, as filas, o nome do secret do gatilho (só nome) e se o gatilho é obrigatório. Um teste (`src/lib/deploy-integrity/manifest.test.ts`) quebra se o manifesto divergir do entrypoint, do build dos workers, do compose ou dos dois workflows. |
 | Sinal de vida | `src/lib/deploy-integrity/heartbeat.ts` | No boot e a cada 30 s, cada processo grava no Redis `{modo, SHA do commit, instância, início, último sinal}` com validade de 90 s. No SIGTERM a chave é apagada. Workers: via `installGracefulShutdown`. API, api-public e MCP: no primeiro `/api/health`. `RUNTIME_HEARTBEAT=0` desliga. |
-| Relatório | `GET /api/health/deploy-integrity?expected=<sha>` | Compara, por serviço, o SHA esperado com o SHA de cada instância viva. Acesso: `HEALTH_TOKEN` (mesmo token do detalhe de `/api/health`) ou sessão de super-admin. Sem credencial: 401. Nunca devolve valor de variável de ambiente. |
+| Relatório | `GET /api/health/deploy-integrity?expected=<sha>&env=prod|dev` | Compara, por serviço, o SHA esperado com o SHA de cada instância viva. Acesso: `HEALTH_TOKEN` (mesmo token do detalhe de `/api/health`) ou sessão de super-admin. Sem credencial: 401. Nunca devolve valor de variável de ambiente. |
 | Conferência de gatilhos | `.github/scripts/check-required-webhooks.sh` | Serviço obrigatório sem Deploy Hook vira anotação de erro e linha no resumo do run. |
 | Verificação pós-publicação | `.github/scripts/verify-fleet.sh` | Consulta o relatório até confirmar ou estourar o prazo (600 s, o que cobre a migração da API). |
 
@@ -31,7 +31,7 @@ Estados por serviço:
 | `PARCIAL` | Instâncias vivas em SHAs diferentes: publicação parcial ou atualização interrompida. | Sim |
 | `SEM_SINAL` | Nenhuma instância com sinal nos últimos 90 s: não subiu, travou no boot, ou roda uma imagem antiga que ainda não declara sinal. | Sim |
 | `NAO_VERIFICAVEL` | O manifesto marca que o serviço não declara sinal, ou não há SHA esperado. | Não |
-| `SEM GATILHO` | Vem do workflow, não do relatório: serviço obrigatório sem Deploy Hook. | Só com `DEPLOY_STRICT_WEBHOOKS=1` |
+| `SEM GATILHO` | Vem do workflow, não do relatório: serviço obrigatório sem Deploy Hook. | Só com `DEPLOY_STRICT_WEBHOOKS_DEV=1` / `DEPLOY_STRICT_WEBHOOKS_PROD=1` (uma por ambiente) |
 
 Campos de topo: `ok`, `expectedSha`, `expectedSource` (`param` = o workflow
 informou o commit; `api-self` = a referência é o SHA da própria API, porque
@@ -43,7 +43,7 @@ Consulta manual (precisa do token; não cole o token em canal compartilhado):
 
 ```
 curl -sS -H "X-Health-Token: $HEALTH_TOKEN" \
-  "https://<api>/api/health/deploy-integrity?expected=<sha>" | jq '.services[] | {name, state, detail}'
+  "https://<api>/api/health/deploy-integrity?expected=<sha>&env=prod" | jq '.services[] | {name, state, detail}'
 ```
 
 Um serviço que **não aparece** no Redis aparece mesmo assim no relatório, como
@@ -125,12 +125,13 @@ gatilho (seção 7, item 3).
    então passa na verificação de evidência.
 3. **Serviços sem gatilho** não voltam sozinhos: faça o Deploy manual dos dois
    workers (seção 4), na mesma ordem.
-4. **Confirme.** Com `DEPLOY_VERIFY` ligado, o run usa o SHA do rollback como
+4. **Confirme.** Com `DEPLOY_VERIFY_PROD` ligado, o run usa o SHA do rollback como
    esperado e confere todos os serviços obrigatórios. Sem ele: `GIT_SHA=` no log
    de boot de cada um dos 11 serviços e `/api/app-revision` do frontend.
    Atenção: se o SHA de rollback é anterior a este mecanismo, a API antiga não
    tem o endpoint e a verificação acusa "ainda não tem o endpoint (404)". Nesse
-   caso a confirmação é manual, pelo log.
+   caso a confirmação é manual, pelo log. Com `DEPLOY_VERIFY_PROD=enforce` esse
+   run fica **vermelho** mesmo com o rollback correto; com `report` só anota.
 5. **O que não volta sozinho:**
    - migrações (ficam; as recentes são aditivas, e o código antigo funciona com
      o esquema novo; o contrário não);
@@ -173,18 +174,21 @@ revisado ou integrado: sem as variáveis, a publicação continua idêntica.
    - `EASYPANEL_WEBHOOK_DO_WORKER_CAMPAIGNS`
    - `EASYPANEL_WEBHOOK_DO_WORKER_DISTRIBUTION`
    - `EASYPANEL_WEBHOOK_DEV_WORKER_CAMPAIGNS`
-   - `EASYPANEL_WEBHOOK_DEV_WORKER_DISTRIBUTION`
-   - `EASYPANEL_WEBHOOK_DEV_API_PUBLIC`
+   - `EASYPANEL_WEBHOOK_DEV_WORKER_DISTRIBUTION` (opcional no DEV)
+   - `EASYPANEL_WEBHOOK_DEV_API_PUBLIC` (opcional no DEV)
 3. **Ligar a verificação, quando quiser** (variáveis e secrets do repositório):
    - `HEALTH_TOKEN` nas `api` do Easypanel (se faltar) e os secrets
      `PROD_HEALTH_TOKEN` e `DEV_HEALTH_TOKEN` com o mesmo valor, ambiente a
      ambiente;
    - variáveis `DEPLOY_VERIFY_PROD_URL` e `DEPLOY_VERIFY_DEV_URL` (origem da
      API, sem barra final);
-   - variável `DEPLOY_VERIFY=report` (só relata) e, depois de um tempo sem falso
-     alarme, `DEPLOY_VERIFY=enforce` (o run fica vermelho se não confirmar).
+   - variáveis `DEPLOY_VERIFY_DEV` e `DEPLOY_VERIFY_PROD`, **separadas por
+     ambiente**: `report` (só relata) e, depois de um tempo sem falso alarme,
+     `enforce` (o run fica vermelho se não confirmar). Ligue primeiro o DEV;
+     o DEV só é cobrado pelos serviços que existem lá (manifesto, `dev.required`:
+     api-public, worker-distribution e crm-mcp são opcionais no DEV).
 4. **Tornar a falta de gatilho um erro que bloqueia:** variável
-   `DEPLOY_STRICT_WEBHOOKS=1`, só depois de cadastrar os secrets do item 2.
+   `DEPLOY_STRICT_WEBHOOKS_PROD=1` (e `_DEV`), só depois de cadastrar os secrets do item 2.
 5. Conferir que o `EASYPANEL_WEBHOOK_PROD_BAILEYS` é o Deploy Hook do
    worker-baileys da DigitalOcean; decidir o que fazer com
    `EASYPANEL_WEBHOOK_CRM` (sem uso).
@@ -212,3 +216,27 @@ Do desenho (`investigacao_e_desenho.md`):
 - Textos "reinicie" em `promote-production.yml` e `build-and-deploy.yml`
   trocados por "faça Deploy".
 - Correção do job desconhecido tratado como `execute` (decisão do dono).
+
+
+## Notas técnicas do sinal de vida (revisão do PR)
+
+- **Carga:** o sinal de vida vem ligado por padrão no código (uma conexão Redis
+  a mais por processo e uma gravação a cada 30 s). `RUNTIME_HEARTBEAT=0` desliga.
+  Ele não depende de `DEPLOY_VERIFY`.
+- **Índice próprio:** cada sinal também atualiza o ZSET
+  `deploy-integrity:hb-index` (pontuação = último sinal). A leitura consulta só
+  esse índice; não varre o Redis compartilhado (que guarda milhares de chaves de
+  outras funções). Entradas com mais de 1 h saem do índice a cada sinal.
+- **Identidade:** `instanceId = host:pid:<aleatório por boot>`. No contêiner o
+  PID é 1 e o hostname pode se repetir; o sufixo evita que réplicas, ou o
+  contêiner velho e o novo, gravem na mesma chave.
+- **Ambiente:** o relatório recebe `env=prod|dev` e cobra só os serviços com
+  `required` naquele ambiente.
+- **Limite conhecido:** api, api-public e crm-mcp só começam o sinal na primeira
+  chamada a `/api/health` (o healthcheck da imagem). Se o painel trocar o
+  healthcheck, aparecem como `SEM_SINAL`. Iniciar no `instrumentation.ts` não é
+  possível sem importar ioredis ali (o arquivo também vai para o runtime Edge);
+  fica para uma próxima fatia.
+- O sinal prova que o processo está vivo e na versão X, não que consome a fila.
+- A API não apaga a chave no SIGTERM: um `PARCIAL` de até 90 s é esperado; a
+  verificação repete a consulta e absorve.

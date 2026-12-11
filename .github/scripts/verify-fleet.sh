@@ -56,6 +56,8 @@ fi
 command -v jq >/dev/null 2>&1 || { echo "::error title=Verificação de versão ($LABEL)::jq não encontrado."; finish 1; }
 
 URL="${BASE_URL%/}/api/health/deploy-integrity?expected=${EXPECTED_SHA}"
+# Só cobra os serviços obrigatórios deste ambiente (o DEV não tem todos).
+case "$DEPLOY_ENV" in prod|dev) URL="${URL}&env=${DEPLOY_ENV}" ;; esac
 START=$(date +%s)
 BODY=""
 LAST_FAILURE="sem resposta"

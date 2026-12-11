@@ -65,6 +65,7 @@ TOTAL=$(wc -l < "$D/codes" | tr -d ' ')
 TOTAL=$((TOTAL+1))
 I=$N; [ "$I" -ge "$TOTAL" ] && I=$((TOTAL-1))
 echo $((N+1)) > "$D/n"
+echo "$@" >> "$D/args"
 printf '%s' "$(cat "$D/$I.body")"
 printf '\\n%s' "$(sed -n "$((I+1))p" "$D/codes")"
 `,
@@ -136,11 +137,13 @@ describe.skipIf(!hasBash || !hasJq)("check-required-webhooks.sh", () => {
   it("no DEV usa os secrets do DEV", () => {
     const r = runScript(
       "check-required-webhooks.sh",
-      { DEPLOY_ENV: "dev", MANIFEST: "deploy/services.json", SKIPPED: "api-public" },
+      { DEPLOY_ENV: "dev", MANIFEST: "deploy/services.json", SKIPPED: "worker-campaigns api-public" },
       "cw-dev",
     );
     expect(r.status).toBe(0);
-    expect(r.out).toContain("EASYPANEL_WEBHOOK_DEV_API_PUBLIC");
+    expect(r.out).toContain("EASYPANEL_WEBHOOK_DEV_WORKER_CAMPAIGNS");
+    // api-public é opcional no DEV: pulado não é erro
+    expect(r.out).not.toContain("EASYPANEL_WEBHOOK_DEV_API_PUBLIC");
   });
 
   it("serviço fora do manifesto é acusado", () => {
@@ -175,6 +178,14 @@ describe.skipIf(!hasBash || !hasJq)("verify-fleet.sh", () => {
     expect(r.status).toBe(0);
     expect(r.out).not.toContain("::error");
     expect(r.summary).toContain("f4fd2c96");
+  });
+
+  it("consulta o relatório do ambiente (env=) para não cobrar serviço que o DEV não tem", () => {
+    const curl = fakeCurl("vf-env", [{ code: 200, body: okReport }]);
+    runScript("verify-fleet.sh", { ...baseVerifyEnv, DEPLOY_ENV: "dev", CURL: curl }, "vf-env");
+    const args = readFileSync(join(tmp, "vf-env-curl", "args"), "utf8");
+    expect(args).toContain("&env=dev");
+    expect(args).not.toContain("SEGREDO");
   });
 
   it("worker desatualizado: erro visível; exit 1 só no modo exige", () => {

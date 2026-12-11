@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  HEARTBEAT_INDEX_KEY,
   HEARTBEAT_INTERVAL_MS,
   HEARTBEAT_KEY_PREFIX,
   HEARTBEAT_TTL_SEC,
@@ -27,9 +28,26 @@ class FakeRedis implements HeartbeatRedis {
     this.store.delete(key);
     return 1;
   }
-  async scan(_c: string, _m: "MATCH", pattern: string) {
-    const prefix = pattern.replace(/\*$/, "");
-    return ["0", [...this.store.keys()].filter((k) => k.startsWith(prefix))] as [string, string[]];
+  index = new Map<string, number>();
+  scanCalls = 0;
+  async zadd(_k: string, score: number, member: string) {
+    this.index.set(member, score);
+    return 1;
+  }
+  async zrem(_k: string, member: string) {
+    this.index.delete(member);
+    return 1;
+  }
+  async zremrangebyscore(_k: string, _min: string | number, max: string | number) {
+    for (const [m, sc] of this.index) if (sc <= Number(max)) this.index.delete(m);
+    return 0;
+  }
+  async zrangebyscore(_k: string, min: string | number, _max: string | number) {
+    return [...this.index].filter(([, sc]) => sc >= Number(min)).map(([m]) => m);
+  }
+  async scan() {
+    this.scanCalls += 1;
+    return ["0", []] as [string, string[]];
   }
   async mget(...keys: string[]) {
     return keys.map((k) => this.store.get(k)?.value ?? null);
@@ -67,8 +85,10 @@ describe("sinal de vida", () => {
     expect(Date.parse(second.lastSeenAt)).toBeGreaterThan(Date.parse(first.lastSeenAt));
     expect(second.startedAt).toBe(first.startedAt);
 
+    expect(redis.index.has(key)).toBe(true);
     await stopRuntimeHeartbeat();
     expect(redis.store.size).toBe(0);
+    expect(redis.index.size).toBe(0);
   });
 
   it("é idempotente: segunda chamada não cria outro timer nem outra chave", async () => {
@@ -118,10 +138,22 @@ describe("sinal de vida", () => {
       env: { GIT_SHA: SHA, DATABASE_URL: "postgres://u:senha@h/db", REDIS_URL: "redis://:x@h" },
       host: "abc",
       pid: 7,
+      boot: "b00t",
     });
     expect(Object.keys(rec).sort()).toEqual(["appMode", "gitSha", "instanceId", "lastSeenAt", "startedAt"]);
     expect(JSON.stringify(rec)).not.toContain("senha");
-    expect(rec.instanceId).toBe("abc:7");
+    expect(rec.instanceId).toBe("abc:7:b00t");
+  });
+});
+
+describe("identidade da instância", () => {
+  it("dois boots com o mesmo host e PID geram instâncias e chaves distintas", async () => {
+    const mk = () =>
+      buildInstanceRecord({ appMode: "worker-etl", startedAt: new Date(0), now: new Date(0), env: { GIT_SHA: SHA }, host: "worker-etl", pid: 1 });
+    const a = mk();
+    const b = mk();
+    expect(a.instanceId).not.toBe(b.instanceId);
+    expect(a.instanceId.startsWith("worker-etl:1:")).toBe(true);
   });
 });
 
@@ -133,9 +165,28 @@ describe("leitura", () => {
       ttl: 90,
     });
     redis.store.set(`${HEARTBEAT_KEY_PREFIX}api:b`, { value: "{nao é json", ttl: 90 });
+    redis.index.set(`${HEARTBEAT_KEY_PREFIX}api:a`, Date.now());
+    redis.index.set(`${HEARTBEAT_KEY_PREFIX}api:b`, Date.now());
+    redis.index.set(`${HEARTBEAT_KEY_PREFIX}api:expirada`, Date.now());
     const list = await readRuntimeInstances(redis);
     expect(list).toHaveLength(1);
     expect(list[0].gitSha).toBe(SHA);
+  });
+
+  it("acha os 11 serviços com 200 mil outras chaves no Redis, sem varrer", async () => {
+    vi.useRealTimers();
+    const redis = new FakeRedis();
+    for (let i = 0; i < 200_000; i++) redis.store.set(`outbound-guard:${i}`, { value: "1", ttl: 60 });
+    const modes = ["api","api-public","mcp","worker-whatsapp","worker-meta-webhook","worker-automations","worker-leads","worker-etl","worker-baileys","worker-distribution","worker-campaigns"];
+    for (const m of modes) {
+      const k = `${HEARTBEAT_KEY_PREFIX}${m}:h:1:x`;
+      redis.store.set(k, { value: JSON.stringify({ appMode: m, gitSha: SHA, instanceId: "h:1:x", startedAt: "2026-01-01T00:00:00Z", lastSeenAt: "2026-01-01T00:00:10Z" }), ttl: 90 });
+      redis.index.set(k, Date.now());
+    }
+    const list = await readRuntimeInstances(redis);
+    expect(list).toHaveLength(11);
+    expect(redis.scanCalls).toBe(0);
+    expect(HEARTBEAT_INDEX_KEY.startsWith(HEARTBEAT_KEY_PREFIX)).toBe(false);
   });
 
   it("normalizeGitSha rejeita unknown e lixo", () => {

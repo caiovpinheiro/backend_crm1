@@ -4,12 +4,14 @@
  * No boot e a cada 30 s, cada processo grava no Redis uma chave própria com
  * `{appMode, gitSha, instanceId, startedAt, lastSeenAt}` e validade de 90 s.
  * Um processo que morre some do estado "vivo" sozinho (a chave expira); o
- * shutdown gracioso apaga a chave na hora.
+ * shutdown gracioso apaga a chave na hora. Um índice próprio (ZSET) evita varrer
+ * o Redis compartilhado na leitura.
  *
  * Só leitura/escrita aditiva no Redis. Nada de credencial: o registro contém
  * apenas modo, SHA do commit, host e horários. `RUNTIME_HEARTBEAT=0` desliga.
  * Qualquer falha é engolida: o sinal de vida nunca derruba o processo.
  */
+import { randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 
 import IORedis, { type Redis } from "ioredis";
@@ -17,6 +19,16 @@ import IORedis, { type Redis } from "ioredis";
 import { waitForRedisWritable } from "@/lib/redis-ready";
 
 export const HEARTBEAT_KEY_PREFIX = "deploy-integrity:hb:";
+/**
+ * Índice próprio (ZSET: membro = chave do sinal, pontuação = último sinal em
+ * ms). A leitura consulta só este índice; nunca varre o Redis inteiro (que é
+ * compartilhado e guarda milhares de outras chaves).
+ */
+export const HEARTBEAT_INDEX_KEY = "deploy-integrity:hb-index";
+/** Janela lida do índice; quem decide se está vivo é o `evaluateFleet`. */
+export const HEARTBEAT_INDEX_READ_WINDOW_MS = 5 * 60_000;
+/** Entradas mais velhas que isto saem do índice (limpeza a cada sinal). */
+export const HEARTBEAT_INDEX_PRUNE_MS = 60 * 60_000;
 export const HEARTBEAT_INTERVAL_MS = 30_000;
 export const HEARTBEAT_TTL_SEC = 90;
 
@@ -32,13 +44,10 @@ export type RuntimeInstance = {
 export type HeartbeatRedis = {
   set(key: string, value: string, mode: "EX", ttlSec: number): Promise<unknown>;
   del(key: string): Promise<unknown>;
-  scan(
-    cursor: string,
-    match: "MATCH",
-    pattern: string,
-    count: "COUNT",
-    n: number,
-  ): Promise<[string, string[]]>;
+  zadd(key: string, score: number, member: string): Promise<unknown>;
+  zrem(key: string, member: string): Promise<unknown>;
+  zremrangebyscore(key: string, min: string | number, max: string | number): Promise<unknown>;
+  zrangebyscore(key: string, min: string | number, max: string | number): Promise<string[]>;
   mget(...keys: string[]): Promise<(string | null)[]>;
   disconnect?: () => void;
 };
@@ -64,12 +73,17 @@ export function buildInstanceRecord(args: {
   env?: Record<string, string | undefined>;
   host?: string;
   pid?: number;
+  /** Sufixo aleatório por boot (padrão: gerado). */
+  boot?: string;
 }): RuntimeInstance {
   const env = args.env ?? process.env;
   return {
     appMode: args.appMode,
     gitSha: normalizeGitSha(env.GIT_SHA),
-    instanceId: `${args.host ?? hostname()}:${args.pid ?? process.pid}`,
+    // O PID é 1 em todo contêiner e o hostname pode ser igual entre réplicas
+    // (ou entre o contêiner velho e o novo): o sufixo aleatório por boot evita
+    // que duas instâncias gravem na mesma chave.
+    instanceId: `${args.host ?? hostname()}:${args.pid ?? process.pid}:${args.boot ?? randomBytes(4).toString("hex")}`,
     startedAt: args.startedAt.toISOString(),
     lastSeenAt: args.now.toISOString(),
   };
@@ -99,17 +113,20 @@ export function parseInstance(raw: string | null): RuntimeInstance | null {
   }
 }
 
-/** Lê todas as instâncias com sinal de vida válido (chaves não expiradas). */
-export async function readRuntimeInstances(redis: HeartbeatRedis): Promise<RuntimeInstance[]> {
-  const keys: string[] = [];
-  let cursor = "0";
-  let guard = 0;
-  do {
-    const [next, batch] = await redis.scan(cursor, "MATCH", `${HEARTBEAT_KEY_PREFIX}*`, "COUNT", 200);
-    cursor = next;
-    keys.push(...batch);
-    guard += 1;
-  } while (cursor !== "0" && guard < 50);
+/**
+ * Lê as instâncias com sinal de vida recente pelo índice (custo proporcional ao
+ * número de instâncias, não ao tamanho do Redis). Chave expirada vira `null` no
+ * MGET e é ignorada.
+ */
+export async function readRuntimeInstances(
+  redis: HeartbeatRedis,
+  nowMs: number = Date.now(),
+): Promise<RuntimeInstance[]> {
+  const keys = await redis.zrangebyscore(
+    HEARTBEAT_INDEX_KEY,
+    nowMs - HEARTBEAT_INDEX_READ_WINDOW_MS,
+    "+inf",
+  );
   if (keys.length === 0) return [];
   const values = await redis.mget(...keys);
   const out: RuntimeInstance[] = [];
@@ -163,6 +180,9 @@ async function beat(): Promise<void> {
     // até o estado `ready`; espera um pouco no primeiro sinal.
     if (s.ownsRedis) await waitForRedisWritable(s.redis as unknown as Redis, 3_000);
     await s.redis.set(s.key, JSON.stringify(s.record), "EX", HEARTBEAT_TTL_SEC);
+    const nowMs = Date.now();
+    await s.redis.zadd(HEARTBEAT_INDEX_KEY, nowMs, s.key);
+    await s.redis.zremrangebyscore(HEARTBEAT_INDEX_KEY, "-inf", nowMs - HEARTBEAT_INDEX_PRUNE_MS);
   } catch {
     // Redis fora do ar: tenta de novo no próximo ciclo.
   }
@@ -210,6 +230,7 @@ export async function stopRuntimeHeartbeat(): Promise<void> {
   if (s.timer) clearInterval(s.timer);
   try {
     await s.redis.del(s.key);
+    await s.redis.zrem(HEARTBEAT_INDEX_KEY, s.key);
   } catch {
     // a chave expira em 90 s de qualquer forma.
   }

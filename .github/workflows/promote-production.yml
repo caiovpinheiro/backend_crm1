@@ -38,7 +38,7 @@ name: Promote to Production
 #   EASYPANEL_WEBHOOK_PROD_BAILEYS            worker-baileys
 #   WEBHOOK_DEPLOY_MCP                        crm-mcp
 # Verificação pós-publicação (opcional, desligada por padrão): variáveis
-# DEPLOY_VERIFY, DEPLOY_VERIFY_PROD_URL, DEPLOY_STRICT_WEBHOOKS e o secret
+# DEPLOY_VERIFY_PROD, DEPLOY_VERIFY_PROD_URL, DEPLOY_STRICT_WEBHOOKS_PROD e o secret
 # PROD_HEALTH_TOKEN. Ver docs/operacao/integridade-das-publicacoes.md.
 # Os EASYPANEL_WEBHOOK_PROD* restantes apontam para o servidor ANTIGO e não
 # são chamados.
@@ -166,14 +166,14 @@ jobs:
 
       # Serviço OBRIGATÓRIO sem gatilho (manifesto deploy/services.json). Por
       # padrão SÓ RELATA (anotação de erro + resumo, step sai 0, a promoção
-      # segue igual). Com a variável de repositório DEPLOY_STRICT_WEBHOOKS=1
+      # segue igual). Com a variável de repositório DEPLOY_STRICT_WEBHOOKS_PROD=1
       # o step falha ANTES de reapontar as tags.
       - name: Conferir gatilhos obrigatórios (só relata por padrão)
-        continue-on-error: ${{ vars.DEPLOY_STRICT_WEBHOOKS != '1' }}
+        continue-on-error: ${{ vars.DEPLOY_STRICT_WEBHOOKS_PROD != '1' }}
         env:
           DEPLOY_ENV: prod
           SKIPPED: ${{ steps.hooks.outputs.skipped }}
-          STRICT: ${{ vars.DEPLOY_STRICT_WEBHOOKS }}
+          STRICT: ${{ vars.DEPLOY_STRICT_WEBHOOKS_PROD }}
         run: bash .github/scripts/check-required-webhooks.sh
 
       - name: Reapontar latest e digitalocean para o digest (sem rebuild)
@@ -208,18 +208,18 @@ jobs:
         run: bash .github/scripts/easypanel-redeploy.sh
 
       # Versão esperada × executada (GET /api/health/deploy-integrity). DESLIGADO
-      # até o dono criar a variável DEPLOY_VERIFY ("report" = só relata;
+      # até o dono criar a variável DEPLOY_VERIFY_PROD ("report" = só relata;
       # "enforce" = falha o run) e, no ambiente, DEPLOY_VERIFY_PROD_URL e o
       # secret PROD_HEALTH_TOKEN. Sem a variável, este step é pulado.
       - name: Verificar versão em execução (PRODUÇÃO)
-        if: ${{ always() && steps.retag.outcome == 'success' && (vars.DEPLOY_VERIFY == 'report' || vars.DEPLOY_VERIFY == 'enforce') }}
-        continue-on-error: ${{ vars.DEPLOY_VERIFY != 'enforce' }}
+        if: ${{ always() && steps.retag.outcome == 'success' && (vars.DEPLOY_VERIFY_PROD == 'report' || vars.DEPLOY_VERIFY_PROD == 'enforce') }}
+        continue-on-error: ${{ vars.DEPLOY_VERIFY_PROD != 'enforce' }}
         timeout-minutes: 12
         env:
           BASE_URL: ${{ vars.DEPLOY_VERIFY_PROD_URL }}
           HEALTH_TOKEN: ${{ secrets.PROD_HEALTH_TOKEN }}
           EXPECTED_SHA: ${{ steps.sha.outputs.sha }}
-          MODE: ${{ vars.DEPLOY_VERIFY }}
+          MODE: ${{ vars.DEPLOY_VERIFY_PROD }}
           SKIPPED: ${{ steps.hooks.outputs.skipped }}
           DEPLOY_ENV: prod
         run: bash .github/scripts/verify-fleet.sh

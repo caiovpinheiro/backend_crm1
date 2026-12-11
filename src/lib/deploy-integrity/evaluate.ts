@@ -47,7 +47,11 @@ export type ServiceReport = {
   detail: string;
 };
 
+export type DeployEnv = "prod" | "dev";
+
 export type FleetReport = {
+  /** Ambiente avaliado; `null` = todos os serviços do manifesto. */
+  env: DeployEnv | null;
   expectedSha: string | null;
   expectedSource: "param" | "api-self" | "none";
   ok: boolean;
@@ -149,6 +153,8 @@ export function evaluateFleet(args: {
   instances: RuntimeInstance[];
   expectedSha: string | null;
   expectedSource: FleetReport["expectedSource"];
+  /** Só cobra os serviços com `[env].required` (ex.: api-public não existe no DEV). */
+  env?: DeployEnv | null;
   now?: number;
   staleMs?: number;
 }): FleetReport {
@@ -156,7 +162,9 @@ export function evaluateFleet(args: {
   const staleMs = args.staleMs ?? DEFAULT_STALE_MS;
   const live = args.instances.filter((i) => isLive(i, now, staleMs));
   const known = new Set(args.manifest.services.map((s) => s.appMode));
+  const env = args.env ?? null;
   const services = args.manifest.services
+    .filter((svc) => env === null || svc[env].required)
     .map((svc) =>
       evaluateService(
         svc,
@@ -170,6 +178,7 @@ export function evaluateFleet(args: {
     .map((i) => view(i, args.expectedSha));
   const blocking = services.filter((s) => s.blocking).length;
   return {
+    env,
     expectedSha: args.expectedSha,
     expectedSource: args.expectedSource,
     ok: blocking === 0 && args.expectedSha !== null,
