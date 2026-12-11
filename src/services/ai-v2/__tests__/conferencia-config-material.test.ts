@@ -145,12 +145,19 @@ describe("reescrita: só a promessa do próprio agente transfere", () => {
     "Encaminhe o comprovante pelo portal.",
     "O atendente da secretaria confere os documentos.",
     "Vou repassar as informações do curso abaixo.",
+    "Vou te explicar como a equipe pedagógica corrige as atividades.",
+    "Vamos lá: a equipe pedagógica corrige as atividades em até 5 dias úteis.",
+    "Estamos com a equipe pedagógica completa neste semestre.",
+    "Não vou transferir você agora.",
+    "Vou te passar a informação: a equipe corrige em 5 dias.",
   ];
   it("frases descritivas não são promessa (handoff=false, o fato fica)", () => {
     for (const t of descritivas) expect(agentPromisesHandoff(t), t).toBe(false);
   });
   it("compromisso do agente transfere", () => {
-    for (const t of ["Vou chamar a equipe pra você.", "Já acionei o atendente.", "Seu caso já está com a equipe.", "Vou repassar para a secretaria."])
+    for (const t of ["Vou chamar a equipe pra você.", "Já acionei o atendente.", "Seu caso já está com a equipe.", "Vou repassar para a secretaria.",
+      "Vamos encaminhar o seu caso para a equipe.", "Irei transferir você para o atendente.", "Vou te passar para um consultor.",
+      "Vou verificar com a equipe e te retorno.", "Vou chamar um consultor pra você.", "Estou chamando a equipe agora."])
       expect(agentPromisesHandoff(t), t).toBe(true);
   });
   it("repassar só conta com pessoa ou setor", () => {

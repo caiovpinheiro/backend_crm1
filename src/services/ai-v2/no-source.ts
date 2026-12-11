@@ -98,7 +98,7 @@ export function answersBeforeHandoff(reply: string): boolean {
 const TRANSFER_WORD = new RegExp(
   [
     String.raw`\b(?:encaminh\w*|transfer(?:ir|irei|imos|e|o|indo)\b|transfir\w*|repass(?:ar|o|ei|amos|aremos)\s+(?:(?:voc[eê]|te|lhe|o caso|a conversa|o atendimento)\s+)?(?:para|pra|[àa]|ao)\s+(?:a\s+|o\s+)?(?:time|equipe|setor|secretaria|financeiro|comercial|atendimento|atendente|algu[eé]m|coordena\w*|suporte|pessoal|departamento|[áa]rea|respons[áa]vel|especialista|colega)\b)`,
-    String.raw`\b(?:chamar|acionar|envolver|direcionar)\s+(?:(?:voc[eê]|te|lhe)\s+)?(?:para\s+|pra\s+)?(?:algu[eé]m|uma pessoa|um(?:a)? (?:colega|atendente|especialista|respons[áa]vel)|o time|a equipe|o setor|o pessoal|o departamento|a [áa]rea|o suporte|o atendimento)`,
+    String.raw`\b(?:chamar|acionar|envolver|direcionar)\s+(?:(?:voc[eê]|te|lhe)\s+)?(?:para\s+|pra\s+)?(?:algu[eé]m|uma pessoa|um(?:a)? (?:colega|atendente|especialista|respons[áa]vel|consultor(?:a)?)|o time|a equipe|o setor|o pessoal|o departamento|a [áa]rea|o suporte|o atendimento)`,
     String.raw`\bpassar\s+(?:voc[eê]\s+|o caso\s+|o atendimento\s+)?(?:para|pra)\s+(?:o time|a equipe|o setor|o atendimento|algu[eé]m|uma pessoa|um atendente)`,
   ].join("|"),
   "i",
@@ -124,7 +124,7 @@ export function announcesTransfer(reply: string): boolean {
     // de valores e "repassar as informações" não contam).
     /\brepass(?:ar|o|ei|amos|aremos)\s+(?:(?:voc[eê]|te|lhe|o caso|a conversa|o atendimento)\s+)?(?:para|pra|[àa]|ao)\s+(?:a\s+|o\s+)?(?:time|equipe|setor|secretaria|financeiro|comercial|atendimento|atendente|algu[eé]m|coordena\p{L}*|suporte|pessoal|departamento|[áa]rea|respons[áa]vel|especialista|colega)(?![\p{L}])/iu.test(reply) ||
     // "vou chamar o time de X", "já acionei o setor", "chamar alguém" (e não "chamar a atenção").
-    /\b(?:chamar|chamei|chamo|acionar|acionei|aciono|envolver|envolvi|direcionar|direcionei)\s+(?:(?:voc[eê]|te|lhe)\s+)?(?:para\s+|pra\s+)?(?:algu[eé]m|uma pessoa|um(?:a)? (?:colega|atendente|especialista|respons[áa]vel)|o time|a equipe|o setor|o pessoal|o departamento|a [áa]rea|o suporte|o respons[áa]vel|o especialista|o atendimento|o financeiro)(?![\p{L}])/iu.test(reply) ||
+    /\b(?:chamar|chamei|chamo|acionar|acionei|aciono|envolver|envolvi|direcionar|direcionei)\s+(?:(?:voc[eê]|te|lhe)\s+)?(?:para\s+|pra\s+)?(?:algu[eé]m|uma pessoa|um(?:a)? (?:colega|atendente|especialista|respons[áa]vel|consultor(?:a)?)|o time|a equipe|o setor|o pessoal|o departamento|a [áa]rea|o suporte|o respons[áa]vel|o especialista|o consultor|a consultora|o atendimento|o financeiro)(?![\p{L}])/iu.test(reply) ||
     // "vou te passar para o time…" (e não "vou te passar o link").
     /\b(?:vou|irei|vamos|posso)\s+(?:te\s+|lhe\s+)?passar\s+(?:voc[eê]\s+)?(?:para|pra)\b/i.test(reply);
 }
@@ -446,8 +446,19 @@ export function hasHandoffDestination(config: Pick<V2AgentConfig, "handoff">): b
  */
 export function agentPromisesHandoff(sentence: string): boolean {
   const t = sentence.trim();
-  const firstPerson = /\b(?:vou|vamos|irei|iremos|estou|estamos|chamei|acionei|passei|encaminhei|transferi|repassei|avisei|sinalizei|notifiquei)\b|\bj[áa]\s+(?:te\s+|lhe\s+)?(?:chamo|aciono|passo|encaminho|transfiro|repasso|aviso)\b|\bj[áa]\s+est[áa]\s+com\s+(?:a\s+|o\s+)?(?:equipe|time|setor|atendente|secretaria|respons[áa]vel|especialista|algu[eé]m)/iu;
-  if (!firstPerson.test(t)) return false;
-  if (/\bj[áa]\s+est[áa]\s+com\s+(?:a\s+|o\s+)?(?:equipe|time|setor|atendente|secretaria|respons[áa]vel|especialista|algu[eé]m)/iu.test(t) && !/\?\s*$/.test(t)) return true;
-  return promisesTeam(t);
+  const PERSON = String.raw`(?:te\s+|lhe\s+|voc[eê]\s+)?`;
+  const TEAM = String.raw`(?:a\s+|o\s+)?(?:equipe|time|setor|atendente|secretaria|respons[áa]vel|especialista|consultor(?:a)?|algu[eé]m)`;
+  // Negação: "não vou transferir você agora".
+  if (new RegExp(String.raw`\b(?:n[ãa]o|nunca|jamais)\s+(?:${PERSON})?(?:vou|vamos|irei|iremos|estou|estamos|chamei|acionei|passei|encaminhei|transferi|repassei|avisei|sinalizei|notifiquei)\b|\bn[ãa]o\s+est[áa]\s+com\b`, "iu").test(t)) return false;
+  // O verbo de 1ª pessoa é o próprio verbo de passar a conversa (só te/lhe/você
+  // no meio): "vou te explicar como a equipe…" e "estamos com a equipe completa"
+  // não são promessa.
+  const doing = String.raw`(?:chamar(?!\s+(?:a\s+)?aten[çc][ãa]o)|acionar|encaminhar|transferir|repassar|envolver|direcionar|avisar|sinalizar|notificar|passar(?=\s+(?:o caso|a conversa|o atendimento|para|pra|ao|à)(?![\p{L}]))|(?:verificar|ver|checar|consultar|falar)\s+com)`;
+  const future = new RegExp(String.raw`\b(?:vou|vamos|irei|iremos)\s+(?:(?:j[áa]|agora|logo)\s+)?${PERSON}${doing}`, "iu");
+  const gerund = new RegExp(String.raw`\b(?:estou|estamos)\s+${PERSON}(?:chamando|acionando|encaminhando|transferindo|repassando|avisando|passando(?=\s+(?:o caso|a conversa|o atendimento|para|pra|ao|à)(?![\p{L}]))|(?:verificando|vendo|checando|consultando|falando)\s+com)`, "iu");
+  const done = /\b(?:j[áa]\s+)?(?:te\s+|lhe\s+)?(?:chamei|acionei|passei|encaminhei|transferi|repassei|avisei|sinalizei|notifiquei)\b|\bj[áa]\s+(?:te\s+|lhe\s+)?(?:chamo|aciono|passo|encaminho|transfiro|repasso|aviso)\b/iu;
+  const alreadyWith = new RegExp(String.raw`\bj[áa]\s+est[áa]\s+com\s+${TEAM}`, "iu");
+  const commits = future.test(t) || gerund.test(t) || done.test(t);
+  if (alreadyWith.test(t) && !/\?\s*$/.test(t)) return true;
+  return commits && promisesTeam(t);
 }

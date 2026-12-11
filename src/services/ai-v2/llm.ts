@@ -1842,8 +1842,6 @@ export async function callV2LLM(args: {
   const fallbackOutputs = new WeakSet<object>();
   /** Saídas que a conferência reescreveu pelo modelo (reescrita só com o material, nova tentativa). */
   const rewrittenOutputs = new WeakSet<object>();
-  /** Fontes de fato da conferência do turno (para não tirar da reescrita a frase que já é fonte). */
-  let conferredSources: string[] = [];
   const splitSentences = (t: string): string[] => t.split(/(?<=[.!?])\s+|\n+/).map((x) => x.trim()).filter(Boolean);
   /**
    * A conferência trocou a resposta e o texto novo promete a equipe ("vou
@@ -1867,11 +1865,10 @@ export async function callV2LLM(args: {
     const splitWhole = (t: string): string[] => t.split(/(?<=[.!?])\s+/).map((x) => x.trim()).filter(Boolean);
     const known = new Set(configured.flatMap(splitWhole).filter((x) => promisesTeam(x)));
     const sentences = isFallback ? splitWhole(out.reply) : splitSentences(out.reply);
-    // Reescrita: só a frase em que o agente se compromete (1ª pessoa) e que não
-    // está nas fontes conferidas; frase descritiva fica.
-    const norm = (t: string) => t.replace(/\s+/g, " ").trim().toLowerCase();
-    const sourceSentences = new Set(isFallback ? [] : conferredSources.flatMap(splitSentences).map(norm));
-    const isPromise = (x: string) => (isFallback ? known.has(x) : agentPromisesHandoff(x) && !sourceSentences.has(norm(x)));
+    // Reescrita: só a frase em que o agente se compromete (1ª pessoa); frase
+    // descritiva fica. Promessa vinda de regra ou modelo de mensagem também
+    // sai: copiada na reescrita, seria promessa sem chamada (conversa órfã).
+    const isPromise = (x: string) => (isFallback ? known.has(x) : agentPromisesHandoff(x));
     if (!sentences.some(isPromise)) return;
     const v = (peekV2Fact("verification") as Record<string, unknown> | undefined) ?? {};
     if (hasHandoffDestination(args.config)) {
@@ -2350,7 +2347,6 @@ export async function callV2LLM(args: {
     // (termo entre aspas, caminho de menu, nome ligado a fato) o leem.
     const turnReadings = clientDocumentTexts([userMessage]).map(canonSource);
     const factSources = sources.slice(1 + previousMessages.length);
-    conferredSources = factSources;
     const readingSources = [...factSources, ...turnReadings];
     const clientTexts = [userMessage, ...previousMessages.filter((m) => m.role === "user").map((m) => m.content)];
     // Valores que o cliente informou sobre a própria situação ("a cobrança
