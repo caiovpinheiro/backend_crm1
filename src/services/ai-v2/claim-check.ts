@@ -186,6 +186,7 @@ NÃO liste:
 - dizer o que o atendente vai fazer agora ou em seguida ("vou te orientar", "vou te enviar o passo a passo", "segue o material"): é intenção, não fato — só é afirmação se trouxer regra, valor, prazo ou canal que as fontes não dizem;
 - frase vaga sem dado concreto ("pode levar um tempo", "depende do caso", "varia conforme a solicitação", "fica confuso"): sem número, data, nome, canal ou condição definida, o cliente não tem o que usar como verdade.
 - opinião, elogio ou validação da escolha do cliente sem dado concreto ("é uma ótima escolha", "é uma opção bacana pra quem gosta de lidar com pessoas", "faz total sentido comparar"): é jeito de conversar, não fato — só é afirmação se trouxer característica verificável (duração, preço, garantia, prazo, resultado prometido);
+- aceite e conselho genérico sem dado concreto ("Claro", "sem pressa", "vale olhar com calma", "vale conferir com a sua empresa se ela paga"): é jeito de conversar com quem vai pensar, adiar ou consultar alguém, não fato sobre a empresa. Só é afirmação se trouxer número, data, preço, regra, nome de produto ou promessa;
 - o que o atendente consegue fazer nesta conversa ("consigo explicar de outro jeito", "posso falar mais simples", "te mando por áudio", "te mandei aqui embaixo"): é sobre a própria conversa, não sobre a empresa.
 
 O que o atendente já disse antes na conversa não é fonte: repetir uma afirmação anterior só está sustentado se as fontes a sustentam.
@@ -535,6 +536,14 @@ export function notAFactClaim(claim: string, extraVerifiable: string[] = []): bo
   // explicar de outro jeito"): sem número nem link, não afirma nada da empresa.
   if (!/\d|https?:\/\//.test(c) && /\b(?:te |lhe )?(?:mandei|enviei|mando|envio)\b.*\b(?:aqui embaixo|aqui em baixo|abaixo|aqui)\b|\b(?:vou|irei|posso|ja) (?:te |lhe )?(?:mandar|enviar|passar) (?:o |a |os |as )?(?:formulario|cartao|card|material|link|detalhes|informacoes|audio)\b/.test(c)) return true;
   if (!verifiable && !/\d/.test(c) && c.split(/\s+/).length <= 20 && /^(?:consigo|posso|claro|sim)\b/.test(c) && /\b(?:explicar|falar|mandar|responder|ajudar|conversar|deixar)\b/.test(c) && !/\b(?:garant|prometo|desconto|gratis|isent|prazo)\w*/.test(c)) return true;
+  // Aceite e conselho genérico a quem vai pensar/adiar/consultar ("Claro",
+  // "sem pressa", "vale olhar com calma", "vale conferir se a empresa paga"):
+  // sem dado concreto (número, link, nome próprio, termo verificável) não é
+  // afirmação da empresa. Cortar isso zerava a resposta e caía no fallback.
+  if (!verifiable && !/\d|https?:\/\/|@/.test(c) && c.split(/\s+/).length <= 14
+    && !/\bnao (?:temos|tem|ha|oferecemos|existe|e possivel|da|pode|podemos)\b/.test(c)
+    && !claim.trim().split(/\s+/).slice(1).some((w) => /^[*"“(]?\p{Lu}/u.test(w))
+    && /^(?:(?:claro|certo|ok|beleza|combinado|tranquilo|perfeito|entendido|sem problemas?|tudo bem|sim)[\s,.!]*)+$|\bsem pressa\b|\bno seu tempo\b|\bcom calma\b|\bvale (?:muito )?(?:olhar|conferir|ver|pensar|analisar|comparar|verificar|checar|avaliar|consultar|conversar|considerar|calcular|perguntar)\b/.test(c)) return true;
   // Validação da escolha sem característica verificável ("é uma ótima escolha").
   if (!verifiable && !/\d/.test(c) && c.split(/\s+/).length <= 25 && /\b(?:otima|boa|excelente|bela|bacana|legal|linda) (?:escolha|opcao|area|decisao)\b|\b(?:faz (?:todo|total) sentido|e normal|e natural) (?:comparar|pensar|querer)\b/.test(c)) return true;
   return isVagueClaim(claim);
