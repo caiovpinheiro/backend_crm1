@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { getLogger } from "@/lib/logger";
 import { fireTrigger } from "@/services/automation-triggers";
+import { consumeProductCouponsOnSend } from "@/services/product-coupons";
 
 const log = getLogger("product-sent-trigger");
 
@@ -37,6 +38,17 @@ export async function markMessageProductSent(opts: {
       select: { channelId: true },
     });
     const channelId = marked?.channelId ?? null;
+
+    // Produto enviado = cupons do produto usados uma vez (só os LIMITED com
+    // saldo). Falha aqui não impede o gatilho `product_sent`.
+    try {
+      await consumeProductCouponsOnSend(product.id);
+    } catch (err) {
+      log.warn(
+        { err: err instanceof Error ? err.message : err, productId: product.id },
+        "[markMessageProductSent] falha ao consumir cupons",
+      );
+    }
 
     let validDealId: string | undefined;
     if (dealId && contactId) {
