@@ -133,6 +133,24 @@ async function productCardTexts(productIds: string[], priceChannel?: string | nu
   return out;
 }
 
+/**
+ * Títulos de cartão (linha só com o nome em negrito do WhatsApp, com ou sem
+ * emoji antes: "<emoji> *Nome*") nas mensagens do agente, da mais recente
+ * para a mais antiga. O nome do produto está inteiro ali, sem o ruído do
+ * restante do texto do cartão.
+ */
+export function cardTitlesIn(messages: Array<{ role: string; content?: string | null }>): string[] {
+  const out: string[] = [];
+  for (const m of [...messages].reverse()) {
+    if (m.role !== "assistant" || !m.content) continue;
+    for (const line of m.content.split("\n")) {
+      const t = /^[^\p{L}\p{N}*\n]*\*([^*\n]{3,120})\*[^\p{L}\p{N}]*$/u.exec(line.trim())?.[1]?.trim();
+      if (t && !out.includes(t)) out.push(t);
+    }
+  }
+  return out.slice(0, 3);
+}
+
 /** Textos de cartão que vieram no resultado de search_products neste turno. */
 function searchCardTexts(toolCalls: Array<{ toolName: string; result: unknown }> | undefined): string[] {
   return (toolCalls ?? [])
@@ -1875,9 +1893,21 @@ export async function callV2LLM(args: {
     }))
     .catch(() => [] as NonNullable<typeof catalogMatches>);
   let historyText = recentHistory;
-  let historyCatalog = catalogOn && recentHistory.trim()
-    ? (await namedIn(recentHistory)).filter((p) => !catalogMatches?.some((c) => c.id === p.id))
-    : [];
+  // Cartão já mandado: o título traz o nome exato do produto. Vale antes da
+  // busca solta, que sobre o texto inteiro do cartão (cheio de palavras)
+  // devolvia produtos errados ou vários e o cartão certo ficava sem fonte.
+  let historyCatalog: NonNullable<typeof catalogMatches> = [];
+  if (catalogOn) {
+    const sentCards = cardTitlesIn(previousMessages.slice(-6));
+    for (const title of sentCards) {
+      const exact = (await namedIn(title)).filter((p) => foldName(p.name) === foldName(title) && !catalogMatches?.some((c) => c.id === p.id) && !historyCatalog.some((c) => c.id === p.id));
+      historyCatalog.push(...exact);
+    }
+    if (historyCatalog.length > 0) historyText = sentCards.join("\n");
+  }
+  if (catalogOn && historyCatalog.length === 0 && recentHistory.trim()) {
+    historyCatalog = (await namedIn(recentHistory)).filter((p) => !catalogMatches?.some((c) => c.id === p.id));
+  }
   // O histórico inteiro pode citar produtos demais (o texto do cartão fala
   // de "gestão", "pessoas", "finanças") e a busca devolve vazio: "qto fica
   // por mês?" depois do cartão de Administração ficava sem o produto e a
@@ -2810,6 +2840,12 @@ export async function callV2LLM(args: {
   async function avoidRepeat(r: Awaited<ReturnType<typeof attempt>>): Promise<void> {
     const last = [...previousMessages].reverse().find((m) => m.role === "assistant")?.content;
     if (!last || r.output.handoff || !isNearDuplicateReply(r.output.reply, last)) return;
+    // Pediu o valor de novo e a resposta traz o valor: repetir o preço é a
+    // resposta certa. Reescrever fazia o modelo dizer que não tinha o valor.
+    if (isPriceQuestion(userMessage, vocab) && /R\$/.test(r.output.reply)) {
+      traceStep("verificação", "Pergunta de valor repetida e a resposta traz o valor — repetir o preço é o esperado, sem reescrita");
+      return;
+    }
     // Resposta montada pela conferência (o conferido + a frase de "sem
     // fonte"): reescrever aqui, sem nova conferência, podia trazer de volta
     // o que acabou de ser cortado.

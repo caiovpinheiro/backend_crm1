@@ -18364,7 +18364,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:829 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:847 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18410,7 +18410,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:415 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:433 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18437,7 +18437,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:835 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:853 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18493,7 +18493,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:855 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:873 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18547,7 +18547,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:869 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:887 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18581,7 +18581,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:873 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:891 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18609,7 +18609,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:874 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:892 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18636,7 +18636,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:875 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:893 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18743,7 +18743,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:879 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:897 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18785,7 +18785,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:880 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:898 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18822,7 +18822,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:881 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:899 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18858,7 +18858,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:882 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:900 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18899,7 +18899,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:883 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:901 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -18941,7 +18941,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:884 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:902 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -18983,7 +18983,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:889 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:907 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -19143,7 +19143,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:890 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:908 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -19222,7 +19222,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:891 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:909 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",

@@ -2679,3 +2679,65 @@ describe("curso já concluído e conversa de pós: cartão e preço não vão do
     expect(r2.output.reply).toBe("Finanças: de R$ 173,50 por R$ 156,15.");
   });
 });
+
+describe("cartão já enviado vale como fonte; pergunta de valor repetida não é reescrita", () => {
+  const ADS = { id: "ads", name: "Análise E Desenvolvimento De Sistemas", sku: null, type: "SERVICE", unit: "mês", price: 0, priceFormatted: "R$ 183,60", description: null, customFields: [] };
+  const OUTRO = { id: "outro", name: "Gestão De Sistemas", sku: null, type: "SERVICE", unit: "mês", price: 0, priceFormatted: "R$ 99,00", description: null, customFields: [] };
+  const CARD = "🎓 *Análise E Desenvolvimento De Sistemas*\nDe R$ 204,00 por R$ 183,60\nGestão, sistemas e tecnologia para quem quer crescer";
+  const ctx = (c: V2AgentConfig) => ({ contact: null, deals: [], selectedDeal: null, fields: c.contextFields });
+  const history = [
+    { role: "user" as const, content: "queria saber de ads, vcs tem?" },
+    { role: "assistant" as const, content: CARD },
+    { role: "user" as const, content: "tem estágio incluso?" },
+    { role: "assistant" as const, content: "Em ADS tem sim." },
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (buildV2ProductCard as ReturnType<typeof vi.fn>).mockImplementation(async (a: { productId: string }) =>
+      a.productId === "ads" ? { productId: "ads", name: "ads", text: CARD, image: null } : null,
+    );
+  });
+
+  it("histórico com cartão + texto que cita outras palavras: o produto do cartão entra como fonte", async () => {
+    // A busca solta sobre o texto inteiro erra (devolve outro produto); só o título exato acerta.
+    (findV2ProductsNamedIn as ReturnType<typeof vi.fn>).mockImplementation(async (a: { message: string }) =>
+      a.message.trim() === "Análise E Desenvolvimento De Sistemas" ? [ADS, OUTRO] : /sistemas/i.test(a.message) ? [OUTRO] : [],
+    );
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Fica R$ 183,60 por mês.", actions: [] })));
+    const config = baseConfig({ productPolicy: { enabled: true, sendCard: true } } as Partial<V2AgentConfig>);
+    const r = await callV2LLM({ agentId: "agent-1", config, context: ctx(config), userMessage: "e a mensalidade é tipo quanto por mês msm", stage: "active", previousMessages: history });
+    expect(r.systemPrompt).toContain("De R$ 204,00 por R$ 183,60");
+    expect(r.systemPrompt).not.toContain("R$ 99,00");
+  });
+
+  it("sem título de cartão no histórico, a busca solta de sempre continua", async () => {
+    (findV2ProductsNamedIn as ReturnType<typeof vi.fn>).mockImplementation(async (a: { message: string }) => (/pedagogia/i.test(a.message) ? [ADS] : []));
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Fica R$ 183,60 por mês.", actions: [] })));
+    const config = baseConfig({ productPolicy: { enabled: true, sendCard: true } } as Partial<V2AgentConfig>);
+    const prev = [{ role: "user" as const, content: "quero Pedagogia" }, { role: "assistant" as const, content: "Claro, te ajudo." }];
+    const r = await callV2LLM({ agentId: "agent-1", config, context: ctx(config), userMessage: "quanto fica por mês?", stage: "active", previousMessages: prev });
+    expect(r.systemPrompt).toContain("De R$ 204,00 por R$ 183,60");
+  });
+
+  it("pergunta de valor repetida: a resposta com o valor não aciona a reescrita de repetição", async () => {
+    (findV2ProductsNamedIn as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    const same = "Fica R$ 183,60 por mês, já com desconto.";
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: same, actions: [] })));
+    const config = baseConfig();
+    const r = await callV2LLM({ agentId: "agent-1", config, context: ctx(config), userMessage: "quanto custa mesmo?", stage: "active", previousMessages: [{ role: "user", content: "quanto custa?" }, { role: "assistant", content: same }] });
+    expect(r.output.reply).toBe(same);
+    expect(generateWithTools).toHaveBeenCalledTimes(1);
+  });
+
+  it("repetição comum (\"ok\" → mesma resposta) continua reescrita", async () => {
+    (findV2ProductsNamedIn as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    const same = "Fica R$ 183,60 por mês, já com desconto.";
+    (generateWithTools as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply: same, actions: [] })))
+      .mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Qualquer dúvida, é só chamar!", actions: [] })));
+    const config = baseConfig();
+    const r = await callV2LLM({ agentId: "agent-1", config, context: ctx(config), userMessage: "ok", stage: "active", previousMessages: [{ role: "user", content: "quanto custa?" }, { role: "assistant", content: same }] });
+    expect(r.output.reply).toBe("Qualquer dúvida, é só chamar!");
+  });
+});
