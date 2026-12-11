@@ -217,6 +217,17 @@ jobs:
           WH_CRM_MCP: ${{ secrets.EASYPANEL_WEBHOOK_DEV_MCP }}
         run: bash .github/scripts/collect-webhooks.sh
 
+      # Serviço OBRIGATÓRIO sem gatilho (manifesto deploy/services.json). Por
+      # padrão SÓ RELATA; DEPLOY_STRICT_WEBHOOKS=1 faz o step falhar.
+      - name: Conferir gatilhos obrigatórios do DEV (só relata por padrão)
+        if: steps.target.outputs.target == 'dev'
+        continue-on-error: ${{ vars.DEPLOY_STRICT_WEBHOOKS != '1' }}
+        env:
+          DEPLOY_ENV: dev
+          SKIPPED: ${{ steps.hooks.outputs.skipped }}
+          STRICT: ${{ vars.DEPLOY_STRICT_WEBHOOKS }}
+        run: bash .github/scripts/check-required-webhooks.sh
+
       # Sem `continue-on-error`: se algum serviço não receber o redeploy, o
       # job FALHA e o resumo lista quais ficaram com a imagem anterior.
       - name: Trigger Easypanel redeploy (DEV)
@@ -228,6 +239,22 @@ jobs:
           ENV_LABEL: DEV
           USER_AGENT: github-actions/backend_crm1
         run: bash .github/scripts/easypanel-redeploy.sh
+
+      # Versão esperada × executada no DEV. DESLIGADO até o dono criar a variável
+      # DEPLOY_VERIFY ("report" ou "enforce"), DEPLOY_VERIFY_DEV_URL e o secret
+      # DEV_HEALTH_TOKEN. Sem a variável, este step é pulado.
+      - name: Verificar versão em execução (DEV)
+        if: ${{ always() && steps.target.outputs.target == 'dev' && (vars.DEPLOY_VERIFY == 'report' || vars.DEPLOY_VERIFY == 'enforce') }}
+        continue-on-error: ${{ vars.DEPLOY_VERIFY != 'enforce' }}
+        timeout-minutes: 12
+        env:
+          BASE_URL: ${{ vars.DEPLOY_VERIFY_DEV_URL }}
+          HEALTH_TOKEN: ${{ secrets.DEV_HEALTH_TOKEN }}
+          EXPECTED_SHA: ${{ github.sha }}
+          MODE: ${{ vars.DEPLOY_VERIFY }}
+          SKIPPED: ${{ steps.hooks.outputs.skipped }}
+          DEPLOY_ENV: dev
+        run: bash .github/scripts/verify-fleet.sh
 
       - name: Serviços do DEV sem webhook
         if: always() && steps.hooks.outputs.skipped != ''

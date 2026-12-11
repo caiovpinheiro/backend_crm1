@@ -1,0 +1,123 @@
+import { describe, expect, it } from "vitest";
+
+import { evaluateFleet, shaMatches } from "./evaluate";
+import type { RuntimeInstance } from "./heartbeat";
+import type { DeployManifest } from "./manifest";
+
+const NEW = "f4fd2c96ef23aaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const OLD = "2b5f61d2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const NOW = Date.parse("2026-12-11T20:00:00Z");
+
+const manifest: DeployManifest = {
+  version: 1,
+  repo: "x/y",
+  services: [
+    { name: "api", appMode: "api", wave: 1, queues: [], heartbeat: true, replicas: 1, stopGraceSec: 35, prod: { webhookSecret: "A", required: true }, dev: { webhookSecret: "B", required: true } },
+    { name: "worker-campaigns", appMode: "worker-campaigns", wave: 4, queues: ["campaign-send"], heartbeat: true, replicas: 1, stopGraceSec: 35, prod: { webhookSecret: "C", required: true }, dev: { webhookSecret: "D", required: true } },
+    { name: "worker-distribution", appMode: "worker-distribution", wave: 4, queues: [], heartbeat: true, replicas: 1, stopGraceSec: 35, prod: { webhookSecret: "E", required: true }, dev: { webhookSecret: "F", required: true } },
+    { name: "crm-mcp", appMode: "mcp", wave: 2, queues: [], heartbeat: false, replicas: 1, stopGraceSec: 35, prod: { webhookSecret: "G", required: true }, dev: { webhookSecret: "H", required: true } },
+  ],
+};
+
+function inst(appMode: string, gitSha: string | null, id = "h:1", ageMs = 10_000): RuntimeInstance {
+  return {
+    appMode,
+    gitSha,
+    instanceId: id,
+    startedAt: new Date(NOW - 3_600_000).toISOString(),
+    lastSeenAt: new Date(NOW - ageMs).toISOString(),
+  };
+}
+
+function run(instances: RuntimeInstance[], expectedSha: string | null = NEW) {
+  return evaluateFleet({ manifest, instances, expectedSha, expectedSource: "param", now: NOW });
+}
+const state = (r: ReturnType<typeof run>, name: string) => r.services.find((s) => s.name === name)!;
+
+describe("evaluateFleet", () => {
+  it("tudo no SHA esperado: ok", () => {
+    const r = run([inst("api", NEW), inst("worker-campaigns", NEW), inst("worker-distribution", NEW)]);
+    expect(r.ok).toBe(true);
+    expect(r.summary).toMatchObject({ total: 4, ok: 3, blocking: 0, notVerifiable: 1 });
+    expect(state(r, "crm-mcp").state).toBe("NAO_VERIFICAVEL");
+  });
+
+  it("worker desatualizado: DIVERGENTE e bloqueia", () => {
+    const r = run([inst("api", NEW), inst("worker-campaigns", OLD), inst("worker-distribution", NEW)]);
+    expect(r.ok).toBe(false);
+    const s = state(r, "worker-campaigns");
+    expect(s.state).toBe("DIVERGENTE");
+    expect(s.blocking).toBe(true);
+    expect(s.detail).toContain("2b5f61d2");
+    expect(s.detail).toContain("f4fd2c96");
+  });
+
+  it("sinal de vida ausente: SEM_SINAL", () => {
+    const r = run([inst("api", NEW), inst("worker-campaigns", NEW)]);
+    expect(state(r, "worker-distribution").state).toBe("SEM_SINAL");
+    expect(r.ok).toBe(false);
+  });
+
+  it("sinal vencido (mais de 90 s) conta como sem sinal", () => {
+    const r = run([inst("api", NEW), inst("worker-campaigns", NEW), inst("worker-distribution", NEW, "h:2", 120_000)]);
+    expect(state(r, "worker-distribution").state).toBe("SEM_SINAL");
+  });
+
+  it("publicação parcial: réplica nova e réplica velha", () => {
+    const r = run([
+      inst("api", NEW),
+      inst("worker-campaigns", NEW, "a:1"),
+      inst("worker-campaigns", OLD, "b:1"),
+      inst("worker-distribution", NEW),
+    ]);
+    const s = state(r, "worker-campaigns");
+    expect(s.state).toBe("PARCIAL");
+    expect(s.blocking).toBe(true);
+    expect(s.instances.filter((i) => i.matchesExpected)).toHaveLength(1);
+    expect(r.ok).toBe(false);
+  });
+
+  it("API velha: a própria api com SHA antigo diverge", () => {
+    const r = run([inst("api", OLD), inst("worker-campaigns", NEW), inst("worker-distribution", NEW)]);
+    expect(state(r, "api").state).toBe("DIVERGENTE");
+  });
+
+  it("instância sem SHA conhecido diverge (imagem sem BUILD_SHA)", () => {
+    const r = run([inst("api", NEW), inst("worker-campaigns", null), inst("worker-distribution", NEW)]);
+    expect(state(r, "worker-campaigns").state).toBe("DIVERGENTE");
+  });
+
+  it("SHA curto casa com o completo", () => {
+    expect(shaMatches("f4fd2c96", NEW)).toBe(true);
+    expect(shaMatches(NEW, "f4fd2c96")).toBe(true);
+    expect(shaMatches("f4fd2c9", OLD)).toBe(false);
+    expect(shaMatches("f4fd", NEW)).toBe(false);
+    expect(shaMatches(null, NEW)).toBe(false);
+  });
+
+  it("sem SHA esperado nunca confirma", () => {
+    const r = run([inst("api", NEW), inst("worker-campaigns", NEW), inst("worker-distribution", NEW)], null);
+    expect(r.ok).toBe(false);
+  });
+
+  it("instância de modo desconhecido (pilha paralela) aparece à parte, sem bloquear", () => {
+    const r = run([
+      inst("api", NEW),
+      inst("worker-campaigns", NEW),
+      inst("worker-distribution", NEW),
+      inst("worker-fantasma", OLD),
+    ]);
+    expect(r.ok).toBe(true);
+    expect(r.unknownInstances).toHaveLength(1);
+  });
+
+  it("ordena por onda: api primeiro, campaigns/distribution por último", () => {
+    const r = run([]);
+    expect(r.services.map((s) => s.name)).toEqual([
+      "api",
+      "crm-mcp",
+      "worker-campaigns",
+      "worker-distribution",
+    ]);
+  });
+});

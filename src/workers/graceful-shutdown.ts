@@ -12,6 +12,10 @@
  * ou dois SIGTERM) não repete nada. Se os passos travarem, o timer de
  * segurança sai com 1 antes do SIGKILL do orquestrador.
  */
+import {
+  startRuntimeHeartbeat,
+  stopRuntimeHeartbeat,
+} from "@/lib/deploy-integrity/heartbeat";
 import { getRootLogger, type Logger } from "@/lib/logger";
 
 export type ShutdownStep = {
@@ -135,7 +139,18 @@ export function installGracefulShutdown(
   opts: GracefulShutdownOptions,
   proc: Pick<NodeJS.Process, "on"> = process,
 ): (signal: string) => Promise<void> {
-  const shutdown = createGracefulShutdown(opts);
+  // Declara versão e sinal de vida do worker (modo vem de APP_MODE). Só no
+  // processo real: os testes passam um `proc` falso. No SIGTERM a chave sai do
+  // Redis primeiro, para o painel não contar um worker que já está parando.
+  const heartbeatOn = proc === process && startRuntimeHeartbeat();
+  const shutdown = createGracefulShutdown(
+    heartbeatOn
+      ? {
+          ...opts,
+          steps: [{ name: "runtime-heartbeat", run: stopRuntimeHeartbeat }, ...opts.steps],
+        }
+      : opts,
+  );
   proc.on("SIGTERM", () => void shutdown("SIGTERM"));
   proc.on("SIGINT", () => void shutdown("SIGINT"));
   return shutdown;
