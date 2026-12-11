@@ -12,7 +12,7 @@ import { maskPhone } from "@/lib/pii-mask";
 import { getLogger } from "@/lib/logger";
 import { looksLikeWebchatChannelConfig } from "@/lib/webchat/outbound-guard";
 import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
-import { fingerprintMetaBody, reserveOutbound, type OutboundReservation } from "@/lib/outbound-guard";
+import { fingerprintMetaBody, isDefinitiveSendRejection, reserveOutbound, type OutboundReservation } from "@/lib/outbound-guard";
 
 const log = getLogger("meta-whatsapp.client");
 
@@ -284,6 +284,22 @@ export class MetaGraphTimeoutError extends Error {
  */
 export class MetaGraphNetworkError extends Error {
   readonly name = "MetaGraphNetworkError";
+  /** `err.cause.code` do fetch (ENOTFOUND, ECONNREFUSED...): separa falha antes do envio de conexão caída depois. */
+  readonly causeCode?: string;
+  constructor(message: string, causeCode?: string) {
+    super(message);
+    this.causeCode = causeCode;
+  }
+}
+
+/** Código de transporte do `fetch` (undici guarda em `err.cause.code`; AggregateError em `cause.errors[]`). */
+function fetchCauseCode(err: unknown): string | undefined {
+  const cause = (err as { cause?: { code?: unknown; errors?: Array<{ code?: unknown }> } } | null)?.cause;
+  if (!cause || typeof cause !== "object") return undefined;
+  const codes = Array.isArray(cause.errors) && cause.errors.length > 0 ? cause.errors.map((x) => x?.code) : [cause.code];
+  // Vários endereços: só informa um código se todos concordam; senão fica sem código (ambíguo).
+  const first = codes[0];
+  return typeof first === "string" && codes.every((c) => c === first) ? first : undefined;
 }
 
 /**
@@ -298,6 +314,14 @@ export function formatMetaSendError(err: unknown): string {
   if (err instanceof Error) return err.message;
   return String(err);
 }
+
+/** 4xx da Graph com código claro, fora dos códigos transientes: não houve envio. */
+export function isDefinitiveMetaRejection(err: unknown): boolean {
+  return isDefinitiveSendRejection(err, isMetaTransientServiceCode);
+}
+
+/** Reserva da trava + marca de que alguma tentativa do envio foi ambígua. */
+type HeldReservation = { reservation?: OutboundReservation; ambiguous?: boolean };
 
 export class MetaWhatsAppClient {
   constructor(
@@ -357,11 +381,15 @@ export class MetaWhatsAppClient {
     if (!isGraphMessageSend(path, init)) return this.graphFetchWithRetry<T>(path, init, {});
     // Trava de última milha: a reserva nasce UMA vez por envio (na 1ª tentativa,
     // depois do kill switch) e é liberada se o envio falhar de vez.
-    const held: { reservation?: OutboundReservation } = {};
+    const held: HeldReservation = {};
     try {
       return await this.graphFetchWithRetry<T>(path, init, held);
     } catch (err) {
-      await held.reservation?.release();
+      // Só rejeição definitiva (4xx) libera a chave; timeout/5xx/conexão caída
+      // mantêm até o TTL (a Meta pode ter entregue). Erro misto: QUALQUER
+      // tentativa ambígua (ex.: 502 e depois ENOTFOUND, ou 503 e depois 4xx)
+      // mantém a chave; só libera se nenhuma foi ambígua. Ver `outbound.guard`.
+      await held.reservation?.fail(!held.ambiguous && isDefinitiveMetaRejection(err));
       throw err;
     }
   }
@@ -369,7 +397,7 @@ export class MetaWhatsAppClient {
   private async graphFetchWithRetry<T>(
     path: string,
     init: RequestInit & { maxAttempts?: number },
-    held: { reservation?: OutboundReservation },
+    held: HeldReservation,
   ): Promise<T> {
     const { maxAttempts = graphTransientMaxAttempts(), ...fetchInit } = init;
     const isSend = isGraphMessageSend(path, fetchInit);
@@ -390,6 +418,7 @@ export class MetaWhatsAppClient {
         return await this.graphFetchOnce<T>(path, fetchInit);
       } catch (err) {
         lastErr = err;
+        if (isSend && !isDefinitiveMetaRejection(err)) held.ambiguous = true;
         const transient =
           isMetaGraphError(err) &&
           (isMetaTransientServiceCode(err.code) ||
@@ -453,6 +482,7 @@ export class MetaWhatsAppClient {
       // empacota em tipo próprio p/ o circuit breaker contar como infra.
       throw new MetaGraphNetworkError(
         err instanceof Error ? err.message : String(err),
+        fetchCauseCode(err),
       );
     }
     recordMetaCall(path, String(res.status), t0);

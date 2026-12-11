@@ -52,6 +52,7 @@ import {
   fingerprintBaileysContent,
   fingerprintMetaBody,
   guardedOutboundSend,
+  isDefinitiveSendRejection,
   isOutboundGuardBlockedError,
   noteInboundFromContact,
   OutboundGuardBlockedError,
@@ -266,7 +267,7 @@ describe("configuração e emergência", () => {
     await send("org-1", "AI", "5511900000042", "b");
     await expect(send("org-1", "AI", "5511900000042", "c")).rejects.toMatchObject({ reason: "conversation_cap" });
     expect(sent).toHaveLength(2);
-    expect(parseOutboundGuardConfig(null)).toMatchObject({ enabled: true, dupWindowSec: 600, convMax: 6, convWindowSec: 60, proactiveMax: 2, proactiveWindowSec: 600, breakerBlocks: 20, breakerWindowSec: 300, breakerConversations: 10 });
+    expect(parseOutboundGuardConfig(null)).toMatchObject({ enabled: true, dupWindowSec: 600, convMax: 6, convWindowSec: 60, proactiveMax: 2, proactiveWindowSec: 600, breakerBlocks: 20, breakerWindowSec: 300, breakerConversations: 10, releaseOnAmbiguousError: false, holdCampaignOnAmbiguousError: false });
     expect(parseOutboundGuardConfig("lixo")).toMatchObject({ enabled: true, convMax: 6 });
     expect(parseOutboundGuardConfig(JSON.stringify({ convMax: -3, enabled: "nao" }))).toMatchObject({ enabled: true, convMax: 6 });
   });
@@ -740,5 +741,23 @@ describe("origem restaurada na fila e origens desconhecidas", () => {
     }
     expect(sent).toHaveLength(20);
     expect(h.audits).toHaveLength(0);
+  });
+});
+
+describe("isDefinitiveSendRejection: falha de conexão antes do envio (Messenger, TypeError cru)", () => {
+  const raw = (code: string) => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error(code), { code }) });
+  it("DNS/recusada/TLS são definitivas; reset e timeout seguem ambíguos", () => {
+    for (const c of ["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "UND_ERR_CONNECT_TIMEOUT", "CERT_HAS_EXPIRED"]) {
+      expect(isDefinitiveSendRejection(raw(c))).toBe(true);
+    }
+    for (const c of ["ECONNRESET", "UND_ERR_SOCKET"]) expect(isDefinitiveSendRejection(raw(c))).toBe(false);
+    expect(isDefinitiveSendRejection(new Error("socket hang up"))).toBe(false);
+    expect(isDefinitiveSendRejection(Object.assign(new Error("t"), { name: "TimeoutError", cause: { code: "ENOTFOUND" } }))).toBe(false);
+  });
+  it("AggregateError: só definitivo se todos os endereços falharam antes do envio", () => {
+    const agg = (...codes: string[]) =>
+      Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("agg"), { errors: codes.map((code) => ({ code })) }) });
+    expect(isDefinitiveSendRejection(agg("ECONNREFUSED", "ECONNREFUSED"))).toBe(true);
+    expect(isDefinitiveSendRejection(agg("ECONNREFUSED", "ECONNRESET"))).toBe(false);
   });
 });

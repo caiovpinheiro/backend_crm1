@@ -83,6 +83,20 @@ export type OutboundGuardConfig = {
   breakerBlocks: number;
   breakerWindowSec: number;
   breakerConversations: number;
+  /**
+   * Erro AMBÍGUO do provedor (timeout, 5xx sem confirmação, conexão caída): a
+   * Meta pode ter entregue. false (padrão, regra segura) = a chave de duplicata
+   * fica até o fim da janela; true = comportamento antigo (libera em qualquer erro).
+   */
+  releaseOnAmbiguousError: boolean;
+  /**
+   * Campanha (origem `campaign`) FORA da trava em erro ambíguo por padrão: se
+   * `releaseOnAmbiguousError` for false, a campanha ainda se comporta como se
+   * fosse true (libera a chave e reenvia nos códigos transientes, como antes).
+   * true = a campanha também mantém a chave no erro ambíguo. A trava em timeout
+   * segue valendo para a fila meta-outbound (inbox, IA, automação).
+   */
+  holdCampaignOnAmbiguousError: boolean;
 };
 
 export const OUTBOUND_GUARD_DEFAULTS: OutboundGuardConfig = {
@@ -95,10 +109,12 @@ export const OUTBOUND_GUARD_DEFAULTS: OutboundGuardConfig = {
   breakerBlocks: 20,
   breakerWindowSec: 300,
   breakerConversations: 10,
+  releaseOnAmbiguousError: false,
+  holdCampaignOnAmbiguousError: false,
 };
 
 /** Limites aceitos por campo (fora disso, volta ao padrão do campo). */
-const RANGES: Record<Exclude<keyof OutboundGuardConfig, "enabled">, [number, number]> = {
+const RANGES: Record<Exclude<keyof OutboundGuardConfig, "enabled" | "releaseOnAmbiguousError" | "holdCampaignOnAmbiguousError">, [number, number]> = {
   dupWindowSec: [10, 86_400],
   convMax: [1, 1_000],
   convWindowSec: [5, 3_600],
@@ -126,6 +142,8 @@ export function parseOutboundGuardConfig(raw: string | null | undefined): Outbou
   if (!obj || typeof obj !== "object") return cfg;
   const o = obj as Record<string, unknown>;
   if (o.enabled === false) cfg.enabled = false;
+  if (o.releaseOnAmbiguousError === true) cfg.releaseOnAmbiguousError = true;
+  if (o.holdCampaignOnAmbiguousError === true) cfg.holdCampaignOnAmbiguousError = true;
   for (const [k, [min, max]] of Object.entries(RANGES)) {
     const v = o[k];
     if (typeof v === "number" && Number.isInteger(v) && v >= min && v <= max) {
@@ -142,7 +160,7 @@ export function isOutboundGuardDisabledByEnv(env: NodeJS.ProcessEnv = process.en
 
 // ───────────────────────── erro de bloqueio ─────────────────────────
 
-export type OutboundGuardReason = "duplicate" | "conversation_cap" | "proactive_cap";
+export type OutboundGuardReason = "duplicate" | "duplicate_unconfirmed" | "conversation_cap" | "proactive_cap";
 export type OutboundPoint = "meta" | "baileys" | "messenger" | "webchat" | "email";
 
 /**
@@ -167,6 +185,9 @@ function blockMessage(reason: OutboundGuardReason, cfg: OutboundGuardConfig): st
   const min = (s: number) => (s % 60 === 0 ? `${s / 60} min` : `${s} s`);
   if (reason === "duplicate") {
     return `Retida pela trava de envio: mensagem idêntica já enviada a este contato há menos de ${min(cfg.dupWindowSec)}.`;
+  }
+  if (reason === "duplicate_unconfirmed") {
+    return `Retida pela trava de envio: o envio anterior desta mesma mensagem não teve confirmação da Meta (timeout ou erro ambíguo) e pode já ter chegado ao contato. Nova tentativa idêntica retida por até ${min(cfg.dupWindowSec)} para não duplicar.`;
   }
   if (reason === "proactive_cap") {
     return `Retida pela trava de envio: limite de ${cfg.proactiveMax} envios proativos por conversa em ${min(cfg.proactiveWindowSec)}.`;
@@ -520,9 +541,87 @@ export function fingerprintEmail(mail: { to: string; subject?: string; text?: st
 export type OutboundReservation = {
   /** Envio falhou de vez: libera a reserva de duplicata. Idempotente. */
   release(): Promise<void>;
+  /**
+   * Envio falhou. `definitive` = o provedor rejeitou sem enviar: libera a chave.
+   * Ambíguo (`definitive:false`: timeout, 5xx, conexão caída): mantém a chave até
+   * o fim da janela e marca-a como "sem confirmação", salvo
+   * `releaseOnAmbiguousError` da org e da campanha (fora por padrão, ver
+   * `holdCampaignOnAmbiguousError`). Idempotente.
+   */
+  fail(definitive: boolean): Promise<void>;
 };
 
-const NOOP_RESERVATION: OutboundReservation = { release: async () => undefined };
+const NOOP_RESERVATION: OutboundReservation = { release: async () => undefined, fail: async () => undefined };
+
+/**
+ * Erro do provedor que garante NÃO envio: resposta HTTP 4xx (rejeição da
+ * Graph) com corpo de erro estruturado, ou falha de conexão anterior ao envio
+ * (DNS, recusada, TLS). Ficam de fora e são ambíguos: timeout,
+ * conexão caída depois do envio (ECONNRESET), 5xx, 408 e os códigos transientes da Meta (1, 2, 131000,
+ * 131016, 133004) que podem vir com 4xx sem garantia de não envio. EHOSTUNREACH e
+ * ENETUNREACH (rota/rede inalcançável) também ficam de fora DE PROPÓSITO: podem
+ * surgir no meio de uma conexão já estabelecida, então seguem ambíguos (mantêm a
+ * chave; o custo é uma retentativa retida, nunca uma cópia). Duck-typed (sem
+ * importar o cliente da Meta).
+ */
+export function isDefinitiveSendRejection(err: unknown, isTransientCode?: (code: number) => boolean): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { name?: unknown; httpStatus?: unknown; code?: unknown };
+  if (isConnectBeforeSendError(err)) return true;
+  if (e.name !== "MetaGraphError") return false;
+  const st = e.httpStatus;
+  if (typeof st !== "number" || st < 400 || st > 499 || st === 408) return false;
+  if (typeof e.code !== "number") return false;
+  return !(isTransientCode?.(e.code) ?? false);
+}
+
+/**
+ * Códigos de falha de transporte que só ocorrem ANTES de a requisição sair
+ * (resolução de DNS, conexão recusada/expirada, validação TLS): a Meta nunca
+ * recebeu o corpo, então não há risco de cópia. ECONNRESET, UND_ERR_SOCKET,
+ * "socket hang up" e o timeout do AbortSignal ficam de fora (podem ter ocorrido
+ * depois do envio) e seguem ambíguos.
+ */
+const CONNECT_BEFORE_SEND_CODES = new Set([
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ECONNREFUSED",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+]);
+
+function isConnectBeforeSendCode(code: unknown): boolean {
+  return typeof code === "string" && (CONNECT_BEFORE_SEND_CODES.has(code) || code.startsWith("CERT_"));
+}
+
+/**
+ * Falha de conexão antes do envio. Lê `causeCode` (MetaGraphNetworkError) ou
+ * `cause.code` (TypeError "fetch failed" cru do undici, Messenger), inclusive
+ * em AggregateError (várias tentativas de endereço). Todo código encontrado
+ * precisa ser de pré-envio; qualquer outro (ex.: ECONNRESET) vira ambíguo.
+ */
+function isConnectBeforeSendError(err: object): boolean {
+  const e = err as { name?: unknown; causeCode?: unknown; cause?: unknown };
+  if (e.name === "MetaGraphTimeoutError" || e.name === "TimeoutError" || e.name === "AbortError") return false;
+  const codes: unknown[] = [];
+  if (e.causeCode !== undefined) codes.push(e.causeCode);
+  const cause = e.cause as { code?: unknown; errors?: unknown } | undefined;
+  if (cause && typeof cause === "object") {
+    if (Array.isArray(cause.errors) && cause.errors.length > 0) {
+      for (const sub of cause.errors) codes.push((sub as { code?: unknown } | null)?.code);
+    } else {
+      codes.push(cause.code);
+    }
+  }
+  return codes.length > 0 && codes.every(isConnectBeforeSendCode);
+}
+
+const ambiguousKey = (dupKey: string) => `da:${dupKey}`;
 
 function countMetric(scope: string, kind: string): void {
   void import("@/lib/metrics")
@@ -562,7 +661,17 @@ export async function reserveOutbound(input: {
 
     const claimed = await guardStoreOp("claim", (s) => s.claim(dupKey, cfg.dupWindowSec));
     if (!claimed) {
-      return await block("duplicate", { orgId, subject, origin, point: input.point, cfg, proactive: !!proactive });
+      // Cópia de um envio sem confirmação da Meta (retry de fila após timeout)
+      // não é laço: retida, mas fora do disjuntor.
+      const unconfirmed = await guardStoreOp("amb_get", (s) => s.get(ambiguousKey(dupKey))).catch(() => null);
+      return await block(unconfirmed ? "duplicate_unconfirmed" : "duplicate", {
+        orgId,
+        subject,
+        origin,
+        point: input.point,
+        cfg,
+        proactive: !!proactive,
+      });
     }
     const undo = () => guardStoreOp("release", (s) => s.release(dupKey)).catch(() => undefined);
     const now = Date.now();
@@ -585,12 +694,27 @@ export async function reserveOutbound(input: {
       if (!isOutboundGuardBlockedError(err)) await undo();
       throw err;
     }
-    let released = false;
+    let settled = false;
+    // Campanha fica fora da trava em erro ambíguo (padrão): age como release.
+    const releaseOnAmbiguous = cfg.releaseOnAmbiguousError || (origin === "campaign" && !cfg.holdCampaignOnAmbiguousError);
     return {
       release: async () => {
-        if (released) return;
-        released = true;
+        if (settled) return;
+        settled = true;
         await undo();
+      },
+      fail: async (definitive) => {
+        if (settled) return;
+        settled = true;
+        if (definitive || releaseOnAmbiguous) return void (await undo());
+        // Ambíguo: a chave continua até o TTL. Marca "sem confirmação" para a
+        // próxima cópia não contar no disjuntor.
+        await guardStoreOp("amb_mark", (s) => s.bump(ambiguousKey(dupKey), cfg.dupWindowSec)).catch(() => undefined);
+        log.warn(
+          { org: orgId, origin, point: input.point, conversa: subject.slice(0, 8) },
+          "[outbound-guard] envio sem confirmação do provedor: chave de duplicata mantida até o fim da janela",
+        );
+        countMetric("outbound_guard.chave_mantida_ambiguo", `${orgId ?? "_sem_org"}:${origin}`);
       },
     };
   } catch (err) {
@@ -606,12 +730,12 @@ async function block(
   reason: OutboundGuardReason,
   ctx: { orgId: string | null; subject: string; origin: string; point: OutboundPoint; cfg: OutboundGuardConfig; proactive: boolean },
 ): Promise<never> {
-  const metric = reason === "duplicate" ? "outbound_guard.bloqueio_duplicata" : "outbound_guard.bloqueio_teto";
+  const metric = reason === "duplicate" || reason === "duplicate_unconfirmed" ? "outbound_guard.bloqueio_duplicata" : "outbound_guard.bloqueio_teto";
   log.warn(
     { org: ctx.orgId, origin: ctx.origin, point: ctx.point, reason, conversa: ctx.subject.slice(0, 8) },
-    `[outbound-guard] ${reason === "duplicate" ? "bloqueio_duplicata" : "bloqueio_teto"}: envio retido, não enviado`,
+    `[outbound-guard] ${reason === "duplicate" || reason === "duplicate_unconfirmed" ? "bloqueio_duplicata" : "bloqueio_teto"}: envio retido, não enviado`,
   );
-  countMetric(metric, `${ctx.orgId ?? "_sem_org"}:${ctx.origin}`);
+  countMetric(metric, `${ctx.orgId ?? "_sem_org"}:${ctx.origin}${reason === "duplicate_unconfirmed" ? ":sem_confirmacao" : ""}`);
   // Disjuntor conta duplicata e teto proativo (laço com texto variável não gera
   // duplicata) e o teto por conversa DENTRO do escopo proativo. Teto por conversa
   // em resposta a mensagem recebida fica fora: retém tráfego legítimo e não pode
@@ -645,12 +769,14 @@ async function block(
 export async function guardedOutboundSend<T>(
   input: Parameters<typeof reserveOutbound>[0],
   send: () => Promise<T>,
+  /** Sem isto, todo erro libera a chave (comportamento anterior). */
+  opts?: { isDefinitive?: (err: unknown) => boolean },
 ): Promise<T> {
   const reservation = await reserveOutbound(input);
   try {
     return await send();
   } catch (err) {
-    await reservation.release();
+    await reservation.fail(opts?.isDefinitive ? opts.isDefinitive(err) : true);
     throw err;
   }
 }

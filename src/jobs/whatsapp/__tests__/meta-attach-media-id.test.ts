@@ -7,6 +7,15 @@ const mocks = vi.hoisted(() => ({
   readStoredFile: vi.fn(),
   uploadMedia: vi.fn(),
   sendMediaById: vi.fn(),
+  cache: new Map<string, string>(),
+  definitive: vi.fn(() => false),
+}));
+vi.mock("@/lib/cache/redis-client", () => ({
+  getCacheClient: () => ({
+    get: async (k: string) => mocks.cache.get(k) ?? null,
+    set: async (k: string, v: string) => void mocks.cache.set(k, v),
+    del: async (k: string) => void mocks.cache.delete(k),
+  }),
 }));
 
 vi.mock("@/lib/audio-convert", () => ({
@@ -19,6 +28,7 @@ vi.mock("@/lib/audio-convert", () => ({
 vi.mock("@/lib/channels/config", () => ({ getDecryptedChannelConfig: () => ({}) }));
 vi.mock("@/lib/meta-whatsapp/client", () => ({
   formatMetaSendError: (e: unknown) => String(e),
+  isDefinitiveMetaRejection: mocks.definitive,
   metaClientFromConfig: () => ({ configured: true, uploadMedia: mocks.uploadMedia, sendMediaById: mocks.sendMediaById }),
 }));
 vi.mock("@/lib/prisma", () => ({
@@ -55,6 +65,10 @@ const payload = {
 describe("job de anexo Meta — arquivo já enviado pela API", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.cache.clear();
+    mocks.uploadMedia.mockReset();
+    mocks.sendMediaById.mockReset();
+    mocks.definitive.mockReturnValue(false);
     mocks.findUnique.mockResolvedValue({
       id: "m-1",
       sendStatus: "pending",
@@ -93,5 +107,26 @@ describe("job de anexo Meta — arquivo já enviado pela API", () => {
     expect(res.sendStatus).toBe("failed");
     expect(mocks.readStoredFile).toHaveBeenCalled();
     expect(mocks.sendMediaById).not.toHaveBeenCalled();
+  });
+
+  it("timeout no envio: a retentativa reaproveita o media id, sem subir de novo", async () => {
+    mocks.readStoredFile.mockResolvedValue({ buffer: Buffer.from("x"), mimeType: "video/mp4" });
+    mocks.uploadMedia.mockResolvedValueOnce("media-A").mockResolvedValueOnce("media-B");
+    mocks.sendMediaById.mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce({ messages: [{ id: "wamid-2" }] });
+    await expect(processMetaAttach(payload)).rejects.toThrow("timeout");
+    const res = await processMetaAttach(payload);
+    expect(res.sendStatus).toBe("sent");
+    expect(mocks.uploadMedia).toHaveBeenCalledTimes(1);
+    expect(mocks.sendMediaById.mock.calls.map((c) => c[1])).toEqual(["media-A", "media-A"]);
+  });
+
+  it("recusa definitiva: esquece o id e a próxima tentativa sobe de novo", async () => {
+    mocks.readStoredFile.mockResolvedValue({ buffer: Buffer.from("x"), mimeType: "video/mp4" });
+    mocks.uploadMedia.mockResolvedValueOnce("media-A").mockResolvedValueOnce("media-B");
+    mocks.definitive.mockReturnValue(true);
+    mocks.sendMediaById.mockRejectedValueOnce(new Error("400")).mockResolvedValueOnce({ messages: [{ id: "wamid-2" }] });
+    await expect(processMetaAttach(payload)).rejects.toThrow("400");
+    await processMetaAttach(payload);
+    expect(mocks.sendMediaById.mock.calls.map((c) => c[1])).toEqual(["media-A", "media-B"]);
   });
 });
