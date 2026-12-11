@@ -131,16 +131,29 @@ export function pickCsatOrgs(rows: Array<{ organizationId: string; value: string
   return out;
 }
 
-export async function processCsat(now: Date = new Date(), deps: CsatDeps = defaultCsatDeps()): Promise<CsatPassResult> {
+/** Orçamento de tempo da passada (como a cobertura em sombra): estourou, o resto fica para o próximo tick. */
+export const CSAT_PASS_BUDGET_MS = 15_000;
+
+export async function processCsat(
+  now: Date = new Date(),
+  deps: CsatDeps = defaultCsatDeps(),
+  budgetMs: number = CSAT_PASS_BUDGET_MS,
+  clock: () => number = Date.now,
+): Promise<CsatPassResult> {
+  const deadline = clock() + budgetMs;
   const result: CsatPassResult = { orgs: 0, candidates: 0, sampled: 0, sent: 0, skipped: 0, failed: 0 };
   const rows = await deps.store.listConfigRows();
   const orgs = pickCsatOrgs(rows);
   if (orgs.length === 0) return result;
 
   for (const { organizationId, config } of orgs) {
+    if (clock() >= deadline) {
+      log.info({ ...result }, "[csat] orçamento de tempo esgotado; o resto fica para o próximo tick");
+      break;
+    }
     result.orgs += 1;
     try {
-      await processOrg(organizationId, config, now, deps, result);
+      await processOrg(organizationId, config, now, deps, result, deadline, clock);
     } catch (err) {
       log.warn({ org: organizationId, err: err instanceof Error ? err.message : err }, "[csat] passada da org falhou");
     }
@@ -149,7 +162,15 @@ export async function processCsat(now: Date = new Date(), deps: CsatDeps = defau
   return result;
 }
 
-async function processOrg(organizationId: string, config: CsatConfig, now: Date, deps: CsatDeps, result: CsatPassResult): Promise<void> {
+async function processOrg(
+  organizationId: string,
+  config: CsatConfig,
+  now: Date,
+  deps: CsatDeps,
+  result: CsatPassResult,
+  deadline: number,
+  clock: () => number,
+): Promise<void> {
   await deps.store.sweep(organizationId, now, config.answerWindowHours);
 
   const { from, to } = closedAtRange(now, config.delayMinutes, CSAT_SCAN_WINDOW_MS);
@@ -157,6 +178,7 @@ async function processOrg(organizationId: string, config: CsatConfig, now: Date,
   result.candidates += candidates.length;
 
   for (const cand of candidates) {
+    if (clock() >= deadline) return;
     // 1) Amostra: determinística, igual para toda classe; fora dela não gera linha.
     const bucket = sampleBucketOf(cand.id);
     if (!isSampled(bucket, config.sampleRate)) continue;

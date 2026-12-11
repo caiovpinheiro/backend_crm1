@@ -156,6 +156,26 @@ describe("desligado = nenhuma consulta nova e nenhum envio", () => {
   });
 });
 
+describe("orçamento de tempo da passada", () => {
+  it("estourado o orçamento, para de enviar e deixa o resto para o próximo tick", async () => {
+    const convs = [0, 1, 2, 3].map((i) => conv({ id: idWhere(true, `bud-${i}`) }));
+    const f = fakeStore({ configs: [{ organizationId: "org-a", value: ON }], conversations: convs });
+    const { deps, send } = makeDeps(f.store);
+    let t = 0;
+    const r = await processCsat(NOW, deps, 1000, () => (t += 400));
+    expect(send.mock.calls.length).toBeLessThan(4);
+    expect(r.sent).toBe(send.mock.calls.length);
+  });
+
+  it("orçamento esgotado antes da org: nem lista candidatos", async () => {
+    const f = fakeStore({ configs: [{ organizationId: "org-a", value: ON }], conversations: [conv({ id: idWhere(true, "bud-x") })] });
+    const { deps } = makeDeps(f.store);
+    let t = 0;
+    await processCsat(NOW, deps, 0, () => (t += 1));
+    expect(f.calls.listCandidates).toBe(0);
+  });
+});
+
 describe("elegibilidade igual para IA e pessoa", () => {
   it("as quatro classes recebem o mesmo tratamento, com o mesmo texto e o mesmo remetente", async () => {
     const classes = ["ia", "ia_pessoa", "pessoa_ia", "pessoa"] as const;

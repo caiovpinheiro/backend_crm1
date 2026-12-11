@@ -110,6 +110,8 @@ export const prismaCsatStore: CsatStore = {
         // Modo de teste do agente fica fora.
         OR: [{ aiTestModeUntil: null }, { aiTestModeUntil: { lte: now } }],
         csats: { none: {} },
+        // Sem entrada do cliente nunca gera linha: não ocupa vaga do corte nem repete o loadFacts a cada tick.
+        lastInboundAt: { not: null },
       },
       orderBy: { closedAt: "asc" },
       // Só ids: o sorteio roda ANTES do corte, para a fila andar mesmo com encerramento em massa.

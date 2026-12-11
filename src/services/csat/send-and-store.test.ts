@@ -121,6 +121,7 @@ describe("consultas (isolamento e o que fica de fora)", () => {
       channelId: { in: ["ch-1"] },
       departmentId: { in: ["dep-1"] },
       csats: { none: {} },
+      lastInboundAt: { not: null },
     });
     expect(where.OR).toEqual([{ aiTestModeUntil: null }, { aiTestModeUntil: { lte: NOW } }]);
   });
