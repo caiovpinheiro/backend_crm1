@@ -7,6 +7,7 @@
  * Nenhum domínio de cliente.
  */
 
+import { firstNameOf, greetingFirstNameOnly, isPlaceholderContactName } from "@/lib/ai-v2/contact-privacy";
 import { prismaBase } from "@/lib/prisma-base";
 import { normalizeV2Config } from "@/lib/ai-v2/config";
 import { buildVariableMap, defaultFormatter, renderMessage } from "@/lib/ai-v2/message-render";
@@ -559,7 +560,10 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
       }
       continue;
     }
-    const vars = buildVariableMap(config.variables, null, null, { id: row.contact_id, name: row.contact_name ?? "" }, undefined, undefined, config.privacy);
+    // Rótulo de cadastro da org não é pessoa; primeiro nome pela regra da saudação.
+    const idleName = isPlaceholderContactName(row.contact_name, config.privacy?.contactPlaceholderNames ?? []) ? "" : (row.contact_name ?? "");
+    const idleFirst = greetingFirstNameOnly(config) ? firstNameOf(idleName) : (idleName.trim().split(/\s+/)[0] ?? "");
+    const vars = buildVariableMap(config.variables, null, null, { id: row.contact_id, name: idleName, firstName: idleFirst }, undefined, undefined, config.privacy);
     const progress = idleProgress(row, idleConfig);
     const decision = decideV2Idle({
       inactivity,

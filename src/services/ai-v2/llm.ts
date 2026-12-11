@@ -1463,7 +1463,7 @@ function buildV2SystemPrompt(
   // Privacidade (vale sempre): o cadastro do cliente não é repetido para ele, em
   // saudação nem em resposta. O nome completo depende de `privacy`.
   if (hasReadableContact) {
-    lines.push(`Privacidade: nunca escreva e-mail, telefone nem CPF do cadastro do cliente, a menos que ele mesmo os tenha escrito nesta conversa.${greetingFirstNameOnly(config) ? " Para chamar o cliente pelo nome (saudação, retomada, volta da fila), use no máximo o primeiro nome." : ""}`);
+    lines.push(`Privacidade: nunca escreva e-mail, telefone nem CPF do cadastro do contato (a pessoa), a menos que ela mesma os tenha escrito nesta conversa. Isso não vale para os campos do negócio listados em 'Dados que você pode citar na resposta'.${greetingFirstNameOnly(config) ? " Para chamar o cliente pelo nome (saudação, retomada, volta da fila), use no máximo o primeiro nome." : ""}`);
   }
 
   // Webchat v2: contexto vivo + eventos recentes mandados pelo site (dado do contato).

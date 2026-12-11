@@ -313,7 +313,14 @@ export function confirmationIdentityValues(args: {
   sources: Array<Record<string, unknown> | null | undefined>;
   /** Máscara por chave/rótulo: "seu CPF é 218.xxx.xxx-21". */
   masks?: Record<string, V2FieldMask>;
+  /**
+   * Privacidade do agente. Padrão (ligado): o nome sai só com o primeiro nome e
+   * e-mail, telefone e CPF saem mascarados quando o campo não tem máscara própria.
+   * `greetingFirstNameOnly: false` mantém o valor inteiro (comportamento antigo).
+   */
+  privacy?: V2AgentConfig["privacy"];
 }): string[] {
+  const protect = greetingFirstNameOnly({ privacy: args.privacy });
   const keys = args.fieldKeys.length > 0 ? args.fieldKeys : ["name"];
   const values: string[] = [];
   for (const key of keys) {
@@ -324,7 +331,19 @@ export function confirmationIdentityValues(args: {
       const raw = source[key] ?? (label ? source[label] : undefined);
       const text = identityText(raw);
       if (text) {
-        found = maskFieldValue(text, args.masks?.[key] ?? (label ? args.masks?.[label] : undefined));
+        const own = args.masks?.[key] ?? (label ? args.masks?.[label] : undefined);
+        let value = text;
+        let mask = own;
+        if (protect) {
+          if (key === "name") value = firstNameOf(text);
+          else if (!own || own === "none") {
+            // Sem máscara própria: e-mail, telefone e CPF do cadastro saem parciais.
+            if (text.includes("@")) mask = "email";
+            else if (text.replace(/\D/g, "").length >= 8 && !/\p{L}/u.test(text)) mask = "partial";
+          }
+        }
+        if (!value) continue;
+        found = maskFieldValue(value, mask);
         break;
       }
     }

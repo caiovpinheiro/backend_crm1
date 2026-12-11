@@ -976,6 +976,44 @@ describe("processV2Turn", () => {
     expect(sent.join(" ")).not.toContain("Confirmo que estou falando");
   });
 
+  describe("volta da fila para o mesmo agente (confirmContact com nome e e-mail)", () => {
+    const entry = (extra: Record<string, unknown> = {}) => ({
+      ...baseConfig().entry, openingEnabled: false, confirmContact: true, confirmationFields: ["name", "email"],
+      confirmationMessage: "Confirmo que estou falando com você.", ...extra,
+    });
+    const setup = (config: V2AgentConfig) => {
+      mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+      mocks.getState.mockResolvedValue(makeState("idle", "agente"));
+      mocks.loadContext.mockResolvedValue({
+        contact: { Nome: "Maria" },
+        contactRaw: { name: "Maria da Silva Souza", email: "maria.silva@example.com" },
+        deals: [{ id: "deal-1" }], selectedDeal: { id: "deal-1" }, dealId: "deal-1",
+      });
+    };
+
+    it("padrão: refaz a confirmação, mas só com o primeiro nome e o e-mail mascarado", async () => {
+      setup(baseConfig({ entry: entry() } as any));
+      const { processV2Turn } = await import("../engine");
+      await processV2Turn({ conversationId: "conv-1", channel: "meta", userMessage: "oi" });
+      const sent = mocks.sendText.mock.calls.map((c) => (c[0] as { text: string }).text).join(" ");
+      expect(sent).toContain("Confirmo que estou falando com Maria,");
+      expect(sent).not.toContain("da Silva");
+      expect(sent).not.toContain("maria.silva@example.com");
+    });
+
+    it("onQueueReturn=continue: sem boas-vindas nem confirmação quando o agente já falou na conversa", async () => {
+      setup(baseConfig({ entry: entry({ onQueueReturn: "continue", openingEnabled: true, openingMessage: "Olá! Sou seu assistente." }) } as any));
+      mocks.messageFindFirst.mockResolvedValue({ id: "m-bot" });
+      mocks.callLLM.mockResolvedValue(llmOut({ reply: "Voltei! Como posso ajudar?" }));
+      const { processV2Turn } = await import("../engine");
+      await processV2Turn({ conversationId: "conv-1", channel: "meta", userMessage: "oi" });
+      const sent = mocks.sendText.mock.calls.map((c) => (c[0] as { text: string }).text).join(" ");
+      expect(sent).not.toContain("Confirmo que estou falando");
+      expect(sent).not.toContain("Olá! Sou seu assistente");
+      expect(sent).not.toContain("example.com");
+    });
+  });
+
   it("devolver a conversa para o agente que acabou de passá-la vai para o destino padrão (sem ping-pong)", async () => {
     mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: baseConfig(), active: true });
     mocks.getState.mockResolvedValue({ ...makeState("active", "pessoa"), agentId: "agent-0" });

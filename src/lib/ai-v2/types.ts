@@ -543,6 +543,12 @@ export interface V2EntryConfig {
    */
   onAiTransfer?: "present" | "continue";
   /**
+   * Conversa que volta da fila para o mesmo agente (atribuída de novo à IA):
+   * "present" (padrão) refaz boas-vindas e confirmação de cadastro; "continue"
+   * segue de onde parou, sem repetir nenhuma das duas.
+   */
+  onQueueReturn?: "present" | "continue";
+  /**
    * 1º atendimento (conversa que chega sem responsável): "take_unowned"
    * (ausente = padrão) leva também o contato e o negócio em escopo quando
    * estão sem dono ou com dono IA; "conversation_only" leva só a conversa.

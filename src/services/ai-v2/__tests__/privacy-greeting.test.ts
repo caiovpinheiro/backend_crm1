@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { V2AgentConfig } from "@/lib/ai-v2/types";
-import { buildVariableMap } from "@/lib/ai-v2/message-render";
+import { buildVariableMap, confirmationIdentityValues, applyConfirmationIdentity } from "@/lib/ai-v2/message-render";
 import { firstNameOf } from "@/lib/ai-v2/contact-privacy";
 import { guardV2Output } from "../output-guard";
 import { CUSTOM_VALUES } from "../custom-values";
@@ -221,5 +221,32 @@ describe("lembrete escrito pelo modelo", () => {
     const { acceptableGeneratedFollowUp } = await import("../inactivity");
     expect(acceptableGeneratedFollowUp("Oi, conseguiu? Falei com maria@x.com")).toBeNull();
     expect(acceptableGeneratedFollowUp("Oi, conseguiu abrir?")).toBe("Oi, conseguiu abrir?");
+  });
+});
+
+describe("confirmação de cadastro (volta da fila com nome e e-mail)", () => {
+  const sources = [{ name: "Maria da Silva Souza", email: "maria.silva@example.com", phone: "+5511987654321" }];
+  const fieldLabels = [{ key: "name", label: "Nome" }, { key: "email", label: "E-mail" }];
+  it("padrão: só o primeiro nome e e-mail mascarado", () => {
+    const values = confirmationIdentityValues({ fieldKeys: ["name", "email"], fieldLabels, sources });
+    expect(values[0]).toBe("Maria");
+    expect(values.join(" ")).not.toContain("da Silva");
+    expect(values.join(" ")).not.toContain("maria.silva@example.com");
+    expect(values[1]).toMatch(/^ma\*\*\*@example\.com$/);
+    expect(applyConfirmationIdentity("Confirmo que estou falando com você.", values)).toBe("Confirmo que estou falando com Maria, ma***@example.com.");
+  });
+  it("telefone sai parcial", () => {
+    const values = confirmationIdentityValues({ fieldKeys: ["phone"], fieldLabels: [], sources });
+    expect(values[0]).not.toContain("987654321");
+  });
+  it("e-mail no campo de nome não aparece", () => {
+    const values = confirmationIdentityValues({ fieldKeys: ["name"], fieldLabels, sources: [{ name: "maria@x.com Silva" }] });
+    expect(values).toEqual([]);
+  });
+  it("opt-out por org mantém os valores inteiros; máscara própria do campo vale", () => {
+    const off = confirmationIdentityValues({ fieldKeys: ["name", "email"], fieldLabels, sources, privacy: { greetingFirstNameOnly: false } });
+    expect(off).toEqual(["Maria da Silva Souza", "maria.silva@example.com"]);
+    const own = confirmationIdentityValues({ fieldKeys: ["email"], fieldLabels, sources, masks: { email: "partial" } });
+    expect(own[0]).toContain("x");
   });
 });

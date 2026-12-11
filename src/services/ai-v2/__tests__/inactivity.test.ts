@@ -216,6 +216,24 @@ describe("passada de inatividade", () => {
     expect(mocks.send).toHaveBeenCalledWith(expect.objectContaining({ text: "Ainda por aí, Ana?", autonomyMode: "DRAFT" }));
   });
 
+  it("lembrete: rótulo de cadastro da org não é chamado de nome; sem a lista, igual a antes", async () => {
+    const cfg = (privacy?: Record<string, unknown>) => ({
+      simple_config: {
+        name: "Agente", tone: "Objetivo", autonomyMode: "auto",
+        ...(privacy ? { privacy } : {}),
+        inactivity: { enabled: true, nudgeAfter: 30, closeAfter: 1440, nudgeMessage: "Oi @contact.name, ainda está aí?" },
+      },
+      contact_name: "Indicação",
+    });
+    mocks.queryRaw.mockResolvedValue([row(cfg({ contactPlaceholderNames: ["Indicação"] }))]);
+    await processIdleV2(NOW);
+    expect(mocks.send.mock.calls[0][0].text).not.toContain("Indicação");
+    mocks.send.mockClear();
+    mocks.queryRaw.mockResolvedValue([row({ ...cfg(), conversation_id: "conv-label-2" })]);
+    await processIdleV2(NOW);
+    expect(mocks.send.mock.calls[0][0].text).toBe("Oi Indicação, ainda está aí?");
+  });
+
   it("aviso não enviado (trava de repetição, canal): não conta e o turno fica sem resposta", async () => {
     mocks.queryRaw.mockResolvedValue([row()]);
     mocks.send.mockResolvedValue({ sent: false, reason: "duplicate" });

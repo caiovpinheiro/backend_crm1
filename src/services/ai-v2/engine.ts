@@ -342,6 +342,21 @@ function mergeCollectedVariables(
   return { ...existing, ...collected };
 }
 
+/** O agente (bot) já mandou alguma mensagem ao cliente nesta conversa. */
+async function agentAlreadySpoke(conversationId: string): Promise<boolean> {
+  try {
+    const row = await (prisma as unknown as {
+      message: { findFirst: (args: unknown) => Promise<{ id: string } | null> };
+    }).message.findFirst({
+      where: { conversationId, direction: "out", isPrivate: false, authorType: "bot", messageType: { notIn: ["note", SUMMARY_MESSAGE_TYPE] } },
+      select: { id: true },
+    });
+    return !!row;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * As mensagens do turno chegaram antes da última resposta do agente: o
  * turno anterior (que rodava quando elas chegaram) já respondeu.
@@ -1077,6 +1092,13 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       traceStep("limites", "Contador de repetição zerado: a mensagem é a mesma que o agente anterior recebeu, não uma repetição do cliente");
     }
   }
+  // Volta da fila para este mesmo agente (a atribuição zera o estado para
+  // "idle"): com `entry.onQueueReturn = "continue"` não refaz boas-vindas nem
+  // confirmação de cadastro. Padrão "present": como antes.
+  if (!handedByAnotherAgent && !!stateRow && stage === "idle" && config.entry.onQueueReturn === "continue" && (await agentAlreadySpoke(input.conversationId))) {
+    traceStep("entrada", "Conversa voltou da fila para este agente: sem boas-vindas nem confirmação de cadastro — responde direto ao pedido");
+    stage = "active";
+  }
   // Mensagem nova do cliente (não a cópia de uma transferência): o contador
   // de transferências entre IAs volta a zero. Ele barra LOOP — agentes se
   // passando a conversa no mesmo turno —, não a cadeia legítima de um
@@ -1241,6 +1263,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       fieldLabels: [...config.contextFields.contact, ...config.contextFields.deal],
       sources: [loadedContext.contactRaw, loadedContext.selectedDealRaw, loadedContext.contact, loadedContext.selectedDeal],
       masks: fieldMasks(config),
+      privacy: config.privacy,
     }));
   }
 

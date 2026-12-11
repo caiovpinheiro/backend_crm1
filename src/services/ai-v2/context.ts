@@ -3,7 +3,7 @@
  * Nenhum domínio de cliente aqui.
  */
 
-import { firstNameOf, greetingFirstNameOnly } from "@/lib/ai-v2/contact-privacy";
+import { firstNameOf, greetingFirstNameOnly, isPlaceholderContactName } from "@/lib/ai-v2/contact-privacy";
 import { derivedFieldMissing, derivedFieldValues, maskFieldValue } from "@/lib/ai-v2/field-mask";
 import { CUSTOM_VALUES, type CustomValue } from "./custom-values";
 import { prisma } from "@/lib/prisma";
@@ -83,35 +83,7 @@ const DEAL_BUILTIN = new Set([
   "lostReason",
   "expectedClose",
 ]);
-const PLACEHOLDER_NAMES = new Set([
-  "negocio", "cliente", "contato", "lead", "novo contato", "novo lead", "novo cliente", "sem nome",
-  "desconhecido", "usuario", "whatsapp", "nome", "name", "unknown", "null", "undefined", "teste",
-]);
-
-const foldPlaceholder = (v: string) =>
-  v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
-
-/**
- * Valor do campo de nome que não é nome de pessoa (rótulo, número, vazio de
- * fato). `extra`: rótulos que a org usa como nome de cadastro (origem, campanha)
- * e não são pessoa; sem eles, vale só a lista padrão.
- */
-export function isPlaceholderContactName(name: unknown, extra: readonly string[] = []): boolean {
-  const t = String(name ?? "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9 ]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  // Só número, telefone ou símbolo ("-", "."): não é nome.
-  if (!/[a-z]/.test(t)) return String(name ?? "").trim() !== "";
-  if (extra.some((e) => foldPlaceholder(e) === t)) return true;
-  if (PLACEHOLDER_NAMES.has(t) || /^(?:negocio|lead|contato|cliente)\s*\d+$/.test(t)) return true;
-  // Marca de cadastro ("Duplicado 2", "Cópia de…", "Mesclado", "Não usar"):
-  // o agente chamava a pessoa de "Duplicado 2".
-  return /^(?:duplicad[oa]s?|copia|mesclad[oa]|excluir|apagar|nao usar|lixo|spam|inativ[oa]|teste)(?:\s|$)/.test(t);
-}
+export { isPlaceholderContactName };
 
 const squashName = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
 

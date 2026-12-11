@@ -13,6 +13,7 @@
  * da org (`withSystemContext`). Nenhum domínio de cliente.
  */
 
+import { firstNameOf, greetingFirstNameOnly, isPlaceholderContactName } from "@/lib/ai-v2/contact-privacy";
 import { randomUUID } from "node:crypto";
 import { normalizeV2Config } from "@/lib/ai-v2/config";
 import { buildVariableMap, defaultFormatter, renderMessage } from "@/lib/ai-v2/message-render";
@@ -633,8 +634,13 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     return "cancelled";
   }
 
-  const contactName = data.conv.contact_name ?? "";
-  const vars = buildVariableMap(config.variables, null, null, { id: row.contactId, name: contactName, firstName: contactName.trim().split(/\s+/)[0] ?? "" }, undefined, undefined, config.privacy);
+  // Nome de cadastro que é rótulo da org (origem, campanha) não é pessoa: sem
+  // nome, como no contexto do turno. Primeiro nome pela mesma regra da saudação
+  // (e-mail ou número no campo de nome não vira "Oi maria@x.com").
+  const rawContactName = data.conv.contact_name ?? "";
+  const contactName = isPlaceholderContactName(rawContactName, config.privacy?.contactPlaceholderNames ?? []) ? "" : rawContactName;
+  const firstName = greetingFirstNameOnly(config) ? firstNameOf(contactName) : (contactName.trim().split(/\s+/)[0] ?? "");
+  const vars = buildVariableMap(config.variables, null, null, { id: row.contactId, name: contactName, firstName }, undefined, undefined, config.privacy);
   const channel = channelKindOf(data.conv) === "baileys" ? "baileys" : "meta";
   const startedAt = new Date();
   const purpose = row.kind === "scheduled"

@@ -167,6 +167,7 @@ function renderConfirmationText(config: V2AgentConfig, context: V2CRMContext, va
     fieldLabels: [...config.contextFields.contact, ...config.contextFields.deal],
     sources: [context.contactRaw, context.selectedDealRaw, context.contact, context.selectedDeal],
     masks: fieldMasks(config),
+    privacy: config.privacy,
   }));
 }
 
