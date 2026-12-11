@@ -325,12 +325,23 @@ export async function maybeResolveUnansweredOutboundTicket(
       assignedToId: null,
       updatedAt: new Date(),
     },
-    select: { contactId: true },
+    select: { contactId: true, organizationId: true, closedAt: true },
   });
   if (closed.contactId) {
+    // Política `end`: a espera vinculada termina com o ticket. Com
+    // `consume`/`release`, só a soltura de sempre.
+    const { endAutomationWaitsOnClose } = await import("@/services/conversations");
+    await endAutomationWaitsOnClose({
+      organizationId: closed.organizationId,
+      conversationId,
+      contactId: closed.contactId,
+      closedAt: closed.closedAt,
+      closedBy: "rule",
+    });
     await releaseOtherAutomationContexts({
       contactId: closed.contactId,
       conversationId,
+      skipEndPolicy: true,
     }).catch(() => {});
   }
   return true;

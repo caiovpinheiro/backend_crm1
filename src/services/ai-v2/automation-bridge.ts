@@ -5,7 +5,7 @@
  * Nenhum domínio de cliente.
  */
 
-import { getContactActiveContexts } from "@/services/automation-context";
+import { getContactActiveContexts, markCloseHandoff } from "@/services/automation-context";
 import { continueFromStep } from "@/services/automation-executor";
 import type { V2AgentConfig } from "@/lib/ai-v2/types";
 
@@ -58,6 +58,17 @@ export async function continueV2AutomationOnClose(args: {
     ...((ctx.variables as Record<string, unknown>) ?? {}),
     ...args.collectedVariables,
   };
+
+  // A espera que a continuação armar é do encerramento: o hook de `end` não a toca.
+  const linkedConversationId =
+    typeof variables.conversationId === "string" ? variables.conversationId.trim() : "";
+  if (linkedConversationId) {
+    try {
+      await markCloseHandoff(ctx.id, linkedConversationId);
+    } catch {
+      /* best-effort: sem a marca vale só a regra de `__armedAt` */
+    }
+  }
 
   await continueFromStep(ctx.automationId, args.contactId, nextStepId, variables);
 }

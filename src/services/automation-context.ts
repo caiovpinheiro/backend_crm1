@@ -6,13 +6,15 @@ import { messageHasMedia } from "@/lib/ai-agents/tabulation-classify-policy";
 import { getLogger } from "@/lib/logger";
 import { gateReleasedItem } from "@/lib/proactive-release";
 import { prisma } from "@/lib/prisma";
-import { logAutomationRoute } from "@/lib/automation-route-log";
+import { logAutomationRoute, logWaitEnded, type WaitEndedClosedBy } from "@/lib/automation-route-log";
+import type { PendingEndReason } from "@/lib/pending-action";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
 // prismaBase + withSystemContext usados apenas em sweepExpiredTimeouts
 // (cross-tenant). Os outros helpers deste arquivo sao chamados de
 // API routes / webhooks que ja tem contexto montado.
 import { prismaBase } from "@/lib/prisma-base";
 import { publishAutomationState } from "@/lib/realtime-events";
+import { getOrgIdOrNull } from "@/lib/request-context";
 import { withSystemContext } from "@/lib/webhook-context";
 import { WHATSAPP_SESSION_WINDOW_MS } from "@/services/whatsapp-session-expiry";
 import {
@@ -311,6 +313,34 @@ export function markPausedTtl(
   if (usesPausedTtl(explicitTimeoutMs)) next[PAUSED_TTL_VAR] = stepId;
   else delete next[PAUSED_TTL_VAR];
   return next;
+}
+
+/** Hora (ISO) em que o passo pausante foi armado. Base da regra "armada antes do encerramento". */
+export const ARMED_AT_VAR = "__armedAt";
+/** Menu mantido para clique depois do encerramento da conversa vinculada (política `end`). */
+export const LINK_CLOSED_AT_VAR = "__linkClosedAt";
+/** Contexto continuado pela IA ao encerrar a conversa: pertence à conversa que encerra, não é tocado. */
+export const CLOSE_HANDOFF_CONVERSATION_VAR = "__closeHandoffConversationId";
+
+/** Grava `__armedAt` (agora) nas variáveis de um contexto que acaba de pausar. */
+export function markArmedAt(
+  variables: Record<string, unknown>,
+  now: Date = new Date(),
+): Record<string, unknown> {
+  return { ...variables, [ARMED_AT_VAR]: now.toISOString() };
+}
+
+/** Hora do arme: `__armedAt`; contexto antigo sem a marca usa `updatedAt`. */
+export function contextArmedAt(
+  variables: Record<string, unknown> | null | undefined,
+  updatedAt: Date,
+): Date {
+  const raw = variables?.[ARMED_AT_VAR];
+  if (typeof raw === "string") {
+    const d = new Date(raw);
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+  return updatedAt;
 }
 
 /** `true` se o `timeoutAt` que acabou de expirar foi armado pelo TTL. */
@@ -978,11 +1008,16 @@ export async function getActiveContext(automationId: string, contactId: string) 
  * Outra automação encerrou o ticket: solta esperas (menu/timeout) das
  * demais para não mandar "falta de interação" em conversa já RESOLVED
  * nem travar o re-disparo no próximo inbound.
+ *
+ * `skipEndPolicy`: contextos cuja política efetiva é `end` são tratados por
+ * `endConversationWaitsOnClose` (tabela do #422: o menu fica para o clique) e
+ * a soltura legada não os toca. Com `consume`/`release`, nada muda.
  */
 export async function releaseOtherAutomationContexts(args: {
   contactId: string;
   exceptAutomationId?: string | null;
   conversationId?: string | null;
+  skipEndPolicy?: boolean;
 }): Promise<number> {
   const rows = await prisma.automationContext.findMany({
     where: {
@@ -992,9 +1027,10 @@ export async function releaseOtherAutomationContexts(args: {
         ? { automationId: { not: args.exceptAutomationId } }
         : {}),
     },
-    select: { id: true, variables: true },
+    select: { id: true, variables: true, currentStepId: true },
   });
   const wantConv = args.conversationId?.trim() || "";
+  const owned = args.skipEndPolicy ? await contextIdsOnEndPolicy(rows) : new Set<string>();
   let n = 0;
   for (const row of rows) {
     const vars = (row.variables as Record<string, unknown>) ?? {};
@@ -1002,10 +1038,226 @@ export async function releaseOtherAutomationContexts(args: {
       const cid = typeof vars.conversationId === "string" ? vars.conversationId.trim() : "";
       if (cid && cid !== wantConv) continue;
     }
+    if (owned.has(row.id)) continue;
     await advanceContext(row.id, null, vars);
     n += 1;
   }
   return n;
+}
+
+type StepRow = { id: string; type: string; config: unknown };
+
+async function loadSteps(stepIds: string[]): Promise<Map<string, StepRow>> {
+  const ids = [...new Set(stepIds)];
+  if (ids.length === 0) return new Map();
+  const steps = await prisma.automationStep.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, type: true, config: true },
+  });
+  return new Map(steps.map((st) => [st.id, st as StepRow]));
+}
+
+function stepConfig(step: StepRow): Record<string, unknown> {
+  return step.config && typeof step.config === "object" ? (step.config as Record<string, unknown>) : {};
+}
+
+/** Contextos cujo passo atual tem política efetiva `end` (a soltura legada não os toca). */
+async function contextIdsOnEndPolicy(
+  rows: Array<{ id: string; currentStepId: string | null }>,
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  try {
+    const steps = await loadSteps(rows.flatMap((r) => (r.currentStepId ? [r.currentStepId] : [])));
+    for (const row of rows) {
+      const step = row.currentStepId ? steps.get(row.currentStepId) : undefined;
+      if (!step || !PAUSING_STEP_TYPES.has(step.type)) continue;
+      if ((await resolveStaleConversationPolicy(stepConfig(step), step.type)) === "end") {
+        out.add(row.id);
+      }
+    }
+  } catch (err) {
+    log.warn(
+      `leitura da política end falhou, soltura legada mantida: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  return out;
+}
+
+/**
+ * Passo que, com a conversa vinculada encerrada, ainda espera o CLIQUE do
+ * contato: menu, lista, formulário e modelo com botão roteado. Texto não
+ * consome mais; o clique segue o fluxo.
+ */
+export function stepKeepsForClick(step: { type: string; config: unknown }): boolean {
+  if (
+    step.type === "send_whatsapp_interactive" ||
+    step.type === "send_whatsapp_list" ||
+    step.type === "send_whatsapp_flow"
+  ) {
+    return true;
+  }
+  if (step.type === "send_whatsapp_template") {
+    const buttons = stepConfig(step as StepRow).buttons;
+    return (
+      Array.isArray(buttons) &&
+      buttons.some(
+        (b) =>
+          b &&
+          typeof b === "object" &&
+          typeof (b as { gotoStepId?: unknown }).gotoStepId === "string" &&
+          Boolean((b as { gotoStepId: string }).gotoStepId.trim()),
+      )
+    );
+  }
+  return false;
+}
+
+/**
+ * A IA encerra a conversa e continua a automação (`continueV2AutomationOnClose`):
+ * a espera que a continuação armar pertence a essa conversa, mas é a
+ * continuação do encerramento, não uma espera velha. Marca o contexto para o
+ * hook de `end` não tocá-lo.
+ */
+export async function markCloseHandoff(contextId: string, conversationId: string): Promise<void> {
+  const row = await prisma.automationContext.findUnique({
+    where: { id: contextId },
+    select: { variables: true },
+  });
+  const vars = (row?.variables as Record<string, unknown> | null) ?? {};
+  await prisma.automationContext.update({
+    where: { id: contextId },
+    data: { variables: { ...vars, [CLOSE_HANDOFF_CONVERSATION_VAR]: conversationId } as Prisma.InputJsonValue },
+  });
+}
+
+export type EndWaitsResult = { ended: number; kept: number };
+
+/**
+ * Encerrou a conversa `conversationId` (pessoa, IA, automação ou regra): as
+ * esperas do mesmo contato e da mesma organização vinculadas a ela terminam
+ * com o motivo `conversation_closed` em `automation_logs` (`WAIT_ENDED`).
+ *
+ * Só age em contexto cuja política efetiva do passo é `end`
+ * (`automations.staleConversationPolicy`; o passo vence a organização).
+ * Com `consume`/`release` não faz nada. Condições (todas):
+ *  1. `variables.conversationId` é a conversa encerrada;
+ *  2. o passo atual pausa (`PAUSING_STEP_TYPES`) e não é `closing_protocol`;
+ *  3. armada antes do encerramento (`__armedAt <= closedAt`; sem a marca, `updatedAt`);
+ *  4. não é a automação que está encerrando, nem a continuação da IA ao encerrar.
+ * Texto: o contexto termina. Menu/lista/formulário/modelo com botão: fica para
+ * o clique, com `__linkClosedAt`. Falha nunca derruba o encerramento.
+ */
+export async function endConversationWaitsOnClose(args: {
+  organizationId: string;
+  conversationId: string;
+  contactId: string;
+  closedAt: Date;
+  closedBy: WaitEndedClosedBy;
+  closingAutomationId?: string | null;
+}): Promise<EndWaitsResult> {
+  const result: EndWaitsResult = { ended: 0, kept: 0 };
+  const conversationId = args.conversationId?.trim();
+  if (!conversationId || !args.contactId || !args.organizationId) return result;
+  try {
+    const run = () => endWaitsInContext({ ...args, conversationId }, result);
+    if (getOrgIdOrNull() === args.organizationId) await run();
+    else await withSystemContext(args.organizationId, run);
+  } catch (err) {
+    log.warn(
+      `encerramento de esperas da conversa ${conversationId} falhou: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  return result;
+}
+
+async function endWaitsInContext(
+  args: {
+    organizationId: string;
+    conversationId: string;
+    contactId: string;
+    closedAt: Date;
+    closedBy: WaitEndedClosedBy;
+    closingAutomationId?: string | null;
+  },
+  result: EndWaitsResult,
+): Promise<void> {
+  const rows = await prisma.automationContext.findMany({
+    where: {
+      organizationId: args.organizationId,
+      contactId: args.contactId,
+      status: "RUNNING",
+      currentStepId: { not: null },
+      variables: { path: ["conversationId"], equals: args.conversationId },
+    },
+    select: {
+      id: true,
+      organizationId: true,
+      automationId: true,
+      contactId: true,
+      currentStepId: true,
+      variables: true,
+      timeoutAt: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+  });
+  if (rows.length === 0) return;
+  const steps = await loadSteps(rows.flatMap((r) => (r.currentStepId ? [r.currentStepId] : [])));
+
+  for (const row of rows) {
+    const vars = (row.variables as Record<string, unknown> | null) ?? {};
+    if (typeof vars.conversationId !== "string" || vars.conversationId.trim() !== args.conversationId) continue;
+    if (row.organizationId && row.organizationId !== args.organizationId) continue;
+    if (row.contactId !== args.contactId) continue;
+    if (args.closingAutomationId && row.automationId === args.closingAutomationId) continue;
+    if (vars[CLOSE_HANDOFF_CONVERSATION_VAR] === args.conversationId) continue;
+    const step = row.currentStepId ? steps.get(row.currentStepId) : undefined;
+    if (!step || !PAUSING_STEP_TYPES.has(step.type) || step.type === "closing_protocol") continue;
+    // Passo retido pelo kill switch: o envio ainda não saiu, não é espera.
+    if (proactiveHeldStepId(vars, row.currentStepId)) continue;
+    const config = stepConfig(step);
+    if ((await resolveStaleConversationPolicy(config, step.type)) !== "end") continue;
+    if (contextArmedAt(vars, row.updatedAt).getTime() > args.closedAt.getTime()) continue;
+
+    const keepsForClick = stepKeepsForClick(step);
+    // Texto puro só espera com prazo; sem prazo é a execução ainda no ar.
+    if (step.type === "send_whatsapp_message" && row.timeoutAt == null) continue;
+
+    if (keepsForClick) {
+      if (typeof vars[LINK_CLOSED_AT_VAR] === "string") continue;
+      const claimed = await prisma.automationContext.updateMany({
+        where: { id: row.id, status: "RUNNING", currentStepId: row.currentStepId },
+        data: {
+          variables: {
+            ...vars,
+            [LINK_CLOSED_AT_VAR]: args.closedAt.toISOString(),
+          } as Prisma.InputJsonValue,
+        },
+      });
+      if (claimed.count === 1) result.kept += 1;
+      continue;
+    }
+
+    // Só uma réplica grava: a baixa é condicional ao passo ainda armado.
+    const claimed = await prisma.automationContext.updateMany({
+      where: { id: row.id, status: "RUNNING", currentStepId: row.currentStepId },
+      data: { status: "COMPLETED", currentStepId: null, timeoutAt: null },
+    });
+    if (claimed.count !== 1) continue;
+    result.ended += 1;
+    notifyAutomationState({ ...row, status: "COMPLETED" });
+    await logWaitEnded({
+      organizationId: args.organizationId,
+      automationId: row.automationId,
+      contactId: row.contactId,
+      stepId: step.id,
+      stepType: step.type,
+      reason: "conversation_closed",
+      conversationId: args.conversationId,
+      closedBy: args.closedBy,
+      closingAutomationId: args.closingAutomationId ?? null,
+    });
+  }
 }
 
 /**
@@ -1336,14 +1588,20 @@ export type SalesbotProcessResult = {
  * o legado (o webhook considera a mensagem respondida).
  */
 export type SilentReplyPolicy = "release" | "keep";
-/** Espera de conversa encerrada depois de armada: "release" devolve, "consume" mantém o legado. */
-export type StaleConversationPolicy = "release" | "consume";
+/**
+ * Espera de conversa encerrada depois de armada: "consume" mantém o legado,
+ * "release" devolve (#375, só encerramento por pessoa) e "end" encerra a espera
+ * de texto junto com a conversa, para qualquer autor do encerramento (#422).
+ * `consume` num passo declara a espera como "do contato".
+ */
+export type StaleConversationPolicy = "release" | "consume" | "end";
 
 export const SILENT_REPLY_POLICY_KEY = "automations.silentReplyPolicy";
 export const STALE_CONVERSATION_POLICY_KEY = "automations.staleConversationPolicy";
 /** Padrão do código. DECISÃO DO DONO (D1/D2): legado até a decisão. */
 export const DEFAULT_SILENT_REPLY_POLICY: SilentReplyPolicy = "keep";
 export const DEFAULT_STALE_CONVERSATION_POLICY: StaleConversationPolicy = "consume";
+const STALE_POLICIES = ["release", "consume", "end"] as const;
 
 function readPolicy<T extends string>(raw: unknown, allowed: readonly T[]): T | null {
   if (typeof raw !== "string") return null;
@@ -1387,14 +1645,14 @@ export async function resolveStaleConversationPolicy(
   config: Record<string, unknown> | null | undefined,
   stepType?: string,
 ): Promise<StaleConversationPolicy> {
-  const fromStep = readPolicy(config?.staleConversationPolicy, ["release", "consume"] as const);
+  const fromStep = readPolicy(config?.staleConversationPolicy, STALE_POLICIES);
   if (fromStep) return fromStep;
   // O protocolo de encerramento conversa com a conversa que encerra: a
   // resposta depois do encerramento é dele.
   if (stepType === "closing_protocol") return "consume";
   return readOrgPolicy(
     STALE_CONVERSATION_POLICY_KEY,
-    ["release", "consume"] as const,
+    STALE_POLICIES,
     DEFAULT_STALE_CONVERSATION_POLICY,
   );
 }
@@ -1417,13 +1675,20 @@ export function linkedConversationClosedAfterArmed(
  * não enviou nada depois do encerramento. Na dúvida (sem evento de
  * encerramento), não é velha.
  */
-async function linkedConversationIsStale(linkedConvId: string, armedAt: Date): Promise<boolean> {
+async function linkedConversationIsStale(
+  linkedConvId: string,
+  armedAt: Date,
+  policy: StaleConversationPolicy = "release",
+): Promise<boolean> {
   const linked = await prisma.conversation.findFirst({
     where: { id: linkedConvId },
     select: { closedAt: true },
   });
   const closedAt = linked?.closedAt;
   if (!closedAt || !linkedConversationClosedAfterArmed(closedAt, armedAt)) return false;
+  // `end`: vale para qualquer autor do encerramento e mesmo se o robô falou
+  // depois; o que importa é a espera ter sido armada antes de encerrar.
+  if (policy === "end") return true;
   const closeEvent = await prisma.activityEvent.findFirst({
     where: { conversationId: linkedConvId, type: "CONVERSATION_CLOSED" },
     orderBy: { occurredAt: "desc" },
@@ -1470,8 +1735,13 @@ export async function pausedAutomationWaitIsStaleRelease(
     const step = ctx.automation.steps.find((s) => s.id === ctx.currentStepId);
     if (!step || !PAUSING_STEP_TYPES.has(step.type)) return false;
     const config = (step.config as Record<string, unknown> | null) ?? {};
-    if ((await resolveStaleConversationPolicy(config, step.type)) !== "release") return false;
-    return await linkedConversationIsStale(linkedConvId, ctx.updatedAt);
+    const policy = await resolveStaleConversationPolicy(config, step.type);
+    if (policy !== "release" && policy !== "end") return false;
+    return await linkedConversationIsStale(
+      linkedConvId,
+      policy === "end" ? contextArmedAt(vars, ctx.updatedAt) : ctx.updatedAt,
+      policy,
+    );
   } catch (err) {
     log.warn(
       `detecção de espera velha falhou: ${err instanceof Error ? err.message : String(err)}`,
@@ -1874,10 +2144,47 @@ export async function processIncomingMessage(
       linkedConvId &&
       inboundConvForStale &&
       linkedConvId !== inboundConvForStale &&
-      !shouldResumePausedMenuDespiteHumanAttendance(opts) &&
-      (await resolveStaleConversationPolicy(config, currentStep.type)) === "release"
+      !shouldResumePausedMenuDespiteHumanAttendance(opts)
     ) {
-      if (await linkedConversationIsStale(linkedConvId, ctx.updatedAt)) {
+      const stalePolicy = await resolveStaleConversationPolicy(config, currentStep.type);
+      if (stalePolicy === "end") {
+        // Guarda da entrada (#422), para qualquer autor do encerramento.
+        if (
+          await linkedConversationIsStale(
+            linkedConvId,
+            contextArmedAt(ctxVars, ctx.updatedAt),
+            "end",
+          )
+        ) {
+          if (stepKeepsForClick(currentStep)) {
+            // Menu: devolve o texto e mantém o passo para o clique.
+            log.info(
+              `processIncomingMessage releaseStay — menu de conversa encerrada ctx=${ctx.id} auto=${ctx.automation.name}`,
+            );
+            await releaseStay();
+            continue;
+          }
+          log.info(
+            `processIncomingMessage released_stale (end) — conversa vinculada encerrada depois de armar ctx=${ctx.id} auto=${ctx.automation.name}`,
+          );
+          await cancelContext(ctx.id);
+          await recordInboundOutcome({ ...outcomeBase, outcome: "released_stale" });
+          await logWaitEnded({
+            organizationId: ctx.organizationId,
+            automationId: ctx.automationId,
+            contactId,
+            stepId: currentStep.id,
+            stepType: currentStep.type,
+            reason: "stale_on_inbound",
+            conversationId: linkedConvId,
+          });
+          staleReleased = { automationId: ctx.automationId, contextId: ctx.id };
+          continue;
+        }
+      } else if (
+        stalePolicy === "release" &&
+        (await linkedConversationIsStale(linkedConvId, ctx.updatedAt))
+      ) {
         log.info(
           `processIncomingMessage released_stale — conversa vinculada encerrada depois de armar ctx=${ctx.id} auto=${ctx.automation.name}`,
         );
@@ -2379,7 +2686,7 @@ export async function processIncomingMessage(
           ? pausedStepTimeoutMs(targetExplicitTimeoutMs)
           : undefined;
         const targetVariables = targetIsPausing
-          ? markPausedTtl(variables, currentTargetId, targetExplicitTimeoutMs)
+          ? markArmedAt(markPausedTtl(variables, currentTargetId, targetExplicitTimeoutMs))
           : variables;
 
         await advanceContext(ctx.id, currentTargetId, targetVariables, targetTimeoutMs);
@@ -2556,7 +2863,7 @@ async function dispatchToNextStep(
     ? pausedStepTimeoutMs(targetExplicitTimeoutMs)
     : undefined;
   const targetVariables = targetIsPausing
-    ? markPausedTtl(variables, nextStepId, targetExplicitTimeoutMs)
+    ? markArmedAt(markPausedTtl(variables, nextStepId, targetExplicitTimeoutMs))
     : variables;
 
   await advanceContext(ctx.id, nextStepId, targetVariables, targetTimeoutMs);
@@ -2809,6 +3116,30 @@ export async function processTimeout(contextId: string) {
   }
 
   const step = ctx.automation.steps.find((s) => s.id === ctx.currentStepId);
+
+  // Menu mantido para clique depois do encerramento da conversa vinculada
+  // (`end`, #422): o prazo vence sem seguir o ramo "sem resposta" e sem enviar.
+  const waitVars = (ctx.variables as Record<string, unknown> | null) ?? {};
+  if (
+    step &&
+    typeof waitVars[LINK_CLOSED_AT_VAR] === "string" &&
+    (await resolveStaleConversationPolicy(stepConfig(step), step.type)) === "end"
+  ) {
+    log.info(
+      `menu de conversa encerrada venceu — encerrando sem seguir "sem resposta" auto=${ctx.automation.name} step=${step.id}`,
+    );
+    await advanceContext(ctx.id, null, waitVars);
+    await logWaitEnded({
+      organizationId: ctx.organizationId,
+      automationId: ctx.automationId,
+      contactId: ctx.contactId,
+      stepId: step.id,
+      stepType: step.type,
+      reason: "conversation_closed_timeout",
+      conversationId: typeof waitVars.conversationId === "string" ? waitVars.conversationId : "",
+    });
+    return;
+  }
 
   // Passo retido pelo kill switch de envio proativo (E0.1): executa o mesmo
   // passo de novo. Ele relê a chave; se ainda acionada, volta a reter.

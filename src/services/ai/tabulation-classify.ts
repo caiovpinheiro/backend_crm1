@@ -108,6 +108,7 @@ export async function applyConversationTabulation(args: {
       tabulationId: chosen.tabulationId,
       clearAssignedTo: !keepAgent,
       clearDepartment: !keepDepartment,
+      closedBy: "ai",
     });
     await logEvent({
       type: "CONVERSATION_CLOSED",

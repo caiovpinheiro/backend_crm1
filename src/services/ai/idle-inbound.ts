@@ -163,9 +163,20 @@ export async function maybeResolveIdleReopenTicket(args: {
       updatedAt: new Date(),
     },
   });
+  // Política `end`: a espera vinculada termina com o ticket. Com
+  // `consume`/`release`, só a soltura de sempre.
+  const { endAutomationWaitsOnClose } = await import("@/services/conversations");
+  await endAutomationWaitsOnClose({
+    organizationId: conv.organizationId,
+    conversationId: conv.id,
+    contactId: args.contactId,
+    closedAt: new Date(),
+    closedBy: "rule",
+  });
   await releaseOtherAutomationContexts({
     contactId: args.contactId,
     conversationId: conv.id,
+    skipEndPolicy: true,
   }).catch(() => {});
 
   void logEvent({

@@ -957,6 +957,7 @@ export async function POST(request: Request, context: RouteContext) {
           clearAssignedTo,
           clearDepartment,
           followUp,
+          closedBy: "human",
         });
 
         const closedAtIso = result.row.closedAt?.toISOString() ?? new Date().toISOString();

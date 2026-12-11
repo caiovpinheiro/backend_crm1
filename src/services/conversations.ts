@@ -3165,10 +3165,47 @@ export async function updateConversationStatusInTx(
     clearAssignedTo?: boolean;
     clearDepartment?: boolean;
     followUp?: boolean;
+    closedBy?: ConversationClosedBy;
+    closingAutomationId?: string | null;
   },
 ) {
   const row = await updateConversationStatusInDb(id, status, extra);
   return { row };
+}
+
+/** Quem encerrou a conversa, para o hook que termina as esperas de automação vinculadas a ela. */
+export type ConversationClosedBy = "human" | "ai" | "automation" | "rule";
+
+/**
+ * Encerrou a conversa: termina as esperas de automação vinculadas a ela
+ * (`automations.staleConversationPolicy: end`, #422). Com `consume`/`release`
+ * não faz nada. Roda antes do gatilho "conversa tabulada" e nunca derruba o
+ * encerramento: falha vira log.
+ */
+export async function endAutomationWaitsOnClose(args: {
+  organizationId: string | null | undefined;
+  conversationId: string;
+  contactId: string | null | undefined;
+  closedAt: Date | null | undefined;
+  closedBy: ConversationClosedBy;
+  closingAutomationId?: string | null;
+}): Promise<void> {
+  if (!args.organizationId || !args.contactId) return;
+  try {
+    const { endConversationWaitsOnClose } = await import("@/services/automation-context");
+    await endConversationWaitsOnClose({
+      organizationId: args.organizationId,
+      conversationId: args.conversationId,
+      contactId: args.contactId,
+      closedAt: args.closedAt ?? new Date(),
+      closedBy: args.closedBy,
+      closingAutomationId: args.closingAutomationId ?? null,
+    });
+  } catch (err) {
+    log.warn(
+      `fim das esperas da conversa ${args.conversationId} falhou: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
 }
 
 export async function updateConversationStatusInDb(
@@ -3185,6 +3222,10 @@ export async function updateConversationStatusInDb(
      * sem disparar encerramento. Pode gravar tabulationId sem fechar.
      */
     followUp?: boolean;
+    /** Quem encerra (padrão "human"): alimenta o motivo do fim das esperas de automação. */
+    closedBy?: ConversationClosedBy;
+    /** Automação que encerra: a espera dela mesma não é tocada. */
+    closingAutomationId?: string | null;
   },
 ) {
   const followUp = extra?.followUp === true;
@@ -3262,6 +3303,19 @@ export async function updateConversationStatusInDb(
     }
   }
 
+  // Só a transição para RESOLVED termina esperas: regravar o encerramento
+  // (retabular conversa já fechada) empurra o `closedAt` e não pode matar
+  // espera armada depois do encerramento original. Falha na leitura = transição.
+  let closingTransition = status === "RESOLVED" && !followUp;
+  if (closingTransition) {
+    try {
+      const before = await prisma.conversation.findUnique({ where: { id }, select: { status: true } });
+      if (before?.status === "RESOLVED") closingTransition = false;
+    } catch {
+      /* assume transição */
+    }
+  }
+
   const updated = await prisma.conversation.update({
     where: { id },
     data: {
@@ -3279,6 +3333,19 @@ export async function updateConversationStatusInDb(
   // Webchat v2 §9.6: callback "resolved" dos refs (em segundo plano; outro canal não consulta nada).
   if (status === "RESOLVED" && !followUp) {
     notifyWebchatConversationStatus({ organizationId: updated.organizationId, conversationIds: [id], status: "resolved", channel: updated.channel });
+  }
+  if (closingTransition) {
+    // Esperas de automação vinculadas a esta conversa terminam com ela
+    // (política `end`). Antes de qualquer gatilho de encerramento: esperas
+    // que o gatilho armar nascem depois do `closedAt` e ficam de fora.
+    await endAutomationWaitsOnClose({
+      organizationId: updated.organizationId,
+      conversationId: id,
+      contactId: updated.contactId,
+      closedAt: updated.closedAt,
+      closedBy: extra?.closedBy ?? "human",
+      closingAutomationId: extra?.closingAutomationId ?? null,
+    });
   }
 
   // Encerrou / reabriu / acompanhou muda de aba — zera badges da org.
@@ -3514,6 +3581,8 @@ export async function resolveConversationsInline(params: {
    * (`includeAiCloses` ou `aiCloseFlowsEnabled`, chave da org).
    */
   closedBy?: "user" | "ai";
+  /** Automação que encerra em massa: a espera dela mesma não é tocada. */
+  closingAutomationId?: string | null;
   /** Chave da org `automations.runOnAiClose` (vale para todos os fluxos). */
   aiCloseFlowsEnabled?: boolean;
 }): Promise<{ updated: number; missing: number }> {
@@ -3564,6 +3633,18 @@ export async function resolveConversationsInline(params: {
     // Webchat v2 §9.6: callback "resolved" dos refs (em segundo plano).
     notifyWebchatConversationStatus({ organizationId: toResolve[0]?.organizationId, conversationIds: toResolve.map((c) => c.id), status: "resolved" });
 
+    // Esperas de automação vinculadas terminam com a conversa (política `end`),
+    // antes dos gatilhos de encerramento disparados abaixo.
+    for (const conv of toResolve) {
+      await endAutomationWaitsOnClose({
+        organizationId: conv.organizationId,
+        conversationId: conv.id,
+        contactId: conv.contactId,
+        closedAt: closePatch.closedAt,
+        closedBy: params.closedBy === "ai" ? "ai" : "human",
+        closingAutomationId: params.closingAutomationId ?? null,
+      });
+    }
 
     if (!params.keepAgent) {
       const pairs = new Map<string, { contactId: string; userId: string }>();

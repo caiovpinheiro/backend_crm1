@@ -77,6 +77,7 @@ export async function haltInboundBurst(opts: HaltInboundBurstOpts): Promise<{
       id: true,
       number: true,
       organizationId: true,
+      contactId: true,
       contact: { select: { name: true } },
     },
     orderBy: { updatedAt: "desc" },
@@ -129,16 +130,31 @@ export async function haltInboundBurst(opts: HaltInboundBurstOpts): Promise<{
       for (let i = 0; i < ids.length; i += CHUNK) {
         const chunk = ids.slice(i, i + CHUNK);
         for (const id of chunk) cancelAiReplyDebounce(id, "halt-inbound-burst");
+        const closedAt = new Date();
         const result = await prismaBase.conversation.updateMany({
           where: { id: { in: chunk }, status: { not: "RESOLVED" } },
           data: {
             status: "RESOLVED",
-            closedAt: new Date(),
+            closedAt,
             hasError: false,
             assignedToId: null,
           },
         });
         resolved += result.count;
+        // Política `end`: as esperas vinculadas terminam com o freio de rajada.
+        if (result.count > 0) {
+          const { endAutomationWaitsOnClose } = await import("@/services/conversations");
+          for (const id of chunk) {
+            const c = selected.find((x) => x.id === id);
+            await endAutomationWaitsOnClose({
+              organizationId: orgId,
+              conversationId: id,
+              contactId: c?.contactId,
+              closedAt,
+              closedBy: "rule",
+            });
+          }
+        }
       }
       await invalidateInboxTabCounts(orgId);
     });
