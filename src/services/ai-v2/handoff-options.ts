@@ -46,23 +46,41 @@ function configuredDestinations(config: Partial<Pick<V2AgentConfig, "handoff" | 
 }
 
 /**
- * Destino que veio da saída do modelo: o `ownership` que ele trouxer é
- * descartado. O modo vale só se a configuração tiver um destino igual (mesmo
- * tipo e id) com modo; se houver mais de um com modos diferentes, é ambíguo e
- * fica ausente (caminho de sempre).
+ * Destino que veio da saída do modelo.
+ *
+ * - `ownership` que ele trouxer é descartado. O modo vale só se a configuração
+ *   tiver um destino igual (mesmo tipo e id) com modo; se houver mais de um com
+ *   modos diferentes, é ambíguo e fica ausente (caminho de sempre).
+ * - `message` (o aviso de transferência) NUNCA vale como veio: o aviso é texto
+ *   que chega ao cliente sem a guarda de saída nem a conferência de fatos, que
+ *   só rodam sobre a resposta. Só sobrevive se for, letra por letra, um aviso
+ *   que a própria configuração definiu para um destino igual (o modelo apenas
+ *   repetiu o que ele leu). Qualquer outro texto cai e sai o aviso configurado
+ *   do agente ou o padrão. Sem chave para desligar: é defeito de segurança (D1).
  */
+export function destinationFromModelChecked(
+  config: Partial<Pick<V2AgentConfig, "handoff" | "themes" | "rules" | "onboarding" | "followUpSequences">>,
+  raw: V2Destination,
+): { destination: V2Destination; noticeDropped: boolean } {
+  // Só os campos que o destino tem; qualquer outro texto livre da saída do modelo não passa.
+  const { message: modelMessage } = raw;
+  const clean: V2Destination = { type: raw.type, ...(raw.id !== undefined ? { id: raw.id } : {}) };
+  const matching = configuredDestinations(config).filter((d) => d.type === clean.type && (d.id ?? null) === (clean.id ?? null));
+  const modes = new Set(matching.map((d) => parseOwnershipMode(d.ownership)));
+  const only = modes.size === 1 ? [...modes][0] : undefined;
+  const proposed = typeof modelMessage === "string" ? modelMessage.trim() : "";
+  const echoesConfigured = proposed !== "" && matching.some((d) => typeof d.message === "string" && d.message.trim() === proposed);
+  const base: V2Destination = only ? { ...clean, ownership: only } : clean;
+  const destination: V2Destination = echoesConfigured ? { ...base, message: modelMessage } : base;
+  // Só conta como descartado o texto que o modelo escreveu de fato (campo vazio não é tentativa).
+  return { destination, noticeDropped: proposed !== "" && !echoesConfigured };
+}
+
 export function destinationFromModel(
   config: Partial<Pick<V2AgentConfig, "handoff" | "themes" | "rules" | "onboarding" | "followUpSequences">>,
   raw: V2Destination,
 ): V2Destination {
-  const { ownership: _discarded, ...clean } = raw as V2Destination & { ownership?: unknown };
-  const modes = new Set(
-    configuredDestinations(config)
-      .filter((d) => d.type === clean.type && (d.id ?? null) === (clean.id ?? null))
-      .map((d) => parseOwnershipMode(d.ownership)),
-  );
-  const only = modes.size === 1 ? [...modes][0] : undefined;
-  return only ? { ...clean, ownership: only } : clean;
+  return destinationFromModelChecked(config, raw).destination;
 }
 
 /** Motivo do resumo da transferência: "só marcou o departamento" não é "foi para a equipe". */

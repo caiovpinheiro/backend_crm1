@@ -31,6 +31,8 @@ const mocks = vi.hoisted(() => ({
   pendingFindFirst: vi.fn(async (): Promise<{ id: string } | null> => null),
   turnLogFindFirst: vi.fn(async (): Promise<{ reply: string | null } | null> => null),
   messageFindFirst: vi.fn(async (): Promise<{ id: string } | null> => null),
+  // Sonda da posse da conversa (resposta humana depois do início do turno): fora do `messageFindFirst` dos outros testes.
+  humanOutFindFirst: vi.fn(async (): Promise<{ id: string } | null> => null),
   conversationUpdateMany: vi.fn(async () => ({ count: 1 })),
   stateUpdateMany: vi.fn(async () => ({ count: 1 })),
   turnFindUnique: vi.fn(async (): Promise<{ status: string; claimedAt: Date | null } | null> => null),
@@ -75,7 +77,7 @@ vi.mock("@/lib/prisma", () => ({
     distributionPending: { findFirst: mocks.pendingFindFirst },
     aISimpleConversationState: { updateMany: mocks.stateUpdateMany },
     aISimpleTurnLog: { findFirst: mocks.turnLogFindFirst },
-    message: { findMany: mocks.messageFindMany, findFirst: mocks.messageFindFirst },
+    message: { findMany: mocks.messageFindMany, findFirst: (args: { where?: { authorType?: string } }) => (args?.where?.authorType === "human" ? mocks.humanOutFindFirst() : (mocks.messageFindFirst as unknown as (a?: unknown) => Promise<unknown>)(args)) },
     messageTemplate: { findMany: mocks.templateFindMany },
     conversationTurn: { findUnique: mocks.turnFindUnique },
     pipeline: { findFirst: mocks.pipelineFindFirst },
@@ -162,6 +164,7 @@ vi.mock("@/services/deals", () => ({
 
 vi.mock("@/services/ai/attendance-gate", () => ({
   isAiAttendanceEnabled: mocks.attendanceEnabled,
+  isAiAttendanceEnabledFresh: mocks.attendanceEnabled,
 }));
 
 vi.mock("../ensure-schema", () => ({
@@ -235,7 +238,7 @@ describe("previsão de espera no motor", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     mocks.resolveAgent.mockResolvedValue({ userId: "user-1", agentConfigId: "agent-1", wasAssigned: true });
-    mocks.prismaConversationFindUnique.mockResolvedValue({ contactId: "contact-1", departmentId: "dep-1" });
+    mocks.prismaConversationFindUnique.mockResolvedValue({ assignedToId: "user-1", contactId: "contact-1", departmentId: "dep-1" });
     mocks.loadBridge.mockResolvedValue({ variables: {} });
     mocks.mapBridgeVars.mockReturnValue({});
     mocks.getState.mockResolvedValue(makeState("active"));
@@ -450,6 +453,98 @@ describe("previsão de espera no motor", () => {
       expect(r.closed).toBe(true);
       // a despedida sai antes de encerrar
       expect(mocks.sendText.mock.invocationCallOrder[0]).toBeLessThan(mocks.resolveInline.mock.invocationCallOrder[0]);
+    });
+
+    it("N3 adversarial: alguém pega a conversa da fila durante tabulação/resumo → a IA NÃO resolve", async () => {
+      waitMocks.later.mockResolvedValue({ tabulated: true });
+      mocks.writeSummary.mockImplementation(async () => {
+        mocks.prismaConversationFindUnique.mockResolvedValue({ assignedToId: "pessoa-9", contactId: "contact-1", departmentId: "dep-1" });
+        return null;
+      });
+      inQueue(withWait({ mode: "always", laterAction: "close", laterTabulationId: "tab-1" }));
+      const r = await run("Chamar depois");
+      expect(mocks.resolveInline).not.toHaveBeenCalled();
+      expect(r.closed).toBe(false);
+    });
+
+    it("N3: leitura de posse falha ANTES dos efeitos → não tabula, não cancela a distribuição, não diz 'encerrado' e segue na fila", async () => {
+      waitMocks.later.mockResolvedValue({ tabulated: true });
+      // Só a leitura da posse (select só do responsável) falha; as demais leituras seguem.
+      mocks.prismaConversationFindUnique.mockImplementation(async (a: { select?: Record<string, unknown> }) => {
+        const keys = Object.keys(a?.select ?? {});
+        if (keys.length === 1 && keys[0] === "assignedToId") throw new Error("leitura falhou");
+        return { assignedToId: "user-1", contactId: "contact-1", departmentId: "dep-1" };
+      });
+      inQueue(withWait({ mode: "always", laterAction: "close", laterTabulationId: "tab-1" }));
+      const r = await run("Chamar depois");
+      expect(waitMocks.later).not.toHaveBeenCalled();
+      expect(mocks.resolveInline).not.toHaveBeenCalled();
+      expect(r.closed).toBe(false);
+      expect(sentTexts()[0].text).toContain("lugar na fila foi mantido");
+      expect(sentTexts()[0].text).not.toContain("é só nos chamar novamente");
+    });
+
+    // Leituras de posse (select só do responsável): 1ª antes dos efeitos, 2ª (stillQueued) antes do encerramento,
+    // 3ª dentro de closeState (depois da tabulação e do resumo). Depois que os efeitos rodaram, erro de leitura
+    // não impede encerrar (como origin/main); só pessoa que assumiu impede.
+    const ownerReads = (plan: Array<"ok" | "erro" | "pessoa">) => {
+      let n = 0;
+      mocks.prismaConversationFindUnique.mockImplementation(async (a: { select?: Record<string, unknown> }) => {
+        const keys = Object.keys(a?.select ?? {});
+        if (keys.length === 1 && keys[0] === "assignedToId") {
+          const step = plan[Math.min(n, plan.length - 1)];
+          n += 1;
+          if (step === "erro") throw new Error("leitura falhou");
+          if (step === "pessoa") return { assignedToId: "pessoa-9" };
+          return { assignedToId: "user-1" };
+        }
+        return { assignedToId: "user-1", contactId: "contact-1", departmentId: "dep-1" };
+      });
+    };
+    const closeWithReads = async (plan: Array<"ok" | "erro" | "pessoa">) => {
+      waitMocks.later.mockResolvedValue({ tabulated: true });
+      ownerReads(plan);
+      inQueue(withWait({ mode: "always", laterAction: "close", laterTabulationId: "tab-1" }));
+      return run("Chamar depois");
+    };
+
+    it("B1: erro na 2ª leitura (depois dos efeitos) → encerra como origin/main (nunca aberta, sem dono e sem pendência)", async () => {
+      const r = await closeWithReads(["ok", "erro", "ok"]);
+      expect(waitMocks.later).toHaveBeenCalledTimes(1);
+      expect(mocks.resolveInline).toHaveBeenCalledTimes(1);
+      expect(r.closed).toBe(true);
+    });
+
+    it("B2: erro na 3ª leitura (dentro de closeState) → encerra", async () => {
+      const r = await closeWithReads(["ok", "ok", "erro"]);
+      expect(waitMocks.later).toHaveBeenCalledTimes(1);
+      expect(mocks.resolveInline).toHaveBeenCalledTimes(1);
+      expect(r.closed).toBe(true);
+    });
+
+    it("B2b: erro em todas as leituras depois da 1ª → encerra", async () => {
+      const r = await closeWithReads(["ok", "erro"]);
+      expect(mocks.resolveInline).toHaveBeenCalledTimes(1);
+      expect(r.closed).toBe(true);
+    });
+
+    it("B3: pessoa assume entre a 1ª e a 2ª leitura → não encerra (a conversa tem dono)", async () => {
+      const r = await closeWithReads(["ok", "pessoa"]);
+      expect(mocks.resolveInline).not.toHaveBeenCalled();
+      expect(r.closed).toBe(false);
+    });
+
+    it("B4: pessoa assume entre a 2ª e a 3ª leitura → não encerra (a conversa tem dono)", async () => {
+      const r = await closeWithReads(["ok", "ok", "pessoa"]);
+      expect(mocks.resolveInline).not.toHaveBeenCalled();
+      expect(r.closed).toBe(false);
+    });
+
+    it("B5: falha de leitura ANTES dos efeitos segue mantendo na fila (nada foi tabulado nem cancelado)", async () => {
+      const r = await closeWithReads(["erro"]);
+      expect(waitMocks.later).not.toHaveBeenCalled();
+      expect(mocks.resolveInline).not.toHaveBeenCalled();
+      expect(r.closed).toBe(false);
     });
 
     it("close com tabulação não aplicada (ok:false): mantém na fila", async () => {

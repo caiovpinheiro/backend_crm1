@@ -5,7 +5,7 @@
  * e mesmo assim não assume inbound. Reativar sem deploy:
  * `OrganizationSetting` `ai.newAttendanceEnabled=true`.
  */
-import { getOrgSettingBool } from "@/lib/org-settings";
+import { getOrgSettingBool, getOrgSettingBoolFresh } from "@/lib/org-settings";
 import { prisma } from "@/lib/prisma";
 
 export const AI_NEW_ATTENDANCE_SETTING = "ai.newAttendanceEnabled";
@@ -13,6 +13,20 @@ export const AI_NEW_ATTENDANCE_SETTING = "ai.newAttendanceEnabled";
 export async function isAiAttendanceEnabled(): Promise<boolean> {
   try {
     return await getOrgSettingBool(AI_NEW_ATTENDANCE_SETTING, false);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * O mesmo interruptor, lido direto no banco (sem o cache de 60 s). Para a
+ * conferência de posse imediatamente antes de um efeito do turno: o interruptor
+ * desligado no meio do turno tem de parar a IA agora, não em até um minuto.
+ * Falha de leitura = desligado (mesma regra da leitura em cache).
+ */
+export async function isAiAttendanceEnabledFresh(): Promise<boolean> {
+  try {
+    return await getOrgSettingBoolFresh(AI_NEW_ATTENDANCE_SETTING, false);
   } catch {
     return false;
   }
