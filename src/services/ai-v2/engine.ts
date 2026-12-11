@@ -72,7 +72,7 @@ import {
 } from "./wait-estimate";
 import { destinationFromModelChecked, handoffRoutingOptions, handoffSummaryReason } from "./handoff-options";
 import { guardedCollected, sanitizeModelTextActions } from "./model-text-guard";
-import { ownershipLossText, readConversationOwnership, type OwnershipCheck, type OwnershipLoss } from "./ownership-gate";
+import { ownershipLossText, readConversationOwnership, readConversationStillUnclaimed, type OwnershipCheck, type OwnershipLoss } from "./ownership-gate";
 import { loadWebchatAiContextBlock } from "@/lib/webchat/ai-context";
 import { formatCampaignDispatchBlock, hydrateOutboundTemplateContent, loadLastCampaignDispatchContext } from "@/services/ai/campaign-context";
 import { dispatchTrackingEnabled, resolveTurnDispatch } from "./dispatch";
@@ -1398,9 +1398,17 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     });
     counters.waitOffer = { ...queuedOffer, answered: waitChoice };
     await writeWaitNote({ organizationId: orgId, conversationId: input.conversationId, content: `Cliente respondeu à previsão de espera. Escolha: ${waitChoice === "wait" ? "aguardar" : `chamar depois (${effective === "close" ? "atendimento encerrado" : effective === "callback_task" ? "tarefa de retorno criada" : "segue na fila"})`}.` });
+    let closedNow = closing;
     if (closing) {
-      // Conversa na fila, sem responsável: não há posse da IA a conferir (o cliente escolheu "chamar depois").
-      await closeState(orgId, input.conversationId, resolved!.agentConfigId, loadedContext.dealId, config, versionId, "resolved", contactId, (stateRow?.collectedVariables as Record<string, unknown> | null) ?? {}, null);
+      // Conversa na fila, sem responsável: a IA não tem posse, mas resolver só vale se continua sem responsável.
+      // Tabulação e resumo chamam o modelo: se alguém pegou a conversa nesse meio tempo, ela não é resolvida.
+      const stillQueued = async () => (await readConversationStillUnclaimed({ conversationId: input.conversationId, agentUserId: resolved!.userId })).ok;
+      const closedQueued = await stillQueued() && await closeState(orgId, input.conversationId, resolved!.agentConfigId, loadedContext.dealId, config, versionId, "resolved", contactId, (stateRow?.collectedVariables as Record<string, unknown> | null) ?? {}, null, stillQueued);
+      if (!closedQueued) {
+        traceStep("previsão", "Alguém assumiu a conversa na fila durante o encerramento → a IA não resolve");
+        noteV2Fact("ownershipLoss", { reason: "assignee_changed", effect: "close_conversation" }, { keepFirst: true });
+        closedNow = false;
+      }
     } else {
       await releaseToQueue(input.conversationId);
       await upsertV2ConversationState({ organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId, owner: "pessoa", counters: counters as V2Counters, versionId });
@@ -1408,10 +1416,10 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     await logV2Turn({
       organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId, turnId: input.turnId,
       inboundText: input.userMessage, crmContext: context, prompt: "wait_offer_choice", ...(res.sent ? { reply } : {}),
-      executedActions: [], discardedActions: [], handoff: false, closed: closing,
+      executedActions: [], discardedActions: [], handoff: false, closed: closedNow,
       latencyMs: Date.now() - startedAt, inputTokens: 0, outputTokens: 0, owner, stage, versionId,
     });
-    return { handoff: false, closed: closing, ...(res.sent ? { sentReply: reply } : {}) };
+    return { handoff: false, closed: closedNow, ...(res.sent ? { sentReply: reply } : {}) };
   }
 
   // Na fila, modo "avisar": responde só o aviso e devolve a conversa à fila.
@@ -3888,7 +3896,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       counters.aiTransferCount += 1;
       rememberChainAgent(counters, resolved!.agentConfigId);
     }
-    const tabulation = await applyV2Tabulation({ config, theme: getV2ThemeById(config, themeId), moment: "transfer", organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved!.agentConfigId, destinationType: destination.type });
+    const tabulation = await applyV2Tabulation({ config, theme: getV2ThemeById(config, themeId), moment: "transfer", organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved!.agentConfigId, destinationType: destination.type, stillOwned: async () => (await ownershipGate("handoff")).ok });
     await summarizeBeforeHandoff(destination, tabulation);
     // Tabulação e resumo chamam o modelo: confere de novo antes de tirar a conversa de quem a tem.
     if (!(await ownershipGate("handoff")).ok) {
@@ -4222,7 +4230,7 @@ async function handoffAndReply(
     counters.aiTransferCount += 1;
     rememberChainAgent(counters, resolved.agentConfigId);
   }
-  const tabulation = await applyV2Tabulation({ config, theme: getV2ThemeById(config, themeId), moment: "transfer", organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved!.agentConfigId, destinationType: fallbackDestination.type });
+  const tabulation = await applyV2Tabulation({ config, theme: getV2ThemeById(config, themeId), moment: "transfer", organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved!.agentConfigId, destinationType: fallbackDestination.type, stillOwned: ownsBeforeNotice });
   await writeV2Summary({ organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved.agentConfigId, config, moment: "transfer", reason: handoffSummaryReason(fallbackDestination, config), tabulation });
   // Tabulação e resumo chamam o modelo: confere de novo antes de tirar a conversa de quem a tem.
   if (!(await ownsBeforeNotice())) {
@@ -4352,7 +4360,7 @@ export async function closeState(
 ): Promise<boolean> {
   // Tabulação (se ligada) antes de resolver: o encerramento não sobrescreve.
   // E antes do resumo: a folha escolhida entra nele.
-  const tabulation = await applyV2Tabulation({ config, theme, moment: "close", organizationId: orgId, conversationId, contactId, agentId: agentConfigId });
+  const tabulation = await applyV2Tabulation({ config, theme, moment: "close", organizationId: orgId, conversationId, contactId, agentId: agentConfigId, stillOwned });
   // Resumo para a equipe (quando ligado), com a conversa ainda inteira.
   await writeV2Summary({ organizationId: orgId, conversationId, contactId, agentId: agentConfigId, config, moment: "close", reason, tabulation });
   if (stillOwned && !(await stillOwned())) return false;

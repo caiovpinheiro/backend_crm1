@@ -976,6 +976,9 @@ async function sendV2WhatsappTemplateScoped(
         content: tplChatContent,
         direction: "out",
         messageType: "template",
+        // Mensagem da própria IA: sem isto o padrão do schema ("human") faz o motor achar que uma pessoa respondeu.
+        // Mensagem da própria IA: sem isto o padrão do schema ("human") faz o motor achar que uma pessoa respondeu.
+        authorType: "bot",
         senderName: "Agente IA",
         externalId,
         aiAgentUserId: ctx.agentUserId,

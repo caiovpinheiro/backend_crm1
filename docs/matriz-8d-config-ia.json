@@ -280,6 +280,7 @@
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/revisao-426.test.ts",
     "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
@@ -6903,6 +6904,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/revisao-426.test.ts",
     "src/services/ai-v2/__tests__/closure.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
@@ -6940,7 +6942,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-executors.test.ts, src/services/ai-v2/__tests__/closure.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-executors.test.ts, src/services/ai-v2/__tests__/adversarial/revisao-426.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -6961,6 +6963,7 @@
     "log"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/revisao-426.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/summary-state-io.test.ts",
     "src/services/ai-v2/__tests__/wait-estimate-engine.test.ts"
@@ -6971,7 +6974,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/summary-state-io.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/adversarial/revisao-426.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -7086,6 +7089,7 @@
     "log"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/revisao-426.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts"
    ],
    "1_existencia": {
@@ -7094,7 +7098,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/rules-export.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/adversarial/revisao-426.test.ts, src/services/ai-v2/__tests__/rules-export.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -12720,6 +12724,7 @@
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/revisao-426.test.ts",
     "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
@@ -13850,6 +13855,7 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/revisao-426.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
@@ -13867,7 +13873,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts, src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/adversarial/revisao-426.test.ts, src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Parcial",
@@ -16675,6 +16681,7 @@
     "src/services/__tests__/tabulation-actor.test.ts",
     "src/services/__tests__/tabulation-analytics.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/revisao-426.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
@@ -16716,6 +16723,7 @@
    ],
    "testes": [
     "src/lib/mcp/mcp-conversations.integration.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/revisao-426.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
@@ -16732,7 +16740,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/mcp/mcp-conversations.integration.test.ts, src/services/ai-v2/__tests__/config-validators.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/mcp/mcp-conversations.integration.test.ts, src/services/ai-v2/__tests__/adversarial/revisao-426.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16752,6 +16760,7 @@
    ],
    "testes": [
     "src/services/__tests__/conversations-list-keyset.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/revisao-426.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -16765,7 +16774,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/__tests__/conversations-list-keyset.test.ts, src/services/ai-v2/__tests__/config-validators.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/__tests__/conversations-list-keyset.test.ts, src/services/ai-v2/__tests__/adversarial/revisao-426.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16805,6 +16814,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/revisao-426.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
     "src/services/ai-v2/__tests__/tabulation.test.ts"
@@ -16815,7 +16825,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-validators.test.ts, src/services/ai-v2/__tests__/engine-params.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/adversarial/revisao-426.test.ts, src/services/ai-v2/__tests__/config-validators.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16888,6 +16898,7 @@
    "leitores": [],
    "papeis": [],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/revisao-426.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/harness.ts",
@@ -16918,6 +16929,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/revisao-426.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
     "src/services/ai-v2/__tests__/tabulation.test.ts"
    ],
@@ -16927,7 +16939,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/rules-export.test.ts, src/services/ai-v2/__tests__/tabulation.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/adversarial/revisao-426.test.ts, src/services/ai-v2/__tests__/rules-export.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -18858,7 +18870,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:845 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:846 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18886,6 +18898,7 @@
     "src/app/api/me/bootstrap/v2.test.ts",
     "src/app/api/public/webchat/__tests__/routes.test.ts",
     "src/lib/webchat/__tests__/config.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/revisao-426.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/decision-record.test.ts",
@@ -18904,7 +18917,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:426 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:427 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18931,7 +18944,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:851 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:852 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18987,7 +19000,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:871 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:872 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -19046,7 +19059,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:885 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:886 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -19081,7 +19094,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:889 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:890 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -19109,7 +19122,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:890 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:891 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -19137,7 +19150,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:891 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:892 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -19253,7 +19266,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:895 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:896 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -19298,7 +19311,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:896 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:897 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -19336,7 +19349,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:897 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:898 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -19373,7 +19386,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:898 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:899 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -19419,7 +19432,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:899 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:900 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -19461,7 +19474,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:900 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:901 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -19506,7 +19519,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:905 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:906 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -19670,7 +19683,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:906 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:907 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -19757,7 +19770,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:907 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:908 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",

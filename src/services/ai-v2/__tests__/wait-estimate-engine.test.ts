@@ -455,6 +455,18 @@ describe("previsão de espera no motor", () => {
       expect(mocks.sendText.mock.invocationCallOrder[0]).toBeLessThan(mocks.resolveInline.mock.invocationCallOrder[0]);
     });
 
+    it("N3 adversarial: alguém pega a conversa da fila durante tabulação/resumo → a IA NÃO resolve", async () => {
+      waitMocks.later.mockResolvedValue({ tabulated: true });
+      mocks.writeSummary.mockImplementation(async () => {
+        mocks.prismaConversationFindUnique.mockResolvedValue({ assignedToId: "pessoa-9", contactId: "contact-1", departmentId: "dep-1" });
+        return null;
+      });
+      inQueue(withWait({ mode: "always", laterAction: "close", laterTabulationId: "tab-1" }));
+      const r = await run("Chamar depois");
+      expect(mocks.resolveInline).not.toHaveBeenCalled();
+      expect(r.closed).toBe(false);
+    });
+
     it("close com tabulação não aplicada (ok:false): mantém na fila", async () => {
       waitMocks.later.mockResolvedValue({ tabulated: false });
       inQueue(withWait({ mode: "always", laterAction: "close", laterTabulationId: "tab-1" }));

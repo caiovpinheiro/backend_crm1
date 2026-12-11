@@ -136,6 +136,12 @@ vi.mock("@/lib/request-context", async (importOriginal) => ({
   getOrgIdOrNull: vi.fn(() => "org-corpus"),
 }));
 
+// Gravação da tabulação espiada (N2): o que importa é se chega a gravar.
+vi.mock("@/services/ai/tabulation-classify", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/ai/tabulation-classify")>()),
+  applyConversationTabulation: vi.fn(async () => ({ ok: true, alreadyApplied: false, tabulation: { name: "Folha de teste" } })),
+}));
+
 import { guardV2Output } from "../../output-guard";
 import { sanitizeModelTextActions } from "../../model-text-guard";
 
@@ -152,7 +158,7 @@ const HUMAN_ID = "pessoa-humana-1";
 type Output = Record<string, unknown>;
 
 let caseSeq = 0;
-function makeCase(_nome: string, output: Output, agentConfig: Record<string, unknown> = {}, message = "Preciso de ajuda com meu pedido"): CorpusCase {
+function makeCase(_nome: string, output: Output, agentConfig: Record<string, unknown> = {}, message = "Preciso de ajuda com meu pedido", extraLlm: Record<string, unknown> = {}): CorpusCase {
   const base = structuredClone(BASE_CASE) as { agentConfig: Record<string, unknown>; turns: unknown[]; covers: string[] };
   return corpusCaseSchema.parse({
     ...base,
@@ -170,7 +176,7 @@ function makeCase(_nome: string, output: Output, agentConfig: Record<string, unk
       },
       ...agentConfig,
     },
-    turns: [{ message, llm: { principal: [{ output }] }, expect: { outcome: "reply" } }],
+    turns: [{ message, llm: { principal: [{ output }], ...extraLlm }, expect: { outcome: "reply" } }],
   });
 }
 
@@ -371,5 +377,103 @@ describe("REV-07 mensagem intermediária já enviada antes da intervenção", ()
     const reply = "Primeira parte da explicação sobre o pedido.\n\nSegunda parte com os detalhes do prazo.\n\nTerceira parte com o próximo passo.";
     await play(makeCase("rev-07c", { reply }, { replyBubbles: "split" }));
     expect(sentTexts().length).toBeGreaterThan(1);
+  });
+});
+
+
+// ============================================================================
+// Segunda rodada da revisão independente (N1 a N4)
+// ============================================================================
+
+describe("REV-N1 a mensagem que a própria IA envia não é resposta de pessoa", () => {
+  it("N1 modelo do WhatsApp enviado no turno, gravado como o executor grava → o turno encerra normalmente", async () => {
+    const actual = executeSpy.getMockImplementation()!;
+    executeSpy.mockImplementation(async (actions: Array<{ type: string }>, ctx: unknown) => {
+      const tpl = actions.filter((a) => a.type === "send_whatsapp_template");
+      const rest = actions.filter((a) => a.type !== "send_whatsapp_template");
+      const out = rest.length ? await actual(rest, ctx) : { results: [] as unknown[], anyHandoff: false, anyClose: false };
+      for (const a of tpl) {
+        // Linha como a do padrão do schema (authorType "human") com aiAgentUserId preenchido: é da IA, não de pessoa.
+        h.session.db.tables.get("message")!.push({
+          id: `tpl-${Math.random()}`, conversationId: h.session.ids.conversation, organizationId: h.session.ids.org,
+          direction: "out", authorType: "human", isPrivate: false, messageType: "template",
+          senderName: "Agente IA", aiAgentUserId: "agente-1", content: "t", createdAt: new Date(Date.now()),
+        });
+        (out.results as unknown[]).push({ action: a, ok: true });
+      }
+      return out;
+    });
+    try {
+      const { result } = await play(makeCase("n1", { reply: "Te mandei o modelo. Encerro por aqui.", concluded: true, actions: [{ type: "send_whatsapp_template", templateName: "aviso", bodyVariables: ["Ana"] }] }, { allowedMessageModelIds: ["modelo-1"], enabledTools: ["knowledge_search", "add_note", "send_whatsapp_template"] }, "Resolvido, era só isso"));
+      expect(h.session.cap.facts.ownershipLoss).toBeUndefined();
+      expect(result.closed).toBe(true);
+    } finally {
+      executeSpy.mockImplementation(actual);
+    }
+  });
+
+  it("N1 defesa em profundidade: linha da IA gravada como 'human' (padrão do schema) com aiAgentUserId não conta como pessoa", async () => {
+    const { readConversationOwnership } = await import("../../ownership-gate");
+    const conv = conversationRow();
+    const since = new Date(Date.now() - 1000);
+    h.session.db.tables.get("message")!.push({
+      id: "tpl-legado", conversationId: h.session.ids.conversation, organizationId: h.session.ids.org,
+      direction: "out", authorType: "human", isPrivate: false, messageType: "template",
+      senderName: "Agente IA", aiAgentUserId: "agente-1", content: "t", createdAt: new Date(Date.now()),
+    });
+    const res = await readConversationOwnership({ conversationId: h.session.ids.conversation, agentUserId: String(conv.assignedToId), since });
+    expect(res.ok).toBe(true);
+  });
+});
+
+describe("REV-N2 a tabulação não é gravada depois que a pessoa assumiu", () => {
+  const tabConfig = { tabulation: { enabled: true, when: "both", strategy: "fixed", fallbackId: "folha-1" } };
+  it("N2 closeState: posse perdida entre a escolha e a gravação → não grava e não resolve", async () => {
+    const { applyConversationTabulation } = await import("@/services/ai/tabulation-classify");
+    const writes = applyConversationTabulation as unknown as ReturnType<typeof vi.fn>;
+    writes.mockClear();
+    const { closeState } = await import("../../engine");
+    const config = { closure: { postCloseWindowHours: 1 }, ...tabConfig } as never;
+    const closed = await closeState("org-1", "conv-1", "agente-1", undefined, config, undefined, "resolved", "contato-1", {}, null, async () => false);
+    expect(closed).toBe(false);
+    expect(writes).not.toHaveBeenCalled();
+    expect(h.conversationsMock.resolveConversationsInline).not.toHaveBeenCalled();
+  });
+  it("N2 controle: com posse, a tabulação é gravada", async () => {
+    const { applyConversationTabulation } = await import("@/services/ai/tabulation-classify");
+    const writes = applyConversationTabulation as unknown as ReturnType<typeof vi.fn>;
+    writes.mockClear();
+    const { closeState } = await import("../../engine");
+    const config = { closure: { postCloseWindowHours: 1 }, ...tabConfig } as never;
+    await closeState("org-1", "conv-1", "agente-1", undefined, config, undefined, "resolved", "contato-1", {}, null, async () => true);
+    expect(writes).toHaveBeenCalledTimes(1);
+  });
+  it("N2 transferência: posse perdida na tabulação do aviso → não grava", async () => {
+    const { applyConversationTabulation } = await import("@/services/ai/tabulation-classify");
+    const writes = applyConversationTabulation as unknown as ReturnType<typeof vi.fn>;
+    writes.mockClear();
+    const { applyV2Tabulation } = await import("../../tabulation");
+    const out = await applyV2Tabulation({ config: tabConfig as never, theme: null, moment: "transfer", organizationId: "org-1", conversationId: "conv-1", stillOwned: async () => false });
+    expect(out).toBeNull();
+    expect(writes).not.toHaveBeenCalled();
+  });
+});
+
+describe("REV-N4 promessa sem número fora da resposta passa pela conferência por modelo", () => {
+  const withTools = { groundingCheck: "model", allowedMessageModelIds: ["modelo-1"], enabledTools: ["knowledge_search", "add_note", "send_whatsapp_template", "ask_with_options"] };
+  const PROMISE = "Aceitar o desconto já aprovado pela diretoria";
+  const flagged = { text: JSON.stringify({ unsupported: [PROMISE] }) };
+  it("N4 rótulo de opção sem fonte, apontado pela conferência, não chega ao cliente", async () => {
+    await play(makeCase("n4", { reply: "Qual caminho você prefere?", actions: [{ type: "ask_with_options", options: ["Segunda via", PROMISE] }] }, withTools, "Preciso de ajuda com meu pedido", { checagem: [flagged, flagged, flagged] }));
+    expect(sentTexts().join(" | ")).not.toContain("aprovado pela diretoria");
+  });
+  it("N4 parâmetro de modelo do WhatsApp sem fonte não chega ao executor", async () => {
+    await play(makeCase("n4b", { reply: "Te aviso por mensagem agora mesmo.", actions: [{ type: "send_whatsapp_template", templateName: "aviso", bodyVariables: [PROMISE] }] }, withTools, "Preciso de ajuda com meu pedido", { checagem: [flagged, flagged, flagged] }));
+    const sent = executeSpy.mock.calls.flatMap((c) => c[0] as Array<Record<string, unknown>>).filter((a) => a.type === "send_whatsapp_template");
+    expect(sent).toHaveLength(0);
+  });
+  it("N4 controle: conferência que não aponta nada deixa o rótulo sair", async () => {
+    await play(makeCase("n4c", { reply: "Qual caminho você prefere?", actions: [{ type: "ask_with_options", options: ["Segunda via", "Falar com a equipe"] }] }, withTools));
+    expect(sentTexts().join(" | ")).toContain("Segunda via");
   });
 });

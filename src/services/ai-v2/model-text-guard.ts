@@ -114,3 +114,51 @@ export function guardedCollected(
   };
   return { collected: walk(collected ?? {}, 0), dropped };
 }
+
+/**
+ * Textos do modelo fora da resposta que chegam ao cliente (valores de variáveis
+ * de mensagem pronta, parâmetros de modelo do WhatsApp, rótulos de opção).
+ * Entram junto da resposta na conferência por modelo (sem chamada nova): o
+ * mesmo texto que a resposta teria de passar.
+ */
+export function modelTextFragments(actions: V2Action[] | undefined): string[] {
+  const out: string[] = [];
+  for (const a of actions ?? []) {
+    if (a.type === "send_message_model") {
+      const vars = (a as { variables?: unknown }).variables;
+      if (vars && typeof vars === "object" && !Array.isArray(vars)) {
+        for (const v of Object.values(vars as Record<string, unknown>)) if (typeof v === "string" && v.trim()) out.push(v);
+      }
+    } else if (a.type === "send_whatsapp_template") {
+      const body = (a as { bodyVariables?: unknown }).bodyVariables;
+      if (Array.isArray(body)) for (const v of body) if (String(v).trim()) out.push(String(v));
+    } else if (a.type === "ask_with_options") {
+      const options = (a as { options?: unknown }).options;
+      if (Array.isArray(options)) {
+        for (const o of options) {
+          const label = typeof o === "string" ? o : o && typeof o === "object" && typeof (o as { label?: unknown }).label === "string" ? (o as { label: string }).label : "";
+          if (label.trim()) out.push(label);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+const foldFragment = (s: string): string => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim();
+
+/** O trecho apontado pela conferência está neste texto (literal, ou o texto está dentro do trecho)? */
+export function claimTouchesText(claim: string, text: string): boolean {
+  const c = foldFragment(claim);
+  const t = foldFragment(text);
+  if (!c || !t) return false;
+  return t.includes(c.slice(0, 40)) || c.includes(t);
+}
+
+/**
+ * Tira das ações o texto que a conferência por modelo apontou como sem fonte
+ * (mesma regra de `sanitizeModelTextActions`: o valor cai; sem ele a ação cai).
+ */
+export function dropFlaggedModelText(actions: V2Action[], claims: string[]): ModelTextResult {
+  return sanitizeModelTextActions(actions, (text) => !claims.some((c) => claimTouchesText(c, text)));
+}

@@ -58,6 +58,7 @@ import { REPLY_ENDING_PROMPT, effectiveReplyEnding, hasReplyEnding } from "./rep
 import { CONFUSION_PROMPT } from "./confusion";
 import { MAIN_SOURCE_SIMILARITY, WEAK_MATCH_SIMILARITY, knowledgeMinSimilarity } from "./similarity-presets";
 import { checkClaimsWithModel, clientDocumentTexts, sameClaim, worthClaimCheck } from "./claim-check";
+import { claimTouchesText, dropFlaggedModelText, modelTextFragments } from "./model-text-guard";
 import { activeNotices, noticesForTurn, noticesPromptSection } from "./notices";
 import { brHolidayName, isBrazilTimezone, nextBrBusinessDay } from "@/lib/br-holidays";
 import { contentStems, isMutilated, isUsableReply, onlyKeptSentences, prescribedReplyMatching, trimDroppedAPart, trimDroppedTheAnswer, tidyTrimmedReply, trimUnsupportedSentences } from "./reply-trim";
@@ -2455,7 +2456,12 @@ export async function callV2LLM(args: {
     const modelClaims = async (output: V2LLMOutput): Promise<Unsupported[]> => {
       // Transferência só com o aviso não tem o que conferir; com orientação
       // (que agora chega ao cliente antes do aviso), confere.
-      if ((output.handoff && !answersBeforeHandoff(output.reply)) || !worthClaimCheck(output.reply)) return [];
+      // Textos do modelo fora da resposta (rótulos de opção, variáveis, parâmetros de modelo)
+      // vão junto, na mesma chamada: também chegam ao cliente e não podem prometer sem fonte.
+      const fragments = modelTextFragments(output.actions);
+      const replyWorthChecking = !((output.handoff && !answersBeforeHandoff(output.reply)) || !worthClaimCheck(output.reply));
+      const fragmentsWorthChecking = fragments.length > 0 && worthClaimCheck(fragments.join(". "));
+      if (!replyWorthChecking && !fragmentsWorthChecking) return [];
       if ((args.config.groundingCheck ?? "model") !== "model") {
         traceStep("verificação", "Checagem por modelo desligada na configuração — só as regras fixas conferiram a resposta");
         return [];
@@ -2469,13 +2475,15 @@ export async function callV2LLM(args: {
         (output.attachments?.length ?? 0) > 0 ||
         !!output.flow?.id ||
         (output.actions ?? []).some((a) => a.type === "send_product" || a.type === "send_whatsapp_flow");
-      if (presentsMaterial && output.reply.trim().split(/\s+/).length <= 40) return [];
+      const replyChecked = replyWorthChecking && !(presentsMaterial && output.reply.trim().split(/\s+/).length <= 40);
+      if (!replyChecked && !fragmentsWorthChecking) return [];
+      const checkedText = [...(replyChecked ? [output.reply] : []), ...(fragmentsWorthChecking ? fragments.map((f) => `- ${f}`) : [])].join("\n");
       // Documento/imagem do cliente é fonte sobre o caso dele; conta certa
       // com valores das fontes ("documento menos desconto") vai conferida.
       const clientDocuments = clientDocumentTexts(clientTexts);
       const derivedAmounts = [...moneyDerivations(output.reply, sources), ...percentDerivations(output.reply, sources)].map((d) => `${d.token} = ${d.expr}`);
       if (derivedAmounts.length > 0) traceStep("verificação", `Conta conferida: ${derivedAmounts.join("; ")}`);
-      const checkArgs = { model: v2FastAuxModel(args.config.model), apiKey, reply: output.reply, sources: claimSources, clientTexts, agentHistory, citableValues, clientDocuments, derivedAmounts, productCards: [...cardTexts.values(), ...turnCardTexts, ...searchCardTexts(r.toolCalls)], verifiableTerms: vocab.verifiableTerms, cardEquivalents: vocab.cardEquivalents, evidenceSources: claimEvidence, evidenceShare: args.config.groundingEvidenceShare, allowedDomains: args.config.allowedDomains ?? [], ...(args.config.offerNameCheck === "flag" ? { offerTerms: vocab.offerTerms } : {}) };
+      const checkArgs = { model: v2FastAuxModel(args.config.model), apiKey, reply: checkedText, sources: claimSources, clientTexts, agentHistory, citableValues, clientDocuments, derivedAmounts, productCards: [...cardTexts.values(), ...turnCardTexts, ...searchCardTexts(r.toolCalls)], verifiableTerms: vocab.verifiableTerms, cardEquivalents: vocab.cardEquivalents, evidenceSources: claimEvidence, evidenceShare: args.config.groundingEvidenceShare, allowedDomains: args.config.allowedDomains ?? [], ...(args.config.offerNameCheck === "flag" ? { offerTerms: vocab.offerTerms } : {}) };
       // As duas leituras saem juntas (em paralelo): a segunda serve de nova
       // tentativa quando a primeira falha e de confirmação quando ela marca
       // algo. Em série, cada uma somava até 8 s à espera do cliente.
@@ -2529,7 +2537,19 @@ export async function callV2LLM(args: {
       if (!res.ok) traceStep("verificação", "Checagem por modelo indisponível (erro ou tempo) — só as regras fixas conferiram a resposta");
       if (res.unsupported.length > 0) traceStep("verificação", `Checagem por modelo: ${res.unsupported.length} afirmação(ões) sem fonte — ${res.unsupported.map((c) => `"${c}"`).join(", ")}`);
       else if (res.ok) traceStep("verificação", "Checagem por modelo: tudo sustentado pelos materiais");
-      return withoutSchedulingConfirmations(output.reply, res.unsupported.map((c) => ({ label: `"${c}" (afirmação que não está nos materiais)`, text: c })));
+      // Apontado num texto que não é a resposta: cai da ação (o valor ou a ação), sem mexer na resposta.
+      let replyClaims = res.unsupported;
+      if (fragmentsWorthChecking && res.unsupported.length > 0) {
+        const inFragments = res.unsupported.filter((c) => fragments.some((f) => claimTouchesText(c, f)));
+        if (inFragments.length > 0) {
+          const dropped = dropFlaggedModelText(output.actions, inFragments);
+          output.actions = dropped.actions;
+          traceStep("verificação", `Checagem por modelo: texto do modelo fora da resposta sem fonte não sai (${dropped.drops.map((d) => `${d.type}.${d.field}`).join(", ") || "nenhum campo"})`);
+          noteV2Fact("modelTextUnsupported", { count: inFragments.length, fields: dropped.drops.map((d) => `${d.type}.${d.field}`) });
+          replyClaims = res.unsupported.filter((c) => replyChecked && claimTouchesText(c, output.reply));
+        }
+      }
+      return withoutSchedulingConfirmations(output.reply, replyClaims.map((c) => ({ label: `"${c}" (afirmação que não está nos materiais)`, text: c })));
     };
     const labelsOf = (list: Unsupported[]) => list.map((u) => u.label);
     const textsOf = (list: Unsupported[]) => list.map((u) => u.text).filter(Boolean);
