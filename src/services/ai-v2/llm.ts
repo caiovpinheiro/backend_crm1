@@ -338,7 +338,9 @@ export async function rewriteKnowledgeQueries(args: {
     temperature: 0,
     maxOutputTokens: 200,
     maxSteps: 1,
-    ...(args.timeoutMs ? { timeoutMs: args.timeoutMs } : {}),
+    // Com prazo curto, uma tentativa só: retentar em segundo plano depois do
+    // corte do chamador geraria mais requisições pagas e gastaria a cota da chave.
+    ...(args.timeoutMs ? { timeoutMs: args.timeoutMs, maxAttempts: 1 } : {}),
   });
   const text = result.text.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
   let parsed: unknown;
