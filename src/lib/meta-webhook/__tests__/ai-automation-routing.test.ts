@@ -325,6 +325,19 @@ describe("webhook Meta — texto: quem fala depois do salesbot", () => {
     expect(mocks.onInboundMessageForAi).not.toHaveBeenCalled();
   });
 
+  it("skip silencioso grava automationId e contextId no detail (a soltura só espera esse contexto)", async () => {
+    mocks.processSalesbotMessage.mockResolvedValue({
+      handled: true,
+      replied: true,
+      keptSilent: true,
+      automationId: "au-1",
+      contextId: "cx-1",
+    });
+    await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });
+    expect(mocks.recordSkip.mock.calls[0][0].detail).toMatchObject({ automationId: "au-1", contextId: "cx-1" });
+    expect(mocks.recordSkip.mock.calls[0][0].alwaysRecord).toBe(true);
+  });
+
   it("espera solta e a IA faz o turno: 0 linhas em ai_inbound_skips", async () => {
     mocks.processSalesbotMessage.mockResolvedValue({ handled: false, replied: false });
     await processMetaWebhookPayload(textBody(), { metaWebhookEventId: null });

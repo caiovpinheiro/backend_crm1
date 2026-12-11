@@ -8,9 +8,13 @@
  * sem saída — o cliente espera para sempre (Cruzeiro EaD, 11/12/2026).
  *
  * Passados `automation.silentReleaseMinutes` (padrão 10; 0 desliga) sem saída
- * pública, sem dono, fora da fila e sem automação ainda esperando com prazo,
- * a conversa é liberada: o agente de IA v2 do canal responde ao último
+ * pública, sem dono, fora da fila e sem a espera com prazo DAQUELE contexto
+ * (automationId/contextId gravados no skip; espera de outra automação do
+ * contato não adia), a conversa é liberada: o agente de IA v2 do canal responde ao último
  * inbound; sem agente, ela entra na fila humana com origem AUTOMATION.
+ * Se a mensagem do cliente é mais velha que `automation.silentReleaseMaxAiAgeMinutes`
+ * (padrão 60; 0 desliga o limite), a IA não responde com atraso: a conversa vai
+ * para a fila humana e o motivo fica no evento.
  * Conversa que o fluxo já roteou (departamento preenchido) ou que já teve
  * resposta de pessoa nunca vai para a IA: segue para a fila da equipe.
  * Nunca envia mensagem ao cliente por conta própria.
@@ -32,10 +36,11 @@
  * meio, devolução que falhou) é retomada na rodada seguinte, como no #399.
  */
 
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { getLogger } from "@/lib/logger";
 import { getOrgSettingOrDefault } from "@/lib/org-settings";
 import { prismaBase } from "@/lib/prisma-base";
+import { executeRawForOrg } from "@/lib/raw-sql/org-scoped";
 import { withSystemContext } from "@/lib/webhook-context";
 import { resolveV2AgentForConversation } from "@/services/ai-v2/agent-resolver";
 import { onInboundMessageForAi, turnChannelOf } from "@/services/ai/turn-manager";
@@ -57,6 +62,15 @@ export const SILENT_RELEASE_MINUTES_KEY = "automation.silentReleaseMinutes";
  */
 export const DEFAULT_SILENT_RELEASE_MINUTES = 10;
 export const MAX_SILENT_RELEASE_MINUTES = 24 * 60;
+
+export const SILENT_RELEASE_MAX_AI_AGE_KEY = "automation.silentReleaseMaxAiAgeMinutes";
+/**
+ * Padrão 60 min: resposta de IA horas depois da pergunta soa errada ao cliente;
+ * acima disso a conversa vai para pessoas. "0" desliga o limite. Teto = janela
+ * de consulta (48 h).
+ */
+export const DEFAULT_SILENT_RELEASE_MAX_AI_AGE_MINUTES = 60;
+export const MAX_SILENT_RELEASE_MAX_AI_AGE_MINUTES = 48 * 60;
 
 export const SILENT_REASON = "automation_consumed_silent";
 export const RELEASING_REASON = "automation_silent_releasing";
@@ -84,6 +98,14 @@ export function parseSilentReleaseMinutes(raw: unknown): number {
   return Math.min(Number(text), MAX_SILENT_RELEASE_MINUTES);
 }
 
+/** "0" desliga o limite; ausente ou inválido cai no padrão; teto de 48 h. */
+export function parseSilentReleaseMaxAiAgeMinutes(raw: unknown): number {
+  if (raw === null || raw === undefined) return DEFAULT_SILENT_RELEASE_MAX_AI_AGE_MINUTES;
+  const text = String(raw).trim();
+  if (!/^\d+$/.test(text)) return DEFAULT_SILENT_RELEASE_MAX_AI_AGE_MINUTES;
+  return Math.min(Number(text), MAX_SILENT_RELEASE_MAX_AI_AGE_MINUTES);
+}
+
 type Candidate = {
   skip_id: string;
   conversation_id: string;
@@ -91,6 +113,9 @@ type Candidate = {
   message_id: string | null;
   skip_at: Date;
   inbound_at: Date;
+  /** Contexto da automação que consumiu a mensagem (null em linha antiga, sem o dado). */
+  context_id?: string | null;
+  automation_id?: string | null;
 };
 
 async function readMinutes(organizationId: string): Promise<number> {
@@ -104,6 +129,20 @@ async function readMinutes(organizationId: string): Promise<number> {
       "[silent-release] configuração não lida; usa o padrão",
     );
     return DEFAULT_SILENT_RELEASE_MINUTES;
+  }
+}
+
+async function readMaxAiAgeMinutes(organizationId: string): Promise<number> {
+  try {
+    return await withSystemContext(organizationId, async () =>
+      parseSilentReleaseMaxAiAgeMinutes(await getOrgSettingOrDefault(SILENT_RELEASE_MAX_AI_AGE_KEY, "")),
+    );
+  } catch (err) {
+    log.warn(
+      { organizationId, err: err instanceof Error ? err.message : String(err) },
+      "[silent-release] limite de idade da IA não lido; usa o padrão",
+    );
+    return DEFAULT_SILENT_RELEASE_MAX_AI_AGE_MINUTES;
   }
 }
 
@@ -130,7 +169,9 @@ async function listCandidates(organizationId: string, cutoff: Date, since: Date,
            c."contactId" AS contact_id,
            s."messageId" AS message_id,
            s."createdAt" AS skip_at,
-           COALESCE(mi."createdAt", s."createdAt") AS inbound_at
+           COALESCE(mi."createdAt", s."createdAt") AS inbound_at,
+           s.detail->>'contextId' AS context_id,
+           s.detail->>'automationId' AS automation_id
     FROM ai_inbound_skips s
     JOIN conversations c ON c.id = s."conversationId" AND c."organizationId" = s."organizationId"
     LEFT JOIN messages mi ON mi.id = s."messageId" AND mi."conversationId" = c.id
@@ -169,6 +210,7 @@ async function listCandidates(organizationId: string, cutoff: Date, since: Date,
           AND ac.status IN ('RUNNING', 'PAUSED')
           AND ac."timeoutAt" IS NOT NULL
           AND ac."timeoutAt" > ${graceCutoff}::timestamptz
+          AND (s.detail->>'contextId' IS NULL OR ac.id = s.detail->>'contextId')
       )
     ORDER BY s."createdAt" ASC, s.id ASC
     LIMIT ${BATCH_PER_ORG};
@@ -205,6 +247,8 @@ async function stillOrphan(organizationId: string, row: Candidate): Promise<bool
       contactId: row.contact_id,
       status: { in: ["RUNNING", "PAUSED"] },
       timeoutAt: { gt: new Date(Date.now() - TIMEOUT_GRACE_MS) },
+      // Só a espera do contexto que consumiu a mensagem; espera alheia não adia.
+      ...(row.context_id ? { id: row.context_id } : {}),
     },
     select: { id: true },
   });
@@ -324,14 +368,18 @@ async function releaseToQueue(row: Candidate, organizationId: string, department
   return queueTookEffect(row, organizationId);
 }
 
-type ReleaseResult = { via: SilentReleaseVia } | { blocked: string } | null;
+type ReleaseResult = { via: SilentReleaseVia; aiSkipped?: "message_too_old" } | { blocked: string } | null;
 
 /**
  * Solta a conversa (dentro do contexto da org): IA v2 do canal ou fila humana.
  * Devolve a via só se a ação teve efeito; `blocked` = o motor não pode agir
  * (não repete); `null` = nada mudou (a linha volta para nova tentativa).
  */
-async function releaseConversation(row: Candidate, organizationId: string): Promise<ReleaseResult> {
+async function releaseConversation(
+  row: Candidate,
+  organizationId: string,
+  opts: { now: Date; maxAiAgeMinutes: number },
+): Promise<ReleaseResult> {
   const startedAt = new Date();
   const conv = await prismaBase.conversation.findUnique({
     where: { id: row.conversation_id },
@@ -339,8 +387,11 @@ async function releaseConversation(row: Candidate, organizationId: string): Prom
   });
   // Fluxo roteou para um departamento, ou pessoa já respondeu: é da equipe, não da IA.
   const teamOwned = Boolean(conv?.departmentId) || conv?.hasHumanReply === true;
+  // Mensagem velha demais: a IA responderia com horas de atraso; vai para pessoas.
+  const tooOldForAi =
+    opts.maxAiAgeMinutes > 0 && opts.now.getTime() - row.inbound_at.getTime() > opts.maxAiAgeMinutes * 60_000;
 
-  if (!teamOwned) {
+  if (!teamOwned && !tooOldForAi) {
     const lastInbound = row.message_id
       ? await prismaBase.message.findFirst({
           where: { id: row.message_id, conversationId: row.conversation_id },
@@ -376,7 +427,8 @@ async function releaseConversation(row: Candidate, organizationId: string): Prom
 
   const blocked = await queueBlockedReason(row, organizationId);
   if (blocked) return { blocked };
-  return (await releaseToQueue(row, organizationId, conv?.departmentId ?? null)) ? { via: "queue" } : null;
+  if (!(await releaseToQueue(row, organizationId, conv?.departmentId ?? null))) return null;
+  return tooOldForAi && !teamOwned ? { via: "queue", aiSkipped: "message_too_old" } : { via: "queue" };
 }
 
 type SkipLine = { id: string; detail: Record<string, unknown> };
@@ -411,7 +463,12 @@ async function settleLines(
 
 type Outcome = "released" | "skipped" | "failed";
 
-async function processCandidate(organizationId: string, row: Candidate, minutes: number): Promise<Outcome> {
+async function processCandidate(
+  organizationId: string,
+  row: Candidate,
+  minutes: number,
+  opts: { now: Date; maxAiAgeMinutes: number },
+): Promise<Outcome> {
   // Reserva atômica, linha a linha, das linhas de silêncio da conversa até a mais nova.
   // Duas réplicas na mesma conversa: só uma enxerga as linhas ainda no estado original.
   const siblings = await prismaBase.aiInboundSkip.findMany({
@@ -427,18 +484,31 @@ async function processCandidate(organizationId: string, row: Candidate, minutes:
   for (const sib of siblings) {
     const detail = asDetail(sib.detail);
     if (detail[HANDLED_KEY] !== undefined) continue; // já tratada por uma rodada anterior
-    const res = await prismaBase.aiInboundSkip.updateMany({
-      where: { id: { in: [sib.id] }, reason: SILENT_REASON },
-      data: { reason: RELEASING_REASON, detail: { ...detail, claimedAtMs: Date.now() } },
-    });
-    if (res.count > 0) claimed.push({ id: sib.id, detail });
+    // Atômico e condicionado ao estado ATUAL: a leitura acima pode estar velha (réplica
+    // atrasada); linha já liquidada por outra réplica (`handledAtMs` gravado) não é reservada,
+    // nem tem a marca de auditoria apagada.
+    // raw-sql-revisado: filtra por organizationId e id; `handledAtMs` nulo no JSON não é expressável no ORM (path ausente vira NULL).
+    const count = await executeRawForOrg(
+      prismaBase,
+      organizationId,
+      Prisma.sql`
+        UPDATE ai_inbound_skips
+        SET reason = ${RELEASING_REASON}::text,
+            detail = COALESCE(detail, '{}'::jsonb) || jsonb_build_object('claimedAtMs', ${Date.now()}::bigint)
+        WHERE id = ${sib.id}::text
+          AND "organizationId" = ${organizationId}::text
+          AND reason = ${SILENT_REASON}::text
+          AND detail->>'handledAtMs' IS NULL
+      `,
+    );
+    if (count > 0) claimed.push({ id: sib.id, detail });
   }
   if (claimed.length === 0) return "skipped";
 
   try {
     const result = await withSystemContext(organizationId, async () => {
       if (!(await stillOrphan(organizationId, row))) return null;
-      return releaseConversation(row, organizationId);
+      return releaseConversation(row, organizationId, opts);
     });
     if (result === null) {
       await settleLines(claimed, null);
@@ -461,7 +531,9 @@ async function processCandidate(organizationId: string, row: Candidate, minutes:
         text:
           result.via === "ai"
             ? `Automação consumiu a mensagem em silêncio há ${minutes} min: conversa devolvida ao agente de IA`
-            : `Automação consumiu a mensagem em silêncio há ${minutes} min: conversa enviada para a fila da equipe`,
+            : result.aiSkipped === "message_too_old"
+              ? `Automação consumiu a mensagem em silêncio há ${minutes} min: conversa enviada para a fila da equipe (mensagem do cliente com mais de ${opts.maxAiAgeMinutes} min, a IA não responde)`
+              : `Automação consumiu a mensagem em silêncio há ${minutes} min: conversa enviada para a fila da equipe`,
         actor: "Automação",
         authorType: "bot",
         dedupeStartsWith: ["Automação consumiu a mensagem em silêncio"],
@@ -469,7 +541,13 @@ async function processCandidate(organizationId: string, row: Candidate, minutes:
       }),
     ).catch(() => null);
     // O sinal original (motivo e detalhe) fica intacto: só ganha a marca da soltura.
-    await settleLines(claimed, { [HANDLED_KEY]: nowMs, handled: "released", via: result.via, minutes });
+    await settleLines(claimed, {
+      [HANDLED_KEY]: nowMs,
+      handled: "released",
+      via: result.via,
+      minutes,
+      ...(result.aiSkipped ? { aiSkipped: result.aiSkipped } : {}),
+    });
     // Evento auditável próprio, com a hora da soltura (a tabela não tem updatedAt).
     await prismaBase.aiInboundSkip
       .create({
@@ -479,7 +557,13 @@ async function processCandidate(organizationId: string, row: Candidate, minutes:
           contactId: row.contact_id,
           messageId: row.message_id,
           reason: RELEASED_REASON,
-          detail: { skipId: row.skip_id, via: result.via, minutes, releasedAtMs: nowMs },
+          detail: {
+            skipId: row.skip_id,
+            via: result.via,
+            minutes,
+            releasedAtMs: nowMs,
+            ...(result.aiSkipped ? { aiSkipped: result.aiSkipped, maxAiAgeMinutes: opts.maxAiAgeMinutes } : {}),
+          },
         },
       })
       .catch(() => null);
@@ -510,6 +594,7 @@ export async function releaseSilentAutomationConversations(
     const minutes = await readMinutes(organizationId);
     if (minutes <= 0) continue;
     out.orgs++;
+    const maxAiAgeMinutes = await readMaxAiAgeMinutes(organizationId);
     const cutoff = new Date(now.getTime() - minutes * 60_000);
     if (apply) await resumeStaleClaims(organizationId, since, now);
     const rows = await listCandidates(organizationId, cutoff, since, now);
@@ -518,7 +603,7 @@ export async function releaseSilentAutomationConversations(
       continue;
     }
     for (const row of rows) {
-      const outcome = await processCandidate(organizationId, row, minutes);
+      const outcome = await processCandidate(organizationId, row, minutes, { now, maxAiAgeMinutes });
       out[outcome]++;
     }
   }

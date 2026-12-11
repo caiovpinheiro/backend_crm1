@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 type SkipRow = { id: string; organizationId: string; conversationId: string; reason: string; createdAt: Date; detail?: unknown };
-type Cand = { skip_id: string; conversation_id: string; contact_id: string; message_id: string | null; skip_at: Date; inbound_at: Date };
+type Cand = { skip_id: string; conversation_id: string; contact_id: string; message_id: string | null; skip_at: Date; inbound_at: Date; context_id?: string | null; automation_id?: string | null };
 
 const h = vi.hoisted(() => ({
   skips: [] as SkipRow[],
@@ -32,6 +32,11 @@ const h = vi.hoisted(() => ({
   routeMode: null as string | null,
   deptMode: null as string | null,
   pendingWheres: [] as any[],
+  ctxWheres: [] as any[],
+  afterSiblingsRead: null as null | (() => void),
+  settingByKey: new Map<string, string>(),
+  eventTexts: [] as string[],
+  rawCalls: [] as Array<{ strings: string[]; values: unknown[] }>,
 }));
 
 vi.mock("@/lib/prisma-base", () => ({
@@ -48,7 +53,13 @@ vi.mock("@/lib/prisma-base", () => ({
             (!w.createdAt?.gt || r.createdAt > w.createdAt.gt),
         );
         if (args.distinct) rows = rows.filter((r, i) => rows.findIndex((x) => x.organizationId === r.organizationId) === i);
-        return rows.map((r) => ({ id: r.id, organizationId: r.organizationId, detail: r.detail ?? null }));
+        const snapshot = rows.map((r) => ({ id: r.id, organizationId: r.organizationId, detail: r.detail ?? null }));
+        if (args.where.conversationId && h.afterSiblingsRead) {
+          const hook = h.afterSiblingsRead;
+          h.afterSiblingsRead = null;
+          hook(); // outra réplica liquida a linha depois desta leitura
+        }
+        return snapshot;
       }),
       create: vi.fn(async (args: any) => {
         h.skips.push({ id: `new-${h.skips.length}`, createdAt: NOW, ...args.data });
@@ -100,7 +111,12 @@ vi.mock("@/lib/prisma-base", () => ({
       ),
     },
     conversationTurn: { findFirst: vi.fn(async () => (h.aiTurn ? { id: "t1" } : null)) },
-    automationContext: { findFirst: vi.fn(async () => (h.waiting ? { id: "ctx" } : null)) },
+    automationContext: {
+      findFirst: vi.fn(async (args: any) => {
+        h.ctxWheres.push(args.where);
+        return h.waiting ? { id: "ctx" } : null;
+      }),
+    },
     distributionPending: {
       findFirst: vi.fn(async (args: any) => {
         h.pendingWheres.push(args.where);
@@ -108,6 +124,16 @@ vi.mock("@/lib/prisma-base", () => ({
       }),
     },
     message: { findFirst: vi.fn(async () => ({ id: "m1", content: "oi" })) },
+    // Reserva atômica: values = [reason novo, claimedAtMs, id, org, reason esperado]; exige handledAtMs ausente.
+    $executeRaw: vi.fn(async (q: { strings?: string[]; sql?: string; values: unknown[] }) => {
+      h.rawCalls.push({ strings: q.strings ?? [q.sql ?? ""], values: q.values });
+      const [newReason, claimedAtMs, id, org, expected] = q.values as [string, number, string, string, string];
+      const r = h.skips.find((x) => x.id === id && x.organizationId === org);
+      if (!r || r.reason !== expected || (r.detail as any)?.handledAtMs != null) return 0;
+      r.reason = newReason;
+      r.detail = { ...((r.detail as object) ?? {}), claimedAtMs };
+      return 1;
+    }),
     $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       h.queries.push({ sql: strings.join("?"), values });
       return h.candidatesByOrg.get(values[0] as string) ?? [];
@@ -121,7 +147,10 @@ vi.mock("@/lib/webhook-context", () => ({
   },
 }));
 vi.mock("@/lib/org-settings", () => ({
-  getOrgSettingOrDefault: vi.fn(async (_k: string, d: string) => h.orgSetting.get(h.org ?? "") ?? d),
+  getOrgSettingOrDefault: vi.fn(async (k: string, d: string) =>
+    h.settingByKey.get(`${h.org}:${k}`) ??
+    (k === "automation.silentReleaseMinutes" ? h.orgSetting.get(h.org ?? "") : undefined) ??
+    d),
 }));
 vi.mock("@/services/ai-v2/agent-resolver", () => ({
   resolveV2AgentForConversation: vi.fn(async () => (h.agent ? { userId: "ai", agentConfigId: "cfg", wasAssigned: false, queueOnly: h.queueOnlyAgent } : null)),
@@ -145,10 +174,11 @@ vi.mock("@/services/distribution/pending-shared", () => ({
   ensureConversationInWaitingQueue: vi.fn(async (a: any) => { if (h.failQueue) throw new Error("boom"); h.queued.push({ ...a, org: h.org }); }),
 }));
 vi.mock("@/services/conversation-events", () => ({
-  createConversationEvent: vi.fn(async (a: { conversationId: string }) => { h.events.push(a.conversationId); return { id: "e" }; }),
+  createConversationEvent: vi.fn(async (a: { conversationId: string; text: string }) => { h.events.push(a.conversationId); h.eventTexts.push(a.text); return { id: "e" }; }),
 }));
 
 import {
+  parseSilentReleaseMaxAiAgeMinutes,
   parseSilentReleaseMinutes,
   releaseSilentAutomationConversations,
 } from "../automation-silent-release";
@@ -156,10 +186,10 @@ import {
 const NOW = new Date("2026-12-11T18:00:00Z");
 const at = (minAgo: number) => new Date(NOW.getTime() - minAgo * 60_000);
 
-function seed(org: string, conv: string, minAgo = 15, skipId = `s-${conv}`) {
-  h.skips.push({ id: skipId, organizationId: org, conversationId: conv, reason: "automation_consumed_silent", createdAt: at(minAgo) });
+function seed(org: string, conv: string, minAgo = 15, skipId = `s-${conv}`, ids: { automationId?: string; contextId?: string } = {}) {
+  h.skips.push({ id: skipId, organizationId: org, conversationId: conv, reason: "automation_consumed_silent", createdAt: at(minAgo), ...(ids.contextId ? { detail: { ...ids } } : {}) });
   const list = h.candidatesByOrg.get(org) ?? [];
-  list.push({ skip_id: skipId, conversation_id: conv, contact_id: `ct-${conv}`, message_id: `m-${conv}`, skip_at: at(minAgo), inbound_at: at(minAgo) });
+  list.push({ skip_id: skipId, conversation_id: conv, contact_id: `ct-${conv}`, message_id: `m-${conv}`, skip_at: at(minAgo), inbound_at: at(minAgo), context_id: ids.contextId ?? null, automation_id: ids.automationId ?? null });
   h.candidatesByOrg.set(org, list);
 }
 
@@ -190,6 +220,11 @@ beforeEach(() => {
   h.routeMode = null;
   h.deptMode = null;
   h.pendingWheres = [];
+  h.ctxWheres = [];
+  h.afterSiblingsRead = null;
+  h.settingByKey.clear();
+  h.eventTexts = [];
+  h.rawCalls = [];
 });
 
 describe("parseSilentReleaseMinutes", () => {
@@ -501,5 +536,109 @@ describe("releaseSilentAutomationConversations", () => {
     expect(r.released).toBe(1);
     expect(h.aiCalls).toHaveLength(0);
     expect(h.skips[0].reason).toBe("automation_consumed_silent");
+  });
+});
+
+describe("espera do próprio contexto (a)", () => {
+  it("a consulta só bloqueia pela espera do contexto gravado no skip", async () => {
+    seed("orgA", "c1", 15, "s1", { automationId: "au1", contextId: "cx1" });
+    await releaseSilentAutomationConversations({ now: NOW });
+    const sql = h.queries[0].sql;
+    expect(sql).toContain(`s.detail->>'contextId' IS NULL OR ac.id = s.detail->>'contextId'`);
+    expect(sql).toContain(`s.detail->>'contextId' AS context_id`);
+  });
+
+  it("reconferência filtra pelo contexto do skip: espera alheia não adia", async () => {
+    seed("orgA", "c1", 15, "s1", { automationId: "au1", contextId: "cx1" });
+    await releaseSilentAutomationConversations({ now: NOW });
+    expect(h.ctxWheres[0]).toMatchObject({ organizationId: "orgA", contactId: "ct-c1", id: "cx1" });
+  });
+
+  it("espera do mesmo contexto ainda com prazo: nada, linha volta", async () => {
+    seed("orgA", "c1", 15, "s1", { automationId: "au1", contextId: "cx1" });
+    h.waiting = true;
+    const r = await releaseSilentAutomationConversations({ now: NOW });
+    expect(r).toMatchObject({ released: 0, skipped: 1 });
+    expect(h.skips[0].reason).toBe("automation_consumed_silent");
+    expect(h.aiCalls).toHaveLength(0);
+  });
+
+  it("linha antiga sem contexto gravado mantém a checagem do contato inteiro", async () => {
+    seed("orgA", "c1");
+    await releaseSilentAutomationConversations({ now: NOW });
+    expect(h.ctxWheres[0].id).toBeUndefined();
+    expect(h.ctxWheres[0].contactId).toBe("ct-c1");
+  });
+});
+
+describe("corrida na reserva (b)", () => {
+  it("réplica atrasada não reserva linha já liquidada nem apaga a marca de auditoria", async () => {
+    seed("orgA", "c1");
+    const settled = { handledAtMs: 123, handled: "released", via: "ai", minutes: 10 };
+    // A leitura da réplica B é anterior à liquidação da réplica A.
+    h.afterSiblingsRead = () => {
+      h.skips[0].detail = settled;
+    };
+    const r = await releaseSilentAutomationConversations({ now: NOW });
+    expect(r).toMatchObject({ released: 0, skipped: 1 });
+    expect(h.aiCalls).toHaveLength(0);
+    expect(h.events).toHaveLength(0);
+    expect(h.skips[0].reason).toBe("automation_consumed_silent");
+    expect(h.skips[0].detail).toEqual(settled);
+  });
+
+  it("a reserva exige handledAtMs nulo na condição", async () => {
+    seed("orgA", "c1");
+    await releaseSilentAutomationConversations({ now: NOW });
+    const q = h.rawCalls[0];
+    expect(q.strings.join("?")).toContain(`detail->>'handledAtMs' IS NULL`);
+    expect(q.values).toContain("orgA");
+  });
+});
+
+describe("mensagem antiga demais para a IA (c)", () => {
+  it("parse: padrão 60, 0 desliga, inválido volta ao padrão, teto 48 h", () => {
+    expect(parseSilentReleaseMaxAiAgeMinutes(null)).toBe(60);
+    expect(parseSilentReleaseMaxAiAgeMinutes("abc")).toBe(60);
+    expect(parseSilentReleaseMaxAiAgeMinutes("0")).toBe(0);
+    expect(parseSilentReleaseMaxAiAgeMinutes("30")).toBe(30);
+    expect(parseSilentReleaseMaxAiAgeMinutes("999999")).toBe(2880);
+  });
+
+  it("mensagem com mais de 60 min: fila humana, a IA não responde, motivo no evento", async () => {
+    seed("orgA", "c1", 120);
+    const r = await releaseSilentAutomationConversations({ now: NOW });
+    expect(r.released).toBe(1);
+    expect(h.aiCalls).toHaveLength(0);
+    expect(h.queued).toHaveLength(1);
+    const released = h.skips.find((x) => x.reason === "automation_silent_released")!;
+    expect(released.detail).toMatchObject({ via: "queue", aiSkipped: "message_too_old", maxAiAgeMinutes: 60 });
+    expect(h.eventTexts[0]).toContain("a IA não responde");
+  });
+
+  it("mensagem dentro do limite continua indo para a IA", async () => {
+    seed("orgA", "c1", 50);
+    await releaseSilentAutomationConversations({ now: NOW });
+    expect(h.aiCalls).toHaveLength(1);
+  });
+
+  it("limite configurável por organização", async () => {
+    seed("orgA", "c1", 15);
+    seed("orgB", "c2", 15);
+    h.settingByKey.set("orgA:automation.silentReleaseMaxAiAgeMinutes", "12");
+    // A fila do mock é global; roda uma org por vez para não cruzar a pendência.
+    await releaseSilentAutomationConversations({ now: NOW, organizationId: "orgB" });
+    expect(h.queued).toHaveLength(0);
+    expect(h.aiCalls.map((c) => c.conversationId)).toEqual(["c2"]);
+    await releaseSilentAutomationConversations({ now: NOW, organizationId: "orgA" });
+    expect(h.queued.map((q) => q.conversationId)).toEqual(["c1"]);
+  });
+
+  it('"0" desliga o limite: mensagem antiga ainda vai para a IA', async () => {
+    seed("orgA", "c1", 600);
+    h.settingByKey.set("orgA:automation.silentReleaseMaxAiAgeMinutes", "0");
+    await releaseSilentAutomationConversations({ now: NOW });
+    expect(h.aiCalls).toHaveLength(1);
+    expect(h.queued).toHaveLength(0);
   });
 });
