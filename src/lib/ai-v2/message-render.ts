@@ -10,6 +10,7 @@
  */
 
 import type { V2AgentConfig, V2FieldMask } from "./types";
+import { firstNameOf, greetingFirstNameOnly } from "./contact-privacy";
 import { derivedFieldValues, fieldMasks, maskFieldValue } from "./field-mask";
 
 export type V2MessageFormatter = (key: string, value: unknown) => string | undefined;
@@ -251,7 +252,9 @@ export function buildVariableMap(
   contactRaw?: Record<string, unknown> | null,
   dealRaw?: Record<string, unknown> | null,
   /** Máscaras dos campos e informações montadas (config do agente). */
-  policy?: Pick<V2AgentConfig, "contextFields" | "derivedFields">,
+  policy?: Pick<V2AgentConfig, "contextFields" | "derivedFields"> & { privacy?: V2AgentConfig["privacy"] },
+  /** Sem `policy` (mensagens proativas): a privacidade do agente vem aqui. */
+  privacy?: V2AgentConfig["privacy"],
 ): Record<string, unknown> {
   const map: Record<string, unknown> = {};
   for (const v of agentVariables) {
@@ -270,6 +273,15 @@ export function buildVariableMap(
       map[k] = v;
     }
     map.deal = { ...rawDeal };
+  }
+  // Privacidade (padrão): @nome e @contact.name saem só com o primeiro nome. As
+  // informações montadas (abaixo) usam o cadastro inteiro e não mudam.
+  if (greetingFirstNameOnly({ privacy: privacy ?? policy?.privacy })) {
+    const first = (v: unknown) => (typeof v === "string" && v.trim() ? firstNameOf(v) : v);
+    if (rawContact && "name" in rawContact) map.name = first(rawContact.name);
+    if (map.contact && typeof map.contact === "object" && "name" in (map.contact as object)) {
+      (map.contact as Record<string, unknown>).name = first((map.contact as Record<string, unknown>).name);
+    }
   }
   if (policy) {
     // @CPF numa mensagem sai mascarado como o campo está configurado.

@@ -31,6 +31,7 @@ import { guardV2Output } from "./output-guard";
 import { knowledgeChunkTexts } from "./ground-reply";
 import { systemMessage } from "@/lib/ai-v2/system-messages";
 import { messageModelFilesOnly, messageModelModeFor } from "@/lib/ai-v2/message-model-mode";
+import { contactPiiOf } from "./pii-echo";
 import { loadV2Context, buildAskDealMessage, describeV2ContextForTrace, type V2LoadedContext } from "./context";
 import { tryGetAgentApiKey } from "@/services/ai/agent-key";
 import { applyConfirmationIdentity, confirmationIdentityValues, renderMessage, defaultFormatter, buildVariableMap } from "@/lib/ai-v2/message-render";
@@ -629,6 +630,8 @@ export async function simulateV2Turn(
     selectedDeal: context.selectedDeal,
     citableDeal: context.citableDeal ?? null,
     publicTexts: [userMessage],
+    contactPii: contactPiiOf(context.contactRaw),
+    customerTexts: [userMessage],
     ownerTexts: [
       ...knowledgeChunkTexts(llmResult.toolCalls),
       ...(await chosenModelTexts(output.actions ?? [], organizationId, /https?:\/\//i.test(output.reply) ? allowedMessageModelIdsFor(config, getV2ThemeById(config, themeId ?? undefined)) : [])),

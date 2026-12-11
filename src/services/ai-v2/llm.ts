@@ -6,6 +6,7 @@
 
 import { z } from "zod";
 import { tool, type ToolSet } from "ai";
+import { greetingFirstNameOnly } from "@/lib/ai-v2/contact-privacy";
 import { generateWithTools } from "@/services/ai/provider";
 import { stripSystemCacheBreak, SYSTEM_CACHE_BREAK } from "@/services/ai/prompt-cache";
 import { getAgentApiKey, getAgentChatKey } from "@/services/ai/agent-key";
@@ -1457,6 +1458,12 @@ function buildV2SystemPrompt(
     Object.keys(full ?? {}).some((k) => !(k in (cite ?? {})));
   if (hiddenFields(context.contact, citableContact) || hiddenFields(context.selectedDeal, citableDeal)) {
     lines.push("Regra de citação: só escreva/repita para o cliente os campos listados em 'Dados que você pode citar na resposta'. Os demais servem apenas para você entender a situação.");
+  }
+
+  // Privacidade (vale sempre): o cadastro do cliente não é repetido para ele, em
+  // saudação nem em resposta. O nome completo depende de `privacy`.
+  if (hasReadableContact) {
+    lines.push(`Privacidade: nunca escreva e-mail, telefone nem CPF do cadastro do cliente, a menos que ele mesmo os tenha escrito nesta conversa.${greetingFirstNameOnly(config) ? " Para chamar o cliente pelo nome (saudação, retomada, volta da fila), use no máximo o primeiro nome." : ""}`);
   }
 
   // Webchat v2: contexto vivo + eventos recentes mandados pelo site (dado do contato).

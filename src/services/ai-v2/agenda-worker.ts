@@ -634,7 +634,7 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
   }
 
   const contactName = data.conv.contact_name ?? "";
-  const vars = buildVariableMap(config.variables, null, null, { id: row.contactId, name: contactName, firstName: contactName.trim().split(/\s+/)[0] ?? "" });
+  const vars = buildVariableMap(config.variables, null, null, { id: row.contactId, name: contactName, firstName: contactName.trim().split(/\s+/)[0] ?? "" }, undefined, undefined, config.privacy);
   const channel = channelKindOf(data.conv) === "baileys" ? "baileys" : "meta";
   const startedAt = new Date();
   const purpose = row.kind === "scheduled"

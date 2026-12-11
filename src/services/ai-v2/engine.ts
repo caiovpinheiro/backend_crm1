@@ -13,6 +13,7 @@ import { applyConfirmationIdentity, buildVariableMap, confirmationIdentityValues
 import { fieldMasks } from "@/lib/ai-v2/field-mask";
 import { createDeal } from "@/services/deals";
 import { resolveV2AgentForConversation } from "./agent-resolver";
+import { contactPiiOf } from "./pii-echo";
 import { loadV2Context, buildAskDealMessage, describeV2ContextForTrace, tryParseDealChoice, type V2LoadedContext } from "./context";
 import { detectV2Sentiment, shouldActOnSentiment } from "./sentiment";
 import { evaluateV2Rules, isCommandRule, isWithinV2BusinessHours, messageIsRuleCommand, outsideHoursNote } from "./rules";
@@ -2764,6 +2765,9 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       ...Object.values(collectedVariables ?? {}).filter((v): v is string => typeof v === "string"),
     ],
     ownerTexts: [...knowledgeChunkTexts(toolCalls), ...chosenModelTexts],
+    // Privacidade (sempre): dado pessoal do próprio contato que o cliente não escreveu não sai.
+    contactPii: contactPiiOf(context.contactRaw),
+    customerTexts: [input.userMessage, ...clientHistory],
   };
   const guard = guardV2Output(llmOutput.reply, config.allowedDomains, guardContext, systemMessage(config, "returnPromiseHandoff"));
   // Negrito conforme "Quem é o agente › Destaques em negrito".
@@ -2791,6 +2795,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     }
   }
   if (guard.warnings.length > 0) traceStep("guarda", guard.warnings.join("; "));
+  // Só contagem, nunca o conteúdo.
+  if (guard.piiEchoBlocked) noteV2Fact("pii_echo_blocked", guard.piiEchoBlocked);
   if (guard.forceHandoff) {
     if (!wantsHandoff) noteDecisionDiscard({ kind: "strategy", type: "reply", reason: "guard_handoff", layer: "guard" });
     wantsHandoff = true;

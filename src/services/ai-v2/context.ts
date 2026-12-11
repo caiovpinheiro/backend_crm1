@@ -3,7 +3,9 @@
  * Nenhum domínio de cliente aqui.
  */
 
+import { firstNameOf, greetingFirstNameOnly } from "@/lib/ai-v2/contact-privacy";
 import { derivedFieldMissing, derivedFieldValues, maskFieldValue } from "@/lib/ai-v2/field-mask";
+import { CUSTOM_VALUES, type CustomValue } from "./custom-values";
 import { prisma } from "@/lib/prisma";
 import {
   loadCrmFieldCatalog,
@@ -58,10 +60,6 @@ function normalizeFieldValue(value: unknown): unknown {
   return JSON.stringify(value);
 }
 
-type CustomValue = { id: string; name: string; label: string; value: string };
-
-/** Valores personalizados do registro, fora do objeto (não vão ao prompt). */
-const CUSTOM_VALUES = new WeakMap<object, CustomValue[]>();
 const DEAL_NUMBER = new WeakMap<object, number>();
 
 function customValuesOf(rows: Array<{ customFieldId: string; value: unknown; customField?: unknown }>): CustomValue[] {
@@ -90,8 +88,15 @@ const PLACEHOLDER_NAMES = new Set([
   "desconhecido", "usuario", "whatsapp", "nome", "name", "unknown", "null", "undefined", "teste",
 ]);
 
-/** Valor do campo de nome que não é nome de pessoa (rótulo, número, vazio de fato). */
-export function isPlaceholderContactName(name: unknown): boolean {
+const foldPlaceholder = (v: string) =>
+  v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+
+/**
+ * Valor do campo de nome que não é nome de pessoa (rótulo, número, vazio de
+ * fato). `extra`: rótulos que a org usa como nome de cadastro (origem, campanha)
+ * e não são pessoa; sem eles, vale só a lista padrão.
+ */
+export function isPlaceholderContactName(name: unknown, extra: readonly string[] = []): boolean {
   const t = String(name ?? "")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
@@ -101,6 +106,7 @@ export function isPlaceholderContactName(name: unknown): boolean {
     .trim();
   // Só número, telefone ou símbolo ("-", "."): não é nome.
   if (!/[a-z]/.test(t)) return String(name ?? "").trim() !== "";
+  if (extra.some((e) => foldPlaceholder(e) === t)) return true;
   if (PLACEHOLDER_NAMES.has(t) || /^(?:negocio|lead|contato|cliente)\s*\d+$/.test(t)) return true;
   // Marca de cadastro ("Duplicado 2", "Cópia de…", "Mesclado", "Não usar"):
   // o agente chamava a pessoa de "Duplicado 2".
@@ -171,6 +177,7 @@ function buildExposure(config: V2AgentConfig): CrmFieldExposure {
 async function loadContactFields(
   contactId: string,
   allowedKeys: string[],
+  placeholderNames: readonly string[] = [],
 ): Promise<Record<string, unknown>> {
   const contact = await (prisma as unknown as {
     contact: {
@@ -194,7 +201,7 @@ async function loadContactFields(
   // Nome genérico no cadastro ("Negócio", "Cliente", só número) não é nome de
   // pessoa: o agente cumprimentava "Boa tarde, Negócio!". Sem nome, ele fala
   // sem chamar pelo nome.
-  if (isPlaceholderContactName((contact as { name?: unknown }).name)) (contact as { name?: unknown }).name = null;
+  if (isPlaceholderContactName((contact as { name?: unknown }).name, placeholderNames)) (contact as { name?: unknown }).name = null;
 
   const out: Record<string, unknown> = {};
   for (const key of allowedKeys) {
@@ -393,7 +400,7 @@ export async function loadV2Context(args: {
 
   let contact: Record<string, unknown> | null = null;
   if (contactId) {
-    contact = await loadContactFields(contactId, exposure.readableKeys);
+    contact = await loadContactFields(contactId, exposure.readableKeys, args.config.privacy?.contactPlaceholderNames ?? []);
   }
 
   // Busca negócios abertos do contato, mais recente primeiro
@@ -502,6 +509,7 @@ export async function loadV2Context(args: {
     sensitiveTerms: [],
   });
 
+  const firstNameOnly = greetingFirstNameOnly(args.config);
   const contactFieldConfigs = args.config.contextFields.contact.map((f) => {
     const key = crmFieldKey("contact", f.key);
     const descriptor = catalog.fields.find((d) => d.key === key);
@@ -517,7 +525,11 @@ export async function loadV2Context(args: {
         valueAvailable: true,
         readable: true,
       },
-      value: contact?.[f.key] != null ? maskFieldValue(String(contact[f.key]), f.mask) : "",
+      // Privacidade: o modelo recebe só o primeiro nome do contato (padrão);
+      // o cadastro completo segue em `contactRaw` para o que é configurado.
+      value: contact?.[f.key] != null
+        ? maskFieldValue(f.key === "name" && firstNameOnly ? firstNameOf(String(contact[f.key])) : String(contact[f.key]), f.mask)
+        : "",
     };
   });
 

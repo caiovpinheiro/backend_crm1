@@ -665,6 +665,11 @@ export const v2AgentConfigSchema = z.object({
     })
     .optional(),
   responseLength: z.enum(["short", "medium", "long"]).optional().default("medium"),
+  /** Privacidade do contato nas mensagens. Ausente = primeiro nome apenas (padrão). */
+  privacy: z.object({
+    greetingFirstNameOnly: z.boolean().optional().catch(undefined),
+    contactPlaceholderNames: z.array(z.string().min(1).max(60)).max(50).optional().catch(undefined),
+  }).optional().catch(undefined),
   emojis: z.enum(["none", "light", "moderate"]).optional().default("none"),
   bold: z.enum(["auto", "key", "off"]).optional(),
   // Avisos temporários. Linha sem texto ou sem início (recém-adicionada na

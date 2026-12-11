@@ -1590,6 +1590,17 @@ describe("ordem e forma do prompt", () => {
     }
   });
 
+  it("privacidade: com contato, o prompt manda usar no máximo o primeiro nome e nunca repetir e-mail, telefone ou CPF", async () => {
+    const withContact = { contact: { Nome: "Ana" }, citableContact: { Nome: "Ana" }, selectedDeal: null };
+    const on = await systemFor(baseConfig(), withContact);
+    expect(on).toContain("nunca escreva e-mail, telefone nem CPF do cadastro");
+    expect(on).toContain("no máximo o primeiro nome");
+    const off = await systemFor(baseConfig({ privacy: { greetingFirstNameOnly: false } } as never), withContact);
+    expect(off).toContain("nunca escreva e-mail, telefone nem CPF do cadastro");
+    expect(off).not.toContain("no máximo o primeiro nome");
+    expect(await systemFor(baseConfig(), { contact: null, selectedDeal: null })).not.toContain("nunca escreva e-mail");
+  });
+
   it("regra de citação só quando há campo que não pode ser citado", async () => {
     const config = baseConfig();
     const all = await systemFor(config, { contact: { Nome: "Ana" }, citableContact: { Nome: "Ana" }, selectedDeal: null });

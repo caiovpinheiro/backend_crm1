@@ -1005,6 +1005,22 @@ export interface V2AgentConfig {
   voice?: V2VoiceConfig;
   /** Tamanho preferido das respostas. */
   responseLength?: "short" | "medium" | "long";
+  /**
+   * Privacidade do contato. `greetingFirstNameOnly` (padrão ligado; só `false`
+   * explícito desliga): saudações, mensagens com @nome e os dados que o modelo
+   * pode citar usam só o primeiro nome. E-mail, telefone e CPF do contato que o
+   * cliente não escreveu no turno saem mascarados da resposta, sempre.
+   */
+  privacy?: {
+    greetingFirstNameOnly?: boolean;
+    /**
+     * Nomes de cadastro que a org usa como rótulo (origem, campanha) e não são
+     * pessoa: o contato com esse nome fica "sem nome" para o agente (não é
+     * chamado por ele nem entra em informação montada do nome). Vazio = só a
+     * lista padrão do motor.
+     */
+    contactPlaceholderNames?: string[];
+  };
   /** Quanto emoji o agente usa nas respostas. */
   emojis?: "none" | "light" | "moderate";
   /**

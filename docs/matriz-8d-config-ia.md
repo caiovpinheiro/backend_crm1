@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 429 | 379 | 46 | 4 | 0 |
+| Configuração (`normalizeV2Config`) | 431 | 381 | 46 | 4 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -338,6 +338,8 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `voice.maxPerConversation` | vivo | Sim | Parcial | Sim | voice.ts (decisao) |
 | config | `voice.dailyCharCap` | vivo | Sim | Sim | Sim | engine.ts, voice.ts (decisao) |
 | config | `responseLength` | vivo | Sim | Sim | Sim | diagnose.ts, llm.ts +1 (decisao/log/prompt) |
+| config | `privacy.greetingFirstNameOnly` | vivo | Sim | Sim | Sim | contact-privacy.ts (decisao) |
+| config | `privacy.contactPlaceholderNames` | vivo | Sim | Sim | Sim | context.ts (decisao) |
 | config | `emojis` | parcial | Sim | Parcial | Parcial | llm.ts (prompt) |
 | config | `bold` | vivo | Sim | Sim | Sim | engine.ts, llm.ts +1 (decisao/prompt) |
 | config | `notices[].id` | vivo | Sim | Sim | Sim | agenda.ts, engine.ts +4 (decisao/log/prompt) |

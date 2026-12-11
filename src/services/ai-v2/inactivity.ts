@@ -557,7 +557,7 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
       }
       continue;
     }
-    const vars = buildVariableMap(config.variables, null, null, { id: row.contact_id, name: row.contact_name ?? "" });
+    const vars = buildVariableMap(config.variables, null, null, { id: row.contact_id, name: row.contact_name ?? "" }, undefined, undefined, config.privacy);
     const progress = idleProgress(row, idleConfig);
     const decision = decideV2Idle({
       inactivity,
