@@ -227,8 +227,9 @@ async function listCandidates(organizationId: string, cutoff: Date, since: Date,
           AND (
             s.detail->>'contextId' IS NULL
             OR ac.id = s.detail->>'contextId'
-            -- Contexto criado a partir do skip (transfer_automation): o fluxo segue vivo.
-            OR ac."createdAt" >= s."createdAt"
+            -- Contexto criado depois do inbound (transfer_automation): o skip é gravado
+            -- depois do salesbot, então o contexto novo pode nascer antes do skip.
+            OR ac."createdAt" >= COALESCE(mi."createdAt", s."createdAt")
           )
       )
     ORDER BY s."createdAt" ASC, s.id ASC
@@ -266,8 +267,8 @@ async function stillOrphan(organizationId: string, row: Candidate): Promise<bool
       contactId: row.contact_id,
       status: { in: ["RUNNING", "PAUSED"] },
       timeoutAt: { gt: new Date(Date.now() - TIMEOUT_GRACE_MS) },
-      // Só a espera do contexto que consumiu a mensagem ou de contexto criado depois do skip; espera antiga alheia não adia.
-      ...(row.context_id ? { OR: [{ id: row.context_id }, { createdAt: { gte: row.skip_at } }] } : {}),
+      // Só a espera do contexto que consumiu a mensagem ou de contexto criado depois do inbound (o skip é gravado depois do salesbot); espera antiga alheia não adia.
+      ...(row.context_id ? { OR: [{ id: row.context_id }, { createdAt: { gte: row.inbound_at } }] } : {}),
     },
     select: { id: true },
   });

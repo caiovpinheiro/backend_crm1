@@ -188,6 +188,16 @@ describe.skipIf(!RUN)("soltura de automação silenciosa (Postgres local)", () =
       expect(h.queued).toHaveLength(0);
       expect((await skip("s-c1")).detail.handledAtMs).toBeUndefined();
     });
+
+    it("contexto transferido criado ANTES do skip (skip é gravado depois do salesbot) mas depois do inbound bloqueia", async () => {
+      await conv("c1", 15, { messageType: "text", automationId: "sr-auA", contextId: "cxA" });
+      // skip gravado 200 ms depois do inbound; contexto alheio nasce 100 ms depois do inbound
+      await q(`UPDATE ai_inbound_skips SET "createdAt"=$1 WHERE id='s-c1'`, new Date(ago(15).getTime() + 200));
+      await ctx("cxB", "c1", "sr-auB", 60, 15 - 0.1 / 60);
+      const r = await run();
+      expect(r.released).toBe(0);
+      expect(h.queued).toHaveLength(0);
+    });
   });
 
   describe("(b) reserva atômica", () => {
