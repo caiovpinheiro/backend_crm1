@@ -7940,6 +7940,7 @@
     "decisao"
    ],
    "testes": [
+    "src/app/api/conversations/[id]/attachments/route.test.ts",
     "src/lib/mcp/tools-conversations.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -7954,7 +7955,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/mcp/tools-conversations.test.ts, src/services/__tests__/automation-branch-routing.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/[id]/attachments/route.test.ts, src/lib/mcp/tools-conversations.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -8109,6 +8110,7 @@
     "decisao"
    ],
    "testes": [
+    "src/app/api/conversations/[id]/attachments/route.test.ts",
     "src/app/api/deals/[id]/product-message/__tests__/route.test.ts",
     "src/lib/outbound-guard.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
@@ -8123,7 +8125,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/product-message/__tests__/route.test.ts, src/lib/outbound-guard.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/[id]/attachments/route.test.ts, src/app/api/deals/[id]/product-message/__tests__/route.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -12232,6 +12234,7 @@
     "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/app/api/channels/[id]/webchat-secrets/__tests__/route.test.ts",
     "src/app/api/conversations/[id]/actions/route.assign-events.test.ts",
+    "src/app/api/conversations/[id]/attachments/route.test.ts",
     "src/app/api/deals/[id]/product-message/__tests__/route.test.ts",
     "src/app/api/deals/bulk/route.move-board.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
