@@ -26,7 +26,7 @@ import { CLIENT_AUDIO_MARK } from "./media-understanding";
 import { startOfPeriod } from "./cost-guard";
 import { applyVoiceConsent, decideVoice, deliverVoiceReply, speechMatchesReply, stripAudioTags, traceVoiceSkipped, tryGetAgentVoiceKey, spokenVersion, voiceCharsSince, voiceCompanionLine, voiceConfigured, voicePromptSection } from "./voice";
 import { isMediaPlaceholderText } from "@/lib/ai-agents/media-placeholder";
-import { clientWordsOnly, getMediaTexts, isBareFileName, mediaTextLine, understoodKindOf } from "./media-understanding";
+import { clientWordsOnly, getMediaTexts, isBareFileName, mediaTextLine, neutralizeMediaMarks, understoodKindOf } from "./media-understanding";
 import { callV2LLM } from "./llm";
 import { themePromptText } from "./theme-prompt";
 import { actionValueAllowed, allowedActionTypes, allowedFlowIdsFor, allowedMessageModelIdsFor, humanRequestSubject, mentionsHumanRequest, normalizeAskOptions, productAllowedByPolicy } from "./action-policy";
@@ -48,7 +48,7 @@ import { noteV2Fact, peekV2Fact, runWithV2Trace, traceStep, v2TraceWasLogged } f
 import { evaluateV2StopLimits, parseV2Counters, shouldStopStalled, type V2Counters } from "./limits";
 import { answerToPostCloseQuestion, classifyPostCloseMessage, getPostCloseBehavior, isGreetingOnlyMessage, keepOpenOnNewRequest, postCloseHandoffMessage, postCloseQuestion, postCloseShortReply, isExplicitResolution } from "./closure";
 import { isConfusionMessage, rephraseAfterConfusion } from "./confusion";
-import { announcesTransfer, answersBeforeHandoff, applyNoSourceGuard, conditionalHandoff, explanationClosesTurn, handoffExplanation, promisesReturn, hasContentBeyondQuestion, noSourceReplyMessage, withoutTrailingQuestion, type V2PrefetchFact } from "./no-source";
+import { announcesTransfer, answersBeforeHandoff, applyNoSourceGuard, conditionalHandoff, explanationClosesTurn, handoffExplanation, promisesReturn, hasContentBeyondQuestion, hasHandoffDestination, noSourceReplyMessage, promisesTeam, safeNoSourceMessage, withoutTrailingQuestion, type V2PrefetchFact } from "./no-source";
 import { NONSENSE_LIMIT_REASON } from "./limits";
 import { applyV2Tabulation } from "./tabulation";
 import { withoutChoiceQuestionAfterSteps, applyReplyEnding, asksClient, classifyReply, effectiveReplyEnding, isGreetingOnlyReply, replyEndingButtons, replyEndingPhrases, withoutReplyEndings } from "./reply-ending";
@@ -1671,6 +1671,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // O turno junta as bolhas seguidas; só o tipo da última decidia. Texto +
   // áudio com "pedir texto" respondia "não consigo ouvir" ignorando o texto,
   // e áudio + texto nem transcrevia o áudio.
+  // A marca de leitura de mídia é só do motor: digitada pelo cliente, sai.
+  input = { ...input, userMessage: neutralizeMediaMarks(input.userMessage) };
   const turnLines = input.userMessage.split(/\r?\n/).filter((l) => l.trim());
   const turnHasText = turnLines.some(isClientText);
   // Imagem com legenda chega só com a legenda no texto (sem "[Imagem]").
@@ -2576,11 +2578,13 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     !context.contact &&
     !context.selectedDeal
   ) {
+    // Frase de "sem fonte" que promete a equipe: com destino, transfere de verdade.
     const noSourceMessage = noSourceReplyMessage(config);
-    if (noSourceMessage) {
+    const promised = !!noSourceMessage && promisesTeam(noSourceMessage) && hasHandoffDestination(config);
+    if (noSourceMessage && !promised) {
       noSourceApplied = true;
       llmOutput.handoff = false;
-      llmOutput.reply = noSourceMessage;
+      llmOutput.reply = safeNoSourceMessage(config);
       llmOutput.reason = "Limite de chamadas de ferramenta atingido sem resultados — saída 'sem material de consulta' configurada";
     } else {
       llmOutput.handoff = true;
@@ -3921,7 +3925,7 @@ async function callLLMWithTheme(
       if (role === "assistant" && commandReplies.size > 0 && commandReplies.has((m.content ?? "").trim())) continue;
       const kind = understoodKindOf(m.messageType);
       const understood = kind ? mediaTexts.get(m.id) : undefined;
-      let content = understood && kind ? mediaTextLine(kind, understood, m.content) : m.content ?? "";
+      let content = understood && kind ? mediaTextLine(kind, understood, m.content) : role === "user" ? neutralizeMediaMarks(m.content ?? "") : m.content ?? "";
       if (config.useDispatchText && role === "assistant") {
         content = await hydrateOutboundTemplateContent({
           content,

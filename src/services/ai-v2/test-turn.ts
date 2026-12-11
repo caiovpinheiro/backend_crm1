@@ -21,7 +21,7 @@ import { isShortAckText } from "@/lib/ai-agents/tabulation-classify-policy";
 import { applyBoldPolicy, toWhatsAppText } from "./reply-format";
 import { isConfusionMessage, rephraseAfterConfusion } from "./confusion";
 import { gateHandoffDestination, noDestinationNotice, readNoDestinationPolicy } from "./handoff-readiness";
-import { applyNoSourceGuard, conditionalHandoff, explanationClosesTurn, handoffExplanation, promisesReturn, noSourceReplyMessage, type V2PrefetchFact } from "./no-source";
+import { applyNoSourceGuard, conditionalHandoff, explanationClosesTurn, handoffExplanation, hasHandoffDestination, promisesReturn, promisesTeam, noSourceReplyMessage, safeNoSourceMessage, type V2PrefetchFact } from "./no-source";
 import { applyReplyEnding, effectiveReplyEnding, replyEndingButtons } from "./reply-ending";
 import { buildV2Interactive, matchPendingOption, optionsFromAgentMessage } from "./interactive";
 import { buildWaitEstimateFact, buildWaitMessage, decideWaitOffer, gateWaitEstimate, readWaitEstimatePolicy } from "./wait-estimate";
@@ -617,11 +617,13 @@ export async function simulateV2Turn(
       : "Nada nos materiais cobre a mensagem e a resposta afirmava fatos → mensagem \"sem material\"");
   } else if (!output.handoff && !output.concluded && noClientData && governorBlind) {
     const noSourceMessage = noSourceReplyMessage(config);
-    output = noSourceMessage
-      ? { ...output, handoff: false, reply: noSourceMessage }
+    // Frase de "sem fonte" que promete a equipe: com destino, transfere de verdade.
+    const promised = !!noSourceMessage && promisesTeam(noSourceMessage) && hasHandoffDestination(config);
+    output = noSourceMessage && !promised
+      ? { ...output, handoff: false, reply: safeNoSourceMessage(config) }
       : { ...output, handoff: true, reply: config.handoff.message };
-    noSourceApplied = !!noSourceMessage;
-    if (!noSourceMessage) noteV2Fact("handoffCause", "no_source", { keepFirst: true });
+    noSourceApplied = !!noSourceMessage && !promised;
+    if (!noSourceMessage || promised) noteV2Fact("handoffCause", "no_source", { keepFirst: true });
   }
 
   // Guarda de saída, como em produção.

@@ -5,6 +5,60 @@
 
 import { systemMessage, type SystemMessages } from "@/lib/ai-v2/system-messages";
 
+const CANON_MARK = "\u2063";
+/** Tira o acréscimo da `canonSource`: as pontas da faixa valem para comparar o texto, não para fazer conta. */
+function stripCanon(text: string): string {
+  return text.replace(new RegExp(` ${CANON_MARK}\\([^${CANON_MARK}]*\\)$`), "");
+}
+
+/**
+ * Texto de fonte na forma que a conferência compara. A fonte (material,
+ * regra, calendário) diz o mesmo que a resposta, só escrito de outro jeito, e
+ * a conferência cortava o fato:
+ *  - "\\n" literal (material gravado com a barra e o n em vez da quebra de
+ *    linha) colava a última palavra da linha na seguinte;
+ *  - faixa numérica ("8 a 12%", "8–12%", "5 a 10 dias", "R$ 100 a 200",
+ *    "6 a 9/11", "6 a 9 de novembro"): cada ponta vale sozinha, mas só quando
+ *    lê-se como faixa (hífen ou "e" soltos entre números são lista, não faixa);
+ * Só acrescenta no fim de cada trecho; o texto original continua igual. O
+ * que a fonte não diz continua sem fonte. As pontas servem só à comparação
+ * literal: não entram nas contas (soma, diferença, complemento), que leem a
+ * fonte sem o acréscimo. Idempotente.
+ */
+export function canonSource(text: string): string {
+  if (!text) return text;
+  let out = text.replace(/\\r\\n|\\n|\\r/g, "\n").replace(/\\t/g, " ");
+  const extra: string[] = [];
+  const num = String.raw`(\d+(?:[.,]\d+)?)`;
+  const add = (s: string) => { if (extra.length < 40) extra.push(s); };
+  // Só vale como faixa o que se lê como faixa: "entre/de X e/a Y", "X a Y"
+  // (a, à, até, travessão, til) ou "X-Y" colado. Hífen solto e "e" solto são
+  // lista ou rótulo ("Opção 1 - 20% de desconto", "Plano 2 e 15% off") e não
+  // criam fonte. Cada `left`/`right` traz um grupo de captura; `tail`, outro.
+  const ranges = (left: string, right: string, tail = ""): RegExpMatchArray[] => [
+    String.raw`(?:entre|de)\s+${left}\s*(?:a|à|até|e)\s*${right}`,
+    String.raw`${left}\s*(?:a|à|até|–|—|~)\s*${right}`,
+    String.raw`${left}-${right}`,
+  ].flatMap((p) => [...out.matchAll(new RegExp(p + tail, "giu"))]);
+  const start = String.raw`(?<![\d.,:/])`;
+  for (const m of ranges(String.raw`${start}${num}\s*%?`, String.raw`${num}\s*%`)) add(`${m[1]}% ${m[2]}%`);
+  for (const m of ranges(String.raw`${start}${num}`, num, String.raw`\s*(dias?(?:\s+[úu]teis)?|horas?|minutos?|semanas?|meses|m[êe]s|anos?)(?![\p{L}])`)) add(`${m[1]} ${m[3]} ${m[2]} ${m[3]}`);
+  for (const m of ranges(String.raw`R\$\s?(\d[\d.]*(?:,\d{1,2})?)`, String.raw`(?:R\$\s?)?(\d[\d.]*(?:,\d{1,2})?)`)) add(`R$ ${m[1]} R$ ${m[2]}`);
+  for (const m of out.matchAll(/\b(\d{1,2})\s*(?:a|à|até|–|—)\s*(\d{1,2})\s*\/\s*(\d{1,2})(?:\s*\/\s*(\d{2,4}))?\b/g)) {
+    const y = m[4] ? `/${m[4]}` : "";
+    add(`${+m[1]}/${+m[3]}${y} ${+m[2]}/${+m[3]}${y}`);
+  }
+  for (const m of out.matchAll(/\b(\d{1,2})\s*(?:a|à|até)\s*(\d{1,2})\s+de\s+([a-zç]{3,})/gi)) add(`${+m[1]} de ${m[3]} ${+m[2]} de ${m[3]}`);
+  // Horário de relógio ("08:00 às 18:00", "8h às 18h") não vira duração: "18
+  // horas" na resposta só vale, como relógio, em `unsupportedFacts`.
+  if (extra.length > 0) {
+    const suffix = ` ${CANON_MARK}(${[...new Set(extra)].join("; ")})`;
+    // Idempotente: texto que já ganhou o acréscimo não ganha de novo.
+    if (!out.endsWith(suffix)) out = `${out}${suffix}`;
+  }
+  return out;
+}
+
 const GREETINGS = new Set([
   "oi", "ola", "bom", "dia", "boa", "tarde", "noite",
   "ok", "sim", "nao", "obrigado", "obrigada", "valeu",
@@ -252,7 +306,7 @@ function brMoney(v: number): string {
 
 /** Valores em dinheiro das fontes ("R$ 795,61", "659,71"), sem repetição. */
 function sourceMoneyValues(sources: string[]): number[] {
-  const joined = sources.join(" ");
+  const joined = sources.map(stripCanon).join(" ");
   const out = new Set<number>();
   for (const m of joined.matchAll(/R\$\s?(\d[\d.]*(?:,\d{1,2})?)|(?<![\d.,])(\d{1,3}(?:\.\d{3})*,\d{2})(?![\d,])/gi)) {
     const v = moneyValue(m[1] ?? m[2]);
@@ -264,7 +318,7 @@ function sourceMoneyValues(sources: string[]): number[] {
 
 /** Percentuais das fontes ("20%", "12,5 %", "20 por cento"), sem repetição. */
 function sourcePercentValues(sources: string[]): number[] {
-  const joined = sources.join(" ");
+  const joined = sources.map(stripCanon).join(" ");
   const out = new Set<number>();
   for (const m of joined.matchAll(/(\d+(?:[.,]\d+)?)\s?%|\b(\d+(?:[.,]\d+)?)\s+por\s*cento\b/gi)) {
     const v = Number((m[1] ?? m[2]).replace(",", "."));
@@ -484,8 +538,8 @@ export function unsupportedFacts(reply: string, sources: string[], clientTexts: 
   // "14 horas" é citar o cliente, não inventar prazo.
   const clientNumbers = new Set([...clientTexts.join(" ").matchAll(/\d+(?:[.,]\d+)?/g)].map((m) => m[0].replace(",", ".")));
   // "120h", "40 hs", "30min" nas fontes valem como "120 horas", "30 minutos".
-  const joined = sources
-    .join(" ")
+  const rawJoined = sources.join(" ");
+  const joined = rawJoined
     .replace(/\b(\d+)\s*(?:h|hs|hrs?)\b/gi, "$1 horas")
     .replace(/\b(\d+)\s*min\b/gi, "$1 minutos");
   const squash = (s: string) => normalize(s).replace(/\s+/g, "");
@@ -507,6 +561,9 @@ export function unsupportedFacts(reply: string, sources: string[], clientTexts: 
         if (!joined.toLowerCase().includes(token.toLowerCase())) out.add(token);
       } else if (!haystack.includes(squash(token))) {
         const n = token.match(/\d+(?:[.,]\d+)?/)?.[0]?.replace(",", ".");
+        // "a partir das 8 horas", "até as 18 horas": hora do relógio; vale
+        // com "08:00"/"8h00" na fonte. "em até 18 horas" é duração e não.
+        if (kind === "amount" && n && /\bhoras?$/i.test(token) && /(?:^|\s)(?:[àa]s?|das)\s+$/i.test(reply.slice(Math.max(0, (m.index ?? 0) - 8), m.index ?? 0)) && new RegExp(`(?<![\\d:.,])0?${+n}(?::|h)00(?![\\d])`, "i").test(rawJoined)) continue;
         if (kind === "amount" && n && clientNumbers.has(n)) continue;
         out.add(token);
       }

@@ -11,7 +11,7 @@ import { noteV2Fact, peekV2Fact } from "./trace";
 export const TURN_ERROR_FACT = "turnError";
 
 const TOOL_NAME_RE = /^[a-z][a-z0-9_]{0,39}$/;
-const CODE_RE = /^(llm_timeout|llm_error|kb_error|send_failed|handoff_failed|limit_tokens|limit_turns|limit_tools|media_failed|turn_resumed|engine_[a-z_]{1,40}|tool_error:[a-z][a-z0-9_]{0,39})$/;
+const CODE_RE = /^(llm_timeout|llm_error|kb_error|rewrite_timeout|rewrite_error|send_failed|handoff_failed|limit_tokens|limit_turns|limit_tools|media_failed|turn_resumed|engine_[a-z_]{1,40}|tool_error:[a-z][a-z0-9_]{0,39})$/;
 
 /** Códigos de limite: o motor parou de propósito, não houve defeito. */
 export function isLimitTurnError(code: string | null | undefined): boolean {
@@ -66,6 +66,32 @@ export function noteTurnError(code: string, opts?: { terminal?: boolean }): void
 export function noteTurnDegraded(code: string): void {
   if (!isTurnErrorCode(code)) return;
   noteV2Fact(TURN_DEGRADED_FACT, code, { keepFirst: true });
+}
+
+/** Fato do turno com a lista de passos auxiliares que falharam e foram contornados. */
+export const AUX_DEGRADED_FACT = "auxDegraded";
+
+/**
+ * Passo auxiliar que falhou ou estourou o prazo e foi contornado (o turno
+ * respondeu). Fica no snapshot do turno (`contextSnapshot.facts.auxDegraded`):
+ * só o nome do passo, o código e o prazo; nunca texto do cliente nem mensagem
+ * de exceção. Não vai para a coluna `error`.
+ */
+export function noteAuxDegraded(step: string, code: string, extra?: { timeoutMs?: number }): void {
+  if (!isTurnErrorCode(code) || !TOOL_NAME_RE.test(step)) return;
+  noteTurnDegraded(code);
+  const prev = peekV2Fact(AUX_DEGRADED_FACT);
+  const list = Array.isArray(prev) ? prev : [];
+  if (list.length >= 10) return;
+  noteV2Fact(AUX_DEGRADED_FACT, [...list, { step, code, ...(extra?.timeoutMs ? { timeoutMs: extra.timeoutMs } : {}) }]);
+}
+
+/**
+ * Passo auxiliar que falhou e foi contornado: classifica a exceção (só o
+ * formato, nunca o texto) em llm_timeout/llm_error e anota o passo.
+ */
+export function noteAuxFailure(step: string, err: unknown, extra?: { timeoutMs?: number }): void {
+  noteAuxDegraded(step, classifyLlmError(err), extra);
 }
 
 export function peekTurnError(): string | undefined {

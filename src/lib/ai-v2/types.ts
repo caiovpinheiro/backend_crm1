@@ -1070,6 +1070,12 @@ export interface V2AgentConfig {
    * regras globais longas. Cabendo tudo, não muda nada.
    */
   groundingEvidenceShare?: number;
+  /**
+   * Prazo (ms, 500 a 30000; padrão 3500) da reformulação da pergunta para a
+   * busca nos materiais. Estourou ou falhou: o turno segue com a pergunta
+   * original e registra o passo em `contextSnapshot.facts.auxDegraded`.
+   */
+  queryRewriteTimeoutMs?: number;
   /** Conferência barrou e a reescrita não resolveu: transfere (padrão) ou responde com o que foi conferido. */
   groundingFallback?: "handoff" | "answer";
   /** Frase de "vou confirmar" usada pelo groundingFallback="answer". */

@@ -27,7 +27,7 @@ vi.mock("@/lib/prisma", () => ({
 vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("@/services/ai/agent-key", () => ({ tryGetAgentApiKey: async () => "k", getAgentChatKey: async () => "k" }));
 vi.mock("@/services/ai/provider", () => ({ generateWithTools: mocks.generate }));
-vi.mock("../trace", () => ({ traceStep: mocks.traceStep }));
+vi.mock("../trace", async (orig) => ({ ...(await orig<typeof import("../trace")>()), traceStep: mocks.traceStep }));
 
 import { normalizeV2Config } from "@/lib/ai-v2/config";
 import { findInheritablePostCloseState, resetV2Counters, resetV2ConversationStateOwner } from "../state";

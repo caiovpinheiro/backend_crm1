@@ -174,3 +174,17 @@ export function calendarPromptSection(
     ...lines,
   ].join("\n");
 }
+
+/**
+ * Todos os eventos do calendário publicado, sem a janela nem o limite do
+ * prompt. Como fonte da conferência: data cadastrada fora da janela do prompt
+ * (passada há mais de um mês, ou além do limite de linhas) é dado da empresa,
+ * não invenção. Vazio sem calendário.
+ */
+export function calendarSourceText(events: V2CalendarEvent[] | undefined): string {
+  if (!events || events.length === 0) return "";
+  return [...events]
+    .sort((a, b) => a.start.localeCompare(b.start))
+    .map((e) => `- ${e.end ? `${formatBr(e.start)} a ${formatBr(e.end)}` : formatBr(e.start)} — ${e.title}`)
+    .join("\n");
+}
