@@ -40,6 +40,7 @@ import { isCourtesyOnlyInbound } from "@/services/post-close-return";
 import { executeV2Actions, sendV2TextMessage, applyV2ClosureFieldUpdates, v2HumanBehavior } from "./actions";
 import { findInheritablePostCloseState, getV2ConversationState, upsertV2ConversationState } from "./state";
 import { isCourtesyOnly, scheduleReplyNote } from "./agenda";
+import { captureOptOutFromTurn } from "./optout-capture";
 import { logV2Turn } from "./log";
 import { resolveLoadedVersion, turnSourceOf } from "./version-lineage";
 import { noteDecisionDiscard, noteDecisionEligible, noteDecisionMoment, noteDecisionObservation, noteDecisionOperation } from "./decision-record";
@@ -3600,6 +3601,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       if ((await sendReply(replyText)).sent) sentReply = replyText;
       traceStep("encerramento", "Sem despedida configurada → envia a resposta do modelo e encerra");
     }
+    await captureOptOutFromTurn({ organizationId: orgId, contactId: loadedContext.contactId, conversationId: input.conversationId, agentConfigId: resolved!.agentConfigId, channel: input.channel, text: input.userMessage, optOutTerms: config.autoSend?.optOutTerms });
     await closeState(orgId, input.conversationId, resolved!.agentConfigId, loadedContext.dealId, config, versionId, llmOutput.concluded ? "resolved" : "transferred", loadedContext.contactId, collectedVariables, activeTheme);
   } else {
     if (summaryEnabled(config)?.everyTurn && sentReply && !anyHandoff) {

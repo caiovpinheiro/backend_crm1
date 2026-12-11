@@ -121,6 +121,13 @@ export async function metaAttachProcessor(job: Job<MetaAttachPayload>, token?: s
             messageId: job.data.messageId,
             error: PROACTIVE_HOLD_EXPIRED_MESSAGE,
           }),
+        onOptedOut: ({ message }) =>
+          markInboxJobFailed({
+            organizationId: job.data.organizationId,
+            conversationId: job.data.conversationId,
+            messageId: job.data.messageId,
+            error: message,
+          }),
       },
       () => withGuardSender(job.data, () => processMetaAttach(job.data)),
     ),
@@ -143,6 +150,13 @@ export async function metaOutboundProcessor(job: Job<MetaOutboundPayload>, token
             conversationId: job.data.conversationId,
             messageId: job.data.messageId,
             error: PROACTIVE_HOLD_EXPIRED_MESSAGE,
+          }),
+        onOptedOut: ({ message }) =>
+          markInboxJobFailed({
+            organizationId: job.data.organizationId,
+            conversationId: job.data.conversationId,
+            messageId: job.data.messageId,
+            error: message,
           }),
       },
       () => withGuardSender(job.data, () => processMetaOutbound(job.data)),

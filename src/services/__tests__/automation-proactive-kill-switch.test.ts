@@ -18,8 +18,8 @@ const h = vi.hoisted(() => {
   };
 });
 
-vi.mock("@/lib/prisma-base", () => ({
-  prismaBase: {
+vi.mock("@/lib/prisma-base", async () => ({
+  prismaBase: { contactProactiveOptOut: (await import("@/test-setup/contact-optout-fake")).installOptOutFake(),
     organizationSetting: {
       findFirst: vi.fn(async (a?: { where?: { key?: string } }) => {
         if (h.readFails) throw new Error("db down");
@@ -47,6 +47,7 @@ import {
   withProactiveSendScope,
 } from "@/lib/proactive-send-guard";
 import { runWithContext } from "@/lib/request-context";
+import { getOptOutFake, resetOptOutFake } from "@/test-setup/contact-optout-fake";
 
 const rt = {
   automationId: "auto-1",
@@ -83,6 +84,7 @@ function guard(event: string, stepType: string, run: () => Promise<Record<string
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetOptOutFake();
   h.killSwitch = null;
   h.backoffMax = null;
   h.readFails = false;
@@ -162,7 +164,7 @@ describe("automação — kill switch de envio proativo", () => {
         seen.push(currentProactiveSendScope());
         return {};
       }));
-      expect(seen.at(-1)).toEqual({ origin, organizationId: "org-1" });
+      expect(seen.at(-1)).toMatchObject({ origin, organizationId: "org-1" });
     }
     expect(h.createContext).not.toHaveBeenCalled();
   });
@@ -272,5 +274,72 @@ describe("automação — backoff da nova leitura do retido (opcional por org)",
     h.getActiveContext.mockResolvedValue(heldFor(10 * 3_600_000));
     await guard("stage_changed", "send_whatsapp_message");
     expect(lastTimer()).toBe(60 * MIN);
+  });
+});
+
+describe("automação — opt-out gravado no contato", () => {
+  const optOut = (org = "org-1", contact = "ct-1") =>
+    getOptOutFake().rows.push({
+      id: "oo-1", organizationId: org, contactId: contact, active: true, optedOutAt: new Date("2026-12-01T00:00:00Z"),
+      source: "ai", channel: "whatsapp", conversationId: null, actorUserId: null, aiAgentId: null, automationId: null,
+      revokedAt: null, revokedSource: null, revokedByUserId: null,
+    });
+
+  it("passo proativo com envio é PULADO (o fluxo segue) e o motivo é só um código", async () => {
+    optOut();
+    for (const [event, step] of [["stage_changed", "send_whatsapp_template"], ["campaign_trigger", "send_whatsapp_message"], ["stage_changed", "send_email"]] as const) {
+      const run = vi.fn(async () => ({}));
+      const r = await guard(event, step, run);
+      expect(run).not.toHaveBeenCalled();
+      expect(r).toMatchObject({ note: expect.stringContaining("CONTACT_OPTED_OUT") });
+      expect(r).not.toMatchObject({ skipRemaining: true });
+      expect(r).not.toMatchObject({ proactiveHeld: true });
+    }
+    expect(h.createContext).not.toHaveBeenCalled();
+  });
+
+  it("gatilho de mensagem recebida (reativo) continua enviando: o cliente é atendido", async () => {
+    optOut();
+    const run = vi.fn(async () => ({ note: "enviado" }));
+    expect(await guard("message_received", "send_whatsapp_message", run)).toEqual({ note: "enviado" });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("passo que não fala com o contato (aviso a terceiro, grupo) não é pulado", async () => {
+    optOut();
+    for (const step of ["stakeholder_notify", "send_company_group"]) {
+      const run = vi.fn(async () => ({ note: "ok" }));
+      await guard("stage_changed", step, run);
+      expect(run).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("o passo que roda leva o contactId no escopo proativo", async () => {
+    let seen: unknown = null;
+    await guard("stage_changed", "send_whatsapp_message", vi.fn(async () => {
+      seen = currentProactiveSendScope();
+      return {};
+    }));
+    expect(seen).toMatchObject({ origin: "automation", contactId: "ct-1" });
+  });
+
+  it("outra organização com o mesmo contato: não é pulado", async () => {
+    optOut("org-outra");
+    const run = vi.fn(async () => ({}));
+    await guard("stage_changed", "send_whatsapp_message", run);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("falha ao ler o registro: o passo fica retido (como o kill switch), sem enviar nem pular", async () => {
+    optOut();
+    getOptOutFake().state.failReads = true;
+    const run = vi.fn(async () => ({}));
+    expect(await guard("stage_changed", "send_whatsapp_message", run)).toMatchObject({ proactiveHeld: true });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("contato sem registro: inalterado", async () => {
+    const run = vi.fn(async () => ({ note: "enviado" }));
+    expect(await guard("stage_changed", "send_whatsapp_message", run)).toEqual({ note: "enviado" });
   });
 });

@@ -30,10 +30,12 @@
  *                 faz a resposta de um operador. `false` mantém o salesbot.
  */
 
+import { CONTACT_OPTED_OUT_CODE } from "@/lib/contact-optout";
 import { NextResponse } from "next/server";
 
 import { authenticateApiRequest, runWithApiUserContext } from "@/lib/api-auth";
 import {
+  checkContactProactiveOptOut,
   checkProactiveSend,
   isProactiveSendHeldError,
   PROACTIVE_SENDS_STOPPED_CODE,
@@ -295,6 +297,23 @@ export async function POST(request: Request, ctx: Ctx) {
       // 404 (não 403) para não vazar existência entre orgs — a Prisma
       // Extension já filtrou por organizationId.
       if (!deal) return NextResponse.json({ message: "Deal não encontrado." }, { status: 404 });
+
+      // Opt-out do contato (registro no contato): envio por token é proativo.
+      // 409 com código próprio; falha de leitura = 423, como o kill switch.
+      if (authResult.viaToken && kind !== "note") {
+        const optOut = await checkContactProactiveOptOut({
+          organizationId: authResult.user.organizationId,
+          contactId: deal.contactId,
+          origin: "api_external",
+        });
+        if (!optOut.allowed) {
+          if (optOut.reason === "read_failed") return proactiveStoppedResponse();
+          return NextResponse.json(
+            { message: "O contato pediu para não receber mensagens proativas.", code: CONTACT_OPTED_OUT_CODE },
+            { status: 409 },
+          );
+        }
+      }
 
       const actor: OutboundActor = {
         id: authResult.user.id,

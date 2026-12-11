@@ -181,6 +181,23 @@ export async function mergeContacts(
         data: { contactId: keepId },
       });
 
+      // Opt-out de mensagens proativas: o pedido é registro legal e a FK em
+      // cascata o apagaria. Se qualquer um dos dois estiver bloqueado, o que
+      // fica fica bloqueado, com a data mais antiga. A unique é (org, contato).
+      const rmOptOut = await tx.contactProactiveOptOut.findFirst({ where: { contactId: removeId } });
+      if (rmOptOut) {
+        const keepOptOut = await tx.contactProactiveOptOut.findFirst({ where: { contactId: keepId } });
+        if (!keepOptOut) {
+          await tx.contactProactiveOptOut.update({ where: { id: rmOptOut.id }, data: { contactId: keepId } });
+        } else if (rmOptOut.active && !keepOptOut.active) {
+          const { id: _id, contactId: _cid, createdAt: _c, updatedAt: _u, ...carried } = rmOptOut;
+          void _id; void _cid; void _c; void _u;
+          await tx.contactProactiveOptOut.update({ where: { id: keepOptOut.id }, data: carried });
+        } else if (rmOptOut.active && keepOptOut.active && rmOptOut.optedOutAt < keepOptOut.optedOutAt) {
+          await tx.contactProactiveOptOut.update({ where: { id: keepOptOut.id }, data: { optedOutAt: rmOptOut.optedOutAt } });
+        }
+      }
+
       const activitiesRes = await tx.activity.updateMany({
         where: { contactId: removeId },
         data: { contactId: keepId },

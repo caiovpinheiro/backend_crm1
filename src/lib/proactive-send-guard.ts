@@ -33,6 +33,13 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 
+import {
+  CONTACT_OPTED_OUT_MESSAGE,
+  CONTACT_OPTOUT_ORIGINS,
+  isContactOptOutEnforceDisabledByEnv,
+  loadContactOptOutConfig,
+  readContactOptOut,
+} from "@/lib/contact-optout";
 import { getLogger } from "@/lib/logger";
 import { readHoldMaxDelayMs } from "@/lib/proactive-release";
 import { prismaBase } from "@/lib/prisma-base";
@@ -178,6 +185,50 @@ export async function readProactiveHoldLimitMs(organizationId: string | null | u
   return cap === null ? hours : Math.min(hours, cap);
 }
 
+export type ContactOptOutDecision =
+  | { allowed: true }
+  | { allowed: false; reason: "contact_opted_out"; optedOutAt: Date | null; source: string | null }
+  | { allowed: false; reason: "read_failed" };
+
+/**
+ * Pedido do contato para não receber proativas (registro em
+ * `contact_proactive_optouts`). Passa direto, sem ler nada, se a origem está
+ * fora da matriz, se não há contato ou organização, ou se `enforce` está
+ * desligado. Erro de leitura = `read_failed` (quem chama RETÉM o envio).
+ * Nunca lança.
+ */
+export async function checkContactProactiveOptOut(args: {
+  organizationId: string | null | undefined;
+  contactId: string | null | undefined;
+  origin: ProactiveOrigin;
+}): Promise<ContactOptOutDecision> {
+  const orgId = args.organizationId?.trim();
+  const contactId = args.contactId?.trim();
+  if (!orgId || !contactId || !CONTACT_OPTOUT_ORIGINS.has(args.origin)) return { allowed: true };
+  if (isContactOptOutEnforceDisabledByEnv()) return { allowed: true };
+  try {
+    const state = await readContactOptOut(orgId, contactId);
+    if (!state.optedOut) return { allowed: true };
+    // Só com registro ativo lê a configuração (rara): `enforce: false` solta.
+    if (!(await loadContactOptOutConfig(orgId)).enforce) return { allowed: true };
+    countMetric("proactive.contact_optout_block", args.origin);
+    return { allowed: false, reason: "contact_opted_out", optedOutAt: state.optedOutAt, source: state.source };
+  } catch (err) {
+    log.warn(
+      { org: orgId, origin: args.origin, err: err instanceof Error ? err.message : err },
+      "[proactive-guard] leitura do opt-out do contato falhou: envio retido",
+    );
+    countMetric("proactive.contact_optout_held", args.origin);
+    return { allowed: false, reason: "read_failed" };
+  }
+}
+
+/** Mensagem curta, só códigos, do bloqueio por opt-out do contato. */
+export function contactOptOutBlockMessage(d: Extract<ContactOptOutDecision, { reason: "contact_opted_out" }>, origin: ProactiveOrigin): string {
+  const since = d.optedOutAt ? ` desde ${d.optedOutAt.toISOString().slice(0, 10)}` : "";
+  return `${CONTACT_OPTED_OUT_MESSAGE} Origem do envio: ${origin}; origem do pedido: ${d.source ?? "?"}${since}.`;
+}
+
 /** Decide um envio proativo da `organizationId`. Nunca lança. */
 export async function checkProactiveSend(args: {
   organizationId: string | null | undefined;
@@ -252,6 +303,8 @@ export type ProactiveSendScope = {
   origin: ProactiveOrigin;
   /** Org canônica (consumidor de fila sem contexto de requisição). */
   organizationId?: string;
+  /** Contato destinatário. Com ele, a última milha consulta o opt-out do contato. */
+  contactId?: string;
 };
 
 const globalForScope = globalThis as unknown as {
@@ -267,8 +320,10 @@ export function withProactiveSendScope<T>(
   origin: ProactiveOrigin,
   fn: () => T | Promise<T>,
   organizationId?: string | null,
+  contactId?: string | null,
 ): Promise<T> {
   const scope: ProactiveSendScope = organizationId ? { origin, organizationId } : { origin };
+  if (contactId) scope.contactId = contactId;
   return scopeStorage.run(scope, async () => fn());
 }
 
@@ -337,9 +392,23 @@ export async function assertProactiveScopeAllowed(point: ProactiveChokePoint): P
     log.info({ origin: scope.origin, point, reason: d.reason }, "[proactive-guard] bloqueado no ponto de estrangulamento");
     throw new ProactiveSendHeldError(scope.origin, d.reason);
   }
+  // Opt-out do contato (só com contactId no escopo e origem da matriz).
+  if (scope.contactId) {
+    const c = await checkContactProactiveOptOut({ organizationId, contactId: scope.contactId, origin: scope.origin });
+    if (!c.allowed) {
+      if (c.reason === "read_failed") throw new ProactiveSendHeldError(scope.origin, "read_failed");
+      const { OutboundGuardBlockedError } = await import("@/lib/outbound-guard");
+      throw new OutboundGuardBlockedError("contact_opted_out", scope.origin, contactOptOutBlockMessage(c, scope.origin));
+    }
+  }
   // Envio proativo que passou: base da métrica de efetividade (deve ser
-  // zero depois do acionamento, por origem).
-  countMetric("proactive.provider_call", `${point}:${scope.origin}`);
+  // zero depois do acionamento, por origem). Origem da matriz do opt-out que
+  // abriu escopo sem contato escapa da consulta por contato: também é contada.
+  const counts: Array<[string, string]> = [["proactive.provider_call", `${point}:${scope.origin}`]];
+  if (!scope.contactId && CONTACT_OPTOUT_ORIGINS.has(scope.origin)) counts.push(["proactive.scope_without_contact", scope.origin]);
+  void import("@/lib/metrics")
+    .then(({ metrics }) => counts.forEach(([s, k]) => metrics.errors.inc({ scope: s, kind: k })))
+    .catch(() => undefined);
 }
 
 function countMetric(scope: string, kind: string): void {
@@ -352,11 +421,16 @@ function countMetric(scope: string, kind: string): void {
 export const PROACTIVE_GUARD_VERSION = 1;
 
 /** Marca de payload de fila: o consumidor relê a chave antes do provedor. */
-export type ProactivePayloadMark = { origin: ProactiveOrigin; organizationId: string | null };
+export type ProactivePayloadMark = { origin: ProactiveOrigin; organizationId: string | null; contactId?: string | null };
 
 /** Carimbo do escopo atual para o payload da fila (ausente = não proativo). */
 export function proactivePayloadMark(organizationId?: string | null): ProactivePayloadMark | undefined {
   const scope = scopeStorage.getStore();
   if (!scope) return undefined;
-  return { origin: scope.origin, organizationId: organizationId ?? scope.organizationId ?? getOrgIdOrNull() };
+  const mark: ProactivePayloadMark = {
+    origin: scope.origin,
+    organizationId: organizationId ?? scope.organizationId ?? getOrgIdOrNull(),
+  };
+  if (scope.contactId) mark.contactId = scope.contactId;
+  return mark;
 }

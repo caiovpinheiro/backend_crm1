@@ -34,8 +34,8 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock("ioredis", () => ({ default: class Redis { async eval() { return 0; } duplicate() { return this; } } }));
-vi.mock("@/lib/prisma-base", () => ({
-  prismaBase: {
+vi.mock("@/lib/prisma-base", async () => ({
+  prismaBase: { contactProactiveOptOut: (await import("@/test-setup/contact-optout-fake")).installOptOutFake(),
     organizationSetting: { findFirst: vi.fn(async () => (h.killSwitch === null ? null : { value: h.killSwitch })) },
     campaignRecipient: {
       updateMany: h.recipientUpdateMany,
@@ -70,6 +70,8 @@ vi.mock("@/lib/sse-bus", () => ({ sseBus: { publish: vi.fn() } }));
 import { expireHeldCampaignRecipients, handleSend, processRecipient } from "@/workers/campaigns-worker";
 import { currentProactiveSendScope, ProactiveSendHeldError } from "@/lib/proactive-send-guard";
 import { runWithContext } from "@/lib/request-context";
+import { getOptOutFake, resetOptOutFake } from "@/test-setup/contact-optout-fake";
+import { incrementCampaignCounter } from "@/lib/campaign-counters";
 
 const payload = {
   campaignId: "camp-1",
@@ -90,6 +92,7 @@ const releasedToPending = () =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetOptOutFake();
   h.killSwitch = null;
   h.recipientCreatedAt = new Date();
   h.expiredRows = [];
@@ -113,7 +116,7 @@ describe("campanha — kill switch de envio proativo", () => {
       return { messages: [{ id: "wamid.c" }] };
     });
     expect(await inOrg(() => processRecipient(payload, attempt))).toBe("sent");
-    expect(seen).toEqual({ origin: "campaign", organizationId: "org-1" });
+    expect(seen).toMatchObject({ origin: "campaign", organizationId: "org-1" });
     expect(sentUpdates()).toHaveLength(1);
   });
 
@@ -197,5 +200,62 @@ describe("campanha — retentativa após erro ambíguo da Meta (trava de duplica
     expect(h.sendText).toHaveBeenCalledTimes(2);
     expect(failedUpdates()).toHaveLength(1);
     expect((failedUpdates()[0][0] as { data: { errorMessage: string } }).data.errorMessage).toContain("não teve confirmação da Meta");
+  });
+});
+
+describe("campanha — opt-out gravado no contato", () => {
+  const optOut = (org = "org-1", contact = "ct-1") =>
+    getOptOutFake().rows.push({
+      id: "oo-1", organizationId: org, contactId: contact, active: true, optedOutAt: new Date("2026-12-01T00:00:00Z"),
+      source: "ai", channel: "whatsapp", conversationId: null, actorUserId: null, aiAgentId: null, automationId: null,
+      revokedAt: null, revokedSource: null, revokedByUserId: null,
+    });
+
+  it("contato que pediu para parar: recipient FAILED com CONTACT_OPTED_OUT, falha contada e nada vai para a Meta", async () => {
+    optOut();
+    expect(await inOrg(() => processRecipient(payload, attempt))).toBe("failed");
+    expect(h.sendText).not.toHaveBeenCalled();
+    const failed = failedUpdates();
+    expect(failed).toHaveLength(1);
+    expect((failed[0][0] as { data: { errorMessage: string } }).data.errorMessage).toContain("CONTACT_OPTED_OUT");
+    expect(incrementCampaignCounter).toHaveBeenCalledWith("camp-1", "failedCount");
+    expect(sentUpdates()).toHaveLength(0);
+  });
+
+  it("campanha do tipo AUTOMATION também pula: não enfileira a automação nem marca como enviado", async () => {
+    optOut();
+    h.campaign.type = "AUTOMATION";
+    try {
+      expect(await inOrg(() => processRecipient(payload, attempt))).toBe("failed");
+      expect(sentUpdates()).toHaveLength(0);
+    } finally {
+      h.campaign.type = "TEXT";
+    }
+  });
+
+  it("outra organização com o mesmo contato: o destinatário segue e é enviado", async () => {
+    optOut("org-outra", "ct-1");
+    expect(await inOrg(() => processRecipient(payload, attempt))).toBe("sent");
+    expect(h.sendText).toHaveBeenCalledTimes(1);
+  });
+
+  it("falha ao ler o registro: o destinatário volta a PENDING (retido), sem FAILED e sem envio", async () => {
+    optOut();
+    getOptOutFake().state.failReads = true;
+    expect(await inOrg(() => processRecipient(payload, attempt))).toBe("held");
+    expect(releasedToPending()).toHaveLength(1);
+    expect(failedUpdates()).toHaveLength(0);
+    expect(h.sendText).not.toHaveBeenCalled();
+  });
+
+  it("contato sem registro: inalterado (envia e marca SENT)", async () => {
+    expect(await inOrg(() => processRecipient(payload, attempt))).toBe("sent");
+    expect(sentUpdates()).toHaveLength(1);
+  });
+
+  it("registro revogado não barra", async () => {
+    optOut();
+    getOptOutFake().rows[0].active = false;
+    expect(await inOrg(() => processRecipient(payload, attempt))).toBe("sent");
   });
 });

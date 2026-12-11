@@ -5,6 +5,7 @@
  * última entrada, lida só para casar opt-out e nunca gravada.
  */
 
+import { readContactOptOut } from "@/lib/contact-optout";
 import { NON_CHAT_MESSAGE_TYPES } from "@/lib/conversation-last-message";
 import { CSAT_CONFIG_KEY, type CsatConfig } from "@/lib/csat/config";
 import { prismaBase } from "@/lib/prisma-base";
@@ -242,7 +243,9 @@ export const prismaCsatStore: CsatStore = {
       where: { organizationId, contactId, status: "opted_out" },
       select: { id: true },
     });
-    return !!row;
+    if (row) return true;
+    // Pedido gravado no contato (vale para todas as proativas, inclusive a pesquisa).
+    return (await readContactOptOut(organizationId, contactId)).optedOut;
   },
 
   async lastSentAt(organizationId, contactId) {

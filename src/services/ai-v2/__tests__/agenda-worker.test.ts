@@ -55,8 +55,8 @@ function queryRaw(sql: string): unknown[] {
   return [];
 }
 
-vi.mock("@/lib/prisma-base", () => ({
-  prismaBase: {
+vi.mock("@/lib/prisma-base", async () => ({
+  prismaBase: { contactProactiveOptOut: (await import("@/test-setup/contact-optout-fake")).installOptOutFake(),
     organizationSetting: { findFirst: (a: Record<string, unknown>) => mocks.settingFindFirst(a).then((r) => r ?? (mocks.killSwitch === null ? null : { value: mocks.killSwitch })) },
     $queryRawUnsafe: vi.fn(async (sql: string) => queryRaw(sql)),
     $executeRawUnsafe: vi.fn(async (sql: string, ...params: unknown[]) => {
@@ -90,6 +90,7 @@ vi.mock("../state", () => ({ upsertV2ConversationState: mocks.upsertState }));
 vi.mock("../handoff", () => ({ simpleHandoff: mocks.handoff, leadsHandoffOption: () => undefined }));
 
 import { failStaleSending, processAgendaV2, resetAgendaTableCheckForTest } from "../agenda-worker";
+import { getOptOutFake, resetOptOutFake } from "@/test-setup/contact-optout-fake";
 
 const NOW = new Date("2026-11-25T18:00:00.000Z");
 const HOUR = 3_600_000;
@@ -476,7 +477,7 @@ describe("worker da agenda — kill switch de envio proativo (E0.1)", () => {
       return { sent: true };
     });
     await processAgendaV2(NOW);
-    expect(seen).toEqual({ origin: "agenda", organizationId: "org-1" });
+    expect(seen).toMatchObject({ origin: "agenda", organizationId: "org-1" });
   });
 
   it("cada passada relê a chave no banco: retirar libera já na passada seguinte", async () => {
@@ -545,5 +546,77 @@ describe("worker da agenda — validade da retenção (E0.1, ajuste do dono)", (
     expect(await processAgendaV2(NOW)).toMatchObject({ cancelled: 1 });
     mocks.settingFindFirst.mockReset();
     mocks.settingFindFirst.mockImplementation(async () => null);
+  });
+});
+
+describe("worker da agenda — opt-out gravado no contato", () => {
+  const heldBack = () => mocks.exec.filter((e) => e.sql.includes(`SET "status" = 'PENDING'`));
+  const record = (org = "org-1", at = new Date(NOW.getTime() - 48 * HOUR)) =>
+    getOptOutFake().rows.push({
+      id: "oo-1", organizationId: org, contactId: "ct-1", active: true, optedOutAt: at,
+      source: "ai", channel: "whatsapp", conversationId: null, actorUserId: null, aiAgentId: null, automationId: null,
+      revokedAt: null, revokedSource: null, revokedByUserId: null,
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.exec.length = 0;
+    mocks.claims.clear();
+    mocks.killSwitch = null;
+    resetOptOutFake();
+    resetAgendaTableCheckForTest();
+    setDb();
+    mocks.settingFindFirst.mockReset();
+    mocks.settingFindFirst.mockImplementation(async () => null);
+  });
+
+  it("régua (followup) de contato bloqueado: CANCELLED com opt_out e nada sai", async () => {
+    record();
+    setDb({ due: [dueRow({ kind: "followup", sequenceId: "seq-1", stepIndex: 0 })] });
+    expect(await processAgendaV2(NOW)).toMatchObject({ sent: 0, cancelled: 1 });
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(mocks.sendTemplate).not.toHaveBeenCalled();
+    expect(lastFinish()).toMatchObject({ status: "CANCELLED", outcome: "opt_out" });
+  });
+
+  it("retomada agendada criada ANTES do pedido: cancelada", async () => {
+    record("org-1", ago(2 * HOUR));
+    expect(await processAgendaV2(NOW)).toMatchObject({ sent: 0, cancelled: 1 });
+    expect(lastFinish()).toMatchObject({ status: "CANCELLED", outcome: "opt_out" });
+  });
+
+  it("retomada que o cliente pediu DEPOIS do pedido sai, sem consulta na última milha e sem revogar", async () => {
+    record();
+    let seen: unknown = "unset";
+    mocks.sendText.mockImplementationOnce(async () => {
+      const { currentProactiveSendScope } = await import("@/lib/proactive-send-guard");
+      seen = currentProactiveSendScope();
+      return { sent: true };
+    });
+    expect(await processAgendaV2(NOW)).toMatchObject({ sent: 1 });
+    expect(seen).toMatchObject({ origin: "agenda" });
+    expect((seen as { contactId?: string }).contactId).toBeUndefined();
+    expect(getOptOutFake().rows[0].active).toBe(true);
+  });
+
+  it("falha ao ler o registro: a linha volta a PENDING (retida), sem cancelar nem enviar", async () => {
+    record();
+    getOptOutFake().state.failReads = true;
+    await processAgendaV2(NOW);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(lastFinish()).toBeNull();
+    expect(heldBack().length).toBeGreaterThan(0);
+  });
+
+  it("outra organização com o mesmo contato e contato sem registro: sai como antes, com o contactId no escopo", async () => {
+    record("org-outra");
+    let seen: unknown = null;
+    mocks.sendText.mockImplementationOnce(async () => {
+      const { currentProactiveSendScope } = await import("@/lib/proactive-send-guard");
+      seen = currentProactiveSendScope();
+      return { sent: true };
+    });
+    expect(await processAgendaV2(NOW)).toMatchObject({ sent: 1 });
+    expect(seen).toMatchObject({ origin: "agenda", contactId: "ct-1" });
   });
 });

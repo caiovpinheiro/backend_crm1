@@ -911,7 +911,7 @@ export async function processAgendaV2(now: Date = new Date()): Promise<{ planned
   if (due.length === 0) return { planned, sent, cancelled };
   const { withSystemContext } = await import("@/lib/webhook-context");
   const { runWithV2Trace } = await import("./trace");
-  const { checkProactiveSend, isProactiveSendHeldError, noteProactiveHoldExpired, proactiveHoldExpired, readProactiveHoldLimitMs, withProactiveSendScope } =
+  const { checkContactProactiveOptOut, checkProactiveSend, isProactiveSendHeldError, noteProactiveHoldExpired, proactiveHoldExpired, readProactiveHoldLimitMs, withProactiveSendScope } =
     await import("@/lib/proactive-send-guard");
   for (const row of due) {
     if (!(await claimAgendaRow(row.id))) continue;
@@ -934,9 +934,28 @@ export async function processAgendaV2(now: Date = new Date()): Promise<{ planned
       await holdAgendaRow(row.id, new Date(now.getTime() + AGENDA_PROACTIVE_HOLD_MS), since ?? now).catch(() => undefined);
       continue;
     }
+    // Opt-out gravado no contato: cancela com o código de sempre ("opt_out").
+    // Exceção: retomada que o cliente pediu DEPOIS do pedido (kind "scheduled")
+    // sai sem revogar e sem consulta na última milha. Falha de leitura retém.
+    let scopeContactId: string | undefined = row.contactId;
+    const optOut = await checkContactProactiveOptOut({ organizationId: row.organizationId, contactId: row.contactId, origin: "agenda" });
+    if (!optOut.allowed) {
+      if (optOut.reason === "read_failed") {
+        await holdAgendaRow(row.id, new Date(now.getTime() + AGENDA_PROACTIVE_HOLD_MS), since ?? now).catch(() => undefined);
+        continue;
+      }
+      if (row.kind === "scheduled" && optOut.optedOutAt && new Date(row.createdAt).getTime() > optOut.optedOutAt.getTime()) {
+        scopeContactId = undefined;
+        log.info({ id: row.id, conv: row.conversationId }, "[ai-v2 agenda] retomada pedida pelo cliente depois do opt-out: allowed_client_request");
+      } else {
+        await finish(row.id, "CANCELLED", { outcome: "opt_out" }).catch(() => undefined);
+        cancelled++;
+        continue;
+      }
+    }
     try {
       const r = await withSystemContext(row.organizationId, () =>
-        withProactiveSendScope("agenda", () => runWithV2Trace(() => dispatchAgendaRow(row, now)), row.organizationId),
+        withProactiveSendScope("agenda", () => runWithV2Trace(() => dispatchAgendaRow(row, now)), row.organizationId, scopeContactId),
       );
       if (r === "sent") sent++;
       if (r === "cancelled") cancelled++;

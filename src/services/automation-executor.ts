@@ -1,3 +1,4 @@
+import { CONTACT_OPTED_OUT_CODE } from "@/lib/contact-optout";
 import { randomUUID } from "node:crypto";
 import { sendFlowWithWabaFallback } from "@/lib/meta-whatsapp/resolve-flow-for-waba";
 import {
@@ -160,6 +161,7 @@ import {
   parseHoldSince,
 } from "@/services/automation-context";
 import {
+  checkContactProactiveOptOut,
   checkProactiveSend,
   currentProactiveSendScope,
   isProactiveSendHeldError,
@@ -2736,9 +2738,23 @@ export async function runStepWithProactiveGuard(args: {
   const organizationId = await resolveAutomationGuardOrgId(args.rt);
   const gate = await checkProactiveSend({ organizationId, origin });
   if (!gate.allowed) return holdAutomationStep(args, gate, origin, organizationId);
+  // Opt-out do contato: o passo é PULADO (o fluxo segue) com motivo só em código.
+  // Falha de leitura retém o passo como o kill switch (nova tentativa em 5 min).
+  const optOut = await checkContactProactiveOptOut({ organizationId, contactId: args.rt.contactId, origin });
+  if (!optOut.allowed) {
+    if (optOut.reason === "read_failed") {
+      return holdAutomationStep(
+        args,
+        { allowed: false, reason: "read_failed", stoppedAt: null, maxHoldMs: PROACTIVE_HOLD_DEFAULT_MS },
+        origin,
+        organizationId,
+      );
+    }
+    return { note: `pulado: contato pediu para não receber mensagens proativas (${CONTACT_OPTED_OUT_CODE})` };
+  }
   try {
     // Execução disparada por campanha: duplicata conta como "campaign" na trava.
-    const run = () => withProactiveSendScope(origin, args.run, organizationId);
+    const run = () => withProactiveSendScope(origin, args.run, organizationId, args.rt.contactId);
     return await (args.event === "campaign_trigger" || args.rt.event === "campaign_trigger"
       ? withOutboundGuardScope({ campaignTrigger: true }, run)
       : run());

@@ -66,6 +66,7 @@ import { getLogger } from "@/lib/logger";
 import { installGracefulShutdown } from "@/workers/graceful-shutdown";
 import { noteMessageChange } from "@/lib/cache/message-versions";
 import {
+  checkContactProactiveOptOut,
   checkProactiveSend,
   isProactiveSendHeldError,
   noteProactiveHoldExpired,
@@ -75,6 +76,7 @@ import {
   type ProactiveSendDecision,
 } from "@/lib/proactive-send-guard";
 import { PROACTIVE_HOLD_EXPIRED_MESSAGE, PROACTIVE_HOLD_REQUEUE_MS } from "@/lib/proactive-send-queue";
+import { CONTACT_OPTED_OUT_MESSAGE } from "@/lib/contact-optout";
 
 const log = getLogger("worker.campaigns");
 
@@ -790,6 +792,25 @@ export async function processRecipient(
     return "held";
   }
 
+  // Opt-out do contato (registro em contact_proactive_optouts): pula com motivo
+  // próprio, antes de enfileirar a automação ou chamar o Graph. Falha de
+  // leitura retém (volta a PENDING), nunca pula nem envia.
+  const optOut = await checkContactProactiveOptOut({ organizationId: campaign.organizationId, contactId, origin: "campaign" });
+  if (!optOut.allowed) {
+    if (optOut.reason === "read_failed") {
+      await releaseHeldRecipient(recipientId);
+      return "held";
+    }
+    const r = await prismaBase.campaignRecipient
+      .updateMany({
+        where: { id: recipientId, status: { in: ["SENDING", "PENDING"] } },
+        data: { status: "FAILED", errorMessage: CONTACT_OPTED_OUT_MESSAGE },
+      })
+      .catch(() => ({ count: 0 }));
+    if (r.count > 0) incrementCampaignCounter(campaignId, "failedCount");
+    return "failed";
+  }
+
   // Idempotência: retry/stall do BullMQ não pode chamar a Meta de novo
   // depois que o destinatário já foi aceito (remat1308_pt1, ago/2026:
   // 246 alunos receberam o HSM 2x ~5 min depois). SENDING não entra
@@ -861,6 +882,7 @@ export async function processRecipient(
           prefetchedLastInboundAt,
         ),
         campaign.organizationId,
+        contactId,
       );
     } else if (provider === "BAILEYS_MD") {
       await sendViaBaileys(campaign, contactPhone, contactId, recipientId, campaignId);

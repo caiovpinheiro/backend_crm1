@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/prisma-base", () => ({
-  prismaBase: { organizationSetting: { findFirst: mocks.findFirst } },
+  prismaBase: { contactProactiveOptOut: { findFirst: async () => null }, organizationSetting: { findFirst: mocks.findFirst } },
 }));
 vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 const metricInc = vi.hoisted(() => vi.fn());
