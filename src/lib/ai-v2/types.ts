@@ -1159,8 +1159,9 @@ export interface V2AgentConfig {
    * Condução da conversa (desligada por padrão: sem isto o prompt é o de
    * sempre). `enabled`: trecho comum a todos os perfis (responder ao que a
    * pessoa disse, aproveitar o que contou, aceitar correção, próximo passo).
+   * `mission`: bloco da missão (preset), só com `enabled`.
    */
-  conversationCraft?: { enabled: boolean };
+  conversationCraft?: { enabled: boolean; mission?: "commercial" | "service" | "retention" };
   /** O que guardar do que a pessoa conta; vazio no perfil "sales" usa a lista padrão. */
   personMemory?: Array<{ key: string; label: string }>;
   /** "split": até 3 mensagens curtas por resposta; padrão "single". */

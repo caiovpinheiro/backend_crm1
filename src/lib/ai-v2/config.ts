@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { ACADEMIC_PROFILE, PROFILE_GUIDE_MAX, PROFILE_ID_PATTERN, PROFILE_LABEL_MAX, RETENTION_PROFILE, isBuiltinProfileId, type V2ProfilePreset } from "./profile-presets";
+import { ACADEMIC_PROFILE, MISSION_BLOCK_IDS, PROFILE_GUIDE_MAX, PROFILE_ID_PATTERN, PROFILE_LABEL_MAX, RETENTION_PROFILE, isBuiltinProfileId, type V2ProfilePreset } from "./profile-presets";
 import { V2_MODELS } from "./models";
 import { SYSTEM_MESSAGE_KEYS } from "./system-messages";
 import { MESSAGE_MODEL_MODES } from "./message-model-mode";
@@ -868,6 +868,7 @@ export const v2AgentConfigSchema = z.object({
   conversationCraft: z
     .object({
       enabled: z.boolean().optional().default(false),
+      mission: z.enum(MISSION_BLOCK_IDS).optional().catch(undefined),
     })
     .optional()
     .catch(undefined),
