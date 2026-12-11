@@ -544,19 +544,67 @@ const NOOP_RESERVATION: OutboundReservation = { release: async () => undefined, 
 
 /**
  * Erro do provedor que garante NÃO envio: resposta HTTP 4xx (rejeição da
- * Graph) com corpo de erro estruturado. Ficam de fora e são ambíguos: timeout,
- * falha de transporte, 5xx, 408 e os códigos transientes da Meta (1, 2, 131000,
+ * Graph) com corpo de erro estruturado, ou falha de conexão anterior ao envio
+ * (DNS, recusada, TLS). Ficam de fora e são ambíguos: timeout,
+ * conexão caída depois do envio (ECONNRESET), 5xx, 408 e os códigos transientes da Meta (1, 2, 131000,
  * 131016, 133004) que podem vir com 4xx sem garantia de não envio. Duck-typed (sem
  * importar o cliente da Meta).
  */
 export function isDefinitiveSendRejection(err: unknown, isTransientCode?: (code: number) => boolean): boolean {
   if (!err || typeof err !== "object") return false;
   const e = err as { name?: unknown; httpStatus?: unknown; code?: unknown };
+  if (isConnectBeforeSendError(err)) return true;
   if (e.name !== "MetaGraphError") return false;
   const st = e.httpStatus;
   if (typeof st !== "number" || st < 400 || st > 499 || st === 408) return false;
   if (typeof e.code !== "number") return false;
   return !(isTransientCode?.(e.code) ?? false);
+}
+
+/**
+ * Códigos de falha de transporte que só ocorrem ANTES de a requisição sair
+ * (resolução de DNS, conexão recusada/expirada, validação TLS): a Meta nunca
+ * recebeu o corpo, então não há risco de cópia. ECONNRESET, UND_ERR_SOCKET,
+ * "socket hang up" e o timeout do AbortSignal ficam de fora (podem ter ocorrido
+ * depois do envio) e seguem ambíguos.
+ */
+const CONNECT_BEFORE_SEND_CODES = new Set([
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ECONNREFUSED",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+]);
+
+function isConnectBeforeSendCode(code: unknown): boolean {
+  return typeof code === "string" && (CONNECT_BEFORE_SEND_CODES.has(code) || code.startsWith("CERT_"));
+}
+
+/**
+ * Falha de conexão antes do envio. Lê `causeCode` (MetaGraphNetworkError) ou
+ * `cause.code` (TypeError "fetch failed" cru do undici, Messenger), inclusive
+ * em AggregateError (várias tentativas de endereço). Todo código encontrado
+ * precisa ser de pré-envio; qualquer outro (ex.: ECONNRESET) vira ambíguo.
+ */
+function isConnectBeforeSendError(err: object): boolean {
+  const e = err as { name?: unknown; causeCode?: unknown; cause?: unknown };
+  if (e.name === "MetaGraphTimeoutError" || e.name === "TimeoutError" || e.name === "AbortError") return false;
+  const codes: unknown[] = [];
+  if (e.causeCode !== undefined) codes.push(e.causeCode);
+  const cause = e.cause as { code?: unknown; errors?: unknown } | undefined;
+  if (cause && typeof cause === "object") {
+    if (Array.isArray(cause.errors) && cause.errors.length > 0) {
+      for (const sub of cause.errors) codes.push((sub as { code?: unknown } | null)?.code);
+    } else {
+      codes.push(cause.code);
+    }
+  }
+  return codes.length > 0 && codes.every(isConnectBeforeSendCode);
 }
 
 const ambiguousKey = (dupKey: string) => `da:${dupKey}`;

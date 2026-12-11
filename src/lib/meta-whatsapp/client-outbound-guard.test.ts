@@ -93,6 +93,31 @@ describe("MetaWhatsAppClient — trava de última milha", () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
+    const fetchFailed = (code: string) => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error(code), { code }) });
+
+    it.each(["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "UND_ERR_CONNECT_TIMEOUT", "CERT_HAS_EXPIRED", "ERR_TLS_CERT_ALTNAME_INVALID"])(
+      "falha de conexão ANTES do envio (%s): libera a chave e a nova tentativa sai",
+      async (code) => {
+        fetchMock.mockImplementationOnce(async () => { throw fetchFailed(code); });
+        await expect(send()).rejects.toMatchObject({ name: "MetaGraphNetworkError", causeCode: code });
+        await send();
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it.each(["ECONNRESET", "UND_ERR_SOCKET", "EPIPE"])("conexão caída DEPOIS do envio (%s): mantém a chave", async (code) => {
+      fetchMock.mockImplementationOnce(async () => { throw fetchFailed(code); });
+      await expect(send()).rejects.toMatchObject({ name: "MetaGraphNetworkError" });
+      expect(isOutboundGuardBlockedError(await send().catch((e) => e))).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("rejeição crua sem cause.code (socket hang up): mantém a chave", async () => {
+      fetchMock.mockImplementationOnce(async () => { throw new Error("socket hang up"); });
+      await expect(send()).rejects.toBeDefined();
+      expect(isOutboundGuardBlockedError(await send().catch((e) => e))).toBe(true);
+    });
+
     it("500 sem confirmação mantém a chave", async () => {
       fetchMock.mockImplementationOnce(async () => new Response("{}", { status: 500 }));
       await expect(as("AI", () => client.sendText("5511888888888", "x"))).rejects.toBeDefined();

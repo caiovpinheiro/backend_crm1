@@ -284,6 +284,22 @@ export class MetaGraphTimeoutError extends Error {
  */
 export class MetaGraphNetworkError extends Error {
   readonly name = "MetaGraphNetworkError";
+  /** `err.cause.code` do fetch (ENOTFOUND, ECONNREFUSED...): separa falha antes do envio de conexão caída depois. */
+  readonly causeCode?: string;
+  constructor(message: string, causeCode?: string) {
+    super(message);
+    this.causeCode = causeCode;
+  }
+}
+
+/** Código de transporte do `fetch` (undici guarda em `err.cause.code`; AggregateError em `cause.errors[]`). */
+function fetchCauseCode(err: unknown): string | undefined {
+  const cause = (err as { cause?: { code?: unknown; errors?: Array<{ code?: unknown }> } } | null)?.cause;
+  if (!cause || typeof cause !== "object") return undefined;
+  const codes = Array.isArray(cause.errors) && cause.errors.length > 0 ? cause.errors.map((x) => x?.code) : [cause.code];
+  // Vários endereços: só informa um código se todos concordam; senão fica sem código (ambíguo).
+  const first = codes[0];
+  return typeof first === "string" && codes.every((c) => c === first) ? first : undefined;
 }
 
 /**
@@ -460,6 +476,7 @@ export class MetaWhatsAppClient {
       // empacota em tipo próprio p/ o circuit breaker contar como infra.
       throw new MetaGraphNetworkError(
         err instanceof Error ? err.message : String(err),
+        fetchCauseCode(err),
       );
     }
     recordMetaCall(path, String(res.status), t0);
