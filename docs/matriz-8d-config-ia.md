@@ -116,7 +116,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `entry.onAiTransfer` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
 | config | `entry.onQueueReturn` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
 | config | `entry.firstAttendanceOwnership` | vivo | Sim | Sim | Sim | first-attendance.ts (decisao) |
-| config | `themes[].id` | vivo | Sim | Sim | Sim | route.ts, message-model-mode.ts +20 (decisao/log/prompt) |
+| config | `themes[].id` | vivo | Sim | Sim | Sim | route.ts, message-model-mode.ts +21 (decisao/log/prompt) |
 | config | `themes[].name` | vivo | Sim | Sim | Sim | route.ts, action-policy.ts +14 (decisao/log/prompt) |
 | config | `themes[].when` | vivo | Sim | Sim | Sim | diagnose.ts, feedback.ts +4 (decisao/log) |
 | config | `themes[].examples` | vivo | Sim | Sim | Sim | diagnose.ts, listen-extract.ts +3 (decisao/log) |
@@ -159,7 +159,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `themes[].replyEnding.info.phrases` | vivo | Sim | Sim | Sim | replay.ts, reply-ending.ts +1 (decisao/log) |
 | config | `themes[].replyEnding.info.buttons` | vivo | Sim | Sim | Sim | route.ts, automation-auditor.ts +6 (decisao) |
 | config | `themes[].messageModelMode` | vivo | Sim | Sim | Sim | message-model-mode.ts (decisao) |
-| config | `rules[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +38 (decisao/log/prompt) |
+| config | `rules[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +39 (decisao/log/prompt) |
 | config | `rules[].name` | vivo | Sim | Sim | Sim | route.ts, route.ts +26 (decisao/log/prompt) |
 | config | `rules[].order` | vivo | Sim | Sim | Sim | diagnose.ts, rules.ts (decisao/log) |
 | config | `rules[].enabled` | vivo | Sim | Sim | Sim | route.ts, route.ts +14 (decisao/prompt) |
@@ -177,7 +177,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `rules[].actions[].variable.value` | morto | Sim | Não | Não | nenhum |
 | config | `rules[].actions[].modelId` | vivo | Sim | Sim | Sim | actions.ts, engine.ts +3 (decisao/prompt) |
 | config | `rules[].actions[].releaseTo` | vivo | Sim | Sim | Sim | no-reply-release.ts (decisao) |
-| config | `handoff.defaultDestination` | vivo | Sim | Sim | Sim | actions.ts, agenda-worker.ts +6 (decisao/log) |
+| config | `handoff.defaultDestination` | vivo | Sim | Sim | Sim | actions.ts, agenda-worker.ts +7 (decisao/log) |
 | config | `handoff.message` | vivo | Sim | Sim | Sim | closure.ts, diagnose.ts +5 (decisao/log) |
 | config | `handoff.humanRequestKeywords` | vivo | Sim | Sim | Sim | config.ts#funcoes-auxiliares (decisao) |
 | config | `handoff.humanRequestWithSubject` | vivo | Sim | Sim | Sim | engine.ts, test-turn.ts (decisao) |
@@ -351,7 +351,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `notices[].themeIds` | vivo | Sim | Sim | Sim | notices.ts (decisao) |
 | config | `notices[].when` | vivo | Sim | Sim | Sim | notices.ts, rules.ts (decisao) |
 | config | `notices[].holdTransfers` | vivo | Sim | Sim | Sim | notices.ts (decisao) |
-| config | `calendar.events[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +7 (decisao/log/prompt) |
+| config | `calendar.events[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +8 (decisao/log/prompt) |
 | config | `calendar.events[].start` | vivo | Sim | Sim | Sim | calendar-import.ts (decisao) |
 | config | `calendar.events[].end` | vivo | Sim | Sim | Sim | calendar-import.ts (decisao) |
 | config | `calendar.events[].title` | vivo | Sim | Sim | Sim | calendar-import.ts, llm.ts (decisao/prompt) |
@@ -510,7 +510,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `businessHours.weekdays[].day` | vivo | Sim | Sim | Sim | business-hours.ts, rules.ts +1 (decisao) |
 | config | `businessHours.weekdays[].start` | vivo | Sim | Sim | Sim | business-hours.ts, rules.ts +1 (decisao) |
 | config | `businessHours.weekdays[].end` | vivo | Sim | Sim | Sim | business-hours.ts, rules.ts +1 (decisao) |
-| config | `businessHours.offHoursMessage` | vivo | Sim | Sim | Sim | rules.ts, human-queue-policy.ts (decisao) |
+| config | `businessHours.offHoursMessage` | vivo | Sim | Sim | Sim | llm.ts, rules.ts +1 (decisao/prompt) |
 | config | `businessHours.outsideAction` | morto | Sim | Não | Não | nenhum |
 | config | `businessHours.holidaysClosed` | vivo | Sim | Sim | Sim | rules.ts (decisao) |
 | config | `businessHours.closures[].id` | vivo | Sim | Sim | Sim | rules.ts (decisao) |

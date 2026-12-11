@@ -6,9 +6,9 @@
  */
 
 import type { V2AgentConfig, V2CRMContext, V2LLMOutput } from "@/lib/ai-v2/types";
-import { calendarPromptSection } from "./calendar";
+import { calendarPromptSection, calendarSourceText } from "./calendar";
 import { businessHoursText } from "./rules";
-import { FACT_IN_SENTENCE, lookupResultTexts, unsupportedFacts, unsupportedFigures, unsupportedLongDates } from "./ground-reply";
+import { FACT_IN_SENTENCE, canonSource, lookupResultTexts, unsupportedFacts, unsupportedFigures, unsupportedLongDates } from "./ground-reply";
 import { standaloneClause } from "./reply-trim";
 import { WEAK_MATCH_SIMILARITY } from "./similarity-presets";
 import { getV2ThemeById } from "./themes";
@@ -44,6 +44,7 @@ export function fixedSources(
     ...(config.globalRules ?? []),
     (themeId ? getV2ThemeById(config, themeId)?.instructions : undefined) ?? "",
     calendarPromptSection(config.calendar?.events, now, config.businessHours?.timezone || "America/Sao_Paulo"),
+    calendarSourceText(config.calendar?.events),
     businessHoursText(config),
     ...lookupResultTexts(toolCalls),
   ].filter((s) => s.trim());
@@ -56,6 +57,7 @@ export function fixedSources(
  */
 export function factsBackedBy(reply: string, sources: string[]): boolean {
   if (sources.length === 0 || !FACT_IN_SENTENCE.test(reply) || statesProcedure(reply)) return false;
+  sources = sources.map(canonSource);
   return unsupportedFigures(reply, sources).length === 0 && unsupportedFacts(reply, sources).length === 0 && unsupportedLongDates(reply, sources).length === 0;
 }
 
@@ -371,4 +373,28 @@ export function applyNoSourceGuard(args: {
   output.reply = config.handoff.message;
   output.reason = "Nada nos materiais cobre a mensagem (consulta sem resultados)";
   return { applied: true, handoff: true };
+}
+
+/**
+ * O texto promete que a equipe vai agir ("vou chamar a equipe", "vou te
+ * encaminhar", "alguém da equipe te responde"). Mais estrito que
+ * `announcesTransfer`: citar a equipe ("se quiser falar com a equipe, é só
+ * pedir") não é promessa.
+ */
+export function promisesTeam(text: string): boolean {
+  const t = text.trim();
+  if (!t) return false;
+  return (
+    /\b(?:vou|irei|vamos|j[áa]\s+vou|posso)\s+(?:te\s+|lhe\s+)?(?:chamar|acionar|encaminhar|transferir|repassar|envolver|direcionar|passar\s+(?:voc[eê]\s+|o\s+caso\s+|isso\s+)?(?:para|pra))(?![\p{L}])/iu.test(t) ||
+    /\b(?:a\s+equipe|o\s+time|o\s+setor|algu[eé]m(?:\s+d[aoe]\s+\p{L}+)?|um\s+(?:atendente|especialista|consultor))\s+(?:j[áa]\s+)?(?:vai|ir[áa]|vem)\s+(?:te\s+|lhe\s+)?(?:atender|responder|chamar|ajudar|retornar|entrar\s+em\s+contato|falar\s+com\s+voc[eê])/iu.test(t) ||
+    /\b(?:a\s+equipe|o\s+time|algu[eé]m(?:\s+d[aoe]\s+\p{L}+)?)\s+(?:j[áa]\s+)?te\s+(?:chama|responde|atende|retorna)(?![\p{L}])/iu.test(t)
+  );
+}
+
+/** Há para onde transferir: o destino padrão do agente existe (e tem id, quando o tipo exige). */
+export function hasHandoffDestination(config: Pick<V2AgentConfig, "handoff">): boolean {
+  const d = config.handoff?.defaultDestination;
+  if (!d || typeof d !== "object" || !d.type) return false;
+  if (d.type === "department") return true;
+  return typeof d.id === "string" && d.id.trim().length > 0;
 }

@@ -5,6 +5,42 @@
 
 import { systemMessage, type SystemMessages } from "@/lib/ai-v2/system-messages";
 
+/**
+ * Texto de fonte na forma que a conferência compara. A fonte (material,
+ * regra, calendário) diz o mesmo que a resposta, só escrito de outro jeito, e
+ * a conferência cortava o fato:
+ *  - "\\n" literal (material gravado com a barra e o n em vez da quebra de
+ *    linha) colava a última palavra da linha na seguinte;
+ *  - faixa numérica ("8 a 12%", "8–12%", "5 a 10 dias", "R$ 100 a 200",
+ *    "6 a 9/11", "6 a 9 de novembro"): cada ponta vale sozinha;
+ *  - horário ("08:00 às 18:00", "8h às 18h"): vale em "8 horas".
+ * Só acrescenta no fim de cada trecho; o texto original continua igual. O
+ * que a fonte não diz continua sem fonte.
+ */
+export function canonSource(text: string): string {
+  if (!text) return text;
+  let out = text.replace(/\\r\\n|\\n|\\r/g, "\n").replace(/\\t/g, " ");
+  const extra: string[] = [];
+  const num = String.raw`(\d+(?:[.,]\d+)?)`;
+  const dash = String.raw`(?:a|à|até|e|-|–|—|~)`;
+  const add = (s: string) => { if (extra.length < 40) extra.push(s); };
+  for (const m of out.matchAll(new RegExp(String.raw`${num}\s*%?\s*${dash}\s*${num}\s*%`, "gi"))) add(`${m[1]}% ${m[2]}%`);
+  for (const m of out.matchAll(new RegExp(String.raw`${num}\s*${dash}\s*${num}\s*(dias?(?:\s+[úu]teis)?|horas?|minutos?|semanas?|meses|m[êe]s|anos?)(?![\p{L}])`, "giu"))) add(`${m[1]} ${m[3]} ${m[2]} ${m[3]}`);
+  for (const m of out.matchAll(new RegExp(String.raw`R\$\s?(\d[\d.]*(?:,\d{1,2})?)\s*${dash}\s*(?:R\$\s?)?(\d[\d.]*(?:,\d{1,2})?)`, "gi"))) add(`R$ ${m[1]} R$ ${m[2]}`);
+  for (const m of out.matchAll(/\b(\d{1,2})\s*(?:a|à|até|e|-|–)\s*(\d{1,2})\s*\/\s*(\d{1,2})(?:\s*\/\s*(\d{2,4}))?\b/g)) {
+    const y = m[4] ? `/${m[4]}` : "";
+    add(`${+m[1]}/${+m[3]}${y} ${+m[2]}/${+m[3]}${y}`);
+  }
+  for (const m of out.matchAll(/\b(\d{1,2})\s*(?:a|à|até|e)\s*(\d{1,2})\s+de\s+([a-zç]{3,})/gi)) add(`${+m[1]} de ${m[3]} ${+m[2]} de ${m[3]}`);
+  for (const m of out.matchAll(/\b(\d{1,2})(?::|h)(\d{2})?(?![\d])/gi)) {
+    if (m[2] === undefined || m[2] === "00") {
+      if (/^\d{1,2}h$/i.test(m[0]) || m[2] === "00") add(`${+m[1]} horas`);
+    }
+  }
+  if (extra.length > 0) out = `${out} (${[...new Set(extra)].join("; ")})`;
+  return out;
+}
+
 const GREETINGS = new Set([
   "oi", "ola", "bom", "dia", "boa", "tarde", "noite",
   "ok", "sim", "nao", "obrigado", "obrigada", "valeu",

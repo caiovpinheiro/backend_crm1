@@ -1,0 +1,102 @@
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+vi.mock("@/lib/prisma-base", () => ({ prismaBase: {} }));
+
+import type { V2AgentConfig } from "@/lib/ai-v2/types";
+import { canonSource, unsupportedFacts, unsupportedFigures, unsupportedLongDates, unsupportedQuotedTerms } from "../ground-reply";
+import { calendarSourceText } from "../calendar";
+import { factsBackedBy, fixedSources, hasHandoffDestination, promisesTeam } from "../no-source";
+import { businessHoursText } from "../rules";
+import { clientDocumentTexts } from "../claim-check";
+
+const canon = (list: string[]) => list.map(canonSource);
+
+describe("conferência aceita fato da configuração e do material", () => {
+  it("faixa '8 a 12%' sustenta 8% e 12%; 9% continua sem fonte", () => {
+    const src = canon(["A comissão fica entre 8 a 12% do valor."]);
+    expect(unsupportedFigures("A comissão é de 8% a 12%.", src)).toEqual([]);
+    expect(unsupportedFigures("A comissão é de 9%.", src)).toEqual(["9%"]);
+    expect(unsupportedFigures("Fica em 8%.", canon(["Taxa de 8–12%."]))).toEqual([]);
+    expect(unsupportedFigures("Fica em 8%.", ["Taxa de 8 a 12%."])).toEqual(["8%"]); // sem a normalização, cortava
+  });
+
+  it("faixa de prazo e de valor: cada ponta vale", () => {
+    expect(unsupportedFacts("Leva 5 dias úteis.", canon(["Prazo de 5 a 10 dias úteis."]))).toEqual([]);
+    expect(unsupportedFacts("Leva 7 dias úteis.", canon(["Prazo de 5 a 10 dias úteis."]))).toEqual(["7 dias úteis"]);
+    expect(unsupportedFigures("Custa R$ 200.", canon(["Entre R$ 100 a 200."]))).toEqual([]);
+  });
+
+  it("data do calendário publicado fora da janela do prompt vale como fonte", () => {
+    const events = [{ id: "e1", title: "Prova final", start: "2030-03-15" }, { id: "e2", title: "Recesso", start: "2030-07-01", end: "2030-07-15" }];
+    const src = canon([calendarSourceText(events)]);
+    expect(unsupportedFacts("A prova é em 15/03/2030.", src)).toEqual([]);
+    expect(unsupportedLongDates("O recesso começa em 1 de julho.", src)).toEqual([]);
+    expect(unsupportedFacts("A prova é em 16/03/2030.", src)).toEqual(["16/03/2030"]);
+  });
+
+  it("período com mês compartilhado: '6 a 9/11' sustenta 9/11 e 6 de novembro", () => {
+    const src = canon(["Encontros presenciais: 6 a 9/11."]);
+    expect(unsupportedFacts("O encontro termina em 9/11.", src)).toEqual([]);
+    expect(unsupportedFacts("O encontro termina em 10/11.", src)).toEqual(["10/11"]);
+    expect(unsupportedLongDates("Começa em 6 de novembro.", canon(["Encontros: 6 a 9 de novembro."]))).toEqual([]);
+  });
+
+  it("horário de atendimento configurado sustenta '8 horas'; outro horário não", () => {
+    const config = { businessHours: { enabled: true, timezone: "America/Sao_Paulo", weekdays: [{ day: 1, start: "08:00", end: "18:00" }] } } as unknown as V2AgentConfig;
+    const src = canon([businessHoursText(config)]);
+    expect(unsupportedFacts("Atendemos a partir das 8 horas.", src)).toEqual([]);
+    expect(unsupportedFacts("Atendemos até 22 horas.", src)).toEqual(["22 horas"]);
+  });
+
+  it("frase de material gravado com \\n literal: a palavra não cola na linha seguinte", () => {
+    const raw = ["Acesse a Área do Aluno.\\nSegunda via\\nPronto."];
+    expect(unsupportedQuotedTerms('Clique em "Segunda via".', raw)).toEqual(['Segunda via']);
+    expect(unsupportedQuotedTerms('Clique em "Segunda via".', canon(raw))).toEqual([]);
+    expect(canonSource("a\\nb")).toBe("a\nb");
+  });
+
+  it("texto lido de imagem do turno é fonte sobre o caso", () => {
+    const msg = '[Imagem enviada pelo cliente, com a legenda "olha"]: Boleto vencimento 10/12, valor R$ 350,00';
+    const readings = canon(clientDocumentTexts([msg]));
+    expect(readings).toHaveLength(1);
+    expect(unsupportedFigures("O boleto é de R$ 350,00.", readings)).toEqual([]);
+    expect(unsupportedFacts("Vence em 10/12.", readings)).toEqual([]);
+  });
+
+  it("fato realmente inventado continua barrado", () => {
+    const src = canon(["Comissão de 8 a 12%.", "Atendimento das 08:00 às 18:00.", "Encontros: 6 a 9/11."]);
+    expect(unsupportedFigures("A comissão é de 15%.", src)).toEqual(["15%"]);
+    expect(unsupportedFigures("Cobramos R$ 50 de taxa.", src)).toEqual(["R$ 50"]);
+    expect(unsupportedFacts("A entrega é em 20/12.", src)).toEqual(["20/12"]);
+    expect(unsupportedQuotedTerms('Vá em "Menu Secreto".', src)).toEqual(["Menu Secreto"]);
+  });
+
+  it("cross-org: a configuração de uma org não sustenta fato na outra", () => {
+    const orgA = { variables: [], globalRules: ["Comissão de 8 a 12%."], calendar: { events: [{ id: "a", title: "Prova", start: "2030-03-15" }] } } as unknown as V2AgentConfig;
+    const orgB = { variables: [], globalRules: ["Comissão de 3%."], calendar: { events: [] } } as unknown as V2AgentConfig;
+    const a = fixedSources(orgA, null, []);
+    const b = fixedSources(orgB, null, []);
+    expect(factsBackedBy("A prova é em 15/03/2030.", a)).toBe(true);
+    expect(factsBackedBy("A prova é em 15/03/2030.", b)).toBe(false);
+    expect(factsBackedBy("A comissão chega a 12%.", a)).toBe(true);
+    expect(factsBackedBy("A comissão chega a 12%.", b)).toBe(false);
+  });
+});
+
+describe("promessa de equipe e destino", () => {
+  it("reconhece promessa, não a simples menção", () => {
+    expect(promisesTeam("Vou chamar a equipe para te ajudar.")).toBe(true);
+    expect(promisesTeam("Já vou te encaminhar para um atendente.")).toBe(true);
+    expect(promisesTeam("A equipe já te responde por aqui.")).toBe(true);
+    expect(promisesTeam("Se quiser falar com a equipe, é só pedir.")).toBe(false);
+    expect(promisesTeam("Esse ponto eu prefiro confirmar antes de te passar, tá?")).toBe(false);
+  });
+
+  it("destino existe quando tem tipo (e id fora de departamento)", () => {
+    expect(hasHandoffDestination({ handoff: { defaultDestination: { type: "department" } } } as never)).toBe(true);
+    expect(hasHandoffDestination({ handoff: { defaultDestination: { type: "user" } } } as never)).toBe(false);
+    expect(hasHandoffDestination({ handoff: { defaultDestination: { type: "user", id: "u1" } } } as never)).toBe(true);
+    expect(hasHandoffDestination({ handoff: {} } as never)).toBe(false);
+  });
+});

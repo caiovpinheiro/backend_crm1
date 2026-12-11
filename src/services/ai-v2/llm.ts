@@ -11,7 +11,7 @@ import { generateWithTools } from "@/services/ai/provider";
 import { stripSystemCacheBreak, SYSTEM_CACHE_BREAK } from "@/services/ai/prompt-cache";
 import { getAgentApiKey, getAgentChatKey } from "@/services/ai/agent-key";
 import { v2AuxModel, v2FastAuxModel } from "@/lib/ai-v2/models";
-import { answersBeforeHandoff, groundingAnswersWithoutHandoff, noSourceReplyMessage, statesProcedure } from "./no-source";
+import { answersBeforeHandoff, groundingAnswersWithoutHandoff, hasHandoffDestination, noSourceReplyMessage, promisesTeam, statesProcedure } from "./no-source";
 import { businessHoursText } from "./rules";
 import { getOrgIdOrNull, getRequestContext, runWithContext } from "@/lib/request-context";
 import { behaviorToTemperature } from "@/lib/ai-v2/response-behavior";
@@ -46,13 +46,13 @@ import { knowledgeDocTitleMapByIds } from "@/services/ai/knowledge-docs";
 import { describeV2MessageModels, type V2MessageModelSummary } from "./tools";
 import { knowledgeDocIdsFor } from "./themes";
 import { unsupportedOfferNames } from "./offer-name-check";
-import { asksBackOwnData, echoesClientText, clientNamesBoundToFacts, hasSearchableQuestion, admittedMissingInstructions, isNearDuplicateReply, repeatFallback, knowledgeChunkTexts, lookupResultTexts, moneyDerivations, percentDerivations, unsupportedFacts, unsupportedFigures, unsupportedHedges, unsupportedMenuPaths, unsupportedQuotedTerms } from "./ground-reply";
+import { asksBackOwnData, canonSource, echoesClientText, clientNamesBoundToFacts, hasSearchableQuestion, admittedMissingInstructions, isNearDuplicateReply, repeatFallback, knowledgeChunkTexts, lookupResultTexts, moneyDerivations, percentDerivations, unsupportedFacts, unsupportedFigures, unsupportedHedges, unsupportedMenuPaths, unsupportedQuotedTerms } from "./ground-reply";
 import { noteV2Fact, peekV2Fact, sliceWholeChars, traceStep } from "./trace";
 import { classifyLlmError, noteAuxDegraded, noteTurnDegraded, noteTurnError, toolErrorCode } from "./turn-error";
 import { SensitiveVault } from "./sensitive";
 import { boldInstruction, breakInlineSteps } from "./reply-format";
 import { markPastDates, tenseMismatches } from "./dates";
-import { calendarPromptSection } from "./calendar";
+import { calendarPromptSection, calendarSourceText } from "./calendar";
 import { QUERY_TOOL_NAMES, themePromptText } from "./theme-prompt";
 import { REPLY_ENDING_PROMPT, effectiveReplyEnding, hasReplyEnding } from "./reply-ending";
 import { CONFUSION_PROMPT } from "./confusion";
@@ -1841,6 +1841,40 @@ export async function callV2LLM(args: {
   }
   /** Saídas montadas pela conferência com a frase de "sem fonte" (não passam pela reescrita anti-repetição). */
   const fallbackOutputs = new WeakSet<object>();
+  /**
+   * A frase de reserva da conferência promete a equipe ("vou chamar a equipe")
+   * e a resposta não transfere: a conversa ficaria órfã (o cliente espera
+   * alguém que ninguém chamou). Com destino, a transferência acontece de
+   * verdade (handoff=true, o caminho normal do motor, com a falha visível);
+   * sem destino, não se promete equipe: sai a primeira frase segura
+   * configurada que não promete. Vale por padrão (correção de corretude).
+   */
+  const settleFallbackPromise = (r: { output: V2LLMOutput }): void => {
+    const out = r.output;
+    if (!fallbackOutputs.has(out) || out.handoff || !promisesTeam(out.reply)) return;
+    const v = (peekV2Fact("verification") as Record<string, unknown> | undefined) ?? {};
+    if (hasHandoffDestination(args.config)) {
+      traceStep("verificação", "A frase de reserva da conferência promete chamar a equipe → transfere de verdade, para a conversa não ficar sem dono");
+      noteV2Fact("verification", { ...v, forcedHandoff: true, fallbackPromisedTeam: true });
+      noteV2Fact("handoffCause", "verification", { keepFirst: true });
+      r.output = {
+        ...out,
+        reply: "",
+        speech: undefined,
+        attachments: [],
+        handoff: true,
+        actions: [...out.actions.filter((a) => a.type !== "handoff"), { type: "handoff" }],
+        reason: [out.reason, "A conferência trocou a resposta por um aviso de chamar a equipe; a transferência foi feita."].filter(Boolean).join(" · "),
+      };
+      return;
+    }
+    const safe = [args.config.unsupportedClaimFallbackMessage?.trim(), noSourceReplyMessage(args.config), GROUNDING_FALLBACK_DEFAULT]
+      .find((m): m is string => !!m && !promisesTeam(m)) ?? GROUNDING_FALLBACK_DEFAULT;
+    traceStep("verificação", "A frase de reserva promete a equipe, mas o agente não tem destino de transferência → sai a resposta segura, sem prometer equipe");
+    noteV2Fact("verification", { ...v, fallbackPromisedTeam: true, fallbackTeamDropped: true });
+    r.output = { ...out, reply: safe, speech: undefined };
+    fallbackOutputs.add(r.output);
+  };
   /** Novas tentativas da política `regenerate_once` neste turno (teto: 1). */
   let policyRegenerations = 0;
   /** Textos que a conferência marcou como sem fonte (não o rótulo): o passo final colado de volta não pode trazê-los. */
@@ -2267,6 +2301,9 @@ export async function callV2LLM(args: {
       args.config.tone ?? "",
       ...args.config.variables.map((v) => `${v.key}: ${v.value}`),
       ...(args.config.calendar?.events ?? []).map((e) => e.title),
+      // Calendário publicado inteiro: o do prompt tem janela e limite de linhas.
+      calendarSourceText(args.config.calendar?.events),
+      args.config.businessHours?.offHoursMessage ?? "",
       ...messageModels.map((m) => m.name),
       // Modo "combinar": o texto da mensagem pronta mostrado ao modelo é fonte.
       ...messageModels.map((m) => m.content ?? "").filter((t) => t.trim()),
@@ -2277,10 +2314,12 @@ export async function callV2LLM(args: {
       currentDateLine(args.config.businessHours?.timezone),
       // O que um aviso temporário em vigor afirma é fonte.
       noticesPromptSection(activeNotices(args.config), args.config),
-    ];
+    ].map(canonSource);
     // Fontes de fato: sem as mensagens da conversa (o que o cliente diz não
-    // prova que a coisa existe).
-    const factSources = sources.slice(1 + previousMessages.length);
+    // prova que a coisa existe). O texto lido de imagem ou documento enviado
+    // neste turno vale como fonte sobre o caso dele.
+    const turnReadings = clientDocumentTexts([userMessage]).map(canonSource);
+    const factSources = [...sources.slice(1 + previousMessages.length), ...turnReadings];
     const clientTexts = [userMessage, ...previousMessages.filter((m) => m.role === "user").map((m) => m.content)];
     // Valores que o cliente informou sobre a própria situação ("a cobrança
     // veio R$ 480") contam como fonte nas regras: explicar a cobrança dele com
@@ -2355,6 +2394,7 @@ export async function callV2LLM(args: {
       ...[...cardTexts.values()],
       ...turnCardTexts,
       calendarPromptSection(args.config.calendar?.events, new Date(), args.config.businessHours?.timezone || "America/Sao_Paulo"),
+      calendarSourceText(args.config.calendar?.events),
       businessHoursText(args.config),
       currentDateLine(args.config.businessHours?.timezone),
       noticesPromptSection(activeNotices(args.config), args.config),
@@ -2368,14 +2408,14 @@ export async function callV2LLM(args: {
       ...messageModels.filter((m) => m.content?.trim()).map((m) => `${m.name}\n${m.content}`),
       ...lookupTexts,
       ...catalogSourceTexts.filter((t) => ![...cardTexts.values()].includes(t)),
-    ].filter((s) => s && s.trim());
+    ].filter((s) => s && s.trim()).map(canonSource);
     const claimSources = [...fixedFirst, ...factSources.filter((s) => !fixedFirst.includes(s))];
     // Evidência do turno: com o total acima do limite do checador, ela tem fatia reservada.
     const claimEvidence = [
       ...cardTexts.values(), ...turnCardTexts, contextJson, allowedDomainsLine,
       ...linkedChunks.map((c) => `${c.docTitle}\n${c.content}`), ...lookupTexts, ...catalogSourceTexts,
       ...factSources.filter((s) => !fixedFirst.includes(s)),
-    ].filter((s) => s && s.trim());
+    ].filter((s) => s && s.trim()).map(canonSource);
     const agentHistory = previousMessages.filter((m) => m.role === "assistant").map((m) => m.content);
     // O que o agente pode dizer do cadastro (inclui informações montadas):
     // valor literal nos dados é sustentado sem depender do modelo.
@@ -3037,6 +3077,7 @@ export async function callV2LLM(args: {
       const replyBefore = r.output.reply;
       const voiceBefore = r.output.voice;
       await checkQuotedTerms(r);
+      settleFallbackPromise(r);
       await avoidRepeat(r);
       ensureNamedProductCard(r);
       dropMismatchedCategoryCards(r);
@@ -3069,6 +3110,7 @@ export async function callV2LLM(args: {
             noteV2Fact("verification", { ...(v ?? {}), onlyFallback: true, fragmentDiscarded: true });
             r.output = { ...r.output, reply: reserve, speech: undefined, attachments: [] };
             fallbackOutputs.add(r.output);
+            settleFallbackPromise(r);
           }
         }
         // O passo final da resposta (pergunta ou "me avisa por aqui") não some
