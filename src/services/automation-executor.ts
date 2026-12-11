@@ -141,6 +141,7 @@ import {
   getActiveContext,
   releaseOtherAutomationContexts,
   interpolateVariables,
+  markArmedAt,
   markPausedTtl,
   pausedStepTimeoutMs,
   shouldPersistDelay,
@@ -814,6 +815,9 @@ async function finishConversationsForContact(
       ...(autoTab ? { tabulationId: autoTab.tabulationId } : {}),
       clearAssignedTo,
       clearDepartment,
+      // O hook de espera encerra as esperas do contato; esta automação fica de fora.
+      closedBy: "automation",
+      closingAutomationId: rt.automationId,
     });
 
     if (autoTab) {
@@ -886,9 +890,12 @@ async function finishConversationsForContact(
   }
 
   if (convs.length > 0) {
+    // Só `consume`/`release`: com `end` quem encerra a espera é o hook de
+    // `updateConversationStatusInDb` (o menu fica para o clique).
     await releaseOtherAutomationContexts({
       contactId: rt.contactId,
       exceptAutomationId: rt.automationId,
+      skipEndPolicy: true,
     }).catch(() => {});
   }
 }
@@ -1166,14 +1173,18 @@ async function persistPausedContext(
   // 1º atendimento da IA. `pausedStepTimeoutMs` arma o TTL de segurança e o
   // marcador diz ao `processTimeout` para apenas encerrar, sem seguir ramo.
   const effectiveTimeoutMs = pausedStepTimeoutMs(timeoutMs);
-  const vars = markPausedTtl(
-    {
-      ...existingVars,
-      ...channelBindVars(rt),
-      ...(extra ?? {}),
-    },
-    stepId,
-    timeoutMs,
+  // `__armedAt` separa a espera armada ANTES do encerramento da conversa
+  // (termina com ela) da armada DEPOIS (legítima): `staleConversationPolicy: end`.
+  const vars = markArmedAt(
+    markPausedTtl(
+      {
+        ...existingVars,
+        ...channelBindVars(rt),
+        ...(extra ?? {}),
+      },
+      stepId,
+      timeoutMs,
+    ),
   );
   if (existingCtx) {
     await advanceContext(existingCtx.id, stepId, vars, effectiveTimeoutMs);
