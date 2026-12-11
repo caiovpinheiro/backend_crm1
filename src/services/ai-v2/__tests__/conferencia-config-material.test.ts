@@ -139,27 +139,46 @@ describe("promessa de equipe e destino", () => {
 });
 
 describe("reescrita: só a promessa do próprio agente transfere", () => {
-  const descritivas = [
+  const transfere = [
+    "Vou passar seu caso pra equipe.",
+    "Vou passar o seu caso para a equipe.",
+    "Vou passar você para a equipe.",
+    "Vou passar sua conversa para o atendente.",
+    "Vou levar seu caso para a equipe.",
+    "Vou pedir para um atendente te chamar.",
+    "Vou pedir para a equipe te chamar.",
+    "Vou te conectar com um atendente.",
+    "Vou consultar a equipe e te retorno.",
+    "Vou ver isso com a equipe.",
+    "Vou verificar isso com a equipe.",
+    "Vou confirmar com a equipe e te aviso.",
+    "Vou deixar seu caso com a equipe.",
+    "Vou solicitar que a equipe entre em contato.",
+    "Vou checar com o financeiro e te retorno.",
+    "Vou verificar com a secretaria.",
+    "Não vou te deixar esperando: já acionei a equipe.",
+    "Vou chamar um consultor pra você.",
+    "Vou te passar para um consultor.",
+    "Já está com a equipe.",
+  ];
+  const naoTransfere = [
     "A transferência de curso é feita pelo portal do aluno.",
     "A equipe pedagógica corrige as atividades em até 5 dias úteis.",
     "Encaminhe o comprovante pelo portal.",
     "O atendente da secretaria confere os documentos.",
     "Vou repassar as informações do curso abaixo.",
-    "Vou te explicar como a equipe pedagógica corrige as atividades.",
-    "Vamos lá: a equipe pedagógica corrige as atividades em até 5 dias úteis.",
-    "Estamos com a equipe pedagógica completa neste semestre.",
-    "Não vou transferir você agora.",
-    "Vou te passar a informação: a equipe corrige em 5 dias.",
+    "Vou te explicar como funciona: a equipe corrige em 5 dias.",
+    "Vou te encaminhar o link da matrícula.",
+    "Vou encaminhar o boleto por e-mail.",
+    "Vamos encaminhar seu acesso por e-mail após o pagamento.",
+    "Vou te avisar quando a equipe pedagógica liberar a nota.",
+    "Já te passei o link; a equipe corrige em 5 dias.",
+    "Encaminhei o passo a passo acima; o atendente da secretaria confere os documentos.",
+    "Vou falar com você sobre como a equipe corrige.",
+    "Não vou transferir você, posso te ajudar aqui.",
   ];
-  it("frases descritivas não são promessa (handoff=false, o fato fica)", () => {
-    for (const t of descritivas) expect(agentPromisesHandoff(t), t).toBe(false);
-  });
-  it("compromisso do agente transfere", () => {
-    for (const t of ["Vou chamar a equipe pra você.", "Já acionei o atendente.", "Seu caso já está com a equipe.", "Vou repassar para a secretaria.",
-      "Vamos encaminhar o seu caso para a equipe.", "Irei transferir você para o atendente.", "Vou te passar para um consultor.",
-      "Vou verificar com a equipe e te retorno.", "Vou chamar um consultor pra você.", "Estou chamando a equipe agora."])
-      expect(agentPromisesHandoff(t), t).toBe(true);
-  });
+  it.each(transfere)("transfere: %s", (t) => { expect(agentPromisesHandoff(t), t).toBe(true); });
+  it.each(naoTransfere)("não transfere: %s", (t) => { expect(agentPromisesHandoff(t), t).toBe(false); });
   it("repassar só conta com pessoa ou setor", () => {
     expect(announcesTransfer("Vou repassar as informações do curso.")).toBe(false);
     expect(announcesTransfer("Vou repassar para a secretaria.")).toBe(true);

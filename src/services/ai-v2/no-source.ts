@@ -438,27 +438,85 @@ export function hasHandoffDestination(config: Pick<V2AgentConfig, "handoff">): b
 }
 
 /**
- * Na resposta reescrita pela conferência: a frase em que o próprio agente
- * se compromete a passar a conversa para a equipe ("vou chamar a equipe",
- * "já acionei o atendente", "já está com a equipe"). Frase descritiva
- * ("A transferência é feita pelo portal", "A equipe corrige em 5 dias",
- * "Encaminhe o comprovante") não é promessa: o fato fica no texto.
+ * Na resposta reescrita pela conferência: a oração em que o próprio agente se
+ * compromete a passar a conversa para uma pessoa ou setor. Regra de duas
+ * partes, por oração (quebra em . ; : — ! ? e nas conjunções "e"/"mas" quando
+ * vem novo verbo):
+ *  (A) compromisso do agente: 1ª pessoa no futuro ("vou/vamos/irei + verbo"),
+ *      presente progressivo ("estou + gerúndio"), passado ("acionei", "passei"…)
+ *      ou "já está com";
+ *  (B) o alvo desse verbo, a até 5 palavras, é pessoa ou setor (equipe,
+ *      atendente, consultor, financeiro…), sem "sobre/como/quando…" no meio.
+ * Promessa = A e B na mesma oração. "Não" anula só a própria oração. Frase
+ * descritiva ("A equipe corrige em 5 dias", "Encaminhe o comprovante") não é
+ * promessa: o fato fica no texto.
  */
+const HANDOFF_TARGET = String.raw`(?:equipe|time|setor|atendentes?|atendimento humano|consultor(?:a|es|as)?|especialistas?|secretaria|financeiro|coordena[çc][ãa]o|tutor(?:a|es|as)?|respons[áa]ve(?:l|is)|algu[eé]m)`;
+const HANDOFF_VERBS = String.raw`(?:chamar|acionar|encaminhar|transferir|repassar|passar|levar|pedir|solicitar|conectar|consultar|ver|verificar|confirmar|checar|falar|deixar|avisar|envolver|direcionar|sinalizar|notificar|colocar|acionar)`;
+const HANDOFF_PAST = String.raw`(?:chamei|acionei|passei|encaminhei|deixei|pedi|transferi|repassei|avisei|sinalizei|notifiquei|solicitei|levei|conectei|consultei|verifiquei|confirmei|chequei|coloquei|direcionei)`;
+const HANDOFF_GERUND = String.raw`(?:chamando|acionando|encaminhando|transferindo|repassando|passando|levando|pedindo|solicitando|conectando|consultando|vendo|verificando|confirmando|checando|falando|deixando|avisando|envolvendo|direcionando|sinalizando|notificando|colocando)`;
+const HANDOFF_BLOCK = /^(?:sobre|como|quando|enquanto|porque|se|depois|ap[óo]s|onde|qual|quais|quanto)$/iu;
+const HANDOFF_TARGET_RE = new RegExp(String.raw`^${HANDOFF_TARGET}$`, "iu");
+
+function handoffTargetNear(words: string[], from: number, verb: string): boolean {
+  let gap = 0;
+  for (let i = from; i < words.length && gap <= 5; i++, gap++) {
+    const w = words[i]!.replace(/[,()"“”]/g, "");
+    if (HANDOFF_BLOCK.test(w)) return false;
+    // "que" só liga o alvo depois de pedir/solicitar ("solicitar que a equipe…").
+    if (/^que$/iu.test(w) && !/^(?:pedir|solicitar|pedi|solicitei|pedindo|solicitando)$/iu.test(verb)) return false;
+    if (HANDOFF_TARGET_RE.test(w)) return true;
+  }
+  return false;
+}
+
+function handoffClauses(sentence: string): string[] {
+  return sentence
+    .split(/[.;:!?\n—–]+|\s-\s/u)
+    .flatMap((c) => c.split(/\s+(?:e|mas)\s+(?=(?:te|lhe|me|j[áa]|vou|vamos|irei|iremos|estou|estamos|n[ãa]o|nunca|tamb[ée]m)(?![\p{L}])|\p{L}+(?:ei|ou|ando|endo|indo)(?![\p{L}]))/iu))
+    .map((c) => c.trim())
+    .filter(Boolean);
+}
+
+function clausePromisesHandoff(clause: string): boolean {
+  const words = clause.split(/\s+/);
+  const lower = words.map((w) => w.toLowerCase().replace(/[,()"“”]/g, ""));
+  if (/^(?:se|caso)$/iu.test(lower[0] ?? "")) return false;
+  const hasNeg = (upTo: number) => lower.slice(0, upTo).some((w) => /^(?:n[ãa]o|nunca|jamais)$/u.test(w));
+  const skipClitic = (i: number) => { while (i < lower.length && /^(?:te|lhe|voc[eê]|j[áa]|agora|logo|ainda)$/u.test(lower[i]!)) i++; return i; };
+  for (let i = 0; i < lower.length; i++) {
+    const w = lower[i]!;
+    // "já está com a equipe"
+    if (/^j[áa]$/u.test(w) && /^est[áa]$/u.test(lower[i + 1] ?? "") && lower[i + 2] === "com") {
+      if (!hasNeg(i) && handoffTargetNear(words, i + 3, "com")) return true;
+      continue;
+    }
+    // vou/vamos/irei/iremos + verbo
+    if (/^(?:vou|vamos|irei|iremos)$/u.test(w)) {
+      const j = skipClitic(i + 1);
+      const v = lower[j] ?? "";
+      if (new RegExp(String.raw`^${HANDOFF_VERBS}$`, "u").test(v) && !hasNeg(i + 1) && handoffTargetNear(words, j + 1, v)) return true;
+      continue;
+    }
+    // estou/estamos + gerúndio
+    if (/^(?:estou|estamos)$/u.test(w)) {
+      const j = skipClitic(i + 1);
+      const v = lower[j] ?? "";
+      if (new RegExp(String.raw`^${HANDOFF_GERUND}$`, "u").test(v) && !hasNeg(i + 1) && handoffTargetNear(words, j + 1, v)) return true;
+      continue;
+    }
+    // passado: "acionei a equipe", "já te passei pra equipe"
+    if (new RegExp(String.raw`^${HANDOFF_PAST}$`, "u").test(w) && !hasNeg(i) && handoffTargetNear(words, i + 1, w)) return true;
+    // "já aciono/passo/encaminho a equipe"
+    if (/^j[áa]$/u.test(w)) {
+      const j = skipClitic(i + 1);
+      const v = lower[j] ?? "";
+      if (/^(?:chamo|aciono|passo|encaminho|transfiro|repasso|aviso)$/u.test(v) && !hasNeg(i) && handoffTargetNear(words, j + 1, v)) return true;
+    }
+  }
+  return false;
+}
+
 export function agentPromisesHandoff(sentence: string): boolean {
-  const t = sentence.trim();
-  const PERSON = String.raw`(?:te\s+|lhe\s+|voc[eê]\s+)?`;
-  const TEAM = String.raw`(?:a\s+|o\s+)?(?:equipe|time|setor|atendente|secretaria|respons[áa]vel|especialista|algu[eé]m)`;
-  // Negação: "não vou transferir você agora".
-  if (new RegExp(String.raw`\b(?:n[ãa]o|nunca|jamais)\s+(?:${PERSON})?(?:vou|vamos|irei|iremos|estou|estamos|chamei|acionei|passei|encaminhei|transferi|repassei|avisei|sinalizei|notifiquei)\b|\bn[ãa]o\s+est[áa]\s+com\b`, "iu").test(t)) return false;
-  // O verbo de 1ª pessoa é o próprio verbo de passar a conversa (só te/lhe/você
-  // no meio): "vou te explicar como a equipe…" e "estamos com a equipe completa"
-  // não são promessa.
-  const doing = String.raw`(?:chamar(?!\s+(?:a\s+)?aten[çc][ãa]o)|acionar|encaminhar|transferir|repassar|envolver|direcionar|avisar|sinalizar|notificar|passar(?=\s+(?:o caso|a conversa|o atendimento|para|pra|ao|à)(?![\p{L}]))|(?:verificar|ver|checar|consultar|falar)\s+com)`;
-  const future = new RegExp(String.raw`\b(?:vou|vamos|irei|iremos)\s+(?:(?:j[áa]|agora|logo)\s+)?${PERSON}${doing}`, "iu");
-  const gerund = new RegExp(String.raw`\b(?:estou|estamos)\s+${PERSON}(?:chamando|acionando|encaminhando|transferindo|repassando|avisando|passando(?=\s+(?:o caso|a conversa|o atendimento|para|pra|ao|à)(?![\p{L}]))|(?:verificando|vendo|checando|consultando|falando)\s+com)`, "iu");
-  const done = /\b(?:j[áa]\s+)?(?:te\s+|lhe\s+)?(?:chamei|acionei|passei|encaminhei|transferi|repassei|avisei|sinalizei|notifiquei)\b|\bj[áa]\s+(?:te\s+|lhe\s+)?(?:chamo|aciono|passo|encaminho|transfiro|repasso|aviso)\b/iu;
-  const alreadyWith = new RegExp(String.raw`\bj[áa]\s+est[áa]\s+com\s+${TEAM}`, "iu");
-  const commits = future.test(t) || gerund.test(t) || done.test(t);
-  if (alreadyWith.test(t) && !/\?\s*$/.test(t)) return true;
-  return commits && promisesTeam(t);
+  return handoffClauses(sentence).some(clausePromisesHandoff);
 }
