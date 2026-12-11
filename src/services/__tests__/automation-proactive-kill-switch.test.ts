@@ -246,6 +246,10 @@ describe("automação — backoff da nova leitura do retido (opcional por org)",
     variables: { __proactiveHoldStepId: "step-1", __proactiveHoldSince: new Date(Date.now() - ms).toISOString() },
   });
   const lastTimer = () => (h.advanceContext.mock.calls.at(-1) as unknown as unknown[])[3];
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date("2026-12-11T12:00:00Z"), toFake: ["Date"] });
+    return () => vi.useRealTimers();
+  });
 
   it("padrão sem config: 5 min fixos, por mais tempo que fique retido", async () => {
     h.killSwitch = "true";
