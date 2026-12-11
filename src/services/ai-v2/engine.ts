@@ -52,7 +52,7 @@ import { announcesTransfer, answersBeforeHandoff, applyNoSourceGuard, conditiona
 import { NONSENSE_LIMIT_REASON } from "./limits";
 import { applyV2Tabulation } from "./tabulation";
 import { withoutChoiceQuestionAfterSteps, applyReplyEnding, asksClient, classifyReply, effectiveReplyEnding, isGreetingOnlyReply, replyEndingButtons, replyEndingPhrases, withoutReplyEndings } from "./reply-ending";
-import { hasSearchableQuestion, isNearDuplicateReply, knowledgeChunkTexts, lookupResultTexts, repeatFallback } from "./ground-reply";
+import { canonSource, hasSearchableQuestion, isNearDuplicateReply, knowledgeChunkTexts, lookupResultTexts, repeatFallback, unsupportedFacts, unsupportedFigures } from "./ground-reply";
 import { isAutomatedBusinessReply, productCardSlot, promisesConfirmation, splitReplyBubbles, withoutRepeatedQuestion } from "./conversation-profile";
 import { voiceModelInfo } from "./voice-provider";
 import { loadPriorV2Summary, summaryEnabled, updateRunningSummary, writeV2Summary, SUMMARY_MESSAGE_TYPE } from "./summary";
@@ -1016,10 +1016,11 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   };
   // Encerrar a conversa: a posse é conferida na hora, depois de tudo que veio
   // antes (despedida, tabulação). Sem posse não encerra nem tabula.
-  const closeStateIfOwned = async (...args: Parameters<typeof closeState>): Promise<boolean> => {
+  // Tabulação e resumo chamam o modelo (segundos): a posse é lida de novo depois
+  // deles e antes de resolver a conversa (`closeState` recebe a conferência).
+  const closeStateIfOwned = async (...args: Parameters<typeof closeState> extends [...infer A, unknown?] ? A : never): Promise<boolean> => {
     if (!(await ownershipGate("close_conversation")).ok) return false;
-    await closeState(...args);
-    return true;
+    return closeState(...args, async () => (await ownershipGate("close_conversation")).ok);
   };
 
   // Estado (necessário antes de ações que precisam de owner/stage/versionId)
@@ -2883,10 +2884,24 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // pronta, parâmetros de modelo do WhatsApp, rótulos de opção, memória usada para
   // renderizar): passa pela MESMA guarda de saída da resposta. O que ela alteraria
   // não sai "limpo": o valor cai e o motivo vai para o registro de decisão (D1).
+  const fragmentClientTexts = [input.userMessage, ...clientHistory];
+  const fragmentSources = [
+    ...knowledgeChunkTexts(toolCalls),
+    ...lookupResultTexts(toolCalls),
+    ...chosenModelTexts,
+    ...config.globalRules,
+    config.tone ?? "",
+    ...config.variables.map((v) => `${v.key}: ${v.value}`),
+    JSON.stringify([context.contact, context.selectedDeal, context.citableContact ?? null, context.citableDeal ?? null]),
+  ].map(canonSource);
   const passesOutputGuard = (text: string): boolean => {
     if (!text.trim()) return true;
     const g = guardV2Output(text, config.allowedDomains, guardContext, systemMessage(config, "returnPromiseHandoff"));
-    return g.text === text && g.warnings.length === 0 && !g.forceHandoff;
+    if (g.text !== text || g.warnings.length > 0 || g.forceHandoff) return false;
+    // Conferência de fatos sem chamada ao modelo: valor, percentual, prazo ou data
+    // que não está nas fontes (nem foi dito pelo cliente) não sai como texto do
+    // modelo fora da resposta. Sem número/fato, nada a conferir.
+    return unsupportedFigures(text, fragmentSources, fragmentClientTexts).length === 0 && unsupportedFacts(text, fragmentSources, fragmentClientTexts).length === 0;
   };
   const textGuard = sanitizeModelTextActions(allowedActions, passesOutputGuard);
   if (textGuard.drops.length > 0) {
@@ -3330,7 +3345,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       replyText = decision.question;
       outboundActions = [];
       traceStep("voz", "O cliente ainda não autorizou áudio → o agente pergunta antes; a resposta fica para depois do sim");
-    } else if (decision.action === "speak" && (await ownsTurn())) {
+    } else if (decision.action === "speak" && (await ownershipGate("send_voice")).ok) {
       const voiceRes = await deliverVoiceReply({
         organizationId: orgId,
         agentId: resolved!.agentConfigId,
@@ -3875,6 +3890,11 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     }
     const tabulation = await applyV2Tabulation({ config, theme: getV2ThemeById(config, themeId), moment: "transfer", organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved!.agentConfigId, destinationType: destination.type });
     await summarizeBeforeHandoff(destination, tabulation);
+    // Tabulação e resumo chamam o modelo: confere de novo antes de tirar a conversa de quem a tem.
+    if (!(await ownershipGate("handoff")).ok) {
+      traceStep("transferência", "A posse mudou durante a tabulação/resumo → sem transferência");
+      return sent;
+    }
     const outcome = await simpleHandoff({
       conversationId: input.conversationId,
       contactId,
@@ -4154,8 +4174,13 @@ async function handoffAndReply(
     ? buildV2Interactive(waitOffer.message.text, waitOffer.message.labels, { prompt: systemMessage(config, "optionsPrompt"), button: systemMessage(config, "optionsButton") })
     : null;
   const notice = waitOffer ? (waitBuilt ? waitBuilt.fallbackText : waitOffer.message.text) : skipNotice ? hoursOnly : withTeamHours(message, config, fallbackDestination.type);
+  // Posse conferida ANTES do aviso: "vou te transferir" não sai se a conversa já não é do agente.
+  const ownsBeforeNotice = async (): Promise<boolean> =>
+    (await readConversationOwnership({ conversationId: input.conversationId, agentUserId: resolved.userId, ...(input.claimedAt ? { since: new Date(input.claimedAt) } : {}) })).ok;
   const res = !notice
     ? { sent: false as const, reason: undefined as string | undefined }
+    : !(await ownsBeforeNotice())
+    ? { sent: false as const, reason: "human_took_over" as string | undefined }
     : await sendV2TextMessage({
         ...(waitBuilt ? { interactive: waitBuilt.payload } : {}),
         conversationId: input.conversationId,
@@ -4199,6 +4224,12 @@ async function handoffAndReply(
   }
   const tabulation = await applyV2Tabulation({ config, theme: getV2ThemeById(config, themeId), moment: "transfer", organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved!.agentConfigId, destinationType: fallbackDestination.type });
   await writeV2Summary({ organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved.agentConfigId, config, moment: "transfer", reason: handoffSummaryReason(fallbackDestination, config), tabulation });
+  // Tabulação e resumo chamam o modelo: confere de novo antes de tirar a conversa de quem a tem.
+  if (!(await ownsBeforeNotice())) {
+    traceStep("transferência", "A posse mudou durante a tabulação/resumo → sem transferência");
+    await upsertV2ConversationState({ organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId, owner: "pessoa", counters: counters as V2Counters, versionId, ...(themeId ? { themeId } : {}) });
+    return;
+  }
   const fallbackOutcome = await simpleHandoff({
     conversationId: input.conversationId,
     contactId,
@@ -4316,12 +4347,15 @@ export async function closeState(
   contactId?: string,
   collectedVariables?: Record<string, unknown>,
   theme?: V2Theme | null,
-): Promise<void> {
+  /** Conferência de posse depois da tabulação e do resumo (chamadas ao modelo) e antes de resolver. Falso: não resolve. */
+  stillOwned?: () => Promise<boolean>,
+): Promise<boolean> {
   // Tabulação (se ligada) antes de resolver: o encerramento não sobrescreve.
   // E antes do resumo: a folha escolhida entra nele.
   const tabulation = await applyV2Tabulation({ config, theme, moment: "close", organizationId: orgId, conversationId, contactId, agentId: agentConfigId });
   // Resumo para a equipe (quando ligado), com a conversa ainda inteira.
   await writeV2Summary({ organizationId: orgId, conversationId, contactId, agentId: agentConfigId, config, moment: "close", reason, tabulation });
+  if (stillOwned && !(await stillOwned())) return false;
   if (config.closure.fieldUpdates && config.closure.fieldUpdates.length > 0) {
     await applyV2ClosureFieldUpdates(config, contactId, dealId);
   }
@@ -4356,6 +4390,7 @@ export async function closeState(
     versionId,
     collectedVariables: collectedVariables ?? {},
   });
+  return true;
 }
 
 function buildActionCtx(

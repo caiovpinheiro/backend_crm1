@@ -354,7 +354,7 @@ describe("D1 (família) — outros campos escritos pelo modelo que viram texto p
         { type: "send_message_model", modelId: "modelo-1", variables: { curso: "Direito", prazo: "30 dias" } },
         { type: "ask_with_options", options: ["Segunda via", "Falar com a equipe"] },
       ],
-    }, withModels));
+    }, withModels, "Preciso do curso de Direito, prazo de 30 dias"));
     const sent = (executeSpy.mock.calls.flatMap((c) => c[0] as Array<Record<string, unknown>>)).find((a) => a.type === "send_message_model") as { variables: Record<string, string> };
     expect(sent.variables).toEqual({ curso: "Direito", prazo: "30 dias" });
     expect(discards().filter((d) => d.reason === "model_text_not_allowed")).toEqual([]);

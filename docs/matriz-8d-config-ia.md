@@ -89,8 +89,8 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `channelIds` | vivo | Sim | Sim | Sim | automation-workflow.ts, store.ts (decisao) |
 | config | `model` | vivo | Sim | Sim | Sim | route.ts, route.ts +16 (decisao/log/prompt) |
 | config | `responseBehavior` | parcial | Sim | Parcial | Parcial | agents.ts, llm.ts (decisao/prompt) |
-| config | `tone` | vivo | Sim | Sim | Sim | agenda-worker.ts, agents.ts +5 (decisao/log/prompt) |
-| config | `globalRules` | vivo | Sim | Sim | Sim | agents.ts, diagnose.ts +6 (decisao/log/prompt) |
+| config | `tone` | vivo | Sim | Sim | Sim | agenda-worker.ts, agents.ts +6 (decisao/log/prompt) |
+| config | `globalRules` | vivo | Sim | Sim | Sim | agents.ts, diagnose.ts +7 (decisao/log/prompt) |
 | config | `variables[].key` | vivo | Sim | Sim | Sim | route.ts, message-render.ts +7 (decisao/log/prompt) |
 | config | `variables[].value` | vivo | Sim | Sim | Sim | route.ts, message-render.ts +9 (decisao/log/prompt) |
 | config | `contextFields.contact[].key` | vivo | Sim | Sim | Sim | field-mask.ts, message-render.ts +7 (decisao/log/prompt) |
@@ -336,7 +336,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `voice.companionLine` | vivo | Sim | Sim | Sim | voice.ts (decisao) |
 | config | `voice.speechFrom` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
 | config | `voice.maxChars` | vivo | Sim | Sim | Sim | voice.ts (decisao) |
-| config | `voice.maxPerConversation` | vivo | Sim | Parcial | Sim | voice.ts (decisao) |
+| config | `voice.maxPerConversation` | vivo | Sim | Sim | Sim | voice.ts (decisao) |
 | config | `voice.dailyCharCap` | vivo | Sim | Sim | Sim | engine.ts, voice.ts (decisao) |
 | config | `responseLength` | vivo | Sim | Sim | Sim | diagnose.ts, llm.ts +1 (decisao/log/prompt) |
 | config | `privacy.greetingFirstNameOnly` | vivo | Sim | Sim | Sim | contact-privacy.ts (decisao) |
