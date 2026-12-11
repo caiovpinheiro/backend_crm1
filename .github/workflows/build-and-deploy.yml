@@ -173,7 +173,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: build-and-push
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    timeout-minutes: 20
+    # 40 min: redeploy (até 15) + verificação (até 16, pior caso 865 s) + folga.
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:
@@ -217,6 +218,17 @@ jobs:
           WH_CRM_MCP: ${{ secrets.EASYPANEL_WEBHOOK_DEV_MCP }}
         run: bash .github/scripts/collect-webhooks.sh
 
+      # Serviço OBRIGATÓRIO sem gatilho (manifesto deploy/services.json). Por
+      # padrão SÓ RELATA; DEPLOY_STRICT_WEBHOOKS_DEV=1 faz o step falhar.
+      - name: Conferir gatilhos obrigatórios do DEV (só relata por padrão)
+        if: steps.target.outputs.target == 'dev'
+        continue-on-error: ${{ vars.DEPLOY_STRICT_WEBHOOKS_DEV != '1' }}
+        env:
+          DEPLOY_ENV: dev
+          SKIPPED: ${{ steps.hooks.outputs.skipped }}
+          STRICT: ${{ vars.DEPLOY_STRICT_WEBHOOKS_DEV }}
+        run: bash .github/scripts/check-required-webhooks.sh
+
       # Sem `continue-on-error`: se algum serviço não receber o redeploy, o
       # job FALHA e o resumo lista quais ficaram com a imagem anterior.
       - name: Trigger Easypanel redeploy (DEV)
@@ -228,6 +240,23 @@ jobs:
           ENV_LABEL: DEV
           USER_AGENT: github-actions/backend_crm1
         run: bash .github/scripts/easypanel-redeploy.sh
+
+      # Versão esperada × executada no DEV. DESLIGADO até o dono criar a variável
+      # DEPLOY_VERIFY ("report" ou "enforce"), DEPLOY_VERIFY_DEV_URL e o secret
+      # DEV_HEALTH_TOKEN. Sem a variável, este step é pulado.
+      - name: Verificar versão em execução (DEV)
+        if: ${{ always() && steps.target.outputs.target == 'dev' && (vars.DEPLOY_VERIFY_DEV == 'report' || vars.DEPLOY_VERIFY_DEV == 'enforce') }}
+        continue-on-error: ${{ vars.DEPLOY_VERIFY_DEV != 'enforce' }}
+        # Pior caso do verify-fleet: 865 s (14,4 min). 16 min = 960 s deixa ~95 s para o resumo.
+        timeout-minutes: 16
+        env:
+          BASE_URL: ${{ vars.DEPLOY_VERIFY_DEV_URL }}
+          HEALTH_TOKEN: ${{ secrets.DEV_HEALTH_TOKEN }}
+          EXPECTED_SHA: ${{ github.sha }}
+          MODE: ${{ vars.DEPLOY_VERIFY_DEV }}
+          SKIPPED: ${{ steps.hooks.outputs.skipped }}
+          DEPLOY_ENV: dev
+        run: bash .github/scripts/verify-fleet.sh
 
       - name: Serviços do DEV sem webhook
         if: always() && steps.hooks.outputs.skipped != ''

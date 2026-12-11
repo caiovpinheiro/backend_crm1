@@ -37,6 +37,9 @@ name: Promote to Production
 #   EASYPANEL_WEBHOOK_DO_WORKER_META_WEBHOOK  worker-meta-webhook
 #   EASYPANEL_WEBHOOK_PROD_BAILEYS            worker-baileys
 #   WEBHOOK_DEPLOY_MCP                        crm-mcp
+# Verificação pós-publicação (opcional, desligada por padrão): variáveis
+# DEPLOY_VERIFY_PROD, DEPLOY_VERIFY_PROD_URL, DEPLOY_STRICT_WEBHOOKS_PROD e o secret
+# PROD_HEALTH_TOKEN. Ver docs/operacao/integridade-das-publicacoes.md.
 # Os EASYPANEL_WEBHOOK_PROD* restantes apontam para o servidor ANTIGO e não
 # são chamados.
 
@@ -64,7 +67,8 @@ jobs:
     # Só a cópia do workflow que está no main pode promover.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 40 min: preparação + redeploy (até 15) + verificação (até 16, pior caso 865 s) + folga.
+    timeout-minutes: 40
     permissions:
       actions: read
       contents: read
@@ -161,6 +165,18 @@ jobs:
           WH_CRM_MCP: ${{ secrets.WEBHOOK_DEPLOY_MCP }}
         run: bash .github/scripts/collect-webhooks.sh
 
+      # Serviço OBRIGATÓRIO sem gatilho (manifesto deploy/services.json). Por
+      # padrão SÓ RELATA (anotação de erro + resumo, step sai 0, a promoção
+      # segue igual). Com a variável de repositório DEPLOY_STRICT_WEBHOOKS_PROD=1
+      # o step falha ANTES de reapontar as tags.
+      - name: Conferir gatilhos obrigatórios (só relata por padrão)
+        continue-on-error: ${{ vars.DEPLOY_STRICT_WEBHOOKS_PROD != '1' }}
+        env:
+          DEPLOY_ENV: prod
+          SKIPPED: ${{ steps.hooks.outputs.skipped }}
+          STRICT: ${{ vars.DEPLOY_STRICT_WEBHOOKS_PROD }}
+        run: bash .github/scripts/check-required-webhooks.sh
+
       - name: Reapontar latest e digitalocean para o digest (sem rebuild)
         id: retag
         env:
@@ -191,6 +207,24 @@ jobs:
           ENV_LABEL: PRODUÇÃO
           USER_AGENT: github-actions/backend_crm1-promote
         run: bash .github/scripts/easypanel-redeploy.sh
+
+      # Versão esperada × executada (GET /api/health/deploy-integrity). DESLIGADO
+      # até o dono criar a variável DEPLOY_VERIFY_PROD ("report" = só relata;
+      # "enforce" = falha o run) e, no ambiente, DEPLOY_VERIFY_PROD_URL e o
+      # secret PROD_HEALTH_TOKEN. Sem a variável, este step é pulado.
+      - name: Verificar versão em execução (PRODUÇÃO)
+        if: ${{ always() && steps.retag.outcome == 'success' && (vars.DEPLOY_VERIFY_PROD == 'report' || vars.DEPLOY_VERIFY_PROD == 'enforce') }}
+        continue-on-error: ${{ vars.DEPLOY_VERIFY_PROD != 'enforce' }}
+        # Pior caso do verify-fleet: 865 s (14,4 min). 16 min = 960 s deixa ~95 s para o resumo.
+        timeout-minutes: 16
+        env:
+          BASE_URL: ${{ vars.DEPLOY_VERIFY_PROD_URL }}
+          HEALTH_TOKEN: ${{ secrets.PROD_HEALTH_TOKEN }}
+          EXPECTED_SHA: ${{ steps.sha.outputs.sha }}
+          MODE: ${{ vars.DEPLOY_VERIFY_PROD }}
+          SKIPPED: ${{ steps.hooks.outputs.skipped }}
+          DEPLOY_ENV: prod
+        run: bash .github/scripts/verify-fleet.sh
 
       - name: Resumo da promoção
         if: always()
