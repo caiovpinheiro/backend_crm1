@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 474 | 424 | 46 | 4 | 0 |
+| Configuração (`normalizeV2Config`) | 477 | 427 | 46 | 4 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -335,6 +335,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `voice.permissionQuestion` | vivo | Sim | Sim | Sim | voice.ts (decisao) |
 | config | `voice.companionText` | vivo | Sim | Sim | Sim | voice.ts (decisao) |
 | config | `voice.companionLine` | vivo | Sim | Sim | Sim | voice.ts (decisao) |
+| config | `voice.scriptStyle` | vivo | Sim | Sim | Sim | voice.ts (decisao) |
 | config | `voice.speechFrom` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
 | config | `voice.maxChars` | vivo | Sim | Sim | Sim | voice.ts (decisao) |
 | config | `voice.maxPerConversation` | vivo | Sim | Parcial | Sim | voice.ts (decisao) |
@@ -386,6 +387,8 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `conversationProfile` | parcial | Sim | Parcial | Parcial | conversation-profile.ts, decision-record.ts +1 (decisao/prompt) |
 | config | `profileGuide` | vivo | Sim | Sim | Sim | conversation-profile.ts, config.ts#funcoes-auxiliares (decisao/prompt) |
 | config | `profileLabel` | vivo | Sim | Sim | Sim | conversation-profile.ts, config.ts#funcoes-auxiliares (decisao/prompt) |
+| config | `conversationCraft.enabled` | vivo | Sim | Sim | Parcial | conversation-profile.ts (prompt) |
+| config | `conversationCraft.mission` | vivo | Sim | Sim | Parcial | conversation-profile.ts (prompt) |
 | config | `personMemory[].key` | vivo | Sim | Sim | Parcial | conversation-profile.ts (prompt) |
 | config | `personMemory[].label` | vivo | Sim | Sim | Parcial | conversation-profile.ts (prompt) |
 | config | `replyBubbles` | vivo | Sim | Sim | Sim | conversation-profile.ts, engine.ts +1 (decisao/prompt) |
