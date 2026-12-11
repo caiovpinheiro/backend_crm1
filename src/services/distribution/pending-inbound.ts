@@ -18,6 +18,7 @@ import {
 } from "@/services/distribution/assignee-eligibility";
 import { humanWasAssignedInThisConversation } from "@/services/distribution/human-assignment-history";
 import { keepHumanAfterAutomationClose } from "@/services/distribution/return-after-close";
+import { recordPostCloseReturnUnrouted } from "@/services/distribution/return-route";
 
 import { getLogger } from "@/lib/logger";
 
@@ -554,6 +555,23 @@ export async function maybeDistributeNewInboundTicket(input: {
         "[DBG-e46688 maybeDist] skip autoOnInbound=false",
         () => JSON.stringify({ convId: input.conversationId }),
       );
+      // Voltou de atendimento de pessoa: sem dono e sem fila ninguém atende
+      // (a IA está fora). Vai para a fila humana com origem que a fila aceita.
+      const returnOrgId = getOrgIdOrNull();
+      if (input.skipAiFirstAttendance && !assignee && returnOrgId) {
+        await ensureConversationInWaitingQueue({
+          conversationId: input.conversationId,
+          contactId: input.contactId,
+          triggerSource: "AUTOMATION",
+        });
+        recordPostCloseReturnUnrouted({
+          organizationId: returnOrgId,
+          conversationId: input.conversationId,
+          contactId: input.contactId,
+          outcome: "queued",
+          cause: "auto_on_inbound_off",
+        });
+      }
       return;
     }
 
