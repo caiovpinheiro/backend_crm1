@@ -128,7 +128,10 @@ export function casosAcoes(): void {
     expect(depoisDe(r, "pessoa-assumiu").filter((e) => e === "encerramento"), "conversa encerrada depois da troca de responsável").toEqual([]);
   });
 
-  caso("ACT-07/envio", "depois que a pessoa assumiu, nada é enviado ao cliente", async () => {
+  // Contrato do envio SIMULADO: `actions.ts` está mockado inteiro, então a recusa vem de `conversationStillWithAgent`
+  // (support.ts), não de `assertAiStillAuthorized`. Mostra o que o motor faz quando o envio recusa. A guarda real
+  // é exercitada em `guarda-envio-real.test.ts` (ACT-07/guarda-real).
+  caso("ACT-07/envio-contrato-do-mock", "com o envio simulado recusando, o motor não conta o texto como enviado", async () => {
     hooks.takeoverAfterPrincipal = true;
     const [r] = await rodar(takeover("sac-407-act-07-envio", [{ type: "add_tag", tag: "interessado" }]));
     expect(r.record.error).toBeNull();

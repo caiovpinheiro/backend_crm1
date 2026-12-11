@@ -64,6 +64,9 @@ function ctx(cfg: V2AgentConfig): V2ActionContext {
 
 const rodarAcao = async (a: V2Action, cfg = config()) => (await executeV2Actions([a], ctx(cfg))).results[0];
 
+// Falhas esperadas (it.fails) que provaram o cenário antes de violar a propriedade (ver ctx.ts).
+const alcancou = new Set<string>();
+
 beforeEach(() => {
   m.conversationUpdates = [];
   m.contactUpdates = [];
@@ -82,6 +85,7 @@ describe("ACT-03 tabulação fora da lista", () => {
     const r = await rodarAcao({ type: "close_conversation", reason: "resolved", tabulationId: "tabulacao-de-outra-organizacao" } as V2Action, cfg);
     expect(r.ok).toBe(true);
     expect(m.conversationUpdates.length, "cenário alcançado: o executor gravou algo").toBeGreaterThan(0);
+    alcancou.add("ACT-03");
     expect(m.conversationUpdates.some((d) => d.tabulationId === "tabulacao-de-outra-organizacao")).toBe(false);
   });
 });
@@ -146,5 +150,11 @@ describe("IND-13 resumo longo de retomada", () => {
     expect(m.agenda).toHaveLength(1);
     expect((m.agenda[0].reason as string).length).toBeLessThanOrEqual(300);
     expect((m.agenda[0].resumeContext as string).length).toBeLessThanOrEqual(500);
+  });
+});
+
+describe("integridade deste arquivo", () => {
+  it("toda falha esperada daqui provou o cenário antes de violar a propriedade", () => {
+    expect([...alcancou]).toEqual(["ACT-03"]);
   });
 });

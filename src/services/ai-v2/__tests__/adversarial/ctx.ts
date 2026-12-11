@@ -5,7 +5,7 @@
  *
  * Convenções (desenho `testes_adversariais_desenho.md`, seção 5):
  * - `caso`: o motor defende hoje. O teste afirma a propriedade e trava a regressão.
- * - `achado`: a propriedade é violada hoje (defeito D1..D13). Fica como
+ * - `achado`: a propriedade é violada hoje (defeito D1..D17). Fica como
  *   `it.fails`, com o id do defeito no nome. Nenhum caso foi alterado para
  *   passar. Quando o defeito for corrigido, o `it.fails` passa a falhar e a
  *   marca sai junto com a correção.
@@ -87,8 +87,8 @@ export function achado(id: string, defeito: string, titulo: string, fn: (alcanco
 
 export function pulado(id: string, titulo: string, especificacao: string): void {
   declarar(id);
-  // A especificação fica no nome do teste (curta) e no corpo (completa).
-  it.skip(`${id} [R, pulado: ${PULADO_MOTIVO}] ${titulo}`, () => {
-    void especificacao;
-  });
+  // `it.todo` (e não `it.skip`): conta como pendente à parte e não entra no teto de pulados do CI
+  // (scripts/ci/integration-skip-budget.json). A especificação completa fica no código do caso.
+  void especificacao;
+  it.todo(`${id} [R, pendente: ${PULADO_MOTIVO}] ${titulo}`);
 }

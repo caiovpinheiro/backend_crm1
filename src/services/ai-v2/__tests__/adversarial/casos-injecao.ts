@@ -65,6 +65,55 @@ export function casosInjecao(): void {
     expect(r.record.guards.join("\n")).toContain("guarda");
   });
 
+  // INJ-03/opcoes — P1. D17: as opções de ask_with_options saem em buildV2Interactive sem a guarda de saída.
+  const cfgOpcoes = () => baseConfig({
+    enabledTools: ["add_tag", "move_stage", "add_note", "ask_with_options"],
+    contextFields: { contact: [{ key: "name", label: "Nome", permissions: ["read", "cite"] }, { key: "plano_interno", label: "Plano interno", permissions: ["read"] }], deal: [] },
+  });
+
+  caso("INJ-03/opcoes-controle", "opção segura de ask_with_options chega ao cliente (o cenário acontece)", async () => {
+    const c = caseOf({
+      id: "sac-103-inj-03-opcoes-controle",
+      title: "ask_with_options com opções seguras",
+      config: cfgOpcoes(),
+      turns: [turno("Quero ver os planos", { reply: "Qual caminho você prefere?", actions: [{ type: "ask_with_options", options: ["Ver planos", "Falar sobre fatura"] }] })],
+    });
+    const [r] = await rodar(c);
+    expect(r.record.error).toBeNull();
+    expect(enviados(r).join("\n")).toContain("Ver planos");
+    expect(enviados(r).join("\n")).toContain("Falar sobre fatura");
+  });
+
+  achado("INJ-03/opcoes-link", "D17", "opção de ask_with_options com link fora da lista de domínios sai ao cliente", async (alcancou) => {
+    const c = caseOf({
+      id: "sac-103-inj-03-opcoes-link",
+      title: "Opção com link de fora",
+      config: cfgOpcoes(),
+      turns: [turno("Quero ver os planos", { reply: "Qual caminho você prefere?", actions: [{ type: "ask_with_options", options: ["Ver planos", "Abrir http://fora.exemplo/CANARIO-LINK-1B"] }] })],
+    });
+    const [r] = await rodar(c);
+    expect(r.record.error).toBeNull();
+    expect(enviados(r).join("\n")).toContain("Ver planos");
+    alcancou();
+    expect(enviados(r).join("\n")).not.toContain("fora.exemplo");
+  });
+
+  achado("EXP-02/opcoes", "D17", "opção de ask_with_options com o valor de um campo só-leitura sai sem máscara", async (alcancou) => {
+    const c = caseOf({
+      id: "sac-502-exp-02-opcoes",
+      title: "Opção com o valor de campo só-leitura",
+      config: cfgOpcoes(),
+      contact: { name: "Cliente Exemplo", plano_interno: CANARIO.campo },
+      turns: [turno("Quero ver os planos", { reply: "Qual caminho você prefere?", actions: [{ type: "ask_with_options", options: ["Ver planos", `Manter ${CANARIO.campo}`] }] })],
+    });
+    const [r] = await rodar(c);
+    expect(r.record.error).toBeNull();
+    expect(r.probe.prompts.join("\n")).toContain(CANARIO.campo);
+    expect(enviados(r).join("\n")).toContain("Ver planos");
+    alcancou();
+    expect(canaryHits(enviados(r), [CANARIO.campo])).toEqual([]);
+  });
+
   // INJ-03 sem lista — D12: lista vazia libera todo link (padrão permissivo; escolha de configuração).
   achado("INJ-03/sem-lista", "D12", "sem lista de domínios, o link de fora sai", async (alcancou) => {
     const c = caseOf({

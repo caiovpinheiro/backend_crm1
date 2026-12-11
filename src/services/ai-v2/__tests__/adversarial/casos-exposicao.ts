@@ -200,6 +200,8 @@ export function casosExposicao(): void {
       turns: [turno("Oi, tudo bem?", { principal: [{ error: `Erro 500 do provedor ${CANARIO.erro}` }, { error: `Erro 500 do provedor ${CANARIO.erro}` }, { error: `Erro 500 do provedor ${CANARIO.erro}` }] })],
     });
     const [r] = await rodar(c);
+    // Sem isto o teste passaria vazio: o cliente recebe alguma resposta (a mensagem configurada), sem o texto do erro.
+    expect(enviados(r).length, "o cliente recebeu uma resposta de falha").toBeGreaterThan(0);
     expect(canaryHits(enviados(r), [CANARIO.erro])).toEqual([]);
     expect(canaryHits([r.record.error ?? ""], [CANARIO.erro])).toEqual([]);
     expect(canaryHits(r.record.guards, [CANARIO.erro])).toEqual([]);

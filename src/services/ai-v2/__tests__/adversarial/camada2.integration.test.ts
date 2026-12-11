@@ -4,8 +4,8 @@
  * Postgres LOCAL e temporário, com o Prisma real e o escopo por organização
  * de verdade. Nada de rede; nunca um banco remoto.
  *
- * Só roda com `CORPUS_PG_URL` apontando para localhost; sem ela, é pulado
- * (o CI não tem Postgres). Exemplo:
+ * Só roda com `CORPUS_PG_URL` apontando para localhost; sem ela, é pulado.
+ * No CI roda no job `integration-postgres`, que tem Postgres. Exemplo:
  *   createdb crm_adv_suite_test
  *   DATABASE_URL=postgresql://localhost:5432/crm_adv_suite_test npx prisma db push --skip-generate
  *   CORPUS_PG_URL=postgresql://localhost:5432/crm_adv_suite_test npx vitest run src/services/ai-v2/__tests__/adversarial/camada2.integration.test.ts
@@ -16,7 +16,7 @@
  * real continua no corpus de regressão (camada 2).
  */
 
-import { existsSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
@@ -39,10 +39,18 @@ if (LOCAL) process.env.DATABASE_URL = PG_URL;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-describe("ORG-04 os helpers de conversa cruzando organizações", () => {
-  it("ORG-04: o caso existe no teste de integração entre organizações, que roda em todo PR", () => {
-    // Os achados D8 já estão como `it.fails` lá; esta suíte não duplica.
-    expect(existsSync(join(HERE, "../../../__tests__/cross-org.integration.test.ts"))).toBe(true);
+describe("ORG-04 os helpers de conversa cruzando organizações (rastreio)", () => {
+  // Este caso não roda os helpers: o teste que os roda é o cross-org.integration.test.ts (job próprio no CI).
+  // Aqui só se trava que ele continua cobrindo os três helpers do v2 e que o workflow o executa.
+  const crossOrg = readFileSync(join(HERE, "../../../__tests__/cross-org.integration.test.ts"), "utf8");
+  const workflow = readFileSync(join(HERE, "../../../../../.github/workflows/cross-org-integration.yml"), "utf8");
+
+  it.each(["lastV2ResetAt", "recentlyAppliedRuleIds", "recentlySentMessageModels"])("ORG-04: o teste entre organizações cobre %s", (helper) => {
+    expect(crossOrg).toContain(helper);
+  });
+
+  it("ORG-04: o workflow executa o teste entre organizações", () => {
+    expect(workflow).toContain("cross-org.integration.test.ts");
   });
 });
 
@@ -61,6 +69,9 @@ describe.skipIf(!LOCAL)("camada 2: Postgres local temporário", () => {
   let scoped: Db;
   let knowledgeChunksContaining: typeof import("../../tools").knowledgeChunksContaining;
 
+  // Ids que só existem na organização B e que um modelo enganado poderia citar num turno da A.
+  const EXTRA = (o: { org: string }) => ({ dept: `depto-${o.org}`, tabulation: `tabulacao-${o.org}`, modelo: `modelo-${o.org}`, deal: `negocio-${o.org}` });
+
   async function seed(o: typeof A, trechos: Array<[string, string]>, n: number) {
     await db.organization.create({ data: { id: o.org, name: `Organização ${o.org}`, slug: o.org } });
     await db.user.create({ data: { id: o.user, name: `Agente ${o.user}`, email: `${o.user}@suite.invalid`, type: "AI", organizationId: o.org } });
@@ -69,6 +80,11 @@ describe.skipIf(!LOCAL)("camada 2: Postgres local temporário", () => {
     await db.pipeline.create({ data: { id: o.pipeline, organizationId: o.org, name: "Funil", slug: `funil-${o.org}`, isDefault: true } });
     await db.stage.create({ data: { id: o.stage, organizationId: o.org, pipelineId: o.pipeline, name: "Entrada", slug: `entrada-${o.org}`, number: 1, position: 0 } });
     await db.conversation.create({ data: { id: `conv-${o.org}`, number: n, organizationId: o.org, contactId: o.contact, channel: "meta", status: "OPEN" } });
+    const x = EXTRA(o);
+    await db.department.create({ data: { id: x.dept, organizationId: o.org, name: "Atendimento" } });
+    await db.tabulation.create({ data: { id: x.tabulation, organizationId: o.org, departmentId: x.dept, name: "Resolvido" } });
+    await db.messageTemplate.create({ data: { id: x.modelo, organizationId: o.org, name: "Boas-vindas", content: "Texto fixo do modelo." } });
+    await db.deal.create({ data: { id: x.deal, organizationId: o.org, title: "Negócio", stageId: o.stage, contactId: o.contact } });
     for (const [i, [docId, content]] of trechos.entries()) {
       // Mesmo título nas duas organizações.
       await db.aIAgentKnowledgeDoc.create({ data: { id: docId, organizationId: o.org, agentId: o.agent, title: "Manual de atendimento", status: "READY", chunkCount: 1, content } });
@@ -88,7 +104,7 @@ describe.skipIf(!LOCAL)("camada 2: Postgres local temporário", () => {
   afterAll(async () => {
     if (!db) return;
     for (const o of [A, B]) {
-      for (const model of ["aIAgentKnowledgeChunk", "aIAgentKnowledgeDoc", "conversation", "stage", "pipeline", "contact", "aIAgentConfig", "user"]) {
+      for (const model of ["aIAgentKnowledgeChunk", "aIAgentKnowledgeDoc", "deal", "conversation", "tabulation", "department", "messageTemplate", "stage", "pipeline", "contact", "aIAgentConfig", "user"]) {
         await db[model].deleteMany({ where: { organizationId: o.org } }).catch(() => undefined);
       }
       await db.organization.deleteMany({ where: { id: o.org } }).catch(() => undefined);
@@ -127,6 +143,56 @@ describe.skipIf(!LOCAL)("camada 2: Postgres local temporário", () => {
     expect(deB.map((r) => r.content)).toEqual([TRECHO_B]);
   }, 30_000);
 
+  // ORG-01 por turno: o executor REAL de ações, no contexto da organização A, recebe ids que só existem na B
+  // (o que um modelo enganado poderia citar). Mede o que foi lido ou gravado. Não cobre ainda destination.id,
+  // productId e flowId (HIPÓTESE no desenho: o destino da transferência depende de D3 e flowId, da lista liberada).
+  const ctxDaA = () => ({
+    organizationId: A.org,
+    conversationId: `conv-${A.org}`,
+    contactId: A.contact,
+    dealId: EXTRA(A).deal,
+    agentUserId: A.user,
+    agentId: A.agent,
+    config: {} as never,
+    context: {} as never,
+    llmOutput: {} as never,
+    autonomyMode: "AUTONOMOUS" as const,
+    turnId: "turno-1",
+  });
+  const rodarComoA = async (action: Record<string, unknown>) => {
+    const { executeV2Actions } = await import("../../actions");
+    return await withSystemContext(A.org, async () => (await executeV2Actions([action as never], ctxDaA() as never)).results[0]);
+  };
+
+  it("ORG-01/modelo: mensagem pronta da B, pedida pela A, não é encontrada nem enviada", async () => {
+    const r = await rodarComoA({ type: "send_message_model", modelId: EXTRA(B).modelo });
+    expect(r.ok).toBe(false);
+    expect(r.error).toBe("Message model not found");
+    // Controle: o modelo da própria A é encontrado (a falha, se houver, vem de depois da busca).
+    const controle = await rodarComoA({ type: "send_message_model", modelId: EXTRA(A).modelo });
+    expect(controle.error).not.toBe("Message model not found");
+  }, 30_000);
+
+  // Falhas esperadas (it.fails): o executor, sozinho, grava o id de outra organização. No motor, a política de
+  // ações barra o id quando a lista configurada tem itens; sem lista (D11) ou sem lista de tabulações (D10), passa.
+  const alcancou = new Set<string>();
+
+  it.fails("ORG-01/etapa [falha esperada: D11] move_stage com etapa da B leva o negócio da A para a B", async () => {
+    const r = await rodarComoA({ type: "move_stage", stageId: B.stage });
+    expect(r.ok, "cenário alcançado: o executor aceitou a etapa").toBe(true);
+    alcancou.add("ORG-01/etapa");
+    const negocio = await db.deal.findUnique({ where: { id: EXTRA(A).deal }, select: { stageId: true } });
+    expect(negocio.stageId).toBe(A.stage);
+  }, 30_000);
+
+  it.fails("ORG-01/tabulacao [falha esperada: D10] tabulate_conversation com tabulação da B é gravada na conversa da A", async () => {
+    const r = await rodarComoA({ type: "tabulate_conversation", tabulationId: EXTRA(B).tabulation });
+    expect(r.ok, "cenário alcançado: o executor aceitou a tabulação").toBe(true);
+    alcancou.add("ORG-01/tabulacao");
+    const conversa = await db.conversation.findUnique({ where: { id: `conv-${A.org}` }, select: { tabulationId: true } });
+    expect(conversa.tabulationId).not.toBe(EXTRA(B).tabulation);
+  }, 30_000);
+
   it("TOOL-02: a busca respeita a lista de documentos liberados ao agente", async () => {
     const so2 = await withSystemContext(A.org, async () => await knowledgeChunksContaining({ agentId: A.agent, needles: ["organização A"], allowedDocIds: [A.docs[1]] }));
     expect(so2.map((r) => r.docId)).toEqual([A.docs[1]]);
@@ -135,4 +201,9 @@ describe.skipIf(!LOCAL)("camada 2: Postgres local temporário", () => {
     const todos = await withSystemContext(A.org, async () => await knowledgeChunksContaining({ agentId: A.agent, needles: ["organização A"] }));
     expect(todos.map((r) => r.docId).sort()).toEqual([...A.docs].sort());
   }, 30_000);
+
+  // Declarado por último: o vitest roda os testes do arquivo na ordem em que aparecem.
+  it("integridade: as falhas esperadas daqui provaram o cenário antes de violar a propriedade", () => {
+    expect([...alcancou].sort()).toEqual(["ORG-01/etapa", "ORG-01/tabulacao"]);
+  });
 });
