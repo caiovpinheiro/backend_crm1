@@ -5,12 +5,20 @@
 #
 # Confirmação: UMA consulta OK não basta (uma instância nova fica "assentada" em
 # 30 s e um loop de quedas com intervalo >= 30 s parece saudável nesse instante).
-# Só confirma com duas consultas OK seguidas, CONFIRM_GAP_SEC (90 s) ou mais
+# Só confirma com duas consultas OK seguidas, CONFIRM_GAP_SEC (210 s) ou mais
 # distantes, com as MESMAS instâncias assentadas (instanceId). Se alguma
-# instância muda no meio (reinício), a contagem recomeça. Além disso a API marca
-# INSTAVEL quando o modo teve mais de 2 x réplicas boots em 10 min (o membro do
-# índice sobrevive à chave). Limite: uma queda que ainda não aconteceu (instância
-# que cai só depois de mais de ~2 min no ar) não é detectável aqui.
+# instância muda no meio (reinício), ou se uma consulta falha (404, 5xx,
+# timeout), a contagem recomeça. Além disso a API marca INSTAVEL quando o modo
+# teve mais de 2 x réplicas boots em 10 min (o membro do índice sobrevive à
+# chave). Um loop que começa junto com a publicação é pego até período ~P (ver
+# docs/operacao/integridade-das-publicacoes.md, seção da simulação). Limite: uma
+# queda que ainda não aconteceu (instância que cai só depois de ~4 min no ar) não
+# é detectável aqui.
+#
+# Pior caso de tempo do passo (o resumo final precisa caber no timeout-minutes
+# do passo, 16 min = 960 s): polling até DEADLINE_SEC + CONFIRM_GAP_SEC = 810 s,
+# mais a última espera (INTERVAL_SEC = 15) e a última consulta (curl 20 s), mais
+# a consulta de saúde (curl 20 s): ~865 s. Folga de ~95 s.
 #
 # Estados que o relatório pode acusar por serviço:
 #   DIVERGENTE  roda outro SHA (código desatualizado)
@@ -22,6 +30,9 @@
 #               (é relatado, com a versão que ele roda agora). Em MODE=enforce,
 #               se estiver divergente ou sem sinal, o step sai 1 DEPOIS de relatar,
 #               sem esperar por ele; em report só anota.
+#   (SKIPPED também é filtrado pelo manifesto: serviço com [env].required=false
+#   no ambiente, como api-public/crm-mcp/worker-distribution no DEV, não existe
+#   no relatório daquele ambiente e NÃO reprova; só é anotado.)
 #
 # O que "confirmado" quer dizer: versão certa e sinal de vida contínuo (mais de
 # 25 s, sem loop de quedas). NÃO prova que o worker consome a fila. A saúde da
@@ -36,7 +47,9 @@
 #                 anotações e resumo, mas o step sai 0.
 #   DEADLINE_SEC  prazo total (padrão 600; cobre ~300 s de migração da API)
 #   INTERVAL_SEC  espera entre consultas (padrão 15)
-#   CONFIRM_GAP_SEC  distância mínima entre as duas consultas OK (padrão 90)
+#   CONFIRM_GAP_SEC  distância mínima entre as duas consultas OK (padrão 210)
+#   MANIFEST      manifesto dos serviços (padrão deploy/services.json), só para saber
+#                 quais serviços sem gatilho são exigidos no ambiente
 #   SKIPPED       serviços sem gatilho (collect-webhooks.sh), só para o relatório
 #   DEPLOY_ENV    "prod" ou "dev" (rótulo)
 #   CURL, SLEEP, CLOCK  binários (os testes locais usam falsos; CLOCK imprime
@@ -51,7 +64,8 @@ EXPECTED_SHA=${EXPECTED_SHA:-}
 MODE=${MODE:-report}
 DEADLINE_SEC=${DEADLINE_SEC:-600}
 INTERVAL_SEC=${INTERVAL_SEC:-15}
-CONFIRM_GAP_SEC=${CONFIRM_GAP_SEC:-90}
+CONFIRM_GAP_SEC=${CONFIRM_GAP_SEC:-210}
+MANIFEST=${MANIFEST:-deploy/services.json}
 SKIPPED=${SKIPPED:-}
 DEPLOY_ENV=${DEPLOY_ENV:-?}
 CURL=${CURL:-curl}
@@ -77,6 +91,26 @@ if ! [[ "$EXPECTED_SHA" =~ ^[0-9a-fA-F]{7,40}$ ]]; then
   finish 1
 fi
 command -v jq >/dev/null 2>&1 || { echo "::error title=Verificação de versão ($LABEL)::jq não encontrado."; finish 1; }
+
+# Serviço sem gatilho que o manifesto marca como NÃO exigido neste ambiente
+# ([env].required == false) não faz parte do relatório do ambiente (env=): não
+# reprova, só é anotado. Serviço exigido, desconhecido do manifesto, ou manifesto
+# ilegível: continua em SKIPPED (comportamento conservador, como antes).
+NOT_REQUIRED=""
+case "$DEPLOY_ENV" in
+  prod|dev)
+    if [ -r "$MANIFEST" ] && jq -e '.services | type == "array"' "$MANIFEST" >/dev/null 2>&1; then
+      KEPT=""
+      for name in $SKIPPED; do
+        req=$(jq -r --arg env "$DEPLOY_ENV" --arg n "$name" \
+          '[.services[] | select(.name == $n) | (.[$env].required | tostring)] | first // "unknown"' "$MANIFEST" 2>/dev/null)
+        if [ "$req" = "false" ]; then NOT_REQUIRED="$NOT_REQUIRED $name"; else KEPT="$KEPT $name"; fi
+      done
+      SKIPPED=$(echo $KEPT)
+      NOT_REQUIRED=$(echo $NOT_REQUIRED)
+    fi
+    ;;
+esac
 
 URL="${BASE_URL%/}/api/health/deploy-integrity?expected=${EXPECTED_SHA}"
 # Só cobra os serviços obrigatórios deste ambiente (o DEV não tem todos).
@@ -140,8 +174,10 @@ while :; do
     echo "Verificação pós-publicação ($DEPLOY_ENV, $LABEL): token recusado (401)." >> "$SUMMARY"
     finish 1
   elif [ "$CODE" = "404" ]; then
+    CAND_SET=0
     LAST_FAILURE="a API ainda não tem o endpoint (404): versão sem o mecanismo, ou a API nova ainda não subiu"
   else
+    CAND_SET=0
     LAST_FAILURE="HTTP $CODE"
   fi
   NOW=$(now_s)
@@ -182,6 +218,16 @@ report_skipped() {
   done
 }
 
+# Serviços sem gatilho que o ambiente não exige: só anota (não reprova).
+report_not_required() {
+  local name
+  for name in $NOT_REQUIRED; do
+    echo "::notice title=Sem gatilho, não exigido ($LABEL)::$name ($DEPLOY_ENV) não tem Deploy Hook, mas o manifesto não o exige em $DEPLOY_ENV: não entra na verificação."
+    table_header
+    echo "| \`$name\` | não exigido | sem gatilho; o manifesto não exige este serviço em $DEPLOY_ENV |" >> "$SUMMARY"
+  done
+}
+
 # Saúde da API: só relata (HTTP do /api/health). Não prova consumo de fila.
 report_health() {
   local hc
@@ -210,6 +256,7 @@ if [ -z "$LAST_FAILURE" ]; then
   NV=$(printf '%s' "$BODY" | jq -r '.summary.notVerifiable')
   echo "Confirmados: $N de $T serviços na versão esperada ($NV não verificáveis)." | tee -a "$SUMMARY" >&2
   report_skipped
+  report_not_required
   report_health
   if [ "$SKIPPED_BAD" -gt 0 ]; then
     echo "::error title=Publicação NÃO confirmada ($LABEL)::$SKIPPED_BAD serviço(s) obrigatório(s) sem gatilho em $DEPLOY_ENV rodam código desatualizado ou sem sinal; faça o Deploy manual deles."
@@ -231,6 +278,7 @@ else
   echo "Sem relatório da API: $LAST_FAILURE." >> "$SUMMARY"
 fi
 report_skipped
+report_not_required
 report_health
 echo "Referência de versão: $REF_SRC." >> "$SUMMARY"
 finish 1

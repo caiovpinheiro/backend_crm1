@@ -175,6 +175,8 @@ type State = {
   redis: HeartbeatRedis;
   ownsRedis: boolean;
   record: RuntimeInstance;
+  /** Batida em andamento (o encerramento espera por ela antes de desconectar). */
+  inflight: Promise<void> | null;
 };
 
 /**
@@ -211,7 +213,22 @@ export type StartOptions = {
   now?: () => Date;
   intervalMs?: number;
   env?: Record<string, string | undefined>;
+  /** Só para teste: trata o Redis injetado como próprio (stop chama `disconnect`). */
+  ownsRedis?: boolean;
 };
+
+/** Teto da espera pela batida em voo no encerramento (o teto do shutdown é 25 s). */
+const STOP_WAIT_INFLIGHT_MS = 4_000;
+
+/** Dispara uma batida e guarda a promessa no estado, para o encerramento poder esperá-la. */
+function runBeat(): void {
+  const s = getState();
+  if (!s) return;
+  const p: Promise<void> = beat().finally(() => {
+    if (s.inflight === p) s.inflight = null;
+  });
+  s.inflight = p;
+}
 
 async function beat(): Promise<void> {
   const s = getState();
@@ -257,12 +274,13 @@ export function startRuntimeHeartbeat(opts: StartOptions = {}): boolean {
       timer: null,
       key: heartbeatKey(record.appMode, record.instanceId),
       redis,
-      ownsRedis: !injected,
+      ownsRedis: opts.ownsRedis ?? !injected,
       record,
+      inflight: null,
     };
     setState(created);
-    void beat();
-    const timer = setInterval(() => void beat(), opts.intervalMs ?? HEARTBEAT_INTERVAL_MS);
+    runBeat();
+    const timer = setInterval(() => runBeat(), opts.intervalMs ?? HEARTBEAT_INTERVAL_MS);
     timer.unref?.();
     created.timer = timer;
     return true;
@@ -278,6 +296,26 @@ export async function stopRuntimeHeartbeat(): Promise<void> {
   setState(null);
   if (!s) return;
   if (s.timer) clearInterval(s.timer);
+  // Uma batida em voo desfaz sozinha o que escreveu (chave e índice) ao ver o
+  // encerramento; espera por ela ANTES de apagar e de desconectar, senão o
+  // disconnect corta o desfazer e a chave fantasma fica 90 s. Com teto: Redis
+  // travado não pode estourar o prazo do shutdown.
+  if (s.inflight) {
+    let cap: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        s.inflight,
+        new Promise<void>((res) => {
+          cap = setTimeout(res, STOP_WAIT_INFLIGHT_MS);
+          cap.unref?.();
+        }),
+      ]);
+    } catch {
+      // a batida nunca lança; defensivo.
+    } finally {
+      if (cap) clearTimeout(cap);
+    }
+  }
   try {
     // Em paralelo: com Redis lento o passo leva no máximo um timeout (3 s), não dois.
     await Promise.all([s.redis.del(s.key), s.redis.zrem(HEARTBEAT_INDEX_KEY, s.key)]);

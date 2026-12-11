@@ -173,7 +173,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: build-and-push
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    timeout-minutes: 20
+    # 40 min: redeploy (até 15) + verificação (até 16, pior caso 865 s) + folga.
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:
@@ -246,7 +247,8 @@ jobs:
       - name: Verificar versão em execução (DEV)
         if: ${{ always() && steps.target.outputs.target == 'dev' && (vars.DEPLOY_VERIFY_DEV == 'report' || vars.DEPLOY_VERIFY_DEV == 'enforce') }}
         continue-on-error: ${{ vars.DEPLOY_VERIFY_DEV != 'enforce' }}
-        timeout-minutes: 12
+        # Pior caso do verify-fleet: 865 s (14,4 min). 16 min = 960 s deixa ~95 s para o resumo.
+        timeout-minutes: 16
         env:
           BASE_URL: ${{ vars.DEPLOY_VERIFY_DEV_URL }}
           HEALTH_TOKEN: ${{ secrets.DEV_HEALTH_TOKEN }}

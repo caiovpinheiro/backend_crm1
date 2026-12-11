@@ -11952,6 +11952,7 @@
     "src/app/api/public/webchat/__tests__/tracking-routes.test.ts",
     "src/lib/__tests__/new-message-board-scope.test.ts",
     "src/lib/__tests__/new-message-query-budget.test.ts",
+    "src/lib/deploy-integrity/heartbeat.test.ts",
     "src/lib/entity-presence.test.ts",
     "src/lib/mcp/mcp-conversations.integration.test.ts",
     "src/lib/mcp/tools-conversations.test.ts",

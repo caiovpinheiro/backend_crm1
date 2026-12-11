@@ -17,7 +17,7 @@ processo na próxima publicação (seção 7, item 0). O que ficou para depois e
 | Sinal de vida | `src/lib/deploy-integrity/heartbeat.ts` | No boot e a cada 30 s, cada processo grava no Redis `{modo, SHA do commit, instância, início, último sinal}` com validade de 90 s. No SIGTERM a chave é apagada. Workers: via `installGracefulShutdown`. API, api-public e MCP: no primeiro `/api/health`. `RUNTIME_HEARTBEAT=0` desliga. |
 | Relatório | `GET /api/health/deploy-integrity?expected=<sha>&env=prod|dev` | Compara, por serviço, o SHA esperado com o SHA de cada instância viva. Acesso: `HEALTH_TOKEN` (mesmo token do detalhe de `/api/health`) ou sessão de super-admin. Sem credencial: 401. Nunca devolve valor de variável de ambiente. |
 | Conferência de gatilhos | `.github/scripts/check-required-webhooks.sh` | Serviço obrigatório sem Deploy Hook vira anotação de erro e linha no resumo do run. |
-| Verificação pós-publicação | `.github/scripts/verify-fleet.sh` | Consulta o relatório até confirmar ou estourar o prazo (600 s, o que cobre a migração da API). |
+| Verificação pós-publicação | `.github/scripts/verify-fleet.sh` | Consulta o relatório até confirmar ou estourar o prazo (600 s, o que cobre a migração da API) mais a janela de confirmação de 210 s (pior caso do passo: 865 s; `timeout-minutes: 16`). |
 
 O endpoint fica sob `/api/health/` porque o middleware já libera esse prefixo
 para chamadas sem cookie; o acesso é fechado na própria rota.
@@ -38,15 +38,43 @@ Estados por serviço:
 
 **O que "confirmado" quer dizer.** Versão certa e sinal de vida contínuo, sem
 loop de quedas e sem instância a mais. O verify-fleet só confirma com **duas
-consultas OK seguidas, 90 s ou mais distantes, com as mesmas instâncias
-assentadas (`instanceId`)**; se uma instância muda no meio (reinício), a conta
-recomeça. Uma única consulta OK não basta: uma instância nova fica "assentada"
-em 30 s, e um loop de quedas com intervalo de 30 s ou mais parece saudável nesse
-instante. Medido em simulação de linha do tempo (teste `scripts.test.ts`): quedas
-a cada 20, 40, 60 e 100 s nunca confirmam; um loop a cada 200 s que já vinha
-acontecendo é pego pela contagem de boots. **Limite:** uma instância que ainda
-vai cair, depois de mais de ~2 min no ar, não é detectável por uma verificação
-de 10 min; o relatório continua acusando `INSTAVEL` nas consultas seguintes.
+consultas OK seguidas, 210 s ou mais distantes, com as mesmas instâncias
+assentadas (`instanceId`)**; se uma instância muda no meio (reinício), ou se uma
+consulta falha (404, 5xx, timeout), a conta recomeça. Uma única consulta OK não
+basta: uma instância nova fica "assentada" em 30 s, e um loop de quedas com
+intervalo de 30 s ou mais parece saudável nesse instante.
+
+Medido em simulação de linha do tempo (teste `scripts.test.ts`; sinal a cada
+30 s, chave de 90 s, consulta a cada 15 s, relatório real de `evaluateFleet`):
+
+| Cenário | Resultado |
+|---|---|
+| Loop que COMEÇA junto com a publicação, queda a cada 20, 40, 60, 100, 200 e 240 s | Nunca confirma (pego) |
+| Loop que COMEÇA junto com a publicação, queda a cada 250 s ou mais | Confirma em t=240 s (não pego: a 1ª instância ainda está no ar na 2ª consulta). **É o limite: períodos de até 240 s são detectados.** |
+| Loop que já vinha acontecendo (200 s, 3 boots em 10 min) | Nunca confirma (`INSTAVEL` pelo índice de boots) |
+| Instância saudável, 1 réplica, troca da velha pela nova | Confirma em t=270 s (1ª consulta OK em 60 s + 210 s) |
+| Instância saudável, 2 réplicas | Confirma em t=285 s (a segunda assenta em 65 s, 1ª consulta OK em 75 s + 210 s) |
+| Redeploy do mesmo SHA | Confirma em t=270 s, só depois da troca de instância (a antiga, no mesmo SHA, não conta) |
+| Migração longa (serviço só sobe em t=300 s) | Confirma em t=540 s, dentro do limite de 810 s |
+
+Antes (janela de 90 s) só eram pegos loops de até ~120 s quando começavam junto
+com a publicação.
+
+**Pior caso do passo (o resumo precisa ser escrito antes do timeout).** Consultas
+até `DEADLINE_SEC` (600 s) mais `CONFIRM_GAP_SEC` (210 s) = 810 s, quando há uma
+candidata em curso; mais a última espera (15 s), a última consulta (`curl
+--max-time 20`) e a consulta de saúde (20 s): **865 s (14,4 min)**. O passo tem
+`timeout-minutes: 16` (960 s, folga de 95 s), e o job tem 40 min (preparação +
+redeploy de até 15 min + verificação de até 16 min + folga; antes eram 20 min no
+DEV e 30 min na promoção, que não comportavam redeploy + verificação). Um
+teste com `curl` de 20 s por chamada e instâncias sempre mudando mede o total e
+confirma que o resumo é escrito. **O rollback não atrasa:** em ambos os
+workflows o passo de redeploy vem antes da verificação (teste confere a ordem);
+a verificação só ocupa a fila de `concurrency` depois, até ~14,4 min.
+
+**Limite:** uma instância que ainda vai cair, depois de mais de ~4 min no ar,
+não é detectável por uma verificação de 10 min; o relatório continua acusando
+`INSTAVEL` nas consultas seguintes.
 A contagem de boots também fica alta por até 10 min depois de dois redeploys
 seguidos (falso alarme transitório; espere a janela passar). **Não** prova que o worker consome a
 fila nem que a API está saudável. O verify-fleet consulta `/api/health` no fim
@@ -140,7 +168,7 @@ gatilho (seção 7, item 3).
 0. **Antes de tudo, cancele o run anterior** da promoção se ele ainda estiver
    em andamento. A promoção usa `concurrency` com `cancel-in-progress: false`:
    um rollback entra na fila atrás do run em curso, e o passo de verificação
-   pode ocupar até 12 min. Cancelar o run antigo (Actions, Cancel workflow) não
+   pode ocupar até ~14,4 min. Cancelar o run antigo (Actions, Cancel workflow) não
    desfaz nada que já foi publicado.
 1. **Decida.** O relatório diz o que divergiu. Se um serviço só não subiu,
    refaça o Deploy dele, sem rollback. Se o código novo está ruim, volte.
@@ -290,9 +318,13 @@ Do desenho (`investigacao_e_desenho.md`):
   `lastSeenAt − startedAt ≥ 25 s` (renovou o sinal ao menos uma vez). Um boot
   em loop de quedas **abaixo de 25 s** nunca chega lá e aparece como `SEM_SINAL`.
   Loop com intervalo maior (30 s ou mais) **chega lá**: quem o pega são a
-  confirmação dupla do verify-fleet (mesmas instâncias, 90 s) e a contagem de
+  confirmação dupla do verify-fleet (mesmas instâncias, 210 s) e a contagem de
   boots; réplicas além do manifesto, ou boots demais na janela, aparecem como
   `INSTAVEL`.
+- **Sem gatilho e não exigido no ambiente:** o verify-fleet filtra `SKIPPED` pelo
+  `[env].required` de `deploy/services.json`. No DEV, api-public, crm-mcp e
+  worker-distribution (`dev.required=false`) não existem no relatório e só são
+  anotados (`::notice`), não reprovam. Em PROD nada muda.
 - **Sem gatilho não espera:** o verify-fleet não segura o prazo por serviço sem
   Deploy Hook (`SKIPPED`); relata `SEM GATILHO` com a versão que ele roda agora.
   Em `enforce`, depois de relatar, sai 1 se algum deles estiver divergente ou

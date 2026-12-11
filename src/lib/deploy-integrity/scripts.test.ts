@@ -120,14 +120,14 @@ function base(tag: string, extra: Record<string, string> = {}) {
     EXPECTED_SHA: SHA,
     DEADLINE_SEC: "0",
     INTERVAL_SEC: "15",
-    CONFIRM_GAP_SEC: "90",
+    CONFIRM_GAP_SEC: "210",
     DEPLOY_ENV: "prod",
     SLEEP: c.SLEEP,
     CLOCK: c.CLOCK,
     ...extra,
   };
 }
-/** Prazo cheio: precisa de duas consultas OK com 90 s de distância. */
+/** Prazo cheio: precisa de duas consultas OK com 210 s de distância. */
 const FULL = { DEADLINE_SEC: "600" };
 
 describe.skipIf(!hasBash || !hasJq)("check-required-webhooks.sh", () => {
@@ -202,7 +202,7 @@ describe.skipIf(!hasBash || !hasJq)("check-required-webhooks.sh", () => {
 });
 
 describe.skipIf(!hasBash || !hasJq)("verify-fleet.sh", () => {
-  it("tudo no SHA esperado: confirma (duas consultas OK, 90 s) e sai 0 mesmo no modo exige", () => {
+  it("tudo no SHA esperado: confirma (duas consultas OK, 210 s) e sai 0 mesmo no modo exige", () => {
     const curl = fakeCurl("vf-ok", [{ code: 200, body: okReport }]);
     const r = runScript("verify-fleet.sh", { ...base("vf-ok", FULL), MODE: "enforce", CURL: curl }, "vf-ok");
     expect(r.status).toBe(0);
@@ -306,8 +306,8 @@ describe.skipIf(!hasBash || !hasJq)("verify-fleet.sh", () => {
     expect(r.out).toContain("Agora: DIVERGENTE");
     expect(r.out).toContain("Publicação NÃO confirmada (exige)::2 serviço(s) obrigatório(s) sem gatilho");
     expect(r.summary).toContain("sem gatilho desatualizado");
-    // esperou só a janela de estabilidade (90 s), não os 600 s do prazo
-    expect(Number(readFileSync(c.CLOCK.replace("-clock.sh", ".clock"), "utf8"))).toBeLessThanOrEqual(1000 + 90);
+    // esperou só a janela de estabilidade (210 s), não os 600 s do prazo
+    expect(Number(readFileSync(c.CLOCK.replace("-clock.sh", ".clock"), "utf8"))).toBeLessThanOrEqual(1000 + 210);
   });
 
   it("report: o mesmo caso só anota (exit 0)", () => {
@@ -341,15 +341,9 @@ describe.skipIf(!hasBash || !hasJq)("verify-fleet.sh", () => {
   });
 
   it("saúde da API degradada (503) é relatada, sem mudar o resultado da versão", () => {
-    // 2 consultas de estabilidade, 1 de saúde (a última resposta se repete)
+    // 15 consultas OK (t=0..210, de 15 em 15 s) até confirmar, depois 1 de saúde
     const curl = fakeCurl("vf-health", [
-      { code: 200, body: okReport },
-      { code: 200, body: okReport },
-      { code: 200, body: okReport },
-      { code: 200, body: okReport },
-      { code: 200, body: okReport },
-      { code: 200, body: okReport },
-      { code: 200, body: okReport },
+      ...Array.from({ length: 15 }, () => ({ code: 200, body: okReport })),
       { code: 503, body: "{}" },
     ]);
     const r = runScript("verify-fleet.sh", { ...base("vf-health", FULL), MODE: "enforce", CURL: curl }, "vf-health");
@@ -422,15 +416,17 @@ describe.skipIf(!hasBash || !hasJq)("verify-fleet.sh", () => {
 const T0 = Date.parse("2026-12-11T12:00:00Z");
 type Boot = { id: string; sha: string; bootAt: number; endAt?: number; graceful?: boolean };
 
-const SIM_MANIFEST = {
-  ...DEPLOY_MANIFEST,
-  services: DEPLOY_MANIFEST.services
-    .filter((svc) => svc.appMode === "worker-campaigns")
-    .map((svc) => ({ ...svc, replicas: 1 })),
-};
+function simManifest(replicas: number) {
+  return {
+    ...DEPLOY_MANIFEST,
+    services: DEPLOY_MANIFEST.services
+      .filter((svc) => svc.appMode === "worker-campaigns")
+      .map((svc) => ({ ...svc, replicas })),
+  };
+}
 
 /** Relatório que a API devolveria no instante `t` (segundos desde a 1ª consulta). */
-async function reportAt(boots: Boot[], t: number): Promise<string> {
+async function reportAt(boots: Boot[], t: number, replicas = 1): Promise<string> {
   const store = new Map<string, string>();
   const index = new Map<string, number>();
   for (const b of boots) {
@@ -462,7 +458,7 @@ async function reportAt(boots: Boot[], t: number): Promise<string> {
   const { instances, bootsByMode } = await readFleetSignals(redis, nowMs);
   return JSON.stringify(
     evaluateFleet({
-      manifest: SIM_MANIFEST,
+      manifest: simManifest(replicas),
       instances,
       bootsByMode,
       expectedSha: SHA,
@@ -474,9 +470,13 @@ async function reportAt(boots: Boot[], t: number): Promise<string> {
 }
 
 /** Roda o verify-fleet.sh (enforce, prazo 600 s, consulta a cada 15 s) sobre a linha do tempo. */
-async function simulate(tag: string, boots: Boot[]): Promise<{ status: number; confirmedAt: number; out: string }> {
+async function simulate(
+  tag: string,
+  boots: Boot[],
+  replicas = 1,
+): Promise<{ status: number; confirmedAt: number; out: string }> {
   const responses: Array<{ code: number; body: string }> = [];
-  for (let q = 0; q <= 60; q++) responses.push({ code: 200, body: await reportAt(boots, q * 15) });
+  for (let q = 0; q <= 60; q++) responses.push({ code: 200, body: await reportAt(boots, q * 15, replicas) });
   const curl = fakeCurl(tag, responses);
   const c = base(tag, { DEADLINE_SEC: "600" });
   const r = runScript("verify-fleet.sh", { ...c, MODE: "enforce", CURL: curl }, tag);
@@ -516,8 +516,8 @@ describe.skipIf(!hasBash || !hasJq)("verify-fleet.sh: simulação de linha do te
     ];
     const r = await simulate("sim-saudavel", boots);
     expect(r.status).toBe(0);
-    // 1ª consulta OK assentada em t=60 (batidas em 20 e 50); 90 s depois = 150
-    expect(r.confirmedAt).toBe(150);
+    // 1ª consulta OK assentada em t=60 (batidas em 20 e 50); 210 s depois = 270
+    expect(r.confirmedAt).toBe(270);
     expect(r.confirmedAt).toBeLessThanOrEqual(600);
   });
 
@@ -529,7 +529,214 @@ describe.skipIf(!hasBash || !hasJq)("verify-fleet.sh: simulação de linha do te
     const r = await simulate("sim-redeploy", boots);
     expect(r.status).toBe(0);
     // a antiga (mesmo SHA) daria OK em t=0; a confirmação exige a instância nova
-    expect(r.confirmedAt).toBeGreaterThanOrEqual(40 + 90);
-    expect(r.confirmedAt).toBe(150);
+    expect(r.confirmedAt).toBeGreaterThanOrEqual(40 + 210);
+    expect(r.confirmedAt).toBe(270);
+  });
+});
+
+describe.skipIf(!hasBash || !hasJq)("verify-fleet.sh: serviço sem gatilho filtrado pelo manifesto (DEV)", () => {
+  // Relatório do DEV (env=dev): só traz os serviços exigidos no DEV; api-public,
+  // crm-mcp e worker-distribution (dev.required=false) não aparecem.
+  const devOk = report({ api: ["OK", false, "ok"], "worker-campaigns": ["OK", false, "ok"] }, true);
+  const devSkipped = "api-public worker-distribution";
+
+  it("DEV + enforce: serviço sem gatilho que o DEV não exige NÃO reprova (só anota)", () => {
+    const curl = fakeCurl("n1-dev", [{ code: 200, body: devOk }]);
+    const r = runScript(
+      "verify-fleet.sh",
+      { ...base("n1-dev", FULL), DEPLOY_ENV: "dev", MODE: "enforce", CURL: curl, SKIPPED: devSkipped },
+      "n1-dev",
+    );
+    expect(r.status).toBe(0);
+    expect(r.out).not.toContain("::error");
+    expect(r.out).toContain("::notice title=Sem gatilho, não exigido (exige)::api-public (dev)");
+    expect(r.out).toContain("worker-distribution (dev)");
+    expect(r.summary).toContain("não exigido");
+    expect(r.out).not.toContain("SEM GATILHO (exige)");
+  });
+
+  it("PROD não mudou: os mesmos serviços, exigidos em prod e ausentes do relatório, reprovam em enforce", () => {
+    const curl = fakeCurl("n1-prod", [{ code: 200, body: devOk }]);
+    const r = runScript(
+      "verify-fleet.sh",
+      { ...base("n1-prod", FULL), DEPLOY_ENV: "prod", MODE: "enforce", CURL: curl, SKIPPED: devSkipped },
+      "n1-prod",
+    );
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("SEM GATILHO (exige)::api-public (prod)");
+    expect(r.out).toContain("2 serviço(s) obrigatório(s) sem gatilho");
+  });
+
+  it("PROD: obrigatório sem gatilho e divergente continua reprovando em enforce", () => {
+    const body = report({ api: ["OK", false, "ok"], "worker-distribution": ["DIVERGENTE", true, "velho"] }, false);
+    const curl = fakeCurl("n1-prod-div", [{ code: 200, body }]);
+    const r = runScript(
+      "verify-fleet.sh",
+      { ...base("n1-prod-div", FULL), DEPLOY_ENV: "prod", MODE: "enforce", CURL: curl, SKIPPED: "worker-distribution" },
+      "n1-prod-div",
+    );
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("Agora: DIVERGENTE");
+  });
+
+  it("DEV: serviço EXIGIDO no DEV sem gatilho e divergente continua reprovando, mesmo com um não exigido junto", () => {
+    const body = report({ api: ["OK", false, "ok"], "worker-campaigns": ["DIVERGENTE", true, "velho"] }, false);
+    const curl = fakeCurl("n1-dev-req", [{ code: 200, body }]);
+    const r = runScript(
+      "verify-fleet.sh",
+      { ...base("n1-dev-req", FULL), DEPLOY_ENV: "dev", MODE: "enforce", CURL: curl, SKIPPED: "worker-campaigns worker-distribution" },
+      "n1-dev-req",
+    );
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("SEM GATILHO (exige)::worker-campaigns (dev)");
+    expect(r.out).toContain("1 serviço(s) obrigatório(s) sem gatilho");
+    expect(r.out).toContain("::notice title=Sem gatilho, não exigido (exige)::worker-distribution (dev)");
+  });
+
+  it("manifesto ilegível: comportamento conservador (nada é filtrado)", () => {
+    const curl = fakeCurl("n1-nomf", [{ code: 200, body: devOk }]);
+    const r = runScript(
+      "verify-fleet.sh",
+      { ...base("n1-nomf", FULL), DEPLOY_ENV: "dev", MODE: "enforce", CURL: curl, SKIPPED: devSkipped, MANIFEST: "nao/existe.json" },
+      "n1-nomf",
+    );
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("SEM GATILHO (exige)::api-public (dev)");
+  });
+});
+
+describe.skipIf(!hasBash || !hasJq)("verify-fleet.sh: falha da consulta zera a confirmação", () => {
+  const confirmedAtOf = (c: { CLOCK: string }) =>
+    Number(readFileSync(c.CLOCK.replace("-clock.sh", ".clock"), "utf8")) - 1000;
+
+  for (const [label, failure] of [
+    ["HTTP 404", { code: 404, body: "" }],
+    ["HTTP 503", { code: 503, body: "{}" }],
+    ["timeout do curl", { code: 0, body: "" }],
+  ] as const) {
+    it(`OK, ${label}, OK: a falha zera; só confirma 210 s depois da consulta OK posterior`, () => {
+      const tag = `d1-${label.replace(/\W+/g, "")}`;
+      const curl = fakeCurl(tag, [
+        { code: 200, body: okReport }, // t=0: candidata
+        failure, // t=15: zera
+        { code: 200, body: okReport }, // t=30: nova candidata (a velha não vale mais)
+      ]);
+      const c = base(tag, FULL);
+      const r = runScript("verify-fleet.sh", { ...c, MODE: "enforce", CURL: curl }, tag);
+      expect(r.status).toBe(0);
+      // sem o zeramento confirmaria em t=210 (0 + 210); com ele, em t=240 (30 + 210)
+      expect(confirmedAtOf(c)).toBe(240);
+    });
+  }
+});
+
+describe.skipIf(!hasBash || !hasJq)("verify-fleet.sh: pior caso de tempo", () => {
+  it("curl lento (20 s por consulta) e instâncias sempre mudando: relata o resumo dentro do timeout do passo", () => {
+    const tag = "worst";
+    const mk = (n: number) =>
+      JSON.stringify({
+        ok: true,
+        expectedSha: SHA,
+        expectedSource: "param",
+        summary: { total: 1, ok: 1, blocking: 0, notVerifiable: 0 },
+        services: [
+          {
+            name: "worker-campaigns",
+            state: "OK",
+            blocking: false,
+            detail: "ok",
+            instances: [{ instanceId: `h:1:${n}`, settled: true }],
+          },
+        ],
+      });
+    const responses = Array.from({ length: 80 }, (_, n) => ({ code: 200, body: mk(n) }));
+    const inner = fakeCurl(tag, responses);
+    const c = base(tag, { DEADLINE_SEC: "600" });
+    const slow = join(tmp, `${tag}-slowcurl.sh`);
+    // cada chamada ao curl (consulta ou saúde) gasta os 20 s do --max-time
+    writeFileSync(
+      slow,
+      `#!/usr/bin/env bash\necho $(( $(cat "${c.CLOCK.replace("-clock.sh", ".clock")}") + 20 )) > "${c.CLOCK.replace("-clock.sh", ".clock")}"\nexec "${inner}" "$@"\n`,
+    );
+    chmodSync(slow, 0o755);
+    const r = runScript("verify-fleet.sh", { ...c, MODE: "enforce", CURL: slow }, tag);
+    const total = Number(readFileSync(c.CLOCK.replace("-clock.sh", ".clock"), "utf8")) - 1000;
+    expect(r.status).toBe(1);
+    expect(r.summary).toContain("Referência de versão");
+    expect(r.summary).toContain("Saúde da API");
+    // 810 (prazo + janela) + 15 (espera) + 20 (consulta) + 20 (saúde) = 865
+    expect(total).toBeLessThanOrEqual(865);
+    // o passo tem timeout-minutes: 16 nos dois workflows
+    expect(total).toBeLessThan(16 * 60 - 60);
+  });
+
+  it("os dois workflows dão ao passo e ao job tempo para o pior caso", () => {
+    const need = 865; // s, o teste acima
+    for (const [file, jobMin] of [
+      ["build-and-deploy.yml", 40],
+      ["promote-production.yml", 40],
+    ] as const) {
+      const text = readFileSync(resolve(root, ".github/workflows", file), "utf8");
+      const verify = text.slice(text.indexOf("Verificar versão em execução"));
+      const stepMin = Number(/timeout-minutes:\s*(\d+)/.exec(verify)![1]);
+      expect(stepMin * 60).toBeGreaterThanOrEqual(need + 60);
+      const jobs = [...text.matchAll(/^ {4}timeout-minutes:\s*(\d+)/gm)].map((m) => Number(m[1]));
+      expect(Math.max(...jobs)).toBeGreaterThanOrEqual(jobMin);
+      // redeploy (15) + verificação + folga cabem no job
+      expect(Math.max(...jobs)).toBeGreaterThanOrEqual(15 + stepMin + 5);
+    }
+  });
+
+  it("o redeploy vem ANTES da verificação (a verificação nunca atrasa o rollback em si)", () => {
+    for (const [file, redeploy] of [
+      ["build-and-deploy.yml", "Trigger Easypanel redeploy (DEV)"],
+      ["promote-production.yml", "Trigger Easypanel redeploy (PRODUÇÃO)"],
+    ] as const) {
+      const text = readFileSync(resolve(root, ".github/workflows", file), "utf8");
+      expect(text.indexOf(redeploy)).toBeGreaterThan(-1);
+      expect(text.indexOf(redeploy)).toBeLessThan(text.indexOf("Verificar versão em execução"));
+    }
+  });
+});
+
+describe.skipIf(!hasBash || !hasJq)("verify-fleet.sh: simulação com janela de 210 s", () => {
+  it("loop que começa JUNTO com a publicação (200 s, 0 s) nunca confirma", async () => {
+    const r = await simulate("sim-loop-200-0", loop(200, 0));
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("Publicação NÃO confirmada");
+  });
+
+  it("limite medido: loop de até 240 s que começa na publicação é pego; 250 s passa (limite conhecido)", async () => {
+    const pego = await simulate("sim-loop-240", loop(240, 0));
+    expect(pego.status).toBe(1);
+    const passa = await simulate("sim-loop-250", loop(250, 0));
+    // a 1ª instância fica 250 s no ar: a 2ª consulta OK (t=240) ainda vê a mesma
+    expect(passa.status).toBe(0);
+    expect(passa.confirmedAt).toBe(240);
+  });
+
+  it("2 réplicas saudáveis (as duas trocadas): confirma", async () => {
+    const boots: Boot[] = [
+      { id: "velhaA", sha: "2b5f61d2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", bootAt: -3600, endAt: 20, graceful: true },
+      { id: "velhaB", sha: "2b5f61d2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", bootAt: -3600, endAt: 40, graceful: true },
+      { id: "novaA", sha: SHA, bootAt: 15 },
+      { id: "novaB", sha: SHA, bootAt: 35 },
+    ];
+    const r = await simulate("sim-2rep", boots, 2);
+    expect(r.status).toBe(0);
+    // novaB assenta em t=65 (batida em 65), 1ª consulta OK em t=75 (grade de 15 s); +210
+    expect(r.confirmedAt).toBe(285);
+  });
+
+  it("migração longa da API: o serviço só sobe em t=300 e ainda confirma dentro do prazo", async () => {
+    const boots: Boot[] = [
+      { id: "velha", sha: "2b5f61d2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", bootAt: -3600, endAt: 20, graceful: true },
+      { id: "nova", sha: SHA, bootAt: 300 },
+    ];
+    const r = await simulate("sim-migracao", boots);
+    expect(r.status).toBe(0);
+    // assenta em t=330, 1ª consulta OK em t=330; +210
+    expect(r.confirmedAt).toBe(540);
+    expect(r.confirmedAt).toBeLessThanOrEqual(810);
   });
 });

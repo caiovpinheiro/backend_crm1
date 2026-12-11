@@ -239,6 +239,74 @@ describe("leitura", () => {
     expect(redis.index.size).toBe(0);
   });
 
+  it("encerramento espera o desfazer da batida em voo ANTES de desconectar", async () => {
+    const events: string[] = [];
+    class SlowRedis extends FakeRedis {
+      status = "ready";
+      release: (() => void) | null = null;
+      disconnected = false;
+      async set(key: string, value: string, mode: "EX", ttl: number) {
+        await new Promise<void>((res) => {
+          this.release = res;
+        });
+        return super.set(key, value, mode, ttl);
+      }
+      async zadd(k: string, score: number, member: string) {
+        // a batida ainda escreve no índice depois que o encerramento começou
+        await new Promise((res) => setTimeout(res, 100));
+        return super.zadd(k, score, member);
+      }
+      async del(key: string) {
+        // desfaz lento: o disconnect não pode passar na frente
+        await new Promise((res) => setTimeout(res, 50));
+        if (this.disconnected) throw new Error("conexão fechada");
+        events.push("del");
+        return super.del(key);
+      }
+      async zrem(k: string, member: string) {
+        await new Promise((res) => setTimeout(res, 50));
+        if (this.disconnected) throw new Error("conexão fechada");
+        events.push("zrem");
+        return super.zrem(k, member);
+      }
+      disconnect() {
+        events.push("disconnect");
+        this.disconnected = true;
+      }
+    }
+    const redis = new SlowRedis();
+    startRuntimeHeartbeat({ appMode: "api", redis, ownsRedis: true, env: { GIT_SHA: SHA } });
+    await vi.advanceTimersByTimeAsync(1); // batida parada dentro do SET
+    const stopping = stopRuntimeHeartbeat();
+    redis.release?.();
+    await vi.advanceTimersByTimeAsync(500);
+    await stopping;
+    expect(redis.store.size).toBe(0);
+    expect(redis.index.size).toBe(0);
+    expect(events[events.length - 1]).toBe("disconnect");
+    expect(events.filter((e) => e !== "disconnect").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("batida em voo travada não segura o encerramento além do teto", async () => {
+    class StuckRedis extends FakeRedis {
+      status = "ready";
+      disconnected = false;
+      async set(): Promise<string> {
+        return new Promise(() => {});
+      }
+      disconnect() {
+        this.disconnected = true;
+      }
+    }
+    const redis = new StuckRedis();
+    startRuntimeHeartbeat({ appMode: "api", redis, ownsRedis: true, env: { GIT_SHA: SHA } });
+    await vi.advanceTimersByTimeAsync(1);
+    const stopping = stopRuntimeHeartbeat();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await stopping;
+    expect(redis.disconnected).toBe(true);
+  });
+
   it("normalizeGitSha rejeita unknown e lixo", () => {
     expect(normalizeGitSha("unknown")).toBeNull();
     expect(normalizeGitSha("")).toBeNull();
