@@ -268,7 +268,7 @@ describe("texto dos turnos da IA (ai_simple_turn_text)", () => {
     // O conjunto padrão não muda.
     delete process.env.DB_RETENTION_AI_TURN_TEXT_DAYS;
     expect(retentionTargets().map((t) => t.key)).toEqual([
-      "meta_webhook_events", "ai_agent_runs", "ai_inbound_skips", "conversation_coverage_episodes", "deal_conversation_outcomes", "automation_logs", "distribution_logs",
+      "meta_webhook_events", "ai_agent_runs", "ai_inbound_skips", "conversation_coverage_episodes", "deal_conversation_outcomes", "conversation_csat", "automation_logs", "distribution_logs",
     ]);
   });
 

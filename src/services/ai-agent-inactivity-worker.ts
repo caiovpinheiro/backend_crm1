@@ -134,6 +134,16 @@ async function tickRest(now: Date): Promise<void> {
       );
   }
 
+  // Pesquisa de satisfação (CSAT): desligada por padrão (chave de org
+  // `csat.config` ausente). Sem org ligada, a passada faz UMA leitura e sai.
+  if (process.env.CSAT_WORKER !== "0") {
+    await import("@/services/csat/worker")
+      .then(({ processCsat }) => processCsat(now))
+      .catch((err) =>
+        log.warn({ err: err instanceof Error ? err.message : err }, "[ai-inactivity] csat falhou"),
+      );
+  }
+
   try {
     const queued = await enqueueDistributionStuckInbound({
       apply: true,

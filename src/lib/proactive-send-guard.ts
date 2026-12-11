@@ -57,6 +57,7 @@ export type ProactiveOrigin =
   | "group_send" // G1a
   | "campaign" // C1
   | "scheduled_message" // D1
+  | "csat" // pesquisa de satisfação no encerramento (desligada por padrão)
   | "missed_call_offer" // D2
   | "api_external" // F3
   | "email_rule_forward" // regra de caixa de e-mail que encaminha a terceiro (fora das 21)

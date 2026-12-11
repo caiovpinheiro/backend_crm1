@@ -211,6 +211,7 @@ model Organization {
   aiSimpleTurnLogs         AISimpleTurnLog[]
   coverageEpisodes         ConversationCoverageEpisode[]
   dealConversationOutcomes DealConversationOutcome[]
+  conversationCsats        ConversationCsat[]
 
   @@index([status])
   @@map("organizations")
@@ -1316,6 +1317,7 @@ model Contact {
   updatedAt DateTime @updatedAt
 
   dealConversationOutcomes DealConversationOutcome[]
+  conversationCsats        ConversationCsat[]
 
   @@unique([organizationId, number])
   @@unique([organizationId, externalId])
@@ -3316,6 +3318,7 @@ model Conversation {
   webchatRefs            WebchatConversationRef[]
   coverageEpisodes       ConversationCoverageEpisode[]
   dealOutcomes           DealConversationOutcome[]
+  csats                  ConversationCsat[]
 
   whatsappCallConsentStatus    WhatsappCallConsentStatus @default(NONE)
   whatsappCallConsentUpdatedAt DateTime?
@@ -7668,6 +7671,51 @@ model ConversationCoverageEpisode {
   @@index([organizationId, createdAt])
   @@index([createdAt])
   @@map("conversation_coverage_episodes")
+}
+
+/// Pesquisa de satisfação (CSAT) igual para IA e pessoa: uma linha por conversa
+/// encerrada e sorteada (o pedido e seu desfecho). SÓ ids, códigos, nota 1 a 5 e
+/// horários; nenhum texto de cliente. Chave de org `csat.config` ausente = desligado.
+model ConversationCsat {
+  id              String       @id @default(cuid())
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  conversationId  String
+  conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  contactId       String
+  contact         Contact      @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  channelId       String?
+  departmentId    String?
+  tabulationId    String?
+  themeId         String?
+  closedAt        DateTime
+  /// user | ai | idle | automation | unknown.
+  closedBySource  String?
+  /// ia | ia_pessoa | pessoa_ia | pessoa.
+  attendedBy      String
+  aiAgentId       String?
+  humanUserId     String?
+  hadHandoff      Boolean      @default(false)
+  sampleBucket    Int          @db.SmallInt
+  sampleRate      Float        @db.Real
+  questionVersion Int
+  /// sent | answered | expired | failed | opted_out | skipped_optout | skipped_frequency |
+  /// skipped_window | skipped_proactive_stop | cancelled_reopened.
+  status          String
+  /// Mensagem da pesquisa (para tirar dos placares de saída).
+  messageId       String?
+  sentAt          DateTime?
+  score           Int?         @db.SmallInt
+  answeredAt      DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@unique([conversationId], map: "conversation_csat_conversation_uq")
+  @@index([organizationId, contactId, sentAt], map: "conversation_csat_contact_sent_idx")
+  @@index([contactId, status, sentAt], map: "conversation_csat_pending_idx")
+  @@index([organizationId, closedAt], map: "conversation_csat_org_closed_idx")
+  @@index([createdAt], map: "conversation_csat_createdAt_idx")
+  @@map("conversation_csat")
 }
 
 /// Desfecho do negócio ligado à conversa (atribuição, telemetria). Uma linha por

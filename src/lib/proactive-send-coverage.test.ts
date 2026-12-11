@@ -35,6 +35,7 @@ const MATRIX: Record<string, Entry> = {
   "src/services/automation-executor.ts": { klass: "protegida", calls: 17, origem: "B1 fora de mensagem recebida, manual, retomada por tempo; B2; B3; G1a (por passo)" },
   "src/workers/campaigns-worker.ts": { klass: "protegida", calls: 2, origem: "C1 campanha" },
   "src/services/scheduled-messages-worker.ts": { klass: "protegida", calls: 2, origem: "D1 mensagem agendada por pessoa" },
+  "src/services/csat/worker.ts": { klass: "protegida", calls: 1, origem: "H1 pesquisa de satisfação no encerramento (checkProactiveSend + escopo csat; desligada por padrão)" },
   "src/services/missed-call-schedule-offer.ts": { klass: "protegida", calls: 1, origem: "D2 oferta após chamada perdida" },
   "src/app/api/deals/[id]/messages/route.ts": { klass: "protegida", calls: 4, origem: "F3 envio por API externa (token Bearer)" },
   "src/services/meta-whatsapp-calls-webhook.ts": { klass: "delega", calls: 1, origem: "D2 → missed-call-schedule-offer.ts" },
