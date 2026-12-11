@@ -470,6 +470,10 @@ const RE_CLITIC = /^(?:te|lhe|voc[eê])$/u;
 const RE_SKIP = /^(?:te|lhe|voc[eê]|j[áa]|agora|logo|ainda|s[óo]|apenas|tamb[ée]m|primeiro|rapidinho|precisar|estar)$/u;
 const RE_LEAD = /^(?:te|lhe|voc[eê]|j[áa]|agora|logo|ainda|s[óo]|apenas|tamb[ée]m|ent[ãa]o|eu)$/u;
 const RE_TRANSFER = /^(?:transferir|transferindo|transferi|transfiro)$/u;
+/** Verbos de transferir: só com eles "te/você" + "para você falar com X" ainda aponta X como destino. */
+const RE_MOVE = /^(?:transfer|encaminh|pass|direcion|conect|lev)/u;
+/** Depois de "vai te chamar / entrar em contato com você": a oração termina ou só vem tempo curto / canal atual. */
+const RE_VAI_TAIL = /^(?:(?:em breve|em instantes|em alguns minutos|j[áa]|agora|aqui|por aqui|neste chat|por este canal)(?:\s+|$))*$/u;
 /** "Para" + infinitivo ou "você" é oração de finalidade ("para falar com…", "pra você falar…"), não destino. */
 const RE_PURPOSE = /^(?:voc[eê]|\p{L}{1,}(?:ar|er|ir))$/u;
 /** Depois de "e": novo sujeito ou novo verbo, a oração do alvo acabou. */
@@ -513,6 +517,8 @@ function handoffTargetNear(words: string[], from: number, verb: string): boolean
   for (let i = from, gap = 0; i < words.length && gap <= 5; i++, gap++) {
     const w = words[i]!;
     if (HANDOFF_BLOCK.test(w)) return false;
+    // "é só falar com…", "agora é só combinar com…": a oração do compromisso acabou.
+    if (w === "é" && words[i + 1] === "só") return false;
     // "e você fala…", "e vai…": outra oração, o alvo dela não é destino deste verbo.
     if (w === "e" && RE_NEW_CLAUSE.test(words[i + 1] ?? "")) return false;
     // "que" só liga o alvo depois de pedir/solicitar ("solicitar que a equipe…").
@@ -527,6 +533,11 @@ function handoffTargetNear(words: string[], from: number, verb: string): boolean
         // Oração de finalidade: só encerra a busca com objeto não clítico entre o verbo e o "para" ("passar o contato para você falar…").
         // Só te/você ("te transferir para você falar com um atendente"): a busca segue até "com <alvo>".
         const objBetween = words.slice(from, i).some((x) => !RE_SKIP.test(x));
+        // Objeto só te/você + verbo que não transfere ("te avisar para você falar com…"): o alvo é de outra oração.
+        if (!objBetween && !RE_MOVE.test(verb) && !RE_ASK.test(verb)) {
+          const nx = words[i + 1] ?? "";
+          if (nx === "que" || (RE_PURPOSE.test(nx) && !(RE_CLITIC.test(nx) && /^(?:com|ao|aos|à)$/u.test(words[i + 2] ?? "")))) return false;
+        }
         if (!objBetween && words[i + 1] === "que") { purposeQue = i + 1; continue; }
         if (objBetween && RE_PURPOSE.test(words[i + 1] ?? "")) return false;
       }
@@ -545,7 +556,11 @@ function transferAlone(words: string[], from: number): boolean {
   return rest === "" || /^(?:(?:s[óo]|apenas|agora|j[áa]|mesmo|imediatamente|rapidinho|em breve|em instantes|um (?:instante|momento|minutinho))(?:\s+|$))+$/u.test(rest) || /^(?:seu|sua) (?:atendimento|caso|conversa|chamado)(?![\p{L}])/u.test(rest);
 }
 
-function verbCommits(words: string[], idx: number): boolean {
+function verbCommits(words: string[], idx: number, stops: boolean[] = []): boolean {
+  // A vírgula depois do verbo encerra a oração do compromisso ("Já te enviei, é só falar com…").
+  let cut = idx;
+  while (cut < words.length - 1 && !stops[cut]) cut++;
+  words = words.slice(0, cut + 1);
   const verb = words[idx] ?? "";
   return handoffTargetNear(words, idx + 1, verb) || (RE_TRANSFER.test(verb) && transferAlone(words, idx + 1));
 }
@@ -561,6 +576,7 @@ function handoffClauses(sentence: string): string[] {
 function clausePromisesHandoff(clause: string): boolean {
   const raw = clause.split(/\s+/);
   const lower = raw.map((w) => w.toLowerCase().replace(/[,()"“”]/g, ""));
+  const stops = raw.map((w) => /,$/.test(w));
   if (/^(?:se|caso)$/iu.test(lower[0] ?? "")) return false;
   // "Não" anula só quando cola no verbo ("não vou", "não te passei"); "Não se preocupe, vou…" e "Não encontrei isso, vou…" não anulam.
   const negBefore = (i: number) => {
@@ -591,32 +607,39 @@ function clausePromisesHandoff(clause: string): boolean {
       if (negBefore(i)) continue;
       const cands = [skipAux(i + 1)];
       for (let k = i + 1; k < lower.length; k++) if (lower[k] === "e") cands.push(skipAux(k + 1));
-      if (cands.some((c) => RE_VERB.test(lower[c] ?? "") && !negBefore(c) && verbCommits(lower, c))) return true;
+      if (cands.some((c) => RE_VERB.test(lower[c] ?? "") && !negBefore(c) && verbCommits(lower, c, stops))) return true;
       continue;
     }
     // "Um atendente vai te chamar": a própria equipe diz que vai procurar o cliente
     // Idem "vai entrar em contato com você", "vai falar com você", "vai te responder", "vai retornar".
-    if (/^(?:vai|v[ãa]o)$/u.test(w) && i > 0 && (
-      (RE_CLITIC.test(lower[i + 1] ?? "") && /^(?:chamar|atender|contatar|ligar|procurar|responder|retornar)$/u.test(lower[i + 2] ?? "")) ||
-      (lower[i + 1] === "entrar" && lower[i + 2] === "em" && lower[i + 3] === "contato" && lower[i + 4] === "com" && RE_CLITIC.test(lower[i + 5] ?? "")) ||
-      (lower[i + 1] === "falar" && lower[i + 2] === "com" && RE_CLITIC.test(lower[i + 3] ?? "")) ||
-      (lower[i + 1] === "retornar" && (i + 2 >= lower.length || /^(?:para|pra|com)$/u.test(lower[i + 2]!) && RE_CLITIC.test(lower[i + 3] ?? "")))
-    )) {
-      let k = i - 1;
-      if (isTarget(lower, k) && !negBefore(i) && lower.slice(0, k).every((x) => RE_DET.test(x))) return true;
+    if (/^(?:vai|v[ãa]o)$/u.test(w) && i > 0) {
+      const withYou = (x: string | undefined) => RE_CLITIC.test(x ?? "") || x === "contigo";
+      let end = -1;
+      if (RE_CLITIC.test(lower[i + 1] ?? "") && /^(?:chamar|atender|contatar|ligar|procurar|responder|retornar)$/u.test(lower[i + 2] ?? "")) end = i + 3;
+      else if (lower[i + 1] === "entrar" && lower[i + 2] === "em" && lower[i + 3] === "contato" && lower[i + 4] === "com" && withYou(lower[i + 5])) end = i + 6;
+      else if (lower[i + 1] === "falar" && lower[i + 2] === "com" && withYou(lower[i + 3])) end = i + 4;
+      else if (lower[i + 1] === "retornar") {
+        if (i + 2 >= lower.length) end = i + 2;
+        else if (/^(?:para|pra|com)$/u.test(lower[i + 2]!) && withYou(lower[i + 3])) end = i + 4;
+      }
+      // Só vale se a oração termina ali (ou vem só "em breve", "agora", "neste chat"…): canal externo, prazo, condição ou objeto bloqueiam.
+      if (end >= 0 && RE_VAI_TAIL.test(lower.slice(end).join(" "))) {
+        const k = i - 1;
+        if (isTarget(lower, k) && !negBefore(i) && lower.slice(0, k).every((x) => RE_DET.test(x))) return true;
+      }
       continue;
     }
     // estou/estamos + gerúndio
     if (/^(?:estou|estamos)$/u.test(w)) {
       if (negBefore(i)) continue;
       const j = skipAux(i + 1);
-      if (RE_GERUND.test(lower[j] ?? "") && verbCommits(lower, j)) return true;
+      if (RE_GERUND.test(lower[j] ?? "") && verbCommits(lower, j, stops)) return true;
       continue;
     }
     // passado: "acionei a equipe", "já te passei pra equipe"
-    if (RE_PAST.test(w) && !negBefore(i) && verbCommits(lower, i)) return true;
+    if (RE_PAST.test(w) && !negBefore(i) && verbCommits(lower, i, stops)) return true;
     // presente da 1ª pessoa no começo da oração: "Te encaminho para a equipe", "já aciono o time"
-    if (RE_PRESENT.test(w) && lower.slice(0, i).every((x) => RE_LEAD.test(x)) && verbCommits(lower, i)) return true;
+    if (RE_PRESENT.test(w) && lower.slice(0, i).every((x) => RE_LEAD.test(x)) && verbCommits(lower, i, stops)) return true;
   }
   return false;
 }

@@ -252,6 +252,37 @@ describe("reescrita: só a promessa do próprio agente transfere", () => {
     ["Um atendente vai te responder em instantes.", true],
   ];
   it.each(tabela3)("tabela PR 410 R2: %s -> %s", (t, esperado) => { expect(agentPromisesHandoff(t), t).toBe(esperado); });
+  // Revisão do PR #410 R3: "vai + contato" só aceita com oração terminando; "te/você" + finalidade só em verbos de transferir; vírgula e "é só" encerram.
+  const tabela4: Array<[string, boolean]> = [
+    ["A secretaria vai entrar em contato com você após a confirmação do pagamento.", false],
+    ["A secretaria vai te responder por e-mail em até 2 dias úteis.", false],
+    ["O tutor vai te responder pelo AVA em até 48 horas.", false],
+    ["Os tutores vão te responder no AVA.", false],
+    ["O financeiro vai te retornar o valor em até 7 dias úteis.", false],
+    ["A coordenação vai entrar em contato com você por e-mail para agendar a prova.", false],
+    ["A equipe vai entrar em contato com você quando a turma fechar.", false],
+    ["O consultor vai entrar em contato com você no dia da matrícula.", false],
+    ["O tutor vai falar com você na primeira aula.", false],
+    ["O suporte vai te responder pelo e-mail cadastrado.", false],
+    ["A secretaria vai te chamar por e-mail quando o diploma ficar pronto.", false],
+    ["Vou te avisar para você falar com a secretaria.", false],
+    ["Vou falar pra você conversar com a secretaria sobre isso.", false],
+    ["Vou te enviar agora pra você conferir com a secretaria.", false],
+    ["Vou confirmar pra você poder falar com o financeiro.", false],
+    ["Vou te enviar pra que você confirme com o financeiro.", false],
+    ["Vou te mandar pra você mostrar ao consultor.", false],
+    ["Já te enviei, é só falar com a secretaria.", false],
+    ["Já te passei, agora é só combinar com o consultor.", false],
+    ["Um atendente vai entrar em contato com você.", true],
+    ["Nossa equipe vai entrar em contato com você em breve.", true],
+    ["Um consultor vai falar com você em instantes.", true],
+    ["Um atendente vai te responder em instantes.", true],
+    ["Um atendente vai te chamar em instantes.", true],
+    ["Vou te transferir para você falar com um atendente.", true],
+    ["Vou te encaminhar para que você fale com a equipe.", true],
+    ["Vou te passar pra falar com um consultor.", true],
+  ];
+  it.each(tabela4)("tabela PR 410 R3: %s -> %s", (t, esperado) => { expect(agentPromisesHandoff(t), t).toBe(esperado); });
   it("repassar só conta com pessoa ou setor", () => {
     expect(announcesTransfer("Vou repassar as informações do curso.")).toBe(false);
     expect(announcesTransfer("Vou repassar para a secretaria.")).toBe(true);
