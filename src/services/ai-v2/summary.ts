@@ -17,7 +17,9 @@ import { getLogger } from "@/lib/logger";
 import type { V2AgentConfig, V2SummaryConfig, V2SummaryVerbosity } from "@/lib/ai-v2/types";
 import { getAgentChatKey, tryGetAgentApiKey } from "@/services/ai/agent-key";
 import { generateWithTools } from "@/services/ai/provider";
+import { isMediaPlaceholderText } from "@/lib/ai-agents/media-placeholder";
 import { maskSensitive } from "./sensitive";
+import { getMediaTexts, mediaTextLine, understoodKindOf } from "./media-understanding";
 import { traceStep } from "./trace";
 import { noteAuxFailure } from "./turn-error";
 import { noteMessageRowChange } from "@/lib/cache/message-versions";
@@ -33,6 +35,10 @@ const V2_RESET_MARKER_TYPE = "ai_v2_reset";
 const PRIOR_SUMMARY_MAX_AGE_DAYS = 30;
 const TRANSCRIPT_MESSAGES = 40;
 const TRANSCRIPT_CLIP = 400;
+/** Áudio transcrito pode ser longo e a correção costuma vir no fim: corta mais tarde. */
+const TRANSCRIPT_AUDIO_CLIP = 1200;
+/** Áudio sem transcrição guardada: o resumo diz que o conteúdo não é conhecido. */
+export const AUDIO_NO_TRANSCRIPT_LINE = "[Áudio] (sem transcrição disponível)";
 
 export type V2SummaryMoment = "close" | "transfer" | "turn";
 
@@ -161,7 +167,7 @@ export function fallbackSummaryItems(transcript: TranscriptLine[], outcome: stri
   };
 }
 
-async function loadTranscript(conversationId: string): Promise<TranscriptLine[]> {
+async function loadTranscript(conversationId: string, organizationId?: string): Promise<TranscriptLine[]> {
   const rows = await prisma.message.findMany({
     where: {
       conversationId,
@@ -171,16 +177,27 @@ async function loadTranscript(conversationId: string): Promise<TranscriptLine[]>
     },
     orderBy: { createdAt: "desc" },
     take: TRANSCRIPT_MESSAGES,
-    select: { direction: true, content: true, createdAt: true, authorType: true },
+    select: { id: true, organizationId: true, direction: true, content: true, createdAt: true, authorType: true, messageType: true },
   });
+  // Áudio do cliente: a transcrição que o turno já usou (guardada por organização)
+  // entra no lugar do marcador. Só da organização da conversa; sem consulta nova ao modelo.
+  const org = organizationId ?? rows[0]?.organizationId;
+  const audioIds = org
+    ? rows.filter((r) => r.direction === "in" && r.organizationId === org && understoodKindOf(r.messageType) === "audio").map((r) => r.id)
+    : [];
+  const transcripts = audioIds.length > 0 && org ? await getMediaTexts(org, audioIds) : new Map<string, string>();
   return rows
     .reverse()
-    .filter((r) => (r.content ?? "").trim())
-    .map((r) => ({
-      role: r.direction === "in" ? "cliente" : r.authorType === "human" ? "equipe" : "agente",
-      at: r.createdAt,
-      text: clip(r.content ?? "", TRANSCRIPT_CLIP),
-    }));
+    .map((r) => {
+      const role: TranscriptLine["role"] = r.direction === "in" ? "cliente" : r.authorType === "human" ? "equipe" : "agente";
+      if (role === "cliente" && understoodKindOf(r.messageType) === "audio" && org && r.organizationId === org) {
+        const spoken = transcripts.get(r.id);
+        if (spoken) return { role, at: r.createdAt, text: clip(mediaTextLine("audio", spoken), TRANSCRIPT_AUDIO_CLIP) };
+        if (!(r.content ?? "").trim() || isMediaPlaceholderText(r.content)) return { role, at: r.createdAt, text: AUDIO_NO_TRANSCRIPT_LINE };
+      }
+      return { role, at: r.createdAt, text: clip(r.content ?? "", TRANSCRIPT_CLIP) };
+    })
+    .filter((l) => l.text.trim());
 }
 
 function hhmm(d: Date): string {
@@ -220,6 +237,7 @@ export function summaryPrompt(verbosity: V2SummaryVerbosity, outcome: string): s
     "Itens: motivo (por que o cliente procurou), feito (o que foi informado ou feito), pendencia (o que ficou em aberto: pergunta sem resposta, dado prometido, procedimento a confirmar; \"Nenhuma\" se não houver), resultado (use exatamente o texto informado), proximo (o que quem assumir deve fazer; \"—\" se nada).",
     `Resultado deste atendimento: ${outcome}`,
     size,
+    "Linhas do cliente com \"[Áudio do cliente, transcrito]\" são o que ele disse por áudio; \"[Áudio] (sem transcrição disponível)\" é áudio de conteúdo desconhecido (diga isso, não deduza). Se o cliente corrigiu algo depois, vale a correção mais recente.",
     "Não invente fatos: só o que está no histórico. Documento, senha e cartão nunca entram no resumo.",
     'Responda APENAS um JSON: {"motivo":"...","feito":"...","pendencia":"...","resultado":"...","proximo":"...","dados":["..."],"marcos":["..."]}',
   ].join("\n\n");
@@ -291,7 +309,7 @@ export async function writeV2Summary(args: {
   const cfg = summaryEnabled(args.config);
   if (!cfg) return null;
   try {
-    const transcript = await loadTranscript(args.conversationId);
+    const transcript = await loadTranscript(args.conversationId, args.organizationId);
     if (transcript.length === 0) return null;
     const outcome = outcomeLabel(args.moment, args.reason);
     const { items, source } = await generateSummaryItems({
