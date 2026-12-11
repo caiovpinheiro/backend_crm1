@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => {
   return {
     logger,
     empty: () => ({}),
+    stamp: { value: "1" },
     enqueue: vi.fn(async () => "job-1"),
     processMessaging: vi.fn(async () => {}),
     withSystemContext: vi.fn(async (_org: string, fn: () => unknown) => fn()),
@@ -52,6 +53,7 @@ vi.mock("@/lib/cache", () => ({ cache: { wrap: async (_k: string, _t: number, fn
 vi.mock("@/lib/cache/keys", () => ({
   metaWebhookPhoneKey: (p: string) => `k:${p}`,
   metaWebhookSecretsKey: async () => "k:secrets",
+  channelAnyOrgStamp: async () => mocks.stamp.value,
   wrapChannelLookup: async (_k: string, _t: number, fn: () => unknown) => fn(),
 }));
 vi.mock("@/lib/conversation-inbound", mocks.empty);
@@ -119,9 +121,15 @@ function owners(map: Record<string, string[]>) {
   });
 }
 
+const phoneOwnerQueries = () =>
+  mocks.prismaBase.channel.findMany.mock.calls.filter(
+    (c) => (c[0] as { where: { type?: string; organizationId?: string } }).where.type === "WHATSAPP",
+  ).length;
+
 beforeEach(() => {
   vi.clearAllMocks();
   resetPhoneOwnerCacheForTests();
+  mocks.stamp.value = "1";
   mocks.prismaBase.metaWebhookEvent.create.mockResolvedValue({ id: "evt-new" });
   mocks.prismaBase.channel.findFirst.mockResolvedValue(null);
 });
@@ -184,16 +192,41 @@ describe("handleMetaWebhookPost com escopo — numero de outra org", () => {
     const res = await handleMetaWebhookPost(post([{ id: "w", changes: [change("pn-b")] }], "http://x/api/webhooks/meta"));
     expect(res).toEqual({ status: "accepted" });
     expect(mocks.enqueue).toHaveBeenCalledWith({ metaWebhookEventId: "evt-new", organizationId: "org-b" });
+    expect(phoneOwnerQueries()).toBe(0);
+  });
+
+  it("sem slug, lote misto A+B: corpo gravado mantem as duas entries", async () => {
+    mocks.prismaBase.channel.findFirst.mockResolvedValue({
+      organizationId: "org-a",
+      organization: { slug: "a" },
+    });
+    owners({ "pn-a": ["org-a"], "pn-b": ["org-b"] });
+    await handleMetaWebhookPost(
+      post([
+        { id: "w1", changes: [change("pn-a")] },
+        { id: "w2", changes: [change("pn-b")] },
+      ], "http://x/api/webhooks/meta"),
+    );
+    const data = (mocks.prismaBase.metaWebhookEvent.create.mock.calls[0] as unknown as [{ data: { rawBody: { entry: unknown[] } } }])[0].data;
+    expect(data.rawBody.entry).toHaveLength(2);
+    expect(phoneOwnerQueries()).toBe(0);
+  });
+
+  it("numero que trocou de org (B -> A): carimbo mudou, nao usa dono antigo do cache", async () => {
+    owners({ "pn-x": ["org-b"] });
+    const r1 = (await handleMetaWebhookPost(post([{ id: "w", changes: [change("pn-x")] }]), ORG_A)) as unknown as { status: string };
+    expect(r1).toEqual({ status: "ignored_foreign_phone" });
+    owners({ "pn-x": ["org-a"] });
+    mocks.stamp.value = "2";
+    const r2 = await handleMetaWebhookPost(post([{ id: "w", changes: [change("pn-x")] }]), ORG_A);
+    expect(r2).toEqual({ status: "accepted" });
+    expect(mocks.enqueue).toHaveBeenCalledTimes(1);
   });
 
   it("cache curto: segundo POST do mesmo numero nao consulta o dono de novo", async () => {
     owners({ "pn-b": ["org-b"] });
-    const phoneQueries = () =>
-      mocks.prismaBase.channel.findMany.mock.calls.filter(
-        (c) => (c[0] as { where: { type?: string; organizationId?: string } }).where.type === "WHATSAPP",
-      ).length;
     await handleMetaWebhookPost(post([{ id: "w", changes: [change("pn-b")] }]), ORG_A);
     await handleMetaWebhookPost(post([{ id: "w", changes: [change("pn-b")] }]), ORG_A);
-    expect(phoneQueries()).toBe(1);
+    expect(phoneOwnerQueries()).toBe(1);
   });
 });

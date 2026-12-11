@@ -26,6 +26,7 @@ import { cache } from "@/lib/cache";
 import {
   metaWebhookPhoneKey,
   metaWebhookSecretsKey,
+  channelAnyOrgStamp,
   wrapChannelLookup,
 } from "@/lib/cache/keys";
 import { touchInbound, warnTouchInboundFailed } from "@/lib/conversation-inbound";
@@ -2640,7 +2641,7 @@ export async function handleMetaWebhookPost(
   // Quando ha scope explicito na URL (/api/webhooks/meta/<slug>), usa direto.
   if (scope) {
     return withSystemContext(scope.organizationId, () =>
-      executePostBody(request, scope),
+      executePostBody(request, scope, true),
     );
   }
 
@@ -2823,7 +2824,10 @@ async function findMessagingChannelForEntryId(
 // OUTRA org. Número sem dono conhecido segue como antes.
 const PHONE_OWNER_TTL_MS = 30_000;
 const PHONE_OWNER_CACHE_MAX = 2_000;
-const phoneOwnerCache = new Map<string, { orgs: string[]; exp: number }>();
+// Cada entrada leva o carimbo `channel:_all` (sobe a cada escrita de canal,
+// ver `invalidateChannelLookups`): se um número troca de org ou de
+// phoneNumberId, a entrada deixa de valer na hora, sem esperar o TTL.
+const phoneOwnerCache = new Map<string, { orgs: string[]; exp: number; stamp: string }>();
 
 /** Só para testes. */
 export function resetPhoneOwnerCacheForTests(): void {
@@ -2832,11 +2836,13 @@ export function resetPhoneOwnerCacheForTests(): void {
 
 async function loadPhoneOwners(phoneIds: string[]): Promise<Map<string, string[]>> {
   const now = Date.now();
+  // Lido ANTES da consulta: canal alterado durante ela deixa a entrada vencida.
+  const stamp = await channelAnyOrgStamp();
   const out = new Map<string, string[]>();
   const missing: string[] = [];
   for (const pid of phoneIds) {
     const hit = phoneOwnerCache.get(pid);
-    if (hit && hit.exp > now) out.set(pid, hit.orgs);
+    if (hit && hit.exp > now && hit.stamp === stamp) out.set(pid, hit.orgs);
     else missing.push(pid);
   }
   if (missing.length === 0) return out;
@@ -2859,7 +2865,7 @@ async function loadPhoneOwners(phoneIds: string[]): Promise<Map<string, string[]
   if (phoneOwnerCache.size > PHONE_OWNER_CACHE_MAX) phoneOwnerCache.clear();
   for (const pid of missing) {
     const orgs = [...(found.get(pid) ?? [])];
-    phoneOwnerCache.set(pid, { orgs, exp: now + PHONE_OWNER_TTL_MS });
+    phoneOwnerCache.set(pid, { orgs, exp: now + PHONE_OWNER_TTL_MS, stamp });
     out.set(pid, orgs);
   }
   return out;
@@ -2929,6 +2935,9 @@ async function dropForeignPhoneChanges(
 async function executePostBody(
   request: Request,
   scope: WebhookScope | undefined,
+  // true so quando o escopo veio da URL (/<slug>). No caminho sem slug o escopo
+  // eh inferido do proprio payload e o filtro de numero de outra org nao roda.
+  scopeFromUrl = false,
 ): Promise<Response> {
   const rawBody = await request.text();
   const signature = request.headers.get("x-hub-signature-256");
@@ -2969,7 +2978,7 @@ async function executePostBody(
 
   // URL com escopo: ignora o que e de numero de outra org (sem gravar nem
   // enfileirar). Lote misto: segue so com a parte da org do escopo.
-  if (scope && str(body.object) === "whatsapp_business_account") {
+  if (scope && scopeFromUrl && str(body.object) === "whatsapp_business_account") {
     const r = await dropForeignPhoneChanges(body, scope);
     if (r.dropped > 0) {
       log.warn(
@@ -2982,7 +2991,8 @@ async function executePostBody(
     }
   }
 
-  // Auditoria: persistir TODOS os POSTs Meta com payload bruto integral.
+  // Auditoria: persistir os POSTs Meta com o payload bruto (em URL com escopo,
+  // lote misto ja chega sem as changes de numero de outra org).
   // Linkamos depois com automation_logs via context.data.metaWebhookEventId
   // para exibir o JSON original do webhook na UI da automação.
   const metaWebhookEventId = await createMetaWebhookEvent({
