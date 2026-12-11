@@ -18,7 +18,11 @@ export type TrimResult = { reply: string; removed: string[] };
 /** Começo de frase que é só cortesia (não conta como conteúdo). */
 const COURTESY = /^(?:oi|ol[aá]|bom dia|boa tarde|boa noite|tudo bem|obrigad|de nada|por nada|fico [àa] disposi|qualquer (?:d[úu]vida|coisa)|estou por aqui|[ée] s[óo] (?:me )?chamar|posso (?:te )?ajudar|precisa de (?:mais )?alguma coisa|se precisar|conte comigo|espero ter ajudado|disponha|entendi|entendo|perfeito|combinado|claro|certo)\b/i;
 /** Conector que fica órfão quando a frase anterior sai. */
-const ORPHAN_CONNECTOR = /^(?:al[ée]m disso|por isso|assim|dessa forma|desse modo|ou seja|tamb[ée]m|ent[ãa]o|por esse motivo|isso significa que|no entanto|mas|por[ée]m|e|sendo assim|nesse caso|com isso|depois(?: disso)?|em seguida|na sequ[êe]ncia|feito isso|ap[óo]s isso|por fim|por [úu]ltimo)[,:]?\s+/i;
+const ORPHAN_CONNECTOR = /^(?:al[ée]m disso|por isso|assim|dessa forma|desse modo|ou seja|tamb[ée]m|ent[ãa]o|por esse motivo|isso significa que|no entanto|mas|por[ée]m|e|sendo assim|nesse caso|com isso|depois(?: disso)?|em seguida|na sequ[êe]ncia|feito isso|ap[óo]s isso|por fim|por [úu]ltimo)[,:]\s+/i;
+/** Palavra final que mostra frase quebrada: conector, conjunção, preposição ou artigo sem o que viria depois. */
+const BROKEN_TAIL = /(?:^|[^\p{L}])(?:ent[ãa]o|assim|por isso|porque|pois|que|e|ou|mas|ou seja|de|da|do|das|dos|em|no|na|nos|nas|a|o|as|os|um|uma|ao|aos|[àa]s|para|pra|com|por|pelo|pela|pelos|pelas|sem|sobre|como|se|quando)$/iu;
+/** Conjunção repetida no lugar do trecho cortado ("…nota do ENEM e, e o pagamento"). */
+const DUPLICATE_CONJUNCTION = /(?<![\p{L}])(e|ou|mas)\s*,\s*\1(?![\p{L}])/iu;
 /** Resposta que começa no meio: condição ou continuação sem o que veio antes. */
 const CONTINUATION_START = /^(?:se|caso|depois|em seguida|ent[ãa]o|assim|tamb[ée]m|al[ée]m disso|por fim|agora|na sequ[êe]ncia|quando|feito isso|ap[óo]s|a[ií])\b/i;
 // Passo numerado: "1.", "1)", "1️⃣", "Passo 1:", marcador ou emoji de lista.
@@ -70,7 +74,7 @@ export function standaloneClause(clause: string): string {
 }
 
 /** Separa as partes da frase: vírgula ou travessão. */
-const PIECE_SEPARATOR = /,\s+|\s+[—–]\s+/;
+const PIECE_SEPARATOR = /[,;]\s+|\s+[—–]\s+/;
 
 /**
  * Condição/finalidade no fim do que sobrou ("entendo a frustração — se o
@@ -285,7 +289,7 @@ function removeSpan(unitText: string, flagged: string): string | null {
   const cutAtEnd = !/\p{L}/u.test(unitText.slice(end));
   // Marcação no começo da frase ("Se X, me diga…"): sobrava ", me diga…".
   if (cutAtStart) {
-    rest = rest.replace(/^[,;:.\s]+/, "").replace(ORPHAN_CONNECTOR, "");
+    rest = rest.replace(/^[,;:.\s]+/, "").replace(ORPHAN_CONNECTOR, "").replace(/^(?:e|mas|por[ée]m)\s+/i, "");
     // "…, e não consigo congelá-lo": o pronome apontava para o que saiu.
     if (/\p{L}-(?:l|n)?[oa]s?(?![\p{L}])|(?<![\p{L}])(?:n?isso|disso)(?![\p{L}])/iu.test(rest)) return null;
     rest = rest.charAt(0).toUpperCase() + rest.slice(1);
@@ -303,6 +307,9 @@ function removeSpan(unitText: string, flagged: string): string | null {
     if (!head) return null;
     rest = head;
   }
+  // Depois da limpeza a frase não pode terminar pendurada nem trazer conjunção
+  // órfã: é melhor tirar a frase inteira do que mandar frase quebrada.
+  if (BROKEN_TAIL.test(rest.replace(/[\s,;:.!?]+$/, "")) || DUPLICATE_CONJUNCTION.test(rest)) return null;
   if (wordCount(rest.replace(URL_RE, "link")) < 4 && !URL_RE.test(rest)) return null;
   if (!/[.!?]$/.test(rest) && /[.!?]$/.test(unitText.trim())) rest = `${rest}.`;
   return rest;

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { callV2LLM, buildV2ToolSet, knowledgePrefetchQuery, schedulingConfirmationSentences } from "../llm";
+import { callV2LLM, buildV2ToolSet, knowledgePrefetchQuery, schedulingConfirmationSentences, mentionsCompletedCourse, isAdvancedLevelConversation, isAdvancedLevelProduct } from "../llm";
 import { generateWithTools } from "@/services/ai/provider";
 import { runWithV2Trace } from "../trace";
 import { buildV2ProductCard } from "../product-card";
@@ -2213,7 +2213,7 @@ describe("conferência: frase mista e resposta de reserva sem linha crua do cart
       groundingCheck: "model",
       globalRules: [RULE],
       productPolicy: { enabled: true, sendCard: true },
-      vocabulary: { productIgnoreWords: [], productCategories: [], priceTerms: ["parcela"], conditionTerms: [], verifiableTerms: [], cardEquivalents: [], processSteps: [], offerTerms: [], offerNameIgnore: [] },
+      vocabulary: { productIgnoreWords: [], productCategories: [], priceTerms: ["parcela"], conditionTerms: [], verifiableTerms: [], cardEquivalents: [], processSteps: [], offerTerms: [], offerNameIgnore: [], advancedLevelTerms: [], completedMarkers: [] },
       ...o,
     } as Partial<V2AgentConfig>);
   const ctx = (c: V2AgentConfig) => ({ contact: null, deals: [], selectedDeal: null, fields: c.contextFields });
@@ -2343,7 +2343,7 @@ const CRUZEIRO_VOCAB: NonNullable<V2AgentConfig["vocabulary"]> = {
   cardEquivalents: [],
   processSteps: [],
   offerTerms: [],
-  offerNameIgnore: [],
+  offerNameIgnore: [], advancedLevelTerms: [], completedMarkers: [],
 };
 
 describe("cartão de categoria diferente da pedida (vocabulário do agente)", () => {
@@ -2579,5 +2579,103 @@ describe("código de erro do turno (ferramenta e base)", () => {
     expect(await out).toBe("llm_timeout");
     expect(resolveTurnErrorCode({ facts: { turnError: "kb_error", turnErrorTerminal: "llm_timeout" } })).toBe("llm_timeout");
     expect(resolveTurnErrorCode({ facts: { turnDegraded: "kb_error" } })).toBeNull();
+  });
+});
+
+describe("curso já concluído e conversa de pós: cartão e preço não vão do produto errado", () => {
+  const ADM = { id: "adm", name: "Administração", sku: null, type: "SERVICE", unit: "mês", price: 156.15, priceFormatted: "R$ 156,15", listPrice: 173.5, listPriceFormatted: "R$ 173,50", course: { level: "Graduação", degree: "Bacharelado" }, description: null, customFields: [] };
+  const ENG = { ...ADM, id: "eng", name: "Engenharia Civil" };
+  const POS = { ...ADM, id: "fin", name: "Finanças", course: { level: "Pós-Graduação", degree: "Pós" } };
+  const ADV = ["pós*", "pós-graduação", "mba", "especialização"];
+  const cfg = () => baseConfig({ productPolicy: { enabled: true, sendCard: true }, vocabulary: { advancedLevelTerms: ADV, completedMarkers: ["minha graduação é em", "tenho graduação em"] } } as unknown as Partial<V2AgentConfig>);
+  const ctx = (c: V2AgentConfig) => ({ contact: null, deals: [], selectedDeal: null, fields: c.contextFields });
+  const named = (list: Array<typeof ADM>) => async (a: { message: string }) => list.filter((p) => new RegExp(p.name.split(" ")[0].slice(0, 7), "i").test(a.message));
+  const sends = (r: Awaited<ReturnType<typeof callV2LLM>>) => r.output.actions.filter((a) => a.type === "send_product");
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (findV2ProductsNamedIn as ReturnType<typeof vi.fn>).mockImplementation(named([ADM, ENG]));
+    (buildV2ProductCard as ReturnType<typeof vi.fn>).mockImplementation(async () => ({ productId: "adm", name: "Administração", text: "🎓 Administração\n💰 R$ 156,15", image: null }));
+  });
+
+  it("funções puras: marcadores de curso concluído, conversa de pós e nível", () => {
+    const mk = ["minha graduação é em", "tenho graduação em"];
+    expect(mentionsCompletedCourse("quero pós em finanças, sou formada em administração", "Administração")).toBe(true);
+    expect(mentionsCompletedCourse("Sou formado em engenharia civil, pode?", "Engenharia Civil")).toBe(true);
+    expect(mentionsCompletedCourse("me formei em Administração em 2019", "Administração")).toBe(true);
+    expect(mentionsCompletedCourse("já fiz a administração", "Administração")).toBe(true);
+    expect(mentionsCompletedCourse("concluí administração", "Administração")).toBe(true);
+    expect(mentionsCompletedCourse("minha graduação é em administração", "Administração", mk)).toBe(true);
+    expect(mentionsCompletedCourse("minha graduação é em administração", "Administração")).toBe(false);
+    expect(mentionsCompletedCourse("quero administração", "Administração", mk)).toBe(false);
+    expect(mentionsCompletedCourse("quanto é administração?", "Administração", mk)).toBe(false);
+    expect(isAdvancedLevelConversation(ADV, "quero pós em finanças")).toBe(true);
+    expect(isAdvancedLevelConversation(ADV, "quero um MBA")).toBe(true);
+    expect(isAdvancedLevelConversation(ADV, "quero administração")).toBe(false);
+    expect(isAdvancedLevelConversation([], "quero pós em finanças")).toBe(false);
+    expect(isAdvancedLevelProduct(POS, ADV)).toBe(true);
+    expect(isAdvancedLevelProduct(ADM, ADV)).toBe(false);
+    expect(isAdvancedLevelProduct({ name: "Direito" }, ADV)).toBeNull();
+  });
+
+  it("\"quero pós em finanças, sou formada em administração\": sem cartão da graduação", async () => {
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Que legal! Qual pós você prefere?", actions: [] })));
+    const c = cfg();
+    const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "quero pós em finanças, sou formada em administração", stage: "active" });
+    expect(sends(r)).toHaveLength(0);
+  });
+
+  it("\"sou formada em engenharia civil, pode?\": sem cartão de Engenharia Civil", async () => {
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Pode sim! Qual área te interessa?", actions: [] })));
+    const c = cfg();
+    const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "sou formada em engenharia civil, pode?", stage: "active" });
+    expect(sends(r)).toHaveLength(0);
+  });
+
+  it("\"quero administração\" continua anexando o cartão", async () => {
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Ótima escolha! Te mandei o curso aqui embaixo.", actions: [] })));
+    const c = cfg();
+    const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "quero administração", stage: "active" });
+    expect(sends(r)).toEqual([expect.objectContaining({ productId: "adm" })]);
+  });
+
+  it("depois da graduação já feita: \"quanto custa e quanto dura\" não vira a linha de preço da graduação", async () => {
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Me diz qual das pós você prefere pra eu te passar o valor.", actions: [] })));
+    const c = cfg();
+    const history = [{ role: "user" as const, content: "quero pós em finanças, sou formada em administração" }, { role: "assistant" as const, content: "Que legal! Qual pós você prefere?" }];
+    const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "quanto custa e quanto dura", stage: "active", previousMessages: history });
+    expect(r.output.reply).toBe("Me diz qual das pós você prefere pra eu te passar o valor.");
+    expect(r.output.reply).not.toContain("R$");
+    expect((generateWithTools as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(1);
+  });
+
+  it("conversa de pós com produto que não é pós: não troca a resposta pelo preço dele", async () => {
+    const EE = { ...ADM, id: "ee", name: "Educação Especial", priceFormatted: "R$ 99,00" };
+    (findV2ProductsNamedIn as ReturnType<typeof vi.fn>).mockImplementation(async (a: { message: string }) => (/educa/i.test(a.message) ? [EE] : []));
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Te passo o valor assim que confirmar a pós.", actions: [] })));
+    const c = cfg();
+    const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "oi, tenho interesse em pós em educação especial, qto fica", stage: "active" });
+    expect(r.output.reply).toBe("Te passo o valor assim que confirmar a pós.");
+    expect(sends(r)).toHaveLength(0);
+  });
+
+  it("\"quanto é administração?\" com o cartão de Administração enviado continua respondendo o preço", async () => {
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Não tenho o valor aqui.", handoff: true, actions: [] })));
+    const c = cfg();
+    const history = [{ role: "user" as const, content: "quero administração" }, { role: "assistant" as const, content: "Te mandei o curso de Administração 😊" }];
+    const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "quanto é administração?", stage: "active", previousMessages: history });
+    expect(r.output.handoff).toBe(false);
+    expect(r.output.reply).toBe("Administração: de R$ 173,50 por R$ 156,15.");
+  });
+
+  it("conversa de pós com produto de pós continua normal (cartão e preço)", async () => {
+    (findV2ProductsNamedIn as ReturnType<typeof vi.fn>).mockImplementation(async (a: { message: string }) => (/finan/i.test(a.message) ? [POS] : []));
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Ótima escolha! Te mandei o curso aqui embaixo.", actions: [] })));
+    const c = cfg();
+    const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "quero a pós em finanças", stage: "active" });
+    expect(sends(r)).toEqual([expect.objectContaining({ productId: "fin" })]);
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Não tenho o valor aqui.", handoff: true, actions: [] })));
+    const history = [{ role: "user" as const, content: "quero a pós em finanças" }, { role: "assistant" as const, content: "Te mandei o curso de Finanças 😊" }];
+    const r2 = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "qto fica por mês?", stage: "active", previousMessages: history });
+    expect(r2.output.reply).toBe("Finanças: de R$ 173,50 por R$ 156,15.");
   });
 });
