@@ -374,13 +374,40 @@ describe("T4 e T5 encerramento em massa, freio de rajada, ticket sem resposta", 
     expect(byId("ctx-Y").status).toBe("RUNNING");
   });
 
-  it("soltura legada com end: o contexto que o hook trata fica de fora (o menu segue para o clique)", async () => {
-    seed([row(MENU, { id: "ctx-M", automationId: "auto-X" })], [MENU, SEND]);
+  it("soltura legada com end: só o menu mantido pelo hook (__linkClosedAt) fica de fora", async () => {
+    policy("end");
+    seed(
+      [row(MENU, { id: "ctx-M", automationId: "auto-X", variables: { conversationId: "conv-1", __linkClosedAt: ISO(T_CLOSE) } })],
+      [MENU, SEND],
+    );
     const n = await withOrg(() =>
       releaseOtherAutomationContexts({ contactId: "contact-1", skipEndPolicy: true }),
     );
     expect(n).toBe(0);
     expect(byId("ctx-M").status).toBe("RUNNING");
+  });
+
+  it("soltura legada com end: espera sem conversationId, de outra conversa e armada depois do encerramento continuam soltas", async () => {
+    policy("end");
+    seed(
+      [
+        row(WAIT, { id: "ctx-A", automationId: "auto-A" }),
+        row(WAIT, { id: "ctx-B", automationId: "auto-B", variables: { conversationId: "conv-1", __armedAt: ISO(T_AFTER) } }),
+        row(MENU, { id: "ctx-C", automationId: "auto-C", variables: { conversationId: "conv-1" } }),
+      ],
+      [WAIT, MENU, SEND],
+    );
+    const n = await withOrg(() =>
+      releaseOtherAutomationContexts({
+        contactId: "contact-1",
+        conversationId: "conv-1",
+        skipEndPolicy: true,
+      }),
+    );
+    expect(n).toBe(3);
+    expect(byId("ctx-A").status).toBe("COMPLETED");
+    expect(byId("ctx-B").status).toBe("COMPLETED");
+    expect(byId("ctx-C").status).toBe("COMPLETED");
   });
 });
 

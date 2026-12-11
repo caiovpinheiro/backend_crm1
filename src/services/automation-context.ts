@@ -1009,9 +1009,11 @@ export async function getActiveContext(automationId: string, contactId: string) 
  * demais para não mandar "falta de interação" em conversa já RESOLVED
  * nem travar o re-disparo no próximo inbound.
  *
- * `skipEndPolicy`: contextos cuja política efetiva é `end` são tratados por
- * `endConversationWaitsOnClose` (tabela do #422: o menu fica para o clique) e
- * a soltura legada não os toca. Com `consume`/`release`, nada muda.
+ * `skipEndPolicy`: pula só o contexto que `endConversationWaitsOnClose` manteve
+ * para o clique (marca `__linkClosedAt`; tabela do #422). Esperas de texto já
+ * saem COMPLETED pelo hook; as demais (vinculadas a outra conversa, sem
+ * conversationId, retidas pelo kill switch, armadas depois do encerramento)
+ * continuam soltas como hoje. Sem a marca, nada muda (`consume`/`release`).
  */
 export async function releaseOtherAutomationContexts(args: {
   contactId: string;
@@ -1027,10 +1029,9 @@ export async function releaseOtherAutomationContexts(args: {
         ? { automationId: { not: args.exceptAutomationId } }
         : {}),
     },
-    select: { id: true, variables: true, currentStepId: true },
+    select: { id: true, variables: true },
   });
   const wantConv = args.conversationId?.trim() || "";
-  const owned = args.skipEndPolicy ? await contextIdsOnEndPolicy(rows) : new Set<string>();
   let n = 0;
   for (const row of rows) {
     const vars = (row.variables as Record<string, unknown>) ?? {};
@@ -1038,7 +1039,7 @@ export async function releaseOtherAutomationContexts(args: {
       const cid = typeof vars.conversationId === "string" ? vars.conversationId.trim() : "";
       if (cid && cid !== wantConv) continue;
     }
-    if (owned.has(row.id)) continue;
+    if (args.skipEndPolicy && typeof vars[LINK_CLOSED_AT_VAR] === "string") continue;
     await advanceContext(row.id, null, vars);
     n += 1;
   }
@@ -1059,28 +1060,6 @@ async function loadSteps(stepIds: string[]): Promise<Map<string, StepRow>> {
 
 function stepConfig(step: StepRow): Record<string, unknown> {
   return step.config && typeof step.config === "object" ? (step.config as Record<string, unknown>) : {};
-}
-
-/** Contextos cujo passo atual tem política efetiva `end` (a soltura legada não os toca). */
-async function contextIdsOnEndPolicy(
-  rows: Array<{ id: string; currentStepId: string | null }>,
-): Promise<Set<string>> {
-  const out = new Set<string>();
-  try {
-    const steps = await loadSteps(rows.flatMap((r) => (r.currentStepId ? [r.currentStepId] : [])));
-    for (const row of rows) {
-      const step = row.currentStepId ? steps.get(row.currentStepId) : undefined;
-      if (!step || !PAUSING_STEP_TYPES.has(step.type)) continue;
-      if ((await resolveStaleConversationPolicy(stepConfig(step), step.type)) === "end") {
-        out.add(row.id);
-      }
-    }
-  } catch (err) {
-    log.warn(
-      `leitura da política end falhou, soltura legada mantida: ${err instanceof Error ? err.message : String(err)}`,
-    );
-  }
-  return out;
 }
 
 /**
