@@ -179,6 +179,8 @@ export function acceptableGeneratedFollowUp(text: string | null | undefined): st
   const t = (text ?? "").trim().replace(/^["“]|["”]$/g, "").trim();
   if (!t || t.length > 280) return null;
   if (/\d|https?:\/\/|www\./i.test(t)) return null;
+  // "@" = e-mail do histórico (privacidade): cai no texto fixo, que usa só o primeiro nome.
+  if (t.includes("@")) return null;
   return t;
 }
 

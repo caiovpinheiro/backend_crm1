@@ -28,6 +28,13 @@ export function contactPiiOf(contactRaw: Record<string, unknown> | null | undefi
   if (!contactRaw) return out;
   const email = typeof contactRaw.email === "string" ? contactRaw.email.trim().toLowerCase() : "";
   if (email.includes("@")) out.emails.push(email);
+  // E-mail digitado no campo de nome também é dado do contato.
+  if (typeof contactRaw.name === "string") {
+    for (const m of contactRaw.name.match(EMAIL_RE) ?? []) {
+      const v = m.toLowerCase();
+      if (!out.emails.includes(v)) out.emails.push(v);
+    }
+  }
   const phone = typeof contactRaw.phone === "string" ? digits(contactRaw.phone) : "";
   if (phone.length >= 10) out.phones.push(phone);
   const addCpf = (v: string) => {

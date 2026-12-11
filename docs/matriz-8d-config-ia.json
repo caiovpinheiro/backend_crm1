@@ -14532,6 +14532,7 @@
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
+    "src/services/ai-v2/__tests__/privacy-greeting.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
     "src/services/ai-v2/__tests__/summary-state-io.test.ts",
     "src/services/ai-v2/__tests__/summary.test.ts",

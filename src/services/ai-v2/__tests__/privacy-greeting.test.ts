@@ -77,6 +77,16 @@ describe("primeiro nome", () => {
     expect(firstNameOf("MARIA DA SILVA")).toBe("Maria");
     expect(firstNameOf("  ")).toBe("");
   });
+  it("e-mail ou número no campo de nome não vira primeiro nome", () => {
+    expect(firstNameOf("maria@x.com")).toBe("");
+    expect(firstNameOf("maria@x.com Silva")).toBe("");
+    expect(firstNameOf("11999998888")).toBe("");
+  });
+  it("e-mail digitado no nome entra nos dados do contato e sai mascarado", () => {
+    const pii = contactPiiOf({ name: "maria@x.com", email: null });
+    expect(pii.emails).toEqual(["maria@x.com"]);
+    expect(maskContactEcho("Oi maria@x.com", pii, []).counts.email).toBe(1);
+  });
 });
 
 describe("contexto da saudação de retorno (nome completo e e-mail no cadastro)", () => {
@@ -203,5 +213,13 @@ describe("eco de e-mail, telefone e CPF do contato na resposta", () => {
     );
     expect(g.text).toContain("maria.silva@example.com");
     expect(g.piiEchoBlocked).toBeUndefined();
+  });
+});
+
+describe("lembrete escrito pelo modelo", () => {
+  it("rejeita texto com e-mail (cai no texto fixo)", async () => {
+    const { acceptableGeneratedFollowUp } = await import("../inactivity");
+    expect(acceptableGeneratedFollowUp("Oi, conseguiu? Falei com maria@x.com")).toBeNull();
+    expect(acceptableGeneratedFollowUp("Oi, conseguiu abrir?")).toBe("Oi, conseguiu abrir?");
   });
 });

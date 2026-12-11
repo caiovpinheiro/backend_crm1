@@ -11,10 +11,12 @@
 
 import type { V2AgentConfig } from "./types";
 
-/** Primeiro nome: primeira palavra do nome; "MARIA DA SILVA" vira "Maria". */
+/** Primeiro nome: primeira palavra do nome; "MARIA DA SILVA" vira "Maria". Vazio se a palavra for e-mail ou tiver dígito. */
 export function firstNameOf(full: string): string {
   const token = full.trim().split(/\s+/)[0] ?? "";
-  if (!token) return "";
+  // Palavra com "@" ou dígito não é nome (e-mail ou número no campo de nome):
+  // nunca vai à saudação nem ao @name. Privacidade.
+  if (!token || /[@\d]/.test(token)) return "";
   const letters = token.replace(/[^\p{L}]/gu, "");
   if (letters.length > 1 && letters === letters.toLocaleUpperCase("pt-BR")) {
     return token.charAt(0).toLocaleUpperCase("pt-BR") + token.slice(1).toLocaleLowerCase("pt-BR");
