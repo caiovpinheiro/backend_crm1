@@ -16,7 +16,8 @@ import {
   WHATSAPP_VIDEO_TOO_LARGE_MESSAGE,
 } from "@/lib/audio-convert";
 import { getDecryptedChannelConfig } from "@/lib/channels/config";
-import { formatMetaSendError, metaClientFromConfig } from "@/lib/meta-whatsapp/client";
+import { getCacheClient } from "@/lib/cache/redis-client";
+import { formatMetaSendError, isDefinitiveMetaRejection, metaClientFromConfig } from "@/lib/meta-whatsapp/client";
 import { prisma } from "@/lib/prisma";
 import type { MetaAttachKind, MetaAttachPayload } from "@/lib/queue";
 import { publishMessageStatus } from "@/lib/realtime-events";
@@ -44,6 +45,39 @@ export type MetaAttachResult = {
   messageType: string;
   externalId: string | null;
 };
+
+/**
+ * Media id da Meta gravado por mensagem. Se o envio der timeout, a retentativa
+ * da fila reaproveita o mesmo id em vez de subir o arquivo de novo: a trava de
+ * duplicata usa o id na impressão digital, e um id novo esconderia a cópia.
+ * Melhor esforço: sem Redis, volta a subir de novo (comportamento anterior).
+ */
+const MEDIA_ID_TTL_SEC = 3600;
+const mediaIdKey = (messageId: string) => `meta-attach:media-id:${messageId}`;
+
+async function recallUploadedMediaId(messageId: string): Promise<string | null> {
+  try {
+    return (await getCacheClient()?.get(mediaIdKey(messageId))) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function rememberUploadedMediaId(messageId: string, mediaId: string): Promise<void> {
+  try {
+    await getCacheClient()?.set(mediaIdKey(messageId), mediaId, "EX", MEDIA_ID_TTL_SEC);
+  } catch {
+    /* melhor esforço */
+  }
+}
+
+async function forgetUploadedMediaId(messageId: string): Promise<void> {
+  try {
+    await getCacheClient()?.del(mediaIdKey(messageId));
+  } catch {
+    /* melhor esforço */
+  }
+}
 
 const TERMINAL_OK = new Set(["sent", "delivered", "read"]);
 
@@ -360,7 +394,11 @@ export async function processMetaAttach(
   let metaSendError: string | null = null;
 
   try {
-    const mediaId = preUploadedId ?? (await metaClient.uploadMedia(storeBuffer, uploadMime, uploadName));
+    let mediaId = preUploadedId ?? (await recallUploadedMediaId(payload.messageId));
+    if (!mediaId) {
+      mediaId = await metaClient.uploadMedia(storeBuffer, uploadMime, uploadName);
+      await rememberUploadedMediaId(payload.messageId, mediaId);
+    }
     const result = await metaClient.sendMediaById(
       to,
       mediaId,
@@ -389,6 +427,8 @@ export async function processMetaAttach(
     if (isProactiveSendHeldError(err)) throw err;
     // Trava de última milha: retenção, sem nova tentativa (o worker marca a bolha).
     if (isOutboundGuardBlockedError(err)) throw err;
+    // Recusa definitiva: o id pode ser a causa (inválido/expirado); a próxima tentativa sobe de novo.
+    if (isDefinitiveMetaRejection(err)) await forgetUploadedMediaId(payload.messageId);
     const errMsg = formatMetaSendError(err);
     log.error({ err: errMsg }, "[meta-attach] Falha ao enviar para Meta");
     metaSendError = errMsg;

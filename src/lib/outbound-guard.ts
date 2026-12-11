@@ -545,8 +545,8 @@ const NOOP_RESERVATION: OutboundReservation = { release: async () => undefined, 
 /**
  * Erro do provedor que garante NÃO envio: resposta HTTP 4xx (rejeição da
  * Graph) com corpo de erro estruturado. Ficam de fora e são ambíguos: timeout,
- * falha de transporte, 5xx, 408 e os códigos transientes da Meta (1, 2, 4, 17,
- * 341...) que podem vir com 4xx sem garantia de não envio. Duck-typed (sem
+ * falha de transporte, 5xx, 408 e os códigos transientes da Meta (1, 2, 131000,
+ * 131016, 133004) que podem vir com 4xx sem garantia de não envio. Duck-typed (sem
  * importar o cliente da Meta).
  */
 export function isDefinitiveSendRejection(err: unknown, isTransientCode?: (code: number) => boolean): boolean {
