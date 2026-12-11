@@ -15,7 +15,7 @@ const h = vi.hoisted(() => {
     ctxRows: new Map<string, Record<string, unknown>>(),
     ctxUpdateMany: vi.fn(),
     ctxUpdate: vi.fn(),
-    logCreate: vi.fn(async () => ({ id: "log" })),
+    logCreate: vi.fn(async (..._a: unknown[]) => ({ id: "log" })),
     continueFromStep: vi.fn(async () => undefined),
   };
 });
@@ -58,7 +58,7 @@ vi.mock("@/lib/prisma", () => ({
       updateMany: (...args: unknown[]) => h.ctxUpdateMany(...args),
       update: (...args: unknown[]) => h.ctxUpdate(...args),
     },
-    automationLog: { create: (...args: unknown[]) => h.logCreate(...(args as [])) },
+    automationLog: { create: (...args: unknown[]) => h.logCreate(...args) },
   },
 }));
 vi.mock("@/lib/logger", () => ({ getLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
