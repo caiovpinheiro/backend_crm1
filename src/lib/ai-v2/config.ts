@@ -100,6 +100,8 @@ const vocabularySchema = z.preprocess(
     processSteps: termListSchema,
     offerTerms: termListSchema,
     offerNameIgnore: termListSchema,
+    advancedLevelTerms: termListSchema,
+    completedMarkers: termListSchema,
   }).optional(),
 );
 

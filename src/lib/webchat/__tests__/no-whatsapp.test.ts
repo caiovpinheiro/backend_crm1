@@ -68,7 +68,9 @@ afterAll(() => {
 describe("metaClientFromConfig × canal WEBCHAT", () => {
   it("o singleton do .env está configurado (pré-condição do teste)", () => {
     expect(metaWhatsApp.configured).toBe(true);
-    expect(metaClientFromConfig(null)).toBe(metaWhatsApp);
+    // Falha fechado: sem canal da org não cai no singleton; só uso de sistema explícito.
+    expect(metaClientFromConfig(null).configured).toBe(false);
+    expect(metaClientFromConfig(null, { allowEnvFallback: true })).toBe(metaWhatsApp);
   });
 
   it("config de canal webchat → cliente vazio, nunca o singleton", () => {

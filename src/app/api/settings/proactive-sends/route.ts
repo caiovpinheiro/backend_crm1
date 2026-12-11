@@ -31,6 +31,12 @@ const BodySchema = z.object({
   reason: z.string().trim().max(500).optional(),
   /** Validade de um item retido, em horas inteiras dentro do teto (1–72). */
   holdMaxHours: z.number().int().min(1).max(72).optional(),
+  /** Soltura em ritmo: itens por minuto (1–600); null volta ao padrão (sem limite). */
+  releaseRatePerMinute: z.number().int().min(1).max(600).nullable().optional(),
+  /** Teto de atraso do retido, em minutos (1–4320); null volta ao padrão (só a validade em horas). */
+  maxDelayMinutes: z.number().int().min(1).max(4320).nullable().optional(),
+  /** Teto do backoff da nova leitura do retido, em minutos (5–240); null volta a 5 min fixos. */
+  backoffMaxMinutes: z.number().int().min(5).max(240).nullable().optional(),
 });
 
 export async function GET() {
@@ -85,6 +91,9 @@ export async function PUT(request: Request) {
       organizationId: orgId,
       stopped: parsed.stopped,
       holdMaxHours: parsed.holdMaxHours,
+      releaseRatePerMinute: parsed.releaseRatePerMinute,
+      maxDelayMinutes: parsed.maxDelayMinutes,
+      backoffMaxMinutes: parsed.backoffMaxMinutes,
       reason: parsed.reason,
       actorId: r.session.user.id,
       actorEmail: r.session.user.email ?? null,

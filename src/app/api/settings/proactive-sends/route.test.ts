@@ -134,6 +134,33 @@ describe("/api/settings/proactive-sends — validade e relógio do acionamento",
     expect((await put({ stopped: true, holdMaxHours: 0 })).status).toBe(400);
   });
 
+  it("ritmo de soltura, teto de atraso e backoff: gravam as chaves, com trilha; fora da faixa: 400", async () => {
+    await put({ stopped: false, releaseRatePerMinute: 30, maxDelayMinutes: 120, backoffMaxMinutes: 60 });
+    for (const [key, value] of [
+      ["proactive.release.ratePerMinute", "30"],
+      ["proactive.hold.maxDelayMinutes", "120"],
+      ["proactive.hold.backoffMaxMinutes", "60"],
+    ]) {
+      expect(h.upsert).toHaveBeenCalledWith(expect.objectContaining({
+        where: { organizationId_key: { organizationId: "org-1", key } },
+        update: { value },
+      }));
+    }
+    expect(h.logAudit).toHaveBeenCalledWith(expect.objectContaining({
+      after: { stopped: false, holdMaxHours: 24, releaseRatePerMinute: 30, maxDelayMinutes: 120, backoffMaxMinutes: 60 },
+    }));
+    expect((await put({ stopped: false, releaseRatePerMinute: 0 })).status).toBe(400);
+    expect((await put({ stopped: false, maxDelayMinutes: 5000 })).status).toBe(400);
+    expect((await put({ stopped: false, backoffMaxMinutes: 4 })).status).toBe(400);
+  });
+
+  it("a rota genérica também recusa as chaves de soltura", async () => {
+    for (const key of ["proactive.release.ratePerMinute", "proactive.hold.maxDelayMinutes", "proactive.hold.backoffMaxMinutes"]) {
+      const r = await ORG_PUT(new Request("http://x/api/settings/org", { method: "PUT", body: JSON.stringify({ key, value: "5" }) }));
+      expect(r.status).toBe(409);
+    }
+  });
+
   it("a rota genérica também recusa a chave de validade", async () => {
     const r = await ORG_PUT(new Request("http://x/api/settings/org", { method: "PUT", body: JSON.stringify({ key: "proactive.holdMaxHours", value: "72" }) }));
     expect(r.status).toBe(409);

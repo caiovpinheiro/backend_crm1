@@ -1,4 +1,5 @@
 import { getContactWhatsAppTargets } from "@/lib/contact-whatsapp-target";
+import { recordNoOrgChannel } from "@/lib/outbound-no-channel";
 import { touchChatLastMessageAt } from "@/lib/conversation-last-message";
 import { metaClientFromConfig } from "@/lib/meta-whatsapp/client";
 import { enrichTemplateComponentsForFlowSend } from "@/lib/meta-whatsapp/enrich-template-flow";
@@ -77,6 +78,7 @@ async function sendMissedCallScheduleTemplate(params: MissedCallOfferParams): Pr
 
   if (!metaClient.configured) {
     log.warn("[missed-call-schedule] Canal sem credenciais Meta — template não enviado.");
+    await recordNoOrgChannel({ source: "missed_call_offer", entityId: params.conversationId });
     return;
   }
 

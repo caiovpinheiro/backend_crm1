@@ -338,6 +338,10 @@ export interface V2Vocabulary {
   offerTerms: string[];
   /** Nomes que `offerNameCheck` nunca marca (exceções). */
   offerNameIgnore: string[];
+  /** Termos do nível avançado ("pós*", "mba"): conversa nesse nível não anexa cartão nem preço de produto de outro nível. */
+  advancedLevelTerms: string[];
+  /** Marcadores a mais de "já concluí o produto X" ("tenho <X> em"); os neutros ("sou formada em") já valem. */
+  completedMarkers: string[];
 }
 
 export type V2VoiceModel = "eleven_flash_v2_5" | "eleven_multilingual_v2" | "eleven_v3";
