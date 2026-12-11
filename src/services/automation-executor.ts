@@ -170,6 +170,7 @@ import {
   type ProactiveOrigin,
   type ProactiveSendDecision,
 } from "@/lib/proactive-send-guard";
+import { holdRequeueDelayMs, readHoldBackoffMaxMs } from "@/lib/proactive-release";
 import { automationStepProactiveOrigin } from "@/lib/proactive-send-classify";
 import { getPublishedFlowForSend } from "@/services/whatsapp-flow-definitions";
 import {
@@ -2797,10 +2798,18 @@ async function holdAutomationStep(
       skipRemaining: true,
       proactiveHeld: true,
       proactiveExpired: true,
-      note: "não enviado: retido pelo kill switch além da validade; fluxo encerrado",
+      note: "não enviado: retido pelo kill switch além da validade (expired_on_hold); fluxo encerrado",
     };
   }
-  await persistPausedContext(rt, step.id, AUTOMATION_PROACTIVE_HOLD_MS, {
+  // Backoff opcional por org (`proactive.hold.backoffMaxMinutes`): a nova
+  // leitura dobra de 5 min até o teto. Sem a chave, 5 min fixos (como antes).
+  const holdDelayMs = holdRequeueDelayMs({
+    sinceMs: prior ? prior.getTime() : null,
+    nowMs: Date.now(),
+    capMs: await readHoldBackoffMaxMs(organizationId),
+    deadlineMs: since.getTime() + decision.maxHoldMs,
+  });
+  await persistPausedContext(rt, step.id, holdDelayMs, {
     ...flowVariables,
     [PROACTIVE_HOLD_VAR]: step.id,
     [PROACTIVE_HOLD_SINCE_VAR]: since.toISOString(),

@@ -11,6 +11,17 @@ Controle operacional por organização: `OrganizationSetting` `proactive.sendsSt
 ## 2. Acionar
 `PUT /api/settings/proactive-sends` com `{ "stopped": true, "reason": "<motivo sem dado de cliente>" }` (permissão `settings:proactive_sends`). Opcional: `"holdMaxHours": 1..72` (validade dos retidos; padrão 24). Confere com `GET`. Fica em `audit_logs` (`entity=settings`, `action=proactive_sends_stop`). Reenviar `stopped:true` com a chave já acionada não reinicia o relógio da validade.
 
+## 2.1 Soltura em ritmo, teto de atraso e backoff (opcionais, por org)
+Todos com padrão = comportamento anterior (sem a chave nada muda). Gravados pelo mesmo `PUT /api/settings/proactive-sends` (com trilha em `audit_logs`); `null` remove a chave.
+
+| Campo | Chave | Faixa | O que faz |
+|---|---|---|---|
+| `releaseRatePerMinute` | `proactive.release.ratePerMinute` | 1–600 | Ao retirar o freio, o que ficou retido (passo de automação, job de fila) sai a esse ritmo na org, somando todas as réplicas. Cada item reserva um horário (troca condicional no banco) e sai nele. Sem a chave: saem todos assim que a retomada de cada um vence. |
+| `maxDelayMinutes` | `proactive.hold.maxDelayMinutes` | 1–4320 | Teto de atraso do retido. Vale o menor entre ele e `holdMaxHours`. Passado o teto, descarta e registra (`expired_on_hold`; automação grava `HELD_EXPIRED` no log). Também vale para quem espera o horário de soltura. |
+| `backoffMaxMinutes` | `proactive.hold.backoffMaxMinutes` | 5–240 | A nova leitura do retido dobra de 5 min até esse teto. Sem a chave: 5 min fixos. Atenção: retirado o freio, o retido só volta no próximo horário do backoff (até o teto). |
+
+Estado interno (não editar): `proactive.release.nextSlotAt`.
+
 ## 3. Validade do que fica retido
 Item retido não fica girando para sempre nem sai atrasado: passada a validade (padrão **24 h**, por org em `proactive.holdMaxHours` entre 1 e 72 h), ele é **descartado e registrado**, nunca enviado. A contagem começa no mais tardio entre o momento do item e o acionamento da chave.
 

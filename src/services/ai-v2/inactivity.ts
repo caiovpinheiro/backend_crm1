@@ -486,7 +486,7 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
   const { logV2Turn } = await import("./log");
   const { runWithV2Trace, traceStep } = await import("./trace");
   const { getV2ThemeById } = await import("./themes");
-  const { checkProactiveSend, isProactiveSendHeldError, noteProactiveHoldExpired, readProactiveHoldMaxMs, withProactiveSendScope } =
+  const { checkProactiveSend, isProactiveSendHeldError, noteProactiveHoldExpired, readProactiveHoldLimitMs, withProactiveSendScope } =
     await import("@/lib/proactive-send-guard");
 
   for (const row of rows) {
@@ -578,7 +578,7 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
     if (decision.action === "followup") {
       const step = followUpSteps(inactivity)[decision.index];
       const dueAt = progress.anchorAt.getTime() + (step?.after ?? 0) * MINUTE;
-      if (now.getTime() - dueAt > (await readProactiveHoldMaxMs(row.organization_id))) {
+      if (now.getTime() - dueAt > (await readProactiveHoldLimitMs(row.organization_id))) {
         const key = `${row.conversation_id}:${progress.anchorAt.toISOString()}:${decision.index}`;
         if (!expiredIdleNoted.has(key)) {
           expiredIdleNoted.add(key);

@@ -905,7 +905,7 @@ export async function processAgendaV2(now: Date = new Date()): Promise<{ planned
   if (due.length === 0) return { planned, sent, cancelled };
   const { withSystemContext } = await import("@/lib/webhook-context");
   const { runWithV2Trace } = await import("./trace");
-  const { checkProactiveSend, isProactiveSendHeldError, noteProactiveHoldExpired, proactiveHoldExpired, readProactiveHoldMaxMs, withProactiveSendScope } =
+  const { checkProactiveSend, isProactiveSendHeldError, noteProactiveHoldExpired, proactiveHoldExpired, readProactiveHoldLimitMs, withProactiveSendScope } =
     await import("@/lib/proactive-send-guard");
   for (const row of due) {
     if (!(await claimAgendaRow(row.id))) continue;
@@ -916,7 +916,7 @@ export async function processAgendaV2(now: Date = new Date()): Promise<{ planned
     const since = agendaHoldSince(row);
     const gate = await checkProactiveSend({ organizationId: row.organizationId, origin: "agenda" });
     const expired = gate.allowed
-      ? since !== null && now.getTime() - since.getTime() > (await readProactiveHoldMaxMs(row.organizationId))
+      ? since !== null && now.getTime() - since.getTime() > (await readProactiveHoldLimitMs(row.organizationId))
       : proactiveHoldExpired(gate, since ?? now, now.getTime());
     if (expired) {
       noteProactiveHoldExpired("agenda", gate.allowed ? "stopped" : gate.reason, row.organizationId);
