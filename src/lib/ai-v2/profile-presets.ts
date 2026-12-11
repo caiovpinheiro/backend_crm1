@@ -154,3 +154,15 @@ export const MISSION_BLOCK_PRESETS: Record<V2MissionBlockId, { label: string; li
     ],
   },
 };
+
+/**
+ * Roteiro falado (áudio): vale só com `voice.scriptStyle = "mission"`.
+ * `first`: o primeiro áudio da conversa se identifica como assistente virtual.
+ */
+export const VOICE_SCRIPT_LINES: readonly string[] = [
+  "Escreva em português do Brasil, para ser ouvido: fala de WhatsApp, não leitura de texto.",
+  "Frases curtas, uma ideia por frase, no ritmo de quem manda áudio para um conhecido.",
+  "No máximo uma pergunta, e no fim.",
+  "Link, data, horário e valor ficam por escrito: no áudio, diga só que mandou por escrito.",
+];
+export const VOICE_SCRIPT_IDENTITY_LINE = "Neste áudio, diga logo no começo que você é a assistente virtual da empresa (no masculino, se o seu nome for masculino).";

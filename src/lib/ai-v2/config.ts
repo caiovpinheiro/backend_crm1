@@ -769,6 +769,8 @@ export const v2AgentConfigSchema = z.object({
       // De onde vem o texto falado: "model" (padrão) usa o roteiro que o
       // modelo escreve junto da resposta; "rewrite" sempre reescreve a
       // resposta conferida para fala, com o estilo das orientações.
+      // Roteiro de áudio no jeito da missão (ausente = como antes).
+      scriptStyle: z.enum(["mission"]).optional().catch(undefined),
       speechFrom: z.enum(["model", "rewrite"]).optional().default("model").catch("model"),
       maxChars: z.number().int().min(80).max(1200).optional().default(450).catch(450),
       maxPerConversation: z.number().int().min(1).max(30).optional().default(4).catch(4),

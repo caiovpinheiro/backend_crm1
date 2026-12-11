@@ -16,6 +16,7 @@ import { decryptSecret, encryptSecret } from "@/lib/secret-crypto";
 import type { V2Counters } from "./limits";
 import { VOICE_UNCERTAIN_CANCEL_MS, VOICE_UNCERTAIN_FINAL_MS, type VoiceDeliveryState, type VoicePreSendCheck, type VoiceSupersedeReason } from "./voice-delivery-state";
 import { traceStep } from "./trace";
+import { VOICE_SCRIPT_IDENTITY_LINE, VOICE_SCRIPT_LINES } from "@/lib/ai-v2/profile-presets";
 import { VoiceProviderError, voiceModelInfo, voiceProviderFor } from "./voice-provider";
 import { generateWithTools } from "@/services/ai/provider";
 import { v2FastAuxModel } from "@/lib/ai-v2/models";
@@ -211,6 +212,15 @@ export function applyVoiceConsent(counters: V2Counters, answer: boolean | null |
   else if (answer === true && counters.voiceAsked && counters.voiceConsent !== "denied") counters.voiceConsent = "granted";
 }
 
+/**
+ * Regras do roteiro falado no jeito da missão (vazio sem `scriptStyle`).
+ * O primeiro áudio da conversa se identifica como assistente virtual.
+ */
+export function voiceScriptLines(v: Pick<NonNullable<V2AgentConfig["voice"]>, "scriptStyle">, counters: Pick<V2Counters, "voiceCount">): string[] {
+  if (v.scriptStyle !== "mission") return [];
+  return [...VOICE_SCRIPT_LINES, ...((counters.voiceCount ?? 0) === 0 ? [VOICE_SCRIPT_IDENTITY_LINE] : [])];
+}
+
 /** Trecho do prompt: quando e como marcar a resposta para áudio. Vazio = o modelo nem fica sabendo. */
 export function voicePromptSection(args: {
   config: V2AgentConfig;
@@ -235,6 +245,8 @@ export function voicePromptSection(args: {
   lines.push(voiceModelInfo(v.model).audioTags
     ? "No speech você pode pôr marcações de interpretação entre colchetes, antes do trecho a que se aplicam, como [animada] ou [confiante]. Elas mudam o jeito de falar e não são lidas em voz alta; use poucas."
     : "Não use colchetes nem marcações de interpretação no speech: seriam lidos em voz alta.");
+  const script = voiceScriptLines(v, args.counters);
+  if (script.length > 0) lines.push(`Roteiro do áudio (vale para o speech):\n${script.join("\n")}`);
   if (!voiceConsented(args.counters, args.clientAudioThisTurn)) {
     lines.push(args.counters.voiceAsked
       ? "O cliente já foi perguntado se aceita áudio. Se nesta mensagem ele aceitou, devolva voiceConsent=true; se recusou, voiceConsent=false; se não respondeu a isso, null."
@@ -478,12 +490,13 @@ const AUDIO_TAGS_HINT = "Este modelo de voz entende marcações de interpretaç�
  * algo a mais), o áudio não volta a ler o texto escrito. Quem chama confere
  * o resultado (mesmos números, sem link, guarda de saída) antes de usar.
  */
-export async function spokenVersion(args: { model: string; apiKey: string; reply: string; style?: string | null; audioTags?: boolean }): Promise<string> {
+export async function spokenVersion(args: { model: string; apiKey: string; reply: string; style?: string | null; audioTags?: boolean; script?: string[] }): Promise<string> {
   try {
     const style = args.style?.trim();
     const system = [
       SPOKEN_VERSION_SYSTEM,
       args.audioTags ? AUDIO_TAGS_HINT : "",
+      args.script?.length ? `Roteiro do áudio:\n${args.script.join("\n")}` : "",
       style ? `Jeito de falar desta empresa (use só o estilo, nunca como fonte de fato):\n${style.slice(0, 2000)}` : "",
     ].filter(Boolean).join("\n\n");
     const res = await generateWithTools({

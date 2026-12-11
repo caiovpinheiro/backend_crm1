@@ -447,6 +447,13 @@ export interface V2VoiceConfig {
   deliveryGuard?: boolean;
   /** Quando a linha escrita acompanha o áudio: sempre (padrão), só com valor/data/link, ou nunca. */
   companionLine?: "always" | "data" | "off";
+  /**
+   * Roteiro de áudio no jeito da missão (pt-BR falado, frases curtas, no máximo
+   * uma pergunta, link/data/valor por escrito, identifica-se como assistente
+   * virtual no primeiro áudio). Ausente = roteiro de sempre. Timbre, velocidade
+   * e entonação ficam em `voiceId`, `model` e `settings`, por agente.
+   */
+  scriptStyle?: "mission";
   /** Texto falado: roteiro do modelo (padrão) ou reescrita da resposta conferida. */
   speechFrom?: "model" | "rewrite";
   /** Teto de caracteres falados por áudio (cerca de 15 por segundo). */
