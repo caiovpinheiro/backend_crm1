@@ -148,6 +148,7 @@ model Organization {
   jobOpenings              JobOpening[]
   productStakeholders      ProductStakeholder[]
   productCoupons           ProductCoupon[]
+  productPriceChanges      ProductPriceChange[]
   // Catálogo por capacidades (aditivo).
   catalogs                 Catalog[]
   catalogCapabilities      CatalogCapability[]
@@ -1854,6 +1855,7 @@ model Product {
   jobOpenings        JobOpening[]
   stakeholders       ProductStakeholder[]
   coupons            ProductCoupon[]
+  priceChanges       ProductPriceChange[]
   // Catálogo por capacidades (aditivo).
   capabilities       ProductCapability[]
   capacitySlots      CapacitySlot[]
@@ -2311,6 +2313,28 @@ model ProductCoupon {
   @@index([organizationId])
   @@index([organizationId, code])
   @@map("product_coupons")
+}
+
+/// Histórico das mudanças de valor das cotas do produto (preço, desconto).
+/// Negócio reaberto (Perdido/Ganho → aberto) reaplica nos itens as mudanças
+/// feitas enquanto estava fechado. Ver `deal-product-price-sync.ts`.
+/// `fromDiscount`/`toDiscount` nulos = produto sem cotas (desconto do item livre).
+/// Linhas de um mesmo salvamento têm o mesmo `createdAt`.
+model ProductPriceChange {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  productId      String
+  product        Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  fromPrice      Decimal      @db.Decimal(12, 2)
+  fromDiscount   Decimal?     @db.Decimal(5, 2)
+  toPrice        Decimal      @db.Decimal(12, 2)
+  toDiscount     Decimal?     @db.Decimal(5, 2)
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId])
+  @@index([productId, createdAt])
+  @@map("product_price_changes")
 }
 
 // ──────────────────────────────────────────────────────────────────

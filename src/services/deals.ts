@@ -1308,6 +1308,7 @@ export async function updateDeal(
   let chatAssigneeChanges: ConversationAssigneeChange[] = [];
   let siblingPipelineIds: Array<string | null> = [];
   let siblingIds: string[] = [];
+  let reopenedFrom: { closedAt: Date | null } | null = null;
   const updated = await prisma.$transaction(async (tx) => {
     // Troca de etapa fora do `moveDeal` (importação em modo update, ferramentas
     // de IA, closure do agente v2): mesma sincronização de status do move.
@@ -1316,7 +1317,7 @@ export async function updateDeal(
     // (sem mudança) não mexe no status, como antes.
     if (data.stageId !== undefined) {
       const [current, target] = await Promise.all([
-        tx.deal.findUnique({ where: { id }, select: { stageId: true, status: true } }),
+        tx.deal.findUnique({ where: { id }, select: { stageId: true, status: true, closedAt: true } }),
         tx.stage.findUnique({
           where: { id: data.stageId },
           select: { isWon: true, isLost: true },
@@ -1326,6 +1327,7 @@ export async function updateDeal(
         const sync = buildStatusSyncPatch(current.status, target, data.lostReason);
         if (target.isWon || target.isLost || data.status === undefined) {
           Object.assign(payload, sync);
+          if (sync.status === "OPEN") reopenedFrom = { closedAt: current.closedAt };
         }
       }
     }
@@ -1366,6 +1368,9 @@ export async function updateDeal(
   if (chatAssigneeChanges.length > 0) {
     await logConversationAssigneeChanges(chatAssigneeChanges);
   }
+  // Atribuído dentro da transação; TS não enxerga a escrita na closure.
+  const reopened = reopenedFrom as { closedAt: Date | null } | null;
+  if (reopened) repriceOnReopen([{ dealId: id, closedAt: reopened.closedAt }]);
 
   if (options.publishCard === false) {
     await invalidateBoardsForPipelines([
@@ -1961,6 +1966,23 @@ export function buildStatusSyncPatch(
   return currentStatus === "OPEN"
     ? {}
     : { status: "OPEN", closedAt: null, lostReason: null };
+}
+
+/**
+ * Negócio que saiu de Perdido/Ganho para aberto: reaplica nos itens as
+ * mudanças de preço do produto feitas enquanto estava fechado. Pós-commit,
+ * sem esperar. Chamar em todo caminho que reabre (patch com `status: "OPEN"`
+ * a partir de WON/LOST), com o `closedAt` lido ANTES do update.
+ */
+export function repriceOnReopen(
+  reopened: Array<{ dealId: string; closedAt: Date | null }>,
+): void {
+  if (reopened.length === 0) return;
+  void import("@/services/deal-product-price-sync")
+    .then((m) => m.repriceReopenedDealsInBackground(reopened))
+    .catch((err) => {
+      log.warn({ err: err instanceof Error ? err.message : String(err) }, "[deals] repriceOnReopen falhou");
+    });
 }
 
 /**
@@ -2601,6 +2623,7 @@ export async function moveDeal(
 
   let becameWon = false;
   let becameLost = false;
+  let reopenedFrom: { closedAt: Date | null } | null = null;
   // Timeout 20s: sob carga (webhooks + AI) o default 5s estourava em
   // `updateMany` de posição → P2028 → HTTP 500 em /deals/:id/move (~6s).
   // Hidratação (`listInclude`) fica FORA da TX pra liberar locks cedo.
@@ -2620,7 +2643,7 @@ export async function moveDeal(
 
           const deal = await tx.deal.findUnique({
             where: { id: dealId },
-            select: { id: true, stageId: true, position: true, status: true },
+            select: { id: true, stageId: true, position: true, status: true, closedAt: true },
           });
           if (!deal) throw new Error("NOT_FOUND");
 
@@ -2662,6 +2685,7 @@ export async function moveDeal(
           );
           becameWon = deal.status !== "WON" && targetStage.isWon;
           becameLost = deal.status !== "LOST" && targetStage.isLost;
+          reopenedFrom = statusPatch.status === "OPEN" ? { closedAt: deal.closedAt } : null;
 
           // Lock order estável (advisory) nas colunas tocadas.
           await lockStagesForMove(tx, [oldStageId, targetStageId]);
@@ -2745,6 +2769,9 @@ export async function moveDeal(
       m.onDealReverted(dealId),
     );
   }
+  // Atribuído dentro da transação; TS não enxerga a escrita na closure.
+  const reopened = reopenedFrom as { closedAt: Date | null } | null;
+  if (reopened) repriceOnReopen([{ dealId, closedAt: reopened.closedAt }]);
   // Funil B2C de candidatos: reserva/contratação ao entrar nos estágios da vaga.
   void import("@/services/product-fulfillment").then((m) =>
     m.onCandidateStageMove(dealId, targetStageId).catch((err) => {
@@ -2916,6 +2943,10 @@ export async function reopenDeal(id: string) {
   // automação (trigger `message_received` com filtro `stage == Perdido`, por
   // exemplo) ou movendo manualmente no kanban — ambos caminhos JÁ registram
   // `STAGE_CHANGED` corretamente (automation-executor L1124 / route deals).
+  const before = await prisma.deal.findUnique({
+    where: { id },
+    select: { status: true, closedAt: true },
+  });
   const result = await prisma.deal.update({
     where: { id },
     data: {
@@ -2927,6 +2958,9 @@ export async function reopenDeal(id: string) {
   });
   // Reabertura: estorna alocações consumidas no ganho (lança inversos).
   void import("@/services/product-fulfillment").then((m) => m.onDealReverted(id));
+  if (before && before.status !== "OPEN") {
+    repriceOnReopen([{ dealId: id, closedAt: before.closedAt }]);
+  }
   await invalidateBoardsForPipelines([result.stage?.pipelineId]);
   return result;
 }

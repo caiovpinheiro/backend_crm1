@@ -8,6 +8,7 @@ import {
   createDealEventsMany,
   DEAL_MOVED_BATCH_LIMIT,
   invalidateBoardsForPipelines,
+  repriceOnReopen,
   StageFieldsRequiredError,
   syncBoardsAfterDealChanges,
   type DealBoardChange,
@@ -138,6 +139,7 @@ export async function processBulkMoveStage(
           id: true,
           stageId: true,
           status: true,
+          closedAt: true,
           contactId: true,
           stage: { select: { name: true, pipelineId: true } },
         },
@@ -211,6 +213,13 @@ export async function processBulkMoveStage(
                 : { stageId: targetStageId, status: "WON", closedAt: new Date(), lostReason: null },
         });
         chunkSucceeded += toMove.length;
+        if (syncedStatus === "OPEN") {
+          repriceOnReopen(
+            toMove
+              .filter((d) => d.status !== "OPEN")
+              .map((d) => ({ dealId: d.id, closedAt: d.closedAt })),
+          );
+        }
         touchedPipelineIds.add(targetStage.pipelineId);
         for (const deal of toMove) {
           touchedPipelineIds.add(deal.stage.pipelineId);
