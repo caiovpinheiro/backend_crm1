@@ -108,23 +108,32 @@ function post(entries: unknown[], url = "http://x/api/webhooks/meta/a") {
   });
 }
 
-/** Mapa phoneId -> orgs dona, via channel.findMany (config.phoneNumberId). */
-function owners(map: Record<string, string[]>) {
+type OwnerRow = { organizationId: string; config?: Record<string, unknown> | null; phoneNumber?: string | null };
+
+/** Linhas devolvidas pela consulta de dono (OR config.phoneNumberId / phoneNumber). */
+function ownerRows(rows: OwnerRow[]) {
   mocks.prismaBase.channel.findMany.mockImplementation(async (args: { where: { OR?: unknown[]; organizationId?: string } }) => {
-    if (args.where.OR && !args.where.organizationId && (args.where.OR[0] as { config?: unknown })?.config
-      && (args.where as { type?: string }).type === "WHATSAPP") {
-      return Object.entries(map).flatMap(([pid, orgs]) =>
-        orgs.map((organizationId) => ({ organizationId, config: { phoneNumberId: pid } })),
-      );
+    if (args.where.OR && !args.where.organizationId && (args.where.OR[0] as { config?: unknown })?.config) {
+      return rows;
     }
     return [];
   });
 }
 
+/** Mapa phoneId -> orgs dona, via config.phoneNumberId. */
+function owners(map: Record<string, string[]>) {
+  ownerRows(
+    Object.entries(map).flatMap(([pid, orgs]) =>
+      orgs.map((organizationId) => ({ organizationId, config: { phoneNumberId: pid }, phoneNumber: null })),
+    ),
+  );
+}
+
 const phoneOwnerQueries = () =>
-  mocks.prismaBase.channel.findMany.mock.calls.filter(
-    (c) => (c[0] as { where: { type?: string; organizationId?: string } }).where.type === "WHATSAPP",
-  ).length;
+  mocks.prismaBase.channel.findMany.mock.calls.filter((c) => {
+    const w = (c[0] as { where: { OR?: unknown[]; organizationId?: string } }).where;
+    return !!w.OR && !w.organizationId && !!(w.OR[0] as { config?: unknown })?.config;
+  }).length;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -228,5 +237,38 @@ describe("handleMetaWebhookPost com escopo — numero de outra org", () => {
     await handleMetaWebhookPost(post([{ id: "w", changes: [change("pn-b")] }]), ORG_A);
     await handleMetaWebhookPost(post([{ id: "w", changes: [change("pn-b")] }]), ORG_A);
     expect(phoneOwnerQueries()).toBe(1);
+  });
+
+  it("owner usa o mesmo predicado de processamento: sem filtro de type/provider, casa tambem phoneNumber", async () => {
+    owners({ "pn-b": ["org-b"] });
+    await handleMetaWebhookPost(post([{ id: "w", changes: [change("pn-b")] }]), ORG_A);
+    const call = mocks.prismaBase.channel.findMany.mock.calls.find((c) => {
+      const w = (c[0] as { where: { OR?: unknown[] } }).where;
+      return !!(w.OR?.[0] as { config?: unknown })?.config;
+    });
+    const where = (call![0] as { where: Record<string, unknown> }).where;
+    expect(where).not.toHaveProperty("type");
+    expect(where).not.toHaveProperty("provider");
+    expect(where.OR).toEqual([
+      { config: { path: ["phoneNumberId"], equals: "pn-b" } },
+      { phoneNumber: "pn-b" },
+    ]);
+  });
+
+  it("numero migrou de B para A: B antiga (config) e A so pela coluna phoneNumber -> processa na URL de A", async () => {
+    ownerRows([
+      { organizationId: "org-b", config: { phoneNumberId: "pn-x" }, phoneNumber: null },
+      { organizationId: "org-a", config: {}, phoneNumber: "pn-x" },
+    ]);
+    const res = await handleMetaWebhookPost(post([{ id: "w", changes: [change("pn-x")] }]), ORG_A);
+    expect(res).toEqual({ status: "accepted" });
+    expect(mocks.enqueue).toHaveBeenCalledWith({ metaWebhookEventId: "evt-new", organizationId: "org-a" });
+  });
+
+  it("numero so na coluna phoneNumber de B: continua ignorado na URL de A", async () => {
+    ownerRows([{ organizationId: "org-b", config: {}, phoneNumber: "pn-y" }]);
+    const res = await handleMetaWebhookPost(post([{ id: "w", changes: [change("pn-y")] }]), ORG_A);
+    expect(res).toEqual({ status: "ignored_foreign_phone" });
+    expect(mocks.enqueue).not.toHaveBeenCalled();
   });
 });

@@ -2846,21 +2846,30 @@ async function loadPhoneOwners(phoneIds: string[]): Promise<Map<string, string[]
     else missing.push(pid);
   }
   if (missing.length === 0) return out;
+  // Mesmo predicado de findChannelByPhoneNumberId (que decide quem processa):
+  // config.phoneNumberId OU coluna phoneNumber, sem filtro de type/provider.
+  // Dono a mais so reduz descarte; dono a menos perderia evento legitimo.
   const rows = await prismaBase.channel.findMany({
     where: {
-      type: "WHATSAPP",
-      provider: "META_CLOUD_API",
-      OR: missing.map((pid) => ({ config: { path: ["phoneNumberId"], equals: pid } })),
+      OR: missing.flatMap((pid) => [
+        { config: { path: ["phoneNumberId"], equals: pid } },
+        { phoneNumber: pid },
+      ]),
     },
-    select: { organizationId: true, config: true },
+    select: { organizationId: true, config: true, phoneNumber: true },
   });
+  const wanted = new Set(missing);
   const found = new Map<string, Set<string>>();
+  const addOwner = (raw: unknown, organizationId: string) => {
+    const pid = String(raw ?? "").trim();
+    if (!pid || !wanted.has(pid)) return;
+    if (!found.has(pid)) found.set(pid, new Set());
+    found.get(pid)!.add(organizationId);
+  };
   for (const r of rows) {
     const cfg = r.config as Record<string, unknown> | null;
-    const pid = String(cfg?.phoneNumberId ?? "").trim();
-    if (!pid) continue;
-    if (!found.has(pid)) found.set(pid, new Set());
-    found.get(pid)!.add(r.organizationId);
+    addOwner(cfg?.phoneNumberId, r.organizationId);
+    addOwner(r.phoneNumber, r.organizationId);
   }
   if (phoneOwnerCache.size > PHONE_OWNER_CACHE_MAX) phoneOwnerCache.clear();
   for (const pid of missing) {
