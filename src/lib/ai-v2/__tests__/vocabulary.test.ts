@@ -21,6 +21,8 @@ describe("vocabulary", () => {
       processSteps: [],
       offerTerms: [],
       offerNameIgnore: [],
+      advancedLevelTerms: [],
+      completedMarkers: [],
     });
     expect(vocabularyOf(null).priceTerms).toEqual([]);
   });
@@ -74,6 +76,8 @@ describe("vocabulary", () => {
       processSteps: ["cadastro"],
       offerTerms: [],
       offerNameIgnore: [],
+      advancedLevelTerms: [],
+      completedMarkers: [],
     });
     // Campo ruim não apaga o resto: nome longo é cortado, lista inválida vira vazia.
     const messy = normalizeV2Config({
