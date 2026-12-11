@@ -469,6 +469,31 @@ describe("T7 menu armado antes do encerramento, com end", () => {
     expect(h.continueFromStep).toHaveBeenCalled();
   });
 
+  it("clique e depois submenu vence: as marcas do encerramento não seguem adiante (N1)", async () => {
+    seed([row(MENU)], [MENU, SEND]);
+    await withOrg(() => close());
+    expect(byId("ctx-1").variables.__linkClosedAt).toBe(ISO(T_CLOSE));
+    h.ctx.update.mockImplementation(async (a: { where: { id: string }; data: Record<string, unknown> }) => ({
+      ...byId(a.where.id),
+      ...a.data,
+    }));
+    await inbound("Sim", { conversationId: "conv-2", interactiveId: "b0" });
+    expect(h.continueFromStep).toHaveBeenCalled();
+    const passed = JSON.stringify(h.continueFromStep.mock.calls);
+    expect(passed).not.toContain("__linkClosedAt");
+    expect(passed).not.toContain("__closeHandoffConversationId");
+    // O submenu armado depois (markArmedAt) nasce sem as marcas e segue o ramo no prazo.
+    const next = markArmedAt({ conversationId: "conv-2" }, T_ARM);
+    expect(next).not.toHaveProperty("__linkClosedAt");
+    seed(
+      [row(MENU, { timeoutAt: new Date(Date.now() - 1_000), variables: next })],
+      [MENU, SEND],
+    );
+    h.continueFromStep.mockClear();
+    await withOrg(() => processTimeout("ctx-1"));
+    expect(waitLogs()).toHaveLength(0);
+  });
+
   it("lista, formulário e modelo com botão roteado também ficam; modelo sem botão termina", async () => {
     const list: Step = { id: "l", type: "send_whatsapp_list", position: 0, config: {} };
     const flow: Step = { id: "f", type: "send_whatsapp_flow", position: 0, config: {} };
@@ -614,6 +639,14 @@ describe("T11 e T15 hora do arme", () => {
 
   it("markArmedAt grava a hora em ISO e não muda as outras variáveis", () => {
     const vars = markArmedAt({ a: 1 }, T_ARM);
+    expect(vars).toEqual({ a: 1, __armedAt: ISO(T_ARM) });
+  });
+
+  it("markArmedAt limpa as marcas de encerramento da espera anterior", () => {
+    const vars = markArmedAt(
+      { a: 1, __linkClosedAt: ISO(T_CLOSE), __closeHandoffConversationId: "conv-1" },
+      T_ARM,
+    );
     expect(vars).toEqual({ a: 1, __armedAt: ISO(T_ARM) });
   });
 });

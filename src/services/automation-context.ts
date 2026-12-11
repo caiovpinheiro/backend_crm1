@@ -327,7 +327,12 @@ export function markArmedAt(
   variables: Record<string, unknown>,
   now: Date = new Date(),
 ): Record<string, unknown> {
-  return { ...variables, [ARMED_AT_VAR]: now.toISOString() };
+  // Armar de novo é uma espera nova: as marcas do encerramento anterior (#422)
+  // pertencem à espera antiga e não podem valer para esta.
+  const next = { ...variables, [ARMED_AT_VAR]: now.toISOString() };
+  delete next[LINK_CLOSED_AT_VAR];
+  delete next[CLOSE_HANDOFF_CONVERSATION_VAR];
+  return next;
 }
 
 /** Hora do arme: `__armedAt`; contexto antigo sem a marca usa `updatedAt`. */
@@ -2182,6 +2187,9 @@ export async function processIncomingMessage(
     const inboundConversationId = opts?.conversationId?.trim();
     if (inboundChannelId) variables.channelId = inboundChannelId;
     if (inboundConversationId) variables.conversationId = inboundConversationId;
+    // A entrada consome a espera: marcas do encerramento (#422) não seguem adiante.
+    delete variables[LINK_CLOSED_AT_VAR];
+    delete variables[CLOSE_HANDOFF_CONVERSATION_VAR];
 
     if (currentStep.type === "closing_protocol") {
       const {
