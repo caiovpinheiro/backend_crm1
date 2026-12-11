@@ -19,5 +19,5 @@ Desligada por padrão. A chave de org `csat.config` nasce AUSENTE = desligado. O
 ## Leitura (GRANT, opcional)
 `GRANT SELECT ON "conversation_csat" TO crm_leitura;` (todas as colunas; não há texto livre). `survey.*` e `start_survey` por agente continuam como estão, desligados e fora da comparação.
 
-## Trava de última milha (#396)
-Em 11/12 o #396 (`src/lib/outbound-guard*`) ainda está ABERTO e não está em `origin/main`; esta mudança não depende dele. A origem `csat` é de 1 envio por conversa e não repete lembrete: no #396 ela cai nos padrões certos sem editar lista (fora de `PROACTIVE_CAP_ORIGINS`, que só tem `inactivity` e `agenda`, e fora de `WEAK_DUPLICATE_ORIGINS`, ou seja, duplicata forte). Se o #396 entrar antes, conferir esses dois conjuntos e acrescentar um teste com `csat`.
+## Trava de última milha (`src/lib/outbound-guard*`, #396)
+A origem `csat` é de 1 envio por conversa e nunca repete lembrete. Classificação: FORA de `PROACTIVE_CAP_ORIGINS` (teto proativo por destinatário, só `inactivity` e `agenda`) e FORA de `WEAK_DUPLICATE_ORIGINS` (envio em massa legítimo), ou seja, duplicata FORTE e teto por conversa. O envio sai de worker sem ator humano, então a trava o trata como não humano. Coberto por `src/services/csat/outbound-guard.test.ts`. Envio retido pela trava fica `failed` na linha da pesquisa (nunca reenvia).
