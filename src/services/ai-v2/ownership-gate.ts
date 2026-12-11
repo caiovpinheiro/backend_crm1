@@ -60,7 +60,6 @@ export async function readConversationOwnership(args: {
           direction: "out",
           authorType: "human",
           // Mensagem de agente de IA gravada como "human" (padrão do schema) não é pessoa.
-          // Mensagem de agente de IA gravada como "human" (padrão do schema) não é pessoa.
           aiAgentUserId: null,
           isPrivate: false,
           createdAt: { gte: args.since },

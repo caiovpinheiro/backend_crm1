@@ -168,6 +168,8 @@ export const DECISION_DISCARD_REASONS = [
   "post_close_no_reply",
   "automated_business_reply",
   "human_took_over",
+  // Posse não conferida (erro de leitura): não é pessoa que assumiu
+  "ownership_unverified",
   "unclassified",
 ] as const;
 export type DecisionDiscardReason = (typeof DECISION_DISCARD_REASONS)[number];
@@ -183,6 +185,7 @@ const SYSTEM_REASON_CODE: Record<string, DecisionDiscardReason> = {
   "post-close no_reply": "post_close_no_reply",
   "automated business reply": "automated_business_reply",
   "human took over": "human_took_over",
+  unverified: "ownership_unverified",
 };
 
 /** Desfecho (registro governado: `wait`, `no_action` e `supervise` entram depois, com versão de esquema). */

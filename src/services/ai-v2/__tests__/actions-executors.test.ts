@@ -369,7 +369,7 @@ describe("template e flow do WhatsApp", () => {
 
     expect(r).toMatchObject({ ok: true, templateName: "boas_vindas", externalId: "wamid.1" });
     expect(sendTemplate).toHaveBeenCalledWith("5511988887777", "boas_vindas", "pt_BR", expect.any(Array));
-    expect(mocks.messageCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ conversationId: "conv-1", direction: "out", messageType: "template", externalId: "wamid.1", aiAgentUserId: "user-1", templateConfigId: "tpl-1" }) });
+    expect(mocks.messageCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ conversationId: "conv-1", direction: "out", messageType: "template", authorType: "bot", externalId: "wamid.1", aiAgentUserId: "user-1", templateConfigId: "tpl-1" }) });
     expect(String((mocks.messageCreate.mock.calls[0][0] as { data: { content: string } }).data.content)).toContain("Olá Ana, tudo bem?");
     expect(mocks.touchLastMessage).toHaveBeenCalledWith(expect.objectContaining({ conversationId: "conv-1" }));
     expect(mocks.publishNewMessage).toHaveBeenCalledWith(expect.objectContaining({ conversationId: "conv-1", direction: "out" }));

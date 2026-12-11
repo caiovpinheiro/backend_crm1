@@ -15,6 +15,9 @@
 
 import type { V2Action } from "@/lib/ai-v2/types";
 
+import { worthClaimCheck } from "./claim-check";
+import { FACT_IN_SENTENCE } from "./ground-reply";
+
 export type ModelTextDrop = { type: string; field: "variables" | "bodyVariables" | "options" | "action" };
 
 export type ModelTextResult = {
@@ -143,6 +146,17 @@ export function modelTextFragments(actions: V2Action[] | undefined): string[] {
     }
   }
   return out;
+}
+
+/**
+ * O trecho é uma afirmação que vale uma chamada ao modelo? Rótulo de botão e valor
+ * de variável ("Direito noturno em São Paulo") não são: só frase com ponto final,
+ * número/data/valor ou 6 palavras ou mais (promessa sem número tem verbo e passa de 5), e que não seja só pergunta (`worthClaimCheck`). Botão e lista têm 20 a 24 caracteres: nunca chegam lá.
+ */
+export function fragmentIsClaim(text: string): boolean {
+  if (!worthClaimCheck(text)) return false;
+  const t = text.trim();
+  return FACT_IN_SENTENCE.test(t) || /[.!]$/.test(t) || t.split(/\s+/).length >= 6;
 }
 
 const foldFragment = (s: string): string => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim();

@@ -533,7 +533,12 @@ export function echoesClientText(reply: string, clientMessage: string): boolean 
   return r.filter((w) => c.has(w)).length / r.length >= 0.7;
 }
 
-export function unsupportedFacts(reply: string, sources: string[], clientTexts: string[] = []): string[] {
+export function unsupportedFacts(reply: string, sources: string[], clientTexts: string[] = [], opts: { clientData?: boolean } = {}): string[] {
+  // `clientData`: data, telefone e e-mail que o próprio cliente escreveu valem como dele
+  // (memória, variável e opção que o repetem). Preço e percentual nunca (ver `unsupportedFigures`).
+  const clientJoined = opts.clientData ? clientTexts.join(" ") : "";
+  const clientDates = dateKeys(clientJoined);
+  const clientDigits = clientJoined.replace(/\D/g, "");
   // Número que o cliente escreveu ("enviei nessa de 10 a 14"): repetir como
   // "14 horas" é citar o cliente, não inventar prazo.
   const clientNumbers = new Set([...clientTexts.join(" ").matchAll(/\d+(?:[.,]\d+)?/g)].map((m) => m[0].replace(",", ".")));
@@ -553,12 +558,12 @@ export function unsupportedFacts(reply: string, sources: string[], clientTexts: 
       if (kind === "date") {
         const [d, mo, y] = token.split("/");
         const key = y ? `${+d}/${+mo}/${y.length === 2 ? `20${y}` : y}` : `${+d}/${+mo}`;
-        if (!dates.has(key)) out.add(token);
+        if (!dates.has(key) && !clientDates.has(key)) out.add(token);
       } else if (kind === "phone") {
         const own = token.replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
-        if (!digits.includes(own)) out.add(token);
+        if (!digits.includes(own) && !(clientDigits && clientDigits.includes(own))) out.add(token);
       } else if (kind === "email") {
-        if (!joined.toLowerCase().includes(token.toLowerCase())) out.add(token);
+        if (!joined.toLowerCase().includes(token.toLowerCase()) && !clientJoined.toLowerCase().includes(token.toLowerCase())) out.add(token);
       } else if (!haystack.includes(squash(token))) {
         const n = token.match(/\d+(?:[.,]\d+)?/)?.[0]?.replace(",", ".");
         // "a partir das 8 horas", "até as 18 horas": hora do relógio; vale

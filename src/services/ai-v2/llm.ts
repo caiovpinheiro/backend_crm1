@@ -58,7 +58,7 @@ import { REPLY_ENDING_PROMPT, effectiveReplyEnding, hasReplyEnding } from "./rep
 import { CONFUSION_PROMPT } from "./confusion";
 import { MAIN_SOURCE_SIMILARITY, WEAK_MATCH_SIMILARITY, knowledgeMinSimilarity } from "./similarity-presets";
 import { checkClaimsWithModel, clientDocumentTexts, sameClaim, worthClaimCheck } from "./claim-check";
-import { claimTouchesText, dropFlaggedModelText, modelTextFragments } from "./model-text-guard";
+import { claimTouchesText, dropFlaggedModelText, fragmentIsClaim, modelTextFragments } from "./model-text-guard";
 import { activeNotices, noticesForTurn, noticesPromptSection } from "./notices";
 import { brHolidayName, isBrazilTimezone, nextBrBusinessDay } from "@/lib/br-holidays";
 import { contentStems, isMutilated, isUsableReply, onlyKeptSentences, prescribedReplyMatching, trimDroppedAPart, trimDroppedTheAnswer, tidyTrimmedReply, trimUnsupportedSentences } from "./reply-trim";
@@ -2348,6 +2348,9 @@ export async function callV2LLM(args: {
     // (termo entre aspas, caminho de menu, nome ligado a fato) o leem.
     const turnReadings = clientDocumentTexts([userMessage]).map(canonSource);
     const factSources = sources.slice(1 + previousMessages.length);
+    // As mesmas fontes de fato valem para os textos do modelo fora da resposta (opções,
+    // variáveis, memória): o motor as lê em `groundingSources` (sem mensagem do cliente).
+    (r as { groundingSources?: string[] }).groundingSources = factSources;
     const readingSources = [...factSources, ...turnReadings];
     const clientTexts = [userMessage, ...previousMessages.filter((m) => m.role === "user").map((m) => m.content)];
     // Valores que o cliente informou sobre a própria situação ("a cobrança
@@ -2458,9 +2461,12 @@ export async function callV2LLM(args: {
       // (que agora chega ao cliente antes do aviso), confere.
       // Textos do modelo fora da resposta (rótulos de opção, variáveis, parâmetros de modelo)
       // vão junto, na mesma chamada: também chegam ao cliente e não podem prometer sem fonte.
-      const fragments = modelTextFragments(output.actions);
+      // Cada trecho decide por si: rótulo curto ("Segunda via do boleto") ou valor de variável
+      // não é afirmação; juntar os trechos formava um texto "afirmativo" e disparava a conferência
+      // onde origin/main não chamava o modelo.
+      const fragments = modelTextFragments(output.actions).filter(fragmentIsClaim);
       const replyWorthChecking = !((output.handoff && !answersBeforeHandoff(output.reply)) || !worthClaimCheck(output.reply));
-      const fragmentsWorthChecking = fragments.length > 0 && worthClaimCheck(fragments.join(". "));
+      const fragmentsWorthChecking = fragments.length > 0;
       if (!replyWorthChecking && !fragmentsWorthChecking) return [];
       if ((args.config.groundingCheck ?? "model") !== "model") {
         traceStep("verificação", "Checagem por modelo desligada na configuração — só as regras fixas conferiram a resposta");

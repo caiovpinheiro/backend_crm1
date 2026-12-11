@@ -467,6 +467,23 @@ describe("previsão de espera no motor", () => {
       expect(r.closed).toBe(false);
     });
 
+    it("N3: leitura de posse falha ANTES dos efeitos → não tabula, não cancela a distribuição, não diz 'encerrado' e segue na fila", async () => {
+      waitMocks.later.mockResolvedValue({ tabulated: true });
+      // Só a leitura da posse (select só do responsável) falha; as demais leituras seguem.
+      mocks.prismaConversationFindUnique.mockImplementation(async (a: { select?: Record<string, unknown> }) => {
+        const keys = Object.keys(a?.select ?? {});
+        if (keys.length === 1 && keys[0] === "assignedToId") throw new Error("leitura falhou");
+        return { assignedToId: "user-1", contactId: "contact-1", departmentId: "dep-1" };
+      });
+      inQueue(withWait({ mode: "always", laterAction: "close", laterTabulationId: "tab-1" }));
+      const r = await run("Chamar depois");
+      expect(waitMocks.later).not.toHaveBeenCalled();
+      expect(mocks.resolveInline).not.toHaveBeenCalled();
+      expect(r.closed).toBe(false);
+      expect(sentTexts()[0].text).toContain("lugar na fila foi mantido");
+      expect(sentTexts()[0].text).not.toContain("é só nos chamar novamente");
+    });
+
     it("close com tabulação não aplicada (ok:false): mantém na fila", async () => {
       waitMocks.later.mockResolvedValue({ tabulated: false });
       inQueue(withWait({ mode: "always", laterAction: "close", laterTabulationId: "tab-1" }));
