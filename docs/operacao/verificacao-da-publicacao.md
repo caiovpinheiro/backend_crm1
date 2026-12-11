@@ -116,4 +116,88 @@ Escolha de identificação do SAC da EaD: o agente `149c50`, por eliminação (a
 - O sinal de vida pelo banco prova que algum processo consome a fila, não qual versão do código escreveu a linha.
 - M11 é um retrato do momento (não histórico): só faz sentido comparado com a linha de base.
 - Uma janela de 30 min na linha de base é uma amostra única e oscila (por exemplo, a queda de volume do M4 chegou a 32% numa rodada e 22% em outra, sem publicação). Rode a linha de base mais de uma vez.
-- Recuperação de mensagens que falharam durante a publicação (M1 e M7 por id de conversa, sem duplicar) é um procedimento humano, tratado à parte; o relatório só lembra a pendência.
+- A recuperação de mensagens que falharam durante a publicação é um procedimento humano, descrito na seção "Recuperação de mensagens" abaixo. O script só lista candidatos e confere; nunca reenvia.
+
+## Recuperação de mensagens que falharam durante a publicação
+
+**O reenvio exige autorização expressa do dono, por escrito, com a lista final em mãos. Nada é reenviado sem isso, e nenhum script reenvia.**
+
+Código: `scripts/ops/release/candidatos-recuperacao.sh` (atalho) e `candidatos-recuperacao.ts`. É somente leitura, como o verificador: só `SELECT` via `crm_leitura` dentro de `BEGIN READ ONLY`, recusa rodar se a conexão não for a de leitura, não tem modo de envio, não toca em API nem em Redis e nunca imprime conteúdo de mensagem, nome, telefone, e-mail ou `waJid`. A saída é Markdown, JSON e CSV só com ids, classes, flags e contagens.
+
+### Por que há um procedimento
+
+O botão "Reenviar" da tela cria uma mensagem humana nova. Envio humano fica fora da trava de duplicata e fora do freio de proativos, e um template é mandado como texto. Logo, o caminho normal da tela não mantém as travas. Quem protege é este procedimento: lista congelada, reconferência logo antes do reenvio e uma pessoa por empresa.
+
+### Classes de falha e decisão sugerida
+
+| Classe | O que é | A Meta recebeu? | Decisão sugerida |
+|---|---|---|---|
+| C1 `no_org_channel` | Bloqueio da #405 antes de chamar a Meta | Não | CANDIDATO (só depois de o canal da empresa ter credencial; nunca com `META_ENV_FALLBACK_ORG_IDS=*`) |
+| C2 fila indisponível | Não enfileirou | Não | CANDIDATO |
+| C3 pendente ou job travado | Processo morto no meio do envio | Desconhecido | REVISAR_AMBIGUO |
+| C4 timeout, transitório, "sem confirmação" | Erro ambíguo | Talvez | REVISAR_AMBIGUO |
+| C10 outros | Erro sem código conhecido | Desconhecido | REVISAR_AMBIGUO |
+| C5 trava atuou | A trava reteve uma cópia | A anterior saiu ou ficou ambígua | NAO_REENVIAR |
+| C6 freio vencido | Política do dono | Não | FORA_DO_ESCOPO |
+| C7 a Meta recusou | Recusa definitiva (131049, 131026, 131050, 130472...) | Sim, e recusou | FORA_DO_ESCOPO |
+
+**Caso ambíguo (C3, C4, C10): nunca é candidato automático, nunca entra em lote e o padrão é não reenviar.** O script nunca o marca como CANDIDATO, mesmo sem nenhum impedimento. Só o dono, caso a caso, uma conversa por vez, com o revisor confirmando pela conversa que o cliente não recebeu.
+
+Na Cruzeiro EaD, com o freio ligado, nenhuma mensagem de origem automática (autor diferente de `human`) é reenviada. Resposta de IA que não saiu não se reenvia: a conversa recebe resposta nova, ao estado atual.
+
+### Condições (todas obrigatórias) e quem confirma
+
+| # | Condição | Quem confirma |
+|---|---|---|
+| a | A Meta não aceitou o original (sem `externalId`; classe C1 ou C2) | script |
+| b | Nenhuma mensagem igual saiu depois (mesmo tipo, autor e modelo). Igualdade de texto: só o revisor, na tela | script e revisor |
+| c | O cliente não escreveu depois | script |
+| d | A conversa não foi assumida nem encerrada (sem evento de atribuição, transferência, saída ou tabulação; sem humano ativo para robô) | script |
+| e | O contato não pediu para não receber. **Não existe campo estruturado de opt-out**: o script só mostra um indício (`sinal_optout`: código 131050 em envio ao contato ou CSAT `opted_out`) | revisor, lendo a conversa |
+| f | A mensagem ainda faz sentido no tempo (idade até 2 h; lembrete com data passada não se reenvia) | script (idade) e revisor |
+| g | Janela de 24 h da Meta: texto livre só com cliente que escreveu nas últimas 23 h 30 min; fora disso, só template | script (na reconferência) |
+| h | Template se reenvia pelo seletor de modelo, nunca pelo botão "Reenviar" | revisor e atendente |
+| i | Freio da empresa (lista informada pelo dono em `ORGS_COM_FREIO`) | script |
+| j | Não é campanha já enviada (Q6, `metaMessageId` nulo) | dono, no pgAdmin |
+
+### Passos
+
+| Passo | O que é feito | Quem faz |
+|---|---|---|
+| 1. Congelar | No fim da janela (início = disparo da promoção menos 5 min; fim = último reinício mais 30 min), rodar `listar`. Guardar o CSV e o sha256. O dono roda a Q6 (campanha) no pgAdmin, porque `crm_leitura` não lê `campaign_recipients` | Operador técnico |
+| 2. Classificar | O script já atribui classe e decisão sugerida (`CANDIDATO`, `REVISAR_AMBIGUO`, `NAO_REENVIAR`, `FORA_DO_ESCOPO`) | script |
+| 3. Revisar | Supervisor de cada empresa abre cada conversa pelo id e confirma b, e, f e h. Ninguém revisa conversa de outra empresa | Supervisor |
+| 4. Autorizar | O dono recebe a contagem por classe e a lista de ids e autoriza **por escrito** ("autorizo o reenvio da lista X, N mensagens"). Sem isso, nada sai | **Dono** |
+| 5. Reconferir | No máximo 15 min antes de reenviar, rodar `reconferir` com os ids aprovados. Cai da lista quem mudou (cliente escreveu, conversa atribuída ou encerrada, janela fechada, mensagem já saiu) | Operador técnico |
+| 6. Reenviar | Uma pessoa por empresa, item a item, pela tela: texto dentro da janela, ou modelo pelo seletor. Nunca em lote, nunca por script, nunca religando o fallback do ambiente | Atendente designado |
+| 7. Conferir | Rodar `conferir` com a hora do reenvio: para cada id deve existir **exatamente uma** saída nova com `externalId` e sem falha. Duas ou mais: duplicidade, avisar o dono. Nenhuma: falhou de novo, e o item só volta com nova revisão | Operador técnico |
+
+O reenvio humano também encerra automações ativas do contato e cancela mensagens agendadas da conversa. O revisor deve saber disso antes de reenviar uma mensagem que era de robô. Em rollback, o procedimento é o mesmo.
+
+### Como rodar
+
+```bash
+export ORGS_COM_FREIO="Cruzeiro EaD"           # informado pelo dono
+export SAIDA_DIR=./recuperacao-de-mensagens
+
+# 1. Congelar (horários em UTC; empresa opcional)
+scripts/ops/release/candidatos-recuperacao.sh listar "2026-12-15 09:55" "2026-12-15 11:00"
+
+# 5. Reconferir (arquivo com um message_id por linha, ou o CSV aprovado com a coluna message_id)
+scripts/ops/release/candidatos-recuperacao.sh reconferir lista_aprovada.csv
+
+# 7. Conferir depois do reenvio (hora em UTC do primeiro reenvio)
+scripts/ops/release/candidatos-recuperacao.sh conferir lista_final.csv "2026-12-15 12:30"
+```
+
+Em `listar`, a janela leva uma mensagem que falhou (ou ficou pendente há mais de 10 min) sem `externalId`. O rodapé traz o resumo de Q2 a Q5 (turnos de IA sem resposta, rascunhos de IA, passos de automação com falha e "status órfão", que indica envio que saiu e não foi gravado). A Q5 é lenta (cerca de 30 s); use `--sem-q5` na chamada direta para pular. Sem `CANDIDATO` nem `REVISAR_AMBIGUO`, o relatório diz "nada a recuperar".
+
+Status de saída: `0` ok, `1` (só `conferir`) duplicidade, item que não saiu ou id não encontrado, `3` uso inválido ou conexão recusada.
+
+### Limites
+
+- Não vê campanha (Q6 é do dono), mensagens agendadas nem a auditoria de `no_org_channel`: `crm_leitura` não lê essas tabelas.
+- O envio que saiu e não foi gravado só aparece como contagem por canal (Q5), sem ligação com a conversa.
+- Mensagens que já têm `externalId` (a Meta aceitou e depois recusou) ficam fora da lista por definição.
+- O `conferir` casa por conversa e tipo de mensagem. Reenvio em formato diferente (por exemplo, template no lugar de texto) aparece como `NAO_SAIU` com o aviso "saída nova de outro tipo": confira na tela.
+- O próprio script nada faz sobre a causa. Para reduzir falhas: `stop_grace_period` de 35 s (120 s nos workers de job longo) e "Tempo de inatividade zero" desligado nos workers, e não publicar com campanha em disparo. São configurações de produção e dependem de ordem do dono.
