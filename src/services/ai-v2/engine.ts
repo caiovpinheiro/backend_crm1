@@ -92,6 +92,7 @@ import { isAiAttendanceEnabled } from "@/services/ai/attendance-gate";
 import { ensureV2AgentSchema } from "./ensure-schema";
 import { checkV2CostCap } from "./cost-guard";
 import { getLogger } from "@/lib/logger";
+import { historyOriginOf, type HistoryOrigin } from "./history-origin";
 
 const log = getLogger("ai-v2.engine");
 
@@ -3896,18 +3897,18 @@ async function callLLMWithTheme(
     if (block) themeInstructions = [themeInstructions, block].filter(Boolean).join("\n");
   }
 
-  const previousMessages: Array<{ role: "user" | "assistant"; content: string }> = [];
+  const previousMessages: Array<{ role: "user" | "assistant"; content: string; origin?: HistoryOrigin }> = [];
   // Carrega últimas mensagens do histórico
   try {
     const rows = await (prisma as unknown as {
       message: {
-        findMany: (args: { where: Record<string, unknown>; orderBy: { createdAt: "desc" }; take: number; select: Record<string, boolean> }) => Promise<Array<{ id: string; direction: string; content: string; authorType: string; messageType: string; organizationId: string; templateConfigId: string | null; senderName: string | null }>>;
+        findMany: (args: { where: Record<string, unknown>; orderBy: { createdAt: "desc" }; take: number; select: Record<string, boolean> }) => Promise<Array<{ id: string; direction: string; content: string; authorType: string; aiAgentUserId: string | null; messageType: string; organizationId: string; templateConfigId: string | null; senderName: string | null }>>;
       };
     }).message.findMany({
       where: { conversationId: input.conversationId, messageType: { not: "note" }, isPrivate: false },
       orderBy: { createdAt: "desc" },
       take: 10,
-      select: { id: true, direction: true, content: true, authorType: true, messageType: true, organizationId: true, templateConfigId: true, senderName: true },
+      select: { id: true, direction: true, content: true, authorType: true, aiAgentUserId: true, messageType: true, organizationId: true, templateConfigId: true, senderName: true },
     });
     // Áudio/imagem já entendidos entram com o conteúdo, não com "[Áudio]".
     const mediaRows = rows.filter((m) => m.direction === "in" && understoodKindOf(m.messageType));
@@ -3934,7 +3935,8 @@ async function callLLMWithTheme(
           senderName: m.senderName,
         });
       }
-      previousMessages.push({ role, content });
+      const origin = role === "assistant" ? historyOriginOf(m, config.useDispatchText === true) : undefined;
+      previousMessages.push(origin ? { role, content, origin } : { role, content });
     }
     // Tira do histórico só as bolhas do turno atual (já vão agregadas em
     // `userMessage`). Mensagem do cliente que ficou sem resposta num turno

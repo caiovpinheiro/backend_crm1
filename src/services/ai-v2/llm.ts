@@ -67,6 +67,7 @@ import { defaultV2Counters } from "./limits";
 import { voicePromptSection } from "./voice";
 import { actionsGuide, allowedActionTypes, allowedFlowIdsFor, allowedMessageModelIdsFor, queryToolRestriction, repairMessageModelId, schedulingGuideOptions, themeToolRestriction, writableFieldsForGuide } from "./action-policy";
 import { getLogger } from "@/lib/logger";
+import { HISTORY_ORIGIN_NOTE, applyHistoryOrigins, type HistoryOrigin } from "./history-origin";
 import { askedQuestionsSection, bubblesPromptLine, memoryPromptSection, profileAllowsOpinion, profilePromptSection } from "./conversation-profile";
 
 const log = getLogger("ai-v2.llm");
@@ -1702,7 +1703,7 @@ export async function callV2LLM(args: {
   themeId?: string;
   themeInstructions?: string;
   collectedVariables?: Record<string, unknown>;
-  previousMessages?: Array<{ role: "user" | "assistant"; content: string }>;
+  previousMessages?: Array<{ role: "user" | "assistant"; content: string; origin?: HistoryOrigin }>;
   /** O cliente pediu uma pessoa e fez uma pergunta na mesma mensagem. */
   humanRequestWithQuestion?: boolean;
   /** Resumo do atendimento anterior do contato (ou corrente desta conversa). */
@@ -2016,7 +2017,8 @@ export async function callV2LLM(args: {
       : []),
   ].join("\n");
 
-  const system = buildV2SystemPrompt(
+  const history = applyHistoryOrigins(previousMessages);
+  const systemBase = buildV2SystemPrompt(
     args.config,
     args.context,
     args.stage,
@@ -2041,9 +2043,10 @@ export async function callV2LLM(args: {
     askedQuestionsSection(args.config, args.previousMessages),
     catalogSection,
   );
+  const system = history.marked ? `${systemBase}\n\n${HISTORY_ORIGIN_NOTE}` : systemBase;
 
   const messages: Array<{ role: "user" | "assistant"; content: string }> = [
-    ...previousMessages,
+    ...history.messages,
     { role: "user", content: userMessage },
   ];
 
