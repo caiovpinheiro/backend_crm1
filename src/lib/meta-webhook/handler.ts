@@ -2817,6 +2817,115 @@ async function findMessagingChannelForEntryId(
   };
 }
 
+// URL com escopo de org (/api/webhooks/meta/<slug>): a Meta entrega o mesmo
+// evento em mais de uma URL, e a assinatura passa (app secret global). Antes
+// de gravar/enfileirar, descartamos o que pertence a número (canal META) de
+// OUTRA org. Número sem dono conhecido segue como antes.
+const PHONE_OWNER_TTL_MS = 30_000;
+const PHONE_OWNER_CACHE_MAX = 2_000;
+const phoneOwnerCache = new Map<string, { orgs: string[]; exp: number }>();
+
+/** Só para testes. */
+export function resetPhoneOwnerCacheForTests(): void {
+  phoneOwnerCache.clear();
+}
+
+async function loadPhoneOwners(phoneIds: string[]): Promise<Map<string, string[]>> {
+  const now = Date.now();
+  const out = new Map<string, string[]>();
+  const missing: string[] = [];
+  for (const pid of phoneIds) {
+    const hit = phoneOwnerCache.get(pid);
+    if (hit && hit.exp > now) out.set(pid, hit.orgs);
+    else missing.push(pid);
+  }
+  if (missing.length === 0) return out;
+  const rows = await prismaBase.channel.findMany({
+    where: {
+      type: "WHATSAPP",
+      provider: "META_CLOUD_API",
+      OR: missing.map((pid) => ({ config: { path: ["phoneNumberId"], equals: pid } })),
+    },
+    select: { organizationId: true, config: true },
+  });
+  const found = new Map<string, Set<string>>();
+  for (const r of rows) {
+    const cfg = r.config as Record<string, unknown> | null;
+    const pid = String(cfg?.phoneNumberId ?? "").trim();
+    if (!pid) continue;
+    if (!found.has(pid)) found.set(pid, new Set());
+    found.get(pid)!.add(r.organizationId);
+  }
+  if (phoneOwnerCache.size > PHONE_OWNER_CACHE_MAX) phoneOwnerCache.clear();
+  for (const pid of missing) {
+    const orgs = [...(found.get(pid) ?? [])];
+    phoneOwnerCache.set(pid, { orgs, exp: now + PHONE_OWNER_TTL_MS });
+    out.set(pid, orgs);
+  }
+  return out;
+}
+
+function changePhoneId(change: unknown): string {
+  const value = ((change ?? {}) as Record<string, unknown>).value;
+  const metadata = ((value ?? {}) as Record<string, unknown>).metadata;
+  const pid = ((metadata ?? {}) as Record<string, unknown>).phone_number_id;
+  return typeof pid === "string" ? pid.trim() : "";
+}
+
+/**
+ * Remove do payload WhatsApp as changes cujo phone_number_id pertence a outra
+ * org (e nao a do escopo). Retorna o corpo original se nada foi removido.
+ */
+async function dropForeignPhoneChanges(
+  body: Record<string, unknown>,
+  scope: WebhookScope,
+): Promise<{ body: Record<string, unknown>; dropped: number; kept: number }> {
+  const entries = Array.isArray(body.entry) ? body.entry : [];
+  const pids = new Set<string>();
+  for (const entry of entries) {
+    const changes = (entry as { changes?: unknown } | null)?.changes;
+    if (!Array.isArray(changes)) continue;
+    for (const c of changes) {
+      const pid = changePhoneId(c);
+      if (pid) pids.add(pid);
+    }
+  }
+  if (pids.size === 0) return { body, dropped: 0, kept: 0 };
+
+  let owners: Map<string, string[]>;
+  try {
+    owners = await loadPhoneOwners([...pids]);
+  } catch (err) {
+    // Fail-open: mantem o comportamento anterior se a consulta falhar.
+    log.warn("Webhook com escopo: falha ao resolver dono do phone_number_id (seguindo sem filtro):", err);
+    return { body, dropped: 0, kept: 0 };
+  }
+  const isForeign = (pid: string) => {
+    if (!pid) return false;
+    const orgs = owners.get(pid) ?? [];
+    return orgs.length > 0 && !orgs.includes(scope.organizationId);
+  };
+
+  let dropped = 0;
+  let kept = 0;
+  const newEntries: unknown[] = [];
+  for (const entry of entries) {
+    const e = entry as { changes?: unknown } | null;
+    if (!e || !Array.isArray(e.changes)) {
+      newEntries.push(entry);
+      continue;
+    }
+    const keptChanges = e.changes.filter((c) => !isForeign(changePhoneId(c)));
+    dropped += e.changes.length - keptChanges.length;
+    kept += keptChanges.length;
+    if (keptChanges.length > 0 || keptChanges.length === e.changes.length) {
+      newEntries.push({ ...e, changes: keptChanges });
+    }
+  }
+  if (dropped === 0) return { body, dropped: 0, kept };
+  return { body: { ...body, entry: newEntries }, dropped, kept };
+}
+
 async function executePostBody(
   request: Request,
   scope: WebhookScope | undefined,
@@ -2856,6 +2965,21 @@ async function executePostBody(
     body = JSON.parse(rawBody) as Record<string, unknown>;
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+
+  // URL com escopo: ignora o que e de numero de outra org (sem gravar nem
+  // enfileirar). Lote misto: segue so com a parte da org do escopo.
+  if (scope && str(body.object) === "whatsapp_business_account") {
+    const r = await dropForeignPhoneChanges(body, scope);
+    if (r.dropped > 0) {
+      log.warn(
+        `ignored_foreign_phone: org="${scope.organizationSlug}" changes_ignoradas=${r.dropped} changes_mantidas=${r.kept}`,
+      );
+      if (r.kept === 0) {
+        return NextResponse.json({ status: "ignored_foreign_phone" });
+      }
+      body = r.body;
+    }
   }
 
   // Auditoria: persistir TODOS os POSTs Meta com payload bruto integral.
