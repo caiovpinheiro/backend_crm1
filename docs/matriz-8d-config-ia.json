@@ -1330,6 +1330,7 @@
     "src/app/api/conversations/[id]/attachments/route.test.ts",
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
     "src/app/api/deals/[id]/messages/route.proactive.test.ts",
+    "src/app/api/deals/[id]/product-message/__tests__/route.test.ts",
     "src/app/api/deals/[id]/route.stage-move.test.ts",
     "src/app/api/deals/[id]/route.test.ts",
     "src/app/api/integrations/inscricao/negocios/__tests__/documentos-routes.test.ts",
