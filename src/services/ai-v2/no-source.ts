@@ -473,7 +473,7 @@ const RE_TRANSFER = /^(?:transferir|transferindo|transferi|transfiro)$/u;
 /** Verbos de transferir: só com eles "te/você" + "para você falar com X" ainda aponta X como destino. */
 const RE_MOVE = /^(?:transfer|encaminh|pass|direcion|conect|lev)/u;
 /** Depois de "vai te chamar / entrar em contato com você": a oração termina ou só vem tempo curto / canal atual. */
-const RE_VAI_TAIL = /^(?:(?:em breve|em instantes|em alguns minutos|j[áa]|agora|aqui|por aqui|neste chat|por este canal)(?:\s+|$))*$/u;
+const RE_VAI_TAIL = /^(?:(?:em breve|em instantes|em alguns minutos|j[áa]|logo|agora|aqui|por aqui|neste chat|por este canal)(?:\s+|$))*(?:(?:tudo bem|ok|certo)\??)?$/u;
 /** "Para" + infinitivo ou "você" é oração de finalidade ("para falar com…", "pra você falar…"), não destino. */
 const RE_PURPOSE = /^(?:voc[eê]|\p{L}{1,}(?:ar|er|ir))$/u;
 /** Depois de "e": novo sujeito ou novo verbo, a oração do alvo acabou. */
@@ -538,8 +538,17 @@ function handoffTargetNear(words: string[], from: number, verb: string): boolean
           const nx = words[i + 1] ?? "";
           if (nx === "que" || (RE_PURPOSE.test(nx) && !(RE_CLITIC.test(nx) && /^(?:com|ao|aos|à)$/u.test(words[i + 2] ?? "")))) return false;
         }
+        // Só te/você + verbo de transferir: a finalidade só aponta destino com verbo de conversar ("para você falar com…").
+        if (!objBetween && RE_MOVE.test(verb)) {
+          let j = i + 1;
+          while (j < words.length && /^(?:que|voc[eê]|poder|possa)$/u.test(words[j]!)) j++;
+          if (j > i + 1 || RE_PURPOSE.test(words[i + 1] ?? "")) {
+            if (!/^(?:falar|fale|conversar|converse|tratar|trate|ser|seja)$/u.test(words[j] ?? "")) return false;
+          }
+        }
         if (!objBetween && words[i + 1] === "que") { purposeQue = i + 1; continue; }
-        if (objBetween && RE_PURPOSE.test(words[i + 1] ?? "")) return false;
+        // Objeto + "para <não alvo>" ("o formulário para envio ao financeiro"): o alvo é do objeto, não destino.
+        if (objBetween) return false;
       }
       const linkObj = words.slice(from, i).some((x) => RE_LINK_OBJ.test(x));
       if (targetAfter(words, i + 1, linkObj)) return true;
@@ -617,6 +626,7 @@ function clausePromisesHandoff(clause: string): boolean {
       let end = -1;
       if (RE_CLITIC.test(lower[i + 1] ?? "") && /^(?:chamar|atender|contatar|ligar|procurar|responder|retornar)$/u.test(lower[i + 2] ?? "")) end = i + 3;
       else if (lower[i + 1] === "entrar" && lower[i + 2] === "em" && lower[i + 3] === "contato" && lower[i + 4] === "com" && withYou(lower[i + 5])) end = i + 6;
+      else if (lower[i + 1] === "entrar" && lower[i + 2] === "em" && lower[i + 3] === "contato" && lower[i + 4] === "contigo") end = i + 5;
       else if (lower[i + 1] === "falar" && lower[i + 2] === "com" && withYou(lower[i + 3])) end = i + 4;
       else if (lower[i + 1] === "retornar") {
         if (i + 2 >= lower.length) end = i + 2;
