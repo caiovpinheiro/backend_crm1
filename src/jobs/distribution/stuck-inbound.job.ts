@@ -18,21 +18,14 @@ export async function processDistributionStuckInboundJob(
     stuckMs: payload.stuckMs ?? null,
   });
   ctx.info("stuck-inbound job start");
-  // Sem try, uma exceção aqui pularia as duas redes abaixo (silêncio da IA e da automação).
-  let result: Awaited<ReturnType<typeof distributeStuckInbound>> | null = null;
-  let stuckError: unknown = null;
-  try {
-    result = await distributeStuckInbound({
-      apply: payload.apply ?? true,
-      stuckMs: payload.stuckMs,
-      sinceMs: payload.sinceMs,
-      limit: payload.limit,
-      organizationId: payload.organizationId ?? null,
-    });
-  } catch (err) {
-    stuckError = err;
-    ctx.error({ err: err instanceof Error ? err.message : err }, "stuck-inbound falhou; segue para as redes do silêncio");
-  }
+  // Igual ao principal: se a distribuição falha, o job aborta aqui e nenhuma rede roda.
+  const result = await distributeStuckInbound({
+    apply: payload.apply ?? true,
+    stuckMs: payload.stuckMs,
+    sinceMs: payload.sinceMs,
+    limit: payload.limit,
+    organizationId: payload.organizationId ?? null,
+  });
   // Rede do silêncio: só age em agente que ligou a opção (padrão desligada).
   try {
     const net = await releaseSilentAiConversations({
@@ -44,7 +37,8 @@ export async function processDistributionStuckInboundJob(
     ctx.warn({ err: err instanceof Error ? err.message : err }, "silence-net falhou");
   }
   // Mensagem consumida em silêncio por automação: conversa órfã volta para a IA
-  // ou a fila (`automation.silentReleaseMinutes`, padrão 0 = desligada).
+  // ou a fila (`automation.silentReleaseMinutes`, padrão 0 = desligada: só leitura, sem efeito).
+  // Fica depois da distribuição e da rede do silêncio para não alterar a ordem nem a falha do principal.
   try {
     const silent = await releaseSilentAutomationConversations({
       apply: payload.apply ?? true,
@@ -55,14 +49,12 @@ export async function processDistributionStuckInboundJob(
   } catch (err) {
     ctx.warn({ err: err instanceof Error ? err.message : err }, "automation-silent-release falhou");
   }
-  // Propaga a falha depois das redes: a fila registra o job como falho e tenta de novo.
-  if (stuckError) throw stuckError;
   ctx.info(
     {
-      candidates: result?.candidates ?? 0,
-      distributed: result?.distributed ?? 0,
-      queued: result?.queued ?? 0,
-      failed: result?.failed ?? 0,
+      candidates: result.candidates,
+      distributed: result.distributed,
+      queued: result.queued,
+      failed: result.failed,
     },
     "stuck-inbound job done",
   );
