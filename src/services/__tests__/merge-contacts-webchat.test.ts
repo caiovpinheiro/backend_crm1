@@ -107,4 +107,16 @@ describe("mergeContacts × webchat", () => {
     const ops = h.calls.map((c) => c.op);
     expect(ops.indexOf("dealConversationOutcome.updateMany")).toBeLessThan(ops.indexOf("contact.delete"));
   });
+
+  it("histórico do CSAT (opt-out, envio, nota) acompanha o contato que fica, antes do delete", async () => {
+    h.contacts.set("ct-keep", { id: "ct-keep", webchatVisitorId: null });
+    h.contacts.set("ct-rm", { id: "ct-rm", webchatVisitorId: null });
+    await mergeContacts("ct-keep", "ct-rm");
+    expect(h.calls).toContainEqual({
+      op: "conversationCsat.updateMany",
+      args: { where: { contactId: "ct-rm" }, data: { contactId: "ct-keep" } },
+    });
+    const ops = h.calls.map((c) => c.op);
+    expect(ops.indexOf("conversationCsat.updateMany")).toBeLessThan(ops.indexOf("contact.delete"));
+  });
 });
