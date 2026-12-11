@@ -5,6 +5,12 @@
 
 import { systemMessage, type SystemMessages } from "@/lib/ai-v2/system-messages";
 
+const CANON_MARK = "\u2063";
+/** Tira o acréscimo da `canonSource`: as pontas da faixa valem para comparar o texto, não para fazer conta. */
+function stripCanon(text: string): string {
+  return text.replace(new RegExp(` ${CANON_MARK}\\([^${CANON_MARK}]*\\)$`), "");
+}
+
 /**
  * Texto de fonte na forma que a conferência compara. A fonte (material,
  * regra, calendário) diz o mesmo que a resposta, só escrito de outro jeito, e
@@ -15,7 +21,9 @@ import { systemMessage, type SystemMessages } from "@/lib/ai-v2/system-messages"
  *    "6 a 9/11", "6 a 9 de novembro"): cada ponta vale sozinha, mas só quando
  *    lê-se como faixa (hífen ou "e" soltos entre números são lista, não faixa);
  * Só acrescenta no fim de cada trecho; o texto original continua igual. O
- * que a fonte não diz continua sem fonte. Idempotente.
+ * que a fonte não diz continua sem fonte. As pontas servem só à comparação
+ * literal: não entram nas contas (soma, diferença, complemento), que leem a
+ * fonte sem o acréscimo. Idempotente.
  */
 export function canonSource(text: string): string {
   if (!text) return text;
@@ -44,7 +52,7 @@ export function canonSource(text: string): string {
   // Horário de relógio ("08:00 às 18:00", "8h às 18h") não vira duração: "18
   // horas" na resposta só vale, como relógio, em `unsupportedFacts`.
   if (extra.length > 0) {
-    const suffix = ` (${[...new Set(extra)].join("; ")})`;
+    const suffix = ` ${CANON_MARK}(${[...new Set(extra)].join("; ")})`;
     // Idempotente: texto que já ganhou o acréscimo não ganha de novo.
     if (!out.endsWith(suffix)) out = `${out}${suffix}`;
   }
@@ -298,7 +306,7 @@ function brMoney(v: number): string {
 
 /** Valores em dinheiro das fontes ("R$ 795,61", "659,71"), sem repetição. */
 function sourceMoneyValues(sources: string[]): number[] {
-  const joined = sources.join(" ");
+  const joined = sources.map(stripCanon).join(" ");
   const out = new Set<number>();
   for (const m of joined.matchAll(/R\$\s?(\d[\d.]*(?:,\d{1,2})?)|(?<![\d.,])(\d{1,3}(?:\.\d{3})*,\d{2})(?![\d,])/gi)) {
     const v = moneyValue(m[1] ?? m[2]);
@@ -310,7 +318,7 @@ function sourceMoneyValues(sources: string[]): number[] {
 
 /** Percentuais das fontes ("20%", "12,5 %", "20 por cento"), sem repetição. */
 function sourcePercentValues(sources: string[]): number[] {
-  const joined = sources.join(" ");
+  const joined = sources.map(stripCanon).join(" ");
   const out = new Set<number>();
   for (const m of joined.matchAll(/(\d+(?:[.,]\d+)?)\s?%|\b(\d+(?:[.,]\d+)?)\s+por\s*cento\b/gi)) {
     const v = Number((m[1] ?? m[2]).replace(",", "."));

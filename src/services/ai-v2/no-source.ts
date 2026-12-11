@@ -120,8 +120,10 @@ export function conditionalHandoff(reply: string): boolean {
 /** A resposta já avisa a transferência (não vale mandar antes do aviso). */
 export function announcesTransfer(reply: string): boolean {
   return /\b(?:transfer|encaminh|atendente|equipe)\w*/i.test(reply) ||
-    // "vou chamar o time de X", "acionar o setor", "chamar alguém" (e não "chamar a atenção").
-    /\b(?:chamar|acionar|envolver|direcionar)\s+(?:(?:voc[eê]|te|lhe)\s+)?(?:para\s+|pra\s+)?(?:algu[eé]m|uma pessoa|um(?:a)? (?:colega|atendente|especialista|respons[áa]vel)|o time|a equipe|o setor|o pessoal|o departamento|a [áa]rea|o suporte|o respons[áa]vel|o especialista|o atendimento|o financeiro)(?![\p{L}])/iu.test(reply) ||
+    // "vou repassar para a secretaria" (verbo; "repasse" de valores não conta).
+    /\brepass(?:ar|o|ei|amos|aremos)\b/i.test(reply) ||
+    // "vou chamar o time de X", "já acionei o setor", "chamar alguém" (e não "chamar a atenção").
+    /\b(?:chamar|chamei|chamo|acionar|acionei|aciono|envolver|envolvi|direcionar|direcionei)\s+(?:(?:voc[eê]|te|lhe)\s+)?(?:para\s+|pra\s+)?(?:algu[eé]m|uma pessoa|um(?:a)? (?:colega|atendente|especialista|respons[áa]vel)|o time|a equipe|o setor|o pessoal|o departamento|a [áa]rea|o suporte|o respons[áa]vel|o especialista|o atendimento|o financeiro)(?![\p{L}])/iu.test(reply) ||
     // "vou te passar para o time…" (e não "vou te passar o link").
     /\b(?:vou|irei|vamos|posso)\s+(?:te\s+|lhe\s+)?passar\s+(?:voc[eê]\s+)?(?:para|pra)\b/i.test(reply);
 }
@@ -211,6 +213,10 @@ export function isEmpathyOnly(sentence: string): boolean {
   if (s.split(/\s+/).length > 7) return false;
   return /^(?:entendo|entendi|compreendo|imagino|sinto muito|poxa|que pena|tudo bem|claro|certo|perfeito|ok|obrigad[oa]|sem problemas?)\b/i.test(s);
 }
+
+/** Frase padrão quando a conferência tira o ponto pedido e o agente responde sem transferir. */
+/** Sem promessa de ação ("já deixei anotado"): o agente não anotou nada. */
+export const GROUNDING_FALLBACK_DEFAULT = "Esse ponto eu prefiro confirmar antes de te passar, tá?";
 
 /**
  * Frase de "sem fonte": o campo da tela ("Se não achar a informação nos
@@ -351,6 +357,24 @@ export function applyNoSourceGuard(args: {
   }
   if (!legacy && !invented) return { applied: false, handoff: false };
   const noSourceMessage = noSourceReplyMessage(config);
+  // A frase de "sem fonte" promete a equipe ("vou verificar com a equipe e
+  // te retorno"): com destino, transfere de verdade (a mesma regra da
+  // conferência); sem destino, não se promete o que ninguém vai fazer.
+  const promised = !!noSourceMessage && promisesTeam(noSourceMessage);
+  if (promised && hasHandoffDestination(config)) {
+    const fixed = backing;
+    const kept = output.reply
+      .split(/\n+/)
+      .map((line) => line.split(/(?<=[.!?])\s+/).filter((sent) => sent.trim() && !(statesFacts(sent) && !mentionsClientData(sent, context) && !factsBackedBy(sent, fixed))).join(" ").trim())
+      .filter(Boolean)
+      .join("\n")
+      .trim();
+    output.handoff = true;
+    output.actions = [...(output.actions ?? []).filter((a) => a.type !== "handoff"), { type: "handoff" }];
+    output.reply = !legacy && kept && kept.split(/\s+/).length >= 3 && !promisesTeam(kept) ? kept : config.handoff.message;
+    output.reason = "Nada nos materiais cobre a mensagem (consulta sem resultados) e a frase de 'sem material' promete a equipe — transferido de verdade";
+    return { applied: true, handoff: true };
+  }
   if (noSourceMessage) {
     // Sai só a frase que afirma fato sem apoio; o resto da resposta
     // (acolhimento, o que a regra manda dizer) fica, seguido da frase de
@@ -365,7 +389,8 @@ export function applyNoSourceGuard(args: {
     output.handoff = false;
     // Consultou e não achou nada, sem dado do cliente: a resposta toda é
     // palpite; vai só a frase. Nos demais, fica o que não afirma fato.
-    output.reply = !legacy && kept && kept.split(/\s+/).length >= 3 ? `${kept} ${noSourceMessage}` : noSourceMessage;
+    const message = promised ? safeNoSourceMessage(config) : noSourceMessage;
+    output.reply = !legacy && kept && kept.split(/\s+/).length >= 3 ? `${kept} ${message}` : message;
     output.reason = "Nada nos materiais cobre a mensagem (consulta sem resultados) — saída 'sem material de consulta' configurada";
     return { applied: true, handoff: false };
   }
@@ -395,6 +420,12 @@ export function promisesTeam(text: string): boolean {
     if (CONDITION.test(sentence) || /\b(?:quando|sempre que)\s+(?:voc[eê]\s+)?(?:quiser|precisar|preferir|desejar)\b/i.test(sentence)) return false;
     return true;
   });
+}
+
+/** Frase de "sem fonte" que não promete a equipe: a configurada, se não promete; senão a padrão. */
+export function safeNoSourceMessage(config: Pick<V2AgentConfig, "fallback" | "groundingFallback" | "groundingFallbackMessage">): string {
+  const m = noSourceReplyMessage(config);
+  return m && !promisesTeam(m) ? m : GROUNDING_FALLBACK_DEFAULT;
 }
 
 /** Há para onde transferir: o destino padrão do agente existe (e tem id, quando o tipo exige). */

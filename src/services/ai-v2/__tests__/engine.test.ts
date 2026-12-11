@@ -589,7 +589,7 @@ describe("processV2Turn", () => {
 
   it("consulta vazia e sem dados do cliente aplica mensagem de 'sem material' configurada", async () => {
     const config = baseConfig({
-      fallback: { noSource: { message: "Não encontrei isso nos materiais; vou transferir para um consultor." } } as any,
+      fallback: { noSource: { message: "Não encontrei isso nos materiais; vou confirmar e te retorno por aqui." } } as any,
       themes: [
         {
           id: "suporte",
@@ -638,7 +638,7 @@ describe("processV2Turn", () => {
     expect(result.handoff).toBe(false);
     expect(mocks.simpleHandoff).not.toHaveBeenCalled();
     const sent = mocks.sendText.mock.calls.find((c) => c[0].text)?.[0].text ?? "";
-    expect(sent).toBe("Não encontrei isso nos materiais; vou transferir para um consultor.");
+    expect(sent).toBe("Não encontrei isso nos materiais; vou confirmar e te retorno por aqui.");
   });
 
   it("regra contact_tag dispara ação terminal sem chamar LLM", async () => {

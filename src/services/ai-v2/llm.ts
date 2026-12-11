@@ -11,7 +11,7 @@ import { generateWithTools } from "@/services/ai/provider";
 import { stripSystemCacheBreak, SYSTEM_CACHE_BREAK } from "@/services/ai/prompt-cache";
 import { getAgentApiKey, getAgentChatKey } from "@/services/ai/agent-key";
 import { v2AuxModel, v2FastAuxModel } from "@/lib/ai-v2/models";
-import { answersBeforeHandoff, groundingAnswersWithoutHandoff, hasHandoffDestination, noSourceReplyMessage, promisesTeam, statesProcedure } from "./no-source";
+import { GROUNDING_FALLBACK_DEFAULT, answersBeforeHandoff, groundingAnswersWithoutHandoff, hasHandoffDestination, noSourceReplyMessage, promisesTeam, statesProcedure } from "./no-source";
 import { businessHoursText } from "./rules";
 import { getOrgIdOrNull, getRequestContext, runWithContext } from "@/lib/request-context";
 import { behaviorToTemperature } from "@/lib/ai-v2/response-behavior";
@@ -71,9 +71,8 @@ import { askedQuestionsSection, bubblesPromptLine, memoryPromptSection, profileA
 
 const log = getLogger("ai-v2.llm");
 
-/** Frase padrão quando a conferência tira o ponto pedido e o agente responde sem transferir. */
-/** Sem promessa de ação ("já deixei anotado"): o agente não anotou nada. */
-export const GROUNDING_FALLBACK_DEFAULT = "Esse ponto eu prefiro confirmar antes de te passar, tá?";
+// Frase padrão da conferência (vive em no-source.ts, que também a usa).
+export { GROUNDING_FALLBACK_DEFAULT };
 
 const RETURN_PROMISE = /(?<![\p{L}\p{N}])(?:te\s+(?:chamo|chamar|mando|mandar|escrevo|escrever|ligo|procuro|retorno)|volto\s+a\s+(?:falar|te\s+chamar|te\s+escrever)|retomo|retomamos|falo\s+com\s+voc[eê]|falamos|entro\s+em\s+contato)(?![\p{L}\p{N}])/iu;
 const WHEN_WORDS = /(?<![\p{L}\p{N}])(?:\d{1,2}\s?h(?:\d{2})?|\d{1,2}:\d{2}|amanh[ãa]|hoje|manh[ãa]|tarde|noite|segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo|\d{1,2}\/\d{1,2}|daqui\s+a)(?![\p{L}\p{N}])/iu;
@@ -1841,25 +1840,41 @@ export async function callV2LLM(args: {
   }
   /** Saídas montadas pela conferência com a frase de "sem fonte" (não passam pela reescrita anti-repetição). */
   const fallbackOutputs = new WeakSet<object>();
+  /** Saídas que a conferência reescreveu pelo modelo (reescrita só com o material, nova tentativa). */
+  const rewrittenOutputs = new WeakSet<object>();
+  const splitSentences = (t: string): string[] => t.split(/(?<=[.!?])\s+|\n+/).map((x) => x.trim()).filter(Boolean);
   /**
-   * A frase de reserva da conferência promete a equipe ("vou chamar a equipe")
-   * e a resposta não transfere: a conversa ficaria órfã (o cliente espera
-   * alguém que ninguém chamou). Com destino, a transferência acontece de
-   * verdade (handoff=true, o caminho normal do motor, com a falha visível);
-   * sem destino, não se promete equipe: sai a primeira frase segura
-   * configurada que não promete. Vale por padrão (correção de corretude).
+   * A conferência trocou a resposta e o texto novo promete a equipe ("vou
+   * chamar a equipe", "vou verificar com a equipe e te retorno") sem
+   * transferir: a conversa ficaria órfã (o cliente espera alguém que ninguém
+   * chamou). Com destino, a transferência acontece de verdade (handoff=true,
+   * o caminho normal do motor, com a falha visível); sem destino, não se
+   * promete equipe: no lugar vai a primeira frase segura configurada.
+   * Na saída montada com a frase de reserva só essa frase (string conhecida)
+   * é conferida e tirada: o fato já conferido que fala em "transferência" ou
+   * "encaminhe o comprovante" fica. Na saída reescrita pelo modelo, as frases
+   * que prometem a equipe. Vale por padrão (correção de corretude).
    */
   const settleFallbackPromise = (r: { output: V2LLMOutput }): void => {
     const out = r.output;
-    if (!fallbackOutputs.has(out) || out.handoff || !promisesTeam(out.reply)) return;
+    const isFallback = fallbackOutputs.has(out);
+    if ((!isFallback && !rewrittenOutputs.has(out)) || out.handoff) return;
+    const configured = [args.config.unsupportedClaimFallbackMessage?.trim(), noSourceReplyMessage(args.config), GROUNDING_FALLBACK_DEFAULT]
+      .filter((m): m is string => !!m);
+    const known = new Set(configured.flatMap(splitSentences).filter((x) => promisesTeam(x)));
+    const sentences = splitSentences(out.reply);
+    const isPromise = (x: string) => (isFallback ? known.has(x) : promisesTeam(x));
+    if (!sentences.some(isPromise)) return;
     const v = (peekV2Fact("verification") as Record<string, unknown> | undefined) ?? {};
     if (hasHandoffDestination(args.config)) {
-      traceStep("verificação", "A frase de reserva da conferência promete chamar a equipe → transfere de verdade, para a conversa não ficar sem dono");
+      traceStep("verificação", isFallback
+        ? "A frase de reserva da conferência promete chamar a equipe → transfere de verdade, para a conversa não ficar sem dono"
+        : "A resposta reescrita pela conferência promete a equipe → transfere de verdade, para a conversa não ficar sem dono");
       noteV2Fact("verification", { ...v, forcedHandoff: true, fallbackPromisedTeam: true });
       noteV2Fact("handoffCause", "verification", { keepFirst: true });
       // Fica a parte já conferida; sai só a frase que promete a equipe (o
       // motor manda a orientação antes do aviso de transferência).
-      const kept = out.reply.split(/(?<=[.!?])\s+|\n+/).map((x) => x.trim()).filter((x) => x && !promisesTeam(x)).join(" ");
+      const kept = sentences.filter((x) => !isPromise(x)).join(" ");
       r.output = {
         ...out,
         reply: kept,
@@ -1871,11 +1886,12 @@ export async function callV2LLM(args: {
       };
       return;
     }
-    const safe = [args.config.unsupportedClaimFallbackMessage?.trim(), noSourceReplyMessage(args.config), GROUNDING_FALLBACK_DEFAULT]
-      .find((m): m is string => !!m && !promisesTeam(m)) ?? GROUNDING_FALLBACK_DEFAULT;
-    traceStep("verificação", "A frase de reserva promete a equipe, mas o agente não tem destino de transferência → sai a resposta segura, sem prometer equipe");
+    const safe = configured.find((m) => !promisesTeam(m)) ?? GROUNDING_FALLBACK_DEFAULT;
+    traceStep("verificação", "A resposta promete a equipe, mas o agente não tem destino de transferência → sai a frase segura, sem prometer equipe");
     noteV2Fact("verification", { ...v, fallbackPromisedTeam: true, fallbackTeamDropped: true });
-    r.output = { ...out, reply: safe, speech: undefined };
+    let placed = false;
+    const reply = sentences.flatMap((x) => (isPromise(x) ? (placed ? [] : ((placed = true), [safe])) : [x])).join(" ");
+    r.output = { ...out, reply, speech: undefined };
     fallbackOutputs.add(r.output);
   };
   /** Novas tentativas da política `regenerate_once` neste turno (teto: 1). */
@@ -2699,6 +2715,7 @@ export async function callV2LLM(args: {
             traceStep("verificação", "Nova resposta só com o que está na base → sai essa");
             noteVerification({ unsupported: firstLabels, rewritten: true, forcedHandoff: false, policyOutcome: "regenerated" });
             r.output = fresh;
+            rewrittenOutputs.add(fresh);
             return;
           }
           traceStep("verificação", `A nova resposta ainda cita ${labelsOf(freshFlags).join(", ")} → segue o corte e a saída de sempre, sem nova chamada ao modelo`);
@@ -2825,6 +2842,7 @@ export async function callV2LLM(args: {
           traceStep("verificação", "Reescrita só com o material");
           noteVerification({ unsupported: labelsOf(flags), rewritten: true, forcedHandoff: false });
           r.output = fixed;
+          rewrittenOutputs.add(fixed);
           return;
         }
       }
