@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 477 | 427 | 46 | 4 | 0 |
+| Configuração (`normalizeV2Config`) | 478 | 428 | 46 | 4 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -336,6 +336,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `voice.companionText` | vivo | Sim | Sim | Sim | voice.ts (decisao) |
 | config | `voice.companionLine` | vivo | Sim | Sim | Sim | voice.ts (decisao) |
 | config | `voice.scriptStyle` | vivo | Sim | Sim | Sim | voice.ts (decisao) |
+| config | `voice.identityText` | vivo | Sim | Sim | Sim | voice.ts (decisao) |
 | config | `voice.speechFrom` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
 | config | `voice.maxChars` | vivo | Sim | Sim | Sim | voice.ts (decisao) |
 | config | `voice.maxPerConversation` | vivo | Sim | Parcial | Sim | voice.ts (decisao) |
