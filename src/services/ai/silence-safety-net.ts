@@ -69,6 +69,34 @@ async function listCandidates(agent: AgentRow, cutoff: Date): Promise<ConvRow[]>
   `;
 }
 
+/**
+ * Reconfere, logo antes do handoff, que a conversa continua sendo da IA, aberta,
+ * sem novo inbound e sem nenhuma saída depois do `lastInboundAt` da foto. A lista
+ * é uma foto: até a última linha do lote a janela chega a vários segundos, e
+ * nesse meio tempo uma pessoa pode ter pego a conversa ou a IA ter respondido.
+ */
+async function stillSilentAndOwnedByAgent(agent: AgentRow, row: ConvRow): Promise<boolean> {
+  const hit = await prismaBase.conversation.findFirst({
+    where: {
+      id: row.conversation_id,
+      organizationId: agent.organizationId,
+      assignedToId: agent.userId,
+      status: "OPEN",
+      lastInboundAt: row.last_inbound_at,
+      messages: {
+        none: {
+          direction: "out",
+          messageType: { not: "note" },
+          OR: [{ isPrivate: false }, { isPrivate: null }],
+          createdAt: { gt: row.last_inbound_at },
+        },
+      },
+    },
+    select: { id: true },
+  });
+  return hit !== null;
+}
+
 export async function releaseSilentAiConversations(
   opts: { now?: Date; organizationId?: string | null; apply?: boolean } = {},
 ): Promise<SilenceNetResult> {
@@ -99,7 +127,8 @@ export async function releaseSilentAiConversations(
     }
     for (const row of rows) {
       try {
-        await withSystemContext(agent.organizationId, async () => {
+        const proceed = await withSystemContext(agent.organizationId, async () => {
+          if (!(await stillSilentAndOwnedByAgent(agent, row))) return false;
           await executeGenericDepartmentHandoff({
             conversationId: row.conversation_id,
             contactId: row.contact_id,
@@ -114,7 +143,12 @@ export async function releaseSilentAiConversations(
             dedupeStartsWith: ["IA sem nenhuma saída há"],
             dedupeWindowMs: 10 * 60 * 1000,
           }).catch(() => null);
+          return true;
         });
+        if (!proceed) {
+          log.info({ conv: row.conversation_id }, "[silence-net] conversa mudou desde a consulta: não solta");
+          continue;
+        }
         out.released++;
       } catch (err) {
         out.failed++;

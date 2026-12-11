@@ -9,6 +9,8 @@ const h = vi.hoisted(() => ({
   org: null as string | null,
   events: [] as string[],
   failFor: new Set<string>(),
+  stale: new Set<string>(),
+  rechecks: [] as any[],
 }));
 
 vi.mock("@/lib/prisma-base", () => ({
@@ -17,6 +19,12 @@ vi.mock("@/lib/prisma-base", () => ({
       findMany: vi.fn(async (args: any) => {
         h.agentWhere = args.where;
         return args.where.organizationId ? h.agents.filter((a) => a.organizationId === args.where.organizationId) : h.agents;
+      }),
+    },
+    conversation: {
+      findFirst: vi.fn(async (args: any) => {
+        h.rechecks.push(args.where);
+        return h.stale.has(args.where.id) ? null : { id: args.where.id };
       }),
     },
     $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -58,6 +66,8 @@ beforeEach(() => {
   h.handoffs = [];
   h.events = [];
   h.failFor.clear();
+  h.stale.clear();
+  h.rechecks = [];
 });
 
 describe("silenceNetMinutes", () => {
@@ -152,5 +162,20 @@ describe("releaseSilentAiConversations", () => {
     const r = await releaseSilentAiConversations({ now: NOW });
     expect(r).toEqual({ agents: 1, released: 1, failed: 1 });
     expect(h.handoffs.map((x) => x.conversationId)).toEqual(["c2"]);
+  });
+
+  it("reconfere antes do handoff: conversa que uma pessoa pegou ou que a IA respondeu depois da consulta não é solta", async () => {
+    h.agents = [{ id: "a1", organizationId: "o1", userId: "u1", simpleConfig: on() }];
+    h.rowsByUser.set("u1", [row("c1"), row("c2")]);
+    h.stale.add("c1");
+    const r = await releaseSilentAiConversations({ now: NOW });
+    expect(r).toEqual({ agents: 1, released: 1, failed: 0 });
+    expect(h.handoffs.map((x) => x.conversationId)).toEqual(["c2"]);
+    expect(h.events).toEqual(["c2"]);
+    expect(h.rechecks[0]).toMatchObject({
+      id: "c1", organizationId: "o1", assignedToId: "u1", status: "OPEN",
+      lastInboundAt: new Date("2026-12-11T10:00:00Z"),
+    });
+    expect(h.rechecks[0].messages.none).toMatchObject({ direction: "out", createdAt: { gt: new Date("2026-12-11T10:00:00Z") } });
   });
 });
