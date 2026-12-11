@@ -18,11 +18,22 @@ No mesmo ponto do kill switch de envio proativo (E0.1): o escopo (`withProactive
 |---|---|---|
 | `enforce` | `true` | `false` solta o bloqueio (a gravação continua). |
 | `captureFromAi` | `false` | `true`: a IA grava o pedido quando o turno encerra. Desligado, só conta `contact_optout.would_capture`. |
-| `reactivation` | `explicit` | `new_request`: conversa nova que não seja cortesia nem novo pedido para parar revoga. |
+| `reactivation` | `explicit` | Só `explicit` tem efeito (volta por frase explícita). `new_request` é aceito pela validação, mas **não está implementado**: nenhum ponto do código informa "conversa nova" ao gancho, então não muda nada. Não use. |
 | `optInTerms` | lista padrão | Frases de volta da organização. |
 | `humanTemplate` | `warn` | Reservado para o aviso no envio de modelo por pessoa (tela). |
 
 Emergência: `CONTACT_OPTOUT_ENFORCE_DISABLED=1` e reiniciar os workers.
+
+## Serviços que precisam ser atualizados juntos
+O bloqueio é lido em mais de um processo; versão antiga de um deles deixa aquele ponto sem bloqueio. Hoje `worker-campaigns` e `worker-distribution` rodam a versão anterior e não são atualizados automaticamente na publicação (conferir no EasyPanel e subir à mão).
+
+| Serviço | Precisa subir junto? | Se ficar na versão anterior |
+|---|---|---|
+| `worker-campaigns` | **Sim, obrigatório, na mesma janela** | A única consulta do bloqueio na campanha está em `src/workers/campaigns-worker.ts` (`processRecipient`). Versão anterior não consulta: campanha de **modelo** sai para contato bloqueado (a trava de última milha também não barra, porque a versão anterior não leva o `contactId` no escopo). Campanha de **automação** é pulada no worker de automação (versão nova), mas o destinatário já foi dado como enviado pela campanha (conta como enviado, sem aviso). |
+| `worker-distribution` | Recomendado, risco baixo | Não consulta nem grava o bloqueio: nenhum arquivo de `distribution-worker.ts`, `src/jobs/distribution` ou `src/services/distribution` importa `contact-optout` ou `proactive-send-guard`, e ele só atribui conversas (não envia mensagem). Ficar na versão anterior não deixa envio sem bloqueio; subir junto só mantém todos na mesma versão. |
+| API, `worker-whatsapp`, `worker-baileys`, `worker-automations` | Sim, mesma janela | Mesma regra do `docs/runbook-kill-switch-proativo.md` (seção 1). Réplica antiga não barra: API por token, passo de automação e consumidor das filas ficam sem o bloqueio. |
+
+Conferência depois de subir: nenhuma réplica antiga de pé em nenhum dos serviços acima; a métrica `proactive.contact_optout_block{kind="campaign"}` passa a crescer quando houver contato bloqueado em campanha.
 
 ## Reverter
 1. Por organização: `{"enforce": false}` em `contact.optOut`.
