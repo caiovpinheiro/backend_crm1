@@ -11,6 +11,8 @@
  * pública, sem dono, fora da fila e sem automação ainda esperando com prazo,
  * a conversa é liberada: o agente de IA v2 do canal responde ao último
  * inbound; sem agente, ela entra na fila humana com origem AUTOMATION.
+ * Conversa que o fluxo já roteou (departamento preenchido) ou que já teve
+ * resposta de pessoa nunca vai para a IA: segue para a fila da equipe.
  * Nunca envia mensagem ao cliente por conta própria.
  *
  * Idempotente e seguro com duas réplicas: a reserva é um `updateMany` atômico
@@ -18,6 +20,11 @@
  * reserva nenhuma linha não age. A linha reservada vira o próprio evento
  * auditável `automation_silent_released` (só ids, via e minutos; sem texto).
  * Falha na soltura devolve as linhas ao estado original para a próxima rodada.
+ *
+ * Só vira `released` o que teve efeito conferido depois da ação (dono IA ou
+ * turno aberto; dono humano ou pendência na fila). Sem efeito, a linha volta.
+ * A reserva grava `claimedAtMs`; reserva com mais de 5 min (processo caiu no
+ * meio, devolução que falhou) é retomada na rodada seguinte, como no #399.
  */
 
 import { getLogger } from "@/lib/logger";
@@ -53,6 +60,8 @@ const LOOKBACK_MS = 48 * 60 * 60 * 1000;
 /** Folga depois do `timeoutAt`: o sweeper de timeouts (30 s) ainda pode agir. */
 const TIMEOUT_GRACE_MS = 5 * 60 * 1000;
 const BATCH_PER_ORG = 50;
+/** Reserva mais velha que isto é de processo que caiu: volta ao estado original. */
+export const CLAIM_EXPIRY_MS = 5 * 60 * 1000;
 
 export type SilentReleaseResult = { orgs: number; released: number; skipped: number; failed: number };
 export type SilentReleaseVia = "ai" | "queue";
@@ -91,7 +100,8 @@ async function readMinutes(organizationId: string): Promise<number> {
 async function listOrgsWithRecentSilence(since: Date, organizationId?: string | null): Promise<string[]> {
   const rows = await prismaBase.aiInboundSkip.findMany({
     where: {
-      reason: SILENT_REASON,
+      // Reserva presa também conta: a org precisa ser visitada para retomá-la.
+      reason: { in: [SILENT_REASON, RELEASING_REASON] },
       createdAt: { gt: since },
       ...(organizationId ? { organizationId } : {}),
     },
@@ -155,7 +165,8 @@ async function listCandidates(organizationId: string, cutoff: Date, since: Date,
 
 /**
  * Reconfere logo antes de agir (a lista é uma foto): conversa ainda aberta,
- * sem dono, sem novo inbound e sem saída depois do inbound consumido.
+ * sem dono, sem saída depois do inbound consumido, sem espera com prazo e
+ * fora da fila.
  */
 async function stillOrphan(organizationId: string, row: Candidate): Promise<boolean> {
   const hit = await prismaBase.conversation.findFirst({
@@ -196,43 +207,73 @@ async function stillOrphan(organizationId: string, row: Candidate): Promise<bool
   return queued === null;
 }
 
-/** Solta a conversa (dentro do contexto da org): IA v2 do canal ou fila humana. */
-async function releaseConversation(row: Candidate, organizationId: string): Promise<SilentReleaseVia> {
-  const conv = await prismaBase.conversation.findUnique({
-    where: { id: row.conversation_id },
-    select: { departmentId: true, channelRef: { select: { type: true, provider: true } } },
-  });
-  const lastInbound = row.message_id
-    ? await prismaBase.message.findFirst({
-        where: { id: row.message_id, conversationId: row.conversation_id },
-        select: { id: true, content: true },
-      })
-    : await prismaBase.message.findFirst({
-        where: { conversationId: row.conversation_id, direction: "in" },
-        orderBy: { createdAt: "desc" },
-        select: { id: true, content: true },
-      });
-
-  const agent = lastInbound
-    ? await resolveV2AgentForConversation(row.conversation_id, { dryRun: true })
-    : null;
-  if (agent && lastInbound) {
-    await onInboundMessageForAi({
-      organizationId,
-      conversationId: row.conversation_id,
-      contactId: row.contact_id,
-      messageId: lastInbound.id,
-      userMessage: lastInbound.content ?? "",
-      channel: turnChannelOf(conv?.channelRef),
+/** Devolve ao estado original as reservas vencidas (processo caiu ou devolução falhou). */
+async function resumeStaleClaims(organizationId: string, since: Date, now: Date): Promise<number> {
+  try {
+    const res = await prismaBase.aiInboundSkip.updateMany({
+      where: {
+        organizationId,
+        reason: RELEASING_REASON,
+        createdAt: { gt: since },
+        detail: { path: ["claimedAtMs"], lt: now.getTime() - CLAIM_EXPIRY_MS },
+      },
+      data: { reason: SILENT_REASON },
     });
-    return "ai";
+    if (res.count > 0) {
+      log.warn({ organizationId, lines: res.count }, "[silent-release] reservas vencidas retomadas");
+    }
+    return res.count;
+  } catch (err) {
+    log.warn(
+      { organizationId, err: err instanceof Error ? err.message : String(err) },
+      "[silent-release] não retomou reservas vencidas",
+    );
+    return 0;
   }
+}
 
+/** A IA assumiu de fato: dono é o agente, ou há turno aberto/rodado desde a soltura. */
+async function aiTookOver(conversationId: string, organizationId: string, agentUserId: string, startedAt: Date) {
+  const owned = await prismaBase.conversation.findFirst({
+    where: { id: conversationId, organizationId, assignedToId: agentUserId },
+    select: { id: true },
+  });
+  if (owned) return true;
+  const turn = await prismaBase.conversationTurn.findFirst({
+    where: {
+      organizationId,
+      conversationId,
+      status: { in: ["RECEIVING", "STABILIZING", "READY", "PROCESSING", "COMPLETED"] },
+      OR: [{ createdAt: { gte: startedAt } }, { lastMessageAt: { gte: startedAt } }],
+    },
+    select: { id: true },
+  });
+  return turn !== null;
+}
+
+/** A fila tem efeito: alguém virou dono ou há pendência aberta da conversa/contato. */
+async function queueTookEffect(row: Candidate, organizationId: string): Promise<boolean> {
+  const owned = await prismaBase.conversation.findFirst({
+    where: { id: row.conversation_id, organizationId, assignedToId: { not: null } },
+    select: { id: true },
+  });
+  if (owned) return true;
+  const pending = await prismaBase.distributionPending.findFirst({
+    where: {
+      status: "PENDING",
+      OR: [{ conversationId: row.conversation_id }, { contactId: row.contact_id }],
+    },
+    select: { id: true },
+  });
+  return pending !== null;
+}
+
+async function releaseToQueue(row: Candidate, organizationId: string, departmentId: string | null): Promise<boolean> {
   const distribution = await executeDistribution({
     contactId: row.contact_id,
     conversationId: row.conversation_id,
     triggerSource: "AUTOMATION",
-    departmentId: conv?.departmentId ?? null,
+    departmentId,
   }).catch((err) => {
     log.warn(
       { conv: row.conversation_id, err: err instanceof Error ? err.message : String(err) },
@@ -247,13 +288,70 @@ async function releaseConversation(row: Candidate, organizationId: string): Prom
       triggerSource: "AUTOMATION",
     });
   }
-  return "queue";
+  return queueTookEffect(row, organizationId);
+}
+
+/**
+ * Solta a conversa (dentro do contexto da org): IA v2 do canal ou fila humana.
+ * Devolve a via só se a ação teve efeito; `null` = nada mudou (a linha volta).
+ */
+async function releaseConversation(row: Candidate, organizationId: string): Promise<SilentReleaseVia | null> {
+  const startedAt = new Date();
+  const conv = await prismaBase.conversation.findUnique({
+    where: { id: row.conversation_id },
+    select: { departmentId: true, hasHumanReply: true, channelRef: { select: { type: true, provider: true } } },
+  });
+  // Fluxo roteou para um departamento, ou pessoa já respondeu: é da equipe, não da IA.
+  const teamOwned = Boolean(conv?.departmentId) || conv?.hasHumanReply === true;
+
+  if (!teamOwned) {
+    const lastInbound = row.message_id
+      ? await prismaBase.message.findFirst({
+          where: { id: row.message_id, conversationId: row.conversation_id },
+          select: { id: true, content: true },
+        })
+      : await prismaBase.message.findFirst({
+          where: { conversationId: row.conversation_id, direction: "in" },
+          orderBy: { createdAt: "desc" },
+          select: { id: true, content: true },
+        });
+    const agent = lastInbound ? await resolveV2AgentForConversation(row.conversation_id, { dryRun: true }) : null;
+    // `queueOnly`: conversa já passada para pessoas; a IA só mandaria o aviso de fila.
+    if (agent && !agent.queueOnly && lastInbound) {
+      try {
+        await onInboundMessageForAi({
+          organizationId,
+          conversationId: row.conversation_id,
+          contactId: row.contact_id,
+          messageId: lastInbound.id,
+          userMessage: lastInbound.content ?? "",
+          channel: turnChannelOf(conv?.channelRef),
+        });
+      } catch (err) {
+        log.warn(
+          { conv: row.conversation_id, err: err instanceof Error ? err.message : String(err) },
+          "[silent-release] IA falhou; cai para a fila",
+        );
+      }
+      if (await aiTookOver(row.conversation_id, organizationId, agent.userId, startedAt)) return "ai";
+      log.warn({ conv: row.conversation_id }, "[silent-release] IA não assumiu; cai para a fila");
+    }
+  }
+
+  return (await releaseToQueue(row, organizationId, conv?.departmentId ?? null)) ? "queue" : null;
 }
 
 async function revertClaim(ids: string[]): Promise<void> {
   await prismaBase.aiInboundSkip
     .updateMany({ where: { id: { in: ids }, reason: RELEASING_REASON }, data: { reason: SILENT_REASON } })
-    .catch(() => null);
+    .catch((err) => {
+      // A reserva vence sozinha (CLAIM_EXPIRY_MS) e é retomada na rodada seguinte.
+      log.warn(
+        { err: err instanceof Error ? err.message : String(err) },
+        "[silent-release] devolução da reserva falhou; vence sozinha",
+      );
+      return null;
+    });
 }
 
 type Outcome = "released" | "skipped" | "failed";
@@ -274,7 +372,7 @@ async function processCandidate(organizationId: string, row: Candidate, minutes:
   if (ids.length === 0) return "skipped";
   const claim = await prismaBase.aiInboundSkip.updateMany({
     where: { id: { in: ids }, reason: SILENT_REASON },
-    data: { reason: RELEASING_REASON },
+    data: { reason: RELEASING_REASON, detail: { claimedAtMs: Date.now() } },
   });
   if (claim.count === 0) return "skipped";
 
@@ -282,6 +380,7 @@ async function processCandidate(organizationId: string, row: Candidate, minutes:
     const result = await withSystemContext(organizationId, async () => {
       if (!(await stillOrphan(organizationId, row))) return null;
       const via = await releaseConversation(row, organizationId);
+      if (via === null) return null;
       await createConversationEvent({
         conversationId: row.conversation_id,
         action: "transferencia",
@@ -332,6 +431,7 @@ export async function releaseSilentAutomationConversations(
     if (minutes <= 0) continue;
     out.orgs++;
     const cutoff = new Date(now.getTime() - minutes * 60_000);
+    if (apply) await resumeStaleClaims(organizationId, since, now);
     const rows = await listCandidates(organizationId, cutoff, since, now);
     if (!apply) {
       out.released += rows.length;

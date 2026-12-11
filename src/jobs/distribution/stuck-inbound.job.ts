@@ -18,13 +18,21 @@ export async function processDistributionStuckInboundJob(
     stuckMs: payload.stuckMs ?? null,
   });
   ctx.info("stuck-inbound job start");
-  const result = await distributeStuckInbound({
-    apply: payload.apply ?? true,
-    stuckMs: payload.stuckMs,
-    sinceMs: payload.sinceMs,
-    limit: payload.limit,
-    organizationId: payload.organizationId ?? null,
-  });
+  // Sem try, uma exceção aqui pularia as duas redes abaixo (silêncio da IA e da automação).
+  let result: Awaited<ReturnType<typeof distributeStuckInbound>> | null = null;
+  let stuckError: unknown = null;
+  try {
+    result = await distributeStuckInbound({
+      apply: payload.apply ?? true,
+      stuckMs: payload.stuckMs,
+      sinceMs: payload.sinceMs,
+      limit: payload.limit,
+      organizationId: payload.organizationId ?? null,
+    });
+  } catch (err) {
+    stuckError = err;
+    ctx.error({ err: err instanceof Error ? err.message : err }, "stuck-inbound falhou; segue para as redes do silêncio");
+  }
   // Rede do silêncio: só age em agente que ligou a opção (padrão desligada).
   try {
     const net = await releaseSilentAiConversations({
@@ -46,12 +54,14 @@ export async function processDistributionStuckInboundJob(
   } catch (err) {
     ctx.warn({ err: err instanceof Error ? err.message : err }, "automation-silent-release falhou");
   }
+  // Propaga a falha depois das redes: a fila registra o job como falho e tenta de novo.
+  if (stuckError) throw stuckError;
   ctx.info(
     {
-      candidates: result.candidates,
-      distributed: result.distributed,
-      queued: result.queued,
-      failed: result.failed,
+      candidates: result?.candidates ?? 0,
+      distributed: result?.distributed ?? 0,
+      queued: result?.queued ?? 0,
+      failed: result?.failed ?? 0,
     },
     "stuck-inbound job done",
   );
