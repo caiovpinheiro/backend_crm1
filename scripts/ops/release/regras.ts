@@ -187,7 +187,11 @@ export function avaliarM4(rows: Row[], ctx: CtxRegra): Avaliacao {
     return linha(ctx, "M4", `${r.org}|${dir}`, queda === null ? null : Math.round(queda * 10) / 10, estado, lim, { org: String(r.org), direction: dir, agora, semana_passada: sp }, nota);
   });
   const piorLinha = [...linhas].filter((l) => l.valor !== null).sort((a, b) => (b.valor ?? 0) - (a.valor ?? 0))[0];
-  return { linhas, resumo: piorLinha ? `maior queda: ${piorLinha.chave} ${f(piorLinha.valor)}%` : "sem org com amostra suficiente", gatilhos };
+  if (!piorLinha) {
+    // Nenhuma org com amostra: M4 e G2 NÃO foram avaliados. Não pode sair "ok" (vira nao_verificavel e o veredito não passa de OBSERVAR).
+    linhas.push(linha(ctx, "M4", "SEM_AMOSTRA", null, "nao_verificavel", lim, {}, `nenhuma org chegou a ${M4_MIN_AMOSTRA} mensagens na mesma janela da semana passada: M4 e G2 não avaliados (use janela maior, ex.: 2 h, ou outro horário)`));
+  }
+  return { linhas, resumo: piorLinha ? `maior queda: ${piorLinha.chave} ${f(piorLinha.valor)}%` : `não avaliado: nenhuma org com ${M4_MIN_AMOSTRA}+ mensagens na semana passada`, gatilhos };
 }
 
 // ---------------------------------------------------------------------------
@@ -254,9 +258,14 @@ export function avaliarM5(rows: Row[], ctx: CtxRegra): Avaliacao {
 export function avaliarM6(rows: Row[], ctx: CtxRegra): Avaliacao {
   const cruzados = num(rows[0]?.cruzados) ?? 0;
   const total = num(rows[0]?.total) ?? 0;
-  const referencia = ctx.modo === "linha-de-base" || ctx.modo === "pos-rollback";
+  const rollbackMantem = ctx.modo === "pos-rollback" && ctx.alvoMantem407 === true;
+  const referencia = ctx.modo === "linha-de-base" || (ctx.modo === "pos-rollback" && !rollbackMantem);
   const estado: Estado = referencia ? "referencia" : cruzados > 0 ? "alarme" : "ok";
-  const lim = referencia ? "referência: antes do #407 (ou depois do rollback) o valor > 0 é esperado" : "esperado 0; > 0 = o filtro do #407 não está ativo";
+  const lim = referencia
+    ? "referência: antes do #407 (ou depois do rollback para um alvo sem ele) o valor > 0 é esperado; NÃO prova a volta"
+    : rollbackMantem
+      ? "alvo do rollback mantém o #407: esperado 0; > 0 = o filtro não está ativo"
+      : "esperado 0; > 0 = o filtro do #407 não está ativo";
   return {
     linhas: [linha(ctx, "M6", "cruzados", cruzados, estado, lim, { cruzados, total })],
     resumo: `${cruzados} cruzado(s) em ${total} evento(s)`,

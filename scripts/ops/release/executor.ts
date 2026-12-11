@@ -38,6 +38,8 @@ export interface OpcoesExecucao {
   provedorVersao: ProvedorVersao | null;
   urlApi?: string;
   urlFrontend?: string;
+  /** Só no pos-rollback: o alvo da volta mantém o #407 (true) ou não (false). Indefinido = não informado. */
+  alvoMantem407?: boolean;
   agora?: () => Date;
 }
 
@@ -79,7 +81,7 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
   if (decorridoMin !== null && decorridoMin < 0) throw new UsoInvalidoError("o momento da publicação está no futuro");
 
   const baseline = indexarBaseline(o.baseline);
-  const ctx = { modo: o.modo, decorridoMin, baseline };
+  const ctx = { modo: o.modo, decorridoMin, baseline, alvoMantem407: o.alvoMantem407 };
 
   // 3. As 11 consultas.
   const aplicaveis = new Set(APLICAVEIS[o.modo]);
@@ -158,7 +160,7 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
   if (o.modo === "linha-de-base") for (const s of servicos) delete s.bloqueiaSeguir;
 
   // 6. Pendências manuais e veredito.
-  const pendencias = pendenciasManuais(o.modo, servicos);
+  const pendencias = pendenciasManuais(o.modo, servicos, o.alvoMantem407);
   const { veredito, motivos } = decidir(o.modo, verificacoes, gatilhos, servicos);
 
   return {
@@ -210,24 +212,29 @@ export function decidir(
   }
   return motivos.length
     ? { veredito: "observar", motivos: [...aviso, ...motivos] }
-    : { veredito: "seguir", motivos: [...aviso, "Nenhum alarme, atenção, pendência de janela ou versão sem prova."] };
+    : {
+        veredito: "seguir",
+        motivos: [...aviso, modo === "linha-de-base" ? "Nenhum alarme, atenção ou pendência. A versão de cada serviço NÃO é avaliada na linha de base." : "Nenhum alarme, atenção, pendência de janela ou versão sem prova (os 11 serviços declararam e conferiram a versão)."],
+      };
 }
 
-function pendenciasManuais(modo: Modo, servicos: ItemServico[]): string[] {
+function pendenciasManuais(modo: Modo, servicos: ItemServico[], alvoMantem407?: boolean): string[] {
   const p: string[] = [];
-  const semProva = servicos.filter((s) => s.verificacao.startsWith("versão") && s.estado === "nao_verificavel" && ["worker-campaigns", "worker-distribution"].includes(s.servico));
-  if (semProva.length) {
-    p.push(`Conferir no Easypanel a linha "[entrypoint] build: GIT_SHA=..." do log de boot de ${semProva.map((s) => s.servico).join(" e ")} e registrar no arquivo de declarações (--declaracoes-versao). Reiniciar o contêiner sozinho não prova a atualização da imagem.`);
+  const semProva = servicos.filter((s) => s.verificacao.startsWith("versão") && s.estado === "nao_verificavel");
+  if (modo !== "linha-de-base" && semProva.length) {
+    p.push(`Sem prova de versão de ${semProva.length} serviço(s): ${semProva.map((s) => s.servico).join(", ")}. Conferir o "[entrypoint] build: GIT_SHA=..." do log de boot de cada um e registrar no arquivo de declarações (--declaracoes-versao). Reiniciar o contêiner ou aceitar o webhook (HTTP 200) não prova a atualização da imagem; sem a prova o veredito não passa de OBSERVAR.`);
   }
-  if (modo === "pos-30min" || modo === "pos-24h") {
-    p.push("Conferir o GIT_SHA do log de boot dos demais serviços (o aceite do webhook, HTTP 200, não prova que o contêiner novo subiu).");
+  if (modo !== "linha-de-base") {
+    p.push("Limite conhecido de M1/G1: o bloqueio de automação por no_org_channel (automation-executor) e a falha de campanha (campaign_recipients) não gravam linha em messages e crm_leitura não lê campaign_recipients. Conferir a auditoria outbound/no_org_channel e a falha de campanhas pelo painel (dono), em especial o canal de mensagens interativas automáticas da Dna Work.");
   }
   if (modo === "pos-24h") {
     p.push("Amostra humana (manual): abrir 10 conversas por id entre os turnos com handoffCause=verification e 10 com corte na conferência; 3 ou mais transferências indevidas em 10 é gatilho G4.");
     p.push("Recuperação de mensagens que falharam na janela: seguir o procedimento do runbook (levantar por id de conversa, conferir duplicidade, reenvio humano).");
   }
   if (modo === "pos-rollback") {
-    p.push("Depois do rollback, reiniciar worker-campaigns e worker-distribution à mão e conferir o GIT_SHA do log de boot de cada um.");
+    p.push("Depois do rollback, reiniciar worker-campaigns e worker-distribution à mão e conferir o GIT_SHA do log de boot de cada um (e dos outros 9 serviços: o webhook aceito não prova a troca).");
+    if (alvoMantem407 === undefined) p.push("Alvo do rollback não informado (--rollback-mantem-407 sim|nao): M6 fica só como referência e NÃO prova que a volta pegou. Informe o alvo (f1f7a94a, 65a98635 e 003c4427 mantêm o #407; f4fd2c96 não).");
+    else if (alvoMantem407 === false) p.push("Alvo f4fd2c96 (sem o #407): M6 = 0 depois da volta é suspeito (rollback pode não ter pegado). Confirmar pelo GIT_SHA do log de boot.");
     p.push("Levantar as mensagens que falharam durante a publicação (M1 e M7, por id de conversa) para reenvio humano, sem duplicar.");
   }
   return p;

@@ -7,7 +7,7 @@
  *     --modo linha-de-base|pos-30min|pos-24h|pos-rollback \
  *     --sha <sha esperado do backend> [--sha-frontend <sha esperado do frontend>] \
  *     [--publicado-em 2026-12-15T10:00:00Z] [--baseline linha_de_base.json] \
- *     [--declaracoes-versao declaracoes.json] --saida-md rel.md --saida-json rel.json
+ *     [--declaracoes-versao declaracoes.json] [--rollback-mantem-407 sim|nao (só pos-rollback)] --saida-md rel.md --saida-json rel.json
  *
  * Saída de status: 0 seguir, 1 observar, 2 voltar, 3 uso inválido ou conexão recusada.
  */
@@ -46,6 +46,7 @@ async function main(): Promise<number> {
     publicadoEm = new Date(a["publicado-em"]);
     if (Number.isNaN(publicadoEm.getTime())) throw new UsoInvalidoError("--publicado-em inválido (use ISO 8601, ex.: 2026-12-15T10:00:00Z)");
   }
+  if (a["rollback-mantem-407"] !== undefined && !["sim", "nao"].includes(a["rollback-mantem-407"])) throw new UsoInvalidoError("--rollback-mantem-407 deve ser sim ou nao");
   const baseline = a.baseline ? (JSON.parse(readFileSync(a.baseline, "utf8")) as RelatorioJson) : null;
   const provedorVersao = a["declaracoes-versao"] ? provedorDeArquivo(readFileSync(a["declaracoes-versao"], "utf8")) : null;
   const dir = dirname(fileURLToPath(import.meta.url));
@@ -63,6 +64,7 @@ async function main(): Promise<number> {
     provedorVersao,
     urlApi: a["url-api"],
     urlFrontend: a["url-frontend"],
+    alvoMantem407: a["rollback-mantem-407"] === undefined ? undefined : a["rollback-mantem-407"] === "sim",
   });
 
   const md = paraMarkdown(rel);

@@ -141,6 +141,8 @@ export interface Flags {
   status_orfao_no_canal: boolean | null;
   /** A mensagem já tem externalId ou deixou de estar falha/pendente (só relevante na reconferência). */
   mensagem_ja_saiu: boolean;
+  /** Resposta de agente de IA (messages.aiAgentUserId preenchido). Resposta de IA que não saiu não se reenvia (runbook). */
+  resposta_ia?: boolean;
 }
 
 export interface LinhaBruta extends Flags {
@@ -170,7 +172,9 @@ export interface Politica {
   idadeMaximaMin: number;
 }
 
-export const POLITICA_PADRAO: Politica = { orgsComFreio: new Set(), idadeMaximaMin: IDADE_MAXIMA_MIN };
+/** Sem informação do dono, o freio vale para a Cruzeiro EaD: crm_leitura não lê a configuração, então o padrão é o lado seguro. */
+export const ORGS_COM_FREIO_PADRAO = ["Cruzeiro EaD"];
+export const POLITICA_PADRAO: Politica = { orgsComFreio: new Set(ORGS_COM_FREIO_PADRAO.map((n) => n.trim().toLowerCase())), idadeMaximaMin: IDADE_MAXIMA_MIN };
 
 export const normalizarOrg = (n: string) => n.trim().toLowerCase();
 const origemAutomatica = (autor: string) => autor !== "human";
@@ -185,6 +189,7 @@ export function decidir(l: LinhaBruta, pol: Politica = POLITICA_PADRAO): LinhaDe
   const imped: string[] = [];
   if (l.classe === "C5_trava_atuou") imped.push("TRAVA_ATUOU");
   if (l.mensagem_ja_saiu) imped.push("MENSAGEM_JA_SAIU");
+  if (l.resposta_ia) imped.push("RESPOSTA_DE_IA_NAO_SE_REENVIA");
   if (l.cliente_escreveu_depois) imped.push("CLIENTE_ESCREVEU_DEPOIS");
   if (l.saida_parecida_depois) imped.push("SAIDA_PARECIDA_DEPOIS");
   if (l.evento_atendimento_depois) imped.push("EVENTO_DE_ATENDIMENTO_DEPOIS");
@@ -233,7 +238,8 @@ const COLUNAS_FLAGS = `
                AND ev."receivedAt" >= f.criada - interval '2 minutes' AND ev."receivedAt" < f.criada + interval '5 minutes'
                AND NOT EXISTS (SELECT 1 FROM messages mx WHERE mx."externalId" = ev.wamid))
   ELSE NULL END AS status_orfao_no_canal,
-  (f.external_id IS NOT NULL OR f.status_atual NOT IN ('failed', 'pending')) AS mensagem_ja_saiu`;
+  (f.external_id IS NOT NULL OR f.status_atual NOT IN ('failed', 'pending')) AS mensagem_ja_saiu,
+  f.resposta_ia`;
 
 function sqlFlags(selecaoFalhas: string): string {
   return `-- id: LISTA
@@ -241,6 +247,7 @@ WITH falhas AS (
   SELECT m.id AS message_id, m."conversationId" AS conversation_id, m."organizationId" AS org_id, m."channelId" AS channel_id,
          m."createdAt" AS criada, m."authorType"::text AS autor, m."messageType" AS tipo,
          m.template_config_id AS template_id, m."externalId" AS external_id, m."sendStatus"::text AS status_atual,
+         (m."aiAgentUserId" IS NOT NULL) AS resposta_ia,
          ${casoClasseSql("m")} AS classe
   FROM messages m
   WHERE m.direction = 'out' AND m."isPrivate" = false
@@ -407,8 +414,13 @@ export function validarJanela(ini: string, fim: string): { ini: string; fim: str
   return { ini: a, fim: b };
 }
 
+/**
+ * Sem o parâmetro (undefined), vale o padrão seguro (Cruzeiro EaD com freio). Para abrir o freio de
+ * propósito, informe --orgs-com-freio nenhuma (ou "-"). String vazia também significa "nenhuma".
+ */
 export function politicaDe(orgsComFreio: string | undefined): Politica {
-  const nomes = (orgsComFreio ?? "").split(",").map(normalizarOrg).filter(Boolean);
+  if (orgsComFreio === undefined) return POLITICA_PADRAO;
+  const nomes = (orgsComFreio ?? "").split(",").map(normalizarOrg).filter((n) => n && n !== "nenhuma" && n !== "-");
   return { orgsComFreio: new Set(nomes), idadeMaximaMin: IDADE_MAXIMA_MIN };
 }
 
@@ -441,6 +453,7 @@ export function linhaBruta(r: Row): LinhaBruta {
     sinal_optout: bool(r.sinal_optout),
     status_orfao_no_canal: r.status_orfao_no_canal === null || r.status_orfao_no_canal === undefined ? null : bool(r.status_orfao_no_canal),
     mensagem_ja_saiu: bool(r.mensagem_ja_saiu),
+    resposta_ia: bool(r.resposta_ia),
   };
 }
 
@@ -566,7 +579,7 @@ export async function listar(o: OpcoesListar): Promise<RelatorioLista> {
     "Mensagens que já têm externalId (a Meta aceitou e depois recusou) não entram na lista por definição.",
   ];
   const semFreio = o.politica.orgsComFreio.size === 0;
-  if (semFreio) avisos.push("--orgs-com-freio não foi informado: nenhuma empresa foi tratada como 'com freio'. Confirme com o dono (Cruzeiro EaD está com o freio ligado).");
+  if (semFreio) avisos.push("--orgs-com-freio foi informado como 'nenhuma': nenhuma empresa tratada como 'com freio'. Só use com ordem expressa do dono (Cruzeiro EaD está com o freio ligado).");
 
   return {
     modo: "listar",

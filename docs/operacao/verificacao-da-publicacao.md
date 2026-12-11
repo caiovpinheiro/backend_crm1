@@ -42,7 +42,7 @@ Status de saída: `0` seguir, `1` observar, `2` voltar, `3` uso inválido ou con
 | linha-de-base | M1 a M11 | 30 min (M1 a M6) e 24 h (M7 a M11) | Grava os números de antes. M6 e M11 viram "referência". O veredito não autoriza publicar. |
 | pos-30min | M1 a M6 | 30 min | Com menos de 30 min decorridos a janela ainda cobre o período anterior: o veredito não passa de "observar". |
 | pos-24h | M1 a M11 | 30 min e 24 h | Repete M1 a M6 como conferência pontual. |
-| pos-rollback | M1 a M6 e M11 | 30 min | M6 vira referência (o #407 saiu). Com a janela parcial, alarme é rebaixado a atenção e o gatilho fica pendente: repita depois de 30 min. |
+| pos-rollback | M1 a M6 e M11 | 30 min | M6 vira referência (o #407 saiu), a menos que se informe `--rollback-mantem-407 sim` (alvo f1f7a94a, 65a98635 ou 003c4427): aí M6 deve ser 0. M6 como referência NÃO prova a volta; confira pelo GIT_SHA. Com a janela parcial, alarme é rebaixado a atenção e o gatilho fica pendente: repita depois de 30 min. |
 
 Todos os modos também verificam saúde HTTP, revisão do frontend, sinal de vida dos workers e declaração de versão por serviço.
 
@@ -50,8 +50,8 @@ Todos os modos também verificam saúde HTTP, revisão do frontend, sinal de vid
 
 | Veredito | Significa | O que fazer |
 |---|---|---|
-| **SEGUIR** | Nenhum alarme, atenção, janela parcial, gatilho pendente nem versão sem prova (workers de reinício manual). | Registrar e seguir para o próximo marco. |
-| **OBSERVAR** | Há atenção, alarme sem gatilho, consulta com erro ou não verificável, janela parcial, gatilho pendente ou versão sem prova. | Ler a seção "Motivos" do relatório, resolver cada item, repetir a verificação. Alarme fora dos gatilhos: o dono decide. |
+| **SEGUIR** | Nenhum alarme, atenção, janela parcial, gatilho pendente nem versão sem prova de QUALQUER dos 11 serviços (o aceite do webhook não prova que o contêiner subiu). | Registrar e seguir para o próximo marco. |
+| **OBSERVAR** | Há atenção, alarme sem gatilho, consulta com erro ou não verificável, janela parcial, gatilho pendente ou versão sem prova de qualquer serviço. | Ler a seção "Motivos" do relatório, resolver cada item, repetir a verificação. Alarme fora dos gatilhos: o dono decide. |
 | **VOLTAR** | Pelo menos um gatilho objetivo de rollback atingido (G1 a G5). | Seguir a coluna "Alvo" do gatilho. O rollback é decisão e ação do dono. |
 
 Estados de cada verificação: `ok`, `atenção`, `ALARME`, `referência` (valor registrado sem julgamento), `não verificável` (sem permissão ou sem sinal: nunca vira ok), `ERRO` (a consulta falhou: nunca vira ok) e `n/a` (não faz parte do modo).
@@ -201,3 +201,14 @@ Status de saída: `0` ok, `1` (só `conferir`) duplicidade, item que não saiu o
 - Mensagens que já têm `externalId` (a Meta aceitou e depois recusou) ficam fora da lista por definição.
 - O `conferir` casa por conversa e tipo de mensagem. Reenvio em formato diferente (por exemplo, template no lugar de texto) aparece como `NAO_SAIU` com o aviso "saída nova de outro tipo": confira na tela.
 - O próprio script nada faz sobre a causa. Para reduzir falhas: `stop_grace_period` de 35 s (120 s nos workers de job longo) e "Tempo de inatividade zero" desligado nos workers, e não publicar com campanha em disparo. São configurações de produção e dependem de ordem do dono.
+
+
+## Revisão do PR #424: limites e ajustes
+
+- Versão: sem declaração (`--declaracoes-versao`) de um serviço, ele impede SEGUIR. Vale para os 11.
+- M4/G2: se nenhuma empresa tiver 200 ou mais mensagens na mesma janela da semana passada (ocorre de manhã cedo), M4 sai "não verificável", G2 "não avaliável" e o veredito é OBSERVAR. Use janela maior ou outro horário.
+- M1/G1 não enxergam bloqueio de automação por `no_org_channel` (não grava em `messages`) nem falha de campanha (`campaign_recipients`, ilegível para `crm_leitura`). O dono confere a auditoria outbound/no_org_channel e a falha de campanhas, em especial o canal de mensagens interativas automáticas da Dna Work (um dos dois suspeitos da #405).
+- worker-whatsapp: o sinal de vida usa saída com `externalId` e alarma fila pendente há mais de 5 min (limiar PROPOSTO: 20).
+- Recuperação: resposta de IA (`aiAgentUserId` preenchido) nunca é candidata. Sem `--orgs-com-freio`, vale `Cruzeiro EaD` com freio; `--orgs-com-freio nenhuma` abre o freio e só com ordem expressa do dono.
+- Gatilhos de workflow conferidos: `build-and-deploy.yml` só roda em push no `main`; push em outros branches e abertura de PR disparam apenas checks, testes de integração e lint.
+- Pendentes (fora deste PR): requisito 8 (integração à Fase 0), requisito 9 (mecanismos administrativos), indicador por `automation_logs.stepType`, idade máxima de 2 h da recuperação (revisar com o dono) e o modo `conferir` contar qualquer saída do mesmo tipo.

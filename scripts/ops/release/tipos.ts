@@ -53,6 +53,8 @@ export interface CtxRegra {
   decorridoMin: number | null;
   /** Valor da linha de base gravada para (id da consulta, chave), se houver. */
   baseline: (id: string, chave: string) => number | null;
+  /** Só no pos-rollback: o alvo da volta mantém o #407. */
+  alvoMantem407?: boolean;
 }
 
 export interface Consulta {

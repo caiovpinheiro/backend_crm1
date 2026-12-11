@@ -5,7 +5,7 @@
  *
  * Uso:
  *   candidatos-recuperacao.ts --modo listar     --ini "2026-12-15 09:55" --fim "2026-12-15 11:00" [--org "Cruzeiro EaD"] \
- *                             [--orgs-com-freio "Cruzeiro EaD"] [--sem-q5] [--saida-md r.md --saida-json r.json --saida-csv r.csv]
+ *                             [--orgs-com-freio "Cruzeiro EaD"|nenhuma; padrão: Cruzeiro EaD] [--sem-q5] [--saida-md r.md --saida-json r.json --saida-csv r.csv]
  *   candidatos-recuperacao.ts --modo reconferir --ids lista_aprovada.csv [--orgs-com-freio ...] [--saida-md ... --saida-json ...]
  *   candidatos-recuperacao.ts --modo conferir   --ids lista_final.csv --reenviado-em "2026-12-15 12:30" [--saida-md ... --saida-json ...]
  *

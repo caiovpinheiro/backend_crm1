@@ -172,6 +172,17 @@ describe("decisão sugerida por classe (dados simulados)", () => {
     expect(decidir(linha("C1_no_org_channel", { org: "Dna Work", autor: "bot" }), pol).decisao).toBe("CANDIDATO");
   });
 
+  it("N5: resposta de IA que não saiu nunca é candidata", () => {
+    expect(decidir(linha("C1_no_org_channel", { autor: "bot", resposta_ia: true }), politicaDe("nenhuma"))).toMatchObject({ decisao: "NAO_REENVIAR", motivos: ["RESPOSTA_DE_IA_NAO_SE_REENVIA"] });
+  });
+
+  it("N6: sem --orgs-com-freio, a Cruzeiro EaD fica com freio; 'nenhuma' abre de propósito", () => {
+    expect([...politicaDe(undefined).orgsComFreio]).toEqual(["cruzeiro ead"]);
+    expect(decidir(linha("C1_no_org_channel", { org: "Cruzeiro EaD", autor: "bot" }), politicaDe(undefined)).motivos).toContain("ORG_COM_FREIO");
+    expect(decidir(linha("C1_no_org_channel", { org: "Cruzeiro EaD", autor: "bot" })).motivos).toContain("ORG_COM_FREIO");
+    expect(politicaDe("nenhuma").orgsComFreio.size).toBe(0);
+  });
+
   it("C5 (trava atuou): nunca reenviar", () => {
     expect(decidir(linha("C5_trava_atuou"))).toMatchObject({ decisao: "NAO_REENVIAR", motivos: ["TRAVA_ATUOU"] });
   });
@@ -256,7 +267,7 @@ describe("listar: relatório, resumo e privacidade", () => {
 
   it("sem freio informado, avisa", async () => {
     const r = await listar({ banco: banco(), ini: INI, fim: FIM, politica: politicaDe("") });
-    expect(r.avisos.join(" ")).toContain("--orgs-com-freio não foi informado");
+    expect(r.avisos.join(" ")).toContain("--orgs-com-freio foi informado como 'nenhuma'");
   });
 
   it("--sem-q5 não roda a Q5", async () => {

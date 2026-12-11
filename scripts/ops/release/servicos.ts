@@ -131,10 +131,24 @@ WHERE "receivedAt" > now() - interval '24 hours'`,
   },
   {
     worker: "worker-whatsapp",
-    sinal: "messages.createdAt, direction=out, authorType=bot",
+    sinal: "messages direction=out, authorType=bot, com externalId (saída que o consumidor realmente enviou) e sem fila parada",
     tipo: "direto",
     ociosoMin: 20,
-    sql: ativ("messages", `"createdAt"`, `AND direction = 'out' AND "authorType" = 'bot'`, 20),
+    // A linha é criada pelo produtor antes de enfileirar: só o externalId (gravado no envio) prova o consumidor.
+    sql: `SELECT
+  count(*) FILTER (WHERE "externalId" IS NOT NULL AND "createdAt" > now() - interval '20 minutes') AS recente,
+  count(*) FILTER (WHERE "externalId" IS NOT NULL AND "createdAt" > now() - interval '1 hour') AS n_1h,
+  count(*) FILTER (WHERE "externalId" IS NOT NULL) AS n_24h,
+  max("createdAt") FILTER (WHERE "externalId" IS NOT NULL) AS ultimo,
+  count(*) FILTER (WHERE "externalId" IS NULL AND "sendStatus"::text = 'pending' AND "createdAt" < now() - interval '5 minutes' AND "createdAt" > now() - interval '2 hours') AS pendentes_antigas
+FROM messages
+WHERE "createdAt" > now() - interval '24 hours' AND direction = 'out' AND "authorType" = 'bot'`,
+    extra: (r) => {
+      const p = Number(r.pendentes_antigas ?? 0);
+      if (p >= 20) return { estado: "alarme", detalhe: `${p} saída(s) pendente(s) há mais de 5 min sem externalId (PROPOSTO: alarme >= 20): consumidor possivelmente parado` };
+      if (p > 0) return { estado: "atencao", detalhe: `${p} saída(s) pendente(s) há mais de 5 min sem externalId` };
+      return null;
+    },
   },
   {
     worker: "worker-automations",
@@ -280,10 +294,10 @@ export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsper
         servico: s,
         verificacao: "versão executada (SHA)",
         estado: "nao_verificavel",
-        bloqueiaSeguir: manual,
+        bloqueiaSeguir: true,
         detalhe: manual
           ? "sem declaração; reinício manual, a versão só se prova pelo log de boot (GIT_SHA) ou por declaração"
-          : "sem declaração de versão por serviço (ponto de extensão da frente de integridade)",
+          : "sem declaração; o aceite do webhook (HTTP 200) não prova que o contêiner novo subiu: declarar o GIT_SHA do log de boot",
       });
       continue;
     }
@@ -292,7 +306,7 @@ export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsper
       servico: s,
       verificacao: "versão executada (SHA)",
       estado: confere ? "ok" : "alarme",
-      bloqueiaSeguir: manual,
+      bloqueiaSeguir: true,
       detalhe: confere ? `declarou ${dec.sha.slice(0, 8)} (fonte: ${dec.fonte})` : `declarou ${dec.sha.slice(0, 8)}, esperado ${shaEsperado.slice(0, 8)} (fonte: ${dec.fonte})`,
     });
   }

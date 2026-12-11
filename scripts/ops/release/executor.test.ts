@@ -276,6 +276,42 @@ describe("falhas nunca viram ok", () => {
     expect(verificacao(rb, "M6").estado).toBe("referencia");
   });
 
+  it("B1: sem declaração de versão de nenhum serviço, nunca seguir (pos-30min e pos-rollback)", async () => {
+    const so2 = provedorDeArquivo(JSON.stringify({ "worker-campaigns": SHA, "worker-distribution": SHA }));
+    for (const modo of ["pos-30min", "pos-rollback"] as const) {
+      const r = await executar(opcoes(new BancoFalso(45), { modo, provedorVersao: so2 }));
+      expect(r.veredito, modo).toBe("observar");
+      expect(r.motivos.join(" ")).toContain("api sem prova de versão");
+      expect(r.pendencias_manuais.join(" ")).toContain("worker-etl");
+    }
+    const nenhum = await executar(opcoes(new BancoFalso(45), { provedorVersao: null }));
+    expect(nenhum.veredito).toBe("observar");
+  });
+
+  it("N1: pos-rollback com alvo que mantém o #407 exige M6 = 0; sem alvo pede a informação", async () => {
+    const b = new BancoFalso(45);
+    b.respostas.M6 = [{ cruzados: 3, total: 100 }];
+    expect(verificacao(await executar(opcoes(b, { modo: "pos-rollback", alvoMantem407: true })), "M6").estado).toBe("alarme");
+    const sem = await executar(opcoes(b, { modo: "pos-rollback" }));
+    expect(sem.pendencias_manuais.join(" ")).toContain("--rollback-mantem-407");
+  });
+
+  it("N2: M4 sem nenhuma org com amostra não é ok: não avaliado e G2 não avaliável", async () => {
+    const b = new BancoFalso(40);
+    b.respostas.M4 = [{ org: "Cruzeiro EaD", direction: "in", agora: 10, semana_passada: 50 }];
+    const r = await executar(opcoes(b));
+    expect(verificacao(r, "M4").estado).toBe("nao_verificavel");
+    expect(r.gatilhos_rollback.find((g) => g.id === "G2")!.situacao).toBe("nao_avaliavel");
+    expect(r.veredito).toBe("observar");
+  });
+
+  it("N4: worker-whatsapp com fila pendente há mais de 5 min não aparece como ok", async () => {
+    const b = new BancoFalso(40);
+    b.respostas["W:whatsapp"] = vivo({ pendentes_antigas: 30 });
+    const r = await executar(opcoes(b));
+    expect(r.servicos.find((s) => s.servico === "worker-whatsapp")!.estado).toBe("alarme");
+  });
+
   it("erro na linha de base nunca produz o veredito voltar", async () => {
     const b = new BancoFalso(0);
     b.respostas.M1 = [{ org: "Cruzeiro EaD", canal_marca: "882c37", bloqueadas: 30 }];
