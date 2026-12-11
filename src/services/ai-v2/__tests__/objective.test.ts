@@ -133,7 +133,7 @@ describe("N1/N2: lacunas da contra-revisão", () => {
     if (!parsed.ok) return;
     const o = parsed.data.objectives![0];
     const before = new Date(ctx.anchorAt!.getTime() - HOUR).toISOString();
-    const r = resolveObjective(o, snap({ dealEvents: [{ id: "ev1", type: "prova_concluida", createdAt: before, metaKeys: [] }] } as Partial<FactSnapshot>), ctx);
+    const r = resolveObjective(o, snap({ dealEvents: [{ id: "ev1", type: "prova_concluida", createdAt: new Date(before), metaKeys: [] }] }), ctx);
     expect(r).toMatchObject({ state: "concluded", completionEventId: "ev1" });
   });
 });
