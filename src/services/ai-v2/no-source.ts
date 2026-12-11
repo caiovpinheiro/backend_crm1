@@ -97,7 +97,7 @@ export function answersBeforeHandoff(reply: string): boolean {
 // condição e a resposta transferia na hora, com a instrução junto.
 const TRANSFER_WORD = new RegExp(
   [
-    String.raw`\b(?:encaminh\w*|transfer(?:ir|irei|imos|e|o|indo)\b|transfir\w*|repass\w*)`,
+    String.raw`\b(?:encaminh\w*|transfer(?:ir|irei|imos|e|o|indo)\b|transfir\w*|repass(?:ar|o|ei|amos|aremos)\s+(?:(?:voc[eê]|te|lhe|o caso|a conversa|o atendimento)\s+)?(?:para|pra|[àa]|ao)\s+(?:a\s+|o\s+)?(?:time|equipe|setor|secretaria|financeiro|comercial|atendimento|atendente|consultor\w*|algu[eé]m|coordena\w*|suporte|pessoal|departamento|[áa]rea|respons[áa]vel|especialista|colega)\b)`,
     String.raw`\b(?:chamar|acionar|envolver|direcionar)\s+(?:(?:voc[eê]|te|lhe)\s+)?(?:para\s+|pra\s+)?(?:algu[eé]m|uma pessoa|um(?:a)? (?:colega|atendente|especialista|respons[áa]vel)|o time|a equipe|o setor|o pessoal|o departamento|a [áa]rea|o suporte|o atendimento)`,
     String.raw`\bpassar\s+(?:voc[eê]\s+|o caso\s+|o atendimento\s+)?(?:para|pra)\s+(?:o time|a equipe|o setor|o atendimento|algu[eé]m|uma pessoa|um atendente)`,
   ].join("|"),
@@ -120,8 +120,9 @@ export function conditionalHandoff(reply: string): boolean {
 /** A resposta já avisa a transferência (não vale mandar antes do aviso). */
 export function announcesTransfer(reply: string): boolean {
   return /\b(?:transfer|encaminh|atendente|equipe)\w*/i.test(reply) ||
-    // "vou repassar para a secretaria" (verbo; "repasse" de valores não conta).
-    /\brepass(?:ar|o|ei|amos|aremos)\b/i.test(reply) ||
+    // "vou repassar para a secretaria" (pessoa ou setor como objeto; "repasse"
+    // de valores e "repassar as informações" não contam).
+    /\brepass(?:ar|o|ei|amos|aremos)\s+(?:(?:voc[eê]|te|lhe|o caso|a conversa|o atendimento)\s+)?(?:para|pra|[àa]|ao)\s+(?:a\s+|o\s+)?(?:time|equipe|setor|secretaria|financeiro|comercial|atendimento|atendente|consultor\p{L}*|algu[eé]m|coordena\p{L}*|suporte|pessoal|departamento|[áa]rea|respons[áa]vel|especialista|colega)(?![\p{L}])/iu.test(reply) ||
     // "vou chamar o time de X", "já acionei o setor", "chamar alguém" (e não "chamar a atenção").
     /\b(?:chamar|chamei|chamo|acionar|acionei|aciono|envolver|envolvi|direcionar|direcionei)\s+(?:(?:voc[eê]|te|lhe)\s+)?(?:para\s+|pra\s+)?(?:algu[eé]m|uma pessoa|um(?:a)? (?:colega|atendente|especialista|respons[áa]vel)|o time|a equipe|o setor|o pessoal|o departamento|a [áa]rea|o suporte|o respons[áa]vel|o especialista|o atendimento|o financeiro)(?![\p{L}])/iu.test(reply) ||
     // "vou te passar para o time…" (e não "vou te passar o link").
@@ -434,4 +435,19 @@ export function hasHandoffDestination(config: Pick<V2AgentConfig, "handoff">): b
   if (!d || typeof d !== "object" || !d.type) return false;
   if (d.type === "department") return true;
   return typeof d.id === "string" && d.id.trim().length > 0;
+}
+
+/**
+ * Na resposta reescrita pela conferência: a frase em que o próprio agente
+ * se compromete a passar a conversa para a equipe ("vou chamar a equipe",
+ * "já acionei o atendente", "já está com a equipe"). Frase descritiva
+ * ("A transferência é feita pelo portal", "A equipe corrige em 5 dias",
+ * "Encaminhe o comprovante") não é promessa: o fato fica no texto.
+ */
+export function agentPromisesHandoff(sentence: string): boolean {
+  const t = sentence.trim();
+  const firstPerson = /\b(?:vou|vamos|irei|iremos|estou|estamos|chamei|acionei|passei|encaminhei|transferi|repassei|avisei|sinalizei|notifiquei)\b|\bj[áa]\s+(?:te\s+|lhe\s+)?(?:chamo|aciono|passo|encaminho|transfiro|repasso|aviso)\b|\bj[áa]\s+est[áa]\s+com\s+(?:a\s+|o\s+)?(?:equipe|time|setor|atendente|consultor\p{L}*|secretaria|respons[áa]vel|especialista|algu[eé]m)/iu;
+  if (!firstPerson.test(t)) return false;
+  if (/\bj[áa]\s+est[áa]\s+com\s+(?:a\s+|o\s+)?(?:equipe|time|setor|atendente|consultor\p{L}*|secretaria|respons[áa]vel|especialista|algu[eé]m)/iu.test(t) && !/\?\s*$/.test(t)) return true;
+  return promisesTeam(t);
 }

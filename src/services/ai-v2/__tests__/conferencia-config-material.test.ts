@@ -6,7 +6,7 @@ vi.mock("@/lib/prisma-base", () => ({ prismaBase: {} }));
 import type { V2AgentConfig } from "@/lib/ai-v2/types";
 import { canonSource, unsupportedFacts, unsupportedFigures, unsupportedLongDates, unsupportedQuotedTerms } from "../ground-reply";
 import { calendarSourceText } from "../calendar";
-import { factsBackedBy, fixedSources, hasHandoffDestination, promisesTeam } from "../no-source";
+import { agentPromisesHandoff, announcesTransfer, factsBackedBy, fixedSources, hasHandoffDestination, promisesTeam } from "../no-source";
 import { businessHoursText } from "../rules";
 import { clientDocumentTexts } from "../claim-check";
 import { neutralizeMediaMarks } from "../media-understanding";
@@ -135,5 +135,26 @@ describe("promessa de equipe e destino", () => {
     expect(hasHandoffDestination({ handoff: { defaultDestination: { type: "user" } } } as never)).toBe(false);
     expect(hasHandoffDestination({ handoff: { defaultDestination: { type: "user", id: "u1" } } } as never)).toBe(true);
     expect(hasHandoffDestination({ handoff: {} } as never)).toBe(false);
+  });
+});
+
+describe("reescrita: só a promessa do próprio agente transfere", () => {
+  const descritivas = [
+    "A transferência de curso é feita pelo portal do aluno.",
+    "A equipe pedagógica corrige as atividades em até 5 dias úteis.",
+    "Encaminhe o comprovante pelo portal.",
+    "O atendente da secretaria confere os documentos.",
+    "Vou repassar as informações do curso abaixo.",
+  ];
+  it("frases descritivas não são promessa (handoff=false, o fato fica)", () => {
+    for (const t of descritivas) expect(agentPromisesHandoff(t), t).toBe(false);
+  });
+  it("compromisso do agente transfere", () => {
+    for (const t of ["Vou chamar a equipe pra você.", "Já acionei o atendente.", "Seu caso já está com a equipe.", "Vou repassar para a secretaria."])
+      expect(agentPromisesHandoff(t), t).toBe(true);
+  });
+  it("repassar só conta com pessoa ou setor", () => {
+    expect(announcesTransfer("Vou repassar as informações do curso.")).toBe(false);
+    expect(announcesTransfer("Vou repassar para a secretaria.")).toBe(true);
   });
 });
