@@ -12198,6 +12198,7 @@
     "src/services/privacy/retention-backlog.test.ts",
     "src/test-setup/fake-db.ts",
     "src/test-setup/inbox-fixture.ts",
+    "src/workers/__tests__/campaign-proactive-kill-switch.test.ts",
     "src/workers/__tests__/send-queues-proactive-retry.test.ts",
     "src/workers/baileys/__tests__/group-media.test.ts",
     "src/workers/baileys/__tests__/outbound-consumer-origin.test.ts",
@@ -12666,6 +12667,7 @@
     "src/services/meta-ad-resolver-cache.test.ts",
     "src/services/privacy/contact-deletion.integration.test.ts",
     "src/services/privacy/retention-backlog.test.ts",
+    "src/workers/__tests__/campaign-proactive-kill-switch.test.ts",
     "src/workers/__tests__/send-queues-proactive-retry.test.ts",
     "src/workers/baileys/__tests__/return-to-human-routing.test.ts",
     "src/workers/baileys/baileys-session.test.ts"
