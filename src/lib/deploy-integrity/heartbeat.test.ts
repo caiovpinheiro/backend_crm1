@@ -9,6 +9,7 @@ import {
   heartbeatEnabled,
   normalizeGitSha,
   parseInstance,
+  readFleetSignals,
   readRuntimeInstances,
   resetRuntimeHeartbeatForTests,
   startRuntimeHeartbeat,
@@ -187,6 +188,55 @@ describe("leitura", () => {
     expect(list).toHaveLength(11);
     expect(redis.scanCalls).toBe(0);
     expect(HEARTBEAT_INDEX_KEY.startsWith(HEARTBEAT_KEY_PREFIX)).toBe(false);
+  });
+
+  it("conta boots por modo no índice, inclusive os que já expiraram", async () => {
+    vi.useRealTimers();
+    const redis = new FakeRedis();
+    for (const id of ["a", "b", "c"]) redis.index.set(`${HEARTBEAT_KEY_PREFIX}worker-etl:${id}`, Date.now() - 200_000);
+    const k = `${HEARTBEAT_KEY_PREFIX}api:vivo`;
+    redis.index.set(k, Date.now());
+    redis.store.set(k, { value: JSON.stringify({ appMode: "api", gitSha: SHA, instanceId: "vivo", startedAt: "2026-01-01T00:00:00Z", lastSeenAt: "2026-01-01T00:00:10Z" }), ttl: 90 });
+    redis.index.set(`${HEARTBEAT_KEY_PREFIX}worker-etl:velho`, Date.now() - 11 * 60_000); // fora da janela
+    const sig = await readFleetSignals(redis);
+    expect(sig.bootsByMode).toEqual({ "worker-etl": 3, api: 1 });
+    expect(sig.instances).toHaveLength(1);
+  });
+
+  it("estado em globalThis: o módulo carregado duas vezes no processo declara uma instância só", async () => {
+    const redis = new FakeRedis();
+    expect(startRuntimeHeartbeat({ appMode: "api", redis, env: { GIT_SHA: SHA } })).toBe(true);
+    vi.resetModules();
+    const second = await import("./heartbeat");
+    expect(second.startRuntimeHeartbeat({ appMode: "api", redis, env: { GIT_SHA: SHA } })).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(redis.store.size).toBe(1);
+    await vi.advanceTimersByTimeAsync(HEARTBEAT_INTERVAL_MS);
+    expect(redis.store.size).toBe(1);
+    await second.stopRuntimeHeartbeat();
+    expect(redis.store.size).toBe(0);
+    expect(redis.index.size).toBe(0);
+  });
+
+  it("encerramento no meio de uma batida em andamento não deixa chave fantasma", async () => {
+    class SlowRedis extends FakeRedis {
+      release: (() => void) | null = null;
+      async set(key: string, value: string, mode: "EX", ttl: number) {
+        await new Promise<void>((res) => {
+          this.release = res;
+        });
+        return super.set(key, value, mode, ttl);
+      }
+    }
+    const redis = new SlowRedis();
+    startRuntimeHeartbeat({ appMode: "api", redis, env: { GIT_SHA: SHA } });
+    await vi.advanceTimersByTimeAsync(1); // batida parada dentro do SET
+    const stopping = stopRuntimeHeartbeat();
+    redis.release?.(); // o SET termina depois do encerramento
+    await stopping;
+    await vi.advanceTimersByTimeAsync(10);
+    expect(redis.store.size).toBe(0);
+    expect(redis.index.size).toBe(0);
   });
 
   it("normalizeGitSha rejeita unknown e lixo", () => {

@@ -3,6 +3,15 @@
 # SHA esperado: consulta GET /api/health/deploy-integrity?expected=<sha> da API
 # até o relatório ficar OK ou o prazo acabar.
 #
+# Confirmação: UMA consulta OK não basta (uma instância nova fica "assentada" em
+# 30 s e um loop de quedas com intervalo >= 30 s parece saudável nesse instante).
+# Só confirma com duas consultas OK seguidas, CONFIRM_GAP_SEC (90 s) ou mais
+# distantes, com as MESMAS instâncias assentadas (instanceId). Se alguma
+# instância muda no meio (reinício), a contagem recomeça. Além disso a API marca
+# INSTAVEL quando o modo teve mais de 2 x réplicas boots em 10 min (o membro do
+# índice sobrevive à chave). Limite: uma queda que ainda não aconteceu (instância
+# que cai só depois de mais de ~2 min no ar) não é detectável aqui.
+#
 # Estados que o relatório pode acusar por serviço:
 #   DIVERGENTE  roda outro SHA (código desatualizado)
 #   PARCIAL     parte das instâncias no SHA novo, parte no velho
@@ -10,7 +19,9 @@
 #   INSTAVEL    mais instâncias vivas do que réplicas (reinícios em sequência)
 #   SEM GATILHO (vem de SKIPPED) serviço obrigatório sem Deploy Hook. NÃO é
 #               esperado: nunca vai convergir sozinho, então não segura o prazo
-#               (só é relatado, com a versão que ele roda agora).
+#               (é relatado, com a versão que ele roda agora). Em MODE=enforce,
+#               se estiver divergente ou sem sinal, o step sai 1 DEPOIS de relatar,
+#               sem esperar por ele; em report só anota.
 #
 # O que "confirmado" quer dizer: versão certa e sinal de vida contínuo (mais de
 # 25 s, sem loop de quedas). NÃO prova que o worker consome a fila. A saúde da
@@ -25,9 +36,11 @@
 #                 anotações e resumo, mas o step sai 0.
 #   DEADLINE_SEC  prazo total (padrão 600; cobre ~300 s de migração da API)
 #   INTERVAL_SEC  espera entre consultas (padrão 15)
+#   CONFIRM_GAP_SEC  distância mínima entre as duas consultas OK (padrão 90)
 #   SKIPPED       serviços sem gatilho (collect-webhooks.sh), só para o relatório
 #   DEPLOY_ENV    "prod" ou "dev" (rótulo)
-#   CURL, SLEEP   binários (os testes locais usam falsos)
+#   CURL, SLEEP, CLOCK  binários (os testes locais usam falsos; CLOCK imprime
+#                 os segundos atuais, ignora os argumentos)
 #
 # O token e as URLs nunca são impressos.
 set -uo pipefail
@@ -38,10 +51,13 @@ EXPECTED_SHA=${EXPECTED_SHA:-}
 MODE=${MODE:-report}
 DEADLINE_SEC=${DEADLINE_SEC:-600}
 INTERVAL_SEC=${INTERVAL_SEC:-15}
+CONFIRM_GAP_SEC=${CONFIRM_GAP_SEC:-90}
 SKIPPED=${SKIPPED:-}
 DEPLOY_ENV=${DEPLOY_ENV:-?}
 CURL=${CURL:-curl}
 SLEEP=${SLEEP:-sleep}
+CLOCK=${CLOCK:-date}
+now_s() { "$CLOCK" +%s; }
 SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/null}
 
 if [ "$MODE" = "enforce" ]; then LABEL="exige"; else LABEL="só relata"; MODE=report; fi
@@ -76,11 +92,20 @@ WAITING_FILTER='($sk | split(" ") | map(select(length > 0))) as $s
   | [.name, .state, .detail] | @tsv'
 # Estado atual de um serviço sem gatilho.
 SKIPPED_STATE_FILTER='.services[] | select(.name == $n) | "\(.state): \(.detail)"'
-START=$(date +%s)
+SKIPPED_BLOCKING_FILTER='.services[] | select(.name == $n) | .blocking == true'
+# Instâncias assentadas dos serviços esperados: a "impressão digital" que precisa
+# ser a mesma nas duas consultas OK.
+SIGNATURE_FILTER='($sk | split(" ") | map(select(length > 0))) as $s
+  | [.services[] | .name as $n | select(($s | any(. == $n)) | not)
+     | (.instances // [])[] | select(.settled == true) | "\($n)=\(.instanceId)"]
+  | sort | join(",")'
+START=$(now_s)
 BODY=""
-""
 LAST_FAILURE="sem resposta"
 ATTEMPT=0
+CAND_SET=0
+CAND_SIG=""
+CAND_AT=0
 while :; do
   ATTEMPT=$((ATTEMPT+1))
   RESP=$("$CURL" -sS --max-time 20 -w $'\n%{http_code}' -H "X-Health-Token: ${HEALTH_TOKEN}" "$URL" 2>/dev/null) || RESP=$'\n000'
@@ -88,10 +113,28 @@ while :; do
   BODY=${RESP%$'\n'*}
   if [ "$CODE" = "200" ] && printf '%s' "$BODY" | jq -e '.services | type == "array"' >/dev/null 2>&1; then
     if printf '%s' "$BODY" | jq -e --arg sk "$SKIPPED" "$READY_FILTER" >/dev/null 2>&1; then
-      LAST_FAILURE=""
-      break
+      SIG=$(printf '%s' "$BODY" | jq -r --arg sk "$SKIPPED" "$SIGNATURE_FILTER" 2>/dev/null)
+      NOW=$(now_s)
+      if [ "$CAND_SET" = "1" ] && [ "$SIG" = "$CAND_SIG" ]; then
+        if [ $((NOW - CAND_AT)) -ge "$CONFIRM_GAP_SEC" ]; then
+          LAST_FAILURE=""
+          break
+        fi
+        LAST_FAILURE="OK nas consultas, falta estabilidade: mesmas instâncias por ${CONFIRM_GAP_SEC}s (já $((NOW - CAND_AT))s)"
+      else
+        if [ "$CAND_SET" = "1" ]; then
+          LAST_FAILURE="as instâncias mudaram entre duas consultas OK (reinício): contagem de estabilidade recomeçou"
+        else
+          LAST_FAILURE="OK na 1ª consulta, falta estabilidade: mesmas instâncias por ${CONFIRM_GAP_SEC}s"
+        fi
+        CAND_SET=1
+        CAND_SIG="$SIG"
+        CAND_AT=$NOW
+      fi
+    else
+      CAND_SET=0
+      LAST_FAILURE="serviços ainda não confirmados"
     fi
-    LAST_FAILURE="serviços ainda não confirmados"
   elif [ "$CODE" = "401" ]; then
     echo "::error title=Verificação de versão ($LABEL)::A API recusou o token (401). Confira o secret HEALTH_TOKEN deste ambiente."
     echo "Verificação pós-publicação ($DEPLOY_ENV, $LABEL): token recusado (401)." >> "$SUMMARY"
@@ -101,17 +144,40 @@ while :; do
   else
     LAST_FAILURE="HTTP $CODE"
   fi
-  NOW=$(date +%s)
-  if [ $((NOW - START)) -ge "$DEADLINE_SEC" ]; then break; fi
+  NOW=$(now_s)
+  ELAPSED=$((NOW - START))
+  # Com uma consulta OK já em curso, deixa terminar a janela de estabilidade.
+  LIMIT=$DEADLINE_SEC
+  if [ "$CAND_SET" = "1" ]; then LIMIT=$((DEADLINE_SEC + CONFIRM_GAP_SEC)); fi
+  if [ "$ELAPSED" -ge "$LIMIT" ]; then break; fi
   echo "Consulta $ATTEMPT: $LAST_FAILURE. Nova tentativa em ${INTERVAL_SEC}s." >&2
   "$SLEEP" "$INTERVAL_SEC"
 done
 
+TABLE_HEADER_DONE=0
+table_header() {
+  if [ "$TABLE_HEADER_DONE" = "0" ]; then
+    {
+      echo ""
+      echo "| Serviço | Estado | Detalhe |"
+      echo "|---|---|---|"
+    } >> "$SUMMARY"
+    TABLE_HEADER_DONE=1
+  fi
+}
+
+# Relata cada serviço sem gatilho com a versão que roda agora. Devolve (na
+# variável SKIPPED_BAD) quantos estão divergentes ou sem sinal (ou ausentes do
+# relatório): em MODE=enforce isso reprova o step, sem ter esperado por eles.
+SKIPPED_BAD=0
 report_skipped() {
-  local name now_state
+  local name now_state is_blocking
   for name in $SKIPPED; do
     now_state=$(printf '%s' "$BODY" | jq -r --arg n "$name" "$SKIPPED_STATE_FILTER" 2>/dev/null | head -n 1)
+    is_blocking=$(printf '%s' "$BODY" | jq -r --arg n "$name" "$SKIPPED_BLOCKING_FILTER" 2>/dev/null | head -n 1)
+    if [ "$is_blocking" != "false" ]; then SKIPPED_BAD=$((SKIPPED_BAD+1)); fi
     echo "::error title=SEM GATILHO ($LABEL)::$name ($DEPLOY_ENV) não tem Deploy Hook: a publicação não o atualiza sozinha (a versão só muda por Deploy manual). Agora: ${now_state:-sem relatório}."
+    table_header
     echo "| \`$name\` | **SEM GATILHO** | ${now_state:-sem relatório}; a publicação não o atualiza sozinha (sem Deploy Hook) |" >> "$SUMMARY"
   done
 }
@@ -145,16 +211,17 @@ if [ -z "$LAST_FAILURE" ]; then
   echo "Confirmados: $N de $T serviços na versão esperada ($NV não verificáveis)." | tee -a "$SUMMARY" >&2
   report_skipped
   report_health
+  if [ "$SKIPPED_BAD" -gt 0 ]; then
+    echo "::error title=Publicação NÃO confirmada ($LABEL)::$SKIPPED_BAD serviço(s) obrigatório(s) sem gatilho em $DEPLOY_ENV rodam código desatualizado ou sem sinal; faça o Deploy manual deles."
+    echo "Resultado: NÃO confirmado ($SKIPPED_BAD serviço(s) sem gatilho desatualizado(s) ou sem sinal)." >> "$SUMMARY"
+    finish 1
+  fi
   exit 0
 fi
 
 echo "::error title=Publicação NÃO confirmada ($LABEL)::Prazo de ${DEADLINE_SEC}s esgotado em $DEPLOY_ENV: $LAST_FAILURE."
 if printf '%s' "$BODY" | jq -e '.services | type == "array"' >/dev/null 2>&1; then
-  {
-    echo ""
-    echo "| Serviço | Estado | Detalhe |"
-    echo "|---|---|---|"
-  } >> "$SUMMARY"
+  table_header
   while IFS=$'\t' read -r NAME STATE DETAIL; do
     [ -z "$NAME" ] && continue
     echo "::error title=$STATE ($LABEL)::$NAME ($DEPLOY_ENV): $DETAIL"

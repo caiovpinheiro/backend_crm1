@@ -18,7 +18,9 @@
  *                   loop de quedas, ou roda um código antigo sem sinal)
  *   INSTAVEL        todas as instâncias assentadas estão no SHA esperado, mas
  *                   há mais instâncias vivas do que réplicas no manifesto
- *                   (reinícios em sequência deixam uma chave nova a cada boot)
+ *                   (reinícios em sequência deixam uma chave nova a cada boot),
+ *                   ou o modo teve mais de 2 × réplicas boots em 10 min (loop
+ *                   lento: a chave expira, o membro do índice não)
  *   NAO_VERIFICAVEL o manifesto marca que o serviço não declara sinal
  *
  * "SEM GATILHO" (serviço obrigatório sem Deploy Hook) não vem daqui: quem
@@ -45,6 +47,14 @@ export const DEFAULT_STALE_MS = 90_000;
  */
 export const MIN_SURVIVAL_MS = 25_000;
 
+/**
+ * Boots do modo na janela do índice (10 min) acima de `2 × réplicas` = reinícios
+ * em sequência. O dobro absorve a troca normal (réplicas velhas + novas) e um
+ * reinício isolado. O membro do índice sobrevive à chave (90 s), então isto pega
+ * o loop lento (queda a cada 30 s ou mais) que a regra de instâncias vivas não vê.
+ */
+export const BOOT_LOOP_FACTOR = 2;
+
 export type InstanceView = {
   instanceId: string;
   gitSha: string | null;
@@ -64,6 +74,8 @@ export type ServiceReport = {
   blocking: boolean;
   instances: InstanceView[];
   detail: string;
+  /** Boots do modo na janela do índice (inclui os que já expiraram). */
+  recentBoots?: number;
 };
 
 export type DeployEnv = "prod" | "dev";
@@ -121,8 +133,9 @@ function evaluateService(
   svc: ManifestService,
   live: RuntimeInstance[],
   expected: string | null,
+  recentBoots: number,
 ): ServiceReport {
-  const base = { name: svc.name, appMode: svc.appMode, wave: svc.wave };
+  const base = { name: svc.name, appMode: svc.appMode, wave: svc.wave, recentBoots };
   if (!svc.heartbeat) {
     return {
       ...base,
@@ -164,6 +177,15 @@ function evaluateService(
   }
   const matching = instances.filter((i) => i.matchesExpected);
   if (matching.length === instances.length) {
+    if (recentBoots > svc.replicas * BOOT_LOOP_FACTOR) {
+      return {
+        ...base,
+        state: "INSTAVEL",
+        blocking: true,
+        instances: all,
+        detail: `${recentBoots} boots em 10 min para ${svc.replicas} réplica(s) no manifesto: reinícios em sequência (loop de quedas lento, a instância atual pode cair de novo)`,
+      };
+    }
     if (live.length > svc.replicas) {
       return {
         ...base,
@@ -197,6 +219,8 @@ function evaluateService(
 export function evaluateFleet(args: {
   manifest: DeployManifest;
   instances: RuntimeInstance[];
+  /** Boots por modo na janela do índice (ver `readFleetSignals`). */
+  bootsByMode?: Record<string, number>;
   expectedSha: string | null;
   expectedSource: FleetReport["expectedSource"];
   /** Só cobra os serviços com `[env].required` (ex.: api-public não existe no DEV). */
@@ -216,6 +240,7 @@ export function evaluateFleet(args: {
         svc,
         live.filter((i) => i.appMode === svc.appMode),
         args.expectedSha,
+        args.bootsByMode?.[svc.appMode] ?? 0,
       ),
     )
     .sort((a, b) => a.wave - b.wave || a.name.localeCompare(b.name));

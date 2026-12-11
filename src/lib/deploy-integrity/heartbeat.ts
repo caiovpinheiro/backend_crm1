@@ -25,8 +25,12 @@ export const HEARTBEAT_KEY_PREFIX = "deploy-integrity:hb:";
  * compartilhado e guarda milhares de outras chaves).
  */
 export const HEARTBEAT_INDEX_KEY = "deploy-integrity:hb-index";
-/** Janela lida do índice; quem decide se está vivo é o `evaluateFleet`. */
-export const HEARTBEAT_INDEX_READ_WINDOW_MS = 5 * 60_000;
+/**
+ * Janela lida do índice; quem decide se está vivo é o `evaluateFleet`. O membro
+ * continua no índice depois que a chave expira (90 s), então a janela também
+ * serve para contar quantos boots um modo teve (loop de quedas lento).
+ */
+export const HEARTBEAT_INDEX_READ_WINDOW_MS = 10 * 60_000;
 /** Entradas mais velhas que isto saem do índice (limpeza a cada sinal). */
 export const HEARTBEAT_INDEX_PRUNE_MS = 60 * 60_000;
 export const HEARTBEAT_INTERVAL_MS = 30_000;
@@ -113,28 +117,56 @@ export function parseInstance(raw: string | null): RuntimeInstance | null {
   }
 }
 
+/** Modo do serviço a partir da chave do índice (`prefixo + modo:instanceId`). */
+export function appModeFromKey(key: string): string | null {
+  if (!key.startsWith(HEARTBEAT_KEY_PREFIX)) return null;
+  const mode = key.slice(HEARTBEAT_KEY_PREFIX.length).split(":")[0];
+  return mode || null;
+}
+
+export type FleetSignals = {
+  instances: RuntimeInstance[];
+  /**
+   * Boots por modo na janela do índice, inclusive os que já expiraram: cada boot
+   * deixa um membro (a chave do sinal) que sobrevive à validade de 90 s.
+   */
+  bootsByMode: Record<string, number>;
+};
+
 /**
- * Lê as instâncias com sinal de vida recente pelo índice (custo proporcional ao
- * número de instâncias, não ao tamanho do Redis). Chave expirada vira `null` no
- * MGET e é ignorada.
+ * Lê as instâncias com sinal de vida recente e a contagem de boots por modo
+ * pelo índice (custo proporcional ao número de instâncias, não ao tamanho do
+ * Redis). Chave expirada vira `null` no MGET e não é instância, mas conta como boot.
  */
-export async function readRuntimeInstances(
+export async function readFleetSignals(
   redis: HeartbeatRedis,
   nowMs: number = Date.now(),
-): Promise<RuntimeInstance[]> {
+): Promise<FleetSignals> {
   const keys = await redis.zrangebyscore(
     HEARTBEAT_INDEX_KEY,
     nowMs - HEARTBEAT_INDEX_READ_WINDOW_MS,
     "+inf",
   );
-  if (keys.length === 0) return [];
+  const bootsByMode: Record<string, number> = {};
+  if (keys.length === 0) return { instances: [], bootsByMode };
+  for (const key of keys) {
+    const mode = appModeFromKey(key);
+    if (mode) bootsByMode[mode] = (bootsByMode[mode] ?? 0) + 1;
+  }
   const values = await redis.mget(...keys);
-  const out: RuntimeInstance[] = [];
+  const instances: RuntimeInstance[] = [];
   for (const raw of values) {
     const inst = parseInstance(raw);
-    if (inst) out.push(inst);
+    if (inst) instances.push(inst);
   }
-  return out;
+  return { instances, bootsByMode };
+}
+
+export async function readRuntimeInstances(
+  redis: HeartbeatRedis,
+  nowMs: number = Date.now(),
+): Promise<RuntimeInstance[]> {
+  return (await readFleetSignals(redis, nowMs)).instances;
 }
 
 type State = {
@@ -145,7 +177,17 @@ type State = {
   record: RuntimeInstance;
 };
 
-let state: State | null = null;
+/**
+ * Estado em `globalThis`: se o módulo for carregado duas vezes no mesmo processo
+ * (bundles do Next, instrumentation + rota), só existe um sinal por processo.
+ */
+const globalForHeartbeat = globalThis as unknown as { __runtimeHeartbeatState?: State | null };
+function getState(): State | null {
+  return globalForHeartbeat.__runtimeHeartbeatState ?? null;
+}
+function setState(next: State | null): void {
+  globalForHeartbeat.__runtimeHeartbeatState = next;
+}
 
 function createRedisFromEnv(): HeartbeatRedis | null {
   const url = process.env.REDIS_URL;
@@ -172,17 +214,24 @@ export type StartOptions = {
 };
 
 async function beat(): Promise<void> {
-  const s = state;
+  const s = getState();
   if (!s) return;
   s.record = { ...s.record, lastSeenAt: new Date().toISOString() };
   try {
     // Conexão recém-aberta com `enableOfflineQueue: false` rejeita comandos
     // até o estado `ready`; espera um pouco no primeiro sinal.
     if (s.ownsRedis) await waitForRedisWritable(s.redis as unknown as Redis, 3_000);
+    // O encerramento pode ter rodado durante a espera: não recria a chave.
+    if (getState() !== s) return;
     await s.redis.set(s.key, JSON.stringify(s.record), "EX", HEARTBEAT_TTL_SEC);
     const nowMs = Date.now();
     await s.redis.zadd(HEARTBEAT_INDEX_KEY, nowMs, s.key);
     await s.redis.zremrangebyscore(HEARTBEAT_INDEX_KEY, "-inf", nowMs - HEARTBEAT_INDEX_PRUNE_MS);
+    // O encerramento rodou no meio da batida (depois do check, durante os
+    // comandos): desfaz o que ela escreveu, senão a chave fantasma fica 90 s.
+    if (getState() !== s) {
+      await Promise.all([s.redis.del(s.key), s.redis.zrem(HEARTBEAT_INDEX_KEY, s.key)]);
+    }
   } catch {
     // Redis fora do ar: tenta de novo no próximo ciclo.
   }
@@ -194,7 +243,7 @@ async function beat(): Promise<void> {
  */
 export function startRuntimeHeartbeat(opts: StartOptions = {}): boolean {
   try {
-    if (state) return true;
+    if (getState()) return true;
     const env = opts.env ?? process.env;
     if (!heartbeatEnabled(env)) return false;
     const appMode =
@@ -204,28 +253,29 @@ export function startRuntimeHeartbeat(opts: StartOptions = {}): boolean {
     if (!redis) return false;
     const now = opts.now ?? (() => new Date());
     const record = buildInstanceRecord({ appMode, startedAt: now(), now: now(), env });
-    state = {
+    const created: State = {
       timer: null,
       key: heartbeatKey(record.appMode, record.instanceId),
       redis,
       ownsRedis: !injected,
       record,
     };
+    setState(created);
     void beat();
     const timer = setInterval(() => void beat(), opts.intervalMs ?? HEARTBEAT_INTERVAL_MS);
     timer.unref?.();
-    state.timer = timer;
+    created.timer = timer;
     return true;
   } catch {
-    state = null;
+    setState(null);
     return false;
   }
 }
 
 /** Para o sinal de vida e apaga a chave (o processo sai do estado "vivo" na hora). */
 export async function stopRuntimeHeartbeat(): Promise<void> {
-  const s = state;
-  state = null;
+  const s = getState();
+  setState(null);
   if (!s) return;
   if (s.timer) clearInterval(s.timer);
   try {
@@ -244,6 +294,7 @@ export async function stopRuntimeHeartbeat(): Promise<void> {
 }
 
 export function resetRuntimeHeartbeatForTests(): void {
-  if (state?.timer) clearInterval(state.timer);
-  state = null;
+  const s = getState();
+  if (s?.timer) clearInterval(s.timer);
+  setState(null);
 }

@@ -31,13 +31,24 @@ Estados por serviço:
 | `OK` | Todas as instâncias vivas estão no SHA esperado. | Não |
 | `DIVERGENTE` | Há instância viva e nenhuma está no SHA esperado: **código desatualizado**. | Sim |
 | `PARCIAL` | Instâncias vivas em SHAs diferentes: publicação parcial ou atualização interrompida. | Sim |
-| `SEM_SINAL` | Nenhuma instância **assentada**: não subiu, travou no boot, roda uma imagem antiga sem sinal, ou está em **loop de quedas** (só conta a instância que já renovou o sinal ao menos uma vez, ou seja, viveu mais de 25 s). | Sim |
-| `INSTAVEL` | Todas as instâncias assentadas estão no SHA certo, mas há **mais instâncias vivas do que réplicas** no manifesto (cada reinício deixa uma chave nova por até 90 s): reinícios em sequência, ou atualização ainda em curso. | Sim |
+| `SEM_SINAL` | Nenhuma instância **assentada**: não subiu, travou no boot, roda uma imagem antiga sem sinal, ou está em **loop de quedas rápido** (só conta a instância que já renovou o sinal ao menos uma vez, ou seja, viveu mais de 25 s). | Sim |
+| `INSTAVEL` | Todas as instâncias assentadas estão no SHA certo, mas há **mais instâncias vivas do que réplicas** no manifesto (cada reinício deixa uma chave nova por até 90 s): reinícios em sequência, ou atualização ainda em curso. Também vira `INSTAVEL` o **loop lento** (queda a cada 30 s ou mais): o modo teve mais de **2 × réplicas boots em 10 min** (cada boot deixa um membro no índice que sobrevive à chave de 90 s). | Sim |
 | `NAO_VERIFICAVEL` | O manifesto marca que o serviço não declara sinal, ou não há SHA esperado. | Não |
-| `SEM GATILHO` | Vem do workflow, não do relatório: serviço obrigatório sem Deploy Hook. | Só com `DEPLOY_STRICT_WEBHOOKS_DEV=1` / `DEPLOY_STRICT_WEBHOOKS_PROD=1` (uma por ambiente) |
+| `SEM GATILHO` | Vem do workflow, não do relatório: serviço obrigatório sem Deploy Hook. | Só com `DEPLOY_STRICT_WEBHOOKS_DEV=1` / `DEPLOY_STRICT_WEBHOOKS_PROD=1` (uma por ambiente). No verify-fleet, em `enforce`, o passo sai vermelho se esse serviço estiver divergente ou sem sinal (ver abaixo) |
 
 **O que "confirmado" quer dizer.** Versão certa e sinal de vida contínuo, sem
-loop de quedas e sem instância a mais. **Não** prova que o worker consome a
+loop de quedas e sem instância a mais. O verify-fleet só confirma com **duas
+consultas OK seguidas, 90 s ou mais distantes, com as mesmas instâncias
+assentadas (`instanceId`)**; se uma instância muda no meio (reinício), a conta
+recomeça. Uma única consulta OK não basta: uma instância nova fica "assentada"
+em 30 s, e um loop de quedas com intervalo de 30 s ou mais parece saudável nesse
+instante. Medido em simulação de linha do tempo (teste `scripts.test.ts`): quedas
+a cada 20, 40, 60 e 100 s nunca confirmam; um loop a cada 200 s que já vinha
+acontecendo é pego pela contagem de boots. **Limite:** uma instância que ainda
+vai cair, depois de mais de ~2 min no ar, não é detectável por uma verificação
+de 10 min; o relatório continua acusando `INSTAVEL` nas consultas seguintes.
+A contagem de boots também fica alta por até 10 min depois de dois redeploys
+seguidos (falso alarme transitório; espere a janela passar). **Não** prova que o worker consome a
 fila nem que a API está saudável. O verify-fleet consulta `/api/health` no fim
 e **relata** o HTTP (aviso, não falha); consumidor por fila fica para a próxima
 fatia (seção 8). O sinal da API sobe mesmo se `/api/health` responde 503.
@@ -210,7 +221,10 @@ ordem, resultado do run) continua igual. **O runtime não:** ver o item 0.
      API, sem barra final);
    - variáveis `DEPLOY_VERIFY_DEV` e `DEPLOY_VERIFY_PROD`, **separadas por
      ambiente**: `report` (só relata) e, depois de um tempo sem falso alarme,
-     `enforce` (o run fica vermelho se não confirmar). Ligue primeiro o DEV;
+     `enforce` (o run fica vermelho se não confirmar, inclusive quando um
+     serviço obrigatório **sem gatilho** roda código velho ou sem sinal: o
+     verify-fleet não espera por ele, relata e então sai 1; só um Deploy manual
+     dele deixa o passo verde). Ligue primeiro o DEV;
      o DEV só é cobrado pelos serviços que existem lá (manifesto, `dev.required`:
      api-public, worker-distribution e crm-mcp são opcionais no DEV).
 4. **Tornar a falta de gatilho um erro que bloqueia:** variável
@@ -274,10 +288,15 @@ Do desenho (`investigacao_e_desenho.md`):
 - O sinal prova que o processo está vivo e na versão X, não que consome a fila.
 - **Instância assentada:** o relatório só conta a instância com
   `lastSeenAt − startedAt ≥ 25 s` (renovou o sinal ao menos uma vez). Um boot
-  em loop de quedas nunca chega lá e aparece como `SEM_SINAL`; réplicas além do
-  manifesto aparecem como `INSTAVEL`.
+  em loop de quedas **abaixo de 25 s** nunca chega lá e aparece como `SEM_SINAL`.
+  Loop com intervalo maior (30 s ou mais) **chega lá**: quem o pega são a
+  confirmação dupla do verify-fleet (mesmas instâncias, 90 s) e a contagem de
+  boots; réplicas além do manifesto, ou boots demais na janela, aparecem como
+  `INSTAVEL`.
 - **Sem gatilho não espera:** o verify-fleet não segura o prazo por serviço sem
   Deploy Hook (`SKIPPED`); relata `SEM GATILHO` com a versão que ele roda agora.
+  Em `enforce`, depois de relatar, sai 1 se algum deles estiver divergente ou
+  sem sinal; em `report` só anota.
 - **worker-baileys** só inicia o sinal depois do `startup()`; boot que falha não
   aparece como vivo.
 - A API não apaga a chave no SIGTERM: um `PARCIAL` de até 90 s é esperado; a

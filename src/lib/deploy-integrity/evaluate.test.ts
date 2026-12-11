@@ -171,6 +171,33 @@ describe("loop de quedas e excesso de réplicas", () => {
     expect(state(run([...rest, inst("worker-campaigns", NEW, "h:a", 5_000, 30_000)]), "worker-campaigns").state).toBe("OK");
   });
 
+  it("loop lento: uma instância assentada no SHA certo, mas boots demais na janela: INSTAVEL", () => {
+    const r = evaluateFleet({
+      manifest,
+      instances: [inst("worker-campaigns", NEW)],
+      bootsByMode: { "worker-campaigns": 3 },
+      expectedSha: NEW,
+      expectedSource: "param",
+      now: NOW,
+    });
+    const s = r.services.find((x) => x.name === "worker-campaigns")!;
+    expect(s.state).toBe("INSTAVEL");
+    expect(s.detail).toContain("3 boots em 10 min");
+    expect(r.ok).toBe(false);
+  });
+
+  it("troca normal (réplica velha + nova = 2 boots para 1 réplica) não é INSTAVEL", () => {
+    const r = evaluateFleet({
+      manifest,
+      instances: [inst("worker-campaigns", NEW)],
+      bootsByMode: { "worker-campaigns": 2 },
+      expectedSha: NEW,
+      expectedSource: "param",
+      now: NOW,
+    });
+    expect(r.services.find((x) => x.name === "worker-campaigns")!.state).toBe("OK");
+  });
+
   it("mais instâncias do que réplicas, todas no SHA novo e assentadas: INSTAVEL", () => {
     const r = run([
       ...rest,
