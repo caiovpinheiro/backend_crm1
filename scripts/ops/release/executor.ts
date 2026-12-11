@@ -1,0 +1,234 @@
+import { ErroBanco, garantirLeitura, type Banco } from "./banco";
+import { lintSql } from "./consultas";
+import { APLICAVEIS, AVALIADORES, GATILHOS, janelaEmMin, pior } from "./regras";
+import {
+  URL_API_PADRAO,
+  URL_FRONTEND_PADRAO,
+  lintSinais,
+  verificarHttp,
+  verificarVersoes,
+  verificarWorkers,
+  type Fetcher,
+  type ProvedorVersao,
+} from "./servicos";
+import type {
+  Consulta,
+  Estado,
+  GatilhoHit,
+  GatilhoId,
+  GatilhoRollback,
+  ItemServico,
+  Modo,
+  RelatorioJson,
+  Verificacao,
+  Veredito,
+} from "./tipos";
+
+export interface OpcoesExecucao {
+  modo: Modo;
+  /** SHA esperado do backend (na linha de base: o SHA em produção; depois: o publicado ou o do rollback). */
+  sha: string;
+  shaFrontend: string | null;
+  /** Momento da publicação (ou do rollback). Obrigatório fora da linha de base. */
+  publicadoEm: Date | null;
+  baseline: RelatorioJson | null;
+  consultas: Consulta[];
+  banco: Banco;
+  fetcher: Fetcher;
+  provedorVersao: ProvedorVersao | null;
+  urlApi?: string;
+  urlFrontend?: string;
+  agora?: () => Date;
+}
+
+/** M11 é um retrato do momento: não tem janela ligada à publicação. */
+const SEM_JANELA = new Set(["M11"]);
+
+/** Origem de cada gatilho: a consulta que o alimenta. */
+const ORIGEM_GATILHO: Record<GatilhoId, string> = { G1: "M1", G2: "M4", G3: "M5", G4: "M8", G5: "M3" };
+
+export class UsoInvalidoError extends Error {}
+
+export function indexarBaseline(b: RelatorioJson | null): (id: string, chave: string) => number | null {
+  const mapa = new Map<string, number>();
+  for (const v of b?.verificacoes ?? []) for (const l of v.linhas) if (l.valor !== null) mapa.set(`${v.id}|${l.chave}`, l.valor);
+  return (id, chave) => mapa.get(`${id}|${chave}`) ?? null;
+}
+
+export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
+  const agora = o.agora ?? (() => new Date());
+  if (o.modo !== "linha-de-base" && !o.publicadoEm) {
+    throw new UsoInvalidoError(`o modo ${o.modo} exige o momento da publicação (--publicado-em)`);
+  }
+
+  // 1. Recusa se a conexão não for de leitura e se algum SQL violar as regras.
+  await garantirLeitura(o.banco);
+  const violacoes = [...o.consultas.flatMap((c) => lintSql(c.sql).map((e) => `${c.id}: ${e}`)), ...lintSinais()];
+  if (violacoes.length) throw new UsoInvalidoError(`consultas fora das regras de privacidade/leitura:\n- ${violacoes.join("\n- ")}`);
+
+  // 2. Relógio do banco, para o tempo decorrido.
+  let momentoDb: Date | null = null;
+  try {
+    const [r] = await o.banco.consultar("SELECT now() AS agora");
+    momentoDb = r?.agora ? new Date(String(r.agora)) : null;
+  } catch {
+    momentoDb = null;
+  }
+  const referencia = momentoDb ?? agora();
+  const decorridoMin = o.publicadoEm ? (referencia.getTime() - o.publicadoEm.getTime()) / 60000 : null;
+  if (decorridoMin !== null && decorridoMin < 0) throw new UsoInvalidoError("o momento da publicação está no futuro");
+
+  const baseline = indexarBaseline(o.baseline);
+  const ctx = { modo: o.modo, decorridoMin, baseline };
+
+  // 3. As 11 consultas.
+  const aplicaveis = new Set(APLICAVEIS[o.modo]);
+  const verificacoes: Verificacao[] = [];
+  const hitsPorConsulta = new Map<string, GatilhoHit[]>();
+  for (const c of o.consultas) {
+    const base = { id: c.id, titulo: c.titulo, correcao: c.correcao, janela: c.janelaPadrao, janelaMin: janelaEmMin(c.janelaPadrao), limiar: c.limiar, significado: c.significado };
+    if (!aplicaveis.has(c.id)) {
+      verificacoes.push({ ...base, janelaParcial: false, estado: "nao_aplicavel", resumo: `não faz parte do modo ${o.modo}`, linhas: [] });
+      continue;
+    }
+    let rows;
+    try {
+      rows = await o.banco.consultar(c.sql, { janela: c.janelaPadrao });
+    } catch (e) {
+      const permissao = e instanceof ErroBanco && e.tipo === "permissao";
+      verificacoes.push({
+        ...base,
+        janelaParcial: false,
+        estado: permissao ? "nao_verificavel" : "erro",
+        resumo: permissao ? "sem permissão de leitura" : "a consulta falhou",
+        linhas: [],
+        erro: (e as Error).message,
+      });
+      continue;
+    }
+    const avaliador = AVALIADORES[c.id];
+    if (!avaliador) {
+      verificacoes.push({ ...base, janelaParcial: false, estado: "erro", resumo: "sem regra de avaliação para esta consulta", linhas: [], erro: `sem avaliador para ${c.id}` });
+      continue;
+    }
+    const av = avaliador(rows, ctx);
+    const janelaParcial = decorridoMin !== null && !SEM_JANELA.has(c.id) && base.janelaMin !== null && decorridoMin < base.janelaMin;
+    let linhas = av.linhas;
+    let hits = av.gatilhos;
+    let nota: string | undefined;
+    if (janelaParcial && o.modo === "pos-rollback") {
+      // A janela ainda inclui o período anterior ao rollback: alarme vira atenção e o gatilho fica pendente.
+      linhas = linhas.map((l) => (l.estado === "alarme" ? { ...l, estado: "atencao" as Estado, nota: [l.nota, "alarme rebaixado: a janela ainda inclui o período anterior ao rollback"].filter(Boolean).join("; ") } : l));
+      hits = hits.map((h) => ({ ...h, exigeMin: Number.POSITIVE_INFINITY }));
+      nota = "janela parcial (inclui período anterior ao rollback)";
+    }
+    hitsPorConsulta.set(c.id, hits);
+    verificacoes.push({
+      ...base,
+      janelaParcial,
+      estado: pior(linhas.map((l) => l.estado)),
+      resumo: [av.resumo, nota].filter(Boolean).join("; "),
+      linhas,
+    });
+  }
+
+  // 4. Gatilhos objetivos de rollback.
+  const gatilhos: GatilhoRollback[] = (Object.keys(GATILHOS) as GatilhoId[]).map((id) => {
+    const origem = ORIGEM_GATILHO[id];
+    const v = verificacoes.find((x) => x.id === origem);
+    const meta = GATILHOS[id];
+    const hits = (hitsPorConsulta.get(origem) ?? []).filter((h) => h.id === id);
+    if (!v || v.estado === "nao_aplicavel") {
+      return { id, ...meta, situacao: "nao_avaliavel", evidencia: `${origem} não roda neste modo` };
+    }
+    if (v.estado === "erro" || v.estado === "nao_verificavel") {
+      return { id, ...meta, situacao: "nao_avaliavel", evidencia: `${origem} sem resultado (${v.resumo})` };
+    }
+    const validos = hits.filter((h) => decorridoMin === null || decorridoMin >= h.exigeMin);
+    if (validos.length) return { id, ...meta, situacao: true, evidencia: validos.map((h) => h.evidencia).join(" | ") };
+    if (hits.length) return { id, ...meta, situacao: "pendente", evidencia: `${hits.map((h) => h.evidencia).join(" | ")} (aguardar a janela completa e repetir)` };
+    return { id, ...meta, situacao: false, evidencia: "não atingido" };
+  });
+
+  // 5. Serviços: HTTP, workers, versões.
+  const servicos: ItemServico[] = [];
+  servicos.push(...(await verificarHttp(o.fetcher, { urlApi: o.urlApi ?? URL_API_PADRAO, urlFrontend: o.urlFrontend ?? URL_FRONTEND_PADRAO, shaFrontend: o.shaFrontend })));
+  servicos.push(...(await verificarWorkers(o.banco)));
+  servicos.push(...(await verificarVersoes(o.provedorVersao, o.sha)));
+  if (o.modo === "linha-de-base") for (const s of servicos) delete s.bloqueiaSeguir;
+
+  // 6. Pendências manuais e veredito.
+  const pendencias = pendenciasManuais(o.modo, servicos);
+  const { veredito, motivos } = decidir(o.modo, verificacoes, gatilhos, servicos);
+
+  return {
+    versao_schema: 1,
+    modo: o.modo,
+    gerado_em: agora().toISOString(),
+    momento_db: momentoDb ? momentoDb.toISOString() : null,
+    publicado_em: o.publicadoEm ? o.publicadoEm.toISOString() : null,
+    decorrido_min: decorridoMin === null ? null : Math.round(decorridoMin * 10) / 10,
+    sha_esperado: o.sha,
+    sha_frontend_esperado: o.shaFrontend,
+    verificacoes,
+    servicos,
+    gatilhos_rollback: gatilhos,
+    pendencias_manuais: pendencias,
+    veredito,
+    motivos,
+  };
+}
+
+export function decidir(
+  modo: Modo,
+  verificacoes: Verificacao[],
+  gatilhos: GatilhoRollback[],
+  servicos: ItemServico[],
+): { veredito: Veredito; motivos: string[] } {
+  const atingidos = gatilhos.filter((g) => g.situacao === true);
+  if (modo !== "linha-de-base" && atingidos.length) {
+    return { veredito: "voltar", motivos: atingidos.map((g) => `Gatilho ${g.id} atingido: ${g.descricao}. ${g.evidencia}. Alvo: ${g.alvo}`) };
+  }
+  const aviso = modo === "linha-de-base" ? ["Linha de base: o veredito descreve a saúde de antes da publicação e NÃO autoriza publicar."] : [];
+  const motivos: string[] = [];
+  if (modo === "linha-de-base" && atingidos.length) {
+    motivos.push(`Gatilhos já "atingidos" na linha de base (${atingidos.map((g) => g.id).join(", ")}): situação anterior à publicação, investigar antes de publicar`);
+  }
+  for (const v of verificacoes) {
+    if (v.estado === "alarme") motivos.push(`${v.id} em alarme: ${v.resumo}`);
+    else if (v.estado === "atencao") motivos.push(`${v.id} em atenção: ${v.resumo}`);
+    else if (v.estado === "erro") motivos.push(`${v.id} falhou: ${v.erro ?? v.resumo}`);
+    else if (v.estado === "nao_verificavel") motivos.push(`${v.id} não verificável: ${v.resumo}`);
+    if (v.janelaParcial && v.estado !== "nao_aplicavel") motivos.push(`${v.id}: janela de ${v.janela} ainda não cobre só o período depois da publicação`);
+  }
+  for (const g of gatilhos) if (g.situacao === "pendente") motivos.push(`Gatilho ${g.id} pendente: ${g.evidencia}`);
+  for (const s of servicos) {
+    if (s.estado === "alarme") motivos.push(`${s.servico} em alarme: ${s.detalhe}`);
+    else if (s.estado === "atencao") motivos.push(`${s.servico} em atenção: ${s.detalhe}`);
+    else if (s.estado === "erro") motivos.push(`${s.servico}: ${s.detalhe}`);
+    else if (s.estado === "nao_verificavel" && s.bloqueiaSeguir) motivos.push(`${s.servico} sem prova de versão: ${s.detalhe}`);
+  }
+  return motivos.length
+    ? { veredito: "observar", motivos: [...aviso, ...motivos] }
+    : { veredito: "seguir", motivos: [...aviso, "Nenhum alarme, atenção, pendência de janela ou versão sem prova."] };
+}
+
+function pendenciasManuais(modo: Modo, servicos: ItemServico[]): string[] {
+  const p: string[] = [];
+  const semProva = servicos.filter((s) => s.verificacao.startsWith("versão") && s.estado === "nao_verificavel" && ["worker-campaigns", "worker-distribution"].includes(s.servico));
+  if (semProva.length) {
+    p.push(`Conferir no Easypanel a linha "[entrypoint] build: GIT_SHA=..." do log de boot de ${semProva.map((s) => s.servico).join(" e ")} e registrar no arquivo de declarações (--declaracoes-versao). Reiniciar o contêiner sozinho não prova a atualização da imagem.`);
+  }
+  if (modo === "pos-30min" || modo === "pos-24h") {
+    p.push("Conferir o GIT_SHA do log de boot dos demais serviços (o aceite do webhook, HTTP 200, não prova que o contêiner novo subiu).");
+  }
+  if (modo === "pos-24h") {
+    p.push("Amostra humana (manual): abrir 10 conversas por id entre os turnos com handoffCause=verification e 10 com corte na conferência; 3 ou mais transferências indevidas em 10 é gatilho G4.");
+    p.push("Recuperação de mensagens que falharam na janela: seguir o procedimento do runbook (levantar por id de conversa, conferir duplicidade, reenvio humano).");
+  }
+  if (modo === "pos-rollback") {
+    p.push("Depois do rollback, reiniciar worker-campaigns e worker-distribution à mão e conferir o GIT_SHA do log de boot de cada um.");
+    p.push("Levantar as mensagens que falharam durante a publicação (M1 e M7, por id de conversa) para reenvio humano, sem duplicar.");
+  }
+  return p;
+}

@@ -1,0 +1,300 @@
+import { createHash } from "node:crypto";
+
+import { ErroBanco, type Banco } from "./banco";
+import { lintSql } from "./consultas";
+import { pior } from "./regras";
+import type { Estado, ItemServico, Row } from "./tipos";
+
+/**
+ * Verificação de serviços (somente GET e SELECT). Fonte: servicos_e_workers.md.
+ * Workers não têm HTTP; o sinal de vida vem de atividade recente por tabela.
+ */
+
+export type Fetcher = (url: string, init?: { signal?: AbortSignal }) => Promise<{ status: number; text(): Promise<string> }>;
+
+export const URL_API_PADRAO = "https://api.bwipo.com";
+export const URL_FRONTEND_PADRAO = "https://bwipo.com";
+
+/** Mesmo cálculo de `opaqueRevision` do frontend (scripts/generate-app-revision.mjs). */
+export function revisaoOpaca(sha: string): string {
+  return createHash("sha256").update(`app-revision:${sha}`).digest("hex").slice(0, 12);
+}
+
+async function obter(fetcher: Fetcher, url: string, timeoutMs = 10_000): Promise<{ status: number; corpo: string }> {
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const r = await fetcher(url, { signal: ac.signal });
+    return { status: r.status, corpo: await r.text() };
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+export async function verificarHttp(
+  fetcher: Fetcher,
+  opts: { urlApi: string; urlFrontend: string; shaFrontend: string | null },
+): Promise<ItemServico[]> {
+  const itens: ItemServico[] = [];
+
+  // API: /api/health é público; sem token só devolve {"status":"ok"|"degraded"}.
+  try {
+    const r = await obter(fetcher, `${opts.urlApi}/api/health`);
+    let status = "";
+    try {
+      status = String((JSON.parse(r.corpo) as { status?: unknown }).status ?? "");
+    } catch {
+      /* corpo não é JSON */
+    }
+    const estado: Estado = r.status === 200 && status === "ok" ? "ok" : r.status === 200 && status === "degraded" ? "atencao" : "alarme";
+    itens.push({ servico: "api", verificacao: "GET /api/health", estado, detalhe: `HTTP ${r.status}, status=${status || "ilegível"}` });
+  } catch (e) {
+    itens.push({ servico: "api", verificacao: "GET /api/health", estado: "alarme", detalhe: `sem resposta: ${(e as Error).message}` });
+  }
+
+  // Frontend: revisão pública comparada com o SHA esperado.
+  try {
+    const r = await obter(fetcher, `${opts.urlFrontend}/api/app-revision`);
+    let revisao = "";
+    try {
+      revisao = String((JSON.parse(r.corpo) as { revision?: unknown }).revision ?? "");
+    } catch {
+      /* corpo não é JSON */
+    }
+    if (r.status !== 200 || !revisao) {
+      itens.push({ servico: "frontend", verificacao: "GET /api/app-revision", estado: "alarme", detalhe: `HTTP ${r.status}, revisão ilegível` });
+    } else if (!opts.shaFrontend) {
+      itens.push({ servico: "frontend", verificacao: "revisão pública", estado: "nao_verificavel", detalhe: `revisão ${revisao}; faltou informar o SHA esperado do frontend (--sha-frontend)`, bloqueiaSeguir: true });
+    } else {
+      const esperada = revisaoOpaca(opts.shaFrontend);
+      itens.push({
+        servico: "frontend",
+        verificacao: "revisão pública = SHA esperado",
+        estado: revisao === esperada ? "ok" : "alarme",
+        detalhe: revisao === esperada ? `revisão ${revisao} confere com o SHA esperado` : `revisão ${revisao}, esperada ${esperada}`,
+        bloqueiaSeguir: true,
+      });
+    }
+  } catch (e) {
+    itens.push({ servico: "frontend", verificacao: "GET /api/app-revision", estado: "alarme", detalhe: `sem resposta: ${(e as Error).message}` });
+  }
+
+  // Sem endpoint público documentado.
+  for (const s of ["api-public", "crm-mcp"]) {
+    itens.push({ servico: s, verificacao: "endpoint público de saúde", estado: "nao_verificavel", detalhe: "sem endpoint público documentado em servicos_e_workers.md" });
+  }
+  return itens;
+}
+
+// ---------------------------------------------------------------------------
+// Sinal de vida dos workers pelo banco
+// ---------------------------------------------------------------------------
+
+export interface SinalWorker {
+  worker: string;
+  sinal: string;
+  /** direto: atividade zero prova parada. indireto: atividade prova vida, ausência não prova parada. */
+  tipo: "direto" | "indireto";
+  ociosoMin: number;
+  sql: string;
+  extra?: (r: Row) => { estado: Estado; detalhe: string } | null;
+}
+
+const ativ = (tabela: string, coluna: string, filtro: string, ociosoMin: number) => `SELECT
+  count(*) FILTER (WHERE ${coluna} > now() - interval '${ociosoMin} minutes') AS recente,
+  count(*) FILTER (WHERE ${coluna} > now() - interval '1 hour') AS n_1h,
+  count(*) AS n_24h,
+  max(${coluna}) AS ultimo
+FROM ${tabela}
+WHERE ${coluna} > now() - interval '24 hours' ${filtro}`;
+
+export const SINAIS_WORKERS: SinalWorker[] = [
+  {
+    worker: "worker-meta-webhook",
+    sinal: "v_meta_status_events.receivedAt (eventos de status da Meta) e fila sem atraso",
+    tipo: "direto",
+    ociosoMin: 20,
+    sql: `SELECT
+  count(*) FILTER (WHERE "receivedAt" > now() - interval '20 minutes') AS recente,
+  count(*) FILTER (WHERE "receivedAt" > now() - interval '1 hour') AS n_1h,
+  count(*) AS n_24h,
+  max("receivedAt") AS ultimo,
+  count(*) FILTER (WHERE NOT processed AND "receivedAt" < now() - interval '15 minutes') AS atrasados
+FROM v_meta_status_events
+WHERE "receivedAt" > now() - interval '24 hours'`,
+    extra: (r) => {
+      const atrasados = Number(r.atrasados ?? 0);
+      if (atrasados >= 100) return { estado: "alarme", detalhe: `${atrasados} eventos sem processar há mais de 15 min (PROPOSTO: alarme >= 100)` };
+      if (atrasados > 0) return { estado: "atencao", detalhe: `${atrasados} evento(s) sem processar há mais de 15 min (referência: 0 em 7 dias)` };
+      return null;
+    },
+  },
+  {
+    worker: "worker-whatsapp",
+    sinal: "messages.createdAt, direction=out, authorType=bot",
+    tipo: "direto",
+    ociosoMin: 20,
+    sql: ativ("messages", `"createdAt"`, `AND direction = 'out' AND "authorType" = 'bot'`, 20),
+  },
+  {
+    worker: "worker-automations",
+    sinal: "automation_logs.executedAt",
+    tipo: "direto",
+    ociosoMin: 20,
+    sql: ativ("automation_logs", `"executedAt"`, "", 20),
+  },
+  {
+    worker: "worker-campaigns",
+    sinal: "messages.createdAt, messageType=template, authorType=bot, direction=out (indireto: também vem de automação)",
+    tipo: "indireto",
+    ociosoMin: 60,
+    sql: ativ("messages", `"createdAt"`, `AND direction = 'out' AND "messageType" = 'template' AND "authorType" = 'bot'`, 60),
+  },
+  {
+    worker: "worker-distribution",
+    sinal: "messages.createdAt, messageType=event:distribuicao (indireto)",
+    tipo: "indireto",
+    ociosoMin: 60,
+    sql: ativ("messages", `"createdAt"`, `AND "messageType" = 'event:distribuicao'`, 60),
+  },
+  {
+    worker: "worker-etl",
+    sinal: "contacts.createdAt, source começando com CSV (indireto: contato nasce por outros caminhos)",
+    tipo: "indireto",
+    ociosoMin: 180,
+    sql: ativ("contacts", `"createdAt"`, `AND source LIKE 'CSV%'`, 180),
+  },
+];
+
+/** Workers sem sinal legível (tabelas sem permissão para o papel de leitura). */
+export const SEM_SINAL: Array<{ worker: string; tabela: string; sondagem: string }> = [
+  { worker: "worker-leads", tabela: "bulk_operations", sondagem: "SELECT 1 AS ok FROM bulk_operations LIMIT 0" },
+  { worker: "worker-baileys", tabela: "baileys_auth_keys", sondagem: "SELECT 1 AS ok FROM baileys_auth_keys LIMIT 0" },
+];
+
+/** Confere em tempo de execução que os SQLs de sinal passam nas mesmas regras de privacidade. */
+export function lintSinais(): string[] {
+  return [...SINAIS_WORKERS.map((s) => ({ n: s.worker, sql: s.sql })), ...SEM_SINAL.map((s) => ({ n: s.worker, sql: s.sondagem }))].flatMap(
+    ({ n, sql }) => lintSql(sql).map((e) => `${n}: ${e}`),
+  );
+}
+
+export async function verificarWorkers(banco: Banco): Promise<ItemServico[]> {
+  const itens: ItemServico[] = [];
+  for (const s of SINAIS_WORKERS) {
+    try {
+      const [r] = await banco.consultar(s.sql);
+      const recente = Number(r?.recente ?? 0);
+      const n24 = Number(r?.n_24h ?? 0);
+      const detalhes = { recente, n_1h: Number(r?.n_1h ?? 0), n_24h: n24, ultimo: r?.ultimo === null || r?.ultimo === undefined ? null : String(r.ultimo) };
+      let estado: Estado;
+      let detalhe: string;
+      if (recente > 0) {
+        estado = "ok";
+        detalhe = `vivo${s.tipo === "indireto" ? " (sinal indireto)" : ""}: ${recente} em ${s.ociosoMin} min, ${detalhes.n_1h} em 1 h, último ${detalhes.ultimo}`;
+      } else if (s.tipo === "direto") {
+        estado = "alarme";
+        detalhe = `parado: nenhuma atividade em ${s.ociosoMin} min (${n24} em 24 h)`;
+      } else {
+        estado = "nao_verificavel";
+        detalhe = `sem atividade em ${s.ociosoMin} min; sinal indireto não prova parada (${n24} em 24 h)`;
+      }
+      const extra = s.extra ? s.extra(r ?? {}) : null;
+      if (extra) {
+        estado = pior([estado, extra.estado]);
+        detalhe += `; ${extra.detalhe}`;
+      }
+      itens.push({ servico: s.worker, verificacao: s.sinal, estado, detalhe, detalhes });
+    } catch (e) {
+      itens.push(erroDeConsulta(s.worker, s.sinal, e));
+    }
+  }
+  for (const s of SEM_SINAL) {
+    try {
+      await banco.consultar(s.sondagem);
+      itens.push({ servico: s.worker, verificacao: `leitura de ${s.tabela}`, estado: "nao_verificavel", detalhe: `a tabela ${s.tabela} passou a ser legível, mas ainda não há sinal de vida definido para este worker` });
+    } catch (e) {
+      itens.push(erroDeConsulta(s.worker, `leitura de ${s.tabela}`, e));
+    }
+  }
+  return itens;
+}
+
+export function erroDeConsulta(servico: string, verificacao: string, e: unknown): ItemServico {
+  if (e instanceof ErroBanco && e.tipo === "permissao") {
+    return { servico, verificacao, estado: "nao_verificavel", detalhe: "sem permissão de leitura para o papel crm_leitura" };
+  }
+  return { servico, verificacao, estado: "erro", detalhe: `consulta falhou: ${(e as Error).message}` };
+}
+
+// ---------------------------------------------------------------------------
+// Declaração de versão por serviço (ponto de extensão)
+// ---------------------------------------------------------------------------
+
+export const SERVICOS_DO_BACKEND = [
+  "api",
+  "api-public",
+  "crm-mcp",
+  "worker-whatsapp",
+  "worker-meta-webhook",
+  "worker-automations",
+  "worker-leads",
+  "worker-etl",
+  "worker-baileys",
+  "worker-campaigns",
+  "worker-distribution",
+];
+
+/** Reinício manual no Easypanel: a versão só se confirma pelo log de boot `[entrypoint] build: GIT_SHA=`. */
+export const SERVICOS_REINICIO_MANUAL = ["worker-campaigns", "worker-distribution"];
+
+export interface DeclaracaoVersao {
+  sha: string;
+  fonte: string;
+}
+
+/**
+ * Ponto de extensão: a frente de integridade das publicações vai declarar a versão de cada serviço
+ * (por exemplo, um endpoint ou uma linha em tabela). Quando existir, implemente um ProvedorVersao
+ * que devolva a declaração e passe-o ao executor. Hoje o único provedor embutido lê um arquivo JSON
+ * conferido à mão (--declaracoes-versao): { "worker-campaigns": { "sha": "...", "fonte": "log de boot" } }.
+ */
+export type ProvedorVersao = (servico: string) => Promise<DeclaracaoVersao | null>;
+
+export function provedorDeArquivo(conteudo: string): ProvedorVersao {
+  const bruto = JSON.parse(conteudo) as Record<string, string | DeclaracaoVersao>;
+  return async (servico) => {
+    const v = bruto[servico];
+    if (!v) return null;
+    return typeof v === "string" ? { sha: v, fonte: "arquivo de declaração" } : { sha: v.sha, fonte: v.fonte || "arquivo de declaração" };
+  };
+}
+
+export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsperado: string): Promise<ItemServico[]> {
+  const itens: ItemServico[] = [];
+  for (const s of SERVICOS_DO_BACKEND) {
+    const manual = SERVICOS_REINICIO_MANUAL.includes(s);
+    const dec = provedor ? await provedor(s) : null;
+    if (!dec) {
+      itens.push({
+        servico: s,
+        verificacao: "versão executada (SHA)",
+        estado: "nao_verificavel",
+        bloqueiaSeguir: manual,
+        detalhe: manual
+          ? "sem declaração; reinício manual, a versão só se prova pelo log de boot (GIT_SHA) ou por declaração"
+          : "sem declaração de versão por serviço (ponto de extensão da frente de integridade)",
+      });
+      continue;
+    }
+    const confere = dec.sha.length >= 8 && shaEsperado.length >= 8 && (shaEsperado.startsWith(dec.sha) || dec.sha.startsWith(shaEsperado));
+    itens.push({
+      servico: s,
+      verificacao: "versão executada (SHA)",
+      estado: confere ? "ok" : "alarme",
+      bloqueiaSeguir: manual,
+      detalhe: confere ? `declarou ${dec.sha.slice(0, 8)} (fonte: ${dec.fonte})` : `declarou ${dec.sha.slice(0, 8)}, esperado ${shaEsperado.slice(0, 8)} (fonte: ${dec.fonte})`,
+    });
+  }
+  return itens;
+}
