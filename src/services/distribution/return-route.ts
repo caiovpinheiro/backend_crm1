@@ -3,7 +3,7 @@
  *
  * O ticket que volta até 60 min depois de um atendimento humano vai para a
  * equipe, não para a IA (#376). Isso só vale se existe caminho até a equipe:
- * motor de distribuição ligado, widget instalado e modo que não seja Por Leads.
+ * motor de distribuição ligado, widget instalado e modo inteligente.
  * Sem esse caminho ninguém atenderia, então a IA volta a atender como antes.
  * Com rota humana nada muda.
  */
@@ -27,7 +27,8 @@ export const POST_CLOSE_RETURN_UNROUTED = "post_close_return_unrouted";
 export async function orgHasHumanRoute(organizationId: string): Promise<boolean> {
   try {
     return await withSystemContext(organizationId, async () => {
-      if ((await getOrgDistributionModeFresh()) === "leads") return false;
+      // Só o modo inteligente enfileira o retorno; o outro modo atribui por regra própria.
+      if ((await getOrgDistributionModeFresh()) !== "smart") return false;
       if (!(await isDistributionEnabled())) return false;
       return hasOrganizationWidget("smart_distribution");
     });
