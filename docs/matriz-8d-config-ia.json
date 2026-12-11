@@ -407,6 +407,7 @@
     "src/workers/__tests__/campaign-proactive-kill-switch.test.ts",
     "src/workers/__tests__/send-queues-proactive-retry.test.ts",
     "src/workers/baileys/__tests__/group-media.test.ts",
+    "src/workers/baileys/__tests__/return-to-human-routing.test.ts",
     "src/workers/graceful-shutdown.test.ts"
    ],
    "1_existencia": {
@@ -1212,7 +1213,8 @@
     "src/test-setup/inbox-fixture.ts",
     "src/workers/__tests__/send-queues-proactive-retry.test.ts",
     "src/workers/baileys/__tests__/lid-resolve-sender.test.ts",
-    "src/workers/baileys/__tests__/outbound-consumer-origin.test.ts"
+    "src/workers/baileys/__tests__/outbound-consumer-origin.test.ts",
+    "src/workers/baileys/__tests__/return-to-human-routing.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -1378,7 +1380,8 @@
     "src/lib/meta-webhook/__tests__/return-to-human-no-ai-turn.test.ts",
     "src/lib/meta-webhook/__tests__/stale-paused-wait-inbound.test.ts",
     "src/services/__tests__/whatsapp-session-expiry-sweeper.test.ts",
-    "src/services/ai-v2/__tests__/context.test.ts"
+    "src/services/ai-v2/__tests__/context.test.ts",
+    "src/workers/baileys/__tests__/return-to-human-routing.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -3889,7 +3892,9 @@
     "src/services/ai-v2/__tests__/voice.test.ts",
     "src/services/csat/answer.test.ts",
     "src/services/csat/send-and-store.test.ts",
-    "src/services/csat/worker.test.ts"
+    "src/services/csat/worker.test.ts",
+    "src/services/distribution/__tests__/post-close-return-queue.test.ts",
+    "src/services/distribution/__tests__/return-route.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -5555,6 +5560,7 @@
     "src/services/distribution/__tests__/leads-department-rules.test.ts",
     "src/services/distribution/__tests__/leads-engine.test.ts",
     "src/services/distribution/__tests__/leads-inbound-guard.test.ts",
+    "src/services/distribution/__tests__/return-route.test.ts",
     "src/services/distribution/__tests__/scenario-academico-ganho.test.ts"
    ],
    "1_existencia": {
@@ -11427,6 +11433,7 @@
     "src/services/distribution/__tests__/return-to-human.integration.test.ts",
     "src/workers/__tests__/send-queues-proactive-retry.test.ts",
     "src/workers/baileys/__tests__/outbound-consumer-origin.test.ts",
+    "src/workers/baileys/__tests__/return-to-human-routing.test.ts",
     "src/workers/baileys/baileys-session.test.ts",
     "src/workers/baileys/contact-typing.test.ts"
    ],
@@ -11948,6 +11955,7 @@
     "src/workers/__tests__/send-queues-proactive-retry.test.ts",
     "src/workers/baileys/__tests__/group-media.test.ts",
     "src/workers/baileys/__tests__/outbound-consumer-origin.test.ts",
+    "src/workers/baileys/__tests__/return-to-human-routing.test.ts",
     "src/workers/baileys/baileys-session.test.ts"
    ],
    "1_existencia": {
@@ -12411,6 +12419,7 @@
     "src/services/privacy/contact-deletion.integration.test.ts",
     "src/services/privacy/retention-backlog.test.ts",
     "src/workers/__tests__/send-queues-proactive-retry.test.ts",
+    "src/workers/baileys/__tests__/return-to-human-routing.test.ts",
     "src/workers/baileys/baileys-session.test.ts"
    ],
    "1_existencia": {
@@ -12949,7 +12958,9 @@
     "src/services/ai-v2/__tests__/voice.test.ts",
     "src/services/csat/answer.test.ts",
     "src/services/csat/send-and-store.test.ts",
-    "src/services/csat/worker.test.ts"
+    "src/services/csat/worker.test.ts",
+    "src/services/distribution/__tests__/post-close-return-queue.test.ts",
+    "src/services/distribution/__tests__/return-route.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -18742,6 +18753,8 @@
     "src/services/distribution/__tests__/manual-dispatch.test.ts",
     "src/services/distribution/__tests__/ownership-drain.test.ts",
     "src/services/distribution/__tests__/pending-drain-queries.test.ts",
+    "src/services/distribution/__tests__/post-close-return-queue.test.ts",
+    "src/services/distribution/__tests__/return-route.test.ts",
     "src/services/distribution/__tests__/scenario-academico-ganho.test.ts",
     "src/services/inventory.test.ts",
     "src/services/privacy/sweeper-backlog.test.ts",

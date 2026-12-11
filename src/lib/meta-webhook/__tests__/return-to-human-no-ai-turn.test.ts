@@ -35,6 +35,7 @@ const mocks = vi.hoisted(() => {
     emitConversationCreated: vi.fn(),
     resolvePostCloseInbound: vi.fn(),
     isReturnToHumanTicket: vi.fn(),
+    recordUnrouted: vi.fn(),
   };
 });
 
@@ -119,6 +120,9 @@ vi.mock("@/services/ai/turn-manager", () => ({
 vi.mock("@/services/post-close-return", () => ({
   resolvePostCloseInbound: mocks.resolvePostCloseInbound,
   isReturnToHumanTicket: mocks.isReturnToHumanTicket,
+}));
+vi.mock("@/services/distribution/return-route", () => ({
+  recordPostCloseReturnUnrouted: mocks.recordUnrouted,
 }));
 vi.mock("@/services/ai-v2/first-attendance", () => ({
   ensureInboundAiAttendance: mocks.ensureInboundAiAttendance,
@@ -284,8 +288,43 @@ describe("webhook Meta — ticket que voltou de atendimento de pessoa", () => {
       contactId: "contact-1",
       assignedToId: null,
       skipAiFirstAttendance: true,
+      returnToHuman: true,
     });
     expect(mocks.ensureInboundAiAttendance).not.toHaveBeenCalled();
+    expect(mocks.onInboundMessageForAi).not.toHaveBeenCalled();
+  });
+
+  it("return_to_human_unrouted (org sem rota humana): a IA atende como antes e o evento fica registrado", async () => {
+    mocks.resolvePostCloseInbound.mockResolvedValue({
+      kind: "return_to_human_unrouted",
+      conversation: { id: "conv-old", organizationId: "org-1", channelId: "ch-1", closedAt: new Date(), hasHumanReply: true },
+      windowMinutes: 60,
+    });
+
+    await processMetaWebhookPayload(textBody("A solicitação foi aberta?"), { metaWebhookEventId: null });
+
+    expect(mocks.maybeDistribute).toHaveBeenCalledWith(expect.objectContaining({ conversationId: "conv-new", skipAiFirstAttendance: false }));
+    expect(mocks.ensureInboundAiAttendance).toHaveBeenCalledTimes(1);
+    expect(mocks.onInboundMessageForAi).toHaveBeenCalledTimes(1);
+    expect(mocks.recordUnrouted).toHaveBeenCalledWith(
+      expect.objectContaining({
+        organizationId: "org-1",
+        conversationId: "conv-new",
+        outcome: "released_to_ai",
+        cause: "no_human_route",
+        previousConversationId: "conv-old",
+      }),
+    );
+  });
+
+  it("return_to_human com rota humana ok: nada muda (sem registro de unrouted)", async () => {
+    mocks.resolvePostCloseInbound.mockResolvedValue({
+      kind: "return_to_human",
+      conversation: { id: "conv-old", organizationId: "org-1", channelId: "ch-1", closedAt: new Date(), hasHumanReply: true },
+      windowMinutes: 60,
+    });
+    await processMetaWebhookPayload(textBody("Oi"), { metaWebhookEventId: null });
+    expect(mocks.recordUnrouted).not.toHaveBeenCalled();
     expect(mocks.onInboundMessageForAi).not.toHaveBeenCalled();
   });
 
