@@ -2730,6 +2730,33 @@ async function abortTimeoutIfAttendanceStarted(
   return null;
 }
 
+/**
+ * Prazo de reserva (lease) de um timeout em processamento. Enquanto durar,
+ * outra passada do sweeper (ou outra réplica) não pega o mesmo contexto.
+ * Não é `null` de propósito: `sweepStaleRunningContexts` fecharia o contexto
+ * e a falha na retomada perderia o rearme.
+ */
+export const TIMEOUT_CLAIM_LEASE_MS = 10 * 60_000;
+
+/**
+ * Reserva atômica de um timeout vencido. Só uma chamada vence: as demais
+ * veem `timeoutAt` já empurrado e retornam sem efeito. Todo caminho que
+ * segue (advanceContext / dispatchToNextStep / rearme) regrava `timeoutAt`.
+ */
+async function claimExpiredTimeout(contextId: string, stepId: string): Promise<boolean> {
+  const now = new Date();
+  const result = await prisma.automationContext.updateMany({
+    where: {
+      id: contextId,
+      status: "RUNNING",
+      currentStepId: stepId,
+      timeoutAt: { lte: now },
+    },
+    data: { timeoutAt: new Date(now.getTime() + TIMEOUT_CLAIM_LEASE_MS) },
+  });
+  return result.count === 1;
+}
+
 export async function processTimeout(contextId: string) {
   const ctx = await prisma.automationContext.findUnique({
     where: { id: contextId },
@@ -2739,6 +2766,15 @@ export async function processTimeout(contextId: string) {
   });
   if (!ctx || ctx.status !== "RUNNING" || !ctx.currentStepId) {
     log.debug(`processTimeout — ctx ${contextId} inativo/sem step, ignorando`);
+    return;
+  }
+  // Não vencido (ex.: passo recém-enviado por outra passada): nada a fazer.
+  if (!ctx.timeoutAt || ctx.timeoutAt.getTime() > Date.now()) {
+    log.debug(`processTimeout — ctx ${contextId} ainda não venceu, ignorando`);
+    return;
+  }
+  if (!(await claimExpiredTimeout(ctx.id, ctx.currentStepId))) {
+    log.debug(`processTimeout — ctx ${contextId} já reservado por outra passada, ignorando`);
     return;
   }
 
@@ -3264,13 +3300,22 @@ export async function sweepExpiredTimeouts(): Promise<number> {
 }
 
 let _sweepInterval: ReturnType<typeof setInterval> | null = null;
+let _sweepRunning = false;
 
 export function startTimeoutSweeper(intervalMs = 30_000) {
   if (_sweepInterval) return;
   _sweepInterval = setInterval(() => {
-    sweepExpiredTimeouts().catch((err) =>
-      log.error({ err }, "[automation-context] sweeper error")
-    );
+    // Passada anterior ainda rodando (backlog, Meta lenta): pula o tick.
+    if (_sweepRunning) {
+      log.debug("[automation-context] sweeper: passada anterior em andamento, tick pulado");
+      return;
+    }
+    _sweepRunning = true;
+    sweepExpiredTimeouts()
+      .catch((err) => log.error({ err }, "[automation-context] sweeper error"))
+      .finally(() => {
+        _sweepRunning = false;
+      });
   }, intervalMs);
   if (typeof _sweepInterval === "object" && "unref" in _sweepInterval) {
     (_sweepInterval as NodeJS.Timeout).unref();
@@ -3283,4 +3328,5 @@ export function stopTimeoutSweeper() {
     clearInterval(_sweepInterval);
     _sweepInterval = null;
   }
+  _sweepRunning = false;
 }
