@@ -329,7 +329,7 @@ export function markArmedAt(
 ): Record<string, unknown> {
   // Armar de novo é uma espera nova: as marcas do encerramento anterior (#422)
   // pertencem à espera antiga e não podem valer para esta.
-  const next = { ...variables, [ARMED_AT_VAR]: now.toISOString() };
+  const next: Record<string, unknown> = { ...variables, [ARMED_AT_VAR]: now.toISOString() };
   delete next[LINK_CLOSED_AT_VAR];
   delete next[CLOSE_HANDOFF_CONVERSATION_VAR];
   return next;
