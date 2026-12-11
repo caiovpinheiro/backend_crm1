@@ -55,6 +55,12 @@ vi.mock("../sent-materials", async (importOriginal) => ({
   recentlyAppliedRuleIds: mocks.appliedRules,
 }));
 
+const eventMocks = vi.hoisted(() => ({ createConversationEvent: vi.fn(async () => ({ id: "ev-1" })) }));
+vi.mock("@/services/conversation-events", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/conversation-events")>()),
+  createConversationEvent: eventMocks.createConversationEvent,
+}));
+
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     aIAgentConfig: { findUnique: mocks.prismaAIAgentFindUnique },
@@ -3739,6 +3745,105 @@ describe("processV2Turn — decisões sem cobertura", () => {
     expect(mocks.writeSummary).toHaveBeenCalledWith(expect.objectContaining({ moment: "close", reason: "rule" }));
     expect(mocks.resolveInline).toHaveBeenCalledWith(expect.objectContaining({ ids: ["conv-1"] }));
     expect(mocks.logTurn).toHaveBeenCalledWith(expect.objectContaining({ prompt: "rule", closed: true, appliedRuleId: "r-close" }));
+  });
+
+  describe("silêncio por regra com releaseTo", () => {
+    const noReplyOk = async (actions: Array<{ type: string }>) => ({
+      results: actions.map((action) => ({ action, ok: true })),
+      anyHandoff: false,
+      anyClose: false,
+    });
+    const vipContext = () =>
+      mocks.loadContext.mockResolvedValue({ contact: { Nome: "João" }, contactRaw: { name: "João", tags: ["VIP"] }, deals: [], selectedDeal: null, dealId: undefined, contactId: "contact-1" });
+    const ruleWith = (action: Record<string, unknown>) => ({
+      id: "r-sil", name: "Fora das etapas", order: 1, conditions: [{ type: "contact_tag", values: ["VIP"] }], actions: [action],
+    });
+
+    it("padrão (sem releaseTo): a IA calada segue dona, sem transferência, sem mensagem e sem evento", async () => {
+      setConfig({ rules: [ruleWith({ type: "no_reply" })] } as unknown as Partial<V2AgentConfig>);
+      vipContext();
+      mocks.executeActions.mockImplementation(noReplyOk);
+      eventMocks.createConversationEvent.mockClear();
+
+      const r = await run("Oi");
+
+      expect(r).toEqual({ handoff: false, closed: false });
+      expect(mocks.simpleHandoff).not.toHaveBeenCalled();
+      expect(mocks.callLLM).not.toHaveBeenCalled();
+      expect(sentTexts()).toEqual([]);
+      expect(eventMocks.createConversationEvent).not.toHaveBeenCalled();
+      expect(mocks.upsertState.mock.calls.at(-1)![0].owner).not.toBe("pessoa");
+    });
+
+    it("releaseTo 'none' explícito é igual ao padrão", async () => {
+      setConfig({ rules: [ruleWith({ type: "no_reply", releaseTo: "none" })] } as unknown as Partial<V2AgentConfig>);
+      vipContext();
+      mocks.executeActions.mockImplementation(noReplyOk);
+      await run("Oi");
+      expect(mocks.simpleHandoff).not.toHaveBeenCalled();
+    });
+
+    it("releaseTo 'queue': vai para a fila uma vez, sem mensagem ao cliente e sem chamar o modelo", async () => {
+      setConfig({ rules: [ruleWith({ type: "no_reply", releaseTo: "queue" })] } as unknown as Partial<V2AgentConfig>);
+      vipContext();
+      mocks.executeActions.mockImplementation(noReplyOk);
+      eventMocks.createConversationEvent.mockClear();
+
+      const r = await run("Oi");
+
+      expect(r.handoff).toBe(true);
+      expect(mocks.simpleHandoff).toHaveBeenCalledTimes(1);
+      expect(mocks.simpleHandoff).toHaveBeenCalledWith(expect.objectContaining({ conversationId: "conv-1", destination: expect.objectContaining({ type: "department" }) }));
+      expect(mocks.callLLM).not.toHaveBeenCalled();
+      expect(sentTexts()).toEqual([]);
+      expect(mocks.upsertState.mock.calls.at(-1)![0].owner).toBe("pessoa");
+      expect(eventMocks.createConversationEvent).toHaveBeenCalledTimes(1);
+      expect(mocks.logTurn).toHaveBeenCalledWith(expect.objectContaining({
+        prompt: "rule", handoff: true,
+        executedActions: expect.arrayContaining([expect.objectContaining({ action: expect.objectContaining({ type: "handoff", source: "no_reply_release" }) })]),
+      }));
+    });
+
+    it("releaseTo 'department': usa o departamento da própria ação", async () => {
+      setConfig({ rules: [ruleWith({ type: "no_reply", releaseTo: "department", destination: { type: "department", id: "dep-7" } })] } as unknown as Partial<V2AgentConfig>);
+      vipContext();
+      mocks.executeActions.mockImplementation(noReplyOk);
+
+      await run("Oi");
+
+      expect(mocks.simpleHandoff).toHaveBeenCalledTimes(1);
+      expect(mocks.simpleHandoff).toHaveBeenCalledWith(expect.objectContaining({ destination: expect.objectContaining({ type: "department", id: "dep-7" }) }));
+      expect(sentTexts()).toEqual([]);
+    });
+
+    it("conversa já na fila em modo 'responder': não solta de novo (simpleHandoff 0 vezes)", async () => {
+      const config = baseConfig({
+        handoff: { ...baseConfig().handoff, whileQueued: "answer" },
+        rules: [ruleWith({ type: "no_reply", releaseTo: "queue" })],
+      } as unknown as Partial<V2AgentConfig>);
+      mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+      mocks.resolveAgent.mockResolvedValue({ userId: "user-1", agentConfigId: "agent-1", wasAssigned: false, queueOnly: true });
+      mocks.getState.mockResolvedValue(makeState("active", "pessoa"));
+      vipContext();
+      mocks.executeActions.mockImplementation(noReplyOk);
+      mocks.callLLM.mockResolvedValue(llmOut({ reply: "Segue na fila." }));
+
+      await run("Oi de novo");
+
+      expect(mocks.simpleHandoff).not.toHaveBeenCalled();
+    });
+
+    it("falha ao soltar não derruba o turno: segue como silêncio de sempre", async () => {
+      setConfig({ rules: [ruleWith({ type: "no_reply", releaseTo: "queue" })] } as unknown as Partial<V2AgentConfig>);
+      vipContext();
+      mocks.executeActions.mockImplementation(noReplyOk);
+      mocks.simpleHandoff.mockRejectedValueOnce(new Error("fora do ar"));
+
+      const r = await run("Oi");
+
+      expect(r.handoff).toBe(false);
+      expect(sentTexts()).toEqual([]);
+    });
   });
 
   it("sem negócio e 'criar negócio': cria no funil padrão, recarrega o contexto com ele e segue para o modelo", async () => {

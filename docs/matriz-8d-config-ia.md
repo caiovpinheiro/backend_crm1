@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 422 | 372 | 46 | 4 | 0 |
+| Configuração (`normalizeV2Config`) | 425 | 375 | 46 | 4 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -167,15 +167,16 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `rules[].conditions[].field` | vivo | Sim | Sim | Sim | automation-workflow.ts, rules.ts +1 (decisao) |
 | config | `rules[].conditions[].expected` | vivo | Sim | Parcial | Sim | rules.ts (decisao) |
 | config | `rules[].conditions[].negate` | vivo | Sim | Sim | Sim | rules.ts (decisao) |
-| config | `rules[].actions[].type` | vivo | Sim | Sim | Sim | scan.ts, actions.ts +17 (decisao/log/prompt) |
+| config | `rules[].actions[].type` | vivo | Sim | Sim | Sim | scan.ts, actions.ts +18 (decisao/log/prompt) |
 | config | `rules[].actions[].message` | vivo | Sim | Sim | Sim | actions.ts, diagnose.ts +6 (decisao/log/prompt) |
 | config | `rules[].actions[].themeId` | vivo | Sim | Sim | Sim | actions.ts, engine.ts +2 (decisao/prompt) |
-| config | `rules[].actions[].destination` | vivo | Sim | Sim | Sim | actions.ts, engine.ts +2 (decisao) |
+| config | `rules[].actions[].destination` | vivo | Sim | Sim | Sim | actions.ts, engine.ts +3 (decisao) |
 | config | `rules[].actions[].tag` | vivo | Sim | Sim | Sim | actions.ts (decisao) |
 | config | `rules[].actions[].variable.key` | morto | Sim | Não | Não | nenhum |
 | config | `rules[].actions[].variable.value` | morto | Sim | Não | Não | nenhum |
 | config | `rules[].actions[].modelId` | vivo | Sim | Sim | Sim | actions.ts, engine.ts +3 (decisao/prompt) |
-| config | `handoff.defaultDestination` | vivo | Sim | Sim | Sim | actions.ts, agenda-worker.ts +5 (decisao/log) |
+| config | `rules[].actions[].releaseTo` | vivo | Sim | Sim | Sim | no-reply-release.ts (decisao) |
+| config | `handoff.defaultDestination` | vivo | Sim | Sim | Sim | actions.ts, agenda-worker.ts +6 (decisao/log) |
 | config | `handoff.message` | vivo | Sim | Sim | Sim | closure.ts, diagnose.ts +5 (decisao/log) |
 | config | `handoff.humanRequestKeywords` | vivo | Sim | Sim | Sim | config.ts#funcoes-auxiliares (decisao) |
 | config | `handoff.humanRequestWithSubject` | vivo | Sim | Sim | Sim | engine.ts, test-turn.ts (decisao) |
@@ -185,6 +186,8 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `handoff.leads.enabled` | vivo | Sim | Sim | Sim | handoff-options.ts, handoff-readiness.ts +2 (decisao) |
 | config | `handoff.leads.roleIds` | vivo | Sim | Sim | Sim | handoff-readiness.ts, handoff.ts (decisao) |
 | config | `handoff.leads.userIds` | vivo | Sim | Sim | Sim | route.ts, tools-conversations.ts +5 (decisao/log) |
+| config | `handoff.silenceSafetyNet.enabled` | vivo | Sim | Sim | Sim | silence-safety-net.ts (decisao) |
+| config | `handoff.silenceSafetyNet.afterMinutes` | vivo | Sim | Sim | Sim | silence-safety-net.ts (decisao) |
 | config | `handoff.noDestination.mode` | vivo | Sim | Sim | Sim | handoff-readiness.ts (decisao) |
 | config | `handoff.noDestination.fallbackDestination.type` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
 | config | `handoff.noDestination.fallbackDestination.id` | vivo | Sim | Sim | Sim | engine.ts (decisao) |

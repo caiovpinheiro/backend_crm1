@@ -62,6 +62,7 @@ import { MESSAGE_MODEL_MIN_COVERAGE, MESSAGE_MODEL_REPEATED, announcesSending, i
 import { attachmentsBlockedByResend } from "./material-attachments";
 import { buildV2Interactive, matchPendingOption, type V2InteractivePayload } from "./interactive";
 import { simpleHandoff } from "./handoff";
+import { noReplyReleaseDestination } from "./no-reply-release";
 import { gateHandoffDestination } from "./handoff-readiness";
 import {
   buildWaitEstimateFact, buildWaitMessage, decideWaitOffer, gateWaitEstimate, readWaitEstimatePolicy, runLaterEffects,
@@ -2022,6 +2023,40 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       anyHandoff = true;
     }
 
+    // Silêncio de regra que solta a conversa (opcional, `releaseTo`): sai da IA
+    // e entra na fila humana pela rota da transferência, sem mensagem ao cliente.
+    // Sem a opção nada disto roda. A conversa deixa de ser da IA, então o
+    // silêncio não se repete no próximo turno. Conversa já na fila (inclusive a
+    // que o agente pegou só durante o turno em "responder enquanto espera") não
+    // é solta de novo: vai para a fila uma vez.
+    if (!ruleHandoff && !anyClose && !resolved?.queueOnly && !peekV2Fact("answerWhileQueued")) {
+      const releaseTo = noReplyReleaseDestination(otherRuleActions, config);
+      if (releaseTo) {
+        try {
+          noteV2Fact("handoffCause", "no_reply_release", { keepFirst: true });
+          await performHandoff(releaseTo, { skipMessage: true, silent: true });
+          if (!humanTookOver && !handoffKeptWithAi) {
+            executedActions.push({ action: { type: "handoff", destination: releaseTo, source: "no_reply_release" }, ok: true });
+            anyHandoff = true;
+            traceStep("regra", `Silêncio da regra com soltura → conversa foi para a fila humana (${releaseTo.type}${releaseTo.id ? ` ${releaseTo.id}` : ""}), sem mensagem ao cliente`);
+            const { createConversationEvent } = await import("@/services/conversation-events");
+            await createConversationEvent({
+              conversationId: input.conversationId,
+              action: "transferencia",
+              text: "IA em silêncio por regra: conversa enviada para a fila da equipe",
+              actor: "Agente IA",
+              authorType: "bot",
+              dedupeStartsWith: ["IA em silêncio por regra"],
+              dedupeWindowMs: 2 * 60 * 1000,
+            }).catch(() => null);
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          traceStep("regra", `Soltar a conversa depois do silêncio falhou (${msg}) → segue como silêncio`);
+        }
+      }
+    }
+
     const terminalTypes = new Set(["handoff", "close_conversation", "no_reply", "send_message", "send_message_model", "send_whatsapp_template"]);
     // Só encerra o turno a ação terminal que deu certo. Uma ação salva sem
     // parâmetro (mensagem vazia, modelo não escolhido) falhava e o cliente
@@ -3577,7 +3612,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
    */
   async function performHandoff(
     requested: V2Destination | undefined,
-    opts: { skipMessage?: boolean; message?: string; allowKeepAi?: boolean } = {},
+    opts: { skipMessage?: boolean; message?: string; allowKeepAi?: boolean; silent?: boolean } = {},
   ): Promise<string | undefined> {
     let sent: string | undefined;
     handoffKeptWithAi = false;
@@ -3667,7 +3702,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
           }
         } else traceStep("transferência", `Aviso de transferência não saiu (${res.reason ?? "motivo desconhecido"})`);
       }
-    } else if (planned.type !== "ai_agent") {
+    } else if (planned.type !== "ai_agent" && !opts.silent) {
       // Sem aviso de transferência (o anterior ou o atalho já falou), mas o
       // cliente vai para pessoas fora do horário: o horário sai sozinho.
       const note = outsideHoursNote(config);

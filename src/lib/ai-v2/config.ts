@@ -246,6 +246,8 @@ const ruleActionSchema = z.object({
     .object({ key: z.string(), value: z.string() })
     .optional(),
   modelId: z.string().optional(),
+  /** Só no_reply. Valor desconhecido volta ao padrão ("none"). */
+  releaseTo: z.enum(["none", "queue", "department"]).optional().catch(undefined),
 });
 
 const ruleSchema = z.object({
@@ -549,6 +551,11 @@ export const v2AgentConfigSchema = z.object({
       roleIds: z.array(z.string()).optional(),
       userIds: z.array(z.string()).optional(),
     }).optional(),
+    /** Rede de segurança do silêncio. Ausente ou desligada = nada muda. */
+    silenceSafetyNet: z.object({
+      enabled: z.boolean().optional().catch(undefined),
+      afterMinutes: z.number().int().min(5).max(10080).optional().catch(undefined),
+    }).optional().catch(undefined),
     /** Transferência sem destino. Ausente ou valor desconhecido = comportamento de sempre. */
     noDestination: z.object({
       mode: z.enum(["off", "keep_ai", "fallback_department", "queue_with_notice"]).optional().catch(undefined),
