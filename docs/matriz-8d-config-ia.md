@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 431 | 381 | 46 | 4 | 0 |
+| Configuração (`normalizeV2Config`) | 432 | 382 | 46 | 4 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -109,11 +109,12 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `entry.identificationMessage` | vivo | Sim | Sim | Sim | engine.ts, test-turn.ts (decisao) |
 | config | `entry.onDealNotFound` | vivo | Sim | Sim | Sim | diagnose.ts, engine.ts +1 (decisao/log) |
 | config | `entry.confirmContact` | vivo | Sim | Sim | Sim | diagnose.ts, engine.ts +1 (decisao/log) |
-| config | `entry.confirmationFields` | vivo | Sim | Parcial | Sim | engine.ts, test-turn.ts (decisao) |
+| config | `entry.confirmationFields` | vivo | Sim | Sim | Sim | engine.ts, test-turn.ts (decisao) |
 | config | `entry.confirmationMode` | vivo | Sim | Sim | Sim | diagnose.ts, engine.ts +1 (decisao/log) |
 | config | `entry.automationVariablesMapping` | vivo | Sim | Sim | Sim | automation-bridge.ts (decisao) |
 | config | `entry.maxAttempts` | vivo | Sim | Sim | Sim | diagnose.ts, engine.ts (decisao/log) |
 | config | `entry.onAiTransfer` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
+| config | `entry.onQueueReturn` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
 | config | `entry.firstAttendanceOwnership` | vivo | Sim | Sim | Sim | first-attendance.ts (decisao) |
 | config | `themes[].id` | vivo | Sim | Sim | Sim | route.ts, message-model-mode.ts +20 (decisao/log/prompt) |
 | config | `themes[].name` | vivo | Sim | Sim | Sim | route.ts, action-policy.ts +14 (decisao/log/prompt) |
@@ -339,7 +340,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `voice.dailyCharCap` | vivo | Sim | Sim | Sim | engine.ts, voice.ts (decisao) |
 | config | `responseLength` | vivo | Sim | Sim | Sim | diagnose.ts, llm.ts +1 (decisao/log/prompt) |
 | config | `privacy.greetingFirstNameOnly` | vivo | Sim | Sim | Sim | contact-privacy.ts (decisao) |
-| config | `privacy.contactPlaceholderNames` | vivo | Sim | Sim | Sim | context.ts (decisao) |
+| config | `privacy.contactPlaceholderNames` | vivo | Sim | Sim | Sim | agenda-worker.ts, context.ts +1 (decisao) |
 | config | `emojis` | parcial | Sim | Parcial | Parcial | llm.ts (prompt) |
 | config | `bold` | vivo | Sim | Sim | Sim | engine.ts, llm.ts +1 (decisao/prompt) |
 | config | `notices[].id` | vivo | Sim | Sim | Sim | agenda.ts, engine.ts +4 (decisao/log/prompt) |

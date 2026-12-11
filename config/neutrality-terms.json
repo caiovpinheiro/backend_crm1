@@ -246,10 +246,10 @@
       "prazo": "2027-10-31"
     },
     {
-      "arquivo": "src/services/ai-v2/context.ts",
+      "arquivo": "src/lib/ai-v2/contact-privacy.ts",
       "termo": "lead",
       "max": 3,
-      "justificativa": "Texto exibido a usuario/cliente (rotulo, mensagem ou nome de gatilho) com 'lead' fixo no codigo. Migrar para vocabulario configuravel da organizacao com padrao neutro ('entrada'/'contato').",
+      "justificativa": "Lista padrao de nomes de cadastro que nao sao pessoa ('lead', 'Lead 12'), movida de context.ts. Migrar para vocabulario configuravel da organizacao com padrao neutro.",
       "prazo": "2027-05-31"
     },
     {
