@@ -18,8 +18,13 @@
  * Idempotente e seguro com duas réplicas: a reserva é um `updateMany` atômico
  * nas linhas de skip da conversa (`consumed_silent` → `releasing`); quem não
  * reserva nenhuma linha não age. A linha reservada vira o próprio evento
- * auditável `automation_silent_released` (só ids, via e minutos; sem texto).
  * Falha na soltura devolve as linhas ao estado original para a próxima rodada.
+ * O motivo original `automation_consumed_silent` nunca é sobrescrito (a métrica
+ * diária do incidente não cai): a linha ganha só `handledAtMs`/`via`, e a soltura
+ * grava uma linha própria `automation_silent_released` com {skipId, via, minutes,
+ * releasedAtMs} (só ids e números; sem texto).
+ * Fila só onde o motor age (widget, distribuição ligada, org e conversa fora do
+ * modo leads); senão a linha é marcada `unreleasable_*` e não é repetida.
  *
  * Só vira `released` o que teve efeito conferido depois da ação (dono IA ou
  * turno aberto; dono humano ou pendência na fila). Sem efeito, a linha volta.
@@ -27,6 +32,7 @@
  * meio, devolução que falhou) é retomada na rodada seguinte, como no #399.
  */
 
+import type { Prisma } from "@prisma/client";
 import { getLogger } from "@/lib/logger";
 import { getOrgSettingOrDefault } from "@/lib/org-settings";
 import { prismaBase } from "@/lib/prisma-base";
@@ -34,7 +40,9 @@ import { withSystemContext } from "@/lib/webhook-context";
 import { resolveV2AgentForConversation } from "@/services/ai-v2/agent-resolver";
 import { onInboundMessageForAi, turnChannelOf } from "@/services/ai/turn-manager";
 import { createConversationEvent } from "@/services/conversation-events";
+import { canEngineAct } from "@/services/ai/stuck-inbound-distribution";
 import { executeDistribution } from "@/services/distribution/engine";
+import { getOrgDistributionModeFresh } from "@/services/distribution/mode";
 import { ensureConversationInWaitingQueue } from "@/services/distribution/pending-shared";
 
 const log = getLogger("automation.silent-release");
@@ -54,6 +62,8 @@ export const SILENT_REASON = "automation_consumed_silent";
 export const RELEASING_REASON = "automation_silent_releasing";
 /** Evento auditável: a linha reservada vira este registro quando a soltura conclui. */
 export const RELEASED_REASON = "automation_silent_released";
+/** Marca na linha original (sem mudar o motivo) de que a soltura já a tratou. */
+const HANDLED_KEY = "handledAtMs";
 
 /** Só olha skips das últimas 48 h: o que é mais velho já não é "agora" para o cliente. */
 const LOOKBACK_MS = 48 * 60 * 60 * 1000;
@@ -128,6 +138,7 @@ async function listCandidates(organizationId: string, cutoff: Date, since: Date,
       AND s.reason = ${SILENT_REASON}::text
       AND s."createdAt" < ${cutoff}::timestamptz
       AND s."createdAt" > ${since}::timestamptz
+      AND s.detail->>'handledAtMs' IS NULL
       AND c.status = 'OPEN'
       AND c."assignedToId" IS NULL
       AND c."contactId" IS NOT NULL
@@ -147,7 +158,8 @@ async function listCandidates(organizationId: string, cutoff: Date, since: Date,
       )
       AND NOT EXISTS (
         SELECT 1 FROM distribution_pending dp
-        WHERE dp.status = 'PENDING'
+        WHERE dp."organizationId" = c."organizationId"
+          AND dp.status = 'PENDING'
           AND (dp."conversationId" = c.id OR dp."contactId" = c."contactId")
       )
       AND NOT EXISTS (
@@ -199,6 +211,7 @@ async function stillOrphan(organizationId: string, row: Candidate): Promise<bool
   if (waiting) return false;
   const queued = await prismaBase.distributionPending.findFirst({
     where: {
+      organizationId,
       status: "PENDING",
       OR: [{ conversationId: row.conversation_id }, { contactId: row.contact_id }],
     },
@@ -260,12 +273,29 @@ async function queueTookEffect(row: Candidate, organizationId: string): Promise<
   if (owned) return true;
   const pending = await prismaBase.distributionPending.findFirst({
     where: {
+      organizationId,
       status: "PENDING",
       OR: [{ conversationId: row.conversation_id }, { contactId: row.contact_id }],
     },
     select: { id: true },
   });
   return pending !== null;
+}
+
+/**
+ * A fila só vale onde o motor age: widget e distribuição ligados, org fora do
+ * modo leads e conversa/departamento fora do modo leads. Devolve o motivo do
+ * bloqueio, ou `null` se pode enfileirar. Mesmas travas do inbound normal.
+ */
+async function queueBlockedReason(row: Candidate, organizationId: string): Promise<string | null> {
+  if (!(await canEngineAct(organizationId))) return "engine_off";
+  if ((await getOrgDistributionModeFresh()) === "leads") return "org_leads_mode";
+  const route = await prismaBase.conversation.findUnique({
+    where: { id: row.conversation_id },
+    select: { routeMode: true, department: { select: { distributionMode: true } } },
+  });
+  if (route?.routeMode === "leads" || route?.department?.distributionMode === "leads") return "conversation_leads_mode";
+  return null;
 }
 
 async function releaseToQueue(row: Candidate, organizationId: string, departmentId: string | null): Promise<boolean> {
@@ -291,11 +321,14 @@ async function releaseToQueue(row: Candidate, organizationId: string, department
   return queueTookEffect(row, organizationId);
 }
 
+type ReleaseResult = { via: SilentReleaseVia } | { blocked: string } | null;
+
 /**
  * Solta a conversa (dentro do contexto da org): IA v2 do canal ou fila humana.
- * Devolve a via só se a ação teve efeito; `null` = nada mudou (a linha volta).
+ * Devolve a via só se a ação teve efeito; `blocked` = o motor não pode agir
+ * (não repete); `null` = nada mudou (a linha volta para nova tentativa).
  */
-async function releaseConversation(row: Candidate, organizationId: string): Promise<SilentReleaseVia | null> {
+async function releaseConversation(row: Candidate, organizationId: string): Promise<ReleaseResult> {
   const startedAt = new Date();
   const conv = await prismaBase.conversation.findUnique({
     where: { id: row.conversation_id },
@@ -333,31 +366,50 @@ async function releaseConversation(row: Candidate, organizationId: string): Prom
           "[silent-release] IA falhou; cai para a fila",
         );
       }
-      if (await aiTookOver(row.conversation_id, organizationId, agent.userId, startedAt)) return "ai";
+      if (await aiTookOver(row.conversation_id, organizationId, agent.userId, startedAt)) return { via: "ai" };
       log.warn({ conv: row.conversation_id }, "[silent-release] IA não assumiu; cai para a fila");
     }
   }
 
-  return (await releaseToQueue(row, organizationId, conv?.departmentId ?? null)) ? "queue" : null;
+  const blocked = await queueBlockedReason(row, organizationId);
+  if (blocked) return { blocked };
+  return (await releaseToQueue(row, organizationId, conv?.departmentId ?? null)) ? { via: "queue" } : null;
 }
 
-async function revertClaim(ids: string[]): Promise<void> {
-  await prismaBase.aiInboundSkip
-    .updateMany({ where: { id: { in: ids }, reason: RELEASING_REASON }, data: { reason: SILENT_REASON } })
-    .catch((err) => {
-      // A reserva vence sozinha (CLAIM_EXPIRY_MS) e é retomada na rodada seguinte.
-      log.warn(
-        { err: err instanceof Error ? err.message : String(err) },
-        "[silent-release] devolução da reserva falhou; vence sozinha",
-      );
-      return null;
-    });
+type SkipLine = { id: string; detail: Record<string, unknown> };
+
+function asDetail(raw: unknown): Record<string, unknown> {
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : {};
+}
+
+/** Reescreve cada linha reservada (detalhe original preservado) e devolve o estado/marca pedidos. */
+async function settleLines(
+  lines: SkipLine[],
+  patch: Record<string, unknown> | null,
+): Promise<void> {
+  for (const line of lines) {
+    const detail = { ...line.detail };
+    delete detail.claimedAtMs;
+    await prismaBase.aiInboundSkip
+      .updateMany({
+        where: { id: { in: [line.id] }, reason: RELEASING_REASON },
+        data: { reason: SILENT_REASON, detail: { ...detail, ...(patch ?? {}) } as Prisma.InputJsonObject },
+      })
+      .catch((err) => {
+        // A reserva vence sozinha (CLAIM_EXPIRY_MS) e é retomada na rodada seguinte.
+        log.warn(
+          { err: err instanceof Error ? err.message : String(err) },
+          "[silent-release] devolução da reserva falhou; vence sozinha",
+        );
+        return null;
+      });
+  }
 }
 
 type Outcome = "released" | "skipped" | "failed";
 
 async function processCandidate(organizationId: string, row: Candidate, minutes: number): Promise<Outcome> {
-  // Reserva atômica de todas as linhas de silêncio da conversa até a mais nova.
+  // Reserva atômica, linha a linha, das linhas de silêncio da conversa até a mais nova.
   // Duas réplicas na mesma conversa: só uma enxerga as linhas ainda no estado original.
   const siblings = await prismaBase.aiInboundSkip.findMany({
     where: {
@@ -366,50 +418,75 @@ async function processCandidate(organizationId: string, row: Candidate, minutes:
       reason: SILENT_REASON,
       createdAt: { lte: row.skip_at },
     },
-    select: { id: true },
+    select: { id: true, detail: true },
   });
-  const ids = siblings.map((s) => s.id);
-  if (ids.length === 0) return "skipped";
-  const claim = await prismaBase.aiInboundSkip.updateMany({
-    where: { id: { in: ids }, reason: SILENT_REASON },
-    data: { reason: RELEASING_REASON, detail: { claimedAtMs: Date.now() } },
-  });
-  if (claim.count === 0) return "skipped";
+  const claimed: SkipLine[] = [];
+  for (const sib of siblings) {
+    const detail = asDetail(sib.detail);
+    if (detail[HANDLED_KEY] !== undefined) continue; // já tratada por uma rodada anterior
+    const res = await prismaBase.aiInboundSkip.updateMany({
+      where: { id: { in: [sib.id] }, reason: SILENT_REASON },
+      data: { reason: RELEASING_REASON, detail: { ...detail, claimedAtMs: Date.now() } },
+    });
+    if (res.count > 0) claimed.push({ id: sib.id, detail });
+  }
+  if (claimed.length === 0) return "skipped";
 
   try {
     const result = await withSystemContext(organizationId, async () => {
       if (!(await stillOrphan(organizationId, row))) return null;
-      const via = await releaseConversation(row, organizationId);
-      if (via === null) return null;
-      await createConversationEvent({
+      return releaseConversation(row, organizationId);
+    });
+    if (result === null) {
+      await settleLines(claimed, null);
+      return "skipped";
+    }
+    const nowMs = Date.now();
+    if ("blocked" in result) {
+      // Motor parado ou modo leads: não é fila de verdade. Marca o motivo e não repete.
+      await settleLines(claimed, { [HANDLED_KEY]: nowMs, handled: `unreleasable_${result.blocked}` });
+      log.warn(
+        { event: "automation_silent_unreleasable", organizationId, conversationId: row.conversation_id, why: result.blocked },
+        "[silent-release] motor não pode agir; conversa segue sem soltura",
+      );
+      return "skipped";
+    }
+    await withSystemContext(organizationId, () =>
+      createConversationEvent({
         conversationId: row.conversation_id,
         action: "transferencia",
         text:
-          via === "ai"
+          result.via === "ai"
             ? `Automação consumiu a mensagem em silêncio há ${minutes} min: conversa devolvida ao agente de IA`
             : `Automação consumiu a mensagem em silêncio há ${minutes} min: conversa enviada para a fila da equipe`,
         actor: "Automação",
         authorType: "bot",
         dedupeStartsWith: ["Automação consumiu a mensagem em silêncio"],
         dedupeWindowMs: 10 * 60 * 1000,
-      }).catch(() => null);
-      return via;
-    });
-    if (result === null) {
-      await revertClaim(ids);
-      return "skipped";
-    }
-    await prismaBase.aiInboundSkip.updateMany({
-      where: { id: { in: ids }, reason: RELEASING_REASON },
-      data: { reason: RELEASED_REASON, detail: { via: result, minutes } },
-    });
+      }),
+    ).catch(() => null);
+    // O sinal original (motivo e detalhe) fica intacto: só ganha a marca da soltura.
+    await settleLines(claimed, { [HANDLED_KEY]: nowMs, handled: "released", via: result.via, minutes });
+    // Evento auditável próprio, com a hora da soltura (a tabela não tem updatedAt).
+    await prismaBase.aiInboundSkip
+      .create({
+        data: {
+          organizationId,
+          conversationId: row.conversation_id,
+          contactId: row.contact_id,
+          messageId: row.message_id,
+          reason: RELEASED_REASON,
+          detail: { skipId: row.skip_id, via: result.via, minutes, releasedAtMs: nowMs },
+        },
+      })
+      .catch(() => null);
     log.warn(
-      { event: RELEASED_REASON, organizationId, conversationId: row.conversation_id, via: result, minutes },
+      { event: RELEASED_REASON, organizationId, conversationId: row.conversation_id, via: result.via, minutes },
       `[silent-release] ${RELEASED_REASON}`,
     );
     return "released";
   } catch (err) {
-    await revertClaim(ids);
+    await settleLines(claimed, null);
     log.error(
       { conv: row.conversation_id, err: err instanceof Error ? err.message : String(err) },
       "[silent-release] falha ao soltar a conversa",

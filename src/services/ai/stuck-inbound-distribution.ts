@@ -125,7 +125,7 @@ async function writeAttempt(args: {
 const blockedOrgHint = new Set<string>();
 
 /** O motor age nesta org? Os mesmos dois portões de `executeDistribution`. */
-async function canEngineAct(organizationId: string): Promise<boolean> {
+export async function canEngineAct(organizationId: string): Promise<boolean> {
   try {
     return await withSystemContext(
       organizationId,

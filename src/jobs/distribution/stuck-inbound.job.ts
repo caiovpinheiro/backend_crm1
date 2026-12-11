@@ -50,7 +50,8 @@ export async function processDistributionStuckInboundJob(
       apply: payload.apply ?? true,
       organizationId: payload.organizationId ?? null,
     });
-    if (silent.released > 0 || silent.failed > 0) ctx.info(silent, "automation-silent-release done");
+    // Sempre loga: prova que a rede rodou, inclusive com zero soltas.
+    ctx.info(silent, "automation-silent-release done");
   } catch (err) {
     ctx.warn({ err: err instanceof Error ? err.message : err }, "automation-silent-release falhou");
   }
