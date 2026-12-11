@@ -6,7 +6,10 @@ const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
   findFirst: vi.fn(),
   agentFindFirst: vi.fn(),
+  silentOn: vi.fn(),
 }));
+
+vi.mock("@/services/automation-silent-release-config", () => ({ isSilentReleaseEnabled: mocks.silentOn }));
 
 vi.mock("@/lib/prisma-base", () => ({
   prismaBase: {
@@ -23,6 +26,8 @@ beforeEach(() => {
   mocks.findUnique.mockReset();
   mocks.findFirst.mockReset();
   mocks.agentFindFirst.mockReset();
+  mocks.silentOn.mockReset();
+  mocks.silentOn.mockResolvedValue(false);
   mocks.findFirst.mockResolvedValue(null);
   mocks.agentFindFirst.mockResolvedValue({ id: "a1" });
   resetAiInboundSkipCaches();
@@ -92,6 +97,28 @@ describe("persistAiInboundSkip", () => {
     expect(mocks.create).not.toHaveBeenCalled();
     expect(mocks.agentFindFirst).toHaveBeenCalledTimes(1);
     expect(mocks.agentFindFirst.mock.calls[0][0].where).toEqual({ organizationId: "o", active: true });
+  });
+
+  it("alwaysRecord sem agente de IA: grava só se a soltura está ligada na org, e nunca em conversa de pessoa", async () => {
+    mocks.agentFindFirst.mockResolvedValue(null);
+    mocks.findUnique.mockResolvedValue({ organizationId: "o", assignedTo: null });
+    const input = { organizationId: "o", reason: "automation_consumed_silent", alwaysRecord: true };
+    // chave no padrão (desligada): igual ao principal, nenhuma linha
+    await persistAiInboundSkip({ ...input, conversationId: "c0", messageId: "m0" });
+    expect(mocks.create).not.toHaveBeenCalled();
+    mocks.silentOn.mockResolvedValue(true);
+    await persistAiInboundSkip({ ...input, conversationId: "c1", messageId: "m1" });
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    mocks.findUnique.mockResolvedValue({ organizationId: "o", assignedTo: { type: "HUMAN" } });
+    await persistAiInboundSkip({ ...input, conversationId: "c2", messageId: "m2" });
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("org com agente de IA grava sem consultar a chave (comportamento do principal)", async () => {
+    mocks.findUnique.mockResolvedValue({ organizationId: "o", assignedTo: null });
+    await persistAiInboundSkip({ organizationId: "o", conversationId: "c1", messageId: "m1", reason: "automation_consumed_silent", alwaysRecord: true });
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(mocks.silentOn).not.toHaveBeenCalled();
   });
 
   it("não grava se a conversa não existe", async () => {
