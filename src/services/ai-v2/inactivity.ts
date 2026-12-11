@@ -12,6 +12,7 @@ import { normalizeV2Config } from "@/lib/ai-v2/config";
 import { buildVariableMap, defaultFormatter, renderMessage } from "@/lib/ai-v2/message-render";
 import type { V2AgentConfig, V2FollowUpStep, V2InactivityConfig, V2Theme } from "@/lib/ai-v2/types";
 import { getLogger } from "@/lib/logger";
+import { isOptOut } from "./agenda";
 import { asksClient, classifyReply, replyEndingPhrases, withoutReplyEndings } from "./reply-ending";
 
 const log = getLogger("ai-v2.inactivity");
@@ -202,6 +203,8 @@ type IdleRow = {
   last_out_content: string | null;
   last_out_at: Date;
   last_inbound_at: Date | null;
+  /** Texto da última mensagem do cliente (não privada): pedido para parar não recebe lembrete. */
+  last_in_content?: string | null;
   idle_follow_up?: { anchorAt?: string; sent?: number; lastAt?: string; kind?: V2IdleKind; text?: string; claim?: IdleClaim } | null;
   /**
    * Primeira mensagem do agente depois da última do cliente. Se o agente está
@@ -276,6 +279,10 @@ async function listIdleV2(now: Date, withAgenda = false): Promise<IdleRow[]> {
             )) AS deal_id,
             last_out."content" AS last_out_content, last_out."createdAt" AS last_out_at,
             c."lastInboundAt" AS last_inbound_at,
+            (SELECT m3."content" FROM "messages" m3
+              WHERE m3."conversationId" = c."id" AND m3."direction" = 'in'
+                AND COALESCE(m3."isPrivate", false) = false
+              ORDER BY m3."createdAt" DESC LIMIT 1) AS last_in_content,
             (SELECT MIN(m2."createdAt") FROM "messages" m2
               WHERE m2."conversationId" = c."id" AND m2."direction" = 'out'
                 AND COALESCE(m2."isPrivate", false) = false AND m2."messageType" <> 'note'
@@ -499,16 +506,28 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
       && (row.agenda_open === true || row.last_out_is_agenda === true || (await followUpSequenceCovers(config, row.deal_id)));
     const inactivity = agendaHold && baseInactivity ? { ...baseInactivity, followUps: [], nudgeAfter: 0 } : baseInactivity;
     const idleConfig: V2AgentConfig = inactivity === config.inactivity ? config : { ...config, inactivity };
+    // Cliente pediu para parar ("não quero mais", "para de mandar"): não manda
+    // lembrete nem mensagem de encerramento (seria insistir depois do pedido).
+    // Segue o mesmo caminho da pergunta pós-encerramento: no prazo de
+    // encerramento, fecha em silêncio — assim a conversa não fica aberta e
+    // repetida a cada passada (o LIMIT da listagem ordena pelas mais antigas).
+    const optedOut = isOptOut(row.last_in_content, config.autoSend?.optOutTerms);
     // Pergunta pós-encerramento sem resposta: o atendimento anterior já foi
     // encerrado (com despedida); no prazo de encerramento, só fecha o ticket
     // novo — sem lembrete, sem mensagem, sem mexer no negócio.
-    if (row.post_close_asked) {
+    if (row.post_close_asked || optedOut) {
+      if (optedOut) log.debug({ conv: row.conversation_id }, "[ai-v2 inatividade] cliente pediu para parar: sem lembrete nem mensagem de encerramento");
       const closeAfter = inactivity?.closeAfter ?? 0;
       if (!closeAfter || now.getTime() - new Date(row.last_out_at).getTime() < closeAfter * MINUTE) continue;
       try {
         await withSystemContext(row.organization_id, () =>
           runWithV2Trace(async () => {
-            traceStep("inatividade", `Pergunta pós-encerramento sem resposta há ${closeAfter} min → fecha o ticket sem mensagem`);
+            traceStep(
+              "inatividade",
+              optedOut
+                ? `Cliente pediu para parar; sem resposta há ${closeAfter} min → fecha sem lembrete nem mensagem`
+                : `Pergunta pós-encerramento sem resposta há ${closeAfter} min → fecha o ticket sem mensagem`,
+            );
             await closeState(
               row.organization_id, row.conversation_id, row.agent_config_id, row.deal_id ?? undefined, config, undefined,
               "inactivity", row.contact_id, {}, getV2ThemeById(config, row.theme_id ?? undefined),
