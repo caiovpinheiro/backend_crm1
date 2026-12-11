@@ -210,7 +210,7 @@ export const actionsMock = {
     session.cap.sentTexts += 1;
     session.clock += 1000;
     session.outCount += 1;
-    await session.backend.addMessage(messageRow({ id: `${session.ids.conversation}-saida-${session.outCount}`, direction: "out", authorType: "bot", aiAgentUserId: "agente-ia", content: args.text, createdAt: new Date(session.clock) }));
+    await session.backend.addMessage(messageRow({ id: `${session.ids.conversation}-saida-${session.outCount}`, direction: "out", authorType: "bot", aiAgentUserId: session.ids.agentUser, content: args.text, createdAt: new Date(session.clock) }));
     return { sent: true };
   }),
   executeV2Actions: vi.fn(async (actions: Array<{ type: string; themeId?: string; options?: unknown[] }>) => {
@@ -368,7 +368,7 @@ function buildSeed(c: CorpusCase, now: number): SeedSpec {
       direction: h.from === "cliente" ? "in" : "out",
       // Valores do enum real (MessageAuthorType): human, bot, system.
       authorType: h.from === "agente" ? "bot" : "human",
-      aiAgentUserId: h.from === "agente" ? "agente-ia" : null,
+      aiAgentUserId: h.from === "agente" ? session.ids.agentUser : null,
       content: h.text,
       messageType: h.type ?? "text",
       createdAt: new Date(now - h.minutesAgo * 60_000),
