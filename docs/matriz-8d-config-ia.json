@@ -9,8 +9,8 @@
  },
  "resumo": {
   "config": {
-   "valores": 427,
-   "vivo": 377,
+   "valores": 429,
+   "vivo": 379,
    "morto": 46,
    "parcial": 4
   },
@@ -311,6 +311,7 @@
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-store.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/inbound-skip.test.ts",
@@ -416,7 +417,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:176,255,305 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:178,257,307 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -471,7 +472,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:521,938 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:523,940 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -514,7 +515,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:522,939 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:524,941 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -632,7 +633,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:523,639,940 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:525,641,942 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -675,7 +676,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:524,941 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:526,943 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -739,6 +740,7 @@
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-store.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/listen-extract.test.ts",
@@ -775,7 +777,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:525,942 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:527,944 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -828,7 +830,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:526,945 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:528,947 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -898,7 +900,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:307,527,946 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:309,529,948 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -955,7 +957,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:107,121 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:109,123 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1011,7 +1013,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:494 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:496 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1070,7 +1072,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:528,947 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:530,949 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1129,7 +1131,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:529,948 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:531,950 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1225,7 +1227,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:107,121 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:109,123 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1297,7 +1299,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:108,115 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:110,117 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1354,7 +1356,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:109 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:111 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1392,7 +1394,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:110,133 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:112,135 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1451,7 +1453,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:530,953 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:532,955 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1538,7 +1540,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:107,121 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:109,123 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1612,7 +1614,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:108,115 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:110,117 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1668,7 +1670,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:109 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:111 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1704,7 +1706,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:110,133 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:112,135 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1739,7 +1741,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:532 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:534 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1768,7 +1770,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:533 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:535 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1836,7 +1838,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:534,959 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:536,961 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1867,7 +1869,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:391 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:393 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1898,7 +1900,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:392,489 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:394,491 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1928,7 +1930,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:393 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:395 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -1958,7 +1960,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:394 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:396 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2003,7 +2005,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:395,960 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:397,962 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2048,7 +2050,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:396,961 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:398,963 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2074,7 +2076,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:397,962 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:399,964 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -2105,7 +2107,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:398,963 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:400,965 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2132,7 +2134,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:399 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:401 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2161,7 +2163,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:400,501,1164 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:402,503,1166 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2188,7 +2190,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:402 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:404 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2216,7 +2218,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:408 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:410 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2298,7 +2300,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:535,965 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:537,967 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2385,7 +2387,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:32,114,175 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:32,116,177 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2466,7 +2468,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:176,255,305 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:178,257,307 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2520,7 +2522,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:177,379,479 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:179,381,481 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2565,7 +2567,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:178,1030,1042 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:180,1032,1044 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2621,7 +2623,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:179,387,1031 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:181,389,1033 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2659,7 +2661,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:180,497,1032 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:182,499,1034 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2695,7 +2697,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:181,628,1033 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:183,630,1035 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2727,7 +2729,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:182,629,1034 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:184,631,1036 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2761,7 +2763,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:183,498,1167 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:185,500,1169 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2789,7 +2791,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:184,499,1168 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:186,501,1170 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2826,7 +2828,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:185,601,1035 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:187,603,1037 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2863,7 +2865,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:39,138,186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:39,140,188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -2890,7 +2892,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:40,187,1006 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:40,189,1008 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -2917,7 +2919,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:41,188,1007 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:41,190,1009 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -2942,7 +2944,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:42,189,1008 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:42,191,1010 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -2967,7 +2969,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:43,190,1009 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:43,192,1011 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -2992,7 +2994,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:44,191,1010 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:44,193,1012 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -3017,7 +3019,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:45,192,1011 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:45,194,1013 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -3051,7 +3053,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:46,193,1012 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:46,195,1014 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3141,7 +3143,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:48,194,261 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:48,196,263 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3240,7 +3242,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:196,1036,1048 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:198,1038,1050 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3271,7 +3273,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:198 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:200 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3299,7 +3301,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:199 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:201 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3326,7 +3328,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:167,300 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:169,302 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3355,7 +3357,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:153,350,359 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:155,352,361 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3383,7 +3385,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:154,351,384 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:156,353,386 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3412,7 +3414,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:33,155,241 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:33,157,243 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3440,7 +3442,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:156 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:158 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3467,7 +3469,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:157 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:159 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3494,7 +3496,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:168,289 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:170,291 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3521,7 +3523,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:169 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:171 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3548,7 +3550,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:171 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:173 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3581,7 +3583,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:200 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:202 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3607,7 +3609,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:201 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:203 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -3628,7 +3630,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:202 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:204 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -3662,7 +3664,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:203,717 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:205,719 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3689,7 +3691,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:144 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:146 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3721,7 +3723,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:145 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:147 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3755,7 +3757,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:39,138,186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:39,140,188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3790,7 +3792,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:139 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:141 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3819,7 +3821,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:140 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:142 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3854,7 +3856,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:146 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:148 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3887,6 +3889,7 @@
     "src/services/ai-v2/__tests__/handoff-golden-master.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/interactive.test.ts",
@@ -3905,7 +3908,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:39,138,186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:39,140,188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3941,7 +3944,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:139 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:141 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -3982,7 +3985,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:140 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:142 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4010,7 +4013,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:205,721 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:207,723 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4070,6 +4073,7 @@
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
@@ -4100,7 +4104,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:536,966 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:538,968 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4213,7 +4217,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:32,114,175 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:32,116,177 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4286,6 +4290,7 @@
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
@@ -4311,7 +4316,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:176,255,305 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:178,257,307 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4348,7 +4353,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:256,970 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:258,972 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4399,6 +4404,7 @@
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
@@ -4422,7 +4428,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:39,138,186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:39,140,188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4466,7 +4472,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:260,971 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:262,973 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4510,7 +4516,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:31,209,229 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:31,211,231 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4548,7 +4554,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:222 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:224 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4578,7 +4584,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:223,493 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:225,495 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4603,7 +4609,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:224 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:226 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -4631,7 +4637,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:225 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:227 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4674,6 +4680,7 @@
     "src/services/ai-v2/__tests__/grounding-sources.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
@@ -4692,7 +4699,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:48,194,261 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:48,196,263 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4749,6 +4756,7 @@
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
+    "src/services/ai-v2/__tests__/closure.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/decision-record.test.ts",
@@ -4782,7 +4790,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:31,209,229 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:31,211,231 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4849,7 +4857,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:33,155,241 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:33,157,243 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4889,7 +4897,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:242 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:244 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4931,7 +4939,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:243,281,362 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:245,283,364 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4968,7 +4976,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:244,361 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:246,363 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -4991,7 +4999,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:245 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:247 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -5012,7 +5020,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:107,121 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:109,123 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -5033,7 +5041,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:494 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:496 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -5070,7 +5078,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:248 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:250 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5098,7 +5106,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:250 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:252 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5176,6 +5184,7 @@
     "src/services/ai-v2/__tests__/handoff-sla-store.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-worker.test.ts",
     "src/services/ai-v2/__tests__/handoff.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/listen-extract.test.ts",
@@ -5217,7 +5226,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:537,975 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:539,977 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5291,7 +5300,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:538,594,976 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:540,596,978 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5371,7 +5380,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:33,155,241 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:33,157,243 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5413,7 +5422,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:540,596,978 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:542,598,980 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5442,7 +5451,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:542 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:544 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5470,7 +5479,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:543 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:545 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5501,7 +5510,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:544 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:546 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5532,7 +5541,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:545 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:547 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5573,7 +5582,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:549 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:551 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5625,7 +5634,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:39,138,186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:39,140,188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5660,7 +5669,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:551 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:553 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5702,7 +5711,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:552 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:554 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5730,7 +5739,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:555 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:557 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5758,7 +5767,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:39,138,186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:39,140,188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5786,7 +5795,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:557 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:559 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5815,7 +5824,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:560 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:562 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5843,7 +5852,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:154,351,384 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:156,353,386 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5871,7 +5880,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:562 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:564 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5899,7 +5908,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:31,209,229 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:31,211,231 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5927,7 +5936,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:32,114,175 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:32,116,177 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5957,7 +5966,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:563 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:565 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -5985,7 +5994,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:564 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:566 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6010,7 +6019,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:565 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:567 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -6040,7 +6049,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:568 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:570 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6069,7 +6078,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:154,351,384 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:156,353,386 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6098,7 +6107,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:570 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:572 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6129,7 +6138,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:571 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:573 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6157,7 +6166,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:572 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:574 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6184,7 +6193,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:573 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:575 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6211,7 +6220,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:574 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:576 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6239,7 +6248,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:575 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:577 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6267,7 +6276,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:576 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:578 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6296,7 +6305,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:577 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:579 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6321,7 +6330,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:578 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:580 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -6348,7 +6357,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:579 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:581 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6376,7 +6385,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:580 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:582 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6404,7 +6413,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:581 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:583 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6434,7 +6443,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:582 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:584 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6464,7 +6473,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:583 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:585 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6494,7 +6503,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:586 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:588 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6528,7 +6537,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:587 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:589 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6557,7 +6566,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:588 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:590 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6593,7 +6602,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:591 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:593 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6624,7 +6633,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:592 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:594 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6687,7 +6696,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:598,980 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:600,982 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6718,7 +6727,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:418 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:420 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6745,6 +6754,7 @@
     "src/lib/mcp/mcp.integration.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/summary-state-io.test.ts",
@@ -6752,7 +6762,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:39,138,186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:39,140,188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6780,7 +6790,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:413 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:415 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6809,7 +6819,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:414 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:416 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6838,7 +6848,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:419,981 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:421,983 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6868,7 +6878,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:420 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:422 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6897,7 +6907,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:421 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:423 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6926,7 +6936,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:422 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:424 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6959,7 +6969,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:423 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:425 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -6984,7 +6994,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:424 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:426 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -7009,7 +7019,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:39,138,186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:39,140,188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -7034,7 +7044,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:426 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:428 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -7059,7 +7069,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:428,982 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:430,984 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -7088,7 +7098,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:429 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:431 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7119,7 +7129,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:430 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:432 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7149,7 +7159,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:120 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:122 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7180,7 +7190,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:107,121 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:109,123 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7210,7 +7220,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:494 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:496 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7233,7 +7243,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:434 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:436 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -7261,7 +7271,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:435 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:437 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7371,7 +7381,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:436 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:438 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7398,7 +7408,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:33,155,241 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:33,157,243 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7508,7 +7518,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:599,984 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:601,986 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7537,7 +7547,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:440,985 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:442,987 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7564,7 +7574,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:441,986 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:443,988 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7592,7 +7602,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:442,987 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:444,989 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7620,7 +7630,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:443 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:445 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7649,7 +7659,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:444,988 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:446,990 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7678,7 +7688,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:445 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:447 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7699,7 +7709,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:446 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:448 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -7720,7 +7730,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:447 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:449 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -7749,7 +7759,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:448 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:450 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7773,7 +7783,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:450 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:452 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -7871,7 +7881,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:600,990 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:602,992 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7916,7 +7926,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:461,991 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:463,993 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7950,7 +7960,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:267,358,454 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:269,360,456 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -7977,7 +7987,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:455 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:457 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8004,7 +8014,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:456 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:458 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8031,7 +8041,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:457 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:459 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8085,7 +8095,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:462,992 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:464,994 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8119,7 +8129,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:267,358,454 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:269,360,456 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8146,7 +8156,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:455 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:457 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8171,7 +8181,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:456 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:458 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -8198,7 +8208,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:457 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:459 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8243,7 +8253,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:463,993 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:465,995 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8273,7 +8283,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:267,358,454 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:269,360,456 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8300,7 +8310,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:455 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:457 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8325,7 +8335,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:456 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:458 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -8352,7 +8362,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:457 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:459 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8379,7 +8389,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:464,994 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:466,996 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8400,7 +8410,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:465 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:467 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -8421,7 +8431,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:466 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:468 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -8460,7 +8470,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:185,601,1035 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:187,603,1037 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8497,7 +8507,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:39,138,186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:39,140,188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8524,7 +8534,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:40,187,1006 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:40,189,1008 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -8551,7 +8561,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:41,188,1007 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:41,190,1009 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -8576,7 +8586,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:42,189,1008 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:42,191,1010 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -8601,7 +8611,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:43,190,1009 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:43,192,1011 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -8626,7 +8636,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:44,191,1010 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:44,193,1012 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -8651,7 +8661,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:45,192,1011 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:45,194,1013 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -8685,7 +8695,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:46,193,1012 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:46,195,1014 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8752,7 +8762,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:48,194,261 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:48,196,263 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8860,7 +8870,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:602,996 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:604,998 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8897,7 +8907,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:39,138,186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:39,140,188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8926,7 +8936,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:471 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:473 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -8958,7 +8968,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:267,358,454 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:269,360,456 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -8979,7 +8989,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:473 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:475 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -9020,7 +9030,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:603,997 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:605,999 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9056,7 +9066,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:39,138,186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:39,140,188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9092,7 +9102,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:31,209,229 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:31,211,231 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -9118,7 +9128,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:177,379,479 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:179,381,481 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -9148,7 +9158,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:480 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:482 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9169,7 +9179,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:481 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:483 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -9190,7 +9200,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:482 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:484 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -9225,7 +9235,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:604 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:606 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9257,7 +9267,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:347,506,1156 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:349,508,1158 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9333,7 +9343,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:32,114,175 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:32,116,177 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9386,7 +9396,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:176,255,305 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:178,257,307 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9421,7 +9431,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:488,1160,1173 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:490,1162,1175 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9445,7 +9455,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:392,489 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:394,491 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -9468,7 +9478,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:490,1161,1174 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:492,1163,1176 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -9495,7 +9505,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:491,1162,1175 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:493,1164,1177 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9522,7 +9532,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:31,209,229 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:31,211,231 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9549,7 +9559,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:223,493 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:225,495 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9576,7 +9586,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:494 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:496 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9603,7 +9613,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:267,358,454 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:269,360,456 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9628,7 +9638,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:180,497,1032 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:182,499,1034 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -9653,7 +9663,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:183,498,1167 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:185,500,1169 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -9677,7 +9687,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:184,499,1168 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:186,501,1170 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -9705,7 +9715,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:500,1163,1176 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:502,1165,1178 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9732,7 +9742,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:400,501,1164 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:402,503,1166 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9755,7 +9765,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:502,1165,1178 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:504,1167,1180 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -9778,7 +9788,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:507,1184 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:509,1186 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -9801,7 +9811,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:508,1185 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:510,1187 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -9824,7 +9834,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:509,1186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:511,1188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -9845,7 +9855,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:510 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:512 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -9896,7 +9906,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:605,998 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:607,1000 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9939,6 +9949,7 @@
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/grounding-sources.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/listen-extract.test.ts",
@@ -9960,7 +9971,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:606,999 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:608,1001 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -9985,6 +9996,7 @@
    "testes": [
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/wait-estimate-engine.test.ts",
@@ -9992,7 +10004,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:607 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:609 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10021,7 +10033,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:608 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:610 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10050,7 +10062,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:609 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:611 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10082,7 +10094,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:610 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:612 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10112,7 +10124,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:514 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:516 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10141,7 +10153,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:515 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:517 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10165,7 +10177,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:267,358,454 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:269,360,456 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -10194,7 +10206,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:611 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:613 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10235,7 +10247,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:612 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:614 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10269,7 +10281,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:615 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:617 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10301,7 +10313,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:617 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:619 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10335,7 +10347,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:618 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:620 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10364,7 +10376,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:621 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:623 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10393,7 +10405,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:623 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:625 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10420,7 +10432,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:624 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:626 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10454,7 +10466,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:181,628,1033 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:183,630,1035 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10486,7 +10498,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:182,629,1034 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:184,631,1036 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10516,7 +10528,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:631 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:633 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10560,7 +10572,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:632 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:634 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10592,7 +10604,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:634 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:636 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10620,7 +10632,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:39,138,186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:39,140,188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10652,7 +10664,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:637 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:639 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10681,7 +10693,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:638 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:640 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10715,7 +10727,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:523,639,940 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:525,641,942 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10744,7 +10756,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:641 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:643 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10771,7 +10783,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:643 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:645 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10796,7 +10808,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:644 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:646 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -10824,7 +10836,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:645 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:647 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10849,7 +10861,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:646 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:648 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -10876,7 +10888,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:647 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:649 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10903,7 +10915,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:154,351,384 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:156,353,386 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10931,7 +10943,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:652 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:654 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10958,7 +10970,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:653 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:655 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -10985,7 +10997,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:654 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:656 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11012,7 +11024,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:655 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:657 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11039,7 +11051,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:659 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:661 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11066,7 +11078,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:660 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:662 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11091,7 +11103,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:661 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:663 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -11119,7 +11131,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:662 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:664 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11152,7 +11164,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:665 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:667 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11180,7 +11192,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:666 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:668 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -11210,7 +11222,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:667 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:669 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11240,7 +11252,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:670 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:672 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11277,7 +11289,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:32,114,175 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:32,116,177 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11310,7 +11322,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:681,708 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:683,710 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11345,7 +11357,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:33,155,241 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:33,157,243 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11376,7 +11388,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:683 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:685 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11407,7 +11419,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:684 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:686 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11437,7 +11449,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:685 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:687 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11468,7 +11480,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:177,379,479 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:179,381,481 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11496,7 +11508,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:687 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:689 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11531,7 +11543,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:691 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:693 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11567,7 +11579,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:695 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:697 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11678,7 +11690,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:32,114,175 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:32,116,177 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11711,7 +11723,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:320,706,803 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:322,708,805 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11746,7 +11758,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:321,707,804 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:323,709,806 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11794,7 +11806,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:681,708 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:683,710 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11821,7 +11833,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:714 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:716 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11920,7 +11932,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:715 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:717 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -11999,7 +12011,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:265 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:267 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -12207,7 +12219,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:33,155,241 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:33,157,243 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -12275,7 +12287,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:267,358,454 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:269,360,456 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -12298,7 +12310,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:268 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:270 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -12319,7 +12331,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:270 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:272 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -12340,7 +12352,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:33,155,241 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:33,157,243 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -12380,7 +12392,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:271 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:273 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -12420,7 +12432,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:33,155,241 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:33,157,243 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -12526,7 +12538,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:272 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:274 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -12674,7 +12686,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:33,155,241 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:33,157,243 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -12702,7 +12714,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:273 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:275 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -12732,7 +12744,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:267,358,454 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:269,360,456 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -12800,7 +12812,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:716 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:718 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -12843,7 +12855,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:33,155,241 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:33,157,243 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -12864,7 +12876,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:278 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:280 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -12891,7 +12903,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:279 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:281 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -12919,7 +12931,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:280 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:282 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -12940,7 +12952,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:243,281,362 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:245,283,364 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -12975,7 +12987,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:203,717 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:205,719 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13002,7 +13014,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:144 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:146 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13034,7 +13046,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:145 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:147 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13068,7 +13080,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:39,138,186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:39,140,188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13103,7 +13115,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:139 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:141 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13132,7 +13144,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:140 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:142 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13165,7 +13177,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:146 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:148 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13198,6 +13210,7 @@
     "src/services/ai-v2/__tests__/handoff-golden-master.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/interactive.test.ts",
@@ -13216,7 +13229,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:39,138,186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:39,140,188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13252,7 +13265,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:139 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:141 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13293,7 +13306,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:140 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:142 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13320,7 +13333,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:719 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:721 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -13348,7 +13361,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:205,721 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:207,723 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13381,7 +13394,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:724 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:726 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13409,7 +13422,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:728 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:730 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13434,7 +13447,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:731 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:733 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -13464,7 +13477,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:735 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:737 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13499,7 +13512,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:740 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:742 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -13529,7 +13542,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:741 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:743 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13558,7 +13571,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:742 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:744 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13586,7 +13599,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:745 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:747 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -13614,7 +13627,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:107,121 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:109,123 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13642,7 +13655,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:108,115 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:110,117 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13674,7 +13687,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:752 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:754 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13702,7 +13715,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:754 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:756 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13730,7 +13743,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:760 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:762 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13759,7 +13772,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:766 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:768 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13786,7 +13799,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:768 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:770 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13813,7 +13826,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:769 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:771 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13840,7 +13853,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:770 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:772 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13868,7 +13881,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:778 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:780 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13896,7 +13909,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:779 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:781 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13924,7 +13937,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:780 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:782 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -13955,7 +13968,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:781 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:783 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14048,7 +14061,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:176,255,305 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:178,257,307 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14309,6 +14322,66 @@
   },
   {
    "escopo": "config",
+   "campo": "vocabulary.advancedLevelTerms",
+   "tipo": "valor",
+   "situacao": "vivo",
+   "leitores": [
+    "src/lib/ai-v2/vocabulary.ts",
+    "src/services/ai-v2/llm.ts"
+   ],
+   "papeis": [
+    "decisao",
+    "prompt"
+   ],
+   "testes": [
+    "src/lib/ai-v2/__tests__/vocabulary.test.ts",
+    "src/services/ai-v2/__tests__/llm.test.ts"
+   ],
+   "1_existencia": {
+    "status": "Sim",
+    "evidencia": "Schema zod: config.ts:103 (linhas candidatas por nome do campo)."
+   },
+   "2_implementacao": {
+    "status": "Sim",
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/__tests__/vocabulary.test.ts, src/services/ai-v2/__tests__/llm.test.ts). Correção do efeito não provada estaticamente."
+   },
+   "5_influencia": {
+    "status": "Sim",
+    "evidencia": "Lido em arquivo de decisão/execução (src/lib/ai-v2/vocabulary.ts). Estático: o ramo exato não é provado."
+   }
+  },
+  {
+   "escopo": "config",
+   "campo": "vocabulary.completedMarkers",
+   "tipo": "valor",
+   "situacao": "vivo",
+   "leitores": [
+    "src/lib/ai-v2/vocabulary.ts",
+    "src/services/ai-v2/llm.ts"
+   ],
+   "papeis": [
+    "decisao",
+    "prompt"
+   ],
+   "testes": [
+    "src/lib/ai-v2/__tests__/vocabulary.test.ts",
+    "src/services/ai-v2/__tests__/llm.test.ts"
+   ],
+   "1_existencia": {
+    "status": "Sim",
+    "evidencia": "Schema zod: config.ts:104 (linhas candidatas por nome do campo)."
+   },
+   "2_implementacao": {
+    "status": "Sim",
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/__tests__/vocabulary.test.ts, src/services/ai-v2/__tests__/llm.test.ts). Correção do efeito não provada estaticamente."
+   },
+   "5_influencia": {
+    "status": "Sim",
+    "evidencia": "Lido em arquivo de decisão/execução (src/lib/ai-v2/vocabulary.ts). Estático: o ramo exato não é provado."
+   }
+  },
+  {
+   "escopo": "config",
    "campo": "inactivity",
    "tipo": "agregado",
    "situacao": "vivo",
@@ -14329,6 +14402,7 @@
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
@@ -14340,7 +14414,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:782 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:784 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14368,6 +14442,7 @@
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
@@ -14375,7 +14450,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:39,138,186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:39,140,188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14399,17 +14474,18 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:287 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:289 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine-params.test.ts, src/services/ai-v2/__tests__/inactivity-rajada.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine-params.test.ts, src/services/ai-v2/__tests__/inactivity-opt-out.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -14433,7 +14509,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:288 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:290 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14458,13 +14534,14 @@
    "testes": [
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:168,289 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:170,291 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14487,16 +14564,17 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:290 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:292 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/inactivity-rajada.test.ts, src/services/ai-v2/__tests__/inactivity.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/inactivity-opt-out.test.ts, src/services/ai-v2/__tests__/inactivity-rajada.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -14517,7 +14595,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:295 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:297 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -14542,7 +14620,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:39,138,186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:39,140,188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -14571,7 +14649,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:297,360 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:299,362 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14596,7 +14674,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:298 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:300 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -14625,7 +14703,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:167,300 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:169,302 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14654,7 +14732,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:153,350,359 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:155,352,361 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14682,7 +14760,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:154,351,384 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:156,353,386 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14711,7 +14789,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:33,155,241 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:33,157,243 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14739,7 +14817,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:156 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:158 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14766,7 +14844,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:157 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:159 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14785,7 +14863,9 @@
    "leitores": [
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/agenda-worker.ts",
-    "src/services/ai-v2/agenda.ts"
+    "src/services/ai-v2/agenda.ts",
+    "src/services/ai-v2/closure.ts",
+    "src/services/ai-v2/inactivity.ts"
    ],
    "papeis": [
     "decisao"
@@ -14795,11 +14875,13 @@
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
+    "src/services/ai-v2/__tests__/closure.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:783 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:785 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14828,7 +14910,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:318 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:320 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14856,7 +14938,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:319,802 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:321,804 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14884,7 +14966,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:320,706,803 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:322,708,805 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14912,7 +14994,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:321,707,804 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:323,709,806 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14940,7 +15022,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:323 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:325 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -14968,7 +15050,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:324,353 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:326,355 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15010,7 +15092,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:176,255,305 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:178,257,307 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15042,7 +15124,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:306 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:308 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15072,7 +15154,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:307,527,946 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:309,529,948 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15097,7 +15179,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:308 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:310 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -15124,7 +15206,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:325 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:327 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15149,7 +15231,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:326 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:328 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -15166,23 +15248,28 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
-    "src/services/ai-v2/agenda-worker.ts"
+    "src/services/ai-v2/agenda-worker.ts",
+    "src/services/ai-v2/closure.ts",
+    "src/services/ai-v2/inactivity.ts"
    ],
    "papeis": [
     "decisao"
    ],
-   "testes": [],
+   "testes": [
+    "src/services/ai-v2/__tests__/closure.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts"
+   ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:327 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:329 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
-    "status": "Parcial",
-    "evidencia": "Há leitor, mas nenhum teste cita o campo. Correção do efeito não verificável estaticamente."
+    "status": "Sim",
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/closure.test.ts, src/services/ai-v2/__tests__/inactivity-opt-out.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/agenda-worker.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/closure.ts, src/services/ai-v2/inactivity.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -15199,7 +15286,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:328 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:330 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -15230,7 +15317,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:784 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:786 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15261,7 +15348,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:39,138,186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:39,140,188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15289,7 +15376,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:333 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:335 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15317,7 +15404,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:334 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:336 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15344,7 +15431,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:335 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:337 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15372,7 +15459,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:336,356 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:338,358 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15404,7 +15491,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:785 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:787 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15436,7 +15523,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:32,114,175 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:32,116,177 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15467,7 +15554,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:176,255,305 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:178,257,307 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15499,7 +15586,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:39,138,186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:39,140,188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15528,7 +15615,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:346 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:348 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15559,7 +15646,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:347,506,1156 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:349,508,1158 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15594,7 +15681,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:153,350,359 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:155,352,361 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15624,7 +15711,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:154,351,384 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:156,353,386 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15674,7 +15761,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:33,155,241 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:33,157,243 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15703,7 +15790,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:324,353 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:326,355 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15743,7 +15830,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:176,255,305 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:178,257,307 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15775,7 +15862,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:306 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:308 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15803,7 +15890,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:307,527,946 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:309,529,948 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15828,7 +15915,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:308 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:310 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -15856,7 +15943,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:336,356 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:338,358 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15885,7 +15972,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:357 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:359 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15913,7 +16000,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:267,358,454 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:269,360,456 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15940,7 +16027,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:153,350,359 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:155,352,361 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15969,7 +16056,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:297,360 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:299,362 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -15996,7 +16083,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:244,361 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:246,363 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16022,7 +16109,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:243,281,362 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:245,283,364 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -16049,7 +16136,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:33,155,241 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:33,157,243 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16086,6 +16173,7 @@
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/publish-guard.test.ts",
@@ -16100,7 +16188,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:786 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:788 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16126,6 +16214,7 @@
     "src/lib/mcp/mcp-conversations.integration.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
@@ -16135,7 +16224,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:39,138,186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:39,140,188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16168,7 +16257,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:177,379,479 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:179,381,481 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16189,7 +16278,7 @@
    "testes": [],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:380 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:382 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -16218,7 +16307,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:381 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:383 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16245,7 +16334,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:382 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:384 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16276,7 +16365,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:383 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:385 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16302,7 +16391,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:154,351,384 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:156,353,386 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -16330,7 +16419,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:385 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:387 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16359,7 +16448,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:386 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:388 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16391,7 +16480,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:179,387,1031 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:181,389,1033 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16418,7 +16507,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:787 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:789 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16445,7 +16534,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:371 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:373 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16472,7 +16561,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:788 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:790 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16499,7 +16588,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:371 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:373 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16530,7 +16619,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:789 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:791 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16560,7 +16649,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:32,114,175 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:32,116,177 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16592,7 +16681,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:108,115 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:110,117 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16623,7 +16712,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:116 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:118 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16657,7 +16746,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:119 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:121 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16688,7 +16777,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:120 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:122 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16723,7 +16812,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:107,121 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:109,123 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16754,7 +16843,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:122 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:124 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16787,7 +16876,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:123 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:125 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16814,7 +16903,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:124 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:126 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16841,7 +16930,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:125 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:127 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16869,7 +16958,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:126 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:128 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16896,7 +16985,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:127 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:129 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16929,7 +17018,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:128 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:130 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16958,7 +17047,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:110,133 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:112,135 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -16985,7 +17074,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:791 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:793 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -17680,7 +17769,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:795 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:797 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -17719,7 +17808,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:39,138,186 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:39,140,188 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -17769,7 +17858,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:798 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:800 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -17809,7 +17898,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:799 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:801 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -17848,7 +17937,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:319,802 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:321,804 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -17887,7 +17976,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:320,706,803 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:322,708,805 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -17926,7 +18015,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:321,707,804 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:323,709,806 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -17955,7 +18044,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:809 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:811 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -17978,7 +18067,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:810 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:812 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -18007,7 +18096,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:812 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:814 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18035,7 +18124,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:814 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:816 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18063,7 +18152,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:32,114,175 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:32,116,177 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18091,7 +18180,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:108,115 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:110,117 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18119,7 +18208,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:683 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:685 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18147,7 +18236,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Schema zod: config.ts:684 (linhas candidatas por nome do campo)."
+    "evidencia": "Schema zod: config.ts:686 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18248,7 +18337,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:784 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:829 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18294,7 +18383,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:370 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:415 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18321,7 +18410,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:790 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:835 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18376,7 +18465,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:810 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:855 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18430,7 +18519,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:824 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:869 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18464,7 +18553,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:828 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:873 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18492,7 +18581,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:829 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:874 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18519,7 +18608,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:830 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:875 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18584,6 +18673,7 @@
     "src/services/ai-v2/__tests__/handoff-sla-store.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-worker.test.ts",
     "src/services/ai-v2/__tests__/handoff.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/listen-extract.test.ts",
@@ -18625,7 +18715,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:834 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:879 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18651,6 +18741,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/closure.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/grounding-sources.test.ts",
@@ -18666,11 +18757,11 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:835 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:880 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-policy.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/closure.test.ts, src/services/ai-v2/__tests__/config-policy.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -18703,7 +18794,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:836 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:881 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18739,7 +18830,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:837 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:882 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -18780,7 +18871,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:838 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:883 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -18822,7 +18913,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:839 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:884 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Não",
@@ -18864,7 +18955,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:844 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:889 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",
@@ -19022,7 +19113,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:845 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:890 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Parcial",
@@ -19064,6 +19155,7 @@
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
+    "src/services/ai-v2/__tests__/closure.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/decision-record.test.ts",
@@ -19074,6 +19166,7 @@
     "src/services/ai-v2/__tests__/grounding.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
@@ -19099,7 +19192,7 @@
    ],
    "1_existencia": {
     "status": "Sim",
-    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:846 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
+    "evidencia": "Contrato de saída: src/services/ai-v2/llm.ts:891 (v2LLMOutputSchema) e src/lib/ai-v2/types.ts (V2LLMOutput)."
    },
    "2_implementacao": {
     "status": "Sim",

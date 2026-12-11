@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 427 | 377 | 46 | 4 | 0 |
+| Configuração (`normalizeV2Config`) | 429 | 379 | 46 | 4 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -401,6 +401,8 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `vocabulary.processSteps` | vivo | Sim | Sim | Sim | vocabulary.ts, engine.ts +1 (decisao) |
 | config | `vocabulary.offerTerms` | vivo | Sim | Sim | Sim | vocabulary.ts, claim-check.ts +2 (decisao/prompt) |
 | config | `vocabulary.offerNameIgnore` | vivo | Sim | Sim | Sim | vocabulary.ts, llm.ts (decisao/prompt) |
+| config | `vocabulary.advancedLevelTerms` | vivo | Sim | Sim | Sim | vocabulary.ts, llm.ts (decisao/prompt) |
+| config | `vocabulary.completedMarkers` | vivo | Sim | Sim | Sim | vocabulary.ts, llm.ts (decisao/prompt) |
 | config | `inactivity.enabled` | vivo | Sim | Sim | Sim | inactivity.ts (decisao) |
 | config | `inactivity.nudgeAfter` | vivo | Sim | Sim | Sim | inactivity.ts (decisao) |
 | config | `inactivity.nudgeMessage` | vivo | Sim | Sim | Sim | inactivity.ts (decisao) |
@@ -424,7 +426,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `autoSend.templates[].purpose` | vivo | Sim | Parcial | Sim | agenda.ts (decisao) |
 | config | `autoSend.autoPickTemplates` | vivo | Sim | Sim | Sim | agenda.ts (decisao) |
 | config | `autoSend.noTemplate` | vivo | Sim | Parcial | Sim | agenda-worker.ts (decisao) |
-| config | `autoSend.optOutTerms` | vivo | Sim | Parcial | Sim | agenda-worker.ts (decisao) |
+| config | `autoSend.optOutTerms` | vivo | Sim | Sim | Sim | agenda-worker.ts, closure.ts +1 (decisao) |
 | config | `autoSend.optOutDays` | vivo | Sim | Parcial | Sim | agenda-worker.ts (decisao) |
 | config | `scheduling.enabled` | vivo | Sim | Sim | Sim | action-policy.ts, agenda-worker.ts +1 (decisao) |
 | config | `scheduling.maxDaysAhead` | vivo | Sim | Sim | Sim | action-policy.ts, agenda.ts (decisao) |

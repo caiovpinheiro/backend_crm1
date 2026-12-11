@@ -143,3 +143,53 @@ describe("oração curta sem fonte dentro de frase que o material sustenta", () 
     expect(isMutilated("Como você já confirmou, se pagar hoje.", "Se pagar hoje.")).toBe(true);
   });
 });
+
+describe("corte tira a frase inteira em vez de mandar frase quebrada", () => {
+  const trim = (reply: string, flagged: string) => trimUnsupportedSentences(reply, [flagged]);
+  const base = "Oi, tudo bem? Vou te explicar o processo com calma para você ficar tranquilo. ";
+  const tail = " Qualquer dúvida sobre os documentos, é só me falar por aqui.";
+
+  it("';' separa oração: a sobra 'no último ano' depois do ponto e vírgula não vai ao cliente", () => {
+    const r = trim(
+      `${base}Pra começar a faculdade, primeiro precisa concluir o ensino médio; no último ano, o certificado sai em até trinta dias.${tail}`,
+      "o certificado sai em até trinta dias",
+    );
+    expect(r?.reply).toContain("primeiro precisa concluir o ensino médio.");
+    expect(r?.reply).not.toContain("no último ano");
+  });
+
+  it("frase que terminaria em 'então.' sai inteira", () => {
+    const r = trim(
+      `${base}Entendo, ainda mais estando desempregada. Essa já é a nossa maior bolsa, então a mensalidade cai pela metade no primeiro ano.${tail}`,
+      "a mensalidade cai pela metade no primeiro ano",
+    );
+    expect(r?.reply ?? "").not.toMatch(/então\./);
+    expect(r?.reply ?? "").not.toContain("maior bolsa");
+    expect(r?.reply).toContain("Entendo, ainda mais estando desempregada.");
+  });
+
+  it("conjunção duplicada ', e,' deixa a frase inteira de fora", () => {
+    const r = trim(
+      `${base}Depois a gente confere sua nota da prova e, se houver desconto, e o pagamento da primeira mensalidade fecha a matrícula.${tail}`,
+      "se houver desconto",
+    );
+    expect(r?.reply ?? "").not.toMatch(/\be,\s*e\b/);
+  });
+
+  it("'Depois da aprovação' não perde o 'Depois' quando a oração da frente sai", () => {
+    const r = trim(
+      `${base}Como o desconto de cem por cento vale em qualquer curso, depois da aprovação você paga a primeira mensalidade pelo boleto enviado.${tail}`,
+      "o desconto de cem por cento vale em qualquer curso",
+    );
+    // Nunca "Da aprovação, …": ou a frase fica inteira ou sai inteira.
+    expect(r?.reply ?? "").not.toContain("Da aprovação");
+  });
+
+  it("controle: corte limpo no fim da frase continua igual", () => {
+    const r = trim(
+      `${base}A matrícula é feita pelo portal do aluno. O boleto da primeira mensalidade vence em cinco dias úteis, e o desconto é de noventa por cento.${tail}`,
+      "e o desconto é de noventa por cento",
+    );
+    expect(r?.reply).toContain("O boleto da primeira mensalidade vence em cinco dias úteis.");
+  });
+});
