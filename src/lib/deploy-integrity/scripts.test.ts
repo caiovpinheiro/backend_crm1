@@ -242,6 +242,48 @@ describe.skipIf(!hasBash || !hasJq)("verify-fleet.sh", () => {
     expect(r.summary).toContain("worker-distribution");
   });
 
+  it("serviço sem gatilho não segura o prazo: confirma na 1ª consulta e relata a versão dele", () => {
+    const body = report(
+      {
+        api: ["OK", false, "ok"],
+        "worker-campaigns": ["DIVERGENTE", true, "rodando 2b5f61d2; esperado f4fd2c96"],
+        "worker-distribution": ["SEM_SINAL", true, "nenhuma instância"],
+      },
+      false,
+    );
+    const curl = fakeCurl("vf-skip", [{ code: 200, body }]);
+    const r = runScript(
+      "verify-fleet.sh",
+      { ...baseVerifyEnv, DEADLINE_SEC: "600", MODE: "enforce", CURL: curl, SKIPPED: "worker-campaigns worker-distribution" },
+      "vf-skip",
+    );
+    expect(r.status).toBe(0);
+    expect(r.out).not.toContain("Nova tentativa");
+    expect(r.out).toContain("SEM GATILHO (exige)::worker-campaigns (prod)");
+    expect(r.out).toContain("Agora: DIVERGENTE");
+  });
+
+  it("serviço COM gatilho em loop de quedas (INSTAVEL) continua bloqueando", () => {
+    const body = report({ api: ["OK", false, "ok"], "worker-baileys": ["INSTAVEL", true, "3 instâncias vivas para 1 réplica(s)"] }, false);
+    const curl = fakeCurl("vf-inst", [{ code: 200, body }]);
+    const r = runScript("verify-fleet.sh", { ...baseVerifyEnv, MODE: "enforce", CURL: curl }, "vf-inst");
+    expect(r.status).toBe(1);
+    expect(r.out).toContain("INSTAVEL (exige)::worker-baileys");
+  });
+
+  it("saúde da API degradada (503) é relatada, sem mudar o resultado da versão", () => {
+    const curl = fakeCurl("vf-health", [
+      { code: 200, body: okReport },
+      { code: 503, body: "{}" },
+    ]);
+    const r = runScript("verify-fleet.sh", { ...baseVerifyEnv, MODE: "enforce", CURL: curl }, "vf-health");
+    expect(r.status).toBe(0);
+    expect(r.out).toContain("::warning title=Saúde da API (exige)::/api/health respondeu HTTP 503");
+    expect(r.summary).toContain("consumo de fila");
+    const args = readFileSync(join(tmp, "vf-health-curl", "args"), "utf8");
+    expect(args).toContain("/api/health");
+  });
+
   it("espera a atualização terminar: reprova e depois confirma dentro do prazo", () => {
     const bad = report({ "worker-campaigns": ["PARCIAL", true, "rolando"] }, false);
     const curl = fakeCurl("vf-retry", [

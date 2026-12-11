@@ -56,7 +56,9 @@ function req(headers: Record<string, string> = {}, qs = ""): Request {
 }
 function live(appMode: string, gitSha: string, id = "h:1") {
   const now = new Date().toISOString();
-  return { appMode, gitSha, instanceId: id, startedAt: now, lastSeenAt: now };
+  // Já renovou o sinal (uptime > 25 s): conta como instância assentada.
+  const startedAt = new Date(Date.now() - 60_000).toISOString();
+  return { appMode, gitSha, instanceId: id, startedAt, lastSeenAt: now };
 }
 
 beforeEach(() => {

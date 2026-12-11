@@ -19,12 +19,19 @@ const manifest: DeployManifest = {
   ],
 };
 
-function inst(appMode: string, gitSha: string | null, id = "h:1", ageMs = 10_000): RuntimeInstance {
+function inst(
+  appMode: string,
+  gitSha: string | null,
+  id = "h:1",
+  ageMs = 10_000,
+  uptimeMs = 3_600_000,
+): RuntimeInstance {
   return {
     appMode,
     gitSha,
     instanceId: id,
-    startedAt: new Date(NOW - 3_600_000).toISOString(),
+    // `uptimeMs` = tempo entre o boot e o último sinal.
+    startedAt: new Date(NOW - ageMs - uptimeMs).toISOString(),
     lastSeenAt: new Date(NOW - ageMs).toISOString(),
   };
 }
@@ -138,5 +145,66 @@ describe("ambiente", () => {
     const prod = evaluateFleet({ ...args, env: "prod" });
     expect(prod.services.find((s) => s.name === "worker-distribution")?.state).toBe("SEM_SINAL");
     expect(evaluateFleet(args).env).toBeNull();
+  });
+});
+
+describe("loop de quedas e excesso de réplicas", () => {
+  const rest = [inst("api", NEW), inst("worker-distribution", NEW)];
+
+  it("3 boots em 60 s, todos no SHA novo e nenhum renovou o sinal: SEM_SINAL (não OK)", () => {
+    const r = run([
+      ...rest,
+      inst("worker-campaigns", NEW, "h:a", 50_000, 0),
+      inst("worker-campaigns", NEW, "h:b", 30_000, 0),
+      inst("worker-campaigns", NEW, "h:c", 5_000, 0),
+    ]);
+    const s = state(r, "worker-campaigns");
+    expect(s.state).toBe("SEM_SINAL");
+    expect(s.blocking).toBe(true);
+    expect(s.detail).toContain("loop de quedas");
+    expect(s.instances.every((i) => !i.settled)).toBe(true);
+    expect(r.ok).toBe(false);
+  });
+
+  it("boot recente (menos de 25 s) ainda não conta; depois de uma renovação conta", () => {
+    expect(state(run([...rest, inst("worker-campaigns", NEW, "h:a", 5_000, 10_000)]), "worker-campaigns").state).toBe("SEM_SINAL");
+    expect(state(run([...rest, inst("worker-campaigns", NEW, "h:a", 5_000, 30_000)]), "worker-campaigns").state).toBe("OK");
+  });
+
+  it("mais instâncias do que réplicas, todas no SHA novo e assentadas: INSTAVEL", () => {
+    const r = run([
+      ...rest,
+      inst("worker-campaigns", NEW, "h:a", 40_000, 35_000),
+      inst("worker-campaigns", NEW, "h:b", 5_000, 35_000),
+    ]);
+    const s = state(r, "worker-campaigns");
+    expect(s.state).toBe("INSTAVEL");
+    expect(s.blocking).toBe(true);
+    expect(s.detail).toContain("2 instâncias vivas para 1 réplica");
+    expect(r.ok).toBe(false);
+  });
+
+  it("instância velha assentada e nova ainda em boot: DIVERGENTE, não OK", () => {
+    const r = run([
+      ...rest,
+      inst("worker-campaigns", OLD, "h:old", 5_000),
+      inst("worker-campaigns", NEW, "h:new", 5_000, 0),
+    ]);
+    expect(state(r, "worker-campaigns").state).toBe("DIVERGENTE");
+  });
+
+  it("duas réplicas no manifesto com duas instâncias assentadas: OK", () => {
+    const m: DeployManifest = {
+      ...manifest,
+      services: manifest.services.map((s) => (s.name === "api" ? { ...s, replicas: 2 } : s)),
+    };
+    const r = evaluateFleet({
+      manifest: m,
+      instances: [inst("api", NEW, "a:1"), inst("api", NEW, "b:1"), inst("worker-campaigns", NEW), inst("worker-distribution", NEW)],
+      expectedSha: NEW,
+      expectedSource: "param",
+      now: NOW,
+    });
+    expect(r.services.find((s) => s.name === "api")?.state).toBe("OK");
   });
 });

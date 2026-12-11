@@ -6,8 +6,15 @@
 # Estados que o relatório pode acusar por serviço:
 #   DIVERGENTE  roda outro SHA (código desatualizado)
 #   PARCIAL     parte das instâncias no SHA novo, parte no velho
-#   SEM_SINAL   nenhuma instância com sinal de vida (não subiu / travou no boot)
-#   SEM GATILHO (vem de SKIPPED) serviço obrigatório sem Deploy Hook
+#   SEM_SINAL   nenhuma instância assentada (não subiu / travou no boot / loop de quedas)
+#   INSTAVEL    mais instâncias vivas do que réplicas (reinícios em sequência)
+#   SEM GATILHO (vem de SKIPPED) serviço obrigatório sem Deploy Hook. NÃO é
+#               esperado: nunca vai convergir sozinho, então não segura o prazo
+#               (só é relatado, com a versão que ele roda agora).
+#
+# O que "confirmado" quer dizer: versão certa e sinal de vida contínuo (mais de
+# 25 s, sem loop de quedas). NÃO prova que o worker consome a fila. A saúde da
+# API (/api/health) é consultada no fim e só relatada.
 #
 # Entrada (variáveis de ambiente):
 #   BASE_URL      origem da API (ex.: https://api.exemplo.com), sem barra final
@@ -58,8 +65,20 @@ command -v jq >/dev/null 2>&1 || { echo "::error title=Verificação de versão 
 URL="${BASE_URL%/}/api/health/deploy-integrity?expected=${EXPECTED_SHA}"
 # Só cobra os serviços obrigatórios deste ambiente (o DEV não tem todos).
 case "$DEPLOY_ENV" in prod|dev) URL="${URL}&env=${DEPLOY_ENV}" ;; esac
+# Pronto = há SHA esperado e nenhum serviço bloqueante, EXCETO os sem gatilho
+# (esses não convergem sozinhos; esperar por eles gastaria o prazo inteiro).
+READY_FILTER='($sk | split(" ") | map(select(length > 0))) as $s
+  | (.expectedSha != null)
+  and ([.services[] | select(.blocking == true) | .name as $n | select(($s | any(. == $n)) | not)] | length == 0)'
+# Só os bloqueantes que ainda são esperados.
+WAITING_FILTER='($sk | split(" ") | map(select(length > 0))) as $s
+  | .services[] | select(.blocking == true) | .name as $n | select(($s | any(. == $n)) | not)
+  | [.name, .state, .detail] | @tsv'
+# Estado atual de um serviço sem gatilho.
+SKIPPED_STATE_FILTER='.services[] | select(.name == $n) | "\(.state): \(.detail)"'
 START=$(date +%s)
 BODY=""
+""
 LAST_FAILURE="sem resposta"
 ATTEMPT=0
 while :; do
@@ -68,7 +87,7 @@ while :; do
   CODE=${RESP##*$'\n'}
   BODY=${RESP%$'\n'*}
   if [ "$CODE" = "200" ] && printf '%s' "$BODY" | jq -e '.services | type == "array"' >/dev/null 2>&1; then
-    if printf '%s' "$BODY" | jq -e '.ok == true' >/dev/null 2>&1; then
+    if printf '%s' "$BODY" | jq -e --arg sk "$SKIPPED" "$READY_FILTER" >/dev/null 2>&1; then
       LAST_FAILURE=""
       break
     fi
@@ -88,6 +107,29 @@ while :; do
   "$SLEEP" "$INTERVAL_SEC"
 done
 
+report_skipped() {
+  local name now_state
+  for name in $SKIPPED; do
+    now_state=$(printf '%s' "$BODY" | jq -r --arg n "$name" "$SKIPPED_STATE_FILTER" 2>/dev/null | head -n 1)
+    echo "::error title=SEM GATILHO ($LABEL)::$name ($DEPLOY_ENV) não tem Deploy Hook: a publicação não o atualiza sozinha (a versão só muda por Deploy manual). Agora: ${now_state:-sem relatório}."
+    echo "| \`$name\` | **SEM GATILHO** | ${now_state:-sem relatório}; a publicação não o atualiza sozinha (sem Deploy Hook) |" >> "$SUMMARY"
+  done
+}
+
+# Saúde da API: só relata (HTTP do /api/health). Não prova consumo de fila.
+report_health() {
+  local hc
+  hc=$("$CURL" -sS --max-time 20 -o /dev/null -w '%{http_code}' -H "X-Health-Token: ${HEALTH_TOKEN}" "${BASE_URL%/}/api/health" 2>/dev/null) || hc=000
+  hc=${hc##*$'\n'}
+  if [ "$hc" = "200" ]; then
+    echo "Saúde da API (/api/health): 200." | tee -a "$SUMMARY" >&2
+  else
+    echo "::warning title=Saúde da API ($LABEL)::/api/health respondeu HTTP $hc em $DEPLOY_ENV (a versão pode estar certa com a API degradada)."
+    echo "Saúde da API (/api/health): HTTP $hc." >> "$SUMMARY"
+  fi
+  echo "Nota: confirmado = versão certa e sinal contínuo; consumo de fila dos workers não é verificado." >> "$SUMMARY"
+}
+
 REF_SRC=$(printf '%s' "$BODY" | jq -r '.expectedSource // "?"' 2>/dev/null || echo "?")
 {
   echo ""
@@ -101,9 +143,8 @@ if [ -z "$LAST_FAILURE" ]; then
   T=$(printf '%s' "$BODY" | jq -r '.summary.total')
   NV=$(printf '%s' "$BODY" | jq -r '.summary.notVerifiable')
   echo "Confirmados: $N de $T serviços na versão esperada ($NV não verificáveis)." | tee -a "$SUMMARY" >&2
-  for name in $SKIPPED; do
-    echo "::error title=SEM GATILHO ($LABEL)::$name ($DEPLOY_ENV) não tem Deploy Hook: a publicação não o atualiza sozinha (a versão só muda por Deploy manual)."
-  done
+  report_skipped
+  report_health
   exit 0
 fi
 
@@ -118,13 +159,11 @@ if printf '%s' "$BODY" | jq -e '.services | type == "array"' >/dev/null 2>&1; th
     [ -z "$NAME" ] && continue
     echo "::error title=$STATE ($LABEL)::$NAME ($DEPLOY_ENV): $DETAIL"
     echo "| \`$NAME\` | **$STATE** | $DETAIL |" >> "$SUMMARY"
-  done < <(printf '%s' "$BODY" | jq -r '.services[] | select(.blocking == true) | [.name, .state, .detail] | @tsv')
+  done < <(printf '%s' "$BODY" | jq -r --arg sk "$SKIPPED" "$WAITING_FILTER")
 else
   echo "Sem relatório da API: $LAST_FAILURE." >> "$SUMMARY"
 fi
-for name in $SKIPPED; do
-  echo "::error title=SEM GATILHO ($LABEL)::$name ($DEPLOY_ENV) não tem Deploy Hook: a publicação não o atualiza sozinha (a versão só muda por Deploy manual)."
-  echo "| \`$name\` | **SEM GATILHO** | a publicação não o atualiza sozinha (sem Deploy Hook) |" >> "$SUMMARY"
-done
+report_skipped
+report_health
 echo "Referência de versão: $REF_SRC." >> "$SUMMARY"
 finish 1

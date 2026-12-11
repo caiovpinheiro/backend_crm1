@@ -13,6 +13,7 @@
  * segurança sai com 1 antes do SIGKILL do orquestrador.
  */
 import {
+  heartbeatEnabled,
   startRuntimeHeartbeat,
   stopRuntimeHeartbeat,
 } from "@/lib/deploy-integrity/heartbeat";
@@ -34,6 +35,12 @@ export type GracefulShutdownOptions = {
    */
   timeoutMs?: number;
   /** Injetáveis para teste. */
+  /**
+   * Não inicia o sinal de vida na instalação: o worker chama
+   * `startRuntimeHeartbeat()` quando o boot terminar (assim um boot que falha
+   * não aparece como instância viva). O passo de parada continua registrado.
+   */
+  deferHeartbeat?: boolean;
   exit?: (code: number) => void;
   flushLogger?: () => Promise<void>;
 };
@@ -142,7 +149,8 @@ export function installGracefulShutdown(
   // Declara versão e sinal de vida do worker (modo vem de APP_MODE). Só no
   // processo real: os testes passam um `proc` falso. No SIGTERM a chave sai do
   // Redis primeiro, para o painel não contar um worker que já está parando.
-  const heartbeatOn = proc === process && startRuntimeHeartbeat();
+  const heartbeatOn =
+    proc === process && (opts.deferHeartbeat ? heartbeatEnabled() : startRuntimeHeartbeat());
   const shutdown = createGracefulShutdown(
     heartbeatOn
       ? {

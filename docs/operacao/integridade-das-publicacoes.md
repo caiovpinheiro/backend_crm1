@@ -4,8 +4,10 @@ Runbook do mecanismo de integridade das publicações do backend. Cobre os 11
 serviços que saem da mesma imagem (`ghcr.io/caiovpinheiro/backend_crm1`), que
 mudam só pelo `APP_MODE`.
 
-Estado desta fatia: **só relata**. Nada muda na publicação até o dono ligar as
-variáveis da seção 7. O que ficou para depois está na seção 8.
+Estado desta fatia: **só relata**. A publicação (tags, webhooks, ordem) não muda
+até o dono ligar as variáveis da seção 7. **O sinal de vida no runtime é
+diferente:** ele vem ligado por padrão no código e passa a existir em todo
+processo na próxima publicação (seção 7, item 0). O que ficou para depois está na seção 8.
 
 ## 1. O que existe
 
@@ -29,9 +31,16 @@ Estados por serviço:
 | `OK` | Todas as instâncias vivas estão no SHA esperado. | Não |
 | `DIVERGENTE` | Há instância viva e nenhuma está no SHA esperado: **código desatualizado**. | Sim |
 | `PARCIAL` | Instâncias vivas em SHAs diferentes: publicação parcial ou atualização interrompida. | Sim |
-| `SEM_SINAL` | Nenhuma instância com sinal nos últimos 90 s: não subiu, travou no boot, ou roda uma imagem antiga que ainda não declara sinal. | Sim |
+| `SEM_SINAL` | Nenhuma instância **assentada**: não subiu, travou no boot, roda uma imagem antiga sem sinal, ou está em **loop de quedas** (só conta a instância que já renovou o sinal ao menos uma vez, ou seja, viveu mais de 25 s). | Sim |
+| `INSTAVEL` | Todas as instâncias assentadas estão no SHA certo, mas há **mais instâncias vivas do que réplicas** no manifesto (cada reinício deixa uma chave nova por até 90 s): reinícios em sequência, ou atualização ainda em curso. | Sim |
 | `NAO_VERIFICAVEL` | O manifesto marca que o serviço não declara sinal, ou não há SHA esperado. | Não |
 | `SEM GATILHO` | Vem do workflow, não do relatório: serviço obrigatório sem Deploy Hook. | Só com `DEPLOY_STRICT_WEBHOOKS_DEV=1` / `DEPLOY_STRICT_WEBHOOKS_PROD=1` (uma por ambiente) |
+
+**O que "confirmado" quer dizer.** Versão certa e sinal de vida contínuo, sem
+loop de quedas e sem instância a mais. **Não** prova que o worker consome a
+fila nem que a API está saudável. O verify-fleet consulta `/api/health` no fim
+e **relata** o HTTP (aviso, não falha); consumidor por fila fica para a próxima
+fatia (seção 8). O sinal da API sobe mesmo se `/api/health` responde 503.
 
 Campos de topo: `ok`, `expectedSha`, `expectedSource` (`param` = o workflow
 informou o commit; `api-self` = a referência é o SHA da própria API, porque
@@ -74,13 +83,13 @@ mesmos estados, com o prefixo `(só relata)` ou `(exige)` conforme o modo.
 
 ## 4. Os dois workers sem gatilho: worker-campaigns e worker-distribution
 
-**Reiniciar não basta e reconstruir a imagem não é necessário.**
+**Reconstruir a imagem não é necessário (fato). Que Restart não baste é hipótese, a confirmar na tela.**
 
 - A imagem promovida já contém os dois workers (`Dockerfile`, `build:workers`;
   `scripts/build-workers.mjs`). A promoção só reaponta `:latest` e
   `:digitalocean` para o digest do SHA; quem carrega o código novo é o
   **Deploy** do Easypanel, a mesma ação do gatilho.
-- Hipótese (confirmar na tela): Restart e Stop/Start reusam o digest gravado no
+- Hipótese (nada confirmado na tela do Easypanel): Restart e Stop/Start reusam o digest gravado no
   último Deploy, pelo comportamento padrão do Docker Swarm. Por isso a regra é
   **Deploy, nunca Restart**.
 - Os textos antigos que mandam "reiniciar" (`promote-production.yml`) ficam
@@ -117,6 +126,11 @@ gatilho (seção 7, item 3).
 
 ## 5. Rollback passo a passo
 
+0. **Antes de tudo, cancele o run anterior** da promoção se ele ainda estiver
+   em andamento. A promoção usa `concurrency` com `cancel-in-progress: false`:
+   um rollback entra na fila atrás do run em curso, e o passo de verificação
+   pode ocupar até 12 min. Cancelar o run antigo (Actions, Cancel workflow) não
+   desfaz nada que já foi publicado.
 1. **Decida.** O relatório diz o que divergiu. Se um serviço só não subiu,
    refaça o Deploy dele, sem rollback. Se o código novo está ruim, volte.
 2. **Promova o SHA anterior.** Só o dono dispara: workflow *Promote to
@@ -165,7 +179,19 @@ Na janela em que API e workers estão em versões diferentes:
 ## 7. O que só o dono faz (Easypanel e GitHub)
 
 Nada disso foi feito, e nada disso é necessário para o código desta fatia ser
-revisado ou integrado: sem as variáveis, a publicação continua idêntica.
+revisado ou integrado. Sem as variáveis, **a publicação** (tags, webhooks,
+ordem, resultado do run) continua igual. **O runtime não:** ver o item 0.
+
+0. **Decisão do dono: o sinal de vida vem ligado por padrão.** Na próxima
+   promoção, todo processo de produção passa a ter uma conexão Redis a mais,
+   3 comandos a cada 30 s (SET, ZADD, ZREMRANGEBYSCORE) e, nos workers, um
+   passo novo (o primeiro) no shutdown, com teto de 3 s se o Redis estiver
+   lento. A carga é desprezível; o registro leva só modo, SHA, `host:pid:aleatório`
+   e horários, sem banco, sem segredo e sem dado pessoal. Se preferir o padrão
+   desligado, é uma mudança de uma linha (`heartbeatEnabled` passa a exigir
+   `RUNTIME_HEARTBEAT=1`), ao custo de cadastrar a variável em cada serviço
+   antes de a verificação funcionar. Enquanto isso, `RUNTIME_HEARTBEAT=0` em um
+   serviço o desliga.
 
 1. **Agora, só conferir:** o log de boot `GIT_SHA` de worker-campaigns e
    worker-distribution, e as conferências 1 a 5 da seção 4.
@@ -213,6 +239,14 @@ Do desenho (`investigacao_e_desenho.md`):
   da publicação" no painel executivo permanente (`AI_ENGINE_EXECUTIVE_STATUS.md`).
 - Lint de migração aditiva, contratos de fila e publicação em ondas
   (`DEPLOY_ORDERED`).
+- Chaves do Redis sem prefixo de ambiente: se DEV e PROD dividirem o mesmo
+  Redis, os sinais se misturam (hipótese; conferir antes de ligar o DEV).
+- Com `env=dev`, serviços opcionais no DEV somem do relatório mesmo quando
+  estão velhos.
+- Sem `expected`, a referência é a própria API: se ela estiver velha, o
+  relatório engana. O workflow sempre informa `expected`.
+- Worker de campanhas e de distribuição ainda iniciam o sinal na instalação do
+  shutdown (só o baileys espera o `startup()`).
 - Textos "reinicie" em `promote-production.yml` e `build-and-deploy.yml`
   trocados por "faça Deploy".
 - Correção do job desconhecido tratado como `execute` (decisão do dono).
@@ -238,5 +272,13 @@ Do desenho (`investigacao_e_desenho.md`):
   possível sem importar ioredis ali (o arquivo também vai para o runtime Edge);
   fica para uma próxima fatia.
 - O sinal prova que o processo está vivo e na versão X, não que consome a fila.
+- **Instância assentada:** o relatório só conta a instância com
+  `lastSeenAt − startedAt ≥ 25 s` (renovou o sinal ao menos uma vez). Um boot
+  em loop de quedas nunca chega lá e aparece como `SEM_SINAL`; réplicas além do
+  manifesto aparecem como `INSTAVEL`.
+- **Sem gatilho não espera:** o verify-fleet não segura o prazo por serviço sem
+  Deploy Hook (`SKIPPED`); relata `SEM GATILHO` com a versão que ele roda agora.
+- **worker-baileys** só inicia o sinal depois do `startup()`; boot que falha não
+  aparece como vivo.
 - A API não apaga a chave no SIGTERM: um `PARCIAL` de até 90 s é esperado; a
   verificação repete a consulta e absorve.

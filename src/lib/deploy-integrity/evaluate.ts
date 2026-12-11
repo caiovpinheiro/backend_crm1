@@ -13,8 +13,12 @@
  *   PARCIAL         instâncias vivas em SHAs diferentes (publicação parcial,
  *                   ou atualização interrompida)
  *   SEM_SINAL       serviço que deveria declarar sinal de vida e não há
- *                   nenhuma instância viva (não subiu, travou no boot, ou
- *                   roda um código antigo que ainda não declara sinal)
+ *                   nenhuma instância ASSENTADA (viva e com pelo menos uma
+ *                   renovação do sinal: não subiu, travou no boot, está em
+ *                   loop de quedas, ou roda um código antigo sem sinal)
+ *   INSTAVEL        todas as instâncias assentadas estão no SHA esperado, mas
+ *                   há mais instâncias vivas do que réplicas no manifesto
+ *                   (reinícios em sequência deixam uma chave nova a cada boot)
  *   NAO_VERIFICAVEL o manifesto marca que o serviço não declara sinal
  *
  * "SEM GATILHO" (serviço obrigatório sem Deploy Hook) não vem daqui: quem
@@ -24,9 +28,22 @@
 import type { DeployManifest, ManifestService } from "./manifest";
 import type { RuntimeInstance } from "./heartbeat";
 
-export type ServiceState = "OK" | "DIVERGENTE" | "PARCIAL" | "SEM_SINAL" | "NAO_VERIFICAVEL";
+export type ServiceState =
+  | "OK"
+  | "DIVERGENTE"
+  | "PARCIAL"
+  | "SEM_SINAL"
+  | "INSTAVEL"
+  | "NAO_VERIFICAVEL";
 
 export const DEFAULT_STALE_MS = 90_000;
+/**
+ * Só conta como "assentada" a instância que já renovou o sinal ao menos uma vez
+ * (intervalo de 30 s; 25 s dá folga ao atraso do timer). O sinal nasce no boot:
+ * sem esta regra, um processo em loop de quedas deixaria uma chave nova, com o
+ * SHA certo, a cada reinício e o relatório diria OK.
+ */
+export const MIN_SURVIVAL_MS = 25_000;
 
 export type InstanceView = {
   instanceId: string;
@@ -34,6 +51,8 @@ export type InstanceView = {
   startedAt: string;
   lastSeenAt: string;
   matchesExpected: boolean;
+  /** Já renovou o sinal ao menos uma vez (sobreviveu a `MIN_SURVIVAL_MS`). */
+  settled: boolean;
 };
 
 export type ServiceReport = {
@@ -76,6 +95,13 @@ function isLive(inst: RuntimeInstance, now: number, staleMs: number): boolean {
   return now - seen <= staleMs;
 }
 
+function hasSettled(inst: RuntimeInstance): boolean {
+  const started = Date.parse(inst.startedAt);
+  const seen = Date.parse(inst.lastSeenAt);
+  if (!Number.isFinite(started) || !Number.isFinite(seen)) return false;
+  return seen - started >= MIN_SURVIVAL_MS;
+}
+
 function view(inst: RuntimeInstance, expected: string | null): InstanceView {
   return {
     instanceId: inst.instanceId,
@@ -83,6 +109,7 @@ function view(inst: RuntimeInstance, expected: string | null): InstanceView {
     startedAt: inst.startedAt,
     lastSeenAt: inst.lastSeenAt,
     matchesExpected: shaMatches(inst.gitSha, expected),
+    settled: hasSettled(inst),
   };
 }
 
@@ -105,15 +132,25 @@ function evaluateService(
       detail: "o serviço não declara sinal de vida; confira o log de boot (GIT_SHA=)",
     };
   }
-  const instances = live.map((i) => view(i, expected));
+  const all = live.map((i) => view(i, expected));
   if (live.length === 0) {
     return {
       ...base,
       state: "SEM_SINAL",
       blocking: true,
-      instances,
+      instances: all,
       detail:
         "nenhuma instância com sinal de vida nos últimos 90 s (não subiu, travou no boot, ou roda código antigo sem sinal)",
+    };
+  }
+  const instances = all.filter((i) => i.settled);
+  if (instances.length === 0) {
+    return {
+      ...base,
+      state: "SEM_SINAL",
+      blocking: true,
+      instances: all,
+      detail: `${all.length} instância(s) subiram há pouco e nenhuma renovou o sinal (30 s): boot em andamento ou reinícios em sequência (loop de quedas)`,
     };
   }
   if (!expected) {
@@ -121,13 +158,22 @@ function evaluateService(
       ...base,
       state: "NAO_VERIFICAVEL",
       blocking: false,
-      instances,
+      instances: all,
       detail: "sem versão esperada para comparar",
     };
   }
   const matching = instances.filter((i) => i.matchesExpected);
   if (matching.length === instances.length) {
-    return { ...base, state: "OK", blocking: false, instances, detail: `${instances.length} instância(s) em ${short(expected)}` };
+    if (live.length > svc.replicas) {
+      return {
+        ...base,
+        state: "INSTAVEL",
+        blocking: true,
+        instances: all,
+        detail: `${live.length} instâncias vivas para ${svc.replicas} réplica(s) no manifesto, todas em ${short(expected)}: reinícios em sequência (loop de quedas) ou atualização ainda em curso`,
+      };
+    }
+    return { ...base, state: "OK", blocking: false, instances: all, detail: `${instances.length} instância(s) em ${short(expected)}` };
   }
   if (matching.length === 0) {
     const seen = [...new Set(instances.map((i) => short(i.gitSha)))].join(", ");
@@ -135,7 +181,7 @@ function evaluateService(
       ...base,
       state: "DIVERGENTE",
       blocking: true,
-      instances,
+      instances: all,
       detail: `rodando ${seen}; esperado ${short(expected)} (código desatualizado)`,
     };
   }
@@ -143,7 +189,7 @@ function evaluateService(
     ...base,
     state: "PARCIAL",
     blocking: true,
-    instances,
+    instances: all,
     detail: `${matching.length} de ${instances.length} instâncias em ${short(expected)}; as demais em outro SHA (publicação parcial)`,
   };
 }

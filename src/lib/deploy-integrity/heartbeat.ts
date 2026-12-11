@@ -229,8 +229,8 @@ export async function stopRuntimeHeartbeat(): Promise<void> {
   if (!s) return;
   if (s.timer) clearInterval(s.timer);
   try {
-    await s.redis.del(s.key);
-    await s.redis.zrem(HEARTBEAT_INDEX_KEY, s.key);
+    // Em paralelo: com Redis lento o passo leva no máximo um timeout (3 s), não dois.
+    await Promise.all([s.redis.del(s.key), s.redis.zrem(HEARTBEAT_INDEX_KEY, s.key)]);
   } catch {
     // a chave expira em 90 s de qualquer forma.
   }

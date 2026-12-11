@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { drainInFlightTurns } from "@/services/ai/turn-manager";
 import { startAiTurnSweeper, stopAiTurnSweeper } from "@/services/ai/turn-sweeper";
 import { startListenSweeper, stopListenSweeper } from "@/services/ai-v2/listen";
+import { startRuntimeHeartbeat } from "@/lib/deploy-integrity/heartbeat";
 import { installGracefulShutdown } from "@/workers/graceful-shutdown";
 import IORedis from "ioredis";
 
@@ -32,6 +33,7 @@ async function startup() {
   startListenSweeper();
   await manager.startAll();
   log.info("[baileys-worker] Pronto — aguardando mensagens e comandos");
+  startRuntimeHeartbeat();
 }
 
 // SIGTERM com teto de 25 s (antes: sem teto, e um passo que lançasse
@@ -40,6 +42,8 @@ async function startup() {
 installGracefulShutdown({
   name: "worker-baileys",
   log,
+  // O sinal de versão só começa depois do startup(): boot que falha não conta.
+  deferHeartbeat: true,
   steps: [
     {
       name: "sweepers",
