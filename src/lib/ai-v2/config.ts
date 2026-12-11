@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { ACADEMIC_PROFILE, MISSION_BLOCK_IDS, PROFILE_GUIDE_MAX, PROFILE_ID_PATTERN, PROFILE_LABEL_MAX, RETENTION_PROFILE, isBuiltinProfileId, type V2ProfilePreset } from "./profile-presets";
+import { ACADEMIC_PROFILE, MISSION_BLOCK_IDS, VOICE_IDENTITY_MAX_CHARS, PROFILE_GUIDE_MAX, PROFILE_ID_PATTERN, PROFILE_LABEL_MAX, RETENTION_PROFILE, isBuiltinProfileId, type V2ProfilePreset } from "./profile-presets";
 import { V2_MODELS } from "./models";
 import { SYSTEM_MESSAGE_KEYS } from "./system-messages";
 import { MESSAGE_MODEL_MODES } from "./message-model-mode";
@@ -772,7 +772,7 @@ export const v2AgentConfigSchema = z.object({
       // Roteiro de áudio no jeito da missão (ausente = como antes).
       scriptStyle: z.enum(["mission"]).optional().catch(undefined),
       // Frase de identificação do 1º áudio com scriptStyle=mission, se o roteiro não trouxer.
-      identityText: optionalText,
+      identityText: z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.string().max(VOICE_IDENTITY_MAX_CHARS).optional()),
       speechFrom: z.enum(["model", "rewrite"]).optional().default("model").catch("model"),
       maxChars: z.number().int().min(80).max(1200).optional().default(450).catch(450),
       maxPerConversation: z.number().int().min(1).max(30).optional().default(4).catch(4),

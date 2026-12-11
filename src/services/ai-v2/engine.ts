@@ -24,7 +24,7 @@ import { detectV2MediaKinds, evaluateV2Media } from "./media";
 import { enrichTurnWithMedia } from "./media-turn";
 import { CLIENT_AUDIO_MARK } from "./media-understanding";
 import { startOfPeriod } from "./cost-guard";
-import { applyVoiceConsent, decideVoice, deliverVoiceReply, speechMatchesReply, stripAudioTags, withVoiceIdentity, traceVoiceSkipped, tryGetAgentVoiceKey, spokenVersion, voiceCharsSince, voiceCompanionLine, voiceConfigured, voicePromptSection, voiceScriptLines, VOICE_UNCERTAIN_FINAL_MS, type VoicePreSendCheck } from "./voice";
+import { applyVoiceConsent, decideVoice, deliverVoiceReply, speechMatchesReply, stripAudioTags, traceVoiceSkipped, tryGetAgentVoiceKey, spokenVersion, voiceCharsSince, voiceCompanionLine, voiceConfigured, voicePromptSection, voiceScriptLines, VOICE_UNCERTAIN_FINAL_MS, type VoicePreSendCheck } from "./voice";
 import { isMediaPlaceholderText } from "@/lib/ai-agents/media-placeholder";
 import { clientWordsOnly, getMediaTexts, isBareFileName, mediaTextLine, neutralizeMediaMarks, understoodKindOf } from "./media-understanding";
 import { callV2LLM } from "./llm";
@@ -3286,9 +3286,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     }
     // Identificação do 1º áudio (só com scriptStyle=mission): conferida em código, não só pedida ao modelo.
     if (decision.action === "speak") {
-      const withId = withVoiceIdentity(config, counters, decision);
-      if (withId.plain !== decision.plain) {
-        decision = { action: "speak", ...withId };
+      if (decision.identityAdded) {
         traceStep("voz", "O 1º áudio não se identificava como assistente virtual → a frase de identificação entrou na frente");
       }
     }

@@ -16,7 +16,7 @@ import { decryptSecret, encryptSecret } from "@/lib/secret-crypto";
 import type { V2Counters } from "./limits";
 import { VOICE_UNCERTAIN_CANCEL_MS, VOICE_UNCERTAIN_FINAL_MS, type VoiceDeliveryState, type VoicePreSendCheck, type VoiceSupersedeReason } from "./voice-delivery-state";
 import { traceStep } from "./trace";
-import { VOICE_IDENTITY_DEFAULT, VOICE_SCRIPT_IDENTITY_LINE, VOICE_SCRIPT_LINES, VOICE_SCRIPT_NO_WRITTEN_LINE, VOICE_SCRIPT_WRITTEN_LINE } from "@/lib/ai-v2/profile-presets";
+import { VOICE_IDENTITY_DEFAULT, VOICE_IDENTITY_MAX_CHARS, VOICE_SCRIPT_IDENTITY_LINE, VOICE_SCRIPT_LINES, VOICE_SCRIPT_WRITTEN_LINE } from "@/lib/ai-v2/profile-presets";
 import { VoiceProviderError, voiceModelInfo, voiceProviderFor } from "./voice-provider";
 import { generateWithTools } from "@/services/ai/provider";
 import { v2FastAuxModel } from "@/lib/ai-v2/models";
@@ -119,7 +119,9 @@ export function voiceCompanionText(config: V2AgentConfig, replyText: string): st
  * ou link; "off" nunca — o áudio vai sozinho, como numa conversa entre pessoas.
  */
 export function voiceCompanionLine(config: V2AgentConfig, replyText: string): string | null {
-  const mode = config.voice?.companionLine ?? "always";
+  const configured = config.voice?.companionLine ?? "always";
+  // No jeito da missão link, data e valor não são falados: "off" não pode deixá-los sem nenhum registro escrito, então vira "data".
+  const mode = configured === "off" && config.voice?.scriptStyle === "mission" ? "data" : configured;
   if (mode === "off") return null;
   if (mode === "data" && writtenData(stripAudioTags(replyText)).length === 0) return null;
   return voiceCompanionText(config, replyText);
@@ -147,7 +149,7 @@ export type VoiceDecision =
   /** Pergunta a permissão no lugar da resposta; o áudio fica para depois do "sim". */
   | { action: "ask"; question: string }
   /** `spoken` vai ao provedor (com marcações, se o modelo aceita); `plain` é o mesmo texto sem elas. */
-  | { action: "speak"; spoken: string; plain: string };
+  | { action: "speak"; spoken: string; plain: string; /** A frase de identificação do 1º áudio foi acrescentada. */ identityAdded?: boolean };
 
 /** Configuração pronta para falar: ligada e com voz escolhida. */
 export function voiceConfigured(config: V2AgentConfig): boolean {
@@ -190,8 +192,14 @@ export function decideVoice(args: {
   if (args.hasOptions) return { action: "none", reason: "a resposta vai com botões" };
   const source = args.speech?.trim() || args.replyText;
   // Limites e custo contam o que é dito, sem as marcações de interpretação.
-  const plain = speakableText(stripAudioTags(source));
-  const spoken = voiceModelInfo(v.model).audioTags ? speakableText(source) : plain;
+  const base = {
+    plain: speakableText(stripAudioTags(source)),
+    spoken: voiceModelInfo(v.model).audioTags ? speakableText(source) : speakableText(stripAudioTags(source)),
+  };
+  // Identificação do 1º áudio entra antes dos limites: conta nos caracteres do teto por áudio e do teto diário.
+  const withId = withVoiceIdentity(args.config, args.counters, base);
+  const identityAdded = withId.plain !== base.plain;
+  const { plain, spoken } = withId;
   if (plain.length < VOICE_MIN_CHARS) return { action: "none", reason: "resposta curta demais para áudio" };
   if (plain.length > v.maxChars) return { action: "none", reason: `passa do limite de ${v.maxChars} caracteres falados` };
   if ((args.counters.voiceCount ?? 0) >= v.maxPerConversation) return { action: "none", reason: `teto de ${v.maxPerConversation} áudio(s) por conversa` };
@@ -200,7 +208,7 @@ export function decideVoice(args: {
     if (args.counters.voiceAsked) return { action: "none", reason: "permissão já pedida e ainda sem resposta" };
     return { action: "ask", question: v.permissionQuestion?.trim() || VOICE_PERMISSION_QUESTION_DEFAULT };
   }
-  return { action: "speak", spoken, plain };
+  return { action: "speak", spoken, plain, ...(identityAdded ? { identityAdded: true } : {}) };
 }
 
 /**
@@ -218,9 +226,8 @@ export function applyVoiceConsent(counters: V2Counters, answer: boolean | null |
  */
 export function voiceScriptLines(v: Pick<NonNullable<V2AgentConfig["voice"]>, "scriptStyle" | "companionLine">, counters: Pick<V2Counters, "voiceCount">): string[] {
   if (v.scriptStyle !== "mission") return [];
-  // Só promete "mandei por escrito" quando a linha escrita realmente vai junto.
-  const written = v.companionLine === "off" ? VOICE_SCRIPT_NO_WRITTEN_LINE : VOICE_SCRIPT_WRITTEN_LINE;
-  return [...VOICE_SCRIPT_LINES, written, ...((counters.voiceCount ?? 0) === 0 ? [VOICE_SCRIPT_IDENTITY_LINE] : [])];
+  // Na missão a linha escrita sempre acompanha link, data e valor (ver voiceCompanionLine), mesmo com companionLine "off".
+  return [...VOICE_SCRIPT_LINES, VOICE_SCRIPT_WRITTEN_LINE, ...((counters.voiceCount ?? 0) === 0 ? [VOICE_SCRIPT_IDENTITY_LINE] : [])];
 }
 
 const IDENTITY_RE = /assistente\s+(virtual|digital)|intelig[eê]ncia\s+artificial/i;
@@ -239,7 +246,7 @@ export function withVoiceIdentity(
   const v = config.voice;
   if (!v || v.scriptStyle !== "mission" || (counters.voiceCount ?? 0) > 0) return speak;
   if (IDENTITY_RE.test(speak.plain)) return speak;
-  const line = v.identityText?.trim() || VOICE_IDENTITY_DEFAULT;
+  const line = v.identityText?.trim().slice(0, VOICE_IDENTITY_MAX_CHARS) || VOICE_IDENTITY_DEFAULT;
   return { spoken: `${line} ${speak.spoken}`, plain: `${line} ${speak.plain}` };
 }
 

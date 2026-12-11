@@ -166,8 +166,8 @@ export const VOICE_SCRIPT_LINES: readonly string[] = [
 ];
 /** Com a linha escrita junto do áudio: o que não se fala vai por escrito. */
 export const VOICE_SCRIPT_WRITTEN_LINE = "Link, data, horário e valor ficam por escrito, e o sistema manda a linha escrita junto: no áudio, diga só que mandou por escrito.";
-/** Sem linha escrita (`companionLine` = "off"): nada vai por escrito, então o áudio não promete isso. */
-export const VOICE_SCRIPT_NO_WRITTEN_LINE = "Nada vai por escrito junto deste áudio: não diga link, data, horário nem valor e não diga que mandou nada por escrito; fale só o que não depende deles.";
 export const VOICE_SCRIPT_IDENTITY_LINE = "Neste áudio, diga logo no começo que você é o assistente virtual da empresa. O sistema confere e, se faltar, acrescenta a identificação antes de enviar.";
 /** Frase de identificação do primeiro áudio quando o roteiro não a traz (configurável em `voice.identityText`). */
+/** Tamanho máximo da frase de identificação (a config recusa mais que isso). */
+export const VOICE_IDENTITY_MAX_CHARS = 120;
 export const VOICE_IDENTITY_DEFAULT = "Oi, aqui é o assistente virtual.";

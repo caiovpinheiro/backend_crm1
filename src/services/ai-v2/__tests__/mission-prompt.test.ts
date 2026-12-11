@@ -52,11 +52,11 @@ vi.mock("../tools", () => ({
   knowledgeChunksContaining: vi.fn(async () => []),
 }));
 
-import { voicePromptSection, voiceScriptLines, speechMatchesReply, writtenData, stripAudioTags, withVoiceIdentity, voiceCompanionLine, spokenVersion } from "../voice";
+import { voicePromptSection, voiceScriptLines, speechMatchesReply, writtenData, stripAudioTags, withVoiceIdentity, decideVoice, voiceCompanionLine, spokenVersion } from "../voice";
 import { defaultV2Counters } from "../limits";
 import { RETENTION_PROFILE } from "@/lib/ai-v2/profile-presets";
 import { elevenLabsProvider } from "../voice-provider";
-import { normalizeV2Config } from "@/lib/ai-v2/config";
+import { normalizeV2Config, v2AgentConfigSchema } from "@/lib/ai-v2/config";
 
 function baseConfig(overrides: Partial<V2AgentConfig> = {}): V2AgentConfig {
   return {
@@ -271,17 +271,35 @@ describe("roteiro de voz da missão", () => {
     expect(sysBase).toContain("exatamente os mesmos fatos, números");
   });
 
-  it("companionLine=off: o roteiro não promete 'mandei por escrito' e nada vai por escrito", () => {
+  it("missão com companionLine=off: link, data e valor ainda vão por escrito; sem esses dados, nada", () => {
     const cfg = voiceConfig({ scriptStyle: "mission", companionLine: "off" });
-    expect(voiceCompanionLine(cfg, "Fecha em 15/12 às 18h.")).toBeNull();
-    const lines = voiceScriptLines(cfg.voice!, { voiceCount: 1 }).join("\n");
-    expect(lines).not.toContain("diga só que mandou por escrito");
-    expect(lines).toContain("não diga que mandou nada por escrito");
-    expect(section(cfg, 1)).not.toContain("diga só que mandou por escrito");
-    // com a linha escrita junto, a promessa é verdadeira
-    const on = voiceConfig({ scriptStyle: "mission", companionLine: "always" });
-    expect(voiceCompanionLine(on, "Fecha em 15/12.")).not.toBeNull();
-    expect(voiceScriptLines(on.voice!, { voiceCount: 1 }).join("\n")).toContain("diga só que mandou por escrito");
+    expect(voiceCompanionLine(cfg, "Fecha em 15/12 às 18h.")).not.toBeNull();
+    expect(voiceCompanionLine(cfg, "Fecha em 15/12 às 18h.")).toContain("15/12");
+    expect(voiceCompanionLine(cfg, "Pode me chamar quando quiser.")).toBeNull();
+    expect(voiceScriptLines(cfg.voice!, { voiceCount: 1 }).join("\n")).toContain("diga só que mandou por escrito");
+    // fora da missão, "off" continua sem nada por escrito
+    expect(voiceCompanionLine(voiceConfig({ companionLine: "off" }), "Fecha em 15/12.")).toBeNull();
+  });
+
+  it("identificação entra antes dos limites: conta no teto por áudio e no teto diário", () => {
+    const base = { counters: { voiceCount: 0, voiceConsent: "granted" } as never, modelWantsVoice: true, clientAudioThisTurn: false, autonomous: true, hasKey: true, hasOptions: false, charsToday: 0 };
+    const cfg = voiceConfig({ scriptStyle: "mission", maxChars: 80, dailyCharCap: 0 });
+    const reply = "Vi que sua prova está liberada para você fazer hoje mesmo, ok?"; // 62 caracteres
+    const semId = decideVoice({ ...base, config: voiceConfig({ maxChars: 80 }), replyText: reply });
+    expect(semId.action).toBe("speak");
+    const comId = decideVoice({ ...base, config: cfg, replyText: reply });
+    expect(comId.action).toBe("none"); // 62 + frase padrão passa de 80
+    const cap = voiceConfig({ scriptStyle: "mission", dailyCharCap: 70 });
+    expect(decideVoice({ ...base, config: cap, replyText: reply, charsToday: 0 }).action).toBe("none");
+    const ok = decideVoice({ ...base, config: voiceConfig({ scriptStyle: "mission" }), replyText: reply });
+    expect(ok).toMatchObject({ action: "speak", identityAdded: true });
+    expect((ok as { plain: string }).plain.startsWith("Oi, aqui é")).toBe(true);
+  });
+
+  it("identityText tem tamanho máximo na config", () => {
+    const base = { name: "A", tone: "t", voice: { enabled: true, voiceId: "voz-1", mode: "agent", scriptStyle: "mission" } };
+    expect(v2AgentConfigSchema.safeParse({ ...base, voice: { ...base.voice, identityText: "x".repeat(121) } }).success).toBe(false);
+    expect(v2AgentConfigSchema.safeParse({ ...base, voice: { ...base.voice, identityText: "x".repeat(120) } }).success).toBe(true);
   });
 
   it("1º áudio: a identificação é conferida em código (frase configurável), só uma vez", () => {
