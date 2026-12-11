@@ -19,6 +19,9 @@ export interface HistoryOriginRow {
   direction: string;
   authorType: string;
   aiAgentUserId?: string | null;
+  /** Não decide a origem; aceito para a linha real do banco passar inteira. */
+  templateConfigId?: string | null;
+  senderName?: string | null;
 }
 
 /**

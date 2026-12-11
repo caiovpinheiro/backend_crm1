@@ -26,7 +26,8 @@ describe("origem das mensagens do histórico", () => {
   });
 
   it("disparo de campanha (modelo, sem agente de IA, com ou sem config) é sistema", () => {
-    const real = { direction: "out", authorType: "bot", aiAgentUserId: null, messageType: "template", templateConfigId: null, senderName: "Campanha: x" };
+    // Linha real: bot, sem agente de IA. Com ou sem templateConfigId no banco, o resultado é o mesmo.
+    const real = { direction: "out", authorType: "bot", aiAgentUserId: null, templateConfigId: null, senderName: "Campanha: x" };
     expect(historyOriginOf(real)).toBe("system");
     expect(historyOriginOf({ ...real, templateConfigId: "t1" })).toBe("system");
   });
