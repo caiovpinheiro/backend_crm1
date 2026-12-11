@@ -16,18 +16,25 @@ const m = vi.hoisted(() => ({
   getContactChannelSession: vi.fn(),
   pick: vi.fn(),
   resolveDefault: vi.fn(),
+  viaToken: false,
 }));
 
 vi.mock("@/lib/api-auth", () => ({
   authenticateApiRequest: async () => ({
     ok: true,
-    viaToken: false,
+    viaToken: m.viaToken,
     user: { id: "u1", name: "U", email: "u@x", role: "ADMIN", organizationId: "o1", isSuperAdmin: false },
   }),
   runWithApiUserContext: async (_u: unknown, fn: () => unknown) => fn(),
 }));
 vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: async () => ({ ok: true }),
+}));
+vi.mock("@/lib/prisma-base", async () => ({
+  prismaBase: {
+    contactProactiveOptOut: (await import("@/test-setup/contact-optout-fake")).installOptOutFake(),
+    organizationSetting: { findFirst: vi.fn(async () => null) },
+  },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: m.prisma }));
 vi.mock("@/lib/deal-send-conversation", () => ({
@@ -49,6 +56,7 @@ vi.mock("@/services/outbound-messaging", () => ({
 }));
 
 import { POST } from "../route";
+import { getOptOutFake, resetOptOutFake } from "@/test-setup/contact-optout-fake";
 
 const ctx = { params: Promise.resolve({ id: "d1" }) };
 const req = (body: unknown) =>
@@ -73,6 +81,8 @@ const rendered = (over: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.viaToken = false;
+  resetOptOutFake();
   m.prisma.deal.findUnique.mockResolvedValue({ id: "d1", contactId: "ct1" });
   m.prisma.dealProduct.findFirst.mockResolvedValue({ id: "dp1" });
   m.prisma.conversation.findMany.mockResolvedValue([]);
@@ -274,5 +284,55 @@ describe("POST /api/deals/:id/product-message", () => {
     expect(res.status).toBe(400);
     expect((await res.json()).code).toBe("BODY_TOO_LONG");
     expect(m.send).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/deals/:id/product-message — opt-out gravado no contato (token)", () => {
+  const record = (org = "o1") =>
+    getOptOutFake().rows.push({
+      id: "oo-1", organizationId: org, contactId: "ct1", active: true, optedOutAt: new Date("2026-12-01T00:00:00Z"),
+      source: "human", channel: null, originConversationId: null, actorUserId: null, aiAgentId: null, automationId: null,
+      revokedAt: null, revokedSource: null, revokedByUserId: null,
+    });
+
+  it("token, contato bloqueado: 409 CONTACT_OPTED_OUT e nada enviado nem aberto", async () => {
+    m.viaToken = true;
+    record();
+    const res = await POST(req({ productId: "p1" }), ctx);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "CONTACT_OPTED_OUT" });
+    expect(m.send).not.toHaveBeenCalled();
+    expect(m.ensure).not.toHaveBeenCalled();
+  });
+
+  it("token, falha ao ler o registro: 423 (retém), como o kill switch", async () => {
+    m.viaToken = true;
+    record();
+    getOptOutFake().state.failReads = true;
+    const res = await POST(req({ productId: "p1" }), ctx);
+    expect(res.status).toBe(423);
+    expect(m.send).not.toHaveBeenCalled();
+  });
+
+  it("token, contato sem registro ou bloqueado em outra organização: envia", async () => {
+    m.viaToken = true;
+    expect((await POST(req({ productId: "p1" }), ctx)).status).toBe(200);
+    record("o-outra");
+    expect((await POST(req({ productId: "p1" }), ctx)).status).toBe(200);
+  });
+
+  it("sessão humana (sem token): não consulta o bloqueio e envia", async () => {
+    record();
+    const res = await POST(req({ productId: "p1" }), ctx);
+    expect(res.status).toBe(200);
+    expect(getOptOutFake().state.reads).toBe(0);
+  });
+
+  it("token, prévia: não é envio e não é barrada", async () => {
+    m.viaToken = true;
+    record();
+    const res = await POST(req({ productId: "p1", preview: true }), ctx);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ preview: true });
   });
 });
