@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS "contact_proactive_optouts" (
   "optedOutAt" TIMESTAMP(3) NOT NULL,
   "source" TEXT NOT NULL,
   "channel" TEXT,
-  "conversationId" TEXT,
+  "originConversationId" TEXT,
   "actorUserId" TEXT,
   "aiAgentId" TEXT,
   "automationId" TEXT,

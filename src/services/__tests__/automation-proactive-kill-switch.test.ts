@@ -281,7 +281,7 @@ describe("automação — opt-out gravado no contato", () => {
   const optOut = (org = "org-1", contact = "ct-1") =>
     getOptOutFake().rows.push({
       id: "oo-1", organizationId: org, contactId: contact, active: true, optedOutAt: new Date("2026-12-01T00:00:00Z"),
-      source: "ai", channel: "whatsapp", conversationId: null, actorUserId: null, aiAgentId: null, automationId: null,
+      source: "ai", channel: "whatsapp", originConversationId: null, actorUserId: null, aiAgentId: null, automationId: null,
       revokedAt: null, revokedSource: null, revokedByUserId: null,
     });
 

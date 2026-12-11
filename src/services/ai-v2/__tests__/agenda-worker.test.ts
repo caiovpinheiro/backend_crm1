@@ -554,7 +554,7 @@ describe("worker da agenda — opt-out gravado no contato", () => {
   const record = (org = "org-1", at = new Date(NOW.getTime() - 48 * HOUR)) =>
     getOptOutFake().rows.push({
       id: "oo-1", organizationId: org, contactId: "ct-1", active: true, optedOutAt: at,
-      source: "ai", channel: "whatsapp", conversationId: null, actorUserId: null, aiAgentId: null, automationId: null,
+      source: "ai", channel: "whatsapp", originConversationId: null, actorUserId: null, aiAgentId: null, automationId: null,
       revokedAt: null, revokedSource: null, revokedByUserId: null,
     });
 

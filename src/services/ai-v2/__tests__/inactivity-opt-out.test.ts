@@ -97,7 +97,7 @@ describe("inatividade v2 × pedido para parar", () => {
     const record = (org = "org-1") =>
       getOptOutFake().rows.push({
         id: "oo-1", organizationId: org, contactId: "ct-1", active: true, optedOutAt: new Date("2026-03-01T00:00:00Z"),
-        source: "human", channel: "whatsapp", conversationId: null, actorUserId: null, aiAgentId: null, automationId: null,
+        source: "human", channel: "whatsapp", originConversationId: null, actorUserId: null, aiAgentId: null, automationId: null,
         revokedAt: null, revokedSource: null, revokedByUserId: null,
       });
     const normal = (over: Record<string, unknown> = {}) =>

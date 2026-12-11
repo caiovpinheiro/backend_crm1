@@ -12,7 +12,7 @@ export type OptOutRow = {
   optedOutAt: Date;
   source: string;
   channel: string | null;
-  conversationId: string | null;
+  originConversationId: string | null;
   actorUserId: string | null;
   aiAgentId: string | null;
   automationId: string | null;

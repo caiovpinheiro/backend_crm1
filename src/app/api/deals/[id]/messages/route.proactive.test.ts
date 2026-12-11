@@ -113,7 +113,7 @@ describe("POST /api/deals/:id/messages — opt-out gravado no contato", () => {
   const record = (org = "org-1") =>
     getOptOutFake().rows.push({
       id: "oo-1", organizationId: org, contactId: "ct-1", active: true, optedOutAt: new Date("2026-12-01T00:00:00Z"),
-      source: "human", channel: null, conversationId: null, actorUserId: null, aiAgentId: null, automationId: null,
+      source: "human", channel: null, originConversationId: null, actorUserId: null, aiAgentId: null, automationId: null,
       revokedAt: null, revokedSource: null, revokedByUserId: null,
     });
 

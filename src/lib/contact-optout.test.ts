@@ -174,7 +174,7 @@ describe("captura pela IA no encerramento do turno", () => {
     h.config = JSON.stringify({ captureFromAi: true });
     expect(await turn("para de mandar mensagem")).toBe(true);
     expect(h.fake!.rows).toHaveLength(1);
-    expect(h.fake!.rows[0]).toMatchObject({ source: "ai", channel: "whatsapp", conversationId: "cv-1", aiAgentId: "ag-1" });
+    expect(h.fake!.rows[0]).toMatchObject({ source: "ai", channel: "whatsapp", originConversationId: "cv-1", aiAgentId: "ag-1" });
     expect(JSON.stringify(h.fake!.rows)).not.toMatch(/mensagem/);
   });
 

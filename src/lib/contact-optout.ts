@@ -176,7 +176,7 @@ export async function recordContactOptOut(input: RecordContactOptOutInput): Prom
     optedOutAt: eventAt,
     source: input.source,
     channel: input.channel ?? null,
-    conversationId: input.conversationId ?? null,
+    originConversationId: input.conversationId ?? null,
     actorUserId: input.actorUserId ?? null,
     aiAgentId: input.aiAgentId ?? null,
     automationId: input.automationId ?? null,

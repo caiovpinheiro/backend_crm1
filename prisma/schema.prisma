@@ -7834,8 +7834,8 @@ model ContactProactiveOptOut {
   source          String
   /// whatsapp | instagram | messenger | webchat | email | other.
   channel         String?
-  /// Só id, sem FK.
-  conversationId  String?
+  /// Só id, sem FK (nome fora das colunas-chave do registro de privacidade).
+  originConversationId String?
   actorUserId     String?
   aiAgentId       String?
   automationId    String?

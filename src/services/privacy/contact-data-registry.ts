@@ -178,7 +178,7 @@ export const CONTACT_DATA_REGISTRY: readonly RegistryEntry[] = [
     table: "contact_proactive_optouts",
     origin: "prisma",
     category: "com_fk",
-    keys: { contactId: "cascade", conversationId: "sem_fk" },
+    keys: { contactId: "cascade" },
     dataClass: "operacional",
     deletion: "cascata",
     retention: null,
