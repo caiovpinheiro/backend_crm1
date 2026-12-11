@@ -226,6 +226,7 @@
     "src/services/__tests__/automation-deal-products.test.ts",
     "src/services/__tests__/automation-keep-running-on-agent-reply.test.ts",
     "src/services/__tests__/automation-move-stage-realtime.test.ts",
+    "src/services/__tests__/automation-no-org-channel.test.ts",
     "src/services/__tests__/automation-precedence-fire-trigger.test.ts",
     "src/services/__tests__/automation-template-url-button.test.ts",
     "src/services/__tests__/automation-transfer-ai-agent.test.ts",
@@ -7950,6 +7951,7 @@
     "decisao"
    ],
    "testes": [
+    "src/app/api/conversations/[id]/attachments/route.test.ts",
     "src/lib/mcp/tools-conversations.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -7964,7 +7966,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/mcp/tools-conversations.test.ts, src/services/__tests__/automation-branch-routing.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/[id]/attachments/route.test.ts, src/lib/mcp/tools-conversations.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -8119,6 +8121,7 @@
     "decisao"
    ],
    "testes": [
+    "src/app/api/conversations/[id]/attachments/route.test.ts",
     "src/app/api/deals/[id]/product-message/__tests__/route.test.ts",
     "src/lib/outbound-guard.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
@@ -8133,7 +8136,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/product-message/__tests__/route.test.ts, src/lib/outbound-guard.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/[id]/attachments/route.test.ts, src/app/api/deals/[id]/product-message/__tests__/route.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -11887,6 +11890,7 @@
     "src/lib/docker-entrypoint.test.ts",
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
     "src/lib/meta-webhook/__tests__/stale-paused-wait-inbound.test.ts",
+    "src/lib/meta-whatsapp/__tests__/client-env-fallback.test.ts",
     "src/lib/meta-whatsapp/template-header-media-original.test.ts",
     "src/lib/restore-attendance.test.ts",
     "src/lib/webchat/__tests__/config.test.ts",
@@ -11894,6 +11898,7 @@
     "src/services/__tests__/automation-branch-routing.test.ts",
     "src/services/__tests__/automation-context-silent-release.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
+    "src/services/__tests__/automation-no-org-channel.test.ts",
     "src/services/__tests__/board-column-pages.test.ts",
     "src/services/__tests__/board-single-query.test.ts",
     "src/services/__tests__/contacts-create-phone.test.ts",
@@ -12085,6 +12090,7 @@
     "src/lib/__tests__/auth-helpers.test.ts",
     "src/lib/__tests__/conversation-last-message.test.ts",
     "src/lib/__tests__/outbound-status-signal.test.ts",
+    "src/lib/__tests__/send-whatsapp-no-org-channel.test.ts",
     "src/lib/auth.idle-timeout.test.ts",
     "src/lib/auth/revoked-session.test.ts",
     "src/lib/authz/__tests__/authz-core.test.ts",
@@ -12243,6 +12249,7 @@
     "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/app/api/channels/[id]/webchat-secrets/__tests__/route.test.ts",
     "src/app/api/conversations/[id]/actions/route.assign-events.test.ts",
+    "src/app/api/conversations/[id]/attachments/route.test.ts",
     "src/app/api/deals/[id]/product-message/__tests__/route.test.ts",
     "src/app/api/deals/bulk/route.move-board.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
@@ -12253,6 +12260,8 @@
     "src/app/api/users/[id]/sessions/revoke/route.test.ts",
     "src/app/api/webhooks/stripe/__tests__/route.effects-matrix.integration.test.ts",
     "src/app/api/webhooks/stripe/__tests__/route.integration.test.ts",
+    "src/lib/__tests__/outbound-no-channel.test.ts",
+    "src/lib/__tests__/send-whatsapp-no-org-channel.test.ts",
     "src/lib/auth/session-renewal.test.ts",
     "src/lib/outbound-guard.test.ts",
     "src/lib/proactive-send-queue.test.ts",
@@ -12610,6 +12619,7 @@
     "src/app/api/scheduled-messages/route.cache.test.ts",
     "src/app/api/sse/messages/route.test.ts",
     "src/app/api/whatsapp-groups/[id]/messages/__tests__/route.test.ts",
+    "src/lib/__tests__/send-whatsapp-no-org-channel.test.ts",
     "src/lib/cache/message-versions.test.ts",
     "src/lib/mcp/mcp-conversations.integration.test.ts",
     "src/lib/mcp/mcp.integration.test.ts",

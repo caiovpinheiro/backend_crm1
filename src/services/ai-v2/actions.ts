@@ -3,6 +3,7 @@
  * Nenhum domínio de cliente.
  */
 
+import { recordNoOrgChannel } from "@/lib/outbound-no-channel";
 import { sendFlowWithWabaFallback } from "@/lib/meta-whatsapp/resolve-flow-for-waba";
 import { toWhatsAppText } from "./reply-format";
 import { touchConversationLastMessageAt } from "@/lib/conversation-last-message";
@@ -686,7 +687,10 @@ async function executeSendWhatsappFlowScoped(action: V2Action, ctx: V2ActionCont
 
     const channelConfig = (conv.channelRef?.config as Record<string, unknown> | null) ?? {};
     const metaClient = metaClientFromConfig(channelConfig);
-    if (!metaClient.configured) return { action, ok: false, error: "Meta channel not configured" };
+    if (!metaClient.configured) {
+      await recordNoOrgChannel({ organizationId: ctx.organizationId, source: "ai_v2_flow" });
+      return { action, ok: false, error: "no_org_channel: Meta channel not configured" };
+    }
 
     const target = await getContactWhatsAppTargets(ctx.contactId);
     if (!target) return { action, ok: false, error: "Contact without phone" };
@@ -919,7 +923,10 @@ async function sendV2WhatsappTemplateScoped(
     if (!conv) return { ok: false, error: "Conversation not found" };
     const channelConfig = (conv.channelRef?.config as Record<string, unknown> | null) ?? {};
     const metaClient = metaClientFromConfig(channelConfig);
-    if (!metaClient.configured) return { ok: false, error: "Meta channel not configured" };
+    if (!metaClient.configured) {
+      await recordNoOrgChannel({ source: "ai_v2_template" });
+      return { ok: false, error: "no_org_channel: Meta channel not configured" };
+    }
 
     const contact = await prisma.contact.findUnique({ where: { id: ctx.contactId }, select: { phone: true } });
     if (!contact?.phone) return { ok: false, error: "Contact without phone" };

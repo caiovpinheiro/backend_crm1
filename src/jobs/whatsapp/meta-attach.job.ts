@@ -8,6 +8,8 @@
  * Também é o fallback síncrono quando Redis está indisponível — o
  * caller (rota de attachments) já está em RequestContext.
  */
+import { looksLikeWebchatChannelConfig } from "@/lib/webchat/outbound-guard";
+import { recordNoOrgChannel } from "@/lib/outbound-no-channel";
 import {
   guessInputExt,
   metaCloudAudioUploadBlocked,
@@ -377,9 +379,16 @@ export async function processMetaAttach(
   const recipient = msg.conversation.contact?.whatsappBsuid?.trim() || undefined;
 
   if (!metaClient.configured) {
+    if (!looksLikeWebchatChannelConfig(config)) {
+      await recordNoOrgChannel({
+        organizationId: payload.organizationId,
+        source: "meta_attach_job",
+        entityId: msg.id,
+      });
+    }
     return markFailed(
       payload,
-      `Meta API nao configurada para o canal (channel=${channel?.id ?? "ENV"})`,
+      `no_org_channel: Meta API nao configurada para o canal (channel=${channel?.id ?? "sem canal"})`,
       { messageType: sendAsVoice ? "ptt" : mediaType, audioDelivery },
     );
   }

@@ -4,6 +4,7 @@
  * registro da mensagem e eventos da conversa. Usado pelo motor v2.
  */
 
+import { recordNoOrgChannel } from "@/lib/outbound-no-channel";
 import type { AIAgentAutonomy } from "@prisma/client";
 
 import { computeTypingDelayMs, typingDelayWithinBudget } from "@/lib/typing-delay";
@@ -361,6 +362,10 @@ export async function sendAgentMessage(args: {
     | undefined;
   const metaClient = metaClientFromConfig(channelConfig);
 
+  if (args.autonomyMode === "AUTONOMOUS" && isMeta && !metaClient.configured) {
+    // Sem canal da org: não envia pelo número do ambiente (vira rascunho).
+    await recordNoOrgChannel({ source: "ai_send_message", entityId: args.conversationId });
+  }
   if (args.autonomyMode === "AUTONOMOUS" && isMeta && metaClient.configured) {
     const contact = await prisma.contact.findUnique({
       where: { id: args.contactId },
