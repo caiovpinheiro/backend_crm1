@@ -257,7 +257,7 @@ describe("automação — backoff da nova leitura do retido (opcional por org)",
       h.getActiveContext.mockResolvedValue(ms === 0 ? null : heldFor(ms));
       await guard("stage_changed", "send_whatsapp_message");
     }
-    expect(h.createContext.mock.calls[0]![3]).toBe(AUTOMATION_PROACTIVE_HOLD_MS);
+    expect((h.createContext.mock.calls[0] as unknown as unknown[])[3]).toBe(AUTOMATION_PROACTIVE_HOLD_MS);
     expect(h.advanceContext.mock.calls.map((c) => (c as unknown as unknown[])[3])).toEqual([AUTOMATION_PROACTIVE_HOLD_MS, AUTOMATION_PROACTIVE_HOLD_MS]);
   });
 
@@ -265,7 +265,7 @@ describe("automação — backoff da nova leitura do retido (opcional por org)",
     h.killSwitch = "true";
     h.backoffMax = "60";
     await guard("stage_changed", "send_whatsapp_message");
-    expect(h.createContext.mock.calls[0]![3]).toBe(5 * MIN);
+    expect((h.createContext.mock.calls[0] as unknown as unknown[])[3]).toBe(5 * MIN);
     h.getActiveContext.mockResolvedValue(heldFor(20 * MIN));
     await guard("stage_changed", "send_whatsapp_message");
     expect(lastTimer()).toBe(20 * MIN);
