@@ -18,6 +18,7 @@ import { TRANSFER_FALLBACK_NONE } from "@/lib/ai-v2/config";
 import { maskEvidenceText } from "./feedback-extract";
 import { speaker, type LearnMessage } from "./learn-extract";
 import { noteV2Fact, traceStep } from "./trace";
+import { noteAuxFailure } from "./turn-error";
 
 export type V2TabulationMoment = "close" | "transfer";
 
@@ -188,6 +189,7 @@ export async function applyV2Tabulation(args: {
     let by: "agent" | "rule" | "department" = "rule";
     if (args.config.tabulation?.strategy === "ai" && args.agentId) {
       tabulationId = await chooseWithAgent({ ...args, agentId: args.agentId }).catch((err) => {
+        noteAuxFailure("tabulation_choice", err);
         traceStep("tabulação", `Escolha pelo agente falhou (${err instanceof Error ? err.message : String(err)}) → regra por assunto/padrão`);
         return null;
       });
