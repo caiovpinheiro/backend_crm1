@@ -408,6 +408,7 @@ async function findOrCreateConversation(
       assignedToId: inheritAssignee,
       // Voltou de atendimento de pessoa: a fila humana, não a IA.
       skipAiFirstAttendance: returnToHuman,
+      returnToHuman,
     });
     emitConversationCreated({
       contactId,

@@ -1284,6 +1284,7 @@ async function findOrCreateConversation(
         assignedToId: inheritAssignee,
         // Voltou de atendimento de pessoa: a fila humana, não a IA.
         skipAiFirstAttendance: returnToHuman,
+        returnToHuman,
       });
     }
     if (!deferDistribution) {
@@ -3990,6 +3991,7 @@ export async function processMetaWebhookPayload(
                 contactId: contact.id,
                 assignedToId: assignedToIdAfterBot,
                 ...(flowRouted || returnToHuman ? { skipAiFirstAttendance: true } : {}),
+                ...(returnToHuman ? { returnToHuman: true } : {}),
               }).catch((err) => log.warn("Falha ao distribuir após automação:", err));
             }
 

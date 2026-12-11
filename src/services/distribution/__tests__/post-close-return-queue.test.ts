@@ -80,7 +80,7 @@ describe("retorno após atendimento de pessoa — fila humana", () => {
 
   it("autoOnInbound=false: conversa enfileirada com origem que a fila aceita, sem IA, com registro auditável", async () => {
     h.autoOnInbound = false;
-    await maybeDistributeNewInboundTicket({ ...input, skipAiFirstAttendance: true });
+    await maybeDistributeNewInboundTicket({ ...input, skipAiFirstAttendance: true, returnToHuman: true });
 
     expect(h.ensureWaiting).toHaveBeenCalledTimes(1);
     const arg = h.ensureWaiting.mock.calls[0][0] as { conversationId: string; triggerSource: string };
@@ -104,13 +104,13 @@ describe("retorno após atendimento de pessoa — fila humana", () => {
   it("cross-org: o registro vai para a org do contexto", async () => {
     h.autoOnInbound = false;
     h.org = "org-B";
-    await maybeDistributeNewInboundTicket({ ...input, skipAiFirstAttendance: true });
+    await maybeDistributeNewInboundTicket({ ...input, skipAiFirstAttendance: true, returnToHuman: true });
     expect(h.skips[0]).toMatchObject({ organizationId: "org-B" });
   });
 
   it("rota humana ok (autoOnInbound ligado): nada muda, o motor distribui e nada é enfileirado à parte", async () => {
     h.execute.mockImplementation(async () => ({ success: true }));
-    await maybeDistributeNewInboundTicket({ ...input, skipAiFirstAttendance: true });
+    await maybeDistributeNewInboundTicket({ ...input, skipAiFirstAttendance: true, returnToHuman: true });
     expect(h.execute).toHaveBeenCalledTimes(1);
     expect(h.ensureWaiting).not.toHaveBeenCalled();
     expect(h.skips).toEqual([]);
@@ -126,7 +126,7 @@ describe("retorno após atendimento de pessoa — fila humana", () => {
   });
 
   it("autoOnInbound ligado, ninguém elegível (noite): o retorno vai para a fila com AUTOMATION", async () => {
-    await maybeDistributeNewInboundTicket({ ...input, skipAiFirstAttendance: true });
+    await maybeDistributeNewInboundTicket({ ...input, skipAiFirstAttendance: true, returnToHuman: true });
     expect(h.execute).toHaveBeenCalledTimes(1);
     expect(h.ensureWaiting).toHaveBeenCalledWith(expect.objectContaining({ conversationId: "c1", triggerSource: "AUTOMATION" }));
     expect(h.tryAssignFirstAttendanceAi).not.toHaveBeenCalled();
@@ -151,5 +151,30 @@ describe("retorno após atendimento de pessoa — fila humana", () => {
     await maybeDistributeNewInboundTicket(input);
     expect(h.execute).toHaveBeenCalledTimes(1);
     expect(h.ensureWaiting).not.toHaveBeenCalled();
+  });
+});
+
+describe("skipAiFirstAttendance sem returnToHuman (clique em produto, fluxo roteado)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.autoOnInbound = true;
+    h.org = "org1";
+    h.skips.length = 0;
+    h.isReturn = false;
+    h.alreadyQueued = false;
+    h.execute.mockImplementation(async () => ({ success: false }));
+  });
+
+  it("autoOnInbound=false: segue na Entrada, sem fila nem evento", async () => {
+    h.autoOnInbound = false;
+    await maybeDistributeNewInboundTicket({ ...input, skipAiFirstAttendance: true });
+    expect(h.ensureWaiting).not.toHaveBeenCalled();
+    expect(h.skips).toEqual([]);
+  });
+
+  it("autoOnInbound=true sem elegível: não promove para AUTOMATION nem grava evento", async () => {
+    await maybeDistributeNewInboundTicket({ ...input, skipAiFirstAttendance: true });
+    expect(h.ensureWaiting).not.toHaveBeenCalled();
+    expect(h.skips).toEqual([]);
   });
 });

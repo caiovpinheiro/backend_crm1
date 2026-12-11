@@ -134,6 +134,7 @@ describe("Baileys — ticket que voltou de atendimento de pessoa", () => {
       contactId: "contact-1",
       assignedToId: null,
       skipAiFirstAttendance: true,
+      returnToHuman: true,
     });
     expect(mocks.ensureInboundAiAttendance).not.toHaveBeenCalled();
     expect(mocks.onInboundMessageForAi).not.toHaveBeenCalled();

@@ -190,14 +190,14 @@ export async function purgeUnansweredFromPendingQueue(): Promise<number> {
  * SYSTEM não). Idempotente: promove uma pendência SYSTEM existente.
  */
 async function queueReturnToHumanIfNeeded(
-  input: { conversationId: string; contactId: string; skipAiFirstAttendance?: boolean },
+  input: { conversationId: string; contactId: string; returnToHuman?: boolean },
   cause: "no_eligible_responsible",
 ): Promise<void> {
   try {
     const orgId = getOrgIdOrNull();
     if (!orgId) return;
     const isReturn =
-      input.skipAiFirstAttendance || (await isReturnToHumanTicket(input.conversationId));
+      input.returnToHuman || (await isReturnToHumanTicket(input.conversationId));
     if (!isReturn) return;
     const conv = await prisma.conversation.findUnique({
       where: { id: input.conversationId },
@@ -240,6 +240,12 @@ export async function maybeDistributeNewInboundTicket(input: {
    * não a IA — este caminho não pode entregar o ticket ao 1º atendimento IA.
    */
   skipAiFirstAttendance?: boolean;
+  /**
+   * Sinal próprio de retorno após atendimento de pessoa (só `return_to_human`).
+   * `skipAiFirstAttendance` tem outros usos (clique em produto, fluxo roteado)
+   * e não indica retorno.
+   */
+  returnToHuman?: boolean;
 }): Promise<void> {
   // Modo da org é Por Leads: o inbound do motor inteligente não roda.
   // Não reavalia fila, status nem expediente e não tira responsável.
@@ -596,7 +602,7 @@ export async function maybeDistributeNewInboundTicket(input: {
       // Voltou de atendimento de pessoa: sem dono e sem fila ninguém atende
       // (a IA está fora). Vai para a fila humana com origem que a fila aceita.
       const returnOrgId = getOrgIdOrNull();
-      if (input.skipAiFirstAttendance && !assignee && returnOrgId) {
+      if (input.returnToHuman && !assignee && returnOrgId) {
         await ensureConversationInWaitingQueue({
           conversationId: input.conversationId,
           contactId: input.contactId,
