@@ -143,6 +143,16 @@ export interface Flags {
   mensagem_ja_saiu: boolean;
   /** Resposta de agente de IA (messages.aiAgentUserId preenchido). Resposta de IA que não saiu não se reenvia (runbook). */
   resposta_ia?: boolean;
+  /**
+   * Existe falha (ou pendência) MAIS NOVA do mesmo tipo, autor e modelo na mesma conversa: esta é uma tentativa anterior da
+   * mesma mensagem. Só a última tentativa pode ser candidata, senão a lista pede 3 reenvios para 1 mensagem.
+   */
+  tentativa_mais_nova_na_conversa?: boolean;
+  /**
+   * Qualquer saída aceita pela Meta (externalId) depois da falha, de QUALQUER tipo ou autor, fora eventos de sistema e notas
+   * privadas: a conversa já foi atendida por outro caminho.
+   */
+  saida_qualquer_depois?: boolean;
 }
 
 export interface LinhaBruta extends Flags {
@@ -191,7 +201,9 @@ export function decidir(l: LinhaBruta, pol: Politica = POLITICA_PADRAO): LinhaDe
   if (l.mensagem_ja_saiu) imped.push("MENSAGEM_JA_SAIU");
   if (l.resposta_ia) imped.push("RESPOSTA_DE_IA_NAO_SE_REENVIA");
   if (l.cliente_escreveu_depois) imped.push("CLIENTE_ESCREVEU_DEPOIS");
+  if (l.tentativa_mais_nova_na_conversa) imped.push("TENTATIVA_MAIS_NOVA_NA_CONVERSA");
   if (l.saida_parecida_depois) imped.push("SAIDA_PARECIDA_DEPOIS");
+  if (l.saida_qualquer_depois && !l.saida_parecida_depois) imped.push("CONVERSA_JA_ATENDIDA_POR_OUTRA_SAIDA");
   if (l.evento_atendimento_depois) imped.push("EVENTO_DE_ATENDIMENTO_DEPOIS");
   if (l.conversa_encerrada) imped.push("CONVERSA_ENCERRADA");
   if (automatica && l.humano_ativo) imped.push("HUMANO_ATIVO");
@@ -226,6 +238,13 @@ const COLUNAS_FLAGS = `
             AND (f.template_id IS NULL OR s.template_config_id = f.template_id)) AS saida_parecida_depois,
   EXISTS (SELECT 1 FROM messages e WHERE e."conversationId" = f.conversation_id AND e."createdAt" > f.criada
             AND e."messageType" IN ('event:atribuicao', 'event:transferencia', 'event:saida', 'event:tabulacao')) AS evento_atendimento_depois,
+  EXISTS (SELECT 1 FROM messages p WHERE p."conversationId" = f.conversation_id AND p.direction = 'out' AND p."isPrivate" = false
+            AND p.id <> f.message_id AND p."externalId" IS NULL AND p."sendStatus"::text IN ('failed', 'pending')
+            AND p."messageType" = f.tipo AND p."authorType"::text = f.autor
+            AND (f.template_id IS NULL OR p.template_config_id = f.template_id)
+            AND (p."createdAt" > f.criada OR (p."createdAt" = f.criada AND p.id > f.message_id))) AS tentativa_mais_nova_na_conversa,
+  EXISTS (SELECT 1 FROM messages q WHERE q."conversationId" = f.conversation_id AND q.direction = 'out' AND q."isPrivate" = false
+            AND q."createdAt" > f.criada AND q."externalId" IS NOT NULL AND q."messageType" NOT LIKE 'event:%') AS saida_qualquer_depois,
   coalesce(c.status::text = 'RESOLVED' OR (c."closedAt" IS NOT NULL AND c."closedAt" > f.criada), false) AS conversa_encerrada,
   coalesce(st."humanActive", false) AS humano_ativo,
   coalesce(c."lastInboundAt" > now() - interval '23 hours 30 minutes', false) AS janela_24h_aberta,
@@ -446,6 +465,8 @@ export function linhaBruta(r: Row): LinhaBruta {
     idade_min: Number(r.idade_min ?? 0),
     cliente_escreveu_depois: bool(r.cliente_escreveu_depois),
     saida_parecida_depois: bool(r.saida_parecida_depois),
+    tentativa_mais_nova_na_conversa: bool(r.tentativa_mais_nova_na_conversa),
+    saida_qualquer_depois: bool(r.saida_qualquer_depois),
     evento_atendimento_depois: bool(r.evento_atendimento_depois),
     conversa_encerrada: bool(r.conversa_encerrada),
     humano_ativo: bool(r.humano_ativo),
@@ -698,7 +719,7 @@ const simNao = (b: boolean | null) => (b === null ? "n/a" : b ? "sim" : "não");
 
 export const COLUNAS_CSV = [
   "classe", "decisao_sugerida", "forma", "motivos", "org", "conversation_id", "message_id", "criada_utc", "autor", "tipo", "e_template",
-  "idade_min", "cliente_escreveu_depois", "saida_parecida_depois", "evento_atendimento_depois", "conversa_encerrada", "humano_ativo",
+  "idade_min", "cliente_escreveu_depois", "saida_parecida_depois", "saida_qualquer_depois", "tentativa_mais_nova_na_conversa", "evento_atendimento_depois", "conversa_encerrada", "humano_ativo",
   "janela_24h_aberta", "sinal_optout", "org_com_freio", "status_orfao_no_canal",
 ] as const;
 
@@ -711,7 +732,7 @@ export function listaParaCsv(linhas: LinhaDecidida[]): string {
   const cab = COLUNAS_CSV.join(",");
   const corpo = linhas.map((l) =>
     [l.classe, l.decisao, l.forma, l.motivos.join("+"), l.org, l.conversation_id, l.message_id, l.criada_utc, l.autor, l.tipo, l.e_template,
-      l.idade_min, l.cliente_escreveu_depois, l.saida_parecida_depois, l.evento_atendimento_depois, l.conversa_encerrada, l.humano_ativo,
+      l.idade_min, l.cliente_escreveu_depois, l.saida_parecida_depois, l.saida_qualquer_depois ?? false, l.tentativa_mais_nova_na_conversa ?? false, l.evento_atendimento_depois, l.conversa_encerrada, l.humano_ativo,
       l.janela_24h_aberta, l.sinal_optout, l.org_com_freio, l.status_orfao_no_canal ?? ""].map(csvCel).join(","),
   );
   return `${[cab, ...corpo].join("\n")}\n`;

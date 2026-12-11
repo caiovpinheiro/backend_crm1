@@ -67,6 +67,12 @@ Arquivo JSON conferido à mão, passado em `--declaracoes-versao` (ou `DECLARACO
   "worker-distribution": { "sha": "abcf6a06", "fonte": "log de boot" } }
 ```
 
+Declaração de saúde (opcional, por serviço): a versão provada não prova que o contêiner ficou de pé. Para um serviço cuja saúde não é medida (api-public, crm-mcp, worker-leads, worker-baileys, ou worker de sinal indireto sem atividade), o veredito só passa de OBSERVAR com `"saude": "ok"` e `"bootEm"` (hora do boot no log, ISO 8601, depois da publicação). Boot anterior à publicação vira alarme. A declaração nunca troca um alarme medido por ok.
+
+```json
+{ "api-public": { "sha": "abcf6a06", "fonte": "log de boot e painel, 15/12 10:14", "saude": "ok", "bootEm": "2026-12-15T10:09:00Z" } }
+```
+
 A frente de integridade das publicações vai trazer a declaração automática. Quando existir, implemente um `ProvedorVersao` (`servicos.ts`) e passe-o ao executor no lugar do arquivo.
 
 ## Critérios objetivos de sucesso
@@ -95,9 +101,9 @@ Gatilhos atingidos viram o veredito VOLTAR. A fonte é a seção 5 da análise d
 
 | Gatilho | Condição | Alvo |
 |---|---|---|
-| G1 | M1: 10 ou mais bloqueios em 30 min em qualquer org (somando canais), ou qualquer bloqueio no canal marca 882c37 da Cruzeiro EaD (SAC) | Voltar a `f4fd2c96`. Correção preferida: completar a credencial do canal. `META_ENV_FALLBACK_ORG_IDS=*` não é a solução preferida (compromete o isolamento entre orgs) e só com ordem expressa do dono |
-| G2 | M4: entrada com queda acima de 50% em 30 min numa org grande (semana passada com 200 ou mais mensagens na janela), fora de feriado | Voltar a `f4fd2c96` |
-| G3 | M5: `pct_erro` acima de 1% (20 ou mais turnos) em 30 min, ou queda do total de turnos acima de 50% contra a mesma janela da semana passada (base de 30 ou mais) | Voltar a `65a98635` |
+| G1 | M1: 10 ou mais bloqueios em 30 min em qualquer org (somando canais), ou qualquer bloqueio no canal marca 882c37 da Cruzeiro EaD (SAC); ou, pelo caminho de automação (indicador indireto em M2): 10 ou mais falhas de passo de envio de WhatsApp em 30 min e mais de 5x a base da org | Voltar a `f4fd2c96` (ou a `003c4427`, que mantém a #404, se só a #405 causar o bloqueio). Correção preferida: completar a credencial do canal. `META_ENV_FALLBACK_ORG_IDS=*` não é a solução preferida (compromete o isolamento entre orgs) e só com ordem expressa do dono |
+| G2 | M4: entrada com queda acima de 50% na janela (30 min; ampliável com `--janela-m4`) numa org grande (semana passada com 200 ou mais mensagens na janela), fora de feriado. Sem amostra: NÃO AVALIÁVEL | Voltar a `f4fd2c96` |
+| G3 | M5: `pct_erro` acima de 1% (20 ou mais turnos e 5 ou mais turnos com erro) em 30 min num agente; ou queda do total de turnos acima de 50% contra a semana passada em 30 min (base de 100 ou mais) E em 60 min (base de 200 ou mais), com 60 min decorridos | Voltar a `65a98635` |
 | G4 | M8: mais de 40 transferências da conferência por dia em um agente, ou transferência do SAC da EaD acima de 38% com mais de 1.000 turnos; ou 3 ou mais indevidas em 10 na amostra humana (manual) | Voltar a `f1f7a94a` |
 | G5 | M3: falha de envio acima de 2x a base por 1 h (60 min decorridos, 100 ou mais envios e 10 ou mais falhas na hora) | Voltar a `f4fd2c96` |
 
@@ -105,7 +111,7 @@ Um gatilho cuja janela ainda não completou fica "pendente" e o veredito é "obs
 
 ## Limiares propostos (a análise não fixou número)
 
-Marcados `PROPOSTO` nos cabeçalhos dos `.sql` e em `regras.ts`: toda a faixa de "atenção"; M2 (atenção acima de 2x a base e 5 ou mais; alarme acima de 4x e 20 ou mais); amostra mínima de "org grande" do M4 (200); bases mínimas do M5 (20 turnos para erro, 30 para o total, 50 por agente); M7 acima de 5; M9 acima de 2%; M11 acima de 1,2x e mínimo de 10. Ajuste em `regras.ts` e no cabeçalho do `.sql` juntos.
+Marcados `PROPOSTO` nos cabeçalhos dos `.sql` e em `regras.ts`: toda a faixa de "atenção"; M2 (atenção acima de 2x a base e 5 ou mais; alarme acima de 4x e 20 ou mais); amostra mínima de "org grande" do M4 (200); bases mínimas do M5 (20 turnos e 3 erros para alarme, 5 erros para G3, 100 turnos em 30 min e 200 em 60 min para o total, 50 por agente); indicador indireto de G1 em M2 (5 falhas de passo de envio para alarme, 10 para gatilho, 5x a base); M7 acima de 5; M9 acima de 2%; M11 acima de 1,2x e mínimo de 10. Ajuste em `regras.ts` e no cabeçalho do `.sql` juntos.
 
 Escolha de identificação do SAC da EaD: o agente `149c50`, por eliminação (a análise lista os outros três agentes da EaD como conferência por regras). Na linha de base o `98401a` opera perto de 37% de transferência, e por isso a regra de 38% não vale para ele.
 
@@ -205,10 +211,14 @@ Status de saída: `0` ok, `1` (só `conferir`) duplicidade, item que não saiu o
 
 ## Revisão do PR #424: limites e ajustes
 
-- Versão: sem declaração (`--declaracoes-versao`) de um serviço, ele impede SEGUIR. Vale para os 11.
-- M4/G2: se nenhuma empresa tiver 200 ou mais mensagens na mesma janela da semana passada (ocorre de manhã cedo), M4 sai "não verificável", G2 "não avaliável" e o veredito é OBSERVAR. Use janela maior ou outro horário.
-- M1/G1 não enxergam bloqueio de automação por `no_org_channel` (não grava em `messages`) nem falha de campanha (`campaign_recipients`, ilegível para `crm_leitura`). O dono confere a auditoria outbound/no_org_channel e a falha de campanhas, em especial o canal de mensagens interativas automáticas da Dna Work (um dos dois suspeitos da #405).
+- Versão e saúde: sem declaração (`--declaracoes-versao`) de versão, ou sem medição ou declaração de saúde, o serviço impede SEGUIR (os 11). Vale para qualquer modo depois da publicação; na linha de base não entra.
+- M4/G2: a entrada de Cruzeiro EaD, Cruzeiro Comercial e Dna Work só é avaliada com 200 ou mais mensagens na mesma janela da semana passada. Sem isso a linha fica "não verificável" (nunca "ok") e G2 "não avaliável" (nunca "não atingido"). FATO (psql, 14 dias): às 07:00 BRT nenhuma combinação de empresa e direção chegou a 200 em 30 min (máximo 172), e o total de entrada de todas as empresas ficou entre 63 e 150. Use `--janela-m4 "2 hours"` (ou `JANELA_M4`) e espere a janela completa depois da publicação, ou publique em horário de mais volume. A janela só vale para M4.
+- G3 recalibrado contra o histórico (psql, só contagens): 1 erro em 20 ou mais turnos disparava em 14 janelas de 30 min em 14 dias; com 3 erros para alarme e 5 para o gatilho, 2. Queda do total acima de 50% com base de 30 disparava em 19 de 232 janelas em 7 dias; com base de 100, 3 de 83; com a confirmação em 60 min (base de 200), 0 de 83. Os números são PROPOSTOS e precisam de aceite do dono.
+- M1/G1 não enxergam bloqueio de automação por `no_org_channel` (não grava em `messages`) nem falha de campanha (`campaign_recipients`, ilegível para `crm_leitura`). Indicador indireto: falha de passo de envio de WhatsApp (`stepType` `send_whatsapp...`) por empresa em M2, contra a base de 7 dias. Não distingue o motivo da falha; confirmar pela auditoria `outbound/no_org_channel` (o papel não lê `audit_logs`). FATO (14 dias): na Dna Work houve 4 janelas de 30 min com 10 ou mais falhas desse tipo, por isso o gatilho pede 10 e mais de 5x a base. Empresa com base alta (Cruzeiro Comercial, cerca de 14 por janela ativa) só dispara com volume muito acima.
+- Pós-rollback para alvo sem o #407 (`--rollback-mantem-407 nao`): M6 > 0 é o sinal automático de que a volta pegou; M6 = 0 com eventos na janela completa vira atenção; sem eventos, não verificável. Sempre confirmar também pelo GIT_SHA do log de boot.
+- Recuperação: só a última tentativa falha (mesmo tipo, autor e modelo na conversa) pode ser candidata; as anteriores saem como `TENTATIVA_MAIS_NOVA_NA_CONVERSA`. Qualquer saída aceita pela Meta depois (de qualquer tipo ou autor, fora eventos de sistema e notas privadas) impede: `CONVERSA_JA_ATENDIDA_POR_OUTRA_SAIDA`. FATO (7 dias): 3 tentativas anteriores e 5 conversas já atendidas por outro caminho seriam barradas.
+- `--baseline` só aceita relatório do modo linha-de-base.
 - worker-whatsapp: o sinal de vida usa saída com `externalId` e alarma fila pendente há mais de 5 min (limiar PROPOSTO: 20).
 - Recuperação: resposta de IA (`aiAgentUserId` preenchido) nunca é candidata. Sem `--orgs-com-freio`, vale `Cruzeiro EaD` com freio; `--orgs-com-freio nenhuma` abre o freio e só com ordem expressa do dono.
 - Gatilhos de workflow conferidos: `build-and-deploy.yml` só roda em push no `main`; push em outros branches e abertura de PR disparam apenas checks, testes de integração e lint.
-- Pendentes (fora deste PR): requisito 8 (integração à Fase 0), requisito 9 (mecanismos administrativos), indicador por `automation_logs.stepType`, idade máxima de 2 h da recuperação (revisar com o dono) e o modo `conferir` contar qualquer saída do mesmo tipo.
+- Pendentes (fora deste PR): requisito 8 (integração à Fase 0), requisito 9 (mecanismos administrativos), idade máxima de 2 h da recuperação (revisar com o dono), M6 alarma aos 10 e 20 min por janela parcial, e `status_orfao_no_canal` não vale para o SAC (o status chega em outro canal).

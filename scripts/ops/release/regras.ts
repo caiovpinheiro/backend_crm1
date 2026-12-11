@@ -16,22 +16,36 @@ export const CANAL_SAC_EAD = "882c37";
 export const AGENTE_SAC_EAD = "149c50";
 /** PROPOSTO: base mínima de turnos (semana passada) para julgar queda de turnos num agente isolado. */
 export const M5_MIN_BASE_AGENTE = 50;
-/** PROPOSTO: base mínima para julgar a queda do total de turnos (todas as orgs). */
-export const M5_MIN_BASE_TOTAL = 30;
+/**
+ * PROPOSTO: base mínima (30 min, semana passada) para julgar a queda do total de turnos (todas as orgs).
+ * FATO (psql, 7 dias): com base >= 30 a queda > 50% apareceu em 19 de 232 janelas de 30 min (ruído de dia útil);
+ * com base >= 100, em 3 de 83.
+ */
+export const M5_MIN_BASE_TOTAL = 100;
+/** PROPOSTO: base mínima na janela de 60 min para confirmar a queda do total (G3). Com a confirmação: 0 de 83 janelas. */
+export const M5_MIN_BASE_TOTAL_60 = 200;
+/** PROPOSTO: mínimo de turnos com erro para o erro de um agente virar alarme (FATO, 14 dias: com 1 erro, 14 janelas de 30 min disparariam; com 3, 2). */
+export const M5_MIN_ERROS_ALARME = 3;
+/** PROPOSTO: mínimo de turnos com erro para o erro de um agente acionar o gatilho G3 (rollback). */
+export const M5_MIN_ERROS_GATILHO = 5;
+/** PROPOSTO: G1 pelo caminho de automação (automation_logs): falhas de passo de envio de WhatsApp. */
+export const M2_G1_MIN_ALARME = 5;
+export const M2_G1_MIN_GATILHO = 10;
+export const M2_G1_FATOR = 5;
 
 /** Alvo de rollback de cada gatilho (seção 5 da análise). */
 export const GATILHOS: Record<GatilhoId, { descricao: string; alvo: string }> = {
   G1: {
-    descricao: "M1 (#405): 10 ou mais envios bloqueados por falta de canal em 30 min em qualquer org, ou qualquer bloqueio no canal do SAC da Cruzeiro EaD",
+    descricao: "M1 (#405): 10 ou mais envios bloqueados por falta de canal em 30 min em qualquer org, ou qualquer bloqueio no canal do SAC da Cruzeiro EaD; ou, pelo caminho de automação (M2, indicador indireto), 10 ou mais falhas de passo de envio de WhatsApp em 30 min e mais de 5x a base da org",
     alvo:
-      "Voltar a f4fd2c96. A correção preferida é completar a credencial do canal; META_ENV_FALLBACK_ORG_IDS=* NÃO é a solução preferida (compromete o isolamento entre orgs) e só com ordem expressa do dono",
+      "Voltar a f4fd2c96 (ou a 003c4427, que mantém a #404, se só a #405 causar o bloqueio). A correção preferida é completar a credencial do canal; META_ENV_FALLBACK_ORG_IDS=* NÃO é a solução preferida (compromete o isolamento entre orgs) e só com ordem expressa do dono",
   },
   G2: {
-    descricao: "M4: entrada caindo mais de 50% em 30 min numa org grande, fora de feriado",
+    descricao: "M4: entrada caindo mais de 50% na janela (padrão 30 min) numa org com 200 ou mais mensagens de entrada na mesma janela da semana passada, fora de feriado. Sem amostra, G2 fica NÃO AVALIÁVEL (nunca \"não atingido\")",
     alvo: "Voltar a f4fd2c96 (suspeita no #407 ou no webhook)",
   },
   G3: {
-    descricao: "M5: pct_erro acima de 1% por 30 min, ou turnos da IA caindo mais de 50%",
+    descricao: "M5: pct_erro acima de 1% com 5 ou mais turnos com erro em 30 min num agente, ou turnos da IA caindo mais de 50% em 30 min E em 60 min (base de 100 e 200 turnos)",
     alvo: "Voltar a 65a98635 (tira a IA e mantém o envio)",
   },
   G4: {
@@ -126,8 +140,31 @@ export function avaliarM2(rows: Row[], ctx: CtxRegra): Avaliacao {
     const estado: Estado = agora >= 20 && agora > 4 * base ? "alarme" : agora >= 5 && agora > 2 * base ? "atencao" : "ok";
     return linha(ctx, "M2", `${r.org}|${r.status}`, agora, estado, lim, { org: String(r.org), status: String(r.status), agora, base_janela: base });
   });
-  const total = linhas.reduce((a, l) => a + (l.valor ?? 0), 0);
-  return { linhas, resumo: `${total} execução(ões) com falha`, gatilhos: [] };
+  // Indicador indireto do #405 no caminho de automação: o bloqueio no_org_channel grava só automation_logs e a auditoria
+  // (nada em messages). O motivo da falha vive em automation_logs.message (proibido), então o indicador é a falha de
+  // passo de envio de WhatsApp (stepType send_whatsapp*), por org, contra a base de 7 dias.
+  const gatilhos: GatilhoHit[] = [];
+  const porOrg = new Map<string, { agora: number; base: number }>();
+  for (const r of rows) {
+    const o = String(r.org);
+    const acc = porOrg.get(o) ?? { agora: 0, base: 0 };
+    acc.agora += num(r.envio_agora) ?? 0;
+    acc.base += num(r.envio_base_janela) ?? 0;
+    porOrg.set(o, acc);
+  }
+  const limG1 = `INDIRETO (não distingue o motivo da falha): alarme com >= ${M2_G1_MIN_ALARME} falhas de passo de envio e > ${M2_G1_FATOR}x a base da org; gatilho G1 com >= ${M2_G1_MIN_GATILHO}. Confirmar pela auditoria outbound/no_org_channel`;
+  for (const [org, v] of porOrg) {
+    if (v.agora <= 0) continue;
+    const base = Math.round(v.base * 10) / 10;
+    const desproporcional = v.agora > M2_G1_FATOR * Math.max(v.base, 1);
+    const estado: Estado = v.agora >= M2_G1_MIN_ALARME && desproporcional ? "alarme" : "ok";
+    if (v.agora >= M2_G1_MIN_GATILHO && desproporcional) {
+      gatilhos.push(hit("G1", `${org}: ${v.agora} falha(s) de passo de envio de WhatsApp em automação na janela contra base ${f(base)} (indicador indireto do #405; confirmar pela auditoria no_org_channel)`, 0));
+    }
+    linhas.push(linha(ctx, "M2", `${org}|passo_envio`, v.agora, estado, limG1, { org, envio_agora: v.agora, envio_base_janela: base }));
+  }
+  const total = rows.reduce((a, r) => a + (num(r.agora) ?? 0), 0);
+  return { linhas, resumo: `${total} execução(ões) com falha`, gatilhos };
 }
 
 // ---------------------------------------------------------------------------
@@ -167,12 +204,15 @@ export function avaliarM3(rows: Row[], ctx: CtxRegra): Avaliacao {
 export const M4_MIN_AMOSTRA = 200; // PROPOSTO: "org grande"
 
 export function avaliarM4(rows: Row[], ctx: CtxRegra): Avaliacao {
-  const lim = `org grande (>= ${M4_MIN_AMOSTRA} na semana passada): atenção queda >= 25% (proposto); alarme queda > 40%; G2 entrada > 50%`;
+  const lim = `org grande (>= ${M4_MIN_AMOSTRA} na mesma janela da semana passada): atenção queda >= 25% (proposto); alarme queda > 40%; G2 entrada > 50%. Entrada de org principal sem amostra = NÃO VERIFICÁVEL`;
   const gatilhos: GatilhoHit[] = [];
+  const vistas = new Set<string>();
   const linhas = rows.map((r) => {
     const agora = num(r.agora) ?? 0;
     const sp = num(r.semana_passada) ?? 0;
     const dir = String(r.direction);
+    const org = String(r.org);
+    vistas.add(`${org}|${dir}`);
     let queda: number | null = null;
     let estado: Estado = "ok";
     let nota: string | undefined;
@@ -180,41 +220,52 @@ export function avaliarM4(rows: Row[], ctx: CtxRegra): Avaliacao {
       queda = (1 - agora / sp) * 100;
       if (queda > 40) estado = "alarme";
       else if (queda >= 25) estado = "atencao";
-      if (dir === "in" && queda > 50) gatilhos.push(hit("G2", `${r.org}: entrada caiu ${f(queda)}% contra a semana passada`, 30));
+      if (dir === "in" && queda > 50) gatilhos.push(hit("G2", `${org}: entrada caiu ${f(queda)}% contra a semana passada`, ctx.janelaMin ?? 30));
+    } else if (dir === "in" && ORGS_PRINCIPAIS.includes(org)) {
+      // A entrada de uma org principal não foi avaliada: não pode parecer "ok" nem deixar G2 como "não atingido".
+      estado = "nao_verificavel";
+      nota = `entrada de org principal NÃO avaliada: ${sp} mensagem(ns) na janela da semana passada (mínimo ${M4_MIN_AMOSTRA}); G2 não avaliável. Use uma janela maior (--janela-m4, ex.: "2 hours") ou repita depois`;
     } else {
-      nota = "amostra pequena na semana passada; não avaliado";
+      nota = "amostra pequena na semana passada; não avaliado (sem efeito sobre G2)";
     }
-    return linha(ctx, "M4", `${r.org}|${dir}`, queda === null ? null : Math.round(queda * 10) / 10, estado, lim, { org: String(r.org), direction: dir, agora, semana_passada: sp }, nota);
+    return linha(ctx, "M4", `${org}|${dir}`, queda === null ? null : Math.round(queda * 10) / 10, estado, lim, { org, direction: dir, agora, semana_passada: sp }, nota);
   });
-  const piorLinha = [...linhas].filter((l) => l.valor !== null).sort((a, b) => (b.valor ?? 0) - (a.valor ?? 0))[0];
-  if (!piorLinha) {
-    // Nenhuma org com amostra: M4 e G2 NÃO foram avaliados. Não pode sair "ok" (vira nao_verificavel e o veredito não passa de OBSERVAR).
-    linhas.push(linha(ctx, "M4", "SEM_AMOSTRA", null, "nao_verificavel", lim, {}, `nenhuma org chegou a ${M4_MIN_AMOSTRA} mensagens na mesma janela da semana passada: M4 e G2 não avaliados (use janela maior, ex.: 2 h, ou outro horário)`));
+  // Org principal sem nenhuma linha de entrada (nada agora e nada na semana passada): também não avaliada.
+  for (const org of ORGS_PRINCIPAIS) {
+    if (!vistas.has(`${org}|in`)) {
+      linhas.push(linha(ctx, "M4", `${org}|in`, null, "nao_verificavel", lim, { org, direction: "in", agora: 0, semana_passada: 0 }, "sem nenhuma mensagem de entrada na janela nem na da semana passada: G2 não avaliável para esta org"));
+    }
   }
-  return { linhas, resumo: piorLinha ? `maior queda: ${piorLinha.chave} ${f(piorLinha.valor)}%` : `não avaliado: nenhuma org com ${M4_MIN_AMOSTRA}+ mensagens na semana passada`, gatilhos };
+  const avaliadas = linhas.filter((l) => l.valor !== null);
+  const piorLinha = [...avaliadas].sort((a, b) => (b.valor ?? 0) - (a.valor ?? 0))[0];
+  const naoAval = linhas.filter((l) => l.estado === "nao_verificavel").length;
+  const resumo = (piorLinha ? `maior queda: ${piorLinha.chave} ${f(piorLinha.valor)}%` : `nenhuma linha com ${M4_MIN_AMOSTRA}+ mensagens na semana passada`) + (naoAval ? `; ${naoAval} entrada(s) de org principal NÃO avaliada(s) (G2 não avaliável)` : "");
+  return { linhas, resumo, gatilhos };
 }
 
 // ---------------------------------------------------------------------------
 // M5: turnos da IA (gatilho G3)
 // ---------------------------------------------------------------------------
 export function avaliarM5(rows: Row[], ctx: CtxRegra): Avaliacao {
-  const lim = "erro > 1% (atenção > 0,5%); queda do total de turnos > 50% (linha TOTAL; atenção > 30%); conferência > 5 em 30 min (6h-9h BRT) ou > 15";
+  const lim = `erro > 1% com >= ${M5_MIN_ERROS_ALARME} turnos com erro (atenção: > 0,5% com >= 2); queda do total de turnos > 50% (linha TOTAL, base >= ${M5_MIN_BASE_TOTAL}; atenção > 30%); conferência > 5 em 30 min (6h-9h BRT) ou > 15. G3: erro com >= ${M5_MIN_ERROS_GATILHO} turnos com erro, ou queda do total > 50% em 30 min E em 60 min`;
   const gatilhos: GatilhoHit[] = [];
   const linhas = rows.map((r) => {
     const turnos = num(r.turnos) ?? 0;
     const sp = num(r.turnos_semana_passada) ?? 0;
     const pctErro = num(r.pct_erro);
+    const erros = num(r.erros) ?? (pctErro !== null ? Math.round((pctErro * turnos) / 100) : 0);
     const conf = num(r.transf_conferencia) ?? 0;
     const hora = num(r.hora_brt) ?? 12;
     const limConf = hora >= 6 && hora < 9 ? 5 : 15;
     const estados: Estado[] = [];
     const notas: string[] = [];
     if (turnos >= 20 && pctErro !== null) {
-      if (pctErro > 1) {
+      if (pctErro > 1 && erros >= M5_MIN_ERROS_ALARME) {
         estados.push("alarme");
-        notas.push(`erro ${f(pctErro, 2)}%`);
-        gatilhos.push(hit("G3", `${r.org}/${r.agente}: pct_erro ${f(pctErro, 2)}% em ${turnos} turnos`, 30));
-      } else if (pctErro > 0.5) estados.push("atencao");
+        notas.push(`erro ${f(pctErro, 2)}% (${erros} turno(s))`);
+        // Um erro isolado em amostra pequena não vira rollback: o gatilho pede erro repetido.
+        if (erros >= M5_MIN_ERROS_GATILHO) gatilhos.push(hit("G3", `${r.org}/${r.agente}: pct_erro ${f(pctErro, 2)}% (${erros} turnos com erro em ${turnos})`, 30));
+      } else if (pctErro > 0.5 && erros >= 2) estados.push("atencao");
     }
     let queda: number | null = null;
     if (sp >= M5_MIN_BASE_AGENTE) {
@@ -234,20 +285,29 @@ export function avaliarM5(rows: Row[], ctx: CtxRegra): Avaliacao {
       turnos,
       estado,
       lim,
-      { org: String(r.org), agente: String(r.agente), turnos, turnos_semana_passada: sp, pct_transf: num(r.pct_transf), pct_erro: pctErro, p95_ms: num(r.p95_ms), transf_conferencia: conf, queda_turnos_pct: queda === null ? null : Math.round(queda * 10) / 10 },
+      { org: String(r.org), agente: String(r.agente), turnos, turnos_semana_passada: sp, pct_transf: num(r.pct_transf), pct_erro: pctErro, erros, p95_ms: num(r.p95_ms), transf_conferencia: conf, queda_turnos_pct: queda === null ? null : Math.round(queda * 10) / 10 },
       notas.join("; ") || undefined,
     );
   });
   const turnos = linhas.reduce((a, l) => a + (l.valor ?? 0), 0);
   const spTotal = rows.reduce((a, r) => a + (num(r.turnos_semana_passada) ?? 0), 0);
+  const turnos60 = rows.reduce((a, r) => a + (num(r.turnos_60) ?? 0), 0);
+  const sp60 = rows.reduce((a, r) => a + (num(r.turnos_semana_passada_60) ?? 0), 0);
   if (spTotal >= M5_MIN_BASE_TOTAL) {
     const queda = (1 - turnos / spTotal) * 100;
+    const queda60 = sp60 >= M5_MIN_BASE_TOTAL_60 ? (1 - turnos60 / sp60) * 100 : null;
     let estado: Estado = "ok";
+    let nota: string | undefined;
     if (queda > 50) {
       estado = "alarme";
-      gatilhos.push(hit("G3", `total de turnos caiu ${f(queda)}% contra a mesma janela da semana passada (${turnos} contra ${spTotal})`, 30));
+      if (queda60 !== null && queda60 > 50) {
+        // Confirmada nas duas janelas (30 e 60 min): só então é gatilho. A janela de 60 min inclui o período anterior à publicação, por isso exige 60 min.
+        gatilhos.push(hit("G3", `total de turnos caiu ${f(queda)}% em 30 min (${turnos} contra ${spTotal}) e ${f(queda60)}% em 60 min (${turnos60} contra ${sp60}) contra a semana passada`, 60));
+      } else {
+        nota = queda60 === null ? `queda de 30 min sem confirmação: base de 60 min abaixo de ${M5_MIN_BASE_TOTAL_60} turnos (G3 não avaliável por este caminho)` : `queda de 30 min não confirmada na janela de 60 min (${f(queda60)}%): G3 não acionado, repetir a verificação`;
+      }
     } else if (queda > 30) estado = "atencao";
-    linhas.push(linha(ctx, "M5", "TOTAL|todos", turnos, estado, `queda do total de turnos > 50% = alarme e G3 (atenção > 30%); base >= ${M5_MIN_BASE_TOTAL}`, { turnos, turnos_semana_passada: spTotal, queda_turnos_pct: Math.round(queda * 10) / 10 }));
+    linhas.push(linha(ctx, "M5", "TOTAL|todos", turnos, estado, `queda do total de turnos > 50% = alarme; G3 só com confirmação em 60 min (atenção > 30%); base >= ${M5_MIN_BASE_TOTAL}`, { turnos, turnos_semana_passada: spTotal, queda_turnos_pct: Math.round(queda * 10) / 10, turnos_60: turnos60, turnos_semana_passada_60: sp60, queda_turnos_60_pct: queda60 === null ? null : Math.round(queda60 * 10) / 10 }, nota));
   }
   return { linhas, resumo: `${turnos} turno(s) em ${rows.length} agente(s)`, gatilhos };
 }
@@ -259,15 +319,32 @@ export function avaliarM6(rows: Row[], ctx: CtxRegra): Avaliacao {
   const cruzados = num(rows[0]?.cruzados) ?? 0;
   const total = num(rows[0]?.total) ?? 0;
   const rollbackMantem = ctx.modo === "pos-rollback" && ctx.alvoMantem407 === true;
-  const referencia = ctx.modo === "linha-de-base" || (ctx.modo === "pos-rollback" && !rollbackMantem);
-  const estado: Estado = referencia ? "referencia" : cruzados > 0 ? "alarme" : "ok";
-  const lim = referencia
-    ? "referência: antes do #407 (ou depois do rollback para um alvo sem ele) o valor > 0 é esperado; NÃO prova a volta"
-    : rollbackMantem
-      ? "alvo do rollback mantém o #407: esperado 0; > 0 = o filtro não está ativo"
-      : "esperado 0; > 0 = o filtro do #407 não está ativo";
+  // Rollback para um alvo SEM o #407 (f4fd2c96): o valor > 0 é o sinal automático de que a volta pegou.
+  const voltaSem407 = ctx.modo === "pos-rollback" && ctx.alvoMantem407 === false;
+  const referencia = ctx.modo === "linha-de-base" || (ctx.modo === "pos-rollback" && ctx.alvoMantem407 === undefined);
+  let estado: Estado;
+  let nota: string | undefined;
+  if (voltaSem407) {
+    if (total === 0) {
+      estado = "nao_verificavel";
+      nota = "nenhum evento de status na janela: não há como confirmar a volta por M6 (conferir o GIT_SHA do log de boot)";
+    } else if (cruzados > 0) {
+      estado = "ok";
+      nota = "cruzados > 0: consistente com a volta para um alvo sem o #407";
+    } else {
+      estado = "atencao";
+      nota = "cruzados = 0 com eventos na janela: o #407 parece ainda ativo, ou seja, a volta pode não ter pegado. Conferir o GIT_SHA do log de boot dos 11 serviços e repetir com a janela completa";
+    }
+  } else estado = referencia ? "referencia" : cruzados > 0 ? "alarme" : "ok";
+  const lim = voltaSem407
+    ? "alvo sem o #407: esperado > 0 (cerca de 100 por hora no horário comercial); 0 com eventos na janela completa = a volta pode não ter pegado (atenção); sem eventos = não verificável"
+    : referencia
+      ? "referência: antes do #407 (ou depois do rollback sem o alvo informado) o valor > 0 é esperado; NÃO prova a volta"
+      : rollbackMantem
+        ? "alvo do rollback mantém o #407: esperado 0; > 0 = o filtro não está ativo"
+        : "esperado 0; > 0 = o filtro do #407 não está ativo";
   return {
-    linhas: [linha(ctx, "M6", "cruzados", cruzados, estado, lim, { cruzados, total })],
+    linhas: [linha(ctx, "M6", "cruzados", cruzados, estado, lim, { cruzados, total }, nota)],
     resumo: `${cruzados} cruzado(s) em ${total} evento(s)`,
     gatilhos: [],
   };

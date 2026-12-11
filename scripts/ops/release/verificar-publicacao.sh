@@ -10,11 +10,12 @@
 #   BASELINE      JSON da linha de base (padrão: o mais recente de linha-de-base em SAIDA_DIR, se houver)
 #   DECLARACOES   JSON com a versão declarada por serviço (opcional; sem ele nenhum serviço permite SEGUIR)
 #   ROLLBACK_MANTEM_407  sim|nao: só no pos-rollback, se o alvo mantém o #407
+#   JANELA_M4     janela maior para M4/G2 (ex.: "2 hours"); o padrão de 30 min costuma ter amostra pequena de manhã
 # Saída de status: 0 seguir, 1 observar, 2 voltar, 3 uso inválido ou conexão recusada.
 set -euo pipefail
 
 if [ "$#" -lt 3 ]; then
-  sed -n '2,13p' "$0" >&2
+  sed -n '2,14p' "$0" >&2
   exit 3
 fi
 
@@ -40,6 +41,7 @@ fi
 [ -n "$base" ] && args+=(--baseline "$base")
 [ -n "${DECLARACOES:-}" ] && args+=(--declaracoes-versao "$DECLARACOES")
 [ -n "${ROLLBACK_MANTEM_407:-}" ] && args+=(--rollback-mantem-407 "$ROLLBACK_MANTEM_407")
+[ -n "${JANELA_M4:-}" ] && args+=(--janela-m4 "$JANELA_M4")
 
 cd "$raiz"
 status=0

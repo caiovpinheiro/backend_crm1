@@ -5,6 +5,7 @@ import {
   URL_API_PADRAO,
   URL_FRONTEND_PADRAO,
   lintSinais,
+  aplicarDeclaracoesDeSaude,
   verificarHttp,
   verificarVersoes,
   verificarWorkers,
@@ -40,6 +41,8 @@ export interface OpcoesExecucao {
   urlFrontend?: string;
   /** Só no pos-rollback: o alvo da volta mantém o #407 (true) ou não (false). Indefinido = não informado. */
   alvoMantem407?: boolean;
+  /** Janela efetiva por consulta. Só M4 aceita ampliação (ex.: "2 hours"), até 24 h. */
+  janelas?: Record<string, string>;
   agora?: () => Date;
 }
 
@@ -81,21 +84,28 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
   if (decorridoMin !== null && decorridoMin < 0) throw new UsoInvalidoError("o momento da publicação está no futuro");
 
   const baseline = indexarBaseline(o.baseline);
-  const ctx = { modo: o.modo, decorridoMin, baseline, alvoMantem407: o.alvoMantem407 };
+  const janelasEfetivas = o.janelas ?? {};
+  for (const [id, j] of Object.entries(janelasEfetivas)) {
+    const min = janelaEmMin(j);
+    if (id !== "M4") throw new UsoInvalidoError(`só a janela de M4 pode ser alterada (recebido ${id})`);
+    if (min === null || min < 30 || min > 1440) throw new UsoInvalidoError(`janela de ${id} inválida: use "N minutes", "N hours" ou "N days" entre 30 minutos e 24 horas (ex.: "2 hours")`);
+  }
 
   // 3. As 11 consultas.
   const aplicaveis = new Set(APLICAVEIS[o.modo]);
   const verificacoes: Verificacao[] = [];
   const hitsPorConsulta = new Map<string, GatilhoHit[]>();
   for (const c of o.consultas) {
-    const base = { id: c.id, titulo: c.titulo, correcao: c.correcao, janela: c.janelaPadrao, janelaMin: janelaEmMin(c.janelaPadrao), limiar: c.limiar, significado: c.significado };
+    const janela = janelasEfetivas[c.id] ?? c.janelaPadrao;
+    const base = { id: c.id, titulo: c.titulo, correcao: c.correcao, janela, janelaMin: janelaEmMin(janela), limiar: c.limiar, significado: c.significado };
+    const ctx = { modo: o.modo, decorridoMin, baseline, alvoMantem407: o.alvoMantem407, janelaMin: base.janelaMin };
     if (!aplicaveis.has(c.id)) {
       verificacoes.push({ ...base, janelaParcial: false, estado: "nao_aplicavel", resumo: `não faz parte do modo ${o.modo}`, linhas: [] });
       continue;
     }
     let rows;
     try {
-      rows = await o.banco.consultar(c.sql, { janela: c.janelaPadrao });
+      rows = await o.banco.consultar(c.sql, { janela });
     } catch (e) {
       const permissao = e instanceof ErroBanco && e.tipo === "permissao";
       verificacoes.push({
@@ -139,16 +149,21 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
     const origem = ORIGEM_GATILHO[id];
     const v = verificacoes.find((x) => x.id === origem);
     const meta = GATILHOS[id];
-    const hits = (hitsPorConsulta.get(origem) ?? []).filter((h) => h.id === id);
+    // G1 também tem o indicador indireto de M2: os acertos vêm de qualquer consulta que emita o gatilho.
+    const hits = [...hitsPorConsulta.values()].flat().filter((h) => h.id === id);
     if (!v || v.estado === "nao_aplicavel") {
       return { id, ...meta, situacao: "nao_avaliavel", evidencia: `${origem} não roda neste modo` };
-    }
-    if (v.estado === "erro" || v.estado === "nao_verificavel") {
-      return { id, ...meta, situacao: "nao_avaliavel", evidencia: `${origem} sem resultado (${v.resumo})` };
     }
     const validos = hits.filter((h) => decorridoMin === null || decorridoMin >= h.exigeMin);
     if (validos.length) return { id, ...meta, situacao: true, evidencia: validos.map((h) => h.evidencia).join(" | ") };
     if (hits.length) return { id, ...meta, situacao: "pendente", evidencia: `${hits.map((h) => h.evidencia).join(" | ")} (aguardar a janela completa e repetir)` };
+    if (v.estado === "erro") return { id, ...meta, situacao: "nao_avaliavel", evidencia: `${origem} sem resultado (${v.resumo})` };
+    // Entrada ou amostra não avaliada: o gatilho NÃO está "não atingido", está não avaliável.
+    const naoAvaliadas = v.linhas.filter((l) => l.estado === "nao_verificavel");
+    if (v.estado === "nao_verificavel" || (id === "G2" && naoAvaliadas.length)) {
+      const quais = naoAvaliadas.map((l) => l.chave).join(", ");
+      return { id, ...meta, situacao: "nao_avaliavel", evidencia: `${origem} sem resultado completo (${v.resumo})${quais ? `; não avaliado: ${quais}` : ""}` };
+    }
     return { id, ...meta, situacao: false, evidencia: "não atingido" };
   });
 
@@ -156,7 +171,8 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
   const servicos: ItemServico[] = [];
   servicos.push(...(await verificarHttp(o.fetcher, { urlApi: o.urlApi ?? URL_API_PADRAO, urlFrontend: o.urlFrontend ?? URL_FRONTEND_PADRAO, shaFrontend: o.shaFrontend })));
   servicos.push(...(await verificarWorkers(o.banco)));
-  servicos.push(...(await verificarVersoes(o.provedorVersao, o.sha)));
+  servicos.push(...(await verificarVersoes(o.provedorVersao, o.sha, o.publicadoEm)));
+  await aplicarDeclaracoesDeSaude(servicos, o.provedorVersao, o.publicadoEm);
   if (o.modo === "linha-de-base") for (const s of servicos) delete s.bloqueiaSeguir;
 
   // 6. Pendências manuais e veredito.
@@ -208,7 +224,14 @@ export function decidir(
     if (s.estado === "alarme") motivos.push(`${s.servico} em alarme: ${s.detalhe}`);
     else if (s.estado === "atencao") motivos.push(`${s.servico} em atenção: ${s.detalhe}`);
     else if (s.estado === "erro") motivos.push(`${s.servico}: ${s.detalhe}`);
-    else if (s.estado === "nao_verificavel" && s.bloqueiaSeguir) motivos.push(`${s.servico} sem prova de versão: ${s.detalhe}`);
+    else if (s.estado === "nao_verificavel" && modo !== "linha-de-base") {
+      // Saúde ou versão sem prova NÃO é ok: impede o SEGUIR até haver medição ou declaração explícita (saude: "ok").
+      motivos.push(`${s.servico}: ${s.verificacao.startsWith("versão") ? "sem prova de versão" : "saúde não verificada"}: ${s.detalhe}`);
+    }
+  }
+  for (const g of gatilhos) {
+    const origem = verificacoes.find((v) => v.id === ORIGEM_GATILHO[g.id]);
+    if (g.situacao === "nao_avaliavel" && modo !== "linha-de-base" && origem && origem.estado !== "nao_aplicavel") motivos.push(`Gatilho ${g.id} não avaliável: ${g.evidencia}`);
   }
   return motivos.length
     ? { veredito: "observar", motivos: [...aviso, ...motivos] }
@@ -220,12 +243,16 @@ export function decidir(
 
 function pendenciasManuais(modo: Modo, servicos: ItemServico[], alvoMantem407?: boolean): string[] {
   const p: string[] = [];
+  const semSaude = servicos.filter((s) => !s.verificacao.startsWith("versão") && s.estado === "nao_verificavel");
+  if (modo !== "linha-de-base" && semSaude.length) {
+    p.push(`Saúde sem medição automática de ${semSaude.length} serviço(s): ${semSaude.map((s) => s.servico).join(", ")}. Conferir no painel/log que cada um está de pé depois do boot (sem reinício em loop) e declarar \`"saude": "ok"\` com \`"bootEm"\` no arquivo de declarações. Sem a declaração o veredito não passa de OBSERVAR.`);
+  }
   const semProva = servicos.filter((s) => s.verificacao.startsWith("versão") && s.estado === "nao_verificavel");
   if (modo !== "linha-de-base" && semProva.length) {
     p.push(`Sem prova de versão de ${semProva.length} serviço(s): ${semProva.map((s) => s.servico).join(", ")}. Conferir o "[entrypoint] build: GIT_SHA=..." do log de boot de cada um e registrar no arquivo de declarações (--declaracoes-versao). Reiniciar o contêiner ou aceitar o webhook (HTTP 200) não prova a atualização da imagem; sem a prova o veredito não passa de OBSERVAR.`);
   }
   if (modo !== "linha-de-base") {
-    p.push("Limite conhecido de M1/G1: o bloqueio de automação por no_org_channel (automation-executor) e a falha de campanha (campaign_recipients) não gravam linha em messages e crm_leitura não lê campaign_recipients. Conferir a auditoria outbound/no_org_channel e a falha de campanhas pelo painel (dono), em especial o canal de mensagens interativas automáticas da Dna Work.");
+    p.push("Limite conhecido de M1/G1: o bloqueio de automação por no_org_channel grava só automation_logs e a auditoria (nada em messages), e a falha de campanha fica em campaign_recipients, que crm_leitura não lê. O caminho de automação tem indicador INDIRETO em M2 (falha de passo de envio de WhatsApp por org, contra a base; não distingue o motivo). Complemento (dono): auditoria outbound/no_org_channel e falha de campanhas pelo painel, em especial o canal de mensagens interativas automáticas da Dna Work.");
   }
   if (modo === "pos-24h") {
     p.push("Amostra humana (manual): abrir 10 conversas por id entre os turnos com handoffCause=verification e 10 com corte na conferência; 3 ou mais transferências indevidas em 10 é gatilho G4.");
@@ -234,7 +261,7 @@ function pendenciasManuais(modo: Modo, servicos: ItemServico[], alvoMantem407?: 
   if (modo === "pos-rollback") {
     p.push("Depois do rollback, reiniciar worker-campaigns e worker-distribution à mão e conferir o GIT_SHA do log de boot de cada um (e dos outros 9 serviços: o webhook aceito não prova a troca).");
     if (alvoMantem407 === undefined) p.push("Alvo do rollback não informado (--rollback-mantem-407 sim|nao): M6 fica só como referência e NÃO prova que a volta pegou. Informe o alvo (f1f7a94a, 65a98635 e 003c4427 mantêm o #407; f4fd2c96 não).");
-    else if (alvoMantem407 === false) p.push("Alvo f4fd2c96 (sem o #407): M6 = 0 depois da volta é suspeito (rollback pode não ter pegado). Confirmar pelo GIT_SHA do log de boot.");
+    else if (alvoMantem407 === false) p.push("Alvo f4fd2c96 (sem o #407): M6 > 0 depois da volta é o sinal automático de que a volta pegou; M6 = 0 com eventos na janela completa vira atenção (a volta pode não ter pegado). Confirmar sempre pelo GIT_SHA do log de boot.");
     p.push("Levantar as mensagens que falharam durante a publicação (M1 e M7, por id de conversa) para reenvio humano, sem duplicar.");
   }
   return p;

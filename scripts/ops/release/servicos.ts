@@ -265,6 +265,13 @@ export const SERVICOS_REINICIO_MANUAL = ["worker-campaigns", "worker-distributio
 export interface DeclaracaoVersao {
   sha: string;
   fonte: string;
+  /** Hora (ISO 8601) do boot que o log mostra. Se vier e for anterior à publicação, a declaração não prova a versão nova. */
+  bootEm?: string;
+  /**
+   * Declaração de saúde: "ok" = o serviço foi visto de pé (ex.: sem reinício em loop) depois do boot. Só vale quando a
+   * verificação automática de saúde do serviço é nao_verificavel; nunca troca um alarme medido por ok.
+   */
+  saude?: "ok";
 }
 
 /**
@@ -276,15 +283,45 @@ export interface DeclaracaoVersao {
 export type ProvedorVersao = (servico: string) => Promise<DeclaracaoVersao | null>;
 
 export function provedorDeArquivo(conteudo: string): ProvedorVersao {
-  const bruto = JSON.parse(conteudo) as Record<string, string | DeclaracaoVersao>;
+  const bruto = JSON.parse(conteudo) as Record<string, string | { sha: string; fonte?: string; bootEm?: string; saude?: string }>;
   return async (servico) => {
     const v = bruto[servico];
     if (!v) return null;
-    return typeof v === "string" ? { sha: v, fonte: "arquivo de declaração" } : { sha: v.sha, fonte: v.fonte || "arquivo de declaração" };
+    if (typeof v === "string") return { sha: v, fonte: "arquivo de declaração" };
+    return { sha: v.sha, fonte: v.fonte || "arquivo de declaração", ...(v.bootEm ? { bootEm: v.bootEm } : {}), ...(v.saude === "ok" ? { saude: "ok" as const } : {}) };
   };
 }
 
-export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsperado: string): Promise<ItemServico[]> {
+/**
+ * Saúde não medida (nao_verificavel) só vira ok com declaração explícita de saúde por serviço. Sem ela, o veredito não
+ * passa de OBSERVAR (a declaração de versão prova a imagem, não que o contêiner ficou de pé). Um alarme medido nunca é
+ * trocado por ok. Declaração com boot anterior à publicação vira alarme: o log é da versão antiga.
+ */
+export async function aplicarDeclaracoesDeSaude(servicos: ItemServico[], provedor: ProvedorVersao | null, publicadoEm: Date | null): Promise<void> {
+  if (!provedor) return;
+  for (const s of servicos) {
+    if (s.verificacao.startsWith("versão")) continue;
+    if (s.estado !== "nao_verificavel") continue;
+    const dec = await provedor(s.servico);
+    if (!dec || dec.saude !== "ok") continue;
+    if (publicadoEm && dec.bootEm) {
+      const boot = Date.parse(dec.bootEm);
+      if (Number.isNaN(boot)) {
+        s.detalhe += `; declaração de saúde ignorada: bootEm ilegível`;
+        continue;
+      }
+      if (boot < publicadoEm.getTime()) {
+        s.estado = "alarme";
+        s.detalhe = `declaração de saúde com boot (${dec.bootEm}) anterior à publicação: o log é da versão antiga`;
+        continue;
+      }
+    }
+    s.estado = "ok";
+    s.detalhe = `saúde declarada (fonte: ${dec.fonte}); medição automática indisponível: ${s.detalhe}`;
+  }
+}
+
+export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsperado: string, publicadoEm: Date | null = null): Promise<ItemServico[]> {
   const itens: ItemServico[] = [];
   for (const s of SERVICOS_DO_BACKEND) {
     const manual = SERVICOS_REINICIO_MANUAL.includes(s);
@@ -302,12 +339,17 @@ export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsper
       continue;
     }
     const confere = dec.sha.length >= 8 && shaEsperado.length >= 8 && (shaEsperado.startsWith(dec.sha) || dec.sha.startsWith(shaEsperado));
+    const bootAntigo = !!(publicadoEm && dec.bootEm && Date.parse(dec.bootEm) < publicadoEm.getTime());
     itens.push({
       servico: s,
       verificacao: "versão executada (SHA)",
-      estado: confere ? "ok" : "alarme",
+      estado: confere && !bootAntigo ? "ok" : "alarme",
       bloqueiaSeguir: true,
-      detalhe: confere ? `declarou ${dec.sha.slice(0, 8)} (fonte: ${dec.fonte})` : `declarou ${dec.sha.slice(0, 8)}, esperado ${shaEsperado.slice(0, 8)} (fonte: ${dec.fonte})`,
+      detalhe: bootAntigo
+        ? `declaração com boot (${dec.bootEm}) anterior à publicação: não prova a versão nova`
+        : confere
+          ? `declarou ${dec.sha.slice(0, 8)} (fonte: ${dec.fonte})`
+          : `declarou ${dec.sha.slice(0, 8)}, esperado ${shaEsperado.slice(0, 8)} (fonte: ${dec.fonte})`,
     });
   }
   return itens;

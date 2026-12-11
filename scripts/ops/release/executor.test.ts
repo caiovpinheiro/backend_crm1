@@ -70,8 +70,10 @@ const VIVO_PADRAO: Record<string, Resposta> = {
   M4: [
     { org: "Cruzeiro EaD", direction: "in", agora: 480, semana_passada: 500 },
     { org: "Cruzeiro EaD", direction: "out", agora: 520, semana_passada: 500 },
+    { org: "Cruzeiro Comercial", direction: "in", agora: 700, semana_passada: 720 },
+    { org: "Dna Work", direction: "in", agora: 260, semana_passada: 250 },
   ],
-  M5: [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 90, pct_transf: 26, pct_erro: 0, p95_ms: 9000, transf_conferencia: 1, turnos_semana_passada: 95, hora_brt: 10 }],
+  M5: [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 90, pct_transf: 26, pct_erro: 0, erros: 0, p95_ms: 9000, transf_conferencia: 1, turnos_semana_passada: 95, turnos_60: 180, turnos_semana_passada_60: 190, hora_brt: 10 }],
   M6: [{ cruzados: 0, total: 1200 }],
   M7: [{ org: "Cruzeiro EaD", retidas: 2 }],
   M8: [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 1700, transf_conferencia: 15, reserva_prometeu_equipe: 15, sem_destino: 0, pct_transf: 30 }],
@@ -90,8 +92,11 @@ function fetcherFalso(opts: { saude?: { status: number; corpo: string } | Error;
   };
 }
 
+const TODOS = ["worker-campaigns", "worker-distribution", "api", "api-public", "crm-mcp", "worker-whatsapp", "worker-meta-webhook", "worker-automations", "worker-leads", "worker-etl", "worker-baileys"];
+/** Declara só a versão (sem declarar saúde): a saúde não medida continua sem prova. */
+const soVersao = provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "teste" }]))));
 const declaracoes = provedorDeArquivo(
-  JSON.stringify(Object.fromEntries(["worker-campaigns", "worker-distribution", "api", "api-public", "crm-mcp", "worker-whatsapp", "worker-meta-webhook", "worker-automations", "worker-leads", "worker-etl", "worker-baileys"].map((s) => [s, { sha: SHA, fonte: "teste" }]))),
+  JSON.stringify(Object.fromEntries(["worker-campaigns", "worker-distribution", "api", "api-public", "crm-mcp", "worker-whatsapp", "worker-meta-webhook", "worker-automations", "worker-leads", "worker-etl", "worker-baileys"].map((s) => [s, { sha: SHA, fonte: "teste", saude: "ok" }]))),
 );
 
 function opcoes(banco: BancoFalso, extra: Partial<OpcoesExecucao> = {}): OpcoesExecucao {
@@ -171,16 +176,16 @@ describe("estados e veredito", () => {
   });
 
   it("queda do total de turnos acima de 50% atinge G3; erro acima de 1% também", async () => {
-    const b = new BancoFalso(40);
-    b.respostas.M5 = [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 30, pct_transf: 26, pct_erro: 0, p95_ms: 9000, transf_conferencia: 0, turnos_semana_passada: 95, hora_brt: 10 }];
+    const b = new BancoFalso(70);
+    b.respostas.M5 = [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 30, pct_transf: 26, pct_erro: 0, erros: 0, p95_ms: 9000, transf_conferencia: 0, turnos_semana_passada: 120, turnos_60: 60, turnos_semana_passada_60: 250, hora_brt: 10 }];
     expect((await executar(opcoes(b))).gatilhos_rollback.find((g) => g.id === "G3")!.situacao).toBe(true);
-    b.respostas.M5 = [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 100, pct_transf: 26, pct_erro: 2.5, p95_ms: 9000, transf_conferencia: 0, turnos_semana_passada: 100, hora_brt: 10 }];
+    b.respostas.M5 = [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 100, pct_transf: 26, pct_erro: 5, erros: 5, p95_ms: 9000, transf_conferencia: 0, turnos_semana_passada: 100, turnos_60: 200, turnos_semana_passada_60: 200, hora_brt: 10 }];
     expect((await executar(opcoes(b))).veredito).toBe("voltar");
   });
 
   it("M5: conferência acima de 5 às 7h BRT é alarme, mas 8 fora dessa faixa (limite 15) não é", async () => {
     const b = new BancoFalso(40);
-    const linha = (hora: number) => [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 60, pct_transf: 26, pct_erro: 0, p95_ms: 9000, transf_conferencia: 8, turnos_semana_passada: 60, hora_brt: hora }];
+    const linha = (hora: number) => [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 60, pct_transf: 26, pct_erro: 0, erros: 0, p95_ms: 9000, transf_conferencia: 8, turnos_semana_passada: 60, hora_brt: hora }];
     b.respostas.M5 = linha(7);
     expect(verificacao(await executar(opcoes(b)), "M5").estado).toBe("alarme");
     b.respostas.M5 = linha(11);
@@ -281,7 +286,7 @@ describe("falhas nunca viram ok", () => {
     for (const modo of ["pos-30min", "pos-rollback"] as const) {
       const r = await executar(opcoes(new BancoFalso(45), { modo, provedorVersao: so2 }));
       expect(r.veredito, modo).toBe("observar");
-      expect(r.motivos.join(" ")).toContain("api sem prova de versão");
+      expect(r.motivos.join(" ")).toContain("api: sem prova de versão");
       expect(r.pendencias_manuais.join(" ")).toContain("worker-etl");
     }
     const nenhum = await executar(opcoes(new BancoFalso(45), { provedorVersao: null }));
@@ -329,7 +334,7 @@ describe("serviços, workers e versões", () => {
     const b = new BancoFalso(40);
     b.respostas["W:automacoes"] = [{ recente: 0, n_1h: 0, n_24h: 100, ultimo: "2026-12-15T05:00:00" }];
     b.respostas["W:campanhas"] = [{ recente: 0, n_1h: 0, n_24h: 0, ultimo: null }];
-    const r = await executar(opcoes(b));
+    const r = await executar(opcoes(b, { provedorVersao: soVersao }));
     const aut = r.servicos.find((s) => s.servico === "worker-automations" && s.verificacao.startsWith("automation_logs"))!;
     const camp = r.servicos.find((s) => s.servico === "worker-campaigns" && s.verificacao.startsWith("messages"))!;
     expect(aut.estado).toBe("alarme");
@@ -341,7 +346,7 @@ describe("serviços, workers e versões", () => {
   it("fila do webhook com atraso gera atenção; workers sem permissão ficam não verificáveis mas não bloqueiam", async () => {
     const b = new BancoFalso(40);
     b.respostas["W:meta"] = vivo({ atrasados: 7 });
-    const r = await executar(opcoes(b));
+    const r = await executar(opcoes(b, { provedorVersao: soVersao }));
     expect(r.servicos.find((s) => s.servico === "worker-meta-webhook")!.estado).toBe("atencao");
     expect(r.servicos.find((s) => s.servico === "worker-leads" && s.verificacao.startsWith("leitura"))!.estado).toBe("nao_verificavel");
   });
@@ -432,5 +437,157 @@ describe("somente leitura e privacidade", () => {
     expect(md).toContain("Gatilhos objetivos de rollback");
     for (let i = 1; i <= 11; i++) expect(md).toContain(`M${i}`);
     expect(JSON.parse(JSON.stringify(r)).versao_schema).toBe(1);
+  });
+});
+
+describe("revisão do PR #424: B1, B2, N1 a N4", () => {
+  it("B1: serviço sem medição de saúde (api-public, crm-mcp, leads, baileys, worker sem atividade) impede seguir, mesmo com versão provada", async () => {
+    const b = new BancoFalso(40);
+    b.respostas["W:distribuicao"] = [{ recente: 0, n_1h: 0, n_24h: 0, ultimo: null }];
+    b.respostas["W:campanhas"] = [{ recente: 0, n_1h: 0, n_24h: 0, ultimo: null }];
+    const r = await executar(opcoes(b, { provedorVersao: soVersao }));
+    expect(r.veredito).toBe("observar");
+    const m = r.motivos.join(" ");
+    for (const s of ["api-public", "crm-mcp", "worker-leads", "worker-baileys", "worker-campaigns", "worker-distribution"]) expect(m).toContain(`${s}: saúde não verificada`);
+    expect(r.motivos.join(" ")).not.toContain("Nenhum alarme");
+    expect(r.pendencias_manuais.join(" ")).toContain("Saúde sem medição automática");
+  });
+
+  it("B1: declaração explícita de saúde (com boot depois da publicação) libera; boot anterior à publicação vira alarme", async () => {
+    const b = new BancoFalso(40);
+    b.respostas["W:distribuicao"] = [{ recente: 0, n_1h: 0, n_24h: 0, ultimo: null }];
+    const ok = provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log de boot", saude: "ok", bootEm: "2026-12-15T10:05:00Z" }]))));
+    const r = await executar(opcoes(b, { provedorVersao: ok }));
+    expect(r.veredito).toBe("seguir");
+    expect(r.servicos.find((s) => s.servico === "worker-distribution" && !s.verificacao.startsWith("versão"))!.detalhe).toContain("saúde declarada");
+    const velho = provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log de boot", saude: "ok", bootEm: "2026-12-15T09:00:00Z" }]))));
+    const r2 = await executar(opcoes(new BancoFalso(40), { provedorVersao: velho }));
+    expect(r2.veredito).toBe("observar");
+    expect(r2.servicos.find((s) => s.servico === "api" && s.verificacao.startsWith("versão"))!.estado).toBe("alarme");
+  });
+
+  it("B1: declaração de saúde nunca troca um alarme medido por ok", async () => {
+    const b = new BancoFalso(40);
+    b.respostas["W:automacoes"] = [{ recente: 0, n_1h: 0, n_24h: 100, ultimo: "2026-12-15T05:00:00" }];
+    const r = await executar(opcoes(b));
+    expect(r.servicos.find((s) => s.servico === "worker-automations" && !s.verificacao.startsWith("versão"))!.estado).toBe("alarme");
+  });
+
+  it("B2: entrada da Cruzeiro EaD zerada com base de 150 não é ok e G2 não fica 'não atingido'", async () => {
+    const b = new BancoFalso(40);
+    b.respostas.M4 = [
+      { org: "Cruzeiro EaD", direction: "in", agora: 0, semana_passada: 150 },
+      { org: "Cruzeiro EaD", direction: "out", agora: 400, semana_passada: 410 },
+      { org: "Cruzeiro Comercial", direction: "in", agora: 700, semana_passada: 720 },
+      { org: "Dna Work", direction: "in", agora: 260, semana_passada: 250 },
+    ];
+    const r = await executar(opcoes(b));
+    const m4 = verificacao(r, "M4");
+    expect(m4.estado).toBe("nao_verificavel");
+    expect(m4.linhas.find((l) => l.chave === "Cruzeiro EaD|in")!.estado).toBe("nao_verificavel");
+    const g2 = r.gatilhos_rollback.find((g) => g.id === "G2")!;
+    expect(g2.situacao).toBe("nao_avaliavel");
+    expect(g2.evidencia).toContain("Cruzeiro EaD|in");
+    expect(r.veredito).toBe("observar");
+    expect(r.motivos.join(" ")).toContain("Gatilho G2 não avaliável");
+  });
+
+  it("B2: org principal sem nenhuma linha de entrada também não é avaliada; queda real de outra org ainda aciona G2", async () => {
+    const b = new BancoFalso(40);
+    b.respostas.M4 = [
+      { org: "Cruzeiro Comercial", direction: "in", agora: 100, semana_passada: 720 },
+      { org: "Dna Work", direction: "in", agora: 260, semana_passada: 250 },
+    ];
+    const r = await executar(opcoes(b));
+    const g2 = r.gatilhos_rollback.find((g) => g.id === "G2")!;
+    expect(g2.situacao).toBe(true);
+    expect(r.veredito).toBe("voltar");
+  });
+
+  it("B2: --janela-m4 amplia só o M4; o G2 só vale com a janela completa", async () => {
+    const b = new BancoFalso(40);
+    b.respostas.M4 = [
+      { org: "Cruzeiro EaD", direction: "in", agora: 10, semana_passada: 600 },
+      { org: "Cruzeiro Comercial", direction: "in", agora: 700, semana_passada: 720 },
+      { org: "Dna Work", direction: "in", agora: 260, semana_passada: 250 },
+    ];
+    const r = await executar(opcoes(b, { janelas: { M4: "2 hours" } }));
+    expect(verificacao(r, "M4").janela).toBe("2 hours");
+    expect(verificacao(r, "M5").janela).toBe("30 minutes");
+    expect(r.gatilhos_rollback.find((g) => g.id === "G2")!.situacao).toBe("pendente");
+    const depois = await executar(opcoes(b, { janelas: { M4: "2 hours" } }).banco instanceof BancoFalso ? opcoes(Object.assign(new BancoFalso(130), { respostas: b.respostas }), { janelas: { M4: "2 hours" } }) : opcoes(b));
+    expect(depois.gatilhos_rollback.find((g) => g.id === "G2")!.situacao).toBe(true);
+    await expect(executar(opcoes(b, { janelas: { M5: "2 hours" } }))).rejects.toBeInstanceOf(UsoInvalidoError);
+    await expect(executar(opcoes(b, { janelas: { M4: "5 minutes" } }))).rejects.toBeInstanceOf(UsoInvalidoError);
+  });
+
+  it("N1: 1 erro em 29 turnos (3,4%) não aciona G3 nem alarme; 5 erros acionam", async () => {
+    const b = new BancoFalso(40);
+    const ag = (erros: number, turnos: number) => [{ org: "Cruzeiro EaD", agente: "149c50", turnos, pct_transf: 26, pct_erro: Math.round((10000 * erros) / turnos) / 100, erros, p95_ms: 9000, transf_conferencia: 0, turnos_semana_passada: turnos, turnos_60: turnos * 2, turnos_semana_passada_60: turnos * 2, hora_brt: 10 }];
+    b.respostas.M5 = ag(1, 29);
+    let r = await executar(opcoes(b));
+    expect(verificacao(r, "M5").estado).toBe("ok");
+    expect(r.gatilhos_rollback.find((g) => g.id === "G3")!.situacao).toBe(false);
+    b.respostas.M5 = ag(3, 40);
+    r = await executar(opcoes(b));
+    expect(verificacao(r, "M5").estado).toBe("alarme");
+    expect(r.gatilhos_rollback.find((g) => g.id === "G3")!.situacao).toBe(false);
+    b.respostas.M5 = ag(5, 40);
+    r = await executar(opcoes(b));
+    expect(r.gatilhos_rollback.find((g) => g.id === "G3")!.situacao).toBe(true);
+  });
+
+  it("N1: queda do total só aciona G3 com base de 100 e confirmação em 60 min", async () => {
+    const b = new BancoFalso(70);
+    const ag = (turnos: number, sp: number, t60: number, sp60: number) => [{ org: "Cruzeiro EaD", agente: "149c50", turnos, pct_transf: 26, pct_erro: 0, erros: 0, p95_ms: 9000, transf_conferencia: 0, turnos_semana_passada: sp, turnos_60: t60, turnos_semana_passada_60: sp60, hora_brt: 10 }];
+    b.respostas.M5 = ag(50, 395, 300, 600); // 30 min caiu, 60 min não
+    let r = await executar(opcoes(b));
+    expect(r.gatilhos_rollback.find((g) => g.id === "G3")!.situacao).toBe(false);
+    expect(verificacao(r, "M5").estado).toBe("alarme");
+    b.respostas.M5 = ag(40, 20, 10, 50); // base pequena: não julga
+    r = await executar(opcoes(b));
+    expect(verificacao(r, "M5").linhas.find((l) => l.chave === "TOTAL|todos")).toBeUndefined();
+    b.respostas.M5 = ag(50, 395, 200, 600); // 30 e 60 min caíram mais de 50%
+    r = await executar(opcoes(b));
+    expect(r.gatilhos_rollback.find((g) => g.id === "G3")!.situacao).toBe(true);
+    const cedo = new BancoFalso(40);
+    cedo.respostas.M5 = b.respostas.M5;
+    expect((await executar(opcoes(cedo))).gatilhos_rollback.find((g) => g.id === "G3")!.situacao).toBe("pendente");
+  });
+
+  it("N2: falha de passo de envio de WhatsApp em automação, desproporcional à base, aciona G1 (indicador indireto)", async () => {
+    const b = new BancoFalso(40);
+    b.respostas.M2 = [{ org: "Dna Work", status: "FAILED_HANDLED", agora: 12, base_janela: 0.3, envio_agora: 12, envio_base_janela: 0.3 }];
+    let r = await executar(opcoes(b));
+    expect(r.gatilhos_rollback.find((g) => g.id === "G1")!.situacao).toBe(true);
+    expect(r.gatilhos_rollback.find((g) => g.id === "G1")!.evidencia).toContain("indicador indireto");
+    expect(r.veredito).toBe("voltar");
+    b.respostas.M2 = [{ org: "Dna Work", status: "FAILED_HANDLED", agora: 6, base_janela: 0.3, envio_agora: 6, envio_base_janela: 0.3 }];
+    r = await executar(opcoes(b));
+    expect(r.gatilhos_rollback.find((g) => g.id === "G1")!.situacao).toBe(false);
+    expect(verificacao(r, "M2").estado).toBe("alarme");
+    // Org com base alta (campanha em massa) não dispara pela mesma contagem.
+    b.respostas.M2 = [{ org: "Cruzeiro Comercial", status: "FAILED_HANDLED", agora: 40, base_janela: 14, envio_agora: 40, envio_base_janela: 14 }];
+    r = await executar(opcoes(b));
+    expect(r.gatilhos_rollback.find((g) => g.id === "G1")!.situacao).toBe(false);
+  });
+
+  it("N4: pós-rollback para alvo sem o #407 com M6 = 0 e eventos na janela completa vira atenção; M6 > 0 confirma a volta", async () => {
+    const b = new BancoFalso(45);
+    b.respostas.M6 = [{ cruzados: 0, total: 500 }];
+    let r = await executar(opcoes(b, { modo: "pos-rollback", alvoMantem407: false }));
+    expect(verificacao(r, "M6").estado).toBe("atencao");
+    expect(r.veredito).toBe("observar");
+    expect(r.motivos.join(" ")).toContain("M6 em atenção");
+    b.respostas.M6 = [{ cruzados: 60, total: 500 }];
+    r = await executar(opcoes(b, { modo: "pos-rollback", alvoMantem407: false }));
+    expect(verificacao(r, "M6").estado).toBe("ok");
+    b.respostas.M6 = [{ cruzados: 0, total: 0 }];
+    r = await executar(opcoes(b, { modo: "pos-rollback", alvoMantem407: false }));
+    expect(verificacao(r, "M6").estado).toBe("nao_verificavel");
+    // Sem alvo informado continua só referência.
+    b.respostas.M6 = [{ cruzados: 0, total: 500 }];
+    r = await executar(opcoes(b, { modo: "pos-rollback" }));
+    expect(verificacao(r, "M6").estado).toBe("referencia");
   });
 });

@@ -139,6 +139,33 @@ describe("decisão sugerida por classe (dados simulados)", () => {
     }
   });
 
+  it("N3: só a última tentativa falha da mesma mensagem pode ser candidata; as anteriores não", () => {
+    const antigas = [1, 2].map((i) => decidir(linha("C1_no_org_channel", { message_id: `msg_t_00000${i}`, tentativa_mais_nova_na_conversa: true })));
+    const ultima = decidir(linha("C1_no_org_channel", { message_id: "msg_t_000003", tentativa_mais_nova_na_conversa: false }));
+    expect(antigas.map((d) => d.decisao)).toEqual(["NAO_REENVIAR", "NAO_REENVIAR"]);
+    expect(antigas[0].motivos).toContain("TENTATIVA_MAIS_NOVA_NA_CONVERSA");
+    expect(ultima.decisao).toBe("CANDIDATO");
+    const todas = [...antigas, ultima];
+    expect(todas.filter((d) => d.decisao === "CANDIDATO")).toHaveLength(1);
+  });
+
+  it("N3: conversa já atendida por saída aceita de OUTRO tipo ou autor não é candidata", () => {
+    const d = decidir(linha("C1_no_org_channel", { saida_parecida_depois: false, saida_qualquer_depois: true }));
+    expect(d.decisao).toBe("NAO_REENVIAR");
+    expect(d.motivos).toContain("CONVERSA_JA_ATENDIDA_POR_OUTRA_SAIDA");
+    const igual = decidir(linha("C1_no_org_channel", { saida_parecida_depois: true, saida_qualquer_depois: true }));
+    expect(igual.motivos).toEqual(["SAIDA_PARECIDA_DEPOIS"]);
+    // Ambíguo também cai com saída posterior de outro tipo.
+    expect(decidir(linha("C4_ambiguo_timeout", { saida_qualquer_depois: true })).decisao).toBe("NAO_REENVIAR");
+  });
+
+  it("N3: o SQL calcula a tentativa mais nova e a saída posterior de qualquer tipo", () => {
+    for (const sql of [sqlListar(), sqlReconferir()]) {
+      expect(sql).toContain("tentativa_mais_nova_na_conversa");
+      expect(sql).toContain("saida_qualquer_depois");
+    }
+  });
+
   it("C1 fora da janela de 24 h: só template; template original vai pelo seletor", () => {
     expect(decidir(linha("C1_no_org_channel", { janela_24h_aberta: false }))).toMatchObject({ decisao: "CANDIDATO", forma: "somente_template", motivos: ["JANELA_24H_FECHADA_SO_TEMPLATE"] });
     expect(decidir(linha("C2_fila_indisponivel", { e_template: true }))).toMatchObject({ decisao: "CANDIDATO", forma: "template_pelo_seletor" });

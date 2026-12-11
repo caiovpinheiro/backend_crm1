@@ -55,6 +55,8 @@ export interface CtxRegra {
   baseline: (id: string, chave: string) => number | null;
   /** Só no pos-rollback: o alvo da volta mantém o #407. */
   alvoMantem407?: boolean;
+  /** Minutos da janela efetiva da consulta que está sendo avaliada (G2 só vale com a janela completa). */
+  janelaMin?: number | null;
 }
 
 export interface Consulta {
