@@ -166,6 +166,7 @@
     "src/lib/cache/response-cache.test.ts",
     "src/lib/cache/version-invalidation.test.ts",
     "src/lib/cache/versions.test.ts",
+    "src/lib/contact-optout.integration.test.ts",
     "src/lib/conversation-access.test.ts",
     "src/lib/distribution-drain-queue.test.ts",
     "src/lib/distribution-execute-queue.test.ts",
