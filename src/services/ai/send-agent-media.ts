@@ -48,6 +48,8 @@ export type MediaSendReport = {
   blocked?: string;
   /** Mensagens que seguiam "pending" quando o prazo de espera acabou: entrega incerta (só com `uncertainOnTimeout`). */
   uncertain?: string[];
+  /** Mensagens que o job cancelou antes de sair (`cancelled:*`): não é falha de envio. */
+  cancelled?: string[];
   /** Mensagens cuja falha foi confirmada dentro do prazo de espera. */
   failedMessageIds?: string[];
 };
@@ -82,13 +84,13 @@ async function mediaSendBlockedReason(args: { conversationId: string; contactId:
  * Espera o worker tirar a mensagem de "pending": "sent" (saiu), "failed" ou
  * "pending" (o prazo acabou sem desfecho: entrega incerta).
  */
-async function waitUntilLeftPending(messageId: string, timeoutMs: number): Promise<"sent" | "failed" | "pending"> {
+async function waitUntilLeftPending(messageId: string, timeoutMs: number): Promise<"sent" | "failed" | "cancelled" | "pending"> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 400));
-    const row = await prisma.message.findUnique({ where: { id: messageId }, select: { sendStatus: true } }).catch(() => null);
+    const row = await prisma.message.findUnique({ where: { id: messageId }, select: { sendStatus: true, sendError: true } }).catch(() => null);
     const status = (row?.sendStatus ?? "").toLowerCase();
-    if (status === "failed") return "failed";
+    if (status === "failed") return (row?.sendError ?? "").startsWith("cancelled:") ? "cancelled" : "failed";
     if (status && status !== "pending") return "sent";
   }
   return "pending";
@@ -163,6 +165,7 @@ export async function sendAgentFollowUpMedia(args: {
   if (pending.length === 0) return 0;
   const uncertain: string[] = [];
   const failedMessageIds: string[] = [];
+  const cancelled: string[] = [];
 
   const blocked = await mediaSendBlockedReason(args);
   if (blocked) {
@@ -327,6 +330,10 @@ export async function sendAgentFollowUpMedia(args: {
     }
     if (args.waitForSendMs && args.waitForSendMs > 0) {
       const outcome = await waitUntilLeftPending(msgRow.id, args.waitForSendMs);
+      if (outcome === "cancelled") {
+        cancelled.push(msgRow.id);
+        continue;
+      }
       if (outcome === "failed") {
         failedMessageIds.push(msgRow.id);
         continue;
@@ -339,8 +346,8 @@ export async function sendAgentFollowUpMedia(args: {
     sentCount += 1;
   }
 
-  if (uncertain.length > 0 || failedMessageIds.length > 0) {
-    args.report?.({ otherOrg, alreadySent: alreadySentNames, ...(uncertain.length ? { uncertain } : {}), ...(failedMessageIds.length ? { failedMessageIds } : {}) });
+  if (uncertain.length > 0 || failedMessageIds.length > 0 || cancelled.length > 0) {
+    args.report?.({ otherOrg, alreadySent: alreadySentNames, ...(cancelled.length ? { cancelled } : {}), ...(uncertain.length ? { uncertain } : {}), ...(failedMessageIds.length ? { failedMessageIds } : {}) });
   }
   return sentCount;
 }

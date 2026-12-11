@@ -146,9 +146,9 @@ async function tickRest(now: Date): Promise<void> {
     log.warn({ err: err instanceof Error ? err.message : err }, "[ai-inactivity] enqueue stuck-inbound falhou");
   }
 
-  // Entrega de voz incerta (áudio que seguiu "pending" depois da espera): decide o desfecho
+  // Entrega de voz incerta (só existe com `voice.deliveryGuard` ligado no agente): decide o desfecho
   // (só a linha escrita, o texto de contingência uma vez, ou nada). Sem estado incerto, uma leitura e sai.
-  if (process.env.AI_V2_VOICE_RECONCILE !== "0") {
+  {
     await import("@/services/ai-v2/voice-delivery-reconcile")
       .then(({ reconcileVoiceDeliveries }) => reconcileVoiceDeliveries(now))
       .catch((err) =>

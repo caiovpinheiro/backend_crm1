@@ -438,6 +438,13 @@ export interface V2VoiceConfig {
   permissionQuestion?: string;
   /** Linha escrita que acompanha o áudio quando ele não traz valor, data nem link. */
   companionText?: string;
+  /**
+   * Entrega protegida do áudio. Padrão: não (como antes). Ligada: 30 s sem
+   * desfecho = entrega incerta (sem texto de contingência; o reconciliador
+   * decide), resposta descartada se o cliente escreveu durante a síntese,
+   * job cancela o áudio superado.
+   */
+  deliveryGuard?: boolean;
   /** Quando a linha escrita acompanha o áudio: sempre (padrão), só com valor/data/link, ou nunca. */
   companionLine?: "always" | "data" | "off";
   /** Texto falado: roteiro do modelo (padrão) ou reescrita da resposta conferida. */

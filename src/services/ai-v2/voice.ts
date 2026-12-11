@@ -384,6 +384,8 @@ export async function deliverVoiceReply(args: {
   preSendCheck?: VoicePreSendCheck;
   /** O job de envio cancela o áudio se o cliente escrever depois deste instante. */
   supersedeAfter?: Date;
+  /** Prazo esgotado com o áudio ainda "pending" = entrega incerta (não conta como enviado). Só com `voice.deliveryGuard`. */
+  uncertainOnTimeout?: boolean;
 }): Promise<VoiceDeliveryResult> {
   const v = args.config.voice;
   const voiceId = v?.voiceId?.trim();
@@ -424,7 +426,7 @@ export async function deliverVoiceReply(args: {
       agentUserId: args.agentUserId,
       attachments: [{ url, mimeType: mime, name: fileName, caption: args.record, voiceOnly: true, normalizeLoudness: true }],
       waitForSendMs: VOICE_SEND_WAIT_MS,
-      uncertainOnTimeout: true,
+      ...(args.uncertainOnTimeout ? { uncertainOnTimeout: true } : {}),
       ...(args.supersedeAfter ? { supersedeAfter: args.supersedeAfter } : {}),
       report: (r) => {
         report = r;
@@ -432,6 +434,10 @@ export async function deliverVoiceReply(args: {
     });
     if (sent > 0) return { sent: true };
     // Ainda "pending" depois da espera: pode chegar. Nada de texto de contingência (duplicaria).
+    // Cancelado pelo job (cliente escreveu enquanto o áudio esperava): nem áudio nem texto.
+    if (report?.cancelled?.length) {
+      return { sent: false, superseded: true, supersedeReason: "superseded", reason: "superado: o job cancelou o áudio" };
+    }
     if (report?.uncertain?.length) {
       return { sent: false, uncertain: true, messageId: report.uncertain[0], reason: "entrega do áudio incerta (ainda pendente)" };
     }

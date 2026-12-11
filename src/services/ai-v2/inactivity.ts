@@ -505,6 +505,23 @@ async function idlePresendChanged(row: IdleRow, config: V2AgentConfig): Promise<
   return isOptOut(cur.last_in_content, config.autoSend?.optOutTerms) ? "opt_out" : "client_replied";
 }
 
+/** Silêncio depois de mensagem de automação (régua de inscrição) antes do lembrete da IA, igual ao da agenda. */
+const IDLE_AUTOMATION_QUIET_MS = 60 * 60_000;
+
+/** Data da última mensagem de automação (robô sem agente) da conversa depois de `since`; só a data. */
+async function lastAutomationSince(row: IdleRow, since: Date): Promise<Date | null> {
+  // raw-sql-revisado: última mensagem de automação (robô sem agente) da conversa da linha, só a data; sem conteúdo.
+  const [r] = await db.$queryRawUnsafe<Array<{ at: Date | null }>>(
+    `SELECT MAX(m."createdAt") AS "at" FROM "messages" m
+      WHERE m."conversationId" = $1 AND m."organizationId" = $3 AND m."direction" = 'out' AND m."authorType" = 'bot' AND m."aiAgentUserId" IS NULL
+        AND COALESCE(m."isPrivate", false) = false AND m."messageType" <> 'note' AND m."createdAt" > $2`,
+    row.conversation_id,
+    since,
+    row.organization_id,
+  );
+  return r?.at ? new Date(r.at) : null;
+}
+
 /** Lembretes vencidos já registrados (evita repetir a métrica a cada passada). */
 const expiredIdleNoted = new Set<string>();
 
@@ -680,6 +697,11 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
           await saveProgress(row, { anchorAt: progress.anchorAt.toISOString(), sent: decision.index + 1, kind: progress.kind, text: "" }, now);
           continue;
         }
+        // Automação (régua de inscrição) falou há pouco: o lembrete da IA espera (sem reserva, sem progresso).
+        if (await lastAutomationSince(row, new Date(now.getTime() - IDLE_AUTOMATION_QUIET_MS)).catch(() => new Date(now))) {
+          traceStep("inatividade", `Objetivo "${objective.id}": automação falou com o cliente há pouco → lembrete espera`);
+          continue;
+        }
         objectiveRun = { objective, fact: ev.fact };
       }
     }
@@ -734,7 +756,10 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
             if (objectiveRun || config.autoSend?.presendRecheck === true) {
               const changed = await idlePresendChanged(row, config).catch(() => null);
               let objectiveChanged = false;
-              if (!changed && objectiveRun) {
+              if (!changed && objectiveRun && await lastAutomationSince(row, new Date(now.getTime() - IDLE_AUTOMATION_QUIET_MS)).catch(() => new Date())) {
+                objectiveChanged = true;
+              }
+              if (!changed && objectiveRun && !objectiveChanged) {
                 const again = await evaluateObjective({
                   objective: objectiveRun.objective, organizationId: row.organization_id, conversationId: row.conversation_id,
                   contactId: row.contact_id, dealId: row.selected_deal_id ?? null, anchorAt: progress.anchorAt, rowCreatedAt: progress.anchorAt,

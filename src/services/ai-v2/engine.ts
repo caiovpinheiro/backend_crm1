@@ -43,8 +43,6 @@ import { isCourtesyOnly, scheduleReplyNote } from "./agenda";
 import { logV2Turn } from "./log";
 import { resolveLoadedVersion, turnSourceOf } from "./version-lineage";
 import { isOptOut } from "./agenda";
-import { findObjective, resolveObjectiveFact } from "./objective-facts";
-import { recordObjectiveDecision } from "./objective-decisions";
 import { noteDecisionDiscard, noteDecisionEligible, noteDecisionMoment, noteDecisionObservation, noteDecisionOperation } from "./decision-record";
 import { classifyLlmError, noteTurnError } from "./turn-error";
 import { noteV2Fact, peekV2Fact, runWithV2Trace, traceStep, v2TraceWasLogged } from "./trace";
@@ -3292,32 +3290,19 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       replyText = decision.question;
       outboundActions = [];
       traceStep("voz", "O cliente ainda não autorizou áudio → o agente pergunta antes; a resposta fica para depois do sim");
-    } else if (decision.action === "speak" && counters.voiceDelivery?.state === "delivery_uncertain"
+    } else if (decision.action === "speak" && config.voice?.deliveryGuard === true && counters.voiceDelivery?.state === "delivery_uncertain"
       && Date.now() - new Date(counters.voiceDelivery.since).getTime() < VOICE_UNCERTAIN_FINAL_MS) {
       // Áudio anterior sem desfecho conhecido: outra síntese poderia entregar duas respostas. Esta sai em texto.
       traceVoiceSkipped("o áudio anterior ainda tem entrega incerta → esta resposta vai em texto, sem nova síntese");
     } else if (decision.action === "speak" && (await ownsTurn())) {
-      const voiceObjective = findObjective(config, getV2ThemeById(config, themeId)?.objectiveId ?? config.inactivity?.objectiveId);
+      // Entrega protegida (desligada por padrão): reconfere mensagem nova e pedido de parar depois da síntese.
+      // O objetivo da missão NÃO entra aqui: é porta de follow-up, não de resposta ao cliente.
+      const guarded = config.voice?.deliveryGuard === true;
       const preSendCheck: VoicePreSendCheck = async () => {
         try {
           const newer = await newerInboundTexts(input.conversationId, input.messageIds);
           if (newer.arrived) {
             return { ok: false, reason: newer.texts.some((t) => isOptOut(t, config.autoSend?.optOutTerms)) ? "opt_out" : "superseded" };
-          }
-          if (voiceObjective) {
-            const r = await resolveObjectiveFact({
-              organizationId: orgId, conversationId: input.conversationId, contactId: contactId!, dealId: loadedContext.dealId ?? null,
-              objective: voiceObjective, anchorAt: null, rowCreatedAt: null, now: new Date(), timeZone: config.businessHours?.timezone || "America/Sao_Paulo",
-            });
-            if (r.fact.state === "concluded") {
-              await recordObjectiveDecision({
-                objective: voiceObjective, organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId,
-                entryPoint: "voice_presend", channel: "voice", decision: "cancel", reason: "objective_met", factState: "concluded",
-                factSources: r.fact.sources, completionEventId: r.fact.completionEventId ?? null, costTts: { chars: decision.plain.length },
-                attempt: input.messageIds?.[0] ?? "turn",
-              });
-              return { ok: false, reason: "objective_met" };
-            }
           }
           return { ok: true };
         } catch {
@@ -3326,8 +3311,9 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
         }
       };
       const voiceRes = await deliverVoiceReply({
-        preSendCheck,
-        supersedeAfter: (await newerInboundTexts(input.conversationId, input.messageIds)).lastAt ?? new Date(),
+        ...(guarded
+          ? { preSendCheck, supersedeAfter: (await newerInboundTexts(input.conversationId, input.messageIds)).lastAt ?? new Date(), uncertainOnTimeout: true }
+          : {}),
         organizationId: orgId,
         agentId: resolved!.agentConfigId,
         agentUserId: resolved!.userId,
@@ -3422,7 +3408,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     // A saudação é conferida de novo depois do "digitando…".
     const res = await sendReply(outText, withOptions?.payload, {
       dropIfSuperseded: greetingOnlyReply || asksSomething,
-      ...(voiceFailedMessageId ? { dedupeExcludeMessageIds: [voiceFailedMessageId] } : {}),
+      ...(voiceFailedMessageId && config.voice?.deliveryGuard === true ? { dedupeExcludeMessageIds: [voiceFailedMessageId] } : {}),
     });
     noteV2Fact("send", { sent: res.sent, reason: res.sent ? null : (res.reason ?? "unknown") });
     if (res.sent) {
