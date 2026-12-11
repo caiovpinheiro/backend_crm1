@@ -8,22 +8,22 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 531 | 95 |
-| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 255 | 26 |
+| `src/` inteiro | 532 | 96 |
+| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 256 | 27 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
-| org_no_texto | 284 | 113 |
+| org_no_texto | 285 | 114 |
 | sem_org_no_texto | 128 | 79 |
 | catalogo_ou_ddl | 119 | 63 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 531 |
+| cru | 532 |
 
 | Método | Chamadas |
 |---|---|
-| $queryRaw | 173 |
+| $queryRaw | 174 |
 | $executeRawUnsafe | 165 |
 | $queryRawUnsafe | 153 |
 | $executeRaw | 40 |
@@ -84,6 +84,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai-v2/inactivity.ts` | `reserveIdleSend` | cru | `ai_simple_conversation_states` | UPDATE por conversationId (id único da conversa, vem do retrato da própria passada) só em counters.idleFollowUp; params ligados. |
 | `src/services/ai-v2/lineage-report.ts` | `getLineageReport` | cru | `agentId`, `ai_simple_turn_logs` | agregado por dia sobre chaves de linhagem do log de turno, organização como parâmetro ligado ($1), sem texto |
 | `src/services/ai-v2/publish-guard.ts` | `crossOrgReferenceFindings` | cru | — | a consulta é feita justamente para achar linha de OUTRA organização ("organizationId" IS DISTINCT FROM $2); só devolve id e tabela. |
+| `src/services/ai/silence-safety-net.ts` | `listCandidates` | cru | `conversations`, `distribution_pending`, `messages` | filtra por organizationId e assignedToId do agente (par vindo do próprio agente); compara colunas entre tabelas, o que o ORM não faz. |
 | `src/services/coverage/shadow/shadow-sql.ts` | `bumpEndedEpisodeSeen` | cru | `?` | UPDATE só da tabela de episódios, por conversa+âncora do próprio lote da org do laço. |
 | `src/services/coverage/shadow/shadow-sql.ts` | `countEpisodesTodayByConversation` | cru | `?` | conta episódios por conversa do lote já filtrado por org; só leitura da tabela de episódios. |
 | `src/services/coverage/shadow/shadow-sql.ts` | `countEpisodesTodayForOrg` | cru | `?` | conta episódios da org do laço ($1 = organizationId); só leitura da tabela de episódios. |
@@ -166,6 +167,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai-v2/voice.ts` | 7 | 3 | 2 | 2 | sim |
 | `src/services/ai/embeddings.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/ai/retrieval.ts` | 2 | 2 | 0 | 0 | sim |
+| `src/services/ai/silence-safety-net.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/ai/stuck-inbound-distribution.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/analytics.ts` | 14 | 13 | 1 | 0 |  |
 | `src/services/automation-executor.ts` | 3 | 1 | 1 | 1 |  |

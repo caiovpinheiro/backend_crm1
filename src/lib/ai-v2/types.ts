@@ -510,6 +510,14 @@ export interface V2RuleAction {
   variable?: { key: string; value: string };
   /** Id do modelo de mensagem/template. */
   modelId?: string;
+  /**
+   * Só em no_reply. Para onde vai a conversa quando a regra cala a IA:
+   * "none" (padrão, ausente) = fica com a IA como hoje; "queue" = sai da IA e
+   * entra na fila humana pela rota da transferência (destino padrão do agente
+   * se for departamento ou regra de distribuição); "department" = idem, para o
+   * departamento de `destination`. Nunca envia mensagem ao cliente.
+   */
+  releaseTo?: "none" | "queue" | "department";
 }
 
 export interface V2Rule {
@@ -626,6 +634,17 @@ export interface V2HandoffConfig {
    * agente de IA). "queue_with_notice": transfere para a fila e manda, uma
    * vez, o aviso neutro (`notice`, sem prazo nem promessa).
    */
+  /**
+   * Rede de segurança do silêncio (opcional, desligada por padrão): conversa
+   * com este agente como dono, mensagem do cliente sem nenhuma saída há
+   * `afterMinutes` e fora da fila vai para a fila humana, mesmo que uma pessoa
+   * já tenha falado antes. Nunca envia mensagem ao cliente.
+   */
+  silenceSafetyNet?: {
+    enabled?: boolean;
+    /** Minutos sem saída depois da última mensagem do cliente (5 a 10080). Padrão 30. */
+    afterMinutes?: number;
+  };
   noDestination?: {
     mode?: "off" | "keep_ai" | "fallback_department" | "queue_with_notice";
     fallbackDestination?: Pick<V2Destination, "type" | "id">;
