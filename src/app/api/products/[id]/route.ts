@@ -14,6 +14,13 @@ import { prisma } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
 import { getLogger } from "@/lib/logger";
 import {
+  CouponInputError,
+  parseProductCoupons,
+  serializeCoupon,
+  syncProductCoupons,
+  type CouponDraft,
+} from "@/services/product-coupons";
+import {
   diffPriceChanges,
   readPriceOptions,
   syncOpenDealPrices,
@@ -173,12 +180,15 @@ export async function GET(request: Request, context: RouteContext) {
         },
         jobOpenings: { select: { id: true, title: true, status: true, poolId: true } },
         metaLinks: true,
+        coupons: { orderBy: { createdAt: "asc" } },
       },
     });
     if (!product) {
       return NextResponse.json({ message: "Produto não encontrado." }, { status: 404 });
     }
-    return NextResponse.json({ product });
+    return NextResponse.json({
+      product: { ...product, coupons: product.coupons.map(serializeCoupon) },
+    });
   });
 }
 
@@ -297,10 +307,34 @@ export async function PUT(request: Request, context: RouteContext) {
       }
     }
 
+    // Cupons (se enviados): valida ANTES de qualquer escrita.
+    let couponDrafts: CouponDraft[] | null = null;
+    if (body.coupons !== undefined) {
+      try {
+        couponDrafts = parseProductCoupons(body.coupons);
+      } catch (err) {
+        if (err instanceof CouponInputError) {
+          return NextResponse.json({ message: err.message }, { status: 400 });
+        }
+        throw err;
+      }
+    }
+
     try {
       await prisma.product.update({ where: { id }, data });
     } catch {
       return NextResponse.json({ message: "Produto não encontrado." }, { status: 404 });
+    }
+
+    if (couponDrafts) {
+      try {
+        await syncProductCoupons(id, couponDrafts);
+      } catch (err) {
+        if (err instanceof CouponInputError) {
+          return NextResponse.json({ message: err.message }, { status: 400 });
+        }
+        throw err;
+      }
     }
 
     // Persiste capabilities do produto (reconcilia: upsert presentes,
@@ -547,6 +581,7 @@ export async function PUT(request: Request, context: RouteContext) {
         shipping: true,
         plans: true,
         courseConfig: { include: { classes: true } },
+        coupons: { orderBy: { createdAt: "asc" } },
         capabilities: {
           select: {
             id: true,
@@ -579,7 +614,10 @@ export async function PUT(request: Request, context: RouteContext) {
         priceSyncLog.error({ err, productId: id }, "falha ao atualizar preço nos negócios");
       }
     }
-    return NextResponse.json({ product, priceSync });
+    return NextResponse.json({
+      product: product ? { ...product, coupons: product.coupons.map(serializeCoupon) } : product,
+      priceSync,
+    });
   });
 }
 

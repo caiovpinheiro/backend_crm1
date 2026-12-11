@@ -18,6 +18,7 @@
 import { Prisma } from "@prisma/client";
 
 import { touchInbound, warnTouchInboundFailed } from "@/lib/conversation-inbound";
+import { noteInboundFromContact } from "@/lib/outbound-guard";
 import { noteMessageRowChange } from "@/lib/cache/message-versions";
 import { getLogger } from "@/lib/logger";
 import { createMessageDedup } from "@/lib/message-dedup";
@@ -378,6 +379,8 @@ export async function processWebchatInbound(args: {
   await touchInbound({ conversationId: conversation.id, at: timestamp }).catch((err) =>
     warnTouchInboundFailed(err, { conversationId: conversation.id, channel: WEBCHAT_CONVERSATION_CHANNEL }),
   );
+  // Contato falou: zera a trava de duplicata da conversa (época).
+  await noteInboundFromContact({ organizationId, recipients: [conversation.id] });
 
   try {
     publishNewMessage({

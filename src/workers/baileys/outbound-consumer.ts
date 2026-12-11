@@ -14,6 +14,7 @@ import { parseStoragePath, readStoredFile } from "@/lib/storage/local";
 import { logMessageFailed } from "@/services/activity-log";
 import { publishMessageStatus } from "@/lib/realtime-events";
 import { withSystemContext } from "@/lib/webhook-context";
+import { isOutboundGuardBlockedError, withOutboundGuardScope } from "@/lib/outbound-guard-scope";
 import { PROACTIVE_HOLD_EXPIRED_MESSAGE, runProactiveAwareJob } from "@/lib/proactive-send-queue";
 import type { BaileysManager } from "./baileys-manager";
 import { noteContactActivity } from "./contact-typing";
@@ -139,7 +140,11 @@ export function baileysOutboundProcessor(manager: BaileysManager) {
           if (job.data.messageId) await markFailed(job.data.messageId, PROACTIVE_HOLD_EXPIRED_MESSAGE);
         },
       },
-      () => processBaileysOutbound(manager, job),
+      () =>
+        withOutboundGuardScope(
+          { sender: job.data.outboundSender ?? "human", origin: job.data.outboundOrigin },
+          () => processBaileysOutbound(manager, job),
+        ),
     );
 }
 
@@ -327,11 +332,19 @@ async function processBaileysOutbound(
       }
     : undefined;
 
-  const sent = await withTimeout(
-    session.sendMessage(jid, waContent, sendOpts),
-    15_000,
-    "WhatsApp não confirmou o envio",
-  );
+  let sent: Awaited<ReturnType<typeof session.sendMessage>>;
+  try {
+    sent = await withTimeout(
+      session.sendMessage(jid, waContent, sendOpts),
+      15_000,
+      "WhatsApp não confirmou o envio",
+    );
+  } catch (err) {
+    // Trava de última milha: retenção registrada na bolha, sem nova tentativa
+    // (o erro é `UnrecoverableError`: o BullMQ não repete).
+    if (isOutboundGuardBlockedError(err) && messageId) await markFailed(messageId, err.message);
+    throw err;
+  }
   // Mensagem de grupo do CRM: guarda o id do WhatsApp para reagir/responder depois.
   if (groupMessageId && sent?.key?.id) {
     await prismaBase.whatsAppGroupMessage

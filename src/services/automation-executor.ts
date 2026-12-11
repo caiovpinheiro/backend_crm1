@@ -175,6 +175,7 @@ import {
 } from "@/services/whatsapp-conversation";
 import { activeConversationOnAccountWhere } from "@/services/conversations";
 import { noteMessageChange, noteMessageRowChange } from "@/lib/cache/message-versions";
+import { isOutboundGuardBlockedError, withOutboundGuardScope } from "@/lib/outbound-guard-scope";
 import { isWebchatChannelRef, isWebchatConversation } from "@/lib/webchat/outbound-guard";
 import { webhookHeaderEntries } from "@/lib/webhook-headers";
 
@@ -216,6 +217,9 @@ function isMetaSendFailureError(err: unknown): err is MetaSendFailureError {
 
 /** Converte rejeição Graph / enrich / timeout / canal em falha classificada. */
 function toMetaSendFailure(err: unknown): MetaSendFailureError {
+  // Retenção da trava de última milha não é falha de envio: sobe intacta
+  // (com o code) para o tratamento de retenção do executor.
+  if (isOutboundGuardBlockedError(err)) throw err;
   if (isMetaSendFailureError(err)) return err;
   return new MetaSendFailureError(formatMetaSendError(err), err);
 }
@@ -240,6 +244,7 @@ function formatOutboundChannelLabel(
 }
 
 function classifyMetaSendFailure(err: unknown): MetaSendFailureError | null {
+  if (isOutboundGuardBlockedError(err)) throw err;
   if (isMetaSendFailureError(err)) return err;
   if (err instanceof TemplateHeaderMediaError) return toMetaSendFailure(err);
   if (isMetaGraphError(err) || isMetaFlowEnrichError(err)) return toMetaSendFailure(err);
@@ -2672,7 +2677,11 @@ export async function runStepWithProactiveGuard(args: {
   const gate = await checkProactiveSend({ organizationId, origin });
   if (!gate.allowed) return holdAutomationStep(args, gate, origin, organizationId);
   try {
-    return await withProactiveSendScope(origin, args.run, organizationId);
+    // Execução disparada por campanha: duplicata conta como "campaign" na trava.
+    const run = () => withProactiveSendScope(origin, args.run, organizationId);
+    return await (args.event === "campaign_trigger" || args.rt.event === "campaign_trigger"
+      ? withOutboundGuardScope({ campaignTrigger: true }, run)
+      : run());
   } catch (err) {
     if (!isProactiveSendHeldError(err)) throw err;
     // O provedor recusou: retém. Se a chave já foi retirada nesse meio, a
@@ -3923,6 +3932,7 @@ export async function executeStep(
         const result = await metaClient.sendText(to, content, recipient);
         externalId = result.messages?.[0]?.id ?? null;
       } catch (sendErr) {
+        if (isOutboundGuardBlockedError(sendErr)) throw sendErr;
         const errMsg = sendErr instanceof Error ? sendErr.message : String(sendErr);
         const isSessionError = /131047|re-engage|session|window/i.test(errMsg);
         const fallbackTemplate = readString(cfg, "fallbackTemplateName");
@@ -3960,6 +3970,7 @@ export async function executeStep(
             sentContent = `[Template fallback: ${fallbackTemplate}]`;
             msgType = "template";
           } catch (tplErr) {
+            if (isOutboundGuardBlockedError(tplErr)) throw tplErr;
             hardFailure = tplErr instanceof Error ? tplErr : new Error(String(tplErr));
           }
         } else {
@@ -6664,6 +6675,22 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
       const msg = err instanceof Error ? err.message : String(err);
       log.error(`[${traceId}] Falha no step "${step.type}":`, msg);
 
+      if (isOutboundGuardBlockedError(err)) {
+        // Trava de última milha: retenção, não falha de envio. Sem ramo de
+        // falha e sem contar erro; o fluxo termina e libera o contato.
+        await logStep({
+          automationId,
+          contactId: rt.contactId,
+          dealId: rt.dealId,
+          stepId: step.id,
+          stepType: step.type,
+          status: "SKIPPED",
+          message: `${stepLabel} — ${msg}`,
+          payload: cleanConfig,
+        });
+        break;
+      }
+
       const sendFail =
         META_SEND_FAILURE_STEP_TYPES.has(step.type) ? classifyMetaSendFailure(err) : null;
       const failureGoto = sendFail ? resolveFailureGotoStepId(stepConfig) : null;
@@ -7117,6 +7144,18 @@ export async function continueFromStep(
       // falhar, então conta como "falou" (legado: a mensagem não é devolvida).
       if (!SILENT_STEP_TYPES.has(step.type)) contTalked = true;
       const msg = err instanceof Error ? err.message : String(err);
+      if (isOutboundGuardBlockedError(err)) {
+        await logStep({
+          automationId,
+          contactId,
+          dealId: deal?.id,
+          stepId: step.id,
+          stepType: step.type,
+          status: "SKIPPED",
+          message: `${stepLabel} — ${msg}`,
+        });
+        break;
+      }
       const baseCfgForFail = step.config as Record<string, unknown>;
       const sendFail =
         META_SEND_FAILURE_STEP_TYPES.has(step.type) ? classifyMetaSendFailure(err) : null;

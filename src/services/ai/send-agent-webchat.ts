@@ -14,6 +14,8 @@ import { botOutboundReplyMark } from "@/lib/conversation-reply-marking";
 import { touchChatLastMessageAt } from "@/lib/conversation-last-message";
 import { getLogger } from "@/lib/logger";
 import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
+import { normalizeOutboundText, reserveOutbound } from "@/lib/outbound-guard";
+import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
 import { publishNewMessage } from "@/lib/realtime-events";
@@ -91,20 +93,34 @@ export async function deliverAgentWebchatMessage(args: {
   }
   // Kill switch de envio proativo (E0.1): último passo antes do widget.
   await assertProactiveScopeAllowed("webchat");
-
-  const saved = await prisma.message.create({
-    data: withOrgFromCtx({
-      conversationId: args.conversationId,
-      channelId: conv.channelId ?? undefined,
-      content: args.text,
-      direction: "out",
-      messageType: "text",
-      authorType: "bot",
-      aiAgentUserId: args.agentUserId,
-      senderName: args.senderName,
-      sendStatus: "sent",
-    }),
+  // Trava de última milha (duplicata/teto): resposta de agente, nunca humana.
+  const reservation = await reserveOutbound({
+    point: "webchat",
+    channelKey: conv.channelId ?? "webchat",
+    fingerprint: {
+      recipient: args.conversationId,
+      hash: createHash("sha256").update(`text:${normalizeOutboundText(args.text)}`).digest("hex"),
+    },
   });
+
+  const saved = await prisma.message
+    .create({
+      data: withOrgFromCtx({
+        conversationId: args.conversationId,
+        channelId: conv.channelId ?? undefined,
+        content: args.text,
+        direction: "out",
+        messageType: "text",
+        authorType: "bot",
+        aiAgentUserId: args.agentUserId,
+        senderName: args.senderName,
+        sendStatus: "sent",
+      }),
+    })
+    .catch(async (err: unknown) => {
+      await reservation.release();
+      throw err;
+    });
   void noteMessageChange(saved.organizationId, saved.conversationId, "new", saved.id, saved.externalId);
   await prisma.conversation
     .update({

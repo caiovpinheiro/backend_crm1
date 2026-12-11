@@ -1,6 +1,7 @@
 import { getLogger } from "@/lib/logger";
 import { MailNotConfiguredError, sendMail } from "@/lib/mail/transport";
 import {
+  outboundGuardTrippedEmail,
   inviteEmail,
   passwordResetEmail,
   verifyEmailTemplate,
@@ -60,4 +61,14 @@ export function sendVerifyEmail(input: {
   verifyUrl?: string;
 }): Promise<MailSendResult> {
   return trySend(input.to, verifyEmailTemplate(input));
+}
+
+export function sendOutboundGuardTrippedEmail(input: {
+  to: string;
+  organizationName: string;
+  blocks: number;
+  conversations: number;
+  windowMinutes: number;
+}): Promise<MailSendResult> {
+  return trySend(input.to, outboundGuardTrippedEmail(input));
 }

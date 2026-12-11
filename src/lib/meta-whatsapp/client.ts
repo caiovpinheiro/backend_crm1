@@ -12,6 +12,7 @@ import { maskPhone } from "@/lib/pii-mask";
 import { getLogger } from "@/lib/logger";
 import { looksLikeWebchatChannelConfig } from "@/lib/webchat/outbound-guard";
 import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
+import { fingerprintMetaBody, reserveOutbound, type OutboundReservation } from "@/lib/outbound-guard";
 
 const log = getLogger("meta-whatsapp.client");
 
@@ -353,6 +354,23 @@ export class MetaWhatsAppClient {
     path: string,
     init: RequestInit & { maxAttempts?: number } = {},
   ): Promise<T> {
+    if (!isGraphMessageSend(path, init)) return this.graphFetchWithRetry<T>(path, init, {});
+    // Trava de última milha: a reserva nasce UMA vez por envio (na 1ª tentativa,
+    // depois do kill switch) e é liberada se o envio falhar de vez.
+    const held: { reservation?: OutboundReservation } = {};
+    try {
+      return await this.graphFetchWithRetry<T>(path, init, held);
+    } catch (err) {
+      await held.reservation?.release();
+      throw err;
+    }
+  }
+
+  private async graphFetchWithRetry<T>(
+    path: string,
+    init: RequestInit & { maxAttempts?: number },
+    held: { reservation?: OutboundReservation },
+  ): Promise<T> {
     const { maxAttempts = graphTransientMaxAttempts(), ...fetchInit } = init;
     const isSend = isGraphMessageSend(path, fetchInit);
     let lastErr: unknown;
@@ -360,6 +378,14 @@ export class MetaWhatsAppClient {
       // Kill switch de envio proativo (E0.1): último passo antes da Meta,
       // relido a cada tentativa. Fora de escopo proativo não lê nada.
       if (isSend) await assertProactiveScopeAllowed("meta");
+      if (isSend && !held.reservation) {
+        // Kill switch antes: item retido por ele não gasta vaga do teto.
+        held.reservation = await reserveOutbound({
+          point: "meta",
+          channelKey: this.phoneNumberId,
+          fingerprint: fingerprintMetaBody(fetchInit.body),
+        });
+      }
       try {
         return await this.graphFetchOnce<T>(path, fetchInit);
       } catch (err) {

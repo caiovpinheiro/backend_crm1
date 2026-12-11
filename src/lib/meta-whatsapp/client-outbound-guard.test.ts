@@ -1,0 +1,71 @@
+/**
+ * Trava de última milha no ponto de estrangulamento da Meta (`graphFetch`):
+ * rajada de envios idênticos de bot chega ao provedor UMA vez; humano passa;
+ * o retry interno de erro transiente não conta como segundo envio; envio que
+ * falha de vez libera a chave. `fetch` simulado, nenhuma chamada real.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/prisma-base", () => ({
+  prismaBase: { organizationSetting: { findFirst: vi.fn(async () => null) } },
+}));
+vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
+
+import { MetaWhatsAppClient } from "./client";
+import { __resetOutboundGuardForTests, __setOutboundGuardStoreForTests, createMemoryGuardStore, isOutboundGuardBlockedError } from "@/lib/outbound-guard";
+import { runWithContext } from "@/lib/request-context";
+
+const ok = () => new Response(JSON.stringify({ messages: [{ id: "wamid.ok" }] }), { status: 200, headers: { "content-type": "application/json" } });
+const as = <T>(actor: "HUMAN" | "AI", fn: () => Promise<T>) =>
+  runWithContext({ organizationId: "org-1", userId: "u", isSuperAdmin: false, actor: { type: actor } }, fn) as Promise<T>;
+
+describe("MetaWhatsAppClient — trava de última milha", () => {
+  const fetchMock = vi.fn();
+  const client = new MetaWhatsAppClient("token", "phone-1", "waba-1");
+
+  beforeEach(() => {
+    vi.stubEnv("OUTBOUND_GUARD_DISABLED", "");
+    __resetOutboundGuardForTests();
+    __setOutboundGuardStoreForTests(createMemoryGuardStore());
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(async () => ok());
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    __resetOutboundGuardForTests();
+  });
+
+  it("10 sendText idênticos em paralelo (bot): 1 chamada à Meta, 9 retidos", async () => {
+    const rs = await Promise.allSettled(Array.from({ length: 10 }, () => as("AI", () => client.sendText("5511999999999", "Lembrete: seu horário é amanhã"))));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(rs.filter((r) => r.status === "rejected" && isOutboundGuardBlockedError(r.reason))).toHaveLength(9);
+  });
+
+  it("atendente humano: mesma mensagem 3x, 3 chamadas", async () => {
+    for (let i = 0; i < 3; i++) await as("HUMAN", () => client.sendText("5511999999999", "ok"));
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("erro transiente com retry interno conta como UM envio", async () => {
+    fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ error: { message: "indisponível", code: 2 } }), { status: 503 }));
+    await as("AI", () => client.sendText("5511999999999", "oi"));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("falha de vez libera a chave: a nova tentativa sai", async () => {
+    fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ error: { message: "número inválido", code: 131026 } }), { status: 400 }));
+    await expect(as("AI", () => client.sendText("5511999999999", "oi"))).rejects.toBeDefined();
+    await as("AI", () => client.sendText("5511999999999", "oi"));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("reação, leitura e \"digitando\" não passam pela trava", async () => {
+    for (let i = 0; i < 8; i++) {
+      await as("AI", () => client.markAsRead("wamid.in"));
+      await as("AI", () => client.sendReaction("5511999999999", "wamid.in", "👍"));
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(16);
+  });
+});

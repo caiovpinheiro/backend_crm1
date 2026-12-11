@@ -39,6 +39,7 @@ Histórico de decisões técnicas: `docs/history/backend-decisions.md` (arquivad
 - Renomear permission (deprecar + chave nova).
 - `ENABLE RLS` não está em prod — não remova a extension Prisma “porque tem RLS”.
 - `Channel.pipelineId` / `search_text` — ADRs, **não implementados**.
+- Desligar ou enfraquecer a trava de última milha (`src/lib/outbound-guard.ts`: duplicata, teto por conversa, disjuntor por org): ligada por padrão de propósito (pedido do dono). Envio novo de contato passa pelos pontos de saída que já a chamam; humano fica fora dela. Ver `docs/runbook-kill-switch-proativo.md` §7.
 - Migrate no worker. Só `APP_MODE=api` migra no boot (e só com `RUN_MIGRATIONS_ON_BOOT` ligado). Falha de migration aborta o boot — não reintroduzir reexecução de `migration.sql` no entrypoint (`docs/deploy-seguro.md`).
 
 ## Handler

@@ -12,18 +12,15 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { logAudit } from "@/lib/audit/log";
 import { requireAuth, requirePermission } from "@/lib/auth-helpers";
 import { getLogger } from "@/lib/logger";
-import { bumpCacheVersion, cacheVersionName } from "@/lib/cache/versions";
 import { prisma } from "@/lib/prisma";
 import {
   checkProactiveSend,
-  parseProactiveSendsStopped,
-  PROACTIVE_HOLD_MAX_HOURS_KEY,
   PROACTIVE_SENDS_STOPPED_KEY,
   readProactiveHoldMaxMs,
 } from "@/lib/proactive-send-guard";
+import { applyProactiveSendsStop, type ProactiveStopDb } from "@/lib/proactive-send-stop";
 
 const log = getLogger("api/settings/proactive-sends");
 
@@ -83,43 +80,14 @@ export async function PUT(request: Request) {
   }
 
   try {
-    const before = await prisma.organizationSetting.findFirst({
-      where: { key: PROACTIVE_SENDS_STOPPED_KEY },
-      select: { value: true },
-    });
-    const wasStopped = parseProactiveSendsStopped(before?.value ?? null);
-    const value = parsed.stopped ? "true" : "false";
-    // Só grava se o estado muda: `updatedAt` marca o acionamento e conta a
-    // validade dos retidos; reenviar "true" não pode reiniciar esse relógio.
-    if (wasStopped !== parsed.stopped || before?.value !== value) {
-      await prisma.organizationSetting.upsert({
-        where: { organizationId_key: { organizationId: orgId, key: PROACTIVE_SENDS_STOPPED_KEY } },
-        update: { value },
-        create: { organizationId: orgId, key: PROACTIVE_SENDS_STOPPED_KEY, value },
-      });
-    }
-    const holdBefore = Math.round((await readProactiveHoldMaxMs(orgId)) / 3_600_000);
-    if (parsed.holdMaxHours !== undefined && parsed.holdMaxHours !== holdBefore) {
-      await prisma.organizationSetting.upsert({
-        where: { organizationId_key: { organizationId: orgId, key: PROACTIVE_HOLD_MAX_HOURS_KEY } },
-        update: { value: String(parsed.holdMaxHours) },
-        create: { organizationId: orgId, key: PROACTIVE_HOLD_MAX_HOURS_KEY, value: String(parsed.holdMaxHours) },
-      });
-    }
-    const holdAfter = parsed.holdMaxHours ?? holdBefore;
-    // A guarda não usa cache; isto só mantém leitores genéricos coerentes.
-    await bumpCacheVersion(cacheVersionName("org_settings", orgId)).catch(() => undefined);
-
-    await logAudit({
-      entity: "settings",
-      entityId: PROACTIVE_SENDS_STOPPED_KEY,
-      action: parsed.stopped ? "proactive_sends_stop" : "proactive_sends_release",
+    const { wasStopped, holdAfter } = await applyProactiveSendsStop({
+      db: prisma as unknown as ProactiveStopDb,
       organizationId: orgId,
+      stopped: parsed.stopped,
+      holdMaxHours: parsed.holdMaxHours,
+      reason: parsed.reason,
       actorId: r.session.user.id,
       actorEmail: r.session.user.email ?? null,
-      before: { stopped: wasStopped, holdMaxHours: holdBefore },
-      after: { stopped: parsed.stopped, holdMaxHours: holdAfter },
-      metadata: parsed.reason ? { reason: parsed.reason } : undefined,
       ip: request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || null,
       userAgent: request.headers.get("user-agent"),
     });
