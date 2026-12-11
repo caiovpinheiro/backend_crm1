@@ -11,8 +11,9 @@ import { whatsappUploadAudioMime } from "@/lib/audio-convert";
 import { maskPhone } from "@/lib/pii-mask";
 import { getLogger } from "@/lib/logger";
 import { looksLikeWebchatChannelConfig } from "@/lib/webchat/outbound-guard";
+import { getOrgIdOrNull } from "@/lib/request-context";
 import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
-import { fingerprintMetaBody, reserveOutbound, type OutboundReservation } from "@/lib/outbound-guard";
+import { fingerprintMetaBody, isDefinitiveSendRejection, reserveOutbound, type OutboundReservation } from "@/lib/outbound-guard";
 
 const log = getLogger("meta-whatsapp.client");
 
@@ -284,6 +285,22 @@ export class MetaGraphTimeoutError extends Error {
  */
 export class MetaGraphNetworkError extends Error {
   readonly name = "MetaGraphNetworkError";
+  /** `err.cause.code` do fetch (ENOTFOUND, ECONNREFUSED...): separa falha antes do envio de conexão caída depois. */
+  readonly causeCode?: string;
+  constructor(message: string, causeCode?: string) {
+    super(message);
+    this.causeCode = causeCode;
+  }
+}
+
+/** Código de transporte do `fetch` (undici guarda em `err.cause.code`; AggregateError em `cause.errors[]`). */
+function fetchCauseCode(err: unknown): string | undefined {
+  const cause = (err as { cause?: { code?: unknown; errors?: Array<{ code?: unknown }> } } | null)?.cause;
+  if (!cause || typeof cause !== "object") return undefined;
+  const codes = Array.isArray(cause.errors) && cause.errors.length > 0 ? cause.errors.map((x) => x?.code) : [cause.code];
+  // Vários endereços: só informa um código se todos concordam; senão fica sem código (ambíguo).
+  const first = codes[0];
+  return typeof first === "string" && codes.every((c) => c === first) ? first : undefined;
 }
 
 /**
@@ -298,6 +315,14 @@ export function formatMetaSendError(err: unknown): string {
   if (err instanceof Error) return err.message;
   return String(err);
 }
+
+/** 4xx da Graph com código claro, fora dos códigos transientes: não houve envio. */
+export function isDefinitiveMetaRejection(err: unknown): boolean {
+  return isDefinitiveSendRejection(err, isMetaTransientServiceCode);
+}
+
+/** Reserva da trava + marca de que alguma tentativa do envio foi ambígua. */
+type HeldReservation = { reservation?: OutboundReservation; ambiguous?: boolean };
 
 export class MetaWhatsAppClient {
   constructor(
@@ -357,11 +382,15 @@ export class MetaWhatsAppClient {
     if (!isGraphMessageSend(path, init)) return this.graphFetchWithRetry<T>(path, init, {});
     // Trava de última milha: a reserva nasce UMA vez por envio (na 1ª tentativa,
     // depois do kill switch) e é liberada se o envio falhar de vez.
-    const held: { reservation?: OutboundReservation } = {};
+    const held: HeldReservation = {};
     try {
       return await this.graphFetchWithRetry<T>(path, init, held);
     } catch (err) {
-      await held.reservation?.release();
+      // Só rejeição definitiva (4xx) libera a chave; timeout/5xx/conexão caída
+      // mantêm até o TTL (a Meta pode ter entregue). Erro misto: QUALQUER
+      // tentativa ambígua (ex.: 502 e depois ENOTFOUND, ou 503 e depois 4xx)
+      // mantém a chave; só libera se nenhuma foi ambígua. Ver `outbound.guard`.
+      await held.reservation?.fail(!held.ambiguous && isDefinitiveMetaRejection(err));
       throw err;
     }
   }
@@ -369,7 +398,7 @@ export class MetaWhatsAppClient {
   private async graphFetchWithRetry<T>(
     path: string,
     init: RequestInit & { maxAttempts?: number },
-    held: { reservation?: OutboundReservation },
+    held: HeldReservation,
   ): Promise<T> {
     const { maxAttempts = graphTransientMaxAttempts(), ...fetchInit } = init;
     const isSend = isGraphMessageSend(path, fetchInit);
@@ -390,6 +419,7 @@ export class MetaWhatsAppClient {
         return await this.graphFetchOnce<T>(path, fetchInit);
       } catch (err) {
         lastErr = err;
+        if (isSend && !isDefinitiveMetaRejection(err)) held.ambiguous = true;
         const transient =
           isMetaGraphError(err) &&
           (isMetaTransientServiceCode(err.code) ||
@@ -453,6 +483,7 @@ export class MetaWhatsAppClient {
       // empacota em tipo próprio p/ o circuit breaker contar como infra.
       throw new MetaGraphNetworkError(
         err instanceof Error ? err.message : String(err),
+        fetchCauseCode(err),
       );
     }
     recordMetaCall(path, String(res.status), t0);
@@ -1816,23 +1847,50 @@ export const metaWhatsApp = new MetaWhatsAppClient(
   process.env.META_WHATSAPP_BUSINESS_ACCOUNT_ID?.trim() ?? ""
 );
 
+const emptyMetaClient = (): MetaWhatsAppClient => new MetaWhatsAppClient("", "", "");
+
+/**
+ * Orgs que ainda podem cair no número das variáveis de ambiente
+ * (`META_WHATSAPP_*`) quando não têm canal próprio com credencial.
+ *
+ * Padrão: NENHUMA. Sem canal da própria org o envio falha fechado
+ * (`no_org_channel`): cair no singleton mandava a mensagem de uma org
+ * pelo número de outra. Parâmetro por org: `META_ENV_FALLBACK_ORG_IDS`
+ * (ids separados por vírgula; `*` restaura o comportamento antigo para
+ * todas, só como alavanca de reversão).
+ */
+export function envFallbackAllowedForOrg(orgId: string | null | undefined): boolean {
+  const raw = process.env.META_ENV_FALLBACK_ORG_IDS?.trim();
+  if (!raw) return false;
+  const ids = raw.split(",").map((x) => x.trim()).filter(Boolean);
+  if (ids.includes("*")) return true;
+  return Boolean(orgId) && ids.includes(orgId as string);
+}
+
 /**
  * Build a MetaWhatsAppClient from a channel's stored config (Embedded Signup).
- * Falls back to the env-var singleton if config is missing required fields
- * (quando `allowEnvFallback` é true, default — compatível com código legado).
+ *
+ * Fallback para o singleton do .env (`metaWhatsApp`):
+ *   - `allowEnvFallback: true`  — uso explícito de SISTEMA (sem org). Só
+ *     chamadores sem tenant devem passar isso.
+ *   - `allowEnvFallback: false` — nunca.
+ *   - omitido — só se a org (`organizationId` ou o contexto da request) está em
+ *     `META_ENV_FALLBACK_ORG_IDS`. Padrão: falha fechada (cliente não
+ *     configurado), para uma org nunca usar o número de outra.
  *
  * PR-1.2: aceita config tanto encriptado quanto plaintext (back-compat
  * durante migracao). Se detectar valores com prefixo `enc:v1:`, decripta
  * via `decryptSecret` antes de usar. Apos backfill completo, todos os
  * valores chegam encriptados — `decryptSecret` em plaintext e no-op.
  */
-const emptyMetaClient = (): MetaWhatsAppClient => new MetaWhatsAppClient("", "", "");
-
 export function metaClientFromConfig(
   config: Record<string, unknown> | null | undefined,
-  options?: { allowEnvFallback?: boolean },
+  options?: { allowEnvFallback?: boolean; organizationId?: string | null },
 ): MetaWhatsAppClient {
-  const allowEnvFallback = options?.allowEnvFallback !== false;
+  const allowEnvFallback =
+    options?.allowEnvFallback !== undefined
+      ? options.allowEnvFallback
+      : envFallbackAllowedForOrg(options?.organizationId ?? getOrgIdOrNull());
 
   // Canal WEBCHAT não tem credencial Meta: sem isto caía no singleton do
   // .env e conversa do widget saía por WhatsApp. Nunca há fallback aqui.

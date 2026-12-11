@@ -4,6 +4,7 @@ import { probeInboundMedia } from "@/lib/ai-agents/media-placeholder";
 import { toPublicMediaUrl } from "@/lib/public-media-url";
 import { messageHasMedia } from "@/lib/ai-agents/tabulation-classify-policy";
 import { getLogger } from "@/lib/logger";
+import { gateReleasedItem } from "@/lib/proactive-release";
 import { prisma } from "@/lib/prisma";
 import { logAutomationRoute } from "@/lib/automation-route-log";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
@@ -18,7 +19,7 @@ import {
   checkProactiveSend,
   noteProactiveHoldExpired,
   proactiveHoldExpired,
-  readProactiveHoldMaxMs,
+  readProactiveHoldLimitMs,
   withProactiveSendScope,
 } from "@/lib/proactive-send-guard";
 
@@ -266,6 +267,12 @@ export const PROACTIVE_HOLD_VAR = "__proactiveHoldStepId";
 
 /** Quando a retenção do passo começou (ISO). Fica até o passo sair ou vencer. */
 export const PROACTIVE_HOLD_SINCE_VAR = "__proactiveHoldSince";
+
+/**
+ * Horário (ms) reservado para o passo retido sair no ritmo de soltura da org
+ * (`proactive.release.ratePerMinute`). Ao chegar nele, sai sem reservar de novo.
+ */
+export const PROACTIVE_RELEASE_SLOT_VAR = "__proactiveReleaseSlot";
 
 export function parseHoldSince(value: unknown): Date | null {
   if (typeof value !== "string" || !value) return null;
@@ -2757,6 +2764,29 @@ async function claimExpiredTimeout(contextId: string, stepId: string): Promise<b
   return result.count === 1;
 }
 
+/** Descarte por teto de atraso fora do executor: deixa linha auditável no log da automação. */
+async function recordHoldExpired(
+  ctx: { automationId: string; contactId: string | null; organizationId: string },
+  step: { id: string; type: string },
+  since: Date | null,
+): Promise<void> {
+  try {
+    await prisma.automationLog.create({
+      data: withOrgFromCtx({
+        automationId: ctx.automationId,
+        contactId: ctx.contactId,
+        stepId: step.id,
+        stepType: step.type,
+        status: "HELD_EXPIRED",
+        message: "não enviado: retido pelo kill switch além do teto de atraso (expired_on_hold); fluxo encerrado",
+        payload: { reason: "expired_on_hold", heldSince: since?.toISOString() ?? null } as Prisma.InputJsonValue,
+      }),
+    });
+  } catch (err) {
+    log.error({ err, automationId: ctx.automationId }, "falha ao gravar o descarte por teto de atraso (expired_on_hold)");
+  }
+}
+
 export async function processTimeout(contextId: string) {
   const ctx = await prisma.automationContext.findUnique({
     where: { id: contextId },
@@ -2790,19 +2820,57 @@ export async function processTimeout(contextId: string) {
     const resumeVars = { ...((ctx.variables as Record<string, unknown>) ?? {}) };
     delete resumeVars[PROACTIVE_HOLD_VAR];
     delete resumeVars[PAUSED_TTL_VAR];
+    const slotRaw = Number(resumeVars[PROACTIVE_RELEASE_SLOT_VAR]);
+    const reservedSlot = Number.isFinite(slotRaw) && slotRaw > 0 ? slotRaw : null;
+    delete resumeVars[PROACTIVE_RELEASE_SLOT_VAR];
     // Validade (E0.1): retido além do prazo encerra o fluxo com registro e
     // não é executado — nem logo depois da retirada da chave.
     const since = parseHoldSince(resumeVars[PROACTIVE_HOLD_SINCE_VAR]);
     const decision = await checkProactiveSend({ organizationId: ctx.organizationId, origin: "automation" });
     const expired = decision.allowed
-      ? since !== null && Date.now() - since.getTime() > (await readProactiveHoldMaxMs(ctx.organizationId))
+      ? since !== null && Date.now() - since.getTime() > (await readProactiveHoldLimitMs(ctx.organizationId))
       : proactiveHoldExpired(decision, since);
     if (expired) {
       noteProactiveHoldExpired("automation", decision.allowed ? "stopped" : decision.reason, ctx.organizationId);
       delete resumeVars[PROACTIVE_HOLD_SINCE_VAR];
       log.warn(`passo retido venceu (kill switch) — fluxo encerrado sem envio auto=${ctx.automation.name} step=${step.id}`);
       await advanceContext(ctx.id, null, resumeVars);
+      await recordHoldExpired(ctx, step, since);
       return;
+    }
+    // Soltura em ritmo (opcional por org): retido e liberado sai no horário
+    // reservado, não todos de uma vez. Sem ritmo configurado, segue direto.
+    if (decision.allowed) {
+      const gate = await gateReleasedItem({
+        organizationId: ctx.organizationId,
+        now: Date.now(),
+        reservedSlot,
+        resolveDeadline: async () =>
+          since === null ? null : since.getTime() + (await readProactiveHoldLimitMs(ctx.organizationId)),
+      });
+      if (!gate.go && gate.expired) {
+        // O próximo horário livre passa do prazo: encerra já, sem reservar horário.
+        noteProactiveHoldExpired("automation", "stopped", ctx.organizationId);
+        delete resumeVars[PROACTIVE_HOLD_SINCE_VAR];
+        log.warn(`passo retido sem horário de soltura dentro do prazo — fluxo encerrado sem envio auto=${ctx.automation.name} step=${step.id}`);
+        await advanceContext(ctx.id, null, resumeVars);
+        await recordHoldExpired(ctx, step, since);
+        return;
+      }
+      if (!gate.go) {
+        const deferredVars: Record<string, unknown> = {
+          ...((ctx.variables as Record<string, unknown>) ?? {}),
+          ...(gate.slot !== null ? { [PROACTIVE_RELEASE_SLOT_VAR]: gate.slot } : {}),
+        };
+        await prisma.automationContext.updateMany({
+          where: { id: ctx.id, status: "RUNNING", currentStepId: ctx.currentStepId },
+          data: { timeoutAt: new Date(gate.at), variables: deferredVars as Prisma.InputJsonValue },
+        });
+        log.info(
+          `passo retido liberado em ritmo controlado — adiado auto=${ctx.automation.name} step=${step.id} at=${new Date(gate.at).toISOString()} ratePerMinute=${gate.ratePerMinute}`,
+        );
+        return;
+      }
     }
     log.info(`passo retido pelo kill switch — nova tentativa auto=${ctx.automation.name} step=${step.id} (${step.type})`);
     await dispatchToNextStep(

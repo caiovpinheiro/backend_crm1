@@ -42,6 +42,7 @@ const mocks = vi.hoisted(() => ({
   touchLastMessage: vi.fn(async () => undefined),
 }));
 
+vi.mock("@/lib/audit/log", () => ({ logAudit: vi.fn(async () => undefined) }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     conversation: { update: mocks.conversationUpdate, findUnique: mocks.conversationFindUnique },
@@ -351,7 +352,7 @@ describe("template e flow do WhatsApp", () => {
     expect(await run({ type: "send_whatsapp_template" })).toMatchObject({ ok: false, error: "Missing templateName" });
     expect(await run({ type: "send_whatsapp_template", templateName: "boas_vindas" })).toMatchObject({ ok: false, error: "Conversation not found" });
     mocks.conversationFindUnique.mockResolvedValue({ organizationId: "org-1", channelRef: { config: {} } });
-    expect(await run({ type: "send_whatsapp_template", templateName: "boas_vindas" })).toMatchObject({ ok: false, error: "Meta channel not configured" });
+    expect(await run({ type: "send_whatsapp_template", templateName: "boas_vindas" })).toMatchObject({ ok: false, error: "no_org_channel: Meta channel not configured" });
     mocks.metaClient.mockReturnValue({ configured: true, sendTemplate: vi.fn() });
     expect(await run({ type: "send_whatsapp_template", templateName: "boas_vindas" })).toMatchObject({ ok: false, error: "Contact without phone" });
   });

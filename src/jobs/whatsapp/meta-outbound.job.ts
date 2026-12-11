@@ -5,6 +5,7 @@
  * A API só persiste a mensagem `pending` e enfileira; fallback síncrono
  * quando Redis está down (rota de messages / sendTemplateToConversation).
  */
+import { recordNoOrgChannel } from "@/lib/outbound-no-channel";
 import { logEvent } from "@/services/activity-log";
 import { fireTrigger, buildMessageTriggerData } from "@/services/automation-triggers";
 import { getContactWhatsAppTargets } from "@/lib/contact-whatsapp-target";
@@ -155,7 +156,12 @@ async function processMetaOutboundTemplate(
     (channel?.config as Record<string, unknown> | null | undefined) ?? null,
   );
   if (!client.configured) {
-    return failOutbound(payload, "Meta WhatsApp API não configurada.");
+    await recordNoOrgChannel({
+      organizationId: payload.organizationId,
+      source: "meta_outbound_template",
+      entityId: payload.messageId,
+    });
+    return failOutbound(payload, "no_org_channel: Meta WhatsApp API não configurada para a organização.");
   }
 
   const waTarget = await getContactWhatsAppTargets(payload.contactId);

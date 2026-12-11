@@ -178,3 +178,24 @@ describe("campanha — validade da retenção (E0.1, ajuste do dono)", () => {
     expect((prismaBase.$queryRaw as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled();
   });
 });
+
+describe("campanha — retentativa após erro ambíguo da Meta (trava de duplicata)", () => {
+  it("1ª tentativa com código transiente volta a PENDING; a retentativa retida como duplicate_unconfirmed fica FAILED com o motivo, sem reenviar", async () => {
+    const { MetaGraphError } = await import("@/lib/meta-whatsapp/client");
+    const { OutboundGuardBlockedError } = await import("@/lib/outbound-guard");
+    h.sendText.mockImplementationOnce(async () => {
+      throw new MetaGraphError({ httpStatus: 500, path: "/p/messages", payload: { message: "Unknown error", code: 131000 } as never });
+    });
+    await expect(inOrg(() => processRecipient(payload, attempt))).rejects.toMatchObject({ name: "CampaignSendRetryable" });
+    expect(releasedToPending()).toHaveLength(0);
+    expect(h.recipientUpdate.mock.calls.some((c) => (c[0] as { data: { status?: string } }).data.status === "PENDING")).toBe(true);
+
+    h.sendText.mockImplementationOnce(async () => {
+      throw new OutboundGuardBlockedError("duplicate_unconfirmed", "campaign", "Retida pela trava de envio: o envio anterior desta mesma mensagem não teve confirmação da Meta");
+    });
+    expect(await inOrg(() => processRecipient(payload, { attemptsMade: 1, maxAttempts: 3 }))).toBe("failed");
+    expect(h.sendText).toHaveBeenCalledTimes(2);
+    expect(failedUpdates()).toHaveLength(1);
+    expect((failedUpdates()[0][0] as { data: { errorMessage: string } }).data.errorMessage).toContain("não teve confirmação da Meta");
+  });
+});

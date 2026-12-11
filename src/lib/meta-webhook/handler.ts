@@ -26,6 +26,7 @@ import { cache } from "@/lib/cache";
 import {
   metaWebhookPhoneKey,
   metaWebhookSecretsKey,
+  channelAnyOrgStamp,
   wrapChannelLookup,
 } from "@/lib/cache/keys";
 import { touchInbound, warnTouchInboundFailed } from "@/lib/conversation-inbound";
@@ -2640,7 +2641,7 @@ export async function handleMetaWebhookPost(
   // Quando ha scope explicito na URL (/api/webhooks/meta/<slug>), usa direto.
   if (scope) {
     return withSystemContext(scope.organizationId, () =>
-      executePostBody(request, scope),
+      executePostBody(request, scope, true),
     );
   }
 
@@ -2817,9 +2818,135 @@ async function findMessagingChannelForEntryId(
   };
 }
 
+// URL com escopo de org (/api/webhooks/meta/<slug>): a Meta entrega o mesmo
+// evento em mais de uma URL, e a assinatura passa (app secret global). Antes
+// de gravar/enfileirar, descartamos o que pertence a número (canal META) de
+// OUTRA org. Número sem dono conhecido segue como antes.
+const PHONE_OWNER_TTL_MS = 30_000;
+const PHONE_OWNER_CACHE_MAX = 2_000;
+// Cada entrada leva o carimbo `channel:_all` (sobe a cada escrita de canal,
+// ver `invalidateChannelLookups`): se um número troca de org ou de
+// phoneNumberId, a entrada deixa de valer na hora, sem esperar o TTL.
+const phoneOwnerCache = new Map<string, { orgs: string[]; exp: number; stamp: string }>();
+
+/** Só para testes. */
+export function resetPhoneOwnerCacheForTests(): void {
+  phoneOwnerCache.clear();
+}
+
+async function loadPhoneOwners(phoneIds: string[]): Promise<Map<string, string[]>> {
+  const now = Date.now();
+  // Lido ANTES da consulta: canal alterado durante ela deixa a entrada vencida.
+  const stamp = await channelAnyOrgStamp();
+  const out = new Map<string, string[]>();
+  const missing: string[] = [];
+  for (const pid of phoneIds) {
+    const hit = phoneOwnerCache.get(pid);
+    if (hit && hit.exp > now && hit.stamp === stamp) out.set(pid, hit.orgs);
+    else missing.push(pid);
+  }
+  if (missing.length === 0) return out;
+  // Mesmo predicado de findChannelByPhoneNumberId (que decide quem processa):
+  // config.phoneNumberId OU coluna phoneNumber, sem filtro de type/provider.
+  // Dono a mais so reduz descarte; dono a menos perderia evento legitimo.
+  const rows = await prismaBase.channel.findMany({
+    where: {
+      OR: missing.flatMap((pid) => [
+        { config: { path: ["phoneNumberId"], equals: pid } },
+        { phoneNumber: pid },
+      ]),
+    },
+    select: { organizationId: true, config: true, phoneNumber: true },
+  });
+  const wanted = new Set(missing);
+  const found = new Map<string, Set<string>>();
+  const addOwner = (raw: unknown, organizationId: string) => {
+    const pid = String(raw ?? "").trim();
+    if (!pid || !wanted.has(pid)) return;
+    if (!found.has(pid)) found.set(pid, new Set());
+    found.get(pid)!.add(organizationId);
+  };
+  for (const r of rows) {
+    const cfg = r.config as Record<string, unknown> | null;
+    addOwner(cfg?.phoneNumberId, r.organizationId);
+    addOwner(r.phoneNumber, r.organizationId);
+  }
+  if (phoneOwnerCache.size > PHONE_OWNER_CACHE_MAX) phoneOwnerCache.clear();
+  for (const pid of missing) {
+    const orgs = [...(found.get(pid) ?? [])];
+    phoneOwnerCache.set(pid, { orgs, exp: now + PHONE_OWNER_TTL_MS, stamp });
+    out.set(pid, orgs);
+  }
+  return out;
+}
+
+function changePhoneId(change: unknown): string {
+  const value = ((change ?? {}) as Record<string, unknown>).value;
+  const metadata = ((value ?? {}) as Record<string, unknown>).metadata;
+  const pid = ((metadata ?? {}) as Record<string, unknown>).phone_number_id;
+  return typeof pid === "string" ? pid.trim() : "";
+}
+
+/**
+ * Remove do payload WhatsApp as changes cujo phone_number_id pertence a outra
+ * org (e nao a do escopo). Retorna o corpo original se nada foi removido.
+ */
+async function dropForeignPhoneChanges(
+  body: Record<string, unknown>,
+  scope: WebhookScope,
+): Promise<{ body: Record<string, unknown>; dropped: number; kept: number }> {
+  const entries = Array.isArray(body.entry) ? body.entry : [];
+  const pids = new Set<string>();
+  for (const entry of entries) {
+    const changes = (entry as { changes?: unknown } | null)?.changes;
+    if (!Array.isArray(changes)) continue;
+    for (const c of changes) {
+      const pid = changePhoneId(c);
+      if (pid) pids.add(pid);
+    }
+  }
+  if (pids.size === 0) return { body, dropped: 0, kept: 0 };
+
+  let owners: Map<string, string[]>;
+  try {
+    owners = await loadPhoneOwners([...pids]);
+  } catch (err) {
+    // Fail-open: mantem o comportamento anterior se a consulta falhar.
+    log.warn("Webhook com escopo: falha ao resolver dono do phone_number_id (seguindo sem filtro):", err);
+    return { body, dropped: 0, kept: 0 };
+  }
+  const isForeign = (pid: string) => {
+    if (!pid) return false;
+    const orgs = owners.get(pid) ?? [];
+    return orgs.length > 0 && !orgs.includes(scope.organizationId);
+  };
+
+  let dropped = 0;
+  let kept = 0;
+  const newEntries: unknown[] = [];
+  for (const entry of entries) {
+    const e = entry as { changes?: unknown } | null;
+    if (!e || !Array.isArray(e.changes)) {
+      newEntries.push(entry);
+      continue;
+    }
+    const keptChanges = e.changes.filter((c) => !isForeign(changePhoneId(c)));
+    dropped += e.changes.length - keptChanges.length;
+    kept += keptChanges.length;
+    if (keptChanges.length > 0 || keptChanges.length === e.changes.length) {
+      newEntries.push({ ...e, changes: keptChanges });
+    }
+  }
+  if (dropped === 0) return { body, dropped: 0, kept };
+  return { body: { ...body, entry: newEntries }, dropped, kept };
+}
+
 async function executePostBody(
   request: Request,
   scope: WebhookScope | undefined,
+  // true so quando o escopo veio da URL (/<slug>). No caminho sem slug o escopo
+  // eh inferido do proprio payload e o filtro de numero de outra org nao roda.
+  scopeFromUrl = false,
 ): Promise<Response> {
   const rawBody = await request.text();
   const signature = request.headers.get("x-hub-signature-256");
@@ -2858,7 +2985,23 @@ async function executePostBody(
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  // Auditoria: persistir TODOS os POSTs Meta com payload bruto integral.
+  // URL com escopo: ignora o que e de numero de outra org (sem gravar nem
+  // enfileirar). Lote misto: segue so com a parte da org do escopo.
+  if (scope && scopeFromUrl && str(body.object) === "whatsapp_business_account") {
+    const r = await dropForeignPhoneChanges(body, scope);
+    if (r.dropped > 0) {
+      log.warn(
+        `ignored_foreign_phone: org="${scope.organizationSlug}" changes_ignoradas=${r.dropped} changes_mantidas=${r.kept}`,
+      );
+      if (r.kept === 0) {
+        return NextResponse.json({ status: "ignored_foreign_phone" });
+      }
+      body = r.body;
+    }
+  }
+
+  // Auditoria: persistir os POSTs Meta com o payload bruto (em URL com escopo,
+  // lote misto ja chega sem as changes de numero de outra org).
   // Linkamos depois com automation_logs via context.data.metaWebhookEventId
   // para exibir o JSON original do webhook na UI da automação.
   const metaWebhookEventId = await createMetaWebhookEvent({

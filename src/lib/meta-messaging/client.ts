@@ -12,6 +12,7 @@
  * em `Message.sendError`.
  */
 import {
+  isDefinitiveMetaRejection,
   MetaGraphError,
   type MetaGraphErrorPayload,
 } from "@/lib/meta-whatsapp/client";
@@ -72,6 +73,7 @@ export class MetaMessagingClient {
     return guardedOutboundSend(
       { point: "messenger", channelKey: this.senderId, fingerprint: fingerprintMessagingBody(body) },
       () => this.graphPostOnce<T>(path, body),
+      { isDefinitive: isDefinitiveMetaRejection },
     );
   }
 
