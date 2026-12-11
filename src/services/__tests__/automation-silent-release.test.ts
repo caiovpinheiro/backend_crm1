@@ -546,7 +546,7 @@ describe("espera do próprio contexto (a)", () => {
     seed("orgA", "c1", 15, "s1", { automationId: "au1", contextId: "cx1" });
     await releaseSilentAutomationConversations({ now: NOW });
     const sql = h.queries[0].sql;
-    expect(sql).toMatch(/s\.detail->>'contextId' IS NULL\s+OR ac\.id = s\.detail->>'contextId'\s+--[^\n]*\n\s+OR ac\."createdAt" >= s\."createdAt"/);
+    expect(sql).toMatch(/s\.detail->>'contextId' IS NULL\s+OR ac\.id = s\.detail->>'contextId'\s+(?:--[^\n]*\n\s*)+OR ac\."createdAt" >= COALESCE\(mi\."createdAt", s\."createdAt"\)/);
     expect(sql).toContain(`s.detail->>'contextId' AS context_id`);
   });
 
@@ -554,7 +554,7 @@ describe("espera do próprio contexto (a)", () => {
     seed("orgA", "c1", 15, "s1", { automationId: "au1", contextId: "cx1" });
     await releaseSilentAutomationConversations({ now: NOW });
     expect(h.ctxWheres[0]).toMatchObject({ organizationId: "orgA", contactId: "ct-c1" });
-    // Próprio contexto ou contexto criado depois do skip (transfer_automation); espera antiga alheia não adia.
+    // Próprio contexto ou contexto criado depois do inbound (transfer_automation); espera antiga alheia não adia.
     expect(h.ctxWheres[0].OR).toEqual([{ id: "cx1" }, { createdAt: { gte: expect.any(Date) } }]);
   });
 
