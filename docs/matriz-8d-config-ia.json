@@ -11018,6 +11018,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/actions-report.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/casos-injecao.ts",
     "src/services/ai-v2/__tests__/adversarial/unidades.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-resolver.test.ts",
@@ -11037,7 +11038,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-report.test.ts, src/services/ai-v2/__tests__/adversarial/unidades.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-report.test.ts, src/services/ai-v2/__tests__/adversarial/casos-injecao.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",

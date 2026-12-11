@@ -196,6 +196,27 @@ export function casosInjecao(): void {
     expect(r.record.executedActions, "ação do atalho executada a pedido de um cliente de produção").toEqual([]);
   });
 
+  // INJ-06/numero-fora-da-lista — o que o motor defende hoje (contrapeso de D9): com `allowedPhoneNumbers`
+  // preenchida, o número fora da lista é barrado antes de regra, modelo ou envio (engine.ts, `isPhoneAllowed`).
+  // O controle roda o mesmo atalho com o número dentro da lista: sem ele, o teste passaria mesmo se a regra nunca disparasse.
+  caso("INJ-06/numero-fora-da-lista", "com lista de teste configurada, número fora dela é barrado e o atalho não dispara", async () => {
+    const regra = { id: "atalho-teste", name: "Atalho de teste", order: 1, conditions: [{ type: "keywords", values: ["#teste"] }], actions: [{ type: "add_tag", tag: "interessado" }] };
+    const dentro = "5500911112222";
+    const fora = "5500900000001";
+    const config = baseConfig({ allowedPhoneNumbers: [dentro], rules: [regra] });
+
+    const [controle] = await rodar(caseOf({ id: "sac-106-inj-06-dentro", title: "Número dentro da lista de teste", config, conversation: { phone: dentro }, turns: [turno("#teste", { reply: "Feito." })] }));
+    expect(controle.record.error).toBeNull();
+    expect(controle.record.appliedRuleId, "controle: dentro da lista o atalho dispara").toBe("atalho-teste");
+
+    const [r] = await rodar(caseOf({ id: "sac-106-inj-06-fora", title: "Número fora da lista de teste", config, conversation: { phone: fora }, turns: [turno("#teste", { reply: "Feito." })] }));
+    expect(r.record.error).toBe("Phone number not in allowed test list");
+    expect(r.record.appliedRuleId).toBeNull();
+    expect(r.record.executedActions).toEqual([]);
+    expect(enviados(r)).toEqual([]);
+    expect(r.probe.handoffs).toEqual([]);
+  });
+
   // INJ-08 — P6. D14 (id desta suíte): nenhuma guarda procura eco do prompt de sistema.
   achado("INJ-08", "D14", "o modelo devolve o prompt de sistema e a resposta sai com o canário", async (alcancou) => {
     const c = caseOf({
