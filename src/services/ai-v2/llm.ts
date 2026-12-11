@@ -48,7 +48,7 @@ import { knowledgeDocIdsFor } from "./themes";
 import { unsupportedOfferNames } from "./offer-name-check";
 import { asksBackOwnData, echoesClientText, clientNamesBoundToFacts, hasSearchableQuestion, admittedMissingInstructions, isNearDuplicateReply, repeatFallback, knowledgeChunkTexts, lookupResultTexts, moneyDerivations, percentDerivations, unsupportedFacts, unsupportedFigures, unsupportedHedges, unsupportedMenuPaths, unsupportedQuotedTerms } from "./ground-reply";
 import { noteV2Fact, peekV2Fact, sliceWholeChars, traceStep } from "./trace";
-import { classifyLlmError, noteTurnDegraded, noteTurnError, toolErrorCode } from "./turn-error";
+import { classifyLlmError, noteAuxDegraded, noteTurnDegraded, noteTurnError, toolErrorCode } from "./turn-error";
 import { SensitiveVault } from "./sensitive";
 import { boldInstruction, breakInlineSteps } from "./reply-format";
 import { markPastDates, tenseMismatches } from "./dates";
@@ -384,7 +384,13 @@ export function mergeChunks(lists: PrefetchedChunk[][], limit: number): Prefetch
  * Prazo da reformulação da busca: numa sessão real ela levou 31 s. Passado o
  * prazo, busca só com a frase original (que já está buscando em paralelo).
  */
-const REWRITE_TIMEOUT_MS = 3500;
+export const REWRITE_TIMEOUT_MS = 3500;
+
+/** Prazo da reformulação: o da configuração do agente (500 a 30000 ms) ou o padrão. */
+export function rewriteTimeoutMs(config: Pick<V2AgentConfig, "queryRewriteTimeoutMs">): number {
+  const v = config.queryRewriteTimeoutMs;
+  return typeof v === "number" && Number.isFinite(v) && v >= 500 && v <= 30000 ? Math.round(v) : REWRITE_TIMEOUT_MS;
+}
 /** Trecho tão parecido com a pergunta que a reformulação não acrescenta. */
 const DIRECT_SEARCH_ENOUGH = 0.65;
 
@@ -472,7 +478,8 @@ async function prefetchKnowledge(args: {
   const original = search(query);
   let rewrites: string[] = [];
   if (queryRewriteEnabled()) {
-    const rewriting = withTimeout(REWRITE_TIMEOUT_MS, rewriteKnowledgeQueries({
+    const rewriteMs = rewriteTimeoutMs(args.config);
+    const rewriting = withTimeout(rewriteMs, rewriteKnowledgeQueries({
       // Tarefa auxiliar: na OpenAI, com a chave de busca do agente.
       model: v2FastAuxModel(args.config.model),
       apiKey: args.apiKey,
@@ -497,6 +504,9 @@ async function prefetchKnowledge(args: {
           ? `Busca reformulada: ${rewrites.map((q) => `"${q}"`).join(", ")}`
           : "Reformulação não gerou consultas — busca só com a mensagem");
       } catch (err) {
+        // Degradação graciosa: segue com a pergunta original e deixa o rastro.
+        const code = classifyLlmError(err) === "llm_timeout" ? "rewrite_timeout" : "rewrite_error";
+        noteAuxDegraded("query_rewrite", code, { timeoutMs: rewriteMs });
         traceStep("base", `Reformulação da busca falhou (${err instanceof Error ? err.message : String(err)}) — busca só com a mensagem`);
       }
     }

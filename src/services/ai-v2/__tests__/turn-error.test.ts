@@ -181,3 +181,17 @@ describe("logV2Turn grava só o código em error", () => {
     expect(written()).toBe("engine_agent_inactive");
   });
 });
+
+describe("noteAuxDegraded", () => {
+  it("guarda passo, código e prazo no fato e não vira erro do turno", async () => {
+    const { runWithV2Trace, takeV2Facts } = await import("../trace");
+    const { noteAuxDegraded, peekTurnError } = await import("../turn-error");
+    const out = await runWithV2Trace(async () => {
+      noteAuxDegraded("query_rewrite", "rewrite_timeout", { timeoutMs: 3500 });
+      noteAuxDegraded("query_rewrite", "texto livre do cliente");
+      return { facts: takeV2Facts(), err: peekTurnError() };
+    });
+    expect(out.facts?.auxDegraded).toEqual([{ step: "query_rewrite", code: "rewrite_timeout", timeoutMs: 3500 }]);
+    expect(out.err).toBeUndefined();
+  });
+});

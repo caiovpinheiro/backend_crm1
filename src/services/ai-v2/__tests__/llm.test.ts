@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { callV2LLM, buildV2ToolSet, knowledgePrefetchQuery, schedulingConfirmationSentences, mentionsCompletedCourse, isAdvancedLevelConversation, isAdvancedLevelProduct } from "../llm";
 import { generateWithTools } from "@/services/ai/provider";
-import { runWithV2Trace } from "../trace";
+import { runWithV2Trace, takeV2Facts } from "../trace";
 import { buildV2ProductCard } from "../product-card";
 import { getAgentApiKey } from "@/services/ai/agent-key";
 import {
@@ -449,6 +449,70 @@ describe("callV2LLM — reformulação da busca", () => {
 
     expect(searchV2Knowledge).toHaveBeenCalledTimes(1);
     expect(result.output.reply).toBe("ok");
+  });
+
+  async function runWithFacts(config: V2AgentConfig) {
+    return runWithV2Trace(async () => {
+      const result = await run(config);
+      return { result, facts: takeV2Facts() };
+    });
+  }
+
+  it("estouro do prazo na reformulação: responde com a pergunta original e registra rewrite_timeout", async () => {
+    (generateWithTools as ReturnType<typeof vi.fn>).mockImplementation(async (args: { tools?: unknown }) =>
+      args.tools === undefined
+        ? new Promise(() => undefined) // a reformulação nunca responde
+        : makeLLMResponse(JSON.stringify({ reply: "ok", actions: [] })),
+    );
+    (searchV2Knowledge as ReturnType<typeof vi.fn>).mockResolvedValue({ query: "x", chunks: [chunkB] });
+    const config = baseConfig({ allowedKnowledgeDocIds: ["doc-b"], queryRewriteTimeoutMs: 500 } as Partial<V2AgentConfig>);
+
+    const { result, facts } = await runWithFacts(config);
+
+    expect(result.output.reply).toBe("ok");
+    expect(searchV2Knowledge).toHaveBeenCalledTimes(1);
+    expect((searchV2Knowledge as ReturnType<typeof vi.fn>).mock.calls[0][0].query).toBe("minha empresa está pedindo uma comprovação de que sou cliente");
+    expect(facts?.auxDegraded).toEqual([{ step: "query_rewrite", code: "rewrite_timeout", timeoutMs: 500 }]);
+    expect(facts?.turnDegraded).toBe("rewrite_timeout");
+    expect(facts?.turnErrorTerminal).toBeUndefined();
+  });
+
+  it("erro (não prazo) na reformulação registra rewrite_error e segue", async () => {
+    (generateWithTools as ReturnType<typeof vi.fn>).mockImplementation(async (args: { tools?: unknown }) => {
+      if (args.tools === undefined) throw new Error("boom");
+      return makeLLMResponse(JSON.stringify({ reply: "ok", actions: [] }));
+    });
+    (searchV2Knowledge as ReturnType<typeof vi.fn>).mockResolvedValue({ query: "x", chunks: [chunkB] });
+    const config = baseConfig({ allowedKnowledgeDocIds: ["doc-b"] } as Partial<V2AgentConfig>);
+
+    const { result, facts } = await runWithFacts(config);
+
+    expect(result.output.reply).toBe("ok");
+    expect(facts?.auxDegraded).toEqual([{ step: "query_rewrite", code: "rewrite_error", timeoutMs: 3500 }]);
+  });
+
+  it("sucesso na reformulação: igual a antes, sem registro de degradação", async () => {
+    mockModel('{"queries": ["como emitir comprovante"]}');
+    (searchV2Knowledge as ReturnType<typeof vi.fn>).mockImplementation(async ({ query }: { query: string }) =>
+      query === "como emitir comprovante" ? { query, chunks: [chunkA] } : { query, chunks: [chunkB] },
+    );
+    const config = baseConfig({ allowedKnowledgeDocIds: ["doc-a", "doc-b"] } as Partial<V2AgentConfig>);
+
+    const { facts } = await runWithFacts(config);
+
+    expect((searchV2Knowledge as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0].query)).toContain("como emitir comprovante");
+    expect(facts?.auxDegraded).toBeUndefined();
+  });
+
+  it("erro definitivo do modelo principal continua propagando (comportamento atual)", async () => {
+    (generateWithTools as ReturnType<typeof vi.fn>).mockImplementation(async (args: { tools?: unknown }) => {
+      if (args.tools === undefined) return makeLLMResponse('{"queries": []}');
+      throw new Error("modelo fora do ar");
+    });
+    (searchV2Knowledge as ReturnType<typeof vi.fn>).mockResolvedValue({ query: "x", chunks: [chunkB] });
+    const config = baseConfig({ allowedKnowledgeDocIds: ["doc-b"] } as Partial<V2AgentConfig>);
+
+    await expect(run(config)).rejects.toThrow("modelo fora do ar");
   });
 
   it("AI_V2_QUERY_REWRITE=0 desliga a reformulação", async () => {
