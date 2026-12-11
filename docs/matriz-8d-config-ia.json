@@ -280,6 +280,7 @@
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
@@ -586,6 +587,8 @@
     "src/services/__tests__/painel-service-primary-fallback.test.ts",
     "src/services/__tests__/small-table-caches.query-count.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/agents-list.test.ts",
     "src/services/ai-v2/__tests__/calendar-import.test.ts",
     "src/services/ai-v2/__tests__/checker-round3.test.ts",
@@ -898,6 +901,8 @@
     "src/services/__tests__/automation-soltura-ritmo.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
     "src/services/__tests__/manager-notify-proactive-kill-switch.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
@@ -970,6 +975,8 @@
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-proactive-kill-switch.test.ts",
     "src/services/__tests__/automation-soltura-ritmo.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
@@ -1036,6 +1043,8 @@
     "src/services/__tests__/automation-soltura-ritmo.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
     "src/services/__tests__/manager-notify-proactive-kill-switch.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
@@ -2370,6 +2379,8 @@
    "testes": [
     "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
@@ -2463,6 +2474,8 @@
    "testes": [
     "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -2545,6 +2558,7 @@
    "testes": [
     "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
@@ -2617,6 +2631,7 @@
     "log"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -2646,7 +2661,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -2670,6 +2685,7 @@
     "log"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
@@ -2691,7 +2707,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/config-policy.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -2718,6 +2734,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/actions-report.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -2747,7 +2764,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-report.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-report.test.ts, src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -2769,6 +2786,7 @@
     "log"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -2785,7 +2803,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -2808,6 +2826,7 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/engine-support.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
@@ -2821,7 +2840,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine-support.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts, src/services/ai-v2/__tests__/engine-support.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -2842,6 +2861,7 @@
     "log"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
@@ -2853,7 +2873,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-patch.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -2937,6 +2957,7 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -2952,7 +2973,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -2974,6 +2995,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -2989,7 +3011,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions.test.ts, src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -3004,6 +3026,7 @@
    "leitores": [],
    "papeis": [],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
@@ -3031,6 +3054,7 @@
    "leitores": [],
    "papeis": [],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
@@ -3058,6 +3082,7 @@
    "leitores": [],
    "papeis": [],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts"
@@ -3083,6 +3108,7 @@
    "leitores": [],
    "papeis": [],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts"
@@ -3108,6 +3134,7 @@
    "leitores": [],
    "papeis": [],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts"
@@ -3133,6 +3160,7 @@
    "leitores": [],
    "papeis": [],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts"
@@ -3166,6 +3194,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
@@ -3177,7 +3206,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions.test.ts, src/services/ai-v2/__tests__/config-policy.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions.test.ts, src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -3219,6 +3248,7 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts"
@@ -3229,7 +3259,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -3256,6 +3286,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
@@ -3268,7 +3299,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions.test.ts, src/services/ai-v2/__tests__/config-policy.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions.test.ts, src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -3351,6 +3382,8 @@
     "log"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/handoff-golden-master.test.ts",
@@ -3367,7 +3400,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-validators.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts, src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -4707,6 +4740,7 @@
    "situacao": "vivo",
    "leitores": [
     "src/lib/automation-workflow.ts",
+    "src/services/ai-v2/engine.ts",
     "src/services/ai-v2/rules.ts",
     "src/services/automation-executor.ts"
    ],
@@ -4727,7 +4761,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/lib/automation-workflow.ts, src/services/ai-v2/rules.ts, src/services/automation-executor.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/lib/automation-workflow.ts, src/services/ai-v2/engine.ts, src/services/ai-v2/rules.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -4865,6 +4899,7 @@
     "src/services/ai-v2/handoff-options.ts",
     "src/services/ai-v2/inactivity.ts",
     "src/services/ai-v2/llm.ts",
+    "src/services/ai-v2/model-text-guard.ts",
     "src/services/ai-v2/no-reply-release.ts",
     "src/services/ai-v2/no-source.ts",
     "src/services/ai-v2/onboarding.ts",
@@ -4894,6 +4929,8 @@
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/closure.test.ts",
@@ -4954,6 +4991,7 @@
     "src/services/ai-v2/actions.ts",
     "src/services/ai-v2/diagnose.ts",
     "src/services/ai-v2/engine.ts",
+    "src/services/ai-v2/handoff-options.ts",
     "src/services/ai-v2/inactivity.ts",
     "src/services/ai-v2/llm.ts",
     "src/services/ai-v2/no-source.ts",
@@ -4974,6 +5012,8 @@
     "src/services/__tests__/product-message-buttons.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
@@ -5014,7 +5054,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/actions.ts, src/services/ai-v2/engine.ts, src/services/ai-v2/inactivity.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/actions.ts, src/services/ai-v2/engine.ts, src/services/ai-v2/handoff-options.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -5036,6 +5076,7 @@
    "testes": [
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts",
     "src/services/ai-v2/__tests__/decision-record.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
@@ -5076,6 +5117,8 @@
    "testes": [
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
@@ -5222,6 +5265,8 @@
    "testes": [
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/model-media.test.ts",
@@ -5304,6 +5349,8 @@
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-resolver.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
@@ -5416,6 +5463,8 @@
    ],
    "testes": [
     "src/lib/ai-v2/first-attendance-ownership-config.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-publish.integration.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
@@ -5468,7 +5517,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/first-attendance-ownership-config.test.ts, src/services/ai-v2/__tests__/agent-task.integration.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/first-attendance-ownership-config.test.ts, src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -5497,6 +5546,8 @@
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
@@ -6929,6 +6980,7 @@
    "testes": [
     "src/lib/mcp/mcp-logs.integration.test.ts",
     "src/lib/mcp/mcp.integration.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
@@ -8028,6 +8080,7 @@
     "src/services/__tests__/whatsapp-group-media.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-config-material.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
@@ -8647,6 +8700,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -8662,7 +8716,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions.test.ts, src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -8684,6 +8738,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -8699,7 +8754,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions.test.ts, src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -8714,6 +8769,7 @@
    "leitores": [],
    "papeis": [],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
@@ -8741,6 +8797,7 @@
    "leitores": [],
    "papeis": [],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-review.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
@@ -8768,6 +8825,7 @@
    "leitores": [],
    "papeis": [],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts"
@@ -8793,6 +8851,7 @@
    "leitores": [],
    "papeis": [],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts"
@@ -8818,6 +8877,7 @@
    "leitores": [],
    "papeis": [],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts"
@@ -8843,6 +8903,7 @@
    "leitores": [],
    "papeis": [],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts"
@@ -8876,6 +8937,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
@@ -8887,7 +8949,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions.test.ts, src/services/ai-v2/__tests__/config-policy.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions.test.ts, src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -8910,6 +8972,7 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts"
@@ -8920,7 +8983,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-apply-doors.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -8942,6 +9005,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
@@ -8954,7 +9018,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions.test.ts, src/services/ai-v2/__tests__/config-policy.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions.test.ts, src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -10091,6 +10155,7 @@
    ],
    "testes": [
     "src/app/api/ai-agents-v2/[id]/review/[runId]/route.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
@@ -10121,7 +10186,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/review/[runId]/route.test.ts, src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/review/[runId]/route.test.ts, src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -10449,6 +10514,7 @@
    ],
    "testes": [
     "src/services/__tests__/automation-transfer-ai-agent.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
@@ -10469,7 +10535,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/__tests__/automation-transfer-ai-agent.test.ts, src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/__tests__/automation-transfer-ai-agent.test.ts, src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -10675,6 +10741,7 @@
     "log"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/engine-support.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
@@ -10688,7 +10755,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine-support.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts, src/services/ai-v2/__tests__/engine-support.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -10709,6 +10776,7 @@
     "log"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
@@ -10720,7 +10788,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/config-patch.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -12242,6 +12310,7 @@
     "src/services/__tests__/system-presence-ping-throttle.test.ts",
     "src/services/__tests__/tab-counts-cache.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
@@ -12328,6 +12397,7 @@
     "src/services/__tests__/system-presence-ping-throttle.test.ts",
     "src/services/__tests__/tab-counts-cache.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
@@ -12479,6 +12549,8 @@
     "src/services/__tests__/scheduled-messages-proactive-kill-switch.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
@@ -12615,6 +12687,7 @@
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/decision-record.test.ts",
@@ -13004,6 +13077,7 @@
     "src/services/__tests__/stale-outbound-sweeper.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
@@ -16121,6 +16195,7 @@
    "situacao": "vivo",
    "leitores": [
     "src/services/ai-v2/agenda-worker.ts",
+    "src/services/ai-v2/handoff-options.ts",
     "src/services/ai-v2/inactivity.ts"
    ],
    "papeis": [
@@ -16164,7 +16239,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/inactivity.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/handoff-options.ts, src/services/ai-v2/inactivity.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -18684,6 +18759,7 @@
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/product-message-buttons.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/audit.test.ts",
     "src/services/ai-v2/__tests__/checker-false-positives.test.ts",
@@ -18917,6 +18993,7 @@
     "src/services/__tests__/whatsapp-groups-media.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe.test.ts",
@@ -19056,6 +19133,8 @@
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-resolver.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
@@ -19161,6 +19240,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/closure.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
@@ -19182,7 +19262,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/closure.test.ts, src/services/ai-v2/__tests__/config-policy.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts, src/services/ai-v2/__tests__/closure.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -19370,6 +19450,8 @@
     "src/services/__tests__/board-column-pages.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/grounding-sources.test.ts",
     "src/services/ai-v2/__tests__/grounding.test.ts",
@@ -19468,6 +19550,8 @@
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-publish.integration.test.ts",
@@ -19586,6 +19670,8 @@
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/posse-e-texto-do-modelo-unidade.test.ts",
+    "src/services/ai-v2/__tests__/adversarial/transferencia-e-posse.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/closure.test.ts",

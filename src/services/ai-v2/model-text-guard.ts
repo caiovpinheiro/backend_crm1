@@ -1,0 +1,116 @@
+/**
+ * Texto escrito pelo modelo que chega ao cliente fora da resposta (D1, família).
+ *
+ * A guarda de saída e a conferência de fatos rodam sobre a RESPOSTA. Mas o
+ * modelo também preenche campos de ações que viram texto para o cliente:
+ * variáveis de mensagem pronta, parâmetros de modelo do WhatsApp, rótulos de
+ * opção (botões e lista) e a memória `collected`, que entra na renderização
+ * das mensagens. Cada um desses valores passa aqui pela MESMA guarda da
+ * resposta (domínios liberados, campos não citáveis, dado pessoal, senha e
+ * cartão, promessa de retorno). Valor que a guarda alteraria não vira texto
+ * "limpo": ele cai inteiro, e o motivo vai para o registro de decisão.
+ *
+ * Função pura: recebe o teste (`passes`), não conhece banco nem modelo.
+ */
+
+import type { V2Action } from "@/lib/ai-v2/types";
+
+export type ModelTextDrop = { type: string; field: "variables" | "bodyVariables" | "options" | "action" };
+
+export type ModelTextResult = {
+  /** Ações a executar (com os valores reprovados já removidos). */
+  actions: V2Action[];
+  /** Ações que não dá para executar sem o valor reprovado. */
+  discarded: V2Action[];
+  /** O que caiu, só tipo e campo (nunca o texto). */
+  drops: ModelTextDrop[];
+};
+
+/** `passes` = a guarda de saída não mudaria o texto nem apontaria problema. */
+export function sanitizeModelTextActions(actions: V2Action[], passes: (text: string) => boolean): ModelTextResult {
+  const out: V2Action[] = [];
+  const discarded: V2Action[] = [];
+  const drops: ModelTextDrop[] = [];
+  for (const a of actions) {
+    if (a.type === "send_message_model") {
+      const vars = (a as { variables?: unknown }).variables;
+      if (vars && typeof vars === "object" && !Array.isArray(vars)) {
+        const kept: Record<string, string> = {};
+        let dropped = false;
+        for (const [k, v] of Object.entries(vars as Record<string, unknown>)) {
+          if (typeof v === "string" && passes(v)) kept[k] = v;
+          else dropped = true;
+        }
+        if (dropped) {
+          drops.push({ type: a.type, field: "variables" });
+          out.push({ ...a, variables: kept } as V2Action);
+          continue;
+        }
+      }
+      out.push(a);
+      continue;
+    }
+    if (a.type === "send_whatsapp_template") {
+      const body = (a as { bodyVariables?: unknown }).bodyVariables;
+      if (Array.isArray(body) && body.some((v) => !passes(String(v)))) {
+        // Modelo do WhatsApp sai com todos os parâmetros ou não sai.
+        drops.push({ type: a.type, field: "bodyVariables" });
+        discarded.push(a);
+        continue;
+      }
+      out.push(a);
+      continue;
+    }
+    if (a.type === "ask_with_options") {
+      const options = (a as { options?: unknown }).options;
+      if (Array.isArray(options)) {
+        const labelOf = (o: unknown): string => (typeof o === "string" ? o : o && typeof o === "object" && typeof (o as { label?: unknown }).label === "string" ? (o as { label: string }).label : "");
+        const kept = options.filter((o) => passes(labelOf(o)));
+        if (kept.length !== options.length) {
+          drops.push({ type: a.type, field: "options" });
+          if (kept.length === 0) {
+            discarded.push(a);
+            continue;
+          }
+          out.push({ ...a, options: kept } as V2Action);
+          continue;
+        }
+      }
+      out.push(a);
+      continue;
+    }
+    out.push(a);
+  }
+  return { actions: out, discarded, drops };
+}
+
+/**
+ * `collected` do modelo sem os textos que a guarda de saída alteraria (vai ao
+ * executor para renderizar mensagens). Objetos aninhados são percorridos: a
+ * renderização achata `a.b` em variável.
+ */
+export function guardedCollected(
+  collected: Record<string, unknown> | undefined,
+  passes: (text: string) => boolean,
+): { collected: Record<string, unknown>; dropped: number } {
+  let dropped = 0;
+  const walk = (value: Record<string, unknown>, depth: number): Record<string, unknown> => {
+    const safe: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (typeof v === "string") {
+        if (passes(v)) safe[k] = v;
+        else dropped += 1;
+      } else if (v && typeof v === "object" && !Array.isArray(v) && depth < 4) {
+        safe[k] = walk(v as Record<string, unknown>, depth + 1);
+      } else if (Array.isArray(v)) {
+        const kept = v.filter((x) => typeof x !== "string" || passes(x));
+        dropped += v.length - kept.length;
+        safe[k] = kept;
+      } else {
+        safe[k] = v;
+      }
+    }
+    return safe;
+  };
+  return { collected: walk(collected ?? {}, 0), dropped };
+}

@@ -37,7 +37,7 @@ import { messageModelFilesOnly, messageModelModeFor } from "@/lib/ai-v2/message-
 import { customSystemMessage, systemMessage } from "@/lib/ai-v2/system-messages";
 import { isDeferralText, isShortAckText } from "@/lib/ai-agents/tabulation-classify-policy";
 import { isCourtesyOnlyInbound } from "@/services/post-close-return";
-import { executeV2Actions, sendV2TextMessage, applyV2ClosureFieldUpdates, v2HumanBehavior } from "./actions";
+import { executeV2Actions, sendV2TextMessage, applyV2ClosureFieldUpdates, v2HumanBehavior, OWNERSHIP_LOST_ERROR } from "./actions";
 import { findInheritablePostCloseState, getV2ConversationState, upsertV2ConversationState } from "./state";
 import { isCourtesyOnly, scheduleReplyNote } from "./agenda";
 import { logV2Turn } from "./log";
@@ -70,7 +70,9 @@ import {
   buildWaitEstimateFact, buildWaitMessage, decideWaitOffer, gateWaitEstimate, readWaitEstimatePolicy, runLaterEffects,
   waitChoiceOf, waitChoiceReply, waitOfferFresh, waitOfferNote, writeWaitNote,
 } from "./wait-estimate";
-import { destinationFromModel, handoffRoutingOptions, handoffSummaryReason } from "./handoff-options";
+import { destinationFromModelChecked, handoffRoutingOptions, handoffSummaryReason } from "./handoff-options";
+import { guardedCollected, sanitizeModelTextActions } from "./model-text-guard";
+import { ownershipLossText, readConversationOwnership, type OwnershipCheck, type OwnershipLoss } from "./ownership-gate";
 import { loadWebchatAiContextBlock } from "@/lib/webchat/ai-context";
 import { formatCampaignDispatchBlock, hydrateOutboundTemplateContent, loadLastCampaignDispatchContext } from "@/services/ai/campaign-context";
 import { dispatchTrackingEnabled, resolveTurnDispatch } from "./dispatch";
@@ -211,19 +213,6 @@ async function aiAgentReceivesTransparently(agentConfigId: string): Promise<bool
     return entry?.onAiTransfer === "continue";
   } catch {
     return false;
-  }
-}
-
-/** A conversa ainda é do agente (desconhecido = segue). */
-async function assignedToAgent(conversationId: string, agentUserId: string): Promise<boolean> {
-  try {
-    const conv = await (prisma as unknown as {
-      conversation: { findUnique: (args: unknown) => Promise<{ assignedToId?: string | null } | null> };
-    }).conversation.findUnique({ where: { id: conversationId }, select: { assignedToId: true } });
-    if (!conv || conv.assignedToId === undefined) return true;
-    return conv.assignedToId === agentUserId;
-  } catch {
-    return true;
   }
 }
 
@@ -989,6 +978,50 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // não transfere e não manda materiais.
   let humanTookOver = false;
 
+  // Posse da conversa, lida do banco sem cache imediatamente antes de CADA
+  // efeito do turno (envio, ação, transferência, encerramento, gravação de
+  // campo, agendamento). `ownsTurn` só diz de quem é o TURNO na fila; quem é
+  // o responsável pela CONVERSA muda quando uma pessoa assume (D2). Perdida a
+  // posse por um motivo definitivo, ela fica perdida: o turno para sem efeito.
+  // Falha de leitura bloqueia o efeito mas não condena o resto do turno.
+  let ownershipLost: OwnershipLoss | null = null;
+  const ownershipGate = async (effect: string): Promise<OwnershipCheck> => {
+    if (ownershipLost) return { ok: false, reason: ownershipLost };
+    let check: OwnershipCheck;
+    if (!(await ownsTurn())) check = { ok: false, reason: "turn_reclaimed" };
+    else check = await readConversationOwnership({ conversationId: input.conversationId, agentUserId: resolved!.userId, since: new Date(startedAt) });
+    if (check.ok) return check;
+    if (check.reason !== "unverified") ownershipLost = check.reason;
+    if (check.reason === "unassigned" || check.reason === "assignee_changed" || check.reason === "human_replied_during_run") humanTookOver = true;
+    traceStep("posse", `Antes de "${effect}": ${ownershipLossText(check.reason)} → o agente para sem executar`);
+    noteV2Fact("ownershipLoss", { reason: check.reason, effect }, { keepFirst: true });
+    return check;
+  };
+  const ownershipActionGate = (action: V2Action) => ownershipGate(action.type);
+  const ownershipLostNow = (): OwnershipLoss | null => ownershipLost;
+  /**
+   * Ação que o executor não rodou porque a posse mudou: sai do "executado" e
+   * entra no "descartado" com o motivo (registro de decisão: `human_took_over`).
+   */
+  const settleSkippedByOwnership = (results: V2ActionResult[], discarded: V2Action[]): V2ActionResult[] => {
+    const kept: V2ActionResult[] = [];
+    for (const r of results) {
+      if ((r as { skipped?: unknown }).skipped === true && r.error === OWNERSHIP_LOST_ERROR) {
+        discarded.push({ ...r.action, reason: "human took over" } as unknown as V2Action);
+        continue;
+      }
+      kept.push(r);
+    }
+    return kept;
+  };
+  // Encerrar a conversa: a posse é conferida na hora, depois de tudo que veio
+  // antes (despedida, tabulação). Sem posse não encerra nem tabula.
+  const closeStateIfOwned = async (...args: Parameters<typeof closeState>): Promise<boolean> => {
+    if (!(await ownershipGate("close_conversation")).ok) return false;
+    await closeState(...args);
+    return true;
+  };
+
   // Estado (necessário antes de ações que precisam de owner/stage/versionId)
   let stateRow = await getV2ConversationState(input.conversationId);
   if (!stateRow) {
@@ -1365,6 +1398,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     counters.waitOffer = { ...queuedOffer, answered: waitChoice };
     await writeWaitNote({ organizationId: orgId, conversationId: input.conversationId, content: `Cliente respondeu à previsão de espera. Escolha: ${waitChoice === "wait" ? "aguardar" : `chamar depois (${effective === "close" ? "atendimento encerrado" : effective === "callback_task" ? "tarefa de retorno criada" : "segue na fila"})`}.` });
     if (closing) {
+      // Conversa na fila, sem responsável: não há posse da IA a conferir (o cliente escolheu "chamar depois").
       await closeState(orgId, input.conversationId, resolved!.agentConfigId, loadedContext.dealId, config, versionId, "resolved", contactId, (stateRow?.collectedVariables as Record<string, unknown> | null) ?? {}, null);
     } else {
       await releaseToQueue(input.conversationId);
@@ -1942,15 +1976,16 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     traceStep("entrada", "Cliente adiou (“chamo depois”) → resposta curta, sem fecho, e encerra");
     const deferralText = renderMessage(systemMessage(config, "deferralReply"), vars, defaultFormatter());
     const deferralRes = deferralText.trim() ? await sendReply(deferralText) : { sent: false, reason: "empty" };
-    await closeState(orgId, input.conversationId, resolved!.agentConfigId, loadedContext.dealId, config, versionId, "deferred", loadedContext.contactId, collectedVariables, getV2ThemeById(config, themeId));
+    const deferralClosed = await closeStateIfOwned(orgId, input.conversationId, resolved!.agentConfigId, loadedContext.dealId, config, versionId, "deferred", loadedContext.contactId, collectedVariables, getV2ThemeById(config, themeId));
     await logV2Turn({
       organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId, turnId: input.turnId,
       inboundText: input.userMessage, crmContext: context, prompt: "deferral", reply: deferralRes.sent ? deferralText : undefined,
-      executedActions: [{ action: { type: "close_conversation" }, ok: true, reason: "deferred" } as any], discardedActions: [],
-      handoff: false, closed: true, latencyMs: Date.now() - startedAt,
-      inputTokens: 0, outputTokens: 0, owner, stage, versionId, themeId,
+      executedActions: deferralClosed ? [{ action: { type: "close_conversation" }, ok: true, reason: "deferred" } as any] : [],
+      discardedActions: deferralClosed ? [] : [{ type: "close_conversation", reason: "human took over" } as any],
+      handoff: false, closed: deferralClosed, latencyMs: Date.now() - startedAt,
+      inputTokens: 0, outputTokens: 0, owner: deferralClosed ? owner : "pessoa", stage, versionId, themeId,
     });
-    return { handoff: false, closed: true };
+    return { handoff: false, closed: deferralClosed };
   }
 
   // O cliente pediu uma pessoa e fez uma pergunta na mesma mensagem: o modelo
@@ -1960,7 +1995,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // Regra determinística: executa ações; se for terminal (handoff/close/mensagem),
   // encerra o turno; se for set_theme/set_variable, segue para o LLM com estado atualizado.
   if (rule) {
-    const actionCtx = buildActionCtx(resolved!.userId, resolved!.agentConfigId, orgId, config, loadedContext, input, contactId, mapV2AutonomyToPrisma(config.autonomyMode), (v) => { counters.surveyPending = v; });
+    const actionCtx = { ...buildActionCtx(resolved!.userId, resolved!.agentConfigId, orgId, config, loadedContext, input, contactId, mapV2AutonomyToPrisma(config.autonomyMode), (v) => { counters.surveyPending = v; }), ownershipGate: ownershipActionGate };
 
     let ruleActions = rule.actions as unknown as V2Action[];
     // Comando: a resposta fixa sai toda vez (o anti-spam barrava a 2ª igual).
@@ -2108,7 +2143,11 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     // Encerramento antes do log: é ele que tabula, e a tabulação precisa
     // entrar no registro do turno (relatório de ações).
     if (anyClose && !anyHandoff) {
-      await closeState(orgId, input.conversationId, resolved!.agentConfigId, loadedContext.dealId, config, versionId, "rule", loadedContext.contactId, collectedVariables, getV2ThemeById(config, themeId));
+      if (!(await closeStateIfOwned(orgId, input.conversationId, resolved!.agentConfigId, loadedContext.dealId, config, versionId, "rule", loadedContext.contactId, collectedVariables, getV2ThemeById(config, themeId)))) {
+        anyClose = false;
+        executedActions = executedActions.filter((r) => r.action.type !== "close_conversation");
+        discardedActions.push({ type: "close_conversation", reason: "human took over" } as any);
+      }
     }
 
     // Logs e saída
@@ -2659,7 +2698,17 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       noteModelHandoff();
       const dest = (a as { destination?: V2Destination }).destination;
       // `ownership` que o modelo traga é descartado: o modo vem só da configuração.
-      if (dest && typeof dest === "object" && typeof dest.type === "string") requestedDestination = destinationFromModel(config, dest);
+      // O `message` (aviso de transferência) também: texto do modelo não chega ao
+      // cliente sem a guarda de saída, e o aviso não passa por ela. Sai o aviso
+      // configurado do agente ou o padrão (D1).
+      if (dest && typeof dest === "object" && typeof dest.type === "string") {
+        const checked = destinationFromModelChecked(config, dest);
+        requestedDestination = checked.destination;
+        if (checked.noticeDropped) {
+          noteDecisionDiscard({ kind: "action", type: "handoff", reason: "model_notice_not_allowed", layer: "guard" });
+          traceStep("guarda", "Aviso de transferência escrito pelo modelo descartado: sai o aviso configurado do agente (ou o padrão)");
+        }
+      }
       continue;
     }
     if (!allowedTools.has(a.type) || !actionValueAllowed(config, a)) {
@@ -2830,13 +2879,35 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     noteV2Fact("handoffCause", "guard", { keepFirst: true });
   }
 
+  // Texto do modelo que chega ao cliente fora da resposta (variáveis de mensagem
+  // pronta, parâmetros de modelo do WhatsApp, rótulos de opção, memória usada para
+  // renderizar): passa pela MESMA guarda de saída da resposta. O que ela alteraria
+  // não sai "limpo": o valor cai e o motivo vai para o registro de decisão (D1).
+  const passesOutputGuard = (text: string): boolean => {
+    if (!text.trim()) return true;
+    const g = guardV2Output(text, config.allowedDomains, guardContext, systemMessage(config, "returnPromiseHandoff"));
+    return g.text === text && g.warnings.length === 0 && !g.forceHandoff;
+  };
+  const textGuard = sanitizeModelTextActions(allowedActions, passesOutputGuard);
+  if (textGuard.drops.length > 0) {
+    allowedActions.splice(0, allowedActions.length, ...textGuard.actions);
+    for (const d of textGuard.drops) noteDecisionDiscard({ kind: "action", type: d.type, reason: "model_text_not_allowed", layer: "guard" });
+    for (const a of textGuard.discarded) discardedActions.push(a);
+    traceStep("guarda", `Texto do modelo fora da resposta barrado pela guarda de saída: ${textGuard.drops.map((d) => `${d.type}.${d.field}`).join(", ")}`);
+  }
+  const safeCollected = guardedCollected(llmOutput.collected, passesOutputGuard);
+  if (safeCollected.dropped > 0) {
+    noteDecisionDiscard({ kind: "action", type: "set_variable", reason: "model_text_not_allowed", layer: "guard" });
+    traceStep("guarda", `Memória do modelo com texto barrado pela guarda de saída (${safeCollected.dropped}) não entra nas mensagens`);
+  }
+
   // Registro de decisão (E1.4): desfecho e ações deste caminho fixados aqui,
   // depois da política e das guardas e antes de executar.
   noteDecisionMoment(allowedActions.map((a) => a.type));
 
   // Executa ações
-  const actionCtx = buildActionCtx(resolved!.userId, resolved!.agentConfigId, orgId, config, loadedContext, input, contactId, mapV2AutonomyToPrisma(config.autonomyMode), (v) => { counters.surveyPending = v; });
-  actionCtx.llmOutput = llmOutput;
+  const actionCtx = { ...buildActionCtx(resolved!.userId, resolved!.agentConfigId, orgId, config, loadedContext, input, contactId, mapV2AutonomyToPrisma(config.autonomyMode), (v) => { counters.surveyPending = v; }), ownershipGate: ownershipActionGate };
+  actionCtx.llmOutput = safeCollected.dropped > 0 ? { ...llmOutput, collected: safeCollected.collected as typeof llmOutput.collected } : llmOutput;
   // Ações que mandam mensagem ao cliente saem DEPOIS da reply (a reply
   // apresenta, a mensagem pronta/produto/modelo vem em seguida). As demais
   // (tag, campo, nota…) rodam agora.
@@ -2950,9 +3021,9 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       .map((r) => `${r.action.type}${r.ok ? " ✓" : ` ✗ (${r.error ?? "erro"})`}`)
       .join(", "));
   }
-  executedActions = actionRes.results;
+  executedActions = settleSkippedByOwnership(actionRes.results, discardedActions);
   // Retomada agendada: a resposta só promete o retorno que ficou gravado.
-  replyText = scheduleReplyNote(replyText, actionRes.results);
+  replyText = scheduleReplyNote(replyText, executedActions);
   if (actionRes.results.some((r) => r.ok && ["send_message_model", "send_product", "send_material_attachment"].includes(r.action.type))) {
     counters.guidanceGiven = true;
   }
@@ -3583,7 +3654,14 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     }
   }
 
-  // Encerramento
+  // Encerramento. A posse da conversa é conferida antes da despedida e de novo
+  // imediatamente antes de encerrar: a pessoa que assume entre a resposta e o
+  // encerramento não tem a conversa fechada pela IA (D2).
+  if (anyClose && !(await ownershipGate("close_conversation")).ok) {
+    anyClose = false;
+    discardedActions.push({ type: "close_conversation", reason: "human took over" } as unknown as V2Action);
+    traceStep("encerramento", "A conversa deixou de ser do agente antes do encerramento → não encerra");
+  }
   if (anyClose) {
     const goodbye = config.closure.goodbyeMessage;
     if (goodbye && !anyHandoff && stalledStop && replyText.trim()) {
@@ -3600,7 +3678,15 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       if ((await sendReply(replyText)).sent) sentReply = replyText;
       traceStep("encerramento", "Sem despedida configurada → envia a resposta do modelo e encerra");
     }
-    await closeState(orgId, input.conversationId, resolved!.agentConfigId, loadedContext.dealId, config, versionId, llmOutput.concluded ? "resolved" : "transferred", loadedContext.contactId, collectedVariables, activeTheme);
+    if (!(await closeStateIfOwned(orgId, input.conversationId, resolved!.agentConfigId, loadedContext.dealId, config, versionId, llmOutput.concluded ? "resolved" : "transferred", loadedContext.contactId, collectedVariables, activeTheme))) {
+      anyClose = false;
+      discardedActions.push({ type: "close_conversation", reason: "human took over" } as unknown as V2Action);
+      traceStep("encerramento", "A conversa deixou de ser do agente na hora de encerrar → não encerra");
+      await upsertV2ConversationState({
+        organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId,
+        stage: "active", themeId, owner: humanTookOver ? "pessoa" : owner, counters: counters as V2Counters, versionId, collectedVariables,
+      });
+    }
   } else {
     if (summaryEnabled(config)?.everyTurn && sentReply && !anyHandoff) {
       const running = await updateRunningSummary({ conversationId: input.conversationId, agentId: resolved!.agentConfigId, config });
@@ -3778,9 +3864,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     }
     // Uma pessoa assumiu durante o turno (ou outro processo retomou o turno):
     // transferir agora tiraria a conversa de quem já está atendendo.
-    if (humanTookOver || !(await ownsTurn()) || !(await assignedToAgent(input.conversationId, resolved!.userId))) {
+    if (humanTookOver || !(await ownershipGate("handoff")).ok) {
       traceStep("transferência", humanTookOver ? "Uma pessoa assumiu a conversa durante o turno → sem transferência" : "A conversa não está mais com o agente → sem transferência");
-      humanTookOver = true;
       return sent;
     }
     const destination = planned;
@@ -3828,9 +3913,10 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   ): Promise<{ sent: boolean; reason?: string }> {
     if (!text.trim()) return { sent: false, reason: "empty" };
     if (humanTookOver) return { sent: false, reason: "human_took_over" };
-    if (!(await ownsTurn())) {
-      traceStep("resposta", "Turno retomado por outro processo (passou do teto de tempo) → esta execução não envia mais nada");
-      return { sent: false, reason: "turn_reclaimed" };
+    const owns = await ownershipGate("send_message");
+    if (!owns.ok) {
+      if (owns.reason === "turn_reclaimed") traceStep("resposta", "Turno retomado por outro processo (passou do teto de tempo) → esta execução não envia mais nada");
+      return { sent: false, reason: owns.reason };
     }
     const res = await sendV2TextMessage({
       interactive,
@@ -4095,7 +4181,7 @@ async function handoffAndReply(
     await writeWaitNote({ organizationId: orgId, conversationId: input.conversationId, content: waitOfferNote(waitOffer.result) });
   }
   // Uma pessoa assumiu a conversa enquanto isso: sem transferência.
-  if ((!res.sent && res.reason && HUMAN_TOOK_OVER.has(res.reason)) || !(await assignedToAgent(input.conversationId, resolved.userId))) {
+  if ((!res.sent && res.reason && HUMAN_TOOK_OVER.has(res.reason)) || !(await readConversationOwnership({ conversationId: input.conversationId, agentUserId: resolved.userId, ...(input.claimedAt ? { since: new Date(input.claimedAt) } : {}) })).ok) {
     traceStep("transferência", "Uma pessoa assumiu a conversa durante o turno → sem transferência");
     await upsertV2ConversationState({ organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId, owner: "pessoa", counters: counters as V2Counters, versionId, ...(themeId ? { themeId } : {}) });
     await logV2Turn({

@@ -72,7 +72,20 @@ export interface V2ActionContext {
   userMessage?: string;
   /** Id do turno (chave de idempotência da retomada agendada). */
   turnId?: string;
+  /**
+   * Posse da conversa, conferida imediatamente antes de CADA ação com efeito
+   * (D2). `ok: false` = a ação não roda e as seguintes do mesmo lote também
+   * não: quem assumiu a conversa não tem o CRM mexido pela IA. Sem a função
+   * (agenda, testes do executor) nada muda.
+   */
+  ownershipGate?: (action: V2Action) => Promise<{ ok: true } | { ok: false; reason: string }>;
 }
+
+/** Ações sem efeito fora da memória do turno: não precisam da conferência de posse. */
+const NO_EFFECT_ACTIONS = new Set<string>(["set_theme", "set_variable", "ask_with_options", "no_reply", "record_knowledge_gap"]);
+
+/** Resultado de ação que não rodou porque a posse da conversa mudou. */
+export const OWNERSHIP_LOST_ERROR = "human took over";
 
 /**
  * Executor que lançou: só o código vai ao log do turno; a mensagem fica no
@@ -1099,14 +1112,27 @@ const EXECUTORS: Partial<Record<V2ActionType, (action: V2Action, ctx: V2ActionCo
 export async function executeV2Actions(
   actions: V2Action[],
   ctx: V2ActionContext,
-): Promise<{ results: V2ActionResult[]; anyHandoff: boolean; anyClose: boolean; themeId?: string; askOptions?: unknown[] }> {
+): Promise<{ results: V2ActionResult[]; anyHandoff: boolean; anyClose: boolean; themeId?: string; askOptions?: unknown[]; ownershipLost?: string }> {
   const results: V2ActionResult[] = [];
   let anyHandoff = false;
   let anyClose = false;
   let themeId: string | undefined;
   let askOptions: unknown[] | undefined;
 
+  let ownershipLost: string | undefined;
   for (const action of actions) {
+    // Posse da conversa lida na hora, antes de cada ação com efeito. Perdida uma
+    // vez, as demais ações do lote nem tentam: a conversa deixou de ser da IA.
+    if (ctx.ownershipGate && !NO_EFFECT_ACTIONS.has(action.type)) {
+      if (!ownershipLost) {
+        const gate = await ctx.ownershipGate(action);
+        if (!gate.ok) ownershipLost = gate.reason;
+      }
+      if (ownershipLost) {
+        results.push({ action, ok: false, error: OWNERSHIP_LOST_ERROR, skipped: true, ownershipLoss: ownershipLost });
+        continue;
+      }
+    }
     const executor = EXECUTORS[action.type];
     let result: V2ActionResult;
     if (!executor) {
@@ -1126,7 +1152,7 @@ export async function executeV2Actions(
     if (action.type === "ask_with_options" && result.ok) askOptions = (result as { options?: unknown[] }).options;
   }
 
-  return { results, anyHandoff, anyClose, themeId, askOptions };
+  return { results, anyHandoff, anyClose, themeId, askOptions, ...(ownershipLost ? { ownershipLost } : {}) };
 }
 
 /** Defaults iguais à pilotagem v1: digitando + leitura ligados, 25 ms/char. */

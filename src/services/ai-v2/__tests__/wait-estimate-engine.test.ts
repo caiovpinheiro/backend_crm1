@@ -31,6 +31,8 @@ const mocks = vi.hoisted(() => ({
   pendingFindFirst: vi.fn(async (): Promise<{ id: string } | null> => null),
   turnLogFindFirst: vi.fn(async (): Promise<{ reply: string | null } | null> => null),
   messageFindFirst: vi.fn(async (): Promise<{ id: string } | null> => null),
+  // Sonda da posse da conversa (resposta humana depois do início do turno): fora do `messageFindFirst` dos outros testes.
+  humanOutFindFirst: vi.fn(async (): Promise<{ id: string } | null> => null),
   conversationUpdateMany: vi.fn(async () => ({ count: 1 })),
   stateUpdateMany: vi.fn(async () => ({ count: 1 })),
   turnFindUnique: vi.fn(async (): Promise<{ status: string; claimedAt: Date | null } | null> => null),
@@ -75,7 +77,7 @@ vi.mock("@/lib/prisma", () => ({
     distributionPending: { findFirst: mocks.pendingFindFirst },
     aISimpleConversationState: { updateMany: mocks.stateUpdateMany },
     aISimpleTurnLog: { findFirst: mocks.turnLogFindFirst },
-    message: { findMany: mocks.messageFindMany, findFirst: mocks.messageFindFirst },
+    message: { findMany: mocks.messageFindMany, findFirst: (args: { where?: { authorType?: string } }) => (args?.where?.authorType === "human" ? mocks.humanOutFindFirst() : (mocks.messageFindFirst as unknown as (a?: unknown) => Promise<unknown>)(args)) },
     messageTemplate: { findMany: mocks.templateFindMany },
     conversationTurn: { findUnique: mocks.turnFindUnique },
     pipeline: { findFirst: mocks.pipelineFindFirst },
@@ -162,6 +164,7 @@ vi.mock("@/services/deals", () => ({
 
 vi.mock("@/services/ai/attendance-gate", () => ({
   isAiAttendanceEnabled: mocks.attendanceEnabled,
+  isAiAttendanceEnabledFresh: mocks.attendanceEnabled,
 }));
 
 vi.mock("../ensure-schema", () => ({
@@ -235,7 +238,7 @@ describe("previsão de espera no motor", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     mocks.resolveAgent.mockResolvedValue({ userId: "user-1", agentConfigId: "agent-1", wasAssigned: true });
-    mocks.prismaConversationFindUnique.mockResolvedValue({ contactId: "contact-1", departmentId: "dep-1" });
+    mocks.prismaConversationFindUnique.mockResolvedValue({ assignedToId: "user-1", contactId: "contact-1", departmentId: "dep-1" });
     mocks.loadBridge.mockResolvedValue({ variables: {} });
     mocks.mapBridgeVars.mockReturnValue({});
     mocks.getState.mockResolvedValue(makeState("active"));

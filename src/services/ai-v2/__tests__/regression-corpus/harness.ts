@@ -306,6 +306,8 @@ export const conversationsMock = {
 
 export const attendanceMock = {
   isAiAttendanceEnabled: vi.fn(async () => session.current?.aiAttendanceEnabled !== false),
+  // A posse da conversa lê o interruptor sem cache imediatamente antes de cada efeito.
+  isAiAttendanceEnabledFresh: vi.fn(async () => session.current?.aiAttendanceEnabled !== false),
 };
 
 /**
