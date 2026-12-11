@@ -147,9 +147,9 @@ describe("passada de inatividade", () => {
       })]);
       mocks.handoff.mockResolvedValueOnce({ ok: false, error: "handoff_failed", queued: true, keptWithAi: false });
       await processIdleV2(NOW);
-      const turn = mocks.logTurn.mock.calls.map((c) => c[0]).find((a) => a.prompt === "inactivity");
+      const turn = mocks.logTurn.mock.calls.map((c) => c[0] as { prompt: string; executedActions: unknown[] }).find((a) => a.prompt === "inactivity");
       expect(turn).toMatchObject({ handoff: false, error: "handoff_failed", owner: "pessoa" });
-      expect(turn.executedActions[0]).toMatchObject({ ok: false, error: "handoff_failed" });
+      expect(turn?.executedActions[0]).toMatchObject({ ok: false, error: "handoff_failed" });
     });
 
     it("assunto sem regra própria: vale a do agente (encerra)", async () => {
