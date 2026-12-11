@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ logAudit: vi.fn(async () => undefined) }));
+const h = vi.hoisted(() => ({ logAudit: vi.fn(async (_input: Record<string, unknown>) => undefined) }));
 vi.mock("@/lib/audit/log", () => ({ logAudit: h.logAudit }));
 
 import { recordNoOrgChannel, recordNoOrgChannelOnce } from "@/lib/outbound-no-channel";
@@ -12,7 +12,7 @@ describe("recordNoOrgChannel", () => {
     await recordNoOrgChannel({ organizationId: null, source: "x" });
     await recordNoOrgChannel({ source: "x" });
     for (const c of h.logAudit.mock.calls) {
-      expect("organizationId" in (c[0] as object)).toBe(false);
+      expect("organizationId" in c[0]).toBe(false);
     }
   });
 

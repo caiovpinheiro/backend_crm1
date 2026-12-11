@@ -6,7 +6,7 @@ const h = vi.hoisted(() => {
   return {
     channelFindUnique: vi.fn(),
     messageUpdate: vi.fn(async () => ({})),
-    logAudit: vi.fn(async () => undefined),
+    logAudit: vi.fn(async (_input: Record<string, unknown>) => undefined),
     fetch: vi.fn(),
   };
 });
@@ -56,7 +56,7 @@ describe("sendWhatsAppText × org sem canal", () => {
     expect(res.failed).toBe(true);
     expect(h.fetch).not.toHaveBeenCalled();
     // org undefined (não null): `logAudit` assume a org do contexto.
-    const call = h.logAudit.mock.calls[0]?.[0] as { organizationId?: string | null };
+    const call = h.logAudit.mock.calls[0]![0];
     expect(call.organizationId).toBeUndefined();
   });
 
