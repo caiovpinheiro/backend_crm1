@@ -165,6 +165,16 @@ export const CONTACT_DATA_REGISTRY: readonly RegistryEntry[] = [
     note: "Cobertura de espera humana (sombra): só ids, contadores e códigos; nunca texto de cliente. Retenção padrão de 120 dias, configurável por DB_RETENTION_COVERAGE_EPISODES_DAYS.",
   },
   {
+    table: "conversation_csat",
+    origin: "prisma",
+    category: "com_fk",
+    keys: { contactId: "cascade", conversationId: "cascade" },
+    dataClass: "operacional",
+    deletion: "cascata",
+    retention: { column: "createdAt", days: 400, status: "declarado" },
+    note: "Pesquisa de satisfação (CSAT): só ids, códigos, nota 1 a 5 e horários; nunca texto de cliente. Retenção padrão de 400 dias, configurável por DB_RETENTION_CSAT_DAYS.",
+  },
+  {
     table: "automation_session_expiry_claims",
     origin: "prisma",
     category: "com_fk",

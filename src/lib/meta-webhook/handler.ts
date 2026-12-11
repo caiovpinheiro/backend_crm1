@@ -1240,7 +1240,7 @@ async function findOrCreateConversation(
     text: opening?.content,
     messageType: opening?.messageType,
   });
-  if (postClose?.kind === "courtesy") {
+  if (postClose?.kind === "courtesy" || postClose?.kind === "survey_answer") {
     const closed = await prisma.conversation.findUnique({ where: { id: postClose.conversation.id }, select: convSelect });
     if (closed) {
       return { ...closed, deferDistribution: true as const, postCloseCourtesy: true as const };

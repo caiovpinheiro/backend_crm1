@@ -370,6 +370,8 @@
     "src/services/contact-source-options.test.ts",
     "src/services/coverage/shadow/shadow-scan.integration.test.ts",
     "src/services/coverage/shadow/shadow-scan.test.ts",
+    "src/services/csat/send-and-store.test.ts",
+    "src/services/csat/worker.test.ts",
     "src/services/deal-outcome/record.integration.test.ts",
     "src/services/deal-outcome/record.test.ts",
     "src/services/distribution/__tests__/deal-owner-scope.test.ts",
@@ -480,7 +482,8 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
-    "src/lib/automation-workflow.ts"
+    "src/lib/automation-workflow.ts",
+    "src/services/csat/store.ts"
    ],
    "papeis": [
     "decisao"
@@ -489,6 +492,7 @@
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/lib/__tests__/automation-first-message-channel.test.ts",
     "src/lib/__tests__/automation-send-email-account.test.ts",
+    "src/lib/csat/config.test.ts",
     "src/services/__tests__/automation-stage-trigger.test.ts",
     "src/services/ai-v2/__tests__/agent-resolver.test.ts",
     "src/services/ai-v2/__tests__/agents-list.test.ts",
@@ -499,7 +503,8 @@
     "src/services/ai/__tests__/automation-precedence.test.ts",
     "src/services/coverage/config.test.ts",
     "src/services/coverage/rules.test.ts",
-    "src/services/coverage/shadow/shadow-scan.integration.test.ts"
+    "src/services/coverage/shadow/shadow-scan.integration.test.ts",
+    "src/services/csat/send-and-store.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -511,7 +516,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/lib/automation-workflow.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/lib/automation-workflow.ts, src/services/csat/store.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -1197,6 +1202,7 @@
     "src/services/ai-v2/__tests__/wait-estimate-gaveta.test.ts",
     "src/services/ai/__tests__/turn-manager.test.ts",
     "src/services/coverage/shadow/shadow-scan.integration.test.ts",
+    "src/services/csat/answer.test.ts",
     "src/services/deal-duplicate-lock.test.ts",
     "src/services/distribution/__tests__/return-to-human.integration.test.ts",
     "src/services/distribution/__tests__/scenario-academico-ganho.test.ts",
@@ -3879,7 +3885,10 @@
     "src/services/ai-v2/__tests__/summary-state-io.test.ts",
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
     "src/services/ai-v2/__tests__/theme-semantic.test.ts",
-    "src/services/ai-v2/__tests__/voice.test.ts"
+    "src/services/ai-v2/__tests__/voice.test.ts",
+    "src/services/csat/answer.test.ts",
+    "src/services/csat/send-and-store.test.ts",
+    "src/services/csat/worker.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -11656,7 +11665,8 @@
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
     "src/services/ai-v2/__tests__/unsupported-claim-policy.test.ts",
-    "src/services/ai-v2/__tests__/wait-estimate-engine.test.ts"
+    "src/services/ai-v2/__tests__/wait-estimate-engine.test.ts",
+    "src/services/csat/answer.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -11925,6 +11935,7 @@
     "src/services/calls.webhook.test.ts",
     "src/services/campaign-audience-guard.test.ts",
     "src/services/coverage/shadow/shadow-scan.integration.test.ts",
+    "src/services/csat/send-and-store.test.ts",
     "src/services/deal-outcome/record.integration.test.ts",
     "src/services/deal-outcome/record.test.ts",
     "src/services/distribution/__tests__/return-to-human.integration.test.ts",
@@ -12254,7 +12265,8 @@
     "src/services/ai-v2/__tests__/grounding-sources.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/corpus.test.ts",
-    "src/services/ai-v2/__tests__/wait-estimate-engine.test.ts"
+    "src/services/ai-v2/__tests__/wait-estimate-engine.test.ts",
+    "src/services/csat/answer.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -12392,6 +12404,7 @@
     "src/services/ai/__tests__/tabulation-classify.test.ts",
     "src/services/api4com/client.test.ts",
     "src/services/calls.webhook.test.ts",
+    "src/services/csat/send-and-store.test.ts",
     "src/services/deal-outcome/record.test.ts",
     "src/services/meta-ad-resolver-cache.test.ts",
     "src/services/privacy/contact-deletion.integration.test.ts",
@@ -12513,6 +12526,7 @@
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/test-tools.test.ts",
     "src/services/ai-v2/__tests__/tools.test.ts",
+    "src/services/csat/outbound-guard.test.ts",
     "src/services/distribution/__tests__/assignee-department-scope.test.ts",
     "src/services/distribution/__tests__/deal-owner-scope.test.ts",
     "src/services/distribution/__tests__/golden-master-queue.test.ts",
@@ -12931,7 +12945,10 @@
     "src/services/ai-v2/__tests__/summary-state-io.test.ts",
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
     "src/services/ai-v2/__tests__/theme-semantic.test.ts",
-    "src/services/ai-v2/__tests__/voice.test.ts"
+    "src/services/ai-v2/__tests__/voice.test.ts",
+    "src/services/csat/answer.test.ts",
+    "src/services/csat/send-and-store.test.ts",
+    "src/services/csat/worker.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -18530,7 +18547,9 @@
     "src/services/ai-v2/__tests__/tabulation.test.ts",
     "src/services/ai-v2/__tests__/wait-estimate-engine.test.ts",
     "src/services/ai-v2/__tests__/wait-estimate-later-effects.test.ts",
-    "src/services/ai/__tests__/tabulation-classify.test.ts"
+    "src/services/ai/__tests__/tabulation-classify.test.ts",
+    "src/services/csat/send-and-store.test.ts",
+    "src/services/csat/worker.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -18704,6 +18723,8 @@
     "src/services/ai/__tests__/turn-manager.test.ts",
     "src/services/calls.webhook.test.ts",
     "src/services/coverage/rules.test.ts",
+    "src/services/csat/send-and-store.test.ts",
+    "src/services/csat/worker.test.ts",
     "src/services/db-retention.test.ts",
     "src/services/deal-outcome/classify.test.ts",
     "src/services/deal-outcome/record.integration.test.ts",
