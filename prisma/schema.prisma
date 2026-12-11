@@ -5918,6 +5918,13 @@ model AISimpleConversationState {
   /// Variáveis coletadas pelo agente (`collected`, `set_variable`) e estado
   /// do onboarding. Persistem entre turnos da mesma conversa.
   collectedVariables       Json          @default("{}")
+  /// Alerta de prazo da transferência (opcional, `handoff.slaAlert`). Só ids e
+  /// horários. `handoffAt`: quando a conversa foi para a equipe. `handoffSlaDueAt`:
+  /// vencimento; null = nada armado. `handoffSlaAlertedAt`: reserva atômica do
+  /// aviso (uma vez por conversa; nunca volta a null depois de enviado).
+  handoffAt                DateTime?
+  handoffSlaDueAt          DateTime?
+  handoffSlaAlertedAt      DateTime?
   createdAt                DateTime      @default(now())
   updatedAt                DateTime      @updatedAt
 

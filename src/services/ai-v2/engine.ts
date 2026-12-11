@@ -63,6 +63,7 @@ import { attachmentsBlockedByResend } from "./material-attachments";
 import { buildV2Interactive, matchPendingOption, type V2InteractivePayload } from "./interactive";
 import { simpleHandoff } from "./handoff";
 import { noReplyReleaseDestination } from "./no-reply-release";
+import { handoffTurnRecord, HANDOFF_FAILED, handoffSlaMinutes, type HandoffOutcome } from "./handoff-outcome";
 import { gateHandoffDestination } from "./handoff-readiness";
 import {
   buildWaitEstimateFact, buildWaitMessage, decideWaitOffer, gateWaitEstimate, readWaitEstimatePolicy, runLaterEffects,
@@ -1707,7 +1708,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       rememberChainAgent(counters, resolved!.agentConfigId);
     }
     await summarizeBeforeHandoff(mediaDestination);
-    await simpleHandoff({
+    const mediaOutcome = await simpleHandoff({
       conversationId: input.conversationId,
       contactId,
       dealId: loadedContext.dealId,
@@ -1716,21 +1717,26 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       ...handoffRoutingOptions(config, mediaDestination),
       moveToStageId: config.handoff?.moveToStageId,
     });
+    const mediaRec = handoffTurnRecord(mediaOutcome);
+    const mediaSla = handoffSlaMinutes(config, mediaDestination, mediaOutcome);
     await upsertV2ConversationState({
       organizationId: orgId,
       conversationId: input.conversationId,
       agentId: resolved!.agentConfigId,
-      owner: "pessoa",
+      owner: mediaRec.owner,
       counters: counters as V2Counters,
       versionId: versionId,
+      ...(mediaSla ? { handoffSla: { minutes: mediaSla } } : {}),
     });
     await logV2Turn({
       organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId, turnId: input.turnId,
       inboundText: input.userMessage, crmContext: context, prompt: "media handoff", reply: handoffMessage,
-      executedActions: [{ action: { type: "handoff" }, ok: true }], discardedActions: [], handoff: true, latencyMs: Date.now() - startedAt,
-      inputTokens: 0, outputTokens: 0, owner: "pessoa", stage, versionId,
+      executedActions: [mediaRec.ok ? { action: { type: "handoff" }, ok: true } : { action: { type: "handoff" }, ok: false, error: HANDOFF_FAILED }],
+      discardedActions: [], handoff: mediaRec.handoff, latencyMs: Date.now() - startedAt,
+      inputTokens: 0, outputTokens: 0, owner: mediaRec.owner, stage, versionId,
+      ...(mediaRec.error ? { error: mediaRec.error } : {}),
     });
-    return { handoff: true, closed: false, sentReply: handoffMessage };
+    return { handoff: mediaRec.handoff, closed: false, sentReply: handoffMessage };
   }
 
   // Regras determinísticas
@@ -1865,6 +1871,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   let anyHandoff = false;
   // Transferência sem destino: a IA manteve a conversa em vez de transferir (quem chama não marca "pessoa").
   let handoffKeptWithAi = false;
+  // Resultado da última transferência do turno (rota que falhou não pode virar "ok" no registro).
+  let handoffResult: { outcome: HandoffOutcome; destination: V2Destination } | null = null;
   let anyClose = false;
   // Memória da conversa: o que já foi coletado em turnos anteriores +
   // variáveis da automação de origem (estas têm precedência).
@@ -2019,8 +2027,10 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       noteV2Fact("handoffCause", mentionsHumanRequest(config, input.userMessage) ? "human_request" : "rule", { keepFirst: true });
       const ruleAlreadyReplied = otherRuleActions.some((a) => replyActionTypes.has(a.type));
       ruleReply = await performHandoff(ruleHandoff.destination as V2Destination | undefined, { skipMessage: ruleAlreadyReplied });
-      executedActions.push({ action: ruleHandoff, ok: true });
-      anyHandoff = true;
+      const ruleFailed = failedHandoffRecord();
+      executedActions.push(ruleFailed ? { action: ruleHandoff, ok: false, error: HANDOFF_FAILED } : { action: ruleHandoff, ok: true });
+      // Falhou e a IA segue com a conversa: não houve transferência, o turno continua com o agente.
+      anyHandoff = !(ruleFailed && ruleFailed.owner === "agente");
     }
 
     // Silêncio de regra que solta a conversa (opcional, `releaseTo`): sai da IA
@@ -2077,14 +2087,15 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     await logV2Turn({
       organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId, turnId: input.turnId,
       inboundText: input.userMessage, crmContext: context, prompt: "rule", reply: ruleReply,
-      executedActions, discardedActions: [], handoff: anyHandoff, closed: anyClose, latencyMs: Date.now() - startedAt,
+      executedActions, discardedActions: [], handoff: anyHandoff && !failedHandoffRecord(), closed: anyClose, latencyMs: Date.now() - startedAt,
       inputTokens: 0, outputTokens: 0, owner, stage, appliedRuleId, versionId,
+      ...(failedHandoffRecord() ? { error: HANDOFF_FAILED } : {}),
     });
 
     if (anyHandoff) {
       await upsertV2ConversationState({
         organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId,
-        owner: "pessoa", counters: counters as V2Counters, versionId: versionId, collectedVariables,
+        owner: "pessoa", counters: counters as V2Counters, versionId: versionId, collectedVariables, ...slaArm(),
       });
       return { handoff: true, closed: false, sentReply: ruleReply };
     }
@@ -2352,14 +2363,17 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
         if (shouldHandoffOnboardingStep(step, nextState)) {
           noteV2Fact("handoffCause", "onboarding", { keepFirst: true });
           const sent = await performHandoff(step.handoffOnStuck);
-          await upsertV2ConversationState({ organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId, owner: "pessoa", counters: counters as V2Counters, versionId: versionId, collectedVariables });
+          const stuckFailed = failedHandoffRecord();
+          const stuckOwner = stuckFailed?.owner ?? "pessoa";
+          await upsertV2ConversationState({ organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId, owner: stuckOwner, counters: counters as V2Counters, versionId: versionId, collectedVariables, ...slaArm() });
           await logV2Turn({
             organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId, turnId: input.turnId,
             inboundText: input.userMessage, crmContext: context, prompt, llmOutput, reply: sent,
-            executedActions: [{ action: { type: "handoff" }, ok: true }], discardedActions: [], handoff: true,
-            latencyMs, inputTokens, outputTokens, owner: "pessoa", stage, themeId, appliedRuleId, versionId, toolCalls, governorStats,
+            executedActions: [stuckFailed ? { action: { type: "handoff" }, ok: false, error: HANDOFF_FAILED } : { action: { type: "handoff" }, ok: true }], discardedActions: [], handoff: !stuckFailed,
+            latencyMs, inputTokens, outputTokens, owner: stuckOwner, stage, themeId, appliedRuleId, versionId, toolCalls, governorStats,
+            ...(stuckFailed ? { error: HANDOFF_FAILED } : {}),
           });
-          return { handoff: true, closed: false, sentReply: sent };
+          return { handoff: !stuckFailed, closed: false, sentReply: sent };
         }
       }
     }
@@ -3515,7 +3529,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     );
     if (sent) sentReply = sentReply ? `${sentReply}\n${sent}`.trim() : sent;
     if (handoffKeptWithAi) {
-      // Sem quem atenda e com o plano "keep_ai": a conversa continua com a IA.
+      // Sem quem atenda (plano "keep_ai") ou sem rota humana após falha: a conversa continua com a IA.
       owner = "agente";
       anyHandoff = false;
       llmOutput.handoff = false;
@@ -3561,9 +3575,11 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       counters: counters as V2Counters,
       versionId: versionId,
       collectedVariables,
+      ...(anyHandoff ? slaArm() : {}),
     });
   }
 
+  const mainHandoffFailed = failedHandoffRecord();
   await logV2Turn({
     organizationId: orgId,
     conversationId: input.conversationId,
@@ -3576,7 +3592,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     executedActions,
     discardedActions,
     reply: sentReply,
-    handoff: anyHandoff,
+    handoff: anyHandoff && !mainHandoffFailed,
+    ...(mainHandoffFailed ? { error: HANDOFF_FAILED } : {}),
     closed: anyClose,
     latencyMs,
     inputTokens,
@@ -3728,7 +3745,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     }
     const tabulation = await applyV2Tabulation({ config, theme: getV2ThemeById(config, themeId), moment: "transfer", organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved!.agentConfigId, destinationType: destination.type });
     await summarizeBeforeHandoff(destination, tabulation);
-    await simpleHandoff({
+    const outcome = await simpleHandoff({
       conversationId: input.conversationId,
       contactId,
       dealId: loadedContext.dealId,
@@ -3737,8 +3754,26 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       ...handoffRoutingOptions(config, destination),
       moveToStageId: config.handoff?.moveToStageId,
     });
+    handoffResult = { outcome, destination };
+    if (!outcome.ok) {
+      // Sem rota humana a IA segue com a conversa (mesmo caminho do plano "keep_ai"); com fila, vai para a equipe.
+      handoffKeptWithAi = outcome.keptWithAi;
+      return sent;
+    }
     traceStep("transferência", `Transferido para ${destination.type}${destination.id ? ` (${destination.id})` : ""}`);
     return sent;
+  }
+
+  /** Alerta de prazo da transferência: só quando a opção está ligada e a conversa chegou à equipe. */
+  function slaArm(): { handoffSla?: { minutes: number } } {
+    const minutes = handoffResult ? handoffSlaMinutes(config, handoffResult.destination, handoffResult.outcome) : undefined;
+    return minutes ? { handoffSla: { minutes } } : {};
+  }
+
+  /** Falhou a transferência do turno: o registro não diz que transferiu. */
+  function failedHandoffRecord(): ReturnType<typeof handoffTurnRecord> | null {
+    if (!handoffResult || handoffResult.outcome.ok) return null;
+    return handoffTurnRecord(handoffResult.outcome);
   }
 
   async function sendReply(
@@ -4031,10 +4066,9 @@ async function handoffAndReply(
     counters.aiTransferCount += 1;
     rememberChainAgent(counters, resolved.agentConfigId);
   }
-  traceStep("transferência", `Transferido para ${fallbackDestination.type}${fallbackDestination.id ? ` (${fallbackDestination.id})` : ""}`);
   const tabulation = await applyV2Tabulation({ config, theme: getV2ThemeById(config, themeId), moment: "transfer", organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved!.agentConfigId, destinationType: fallbackDestination.type });
   await writeV2Summary({ organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved.agentConfigId, config, moment: "transfer", reason: handoffSummaryReason(fallbackDestination, config), tabulation });
-  await simpleHandoff({
+  const fallbackOutcome = await simpleHandoff({
     conversationId: input.conversationId,
     contactId,
     dealId: loadedContext.dealId,
@@ -4043,14 +4077,18 @@ async function handoffAndReply(
     ...handoffRoutingOptions(config, fallbackDestination),
     moveToStageId: config.handoff?.moveToStageId,
   });
+  const fallbackRec = handoffTurnRecord(fallbackOutcome);
+  if (fallbackRec.ok) traceStep("transferência", `Transferido para ${fallbackDestination.type}${fallbackDestination.id ? ` (${fallbackDestination.id})` : ""}`);
+  const fallbackSla = handoffSlaMinutes(config, fallbackDestination, fallbackOutcome);
   await upsertV2ConversationState({
     organizationId: orgId,
     conversationId: input.conversationId,
     agentId: resolved!.agentConfigId,
-    owner: "pessoa",
+    owner: fallbackRec.owner,
     counters: counters as V2Counters,
     versionId,
     ...(themeId ? { themeId } : {}),
+    ...(fallbackSla ? { handoffSla: { minutes: fallbackSla } } : {}),
   });
   await logV2Turn({
     organizationId: orgId,
@@ -4069,15 +4107,16 @@ async function handoffAndReply(
     themeId,
     prompt: "handoff",
     ...(notice ? { reply: notice } : {}),
-    executedActions: [{ action: { type: "handoff" }, ok: true }],
+    executedActions: [fallbackRec.ok ? { action: { type: "handoff" }, ok: true } : { action: { type: "handoff" }, ok: false, error: HANDOFF_FAILED }],
     discardedActions: [],
-    handoff: true,
+    handoff: fallbackRec.handoff,
     latencyMs: 0,
     inputTokens: 0,
     outputTokens: 0,
-    owner: "pessoa",
+    owner: fallbackRec.owner,
     stage: (stateRow?.stage as V2Stage) ?? "idle",
     versionId,
+    ...(fallbackRec.error ? { error: fallbackRec.error } : {}),
   });
 }
 

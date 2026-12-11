@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 425 | 375 | 46 | 4 | 0 |
+| Configuração (`normalizeV2Config`) | 427 | 377 | 46 | 4 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -209,6 +209,8 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `handoff.waitEstimate.laterLabel` | vivo | Sim | Sim | Sim | wait-estimate.ts (decisao) |
 | config | `handoff.waitEstimate.laterAction` | vivo | Sim | Sim | Sim | engine.ts, wait-estimate.ts (decisao) |
 | config | `handoff.waitEstimate.laterTabulationId` | vivo | Sim | Sim | Sim | engine.ts, wait-estimate.ts (decisao) |
+| config | `handoff.slaAlert.minutes` | vivo | Sim | Sim | Sim | engine.ts, handoff-outcome.ts +4 (decisao) |
+| config | `handoff.slaAlert.notify` | vivo | Sim | Sim | Sim | handoff-sla-worker.ts (decisao) |
 | config | `handoff.departmentDistribution` | vivo | Sim | Sim | Sim | handoff-options.ts, handoff-readiness.ts +2 (decisao) |
 | config | `handoff.transferScope` | vivo | Sim | Sim | Sim | handoff-options.ts (decisao) |
 | config | `closure.summary.enabled` | vivo | Sim | Sim | Sim | summary.ts (decisao) |

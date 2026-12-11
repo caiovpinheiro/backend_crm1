@@ -94,7 +94,7 @@ async function executeHandoff(action: V2Action, ctx: V2ActionContext): Promise<V
     ? destinationFromModel(ctx.config, action.destination as V2Destination)
     : ctx.config.handoff.defaultDestination) as V2Destination;
   try {
-    await simpleHandoff({
+    const outcome = await simpleHandoff({
       conversationId: ctx.conversationId,
       contactId: ctx.contactId,
       dealId: ctx.dealId,
@@ -102,7 +102,8 @@ async function executeHandoff(action: V2Action, ctx: V2ActionContext): Promise<V
       ...handoffRoutingOptions(ctx.config, destination),
       moveToStageId: ctx.config.handoff?.moveToStageId,
     });
-    return { action, ok: true };
+    // Rota que falhou não vira "ok" no registro.
+    return outcome.ok ? { action, ok: true } : { action, ok: false, error: outcome.error };
   } catch (err) {
     return thrownFailure(action, err);
   }

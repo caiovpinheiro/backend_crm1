@@ -582,6 +582,11 @@ export const v2AgentConfigSchema = z.object({
       laterAction: z.enum(["keep_queue", "close", "callback_task"]).optional().catch(undefined),
       laterTabulationId: optionalText,
     }).optional().catch(undefined),
+    /** Alerta de prazo da transferência. Ausente (padrão) = nenhum aviso. */
+    slaAlert: z.object({
+      minutes: z.number().int().min(1).max(10080).optional().catch(undefined),
+      notify: z.enum(["admins", "department"]).optional().catch(undefined),
+    }).optional().catch(undefined),
     /** Valor desconhecido volta ao padrão em vez de derrubar a leitura da config. */
     departmentDistribution: z.enum(["org", "department", "tag_only"]).optional().catch(undefined),
     transferScope: z.enum(["follow_department", "conversation_only"]).optional().catch(undefined),

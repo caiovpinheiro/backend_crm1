@@ -12,7 +12,9 @@ import { resolveOwnershipPlan } from "@/services/distribution/ownership-mode";
 import { isAgentAvailable } from "@/services/lead-distribution";
 import type { V2AgentConfig, V2Destination, V2DepartmentDistribution } from "@/lib/ai-v2/types";
 import type { OwnershipMode } from "@/lib/ownership-modes";
-import { traceStep } from "./trace";
+import { traceStep, noteV2Fact } from "./trace";
+import { noteTurnError } from "./turn-error";
+import { HANDOFF_FAILED, type HandoffOutcome } from "./handoff-outcome";
 import { getLogger } from "@/lib/logger";
 
 const log = getLogger("ai-v2.handoff");
@@ -51,6 +53,8 @@ export type HandoffArgs = {
   ownership?: OwnershipMode;
 };
 
+export { HANDOFF_FAILED, handoffTurnRecord, handoffSlaMinutes, type HandoffOutcome } from "./handoff-outcome";
+
 /** Opção da config. Desligada ou ausente = este agente não muda o repasse. */
 export function leadsHandoffOption(
   config: Pick<V2AgentConfig, "handoff">,
@@ -78,7 +82,61 @@ async function moveDealOnTeamHandoff(dealId: string, stageId: string, contactId?
   traceStep("transferência", `Negócio movido para a etapa ${stageId} antes de chamar a equipe`);
 }
 
-export async function simpleHandoff(args: HandoffArgs): Promise<void> {
+/**
+ * Rota padrão quando a transferência falha: fila de espera humana, sem responsável.
+ * Só solta a conversa da IA se entrou na fila. Sem contato ou sem a fila (erro),
+ * não há rota humana: a conversa fica com a IA (soltar deixaria órfã).
+ */
+async function fallbackToHumanQueue(args: HandoffArgs): Promise<boolean> {
+  if (!args.contactId) return false;
+  try {
+    const { ensureConversationInWaitingQueue } = await import("@/services/distribution/pending-shared");
+    await ensureConversationInWaitingQueue({
+      conversationId: args.conversationId,
+      contactId: args.contactId,
+      triggerSource: "AI_AGENT",
+    });
+    await releaseFromAi(args.conversationId);
+    return true;
+  } catch (err) {
+    log.error({ err: err instanceof Error ? err.message : String(err) }, "[ai-v2] sem rota humana: conversa segue com a IA");
+    return false;
+  }
+}
+
+async function recordHandoffFailed(args: HandoffArgs, msg: string, queued: boolean): Promise<void> {
+  try {
+    noteTurnError(HANDOFF_FAILED);
+    noteV2Fact("handoffFailed", { destination: args.destination.type, queued }, { keepFirst: true });
+  } catch {
+    /* anotação do turno é best-effort */
+  }
+  try {
+    const { logEvent } = await import("@/services/activity-log");
+    await logEvent({
+      type: "AI_AGENT_HANDOFF_FAILED",
+      entityType: "CONVERSATION",
+      entityId: args.conversationId,
+      conversationId: args.conversationId,
+      contactId: args.contactId ?? null,
+      dealId: args.dealId ?? null,
+      field: "handoff",
+      newValue: HANDOFF_FAILED,
+      meta: {
+        code: HANDOFF_FAILED,
+        destinationType: args.destination.type,
+        destinationId: args.destination.id ?? null,
+        queued,
+        keptWithAi: !queued,
+        error: msg.slice(0, 200),
+      },
+    });
+  } catch {
+    /* best-effort: o evento nunca derruba a transferência */
+  }
+}
+
+export async function simpleHandoff(args: HandoffArgs): Promise<HandoffOutcome> {
   const stageId = args.moveToStageId?.trim();
   if (stageId && args.dealId && args.destination.type !== "ai_agent") {
     try {
@@ -93,18 +151,22 @@ export async function simpleHandoff(args: HandoffArgs): Promise<void> {
     await routeHandoff(args);
   } catch (err) {
     // Destino inválido (id ausente, agente apagado) ou distribuição fora do
-    // ar: o aviso ao cliente já saiu. Antes a exceção derrubava o turno, a
-    // fila repetia a execução e a conversa continuava com a IA. Agora ela
-    // vai para a fila da equipe (sem responsável) e o rastro explica.
+    // ar: o aviso ao cliente já saiu. A conversa vai para a fila humana pela
+    // rota padrão; sem rota humana, a IA segue com ela. Em ambos os casos o
+    // registro mostra a falha (nunca "ok").
     const msg = err instanceof Error ? err.message : String(err);
-    log.error({ err: msg }, "[ai-v2] transferência falhou; conversa devolvida à fila da equipe");
-    traceStep("transferência", `Transferência para ${args.destination.type}${args.destination.id ? ` (${args.destination.id})` : ""} falhou (${msg}) → conversa devolvida à fila da equipe`);
-    await releaseFromAi(args.conversationId).catch(() => undefined);
-    return;
+    log.error({ err: msg }, "[ai-v2] transferência falhou");
+    const queued = await fallbackToHumanQueue(args);
+    traceStep(
+      "transferência",
+      `Transferência para ${args.destination.type}${args.destination.id ? ` (${args.destination.id})` : ""} falhou (${msg}) → ${queued ? "conversa devolvida à fila da equipe" : "sem rota humana: a conversa segue com a IA"}`,
+    );
+    await recordHandoffFailed(args, msg, queued);
+    return { ok: false, error: HANDOFF_FAILED, queued, keptWithAi: !queued };
   }
   if (args.destination.type !== "ai_agent") {
     await releaseFromAi(args.conversationId);
-    return;
+    return { ok: true };
   }
   // Outro agente de IA assumiu: antes ele só respondia quando o cliente
   // escrevia de novo ("???"), sem ter respondido a pergunta que motivou a
@@ -120,6 +182,7 @@ export async function simpleHandoff(args: HandoffArgs): Promise<void> {
       );
     }
   }
+  return { ok: true };
 }
 
 /**
@@ -138,7 +201,7 @@ async function releaseFromAi(conversationId: string): Promise<void> {
 
 /**
  * Com modo explícito, o destino tem de existir na organização e estar ativo.
- * Falha cai no caminho de falha de sempre (`releaseFromAi`): ninguém muda de dono.
+ * Falha cai no caminho de falha (fila humana ou IA segue): ninguém muda de dono.
  */
 async function assertExplicitDestinationUsable(destination: V2Destination): Promise<void> {
   const organizationId = getOrgIdOrThrow();

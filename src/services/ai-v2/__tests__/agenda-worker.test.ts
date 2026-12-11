@@ -33,7 +33,7 @@ const mocks = vi.hoisted(() => ({
   createActivity: vi.fn(async (_a: Record<string, unknown>) => ({ id: "act-1" })),
   convUpdateMany: vi.fn(async (_a: Record<string, unknown>) => ({ count: 1 })),
   upsertState: vi.fn(async (_a: Record<string, unknown>) => ({})),
-  handoff: vi.fn(async (_a: Record<string, unknown>) => undefined),
+  handoff: vi.fn(async (_a: Record<string, unknown>): Promise<unknown> => ({ ok: true })),
 }));
 
 function queryRaw(sql: string): unknown[] {
