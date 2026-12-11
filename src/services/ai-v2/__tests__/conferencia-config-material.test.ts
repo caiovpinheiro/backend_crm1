@@ -237,6 +237,21 @@ describe("reescrita: só a promessa do próprio agente transfere", () => {
     ["Um atendente vai te chamar em instantes.", true],
   ];
   it.each(tabela)("tabela PR 410: %s -> %s", (t, esperado) => { expect(agentPromisesHandoff(t), t).toBe(esperado); });
+  // Revisão do PR #410 R2: finalidade só encerra com objeto não clítico; sujeito-alvo com "vai entrar em contato / falar com você / te responder".
+  const tabela3: Array<[string, boolean]> = [
+    ["Vou te transferir para você falar com um atendente.", true],
+    ["Vou te encaminhar para você falar com a equipe.", true],
+    ["Vou te passar pra falar com um consultor.", true],
+    ["Vou te direcionar para falar com um especialista.", true],
+    ["Vou te passar para conversar com a secretaria.", true],
+    ["Vou te transferir pra você conversar com um consultor.", true],
+    ["Vou te encaminhar para que você fale com a equipe.", true],
+    ["Um atendente vai entrar em contato com você.", true],
+    ["Nossa equipe vai entrar em contato com você em breve.", true],
+    ["Um consultor vai falar com você em instantes.", true],
+    ["Um atendente vai te responder em instantes.", true],
+  ];
+  it.each(tabela3)("tabela PR 410 R2: %s -> %s", (t, esperado) => { expect(agentPromisesHandoff(t), t).toBe(esperado); });
   it("repassar só conta com pessoa ou setor", () => {
     expect(announcesTransfer("Vou repassar as informações do curso.")).toBe(false);
     expect(announcesTransfer("Vou repassar para a secretaria.")).toBe(true);

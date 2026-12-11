@@ -509,6 +509,7 @@ function handoffTargetNear(words: string[], from: number, verb: string): boolean
     while (k < words.length && (RE_CLITIC.test(words[k]!) || /^(?:para|pra)$/u.test(words[k]!))) k++;
     if (targetAfter(words, k)) return true;
   }
+  let purposeQue = -1;
   for (let i = from, gap = 0; i < words.length && gap <= 5; i++, gap++) {
     const w = words[i]!;
     if (HANDOFF_BLOCK.test(w)) return false;
@@ -516,12 +517,19 @@ function handoffTargetNear(words: string[], from: number, verb: string): boolean
     if (w === "e" && RE_NEW_CLAUSE.test(words[i + 1] ?? "")) return false;
     // "que" só liga o alvo depois de pedir/solicitar ("solicitar que a equipe…").
     if (w === "que") {
+      if (i === purposeQue) continue;
       if (!RE_ASK.test(verb)) return false;
       if (targetAfter(words, i + 1)) return true;
       continue;
     }
     if (/^(?:para|pra|ao|aos|à|com)$/u.test(w)) {
-      if (/^(?:para|pra)$/u.test(w) && !targetAfter(words, i + 1) && RE_PURPOSE.test(words[i + 1] ?? "")) return false;
+      if (/^(?:para|pra)$/u.test(w) && !targetAfter(words, i + 1)) {
+        // Oração de finalidade: só encerra a busca com objeto não clítico entre o verbo e o "para" ("passar o contato para você falar…").
+        // Só te/você ("te transferir para você falar com um atendente"): a busca segue até "com <alvo>".
+        const objBetween = words.slice(from, i).some((x) => !RE_SKIP.test(x));
+        if (!objBetween && words[i + 1] === "que") { purposeQue = i + 1; continue; }
+        if (objBetween && RE_PURPOSE.test(words[i + 1] ?? "")) return false;
+      }
       const linkObj = words.slice(from, i).some((x) => RE_LINK_OBJ.test(x));
       if (targetAfter(words, i + 1, linkObj)) return true;
     }
@@ -587,7 +595,13 @@ function clausePromisesHandoff(clause: string): boolean {
       continue;
     }
     // "Um atendente vai te chamar": a própria equipe diz que vai procurar o cliente
-    if (/^(?:vai|v[ãa]o)$/u.test(w) && i > 0 && RE_CLITIC.test(lower[i + 1] ?? "") && /^(?:chamar|atender|contatar|ligar|procurar)$/u.test(lower[i + 2] ?? "")) {
+    // Idem "vai entrar em contato com você", "vai falar com você", "vai te responder", "vai retornar".
+    if (/^(?:vai|v[ãa]o)$/u.test(w) && i > 0 && (
+      (RE_CLITIC.test(lower[i + 1] ?? "") && /^(?:chamar|atender|contatar|ligar|procurar|responder|retornar)$/u.test(lower[i + 2] ?? "")) ||
+      (lower[i + 1] === "entrar" && lower[i + 2] === "em" && lower[i + 3] === "contato" && lower[i + 4] === "com" && RE_CLITIC.test(lower[i + 5] ?? "")) ||
+      (lower[i + 1] === "falar" && lower[i + 2] === "com" && RE_CLITIC.test(lower[i + 3] ?? "")) ||
+      (lower[i + 1] === "retornar" && (i + 2 >= lower.length || /^(?:para|pra|com)$/u.test(lower[i + 2]!) && RE_CLITIC.test(lower[i + 3] ?? "")))
+    )) {
       let k = i - 1;
       if (isTarget(lower, k) && !negBefore(i) && lower.slice(0, k).every((x) => RE_DET.test(x))) return true;
       continue;
