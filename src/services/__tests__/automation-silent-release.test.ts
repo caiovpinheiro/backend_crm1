@@ -1,0 +1,277 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+type SkipRow = { id: string; organizationId: string; conversationId: string; reason: string; createdAt: Date; detail?: unknown };
+type Cand = { skip_id: string; conversation_id: string; contact_id: string; message_id: string | null; skip_at: Date; inbound_at: Date };
+
+const h = vi.hoisted(() => ({
+  skips: [] as SkipRow[],
+  orgSetting: new Map<string, string | null>(),
+  candidatesByOrg: new Map<string, Cand[]>(),
+  queries: [] as Array<{ sql: string; values: unknown[] }>,
+  org: null as string | null,
+  aiCalls: [] as any[],
+  agent: true,
+  queued: [] as any[],
+  distributions: [] as any[],
+  distributionOk: false,
+  events: [] as string[],
+  convStillOrphan: true,
+  waiting: false,
+  failAi: false,
+  releasedBy: [] as Array<string | null>,
+}));
+
+vi.mock("@/lib/prisma-base", () => ({
+  prismaBase: {
+    aiInboundSkip: {
+      findMany: vi.fn(async (args: any) => {
+        const w = args.where;
+        let rows = h.skips.filter(
+          (r) =>
+            r.reason === w.reason &&
+            (!w.organizationId || r.organizationId === w.organizationId) &&
+            (!w.conversationId || r.conversationId === w.conversationId) &&
+            (!w.createdAt?.lte || r.createdAt <= w.createdAt.lte) &&
+            (!w.createdAt?.gt || r.createdAt > w.createdAt.gt),
+        );
+        if (args.distinct) rows = rows.filter((r, i) => rows.findIndex((x) => x.organizationId === r.organizationId) === i);
+        return rows.map((r) => ({ id: r.id, organizationId: r.organizationId }));
+      }),
+      updateMany: vi.fn(async (args: any) => {
+        const ids: string[] = args.where.id.in;
+        let count = 0;
+        for (const r of h.skips) {
+          if (ids.includes(r.id) && r.reason === args.where.reason) {
+            r.reason = args.data.reason;
+            if (args.data.detail) r.detail = args.data.detail;
+            count++;
+          }
+        }
+        return { count };
+      }),
+    },
+    conversation: {
+      findFirst: vi.fn(async (args: any) => (h.convStillOrphan ? { id: args.where.id } : null)),
+      findUnique: vi.fn(async () => ({ departmentId: "dep1", channelRef: { type: "WHATSAPP", provider: "META" } })),
+    },
+    automationContext: { findFirst: vi.fn(async () => (h.waiting ? { id: "ctx" } : null)) },
+    distributionPending: { findFirst: vi.fn(async () => null) },
+    message: { findFirst: vi.fn(async () => ({ id: "m1", content: "oi" })) },
+    $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      h.queries.push({ sql: strings.join("?"), values });
+      return h.candidatesByOrg.get(values[0] as string) ?? [];
+    }),
+  },
+}));
+vi.mock("@/lib/webhook-context", () => ({
+  withSystemContext: async (org: string, fn: () => Promise<unknown>) => {
+    h.org = org;
+    try { return await fn(); } finally { h.org = null; }
+  },
+}));
+vi.mock("@/lib/org-settings", () => ({
+  getOrgSettingOrDefault: vi.fn(async (_k: string, d: string) => h.orgSetting.get(h.org ?? "") ?? d),
+}));
+vi.mock("@/services/ai-v2/agent-resolver", () => ({
+  resolveV2AgentForConversation: vi.fn(async () => (h.agent ? { userId: "ai", agentConfigId: "cfg", wasAssigned: false } : null)),
+}));
+vi.mock("@/services/ai/turn-manager", () => ({
+  onInboundMessageForAi: vi.fn(async (a: any) => {
+    if (h.failAi) throw new Error("boom");
+    h.aiCalls.push({ ...a, org: h.org });
+  }),
+  turnChannelOf: () => "meta",
+}));
+vi.mock("@/services/distribution/engine", () => ({
+  executeDistribution: vi.fn(async (a: any) => {
+    h.distributions.push(a);
+    return { success: h.distributionOk };
+  }),
+}));
+vi.mock("@/services/distribution/pending-shared", () => ({
+  ensureConversationInWaitingQueue: vi.fn(async (a: any) => { h.queued.push({ ...a, org: h.org }); }),
+}));
+vi.mock("@/services/conversation-events", () => ({
+  createConversationEvent: vi.fn(async (a: { conversationId: string }) => { h.events.push(a.conversationId); return { id: "e" }; }),
+}));
+
+import {
+  parseSilentReleaseMinutes,
+  releaseSilentAutomationConversations,
+} from "../automation-silent-release";
+
+const NOW = new Date("2026-12-11T18:00:00Z");
+const at = (minAgo: number) => new Date(NOW.getTime() - minAgo * 60_000);
+
+function seed(org: string, conv: string, minAgo = 15, skipId = `s-${conv}`) {
+  h.skips.push({ id: skipId, organizationId: org, conversationId: conv, reason: "automation_consumed_silent", createdAt: at(minAgo) });
+  const list = h.candidatesByOrg.get(org) ?? [];
+  list.push({ skip_id: skipId, conversation_id: conv, contact_id: `ct-${conv}`, message_id: `m-${conv}`, skip_at: at(minAgo), inbound_at: at(minAgo) });
+  h.candidatesByOrg.set(org, list);
+}
+
+beforeEach(() => {
+  h.skips = [];
+  h.orgSetting.clear();
+  h.candidatesByOrg.clear();
+  h.queries = [];
+  h.aiCalls = [];
+  h.agent = true;
+  h.queued = [];
+  h.distributions = [];
+  h.distributionOk = false;
+  h.events = [];
+  h.convStillOrphan = true;
+  h.waiting = false;
+  h.failAi = false;
+});
+
+describe("parseSilentReleaseMinutes", () => {
+  it("padrão 10, 0 desliga, inválido volta ao padrão, teto de 24 h", () => {
+    expect(parseSilentReleaseMinutes(null)).toBe(10);
+    expect(parseSilentReleaseMinutes("")).toBe(10);
+    expect(parseSilentReleaseMinutes("0")).toBe(0);
+    expect(parseSilentReleaseMinutes("25")).toBe(25);
+    expect(parseSilentReleaseMinutes("abc")).toBe(10);
+    expect(parseSilentReleaseMinutes("-5")).toBe(10);
+    expect(parseSilentReleaseMinutes("999999")).toBe(1440);
+  });
+});
+
+describe("releaseSilentAutomationConversations", () => {
+  it("silêncio + 10 min sem saída, com agente de IA: a IA responde ao último inbound", async () => {
+    seed("orgA", "c1");
+    const r = await releaseSilentAutomationConversations({ now: NOW });
+    expect(r).toMatchObject({ released: 1, failed: 0 });
+    expect(h.aiCalls).toEqual([
+      expect.objectContaining({ organizationId: "orgA", conversationId: "c1", messageId: "m1", org: "orgA" }),
+    ]);
+    expect(h.queued).toHaveLength(0);
+    expect(h.skips[0]).toMatchObject({ reason: "automation_silent_released", detail: { via: "ai", minutes: 10 } });
+    // cutoff = agora - 10 min
+    const cutoff = h.queries[0].values[2] as Date;
+    expect(cutoff.getTime()).toBe(NOW.getTime() - 10 * 60_000);
+  });
+
+  it("sem agente de IA: fila humana com origem AUTOMATION", async () => {
+    h.agent = false;
+    seed("orgA", "c1");
+    const r = await releaseSilentAutomationConversations({ now: NOW });
+    expect(r.released).toBe(1);
+    expect(h.aiCalls).toHaveLength(0);
+    expect(h.distributions[0]).toMatchObject({ triggerSource: "AUTOMATION", conversationId: "c1", departmentId: "dep1" });
+    expect(h.queued).toEqual([expect.objectContaining({ conversationId: "c1", triggerSource: "AUTOMATION" })]);
+    expect(h.skips[0]).toMatchObject({ reason: "automation_silent_released", detail: { via: "queue", minutes: 10 } });
+    expect(h.events).toEqual(["c1"]);
+  });
+
+  it("distribuição que atribui não enfileira de novo", async () => {
+    h.agent = false;
+    h.distributionOk = true;
+    seed("orgA", "c1");
+    await releaseSilentAutomationConversations({ now: NOW });
+    expect(h.queued).toHaveLength(0);
+  });
+
+  it("consulta exclui automação ainda esperando com prazo, fila, resposta e dono", async () => {
+    await releaseSilentAutomationConversations({ now: NOW, organizationId: "orgA" });
+    h.skips.push({ id: "x", organizationId: "orgA", conversationId: "c9", reason: "automation_consumed_silent", createdAt: at(30) });
+    await releaseSilentAutomationConversations({ now: NOW, organizationId: "orgA" });
+    const sql = h.queries[0].sql;
+    expect(sql).toContain('ac."timeoutAt" IS NOT NULL');
+    expect(sql).toContain("ac.status IN ('RUNNING', 'PAUSED')");
+    expect(sql).toContain("m.direction = 'out'");
+    expect(sql).toContain('c."assignedToId" IS NULL');
+    expect(sql).toContain("c.status = 'OPEN'");
+    expect(sql).toContain("distribution_pending");
+  });
+
+  it("automação passou a esperar com prazo depois da consulta: nada, linhas voltam", async () => {
+    seed("orgA", "c1");
+    h.waiting = true;
+    const r = await releaseSilentAutomationConversations({ now: NOW });
+    expect(r).toMatchObject({ released: 0, skipped: 1 });
+    expect(h.aiCalls).toHaveLength(0);
+    expect(h.queued).toHaveLength(0);
+    expect(h.skips[0].reason).toBe("automation_consumed_silent");
+  });
+
+  it("resposta enviada (ou conversa fechada/com dono) depois da consulta: nada", async () => {
+    seed("orgA", "c1");
+    h.convStillOrphan = false;
+    const r = await releaseSilentAutomationConversations({ now: NOW });
+    expect(r).toMatchObject({ released: 0, skipped: 1 });
+    expect(h.aiCalls).toHaveLength(0);
+    expect(h.queued).toHaveLength(0);
+    expect(h.skips[0].reason).toBe("automation_consumed_silent");
+  });
+
+  it('"0" desliga: nem consulta candidatos', async () => {
+    h.orgSetting.set("orgA", "0");
+    seed("orgA", "c1");
+    const r = await releaseSilentAutomationConversations({ now: NOW });
+    expect(r).toMatchObject({ orgs: 0, released: 0 });
+    expect(h.queries).toHaveLength(0);
+    expect(h.aiCalls).toHaveLength(0);
+    expect(h.skips[0].reason).toBe("automation_consumed_silent");
+  });
+
+  it("minutos da org mudam o corte", async () => {
+    h.orgSetting.set("orgA", "30");
+    seed("orgA", "c1", 40);
+    await releaseSilentAutomationConversations({ now: NOW });
+    expect((h.queries[0].values[2] as Date).getTime()).toBe(NOW.getTime() - 30 * 60_000);
+  });
+
+  it("duas réplicas na mesma conversa: uma liberação só", async () => {
+    seed("orgA", "c1");
+    const [a, b] = await Promise.all([
+      releaseSilentAutomationConversations({ now: NOW }),
+      releaseSilentAutomationConversations({ now: NOW }),
+    ]);
+    expect(a.released + b.released).toBe(1);
+    expect(a.skipped + b.skipped).toBe(1);
+    expect(h.aiCalls).toHaveLength(1);
+    expect(h.events).toHaveLength(1);
+  });
+
+  it("falha na soltura devolve as linhas para a próxima rodada", async () => {
+    seed("orgA", "c1");
+    h.failAi = true;
+    const r = await releaseSilentAutomationConversations({ now: NOW });
+    expect(r).toMatchObject({ released: 0, failed: 1 });
+    expect(h.skips[0].reason).toBe("automation_consumed_silent");
+    h.failAi = false;
+    const r2 = await releaseSilentAutomationConversations({ now: NOW });
+    expect(r2.released).toBe(1);
+  });
+
+  it("cross-org: cada org usa a própria configuração, o próprio contexto e nunca mistura conversas", async () => {
+    h.orgSetting.set("orgA", "0");
+    seed("orgA", "cA");
+    seed("orgB", "cB");
+    const r = await releaseSilentAutomationConversations({ now: NOW });
+    expect(r).toMatchObject({ orgs: 1, released: 1 });
+    expect(h.queries).toHaveLength(1);
+    expect(h.queries[0].values[0]).toBe("orgB");
+    expect(h.aiCalls).toEqual([expect.objectContaining({ conversationId: "cB", organizationId: "orgB", org: "orgB" })]);
+    expect(h.skips.find((s) => s.conversationId === "cA")!.reason).toBe("automation_consumed_silent");
+    expect(h.skips.find((s) => s.conversationId === "cB")!.reason).toBe("automation_silent_released");
+  });
+
+  it("filtro por organização não toca nas outras", async () => {
+    seed("orgA", "cA");
+    seed("orgB", "cB");
+    await releaseSilentAutomationConversations({ now: NOW, organizationId: "orgB" });
+    expect(h.aiCalls.map((c) => c.organizationId)).toEqual(["orgB"]);
+    expect(h.queries).toHaveLength(1);
+  });
+
+  it("dry-run (apply=false) conta e não age", async () => {
+    seed("orgA", "c1");
+    const r = await releaseSilentAutomationConversations({ now: NOW, apply: false });
+    expect(r.released).toBe(1);
+    expect(h.aiCalls).toHaveLength(0);
+    expect(h.skips[0].reason).toBe("automation_consumed_silent");
+  });
+});

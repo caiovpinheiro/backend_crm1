@@ -2,6 +2,7 @@ import { getLogger } from "@/lib/logger";
 import type { DistributionStuckInboundPayload } from "@/lib/distribution-execute-queue";
 import { distributeStuckInbound } from "@/services/ai/stuck-inbound-distribution";
 import { releaseSilentAiConversations } from "@/services/ai/silence-safety-net";
+import { releaseSilentAutomationConversations } from "@/services/automation-silent-release";
 
 const log = getLogger("jobs.distribution.stuck-inbound");
 
@@ -33,6 +34,17 @@ export async function processDistributionStuckInboundJob(
     if (net.released > 0 || net.failed > 0) ctx.info(net, "silence-net done");
   } catch (err) {
     ctx.warn({ err: err instanceof Error ? err.message : err }, "silence-net falhou");
+  }
+  // Mensagem consumida em silêncio por automação: conversa órfã volta para a IA
+  // ou a fila (`automation.silentReleaseMinutes`, padrão 10; "0" desliga).
+  try {
+    const silent = await releaseSilentAutomationConversations({
+      apply: payload.apply ?? true,
+      organizationId: payload.organizationId ?? null,
+    });
+    if (silent.released > 0 || silent.failed > 0) ctx.info(silent, "automation-silent-release done");
+  } catch (err) {
+    ctx.warn({ err: err instanceof Error ? err.message : err }, "automation-silent-release falhou");
   }
   ctx.info(
     {

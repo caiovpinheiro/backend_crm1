@@ -854,7 +854,7 @@ export async function requeueTurnForAssignee(turnId: string): Promise<string | n
 /** Teto de bolhas sem resposta juntadas num turno disparado fora do inbound. */
 const UNANSWERED_INBOUND_LIMIT = 10;
 
-function turnChannelOf(ch: { type?: string | null; provider?: string | null } | null | undefined): TurnChannel {
+export function turnChannelOf(ch: { type?: string | null; provider?: string | null } | null | undefined): TurnChannel {
   if (ch?.provider === "BAILEYS_MD") return "baileys";
   if (ch?.type === "WEBCHAT") return "webchat";
   if (ch?.type === "INSTAGRAM" || ch?.type === "FACEBOOK") return "messaging";

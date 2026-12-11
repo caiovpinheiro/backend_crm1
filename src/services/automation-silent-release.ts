@@ -1,0 +1,347 @@
+/**
+ * Mensagem consumida em silêncio por automação não deixa a conversa órfã.
+ *
+ * O webhook grava `automation_consumed_silent` (`ai_inbound_skips`) quando uma
+ * automação usa a mensagem do cliente (passo de espera, menu, coleta de
+ * variável, fim de ramo) e não fala nada: a IA cede e a distribuição não roda.
+ * Se o fluxo termina ali, a conversa fica aberta, sem dono, sem departamento e
+ * sem saída — o cliente espera para sempre (Cruzeiro EaD, 11/12/2026).
+ *
+ * Passados `automation.silentReleaseMinutes` (padrão 10; 0 desliga) sem saída
+ * pública, sem dono, fora da fila e sem automação ainda esperando com prazo,
+ * a conversa é liberada: o agente de IA v2 do canal responde ao último
+ * inbound; sem agente, ela entra na fila humana com origem AUTOMATION.
+ * Nunca envia mensagem ao cliente por conta própria.
+ *
+ * Idempotente e seguro com duas réplicas: a reserva é um `updateMany` atômico
+ * nas linhas de skip da conversa (`consumed_silent` → `releasing`); quem não
+ * reserva nenhuma linha não age. A linha reservada vira o próprio evento
+ * auditável `automation_silent_released` (só ids, via e minutos; sem texto).
+ * Falha na soltura devolve as linhas ao estado original para a próxima rodada.
+ */
+
+import { getLogger } from "@/lib/logger";
+import { getOrgSettingOrDefault } from "@/lib/org-settings";
+import { prismaBase } from "@/lib/prisma-base";
+import { withSystemContext } from "@/lib/webhook-context";
+import { resolveV2AgentForConversation } from "@/services/ai-v2/agent-resolver";
+import { onInboundMessageForAi, turnChannelOf } from "@/services/ai/turn-manager";
+import { createConversationEvent } from "@/services/conversation-events";
+import { executeDistribution } from "@/services/distribution/engine";
+import { ensureConversationInWaitingQueue } from "@/services/distribution/pending-shared";
+
+const log = getLogger("automation.silent-release");
+
+export const SILENT_RELEASE_MINUTES_KEY = "automation.silentReleaseMinutes";
+/**
+ * Padrão 10 min: não é preferência de produto, é correção de corretude contra
+ * conversa órfã (cliente sem resposta para sempre). Desligado por padrão a
+ * correção não valeria para ninguém. 10 min cobre com folga a execução inline
+ * de um fluxo e o ciclo do sweeper de timeouts (30 s); org que não quer a
+ * soltura grava "0".
+ */
+export const DEFAULT_SILENT_RELEASE_MINUTES = 10;
+export const MAX_SILENT_RELEASE_MINUTES = 24 * 60;
+
+export const SILENT_REASON = "automation_consumed_silent";
+export const RELEASING_REASON = "automation_silent_releasing";
+/** Evento auditável: a linha reservada vira este registro quando a soltura conclui. */
+export const RELEASED_REASON = "automation_silent_released";
+
+/** Só olha skips das últimas 48 h: o que é mais velho já não é "agora" para o cliente. */
+const LOOKBACK_MS = 48 * 60 * 60 * 1000;
+/** Folga depois do `timeoutAt`: o sweeper de timeouts (30 s) ainda pode agir. */
+const TIMEOUT_GRACE_MS = 5 * 60 * 1000;
+const BATCH_PER_ORG = 50;
+
+export type SilentReleaseResult = { orgs: number; released: number; skipped: number; failed: number };
+export type SilentReleaseVia = "ai" | "queue";
+
+/** "0" desliga; ausente ou inválido cai no padrão; teto de 24 h. */
+export function parseSilentReleaseMinutes(raw: unknown): number {
+  if (raw === null || raw === undefined) return DEFAULT_SILENT_RELEASE_MINUTES;
+  const text = String(raw).trim();
+  if (!/^\d+$/.test(text)) return DEFAULT_SILENT_RELEASE_MINUTES;
+  return Math.min(Number(text), MAX_SILENT_RELEASE_MINUTES);
+}
+
+type Candidate = {
+  skip_id: string;
+  conversation_id: string;
+  contact_id: string;
+  message_id: string | null;
+  skip_at: Date;
+  inbound_at: Date;
+};
+
+async function readMinutes(organizationId: string): Promise<number> {
+  try {
+    return await withSystemContext(organizationId, async () =>
+      parseSilentReleaseMinutes(await getOrgSettingOrDefault(SILENT_RELEASE_MINUTES_KEY, "")),
+    );
+  } catch (err) {
+    log.warn(
+      { organizationId, err: err instanceof Error ? err.message : String(err) },
+      "[silent-release] configuração não lida; usa o padrão",
+    );
+    return DEFAULT_SILENT_RELEASE_MINUTES;
+  }
+}
+
+async function listOrgsWithRecentSilence(since: Date, organizationId?: string | null): Promise<string[]> {
+  const rows = await prismaBase.aiInboundSkip.findMany({
+    where: {
+      reason: SILENT_REASON,
+      createdAt: { gt: since },
+      ...(organizationId ? { organizationId } : {}),
+    },
+    distinct: ["organizationId"],
+    select: { organizationId: true },
+  });
+  return rows.map((r) => r.organizationId);
+}
+
+async function listCandidates(organizationId: string, cutoff: Date, since: Date, now: Date): Promise<Candidate[]> {
+  const graceCutoff = new Date(now.getTime() - TIMEOUT_GRACE_MS);
+  // raw-sql-revisado: filtra por organizationId em todas as tabelas; compara colunas entre tabelas, o que o ORM não faz.
+  return prismaBase.$queryRaw<Candidate[]>`
+    SELECT s.id AS skip_id,
+           c.id AS conversation_id,
+           c."contactId" AS contact_id,
+           s."messageId" AS message_id,
+           s."createdAt" AS skip_at,
+           COALESCE(mi."createdAt", s."createdAt") AS inbound_at
+    FROM ai_inbound_skips s
+    JOIN conversations c ON c.id = s."conversationId" AND c."organizationId" = s."organizationId"
+    LEFT JOIN messages mi ON mi.id = s."messageId" AND mi."conversationId" = c.id
+    WHERE s."organizationId" = ${organizationId}::text
+      AND s.reason = ${SILENT_REASON}::text
+      AND s."createdAt" < ${cutoff}::timestamptz
+      AND s."createdAt" > ${since}::timestamptz
+      AND c.status = 'OPEN'
+      AND c."assignedToId" IS NULL
+      AND c."contactId" IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM ai_inbound_skips s2
+        WHERE s2."conversationId" = s."conversationId"
+          AND s2.reason = ${SILENT_REASON}::text
+          AND s2."createdAt" > s."createdAt"
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM messages m
+        WHERE m."conversationId" = c.id
+          AND m.direction = 'out'
+          AND COALESCE(m."isPrivate", false) = false
+          AND m."messageType" <> 'note'
+          AND m."createdAt" > COALESCE(mi."createdAt", s."createdAt")
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM distribution_pending dp
+        WHERE dp.status = 'PENDING'
+          AND (dp."conversationId" = c.id OR dp."contactId" = c."contactId")
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM automation_contexts ac
+        WHERE ac."organizationId" = c."organizationId"
+          AND ac."contactId" = c."contactId"
+          AND ac.status IN ('RUNNING', 'PAUSED')
+          AND ac."timeoutAt" IS NOT NULL
+          AND ac."timeoutAt" > ${graceCutoff}::timestamptz
+      )
+    ORDER BY s."createdAt" ASC, s.id ASC
+    LIMIT ${BATCH_PER_ORG};
+  `;
+}
+
+/**
+ * Reconfere logo antes de agir (a lista é uma foto): conversa ainda aberta,
+ * sem dono, sem novo inbound e sem saída depois do inbound consumido.
+ */
+async function stillOrphan(organizationId: string, row: Candidate): Promise<boolean> {
+  const hit = await prismaBase.conversation.findFirst({
+    where: {
+      id: row.conversation_id,
+      organizationId,
+      status: "OPEN",
+      assignedToId: null,
+      messages: {
+        none: {
+          direction: "out",
+          messageType: { not: "note" },
+          isPrivate: false,
+          createdAt: { gt: row.inbound_at },
+        },
+      },
+    },
+    select: { id: true },
+  });
+  if (!hit) return false;
+  const waiting = await prismaBase.automationContext.findFirst({
+    where: {
+      organizationId,
+      contactId: row.contact_id,
+      status: { in: ["RUNNING", "PAUSED"] },
+      timeoutAt: { gt: new Date(Date.now() - TIMEOUT_GRACE_MS) },
+    },
+    select: { id: true },
+  });
+  if (waiting) return false;
+  const queued = await prismaBase.distributionPending.findFirst({
+    where: {
+      status: "PENDING",
+      OR: [{ conversationId: row.conversation_id }, { contactId: row.contact_id }],
+    },
+    select: { id: true },
+  });
+  return queued === null;
+}
+
+/** Solta a conversa (dentro do contexto da org): IA v2 do canal ou fila humana. */
+async function releaseConversation(row: Candidate, organizationId: string): Promise<SilentReleaseVia> {
+  const conv = await prismaBase.conversation.findUnique({
+    where: { id: row.conversation_id },
+    select: { departmentId: true, channelRef: { select: { type: true, provider: true } } },
+  });
+  const lastInbound = row.message_id
+    ? await prismaBase.message.findFirst({
+        where: { id: row.message_id, conversationId: row.conversation_id },
+        select: { id: true, content: true },
+      })
+    : await prismaBase.message.findFirst({
+        where: { conversationId: row.conversation_id, direction: "in" },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, content: true },
+      });
+
+  const agent = lastInbound
+    ? await resolveV2AgentForConversation(row.conversation_id, { dryRun: true })
+    : null;
+  if (agent && lastInbound) {
+    await onInboundMessageForAi({
+      organizationId,
+      conversationId: row.conversation_id,
+      contactId: row.contact_id,
+      messageId: lastInbound.id,
+      userMessage: lastInbound.content ?? "",
+      channel: turnChannelOf(conv?.channelRef),
+    });
+    return "ai";
+  }
+
+  const distribution = await executeDistribution({
+    contactId: row.contact_id,
+    conversationId: row.conversation_id,
+    triggerSource: "AUTOMATION",
+    departmentId: conv?.departmentId ?? null,
+  }).catch((err) => {
+    log.warn(
+      { conv: row.conversation_id, err: err instanceof Error ? err.message : String(err) },
+      "[silent-release] distribuição falhou; vai para a fila de espera",
+    );
+    return null;
+  });
+  if (!distribution?.success) {
+    await ensureConversationInWaitingQueue({
+      conversationId: row.conversation_id,
+      contactId: row.contact_id,
+      triggerSource: "AUTOMATION",
+    });
+  }
+  return "queue";
+}
+
+async function revertClaim(ids: string[]): Promise<void> {
+  await prismaBase.aiInboundSkip
+    .updateMany({ where: { id: { in: ids }, reason: RELEASING_REASON }, data: { reason: SILENT_REASON } })
+    .catch(() => null);
+}
+
+type Outcome = "released" | "skipped" | "failed";
+
+async function processCandidate(organizationId: string, row: Candidate, minutes: number): Promise<Outcome> {
+  // Reserva atômica de todas as linhas de silêncio da conversa até a mais nova.
+  // Duas réplicas na mesma conversa: só uma enxerga as linhas ainda no estado original.
+  const siblings = await prismaBase.aiInboundSkip.findMany({
+    where: {
+      organizationId,
+      conversationId: row.conversation_id,
+      reason: SILENT_REASON,
+      createdAt: { lte: row.skip_at },
+    },
+    select: { id: true },
+  });
+  const ids = siblings.map((s) => s.id);
+  if (ids.length === 0) return "skipped";
+  const claim = await prismaBase.aiInboundSkip.updateMany({
+    where: { id: { in: ids }, reason: SILENT_REASON },
+    data: { reason: RELEASING_REASON },
+  });
+  if (claim.count === 0) return "skipped";
+
+  try {
+    const result = await withSystemContext(organizationId, async () => {
+      if (!(await stillOrphan(organizationId, row))) return null;
+      const via = await releaseConversation(row, organizationId);
+      await createConversationEvent({
+        conversationId: row.conversation_id,
+        action: "transferencia",
+        text:
+          via === "ai"
+            ? `Automação consumiu a mensagem em silêncio há ${minutes} min: conversa devolvida ao agente de IA`
+            : `Automação consumiu a mensagem em silêncio há ${minutes} min: conversa enviada para a fila da equipe`,
+        actor: "Automação",
+        authorType: "bot",
+        dedupeStartsWith: ["Automação consumiu a mensagem em silêncio"],
+        dedupeWindowMs: 10 * 60 * 1000,
+      }).catch(() => null);
+      return via;
+    });
+    if (result === null) {
+      await revertClaim(ids);
+      return "skipped";
+    }
+    await prismaBase.aiInboundSkip.updateMany({
+      where: { id: { in: ids }, reason: RELEASING_REASON },
+      data: { reason: RELEASED_REASON, detail: { via: result, minutes } },
+    });
+    log.warn(
+      { event: RELEASED_REASON, organizationId, conversationId: row.conversation_id, via: result, minutes },
+      `[silent-release] ${RELEASED_REASON}`,
+    );
+    return "released";
+  } catch (err) {
+    await revertClaim(ids);
+    log.error(
+      { conv: row.conversation_id, err: err instanceof Error ? err.message : String(err) },
+      "[silent-release] falha ao soltar a conversa",
+    );
+    return "failed";
+  }
+}
+
+export async function releaseSilentAutomationConversations(
+  opts: { now?: Date; organizationId?: string | null; apply?: boolean } = {},
+): Promise<SilentReleaseResult> {
+  const now = opts.now ?? new Date();
+  const apply = opts.apply ?? true;
+  const out: SilentReleaseResult = { orgs: 0, released: 0, skipped: 0, failed: 0 };
+  const since = new Date(now.getTime() - LOOKBACK_MS);
+
+  for (const organizationId of await listOrgsWithRecentSilence(since, opts.organizationId)) {
+    const minutes = await readMinutes(organizationId);
+    if (minutes <= 0) continue;
+    out.orgs++;
+    const cutoff = new Date(now.getTime() - minutes * 60_000);
+    const rows = await listCandidates(organizationId, cutoff, since, now);
+    if (!apply) {
+      out.released += rows.length;
+      continue;
+    }
+    for (const row of rows) {
+      const outcome = await processCandidate(organizationId, row, minutes);
+      out[outcome]++;
+    }
+  }
+  if (apply && (out.released > 0 || out.failed > 0)) log.info(out, "[silent-release] resumo");
+  return out;
+}

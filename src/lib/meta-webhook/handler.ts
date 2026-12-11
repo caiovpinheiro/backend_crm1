@@ -4224,6 +4224,8 @@ export async function processMetaWebhookPayload(
                 messageId: msgCreated.id,
                 reason: aiSkipReason,
                 detail: { messageType: inboundMsgType },
+                // Alimenta a soltura da conversa órfã, com ou sem agente de IA na org.
+                ...(aiSkipReason === "automation_consumed_silent" ? { alwaysRecord: true } : {}),
               });
             }
 

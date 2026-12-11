@@ -94,6 +94,16 @@ describe("persistAiInboundSkip", () => {
     expect(mocks.agentFindFirst.mock.calls[0][0].where).toEqual({ organizationId: "o", active: true });
   });
 
+  it("alwaysRecord grava mesmo sem agente de IA ativo, mas nunca em conversa de pessoa", async () => {
+    mocks.agentFindFirst.mockResolvedValue(null);
+    mocks.findUnique.mockResolvedValue({ organizationId: "o", assignedTo: null });
+    await persistAiInboundSkip({ organizationId: "o", conversationId: "c1", messageId: "m1", reason: "automation_consumed_silent", alwaysRecord: true });
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    mocks.findUnique.mockResolvedValue({ organizationId: "o", assignedTo: { type: "HUMAN" } });
+    await persistAiInboundSkip({ organizationId: "o", conversationId: "c2", messageId: "m2", reason: "automation_consumed_silent", alwaysRecord: true });
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+  });
+
   it("não grava se a conversa não existe", async () => {
     mocks.findUnique.mockResolvedValue(null);
     await persistAiInboundSkip({ conversationId: "c1", reason: "x" });

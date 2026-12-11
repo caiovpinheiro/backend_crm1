@@ -21,6 +21,12 @@ export interface AiInboundSkipInput {
   reason: string;
   /** Só códigos, ids e tipo de passo. Valores não primitivos são descartados. */
   detail?: Record<string, string | number | boolean | null | undefined>;
+  /**
+   * Grava mesmo em org sem agente de IA ativo. Só para motivos que alimentam
+   * rotina própria (ex.: `automation_consumed_silent` → soltura da conversa),
+   * que precisa do registro com ou sem IA. Conversa de pessoa continua sem linha.
+   */
+  alwaysRecord?: boolean;
 }
 
 function cleanDetail(detail: AiInboundSkipInput["detail"]): Record<string, string | number | boolean | null> | undefined {
@@ -87,7 +93,7 @@ export async function persistAiInboundSkip(input: AiInboundSkipInput): Promise<v
     if (conv?.assignedTo?.type === "HUMAN") return;
     const organizationId = input.organizationId ?? conv?.organizationId ?? null;
     if (!organizationId) return;
-    if (!(await orgHasActiveAiAgent(organizationId))) return;
+    if (!input.alwaysRecord && !(await orgHasActiveAiAgent(organizationId))) return;
     if (input.messageId) {
       if (!claimMessage(input.conversationId, input.messageId)) return;
       const existing = await prismaBase.aiInboundSkip.findFirst({
