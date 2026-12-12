@@ -115,7 +115,11 @@ export interface SinalWorker {
   tipo: "direto" | "indireto";
   ociosoMin: number;
   sql: string;
-  extra?: (r: Row) => { estado: Estado; detalhe: string } | null;
+  /**
+   * Leitura complementar (fila). `tecnica` = PROVA DE FILA PARADA: só ela torna o alarme uma falha técnica de publicação.
+   * Zero atividade sozinho nunca é técnico (provedor de IA fora, interruptor geral da IA e 20 min sem eventos da Meta também zeram).
+   */
+  extra?: (r: Row) => { estado: Estado; detalhe: string; tecnica?: boolean } | null;
 }
 
 const ativ = (tabela: string, coluna: string, filtro: string, ociosoMin: number) => `SELECT
@@ -142,7 +146,7 @@ FROM v_meta_status_events
 WHERE "receivedAt" > now() - interval '24 hours'`,
     extra: (r) => {
       const atrasados = Number(r.atrasados ?? 0);
-      if (atrasados >= 100) return { estado: "alarme", detalhe: `${atrasados} eventos sem processar há mais de 15 min (PROPOSTO: alarme >= 100)` };
+      if (atrasados >= 100) return { estado: "alarme", tecnica: true, detalhe: `${atrasados} eventos sem processar há mais de 15 min: fila parada (PROPOSTO: >= 100)` };
       if (atrasados > 0) return { estado: "atencao", detalhe: `${atrasados} evento(s) sem processar há mais de 15 min (referência: 0 em 7 dias)` };
       return null;
     },
@@ -163,7 +167,9 @@ FROM messages
 WHERE "createdAt" > now() - interval '24 hours' AND direction = 'out' AND "authorType" = 'bot'`,
     extra: (r) => {
       const p = Number(r.pendentes_antigas ?? 0);
-      if (p >= 20) return { estado: "alarme", detalhe: `${p} saída(s) pendente(s) há mais de 5 min sem externalId (PROPOSTO: alarme >= 20): consumidor possivelmente parado` };
+      // Fila parada = 20 ou mais pendentes antigas E nenhuma saída enviada (externalId) em 20 min. Com saída recente o consumidor
+      // está enviando (rajada de campanha, limite de ritmo): alarme para pessoa, não falha técnica.
+      if (p >= 20) return { estado: "alarme", tecnica: Number(r.recente ?? 0) === 0, detalhe: `${p} saída(s) pendente(s) há mais de 5 min sem externalId (PROPOSTO: >= 20)${Number(r.recente ?? 0) === 0 ? ": fila parada (nenhuma saída enviada em 20 min)" : ": o consumidor ainda está enviando, não é fila parada"}` };
       if (p > 0) return { estado: "atencao", detalhe: `${p} saída(s) pendente(s) há mais de 5 min sem externalId` };
       return null;
     },
@@ -227,9 +233,10 @@ export async function verificarWorkers(banco: Banco): Promise<ItemServico[]> {
         estado = "ok";
         detalhe = `vivo${s.tipo === "indireto" ? " (sinal indireto)" : ""}: ${recente} em ${s.ociosoMin} min, ${detalhes.n_1h} em 1 h, último ${detalhes.ultimo}`;
       } else if (s.tipo === "direto") {
+        // Zero atividade sozinho é ALARME para pessoa, nunca falha técnica: a causa pode ser provedor de IA fora, IA desligada pelo
+        // interruptor geral ou 20 min sem eventos da Meta. Falha técnica só com prova de fila parada (extra abaixo).
         estado = "alarme";
-        tecnica = true;
-        detalhe = `parado: nenhuma atividade em ${s.ociosoMin} min (${n24} em 24 h)`;
+        detalhe = `sem atividade: nenhuma em ${s.ociosoMin} min (${n24} em 24 h); alarme para uma pessoa avaliar (não prova fila parada)`;
       } else {
         estado = "nao_verificavel";
         // Sinal indireto sem atividade é inconclusivo por desenho: não há medição que prove parada, só declaração de pessoa.
@@ -240,6 +247,7 @@ export async function verificarWorkers(banco: Banco): Promise<ItemServico[]> {
       if (extra) {
         estado = pior([estado, extra.estado]);
         detalhe += `; ${extra.detalhe}`;
+        if (extra.tecnica) tecnica = true;
       }
       itens.push({ servico: s.worker, verificacao: s.sinal, estado, detalhe, detalhes, dominio: "sinal_de_vida", ...(tecnica ? { tecnica: true } : {}), ...(semMedicao ? { semMedicao: true } : {}) });
     } catch (e) {

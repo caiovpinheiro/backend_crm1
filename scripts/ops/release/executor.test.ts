@@ -365,10 +365,12 @@ describe("serviços, workers e versões", () => {
     const aut = r.servicos.find((s) => s.servico === "worker-automations" && s.verificacao.startsWith("automation_logs"))!;
     const camp = r.servicos.find((s) => s.servico === "worker-campaigns" && s.verificacao.startsWith("messages"))!;
     expect(aut.estado).toBe("alarme");
-    expect(aut.detalhe).toContain("parado");
+    expect(aut.detalhe).toContain("sem atividade");
     expect(camp.estado).toBe("nao_verificavel");
-    // Sinal de vida direto parado nas duas leituras: falha técnica confirmada.
-    expect(r.veredito).toBe("voltar");
+    // Zero atividade sozinho é alarme para uma pessoa, não falha técnica: observar, sem segunda leitura.
+    expect(aut.tecnica).toBeUndefined();
+    expect(r.confirmacao).toBeNull();
+    expect(r.veredito).toBe("observar");
     expect(camp.tecnica).toBeUndefined();
   });
 
@@ -638,48 +640,51 @@ describe("revisão do PR #424: B1, B2, N1 a N4", () => {
 // ---------------------------------------------------------------------------
 // Política de 11/12/2026: voltar só por falha técnica inequívoca, confirmada em duas leituras
 // ---------------------------------------------------------------------------
-const PARADO = [{ recente: 0, n_1h: 0, n_24h: 100, ultimo: "2026-12-15T05:00:00" }];
+/** Fila do webhook da Meta parada: 150 eventos sem processar há mais de 15 min (prova de fila parada, PROPOSTO: >= 100). */
+const PARADO = vivo({ atrasados: 150 });
+/** Zero atividade em 20 min, sem fila atrasada: só alarme para uma pessoa. */
+const SEM_ATIVIDADE = [{ recente: 0, n_1h: 0, n_24h: 100, ultimo: "2026-12-15T05:00:00" }];
 const servico = (r: Awaited<ReturnType<typeof executar>>, nome: string, inicio: string) => r.servicos.find((s) => s.servico === nome && s.verificacao.startsWith(inicio))!;
 
 describe("política: falha técnica de publicação com confirmação", () => {
   it("confirma: o mesmo serviço parado nas duas leituras dá voltar, depois de esperar o intervalo (padrão 120 s)", async () => {
     const esperas: number[] = [];
     const b = new BancoFalso(40);
-    b.respostas["W:automacoes"] = PARADO;
+    b.respostas["W:meta"] = PARADO;
     const r = await executar(opcoes(b, { esperar: async (ms) => void esperas.push(ms) }));
     expect(esperas).toEqual([120_000]);
     expect(r.veredito).toBe("voltar");
-    expect(r.confirmacao!.confirmadas).toEqual([expect.objectContaining({ servico: "worker-automations", dominio: "sinal_de_vida" })]);
+    expect(r.confirmacao!.confirmadas).toEqual([expect.objectContaining({ servico: "worker-meta-webhook", dominio: "sinal_de_vida" })]);
     expect(r.motivos[0]).toContain("CONFIRMADA em duas leituras");
-    expect(r.motivos[0]).toContain("worker-automations");
-    expect(paraMarkdown(r)).toContain("CONFIRMADA: worker-automations");
+    expect(r.motivos[0]).toContain("worker-meta-webhook");
+    expect(paraMarkdown(r)).toContain("CONFIRMADA: worker-meta-webhook");
   });
 
   it("o intervalo é parâmetro: 30 s esperam 30 000 ms", async () => {
     const esperas: number[] = [];
     const b = new BancoFalso(40);
-    b.respostas["W:automacoes"] = PARADO;
+    b.respostas["W:meta"] = PARADO;
     await executar(opcoes(b, { confirmarAposS: 30, esperar: async (ms) => void esperas.push(ms) }));
     expect(esperas).toEqual([30_000]);
   });
 
   it("não confirma: parado na primeira leitura e vivo na segunda é observar, nunca voltar", async () => {
     const b = new BancoFalso(40);
-    b.sequencias["W:automacoes"] = [PARADO, vivo()];
+    b.sequencias["W:meta"] = [PARADO, vivo()];
     const r = await executar(opcoes(b));
     expect(r.veredito).toBe("observar");
     expect(r.confirmacao!.confirmadas).toEqual([]);
-    expect(r.confirmacao!.nao_confirmadas[0]).toMatchObject({ servico: "worker-automations", motivo: expect.stringContaining("não repetiu a falha") });
+    expect(r.confirmacao!.nao_confirmadas[0]).toMatchObject({ servico: "worker-meta-webhook", motivo: expect.stringContaining("não repetiu a falha") });
     expect(r.motivos.join(" ")).toContain("NÃO confirmada");
   });
 
   it("segunda leitura falha por monitoramento (consulta com erro ou timeout): não confirma, observar", async () => {
     const b = new BancoFalso(40);
-    b.sequencias["W:automacoes"] = [PARADO, new ErroBanco("canceling statement due to statement timeout", "outro")];
+    b.sequencias["W:meta"] = [PARADO, new ErroBanco("canceling statement due to statement timeout", "outro")];
     const r = await executar(opcoes(b));
     expect(r.veredito).toBe("observar");
     expect(r.confirmacao!.nao_confirmadas[0].motivo).toContain("falhou por monitoramento");
-    expect(servico(r, "worker-automations", "automation_logs").estado).toBe("erro");
+    expect(servico(r, "worker-meta-webhook", "v_meta_status_events").estado).toBe("erro");
     // Mesma coisa na saúde HTTP: 200 com status ruim e depois timeout.
     const h = await executar(opcoes(new BancoFalso(40), { provedorVersao: soVersao, fetcher: fetcherFalso({ saude: [{ status: 503, corpo: '{"status":"degraded"}' }, new Error("aborted")] }) }));
     expect(h.veredito).toBe("observar");
@@ -689,13 +694,13 @@ describe("política: falha técnica de publicação com confirmação", () => {
 
   it("falha em serviço diferente na segunda leitura não confirma nenhuma das duas", async () => {
     const b = new BancoFalso(40);
-    b.sequencias["W:automacoes"] = [PARADO, vivo()];
-    b.sequencias["W:whatsapp"] = [vivo(), vivo({ recente: 0, n_1h: 0 })];
+    b.sequencias["W:meta"] = [PARADO, vivo()];
+    b.sequencias["W:whatsapp"] = [vivo(), vivo({ recente: 0, n_1h: 0, pendentes_antigas: 25 })];
     const r = await executar(opcoes(b));
     expect(r.veredito).toBe("observar");
     expect(r.confirmacao!.confirmadas).toEqual([]);
     const por = Object.fromEntries(r.confirmacao!.nao_confirmadas.map((n) => [n.servico, n.motivo]));
-    expect(por["worker-automations"]).toContain("não repetiu a falha");
+    expect(por["worker-meta-webhook"]).toContain("não repetiu a falha");
     expect(por["worker-whatsapp"]).toContain("só na segunda leitura");
   });
 
@@ -723,7 +728,7 @@ describe("política: falha técnica de publicação com confirmação", () => {
   it("falha de monitoramento persistente nunca vira voltar nem dispara segunda leitura: não verificável e observar", async () => {
     const esperas: number[] = [];
     const b = new BancoFalso(40);
-    b.respostas["W:automacoes"] = new ErroBanco("timeout", "outro");
+    b.respostas["W:meta"] = new ErroBanco("timeout", "outro");
     b.respostas["W:whatsapp"] = new ErroBanco("permission denied for table messages", "permissao");
     const r = await executar(opcoes(b, { provedorVersao: soVersao, fetcher: fetcherFalso({ saude: { status: 503, corpo: "" }, revisao: new Error("ETIMEDOUT") }), esperar: async (ms) => void esperas.push(ms) }));
     expect(r.veredito).toBe("observar");
@@ -735,7 +740,7 @@ describe("política: falha técnica de publicação com confirmação", () => {
   it("linha de base nunca repete a leitura nem dá voltar", async () => {
     const esperas: number[] = [];
     const b = new BancoFalso(0);
-    b.respostas["W:automacoes"] = PARADO;
+    b.respostas["W:meta"] = PARADO;
     const r = await executar(opcoes(b, { modo: "linha-de-base", publicadoEm: null, provedorVersao: null, esperar: async (ms) => void esperas.push(ms) }));
     expect(esperas).toEqual([]);
     expect(r.veredito).toBe("observar");
@@ -744,7 +749,7 @@ describe("política: falha técnica de publicação com confirmação", () => {
   it("falha técnica confirmada manda voltar mesmo no modo de observação das métricas, com o SHA anterior da linha de base", async () => {
     const base = await executar(opcoes(new BancoFalso(0), { modo: "linha-de-base", publicadoEm: null, provedorVersao: null, sha: "f4fd2c96ef23" }));
     const b = new BancoFalso(40);
-    b.respostas["W:automacoes"] = PARADO;
+    b.respostas["W:meta"] = PARADO;
     const r = await executar(opcoes(b, { baseline: base }));
     expect(r.veredito).toBe("voltar");
     expect(r.motivos[0]).toContain("f4fd2c96");
@@ -1092,5 +1097,69 @@ describe("reconferência B1: saúde da API, falha de leitura e declaração", ()
         }
       }
     }
+  });
+});
+
+describe("reconferência N1: zero atividade é alarme humano; só fila parada provada é falha técnica", () => {
+  const direto = ["W:meta", "W:whatsapp", "W:automacoes"];
+
+  it("zero atividade de qualquer worker direto (IA fora, interruptor geral, 20 min sem eventos da Meta): alarme, observar, sem segunda leitura", async () => {
+    for (const chave of direto) {
+      const esperas: number[] = [];
+      const b = new BancoFalso(40);
+      b.respostas[chave] = SEM_ATIVIDADE;
+      const r = await executar(opcoes(b, { esperar: async (ms) => void esperas.push(ms) }));
+      const item = r.servicos.find((s) => s.estado === "alarme" && !s.verificacao.startsWith("versão"))!;
+      expect(item, chave).toMatchObject({ estado: "alarme", dominio: "sinal_de_vida" });
+      expect(item.tecnica, chave).toBeUndefined();
+      expect(item.detalhe, chave).toContain("sem atividade");
+      expect(r.veredito, chave).toBe("observar");
+      expect(r.confirmacao, chave).toBeNull();
+      expect(esperas, chave).toEqual([]);
+    }
+  });
+
+  it("todos os workers diretos sem atividade ao mesmo tempo continuam sendo só alarme: nunca voltar", async () => {
+    const b = new BancoFalso(40);
+    for (const chave of direto) b.respostas[chave] = SEM_ATIVIDADE;
+    const r = await executar(opcoes(b));
+    expect(r.veredito).toBe("observar");
+    expect(r.servicos.filter((s) => s.estado === "alarme").length).toBe(3);
+  });
+
+  it("fila do webhook com 100 ou mais eventos atrasados é prova de fila parada: técnica, e só dá voltar confirmada na segunda leitura", async () => {
+    const b = new BancoFalso(40);
+    b.respostas["W:meta"] = vivo({ atrasados: 100 });
+    let r = await executar(opcoes(b));
+    expect(servico(r, "worker-meta-webhook", "v_meta_status_events")).toMatchObject({ estado: "alarme", tecnica: true });
+    expect(r.veredito).toBe("voltar");
+    b.respostas["W:meta"] = vivo({ atrasados: 99 });
+    r = await executar(opcoes(b));
+    expect(servico(r, "worker-meta-webhook", "v_meta_status_events").tecnica).toBeUndefined();
+    expect(r.veredito).toBe("observar");
+    // Fila parada na primeira leitura, drenada na segunda: não confirma.
+    b.respostas["W:meta"] = vivo({ atrasados: 100 });
+    b.sequencias["W:meta"] = [vivo({ atrasados: 100 }), vivo({ atrasados: 3 })];
+    r = await executar(opcoes(b));
+    expect(r.veredito).toBe("observar");
+    expect(r.confirmacao!.nao_confirmadas[0]).toMatchObject({ servico: "worker-meta-webhook" });
+  });
+
+  it("worker-whatsapp: 20 ou mais saídas pendentes antigas SEM nenhuma saída enviada é fila parada (técnica); com saída recente, só alarme humano", async () => {
+    const b = new BancoFalso(40);
+    b.respostas["W:whatsapp"] = [{ recente: 0, n_1h: 0, n_24h: 300, ultimo: "2026-12-15T09:00:00", pendentes_antigas: 20 }];
+    let r = await executar(opcoes(b));
+    expect(servico(r, "worker-whatsapp", "messages")).toMatchObject({ estado: "alarme", tecnica: true });
+    expect(r.veredito).toBe("voltar");
+    b.respostas["W:whatsapp"] = [{ recente: 0, n_1h: 0, n_24h: 300, ultimo: "2026-12-15T09:00:00", pendentes_antigas: 19 }];
+    r = await executar(opcoes(b));
+    expect(servico(r, "worker-whatsapp", "messages").tecnica).toBeUndefined();
+    expect(r.veredito).toBe("observar");
+    // O consumidor está enviando (rajada de campanha com fila longa): não é fila parada.
+    b.respostas["W:whatsapp"] = vivo({ pendentes_antigas: 40 });
+    r = await executar(opcoes(b));
+    expect(servico(r, "worker-whatsapp", "messages")).toMatchObject({ estado: "alarme" });
+    expect(servico(r, "worker-whatsapp", "messages").tecnica).toBeUndefined();
+    expect(r.veredito).toBe("observar");
   });
 });
