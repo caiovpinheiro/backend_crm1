@@ -96,8 +96,9 @@ export function lintSql(sql: string): string[] {
   }
 
   // error de ai_simple_turn_logs: só teste de nulidade ou comparação com lista constante de códigos (IN / NOT IN), nunca o valor.
-  // Os literais já viraram '' em codigoSemRuido; subconsulta, LIKE e igualdade não passam.
-  for (const m of limpo.matchAll(/\b(\w+)\.error\b/gi)) {
+  // Vale com alias (t.error, t."error"), sem alias (error, "error") e em qualquer caixa: as aspas já saíram em codigoSemRuido e
+  // \berror\b não casa com sendError nem com last_error. Os literais já viraram '' ali; subconsulta, LIKE e igualdade não passam.
+  for (const m of limpo.matchAll(/(?:\b\w+\s*\.\s*)?\berror\b/gi)) {
     const resto = limpo.slice((m.index ?? 0) + m[0].length);
     const nulidade = /^\s+is\s+(not\s+)?null/i.test(resto);
     const listaConstante = /^\s+(not\s+)?in\s*\(\s*''(\s*,\s*'')*\s*\)/i.test(resto);

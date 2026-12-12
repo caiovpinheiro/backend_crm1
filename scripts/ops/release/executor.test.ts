@@ -1303,3 +1303,54 @@ describe("reconferência N3 e N4: listas de códigos de erro da IA, lista a list
     expect(verificacao(r, "M5").linhas[0].detalhes.erros_ignorados).toBe(60);
   });
 });
+
+describe("reconferência N5: o lint cobre a coluna error com e sem alias e com aspas", () => {
+  const tabela = (corpo: string) => `SELECT ${corpo} FROM ai_simple_turn_logs t`;
+  const filtro = (cond: string) => tabela(`count(*) FILTER (WHERE ${cond}) AS n`);
+
+  it("recusa o valor da coluna sem alias, com aspas e com alias entre aspas", () => {
+    const ruins = [
+      "SELECT error FROM ai_simple_turn_logs",
+      'SELECT "error" FROM ai_simple_turn_logs',
+      'SELECT t."error" FROM ai_simple_turn_logs t',
+      'SELECT "Error" FROM ai_simple_turn_logs',
+      "SELECT ERROR AS e FROM ai_simple_turn_logs",
+      "SELECT count(*) FROM ai_simple_turn_logs WHERE error = 'x'",
+      "SELECT count(*) FROM ai_simple_turn_logs WHERE \"error\" = 'x'",
+      "SELECT count(*) FROM ai_simple_turn_logs WHERE error LIKE 'llm%'",
+      "SELECT count(*) FROM ai_simple_turn_logs WHERE error <> 'x'",
+      "SELECT count(*) FROM ai_simple_turn_logs WHERE length(error) > 3",
+      "SELECT count(*) FROM ai_simple_turn_logs WHERE error IN (SELECT 'x')",
+      "SELECT count(*) FROM ai_simple_turn_logs WHERE t . error = 'x'",
+      "SELECT left(error, 3) FROM ai_simple_turn_logs",
+      "SELECT error IS NULL, error FROM ai_simple_turn_logs",
+      "SELECT count(*) FROM ai_simple_turn_logs GROUP BY error",
+      "SELECT count(*) FROM ai_simple_turn_logs ORDER BY error",
+    ];
+    for (const sql of ruins) expect(lintSql(sql), sql).toContain("coluna error só pode aparecer em IS [NOT] NULL ou em IN / NOT IN com lista constante de códigos");
+  });
+
+  it("aceita nulidade e lista constante, com ou sem alias e com ou sem aspas", () => {
+    const boas = [
+      filtro("error IS NULL"),
+      filtro("error IS NOT NULL"),
+      filtro("error IN ('llm_error', 'llm_timeout')"),
+      filtro("error NOT IN ('limit_turns')"),
+      filtro('"error" IS NOT NULL AND "error" NOT IN (\'limit_turns\')'),
+      filtro('t."error" IN (\'llm_error\')'),
+      filtro("t.error IS NOT NULL AND t.error NOT IN ('limit_turns', 'llm_error')"),
+    ];
+    for (const sql of boas) expect(lintSql(sql), sql).toEqual([]);
+  });
+
+  it("não confunde outras colunas e apelidos com a coluna error", () => {
+    expect(lintSql(tabela('count(*) FILTER (WHERE t.error IN (\'llm_error\')) AS erros_provedor, max(t."latencyMs") AS ultimo_erro_ms'))).toEqual([]);
+    expect(lintSql(`SELECT m."sendStatus" FROM messages m WHERE m."sendError" LIKE 'meta%'`)).toEqual([]);
+  });
+
+  it("as consultas e os sinais versionados continuam passando", () => {
+    for (const c of CONSULTAS) expect(lintSql(c.sql), c.id).toEqual([]);
+    expect(lintSinais()).toEqual([]);
+    expect(lintSql(SQL_CALIBRACAO_M5)).toEqual([]);
+  });
+});
