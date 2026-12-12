@@ -8,7 +8,7 @@
  *     --sha <sha esperado do backend> [--sha-frontend <sha esperado do frontend>] \
  *     [--publicado-em 2026-12-15T10:00:00Z] [--baseline linha_de_base.json] \
  *     [--declaracoes-versao declaracoes.json] [--janela-m4 "2 hours"] [--rollback-mantem-407 sim|nao (só pos-rollback)] \
- *     [--confirmar-apos-s 120] [--observacao-inicio 2026-12-11] [--gatilhos-metricas observacao|rollback-por-metrica] \
+ *     [--inicio-publicacao 2026-12-15T09:50:00Z] [--tolerancia-boot-min 10] [--confirmar-apos-s 120] [--observacao-inicio 2026-12-11] [--gatilhos-metricas observacao|rollback-por-metrica] \
  *     --saida-md rel.md --saida-json rel.json
  *
  *   Calibração dos limites (somente leitura): npx tsx scripts/ops/release/verificar-publicacao.ts --modo calibracao [--dias 14] [--saida-md cal.md]
@@ -24,7 +24,7 @@ import { calibracaoParaMarkdown, calibrar } from "./calibracao";
 import { carregarConsultas } from "./consultas";
 import { UsoInvalidoError, executar } from "./executor";
 import { paraMarkdown } from "./relatorio";
-import { provedorDeArquivo, type Fetcher } from "./servicos";
+import { TOLERANCIA_BOOT_MIN_PADRAO, provedorDeCaminho, type Fetcher } from "./servicos";
 import { CONFIRMAR_APOS_S_PADRAO } from "./politica";
 import { MODOS, type Modo, type ModoMetricas, type RelatorioJson } from "./tipos";
 
@@ -62,6 +62,14 @@ async function main(): Promise<number> {
     publicadoEm = new Date(a["publicado-em"]);
     if (Number.isNaN(publicadoEm.getTime())) throw new UsoInvalidoError("--publicado-em inválido (use ISO 8601, ex.: 2026-12-15T10:00:00Z)");
   }
+  let inicioPublicacao: Date | null = null;
+  if (a["inicio-publicacao"]) {
+    inicioPublicacao = new Date(a["inicio-publicacao"]);
+    if (Number.isNaN(inicioPublicacao.getTime())) throw new UsoInvalidoError("--inicio-publicacao inválido (use ISO 8601, ex.: 2026-12-15T09:50:00Z)");
+    if (publicadoEm && inicioPublicacao.getTime() > publicadoEm.getTime()) throw new UsoInvalidoError("--inicio-publicacao não pode ser depois de --publicado-em");
+  }
+  const toleranciaBootMin = a["tolerancia-boot-min"] === undefined ? TOLERANCIA_BOOT_MIN_PADRAO : Number(a["tolerancia-boot-min"]);
+  if (!Number.isInteger(toleranciaBootMin) || toleranciaBootMin < 0 || toleranciaBootMin > 1440) throw new UsoInvalidoError("--tolerancia-boot-min deve ser um inteiro de 0 a 1440 (minutos)");
   if (a["rollback-mantem-407"] !== undefined && !["sim", "nao"].includes(a["rollback-mantem-407"])) throw new UsoInvalidoError("--rollback-mantem-407 deve ser sim ou nao");
   const modoMetricas = (a["gatilhos-metricas"] ?? "observacao") as ModoMetricas;
   if (!["observacao", "rollback-por-metrica"].includes(modoMetricas)) throw new UsoInvalidoError("--gatilhos-metricas deve ser observacao (padrão) ou rollback-por-metrica (modo antigo, fora da política)");
@@ -70,7 +78,7 @@ async function main(): Promise<number> {
   if (a["observacao-inicio"] !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(a["observacao-inicio"])) throw new UsoInvalidoError("--observacao-inicio deve ser AAAA-MM-DD");
   const baseline = a.baseline ? (JSON.parse(readFileSync(a.baseline, "utf8")) as RelatorioJson) : null;
   if (baseline && baseline.modo !== "linha-de-base") throw new UsoInvalidoError(`--baseline deve ser um relatório do modo linha-de-base (o arquivo é do modo ${baseline.modo})`);
-  const provedorVersao = a["declaracoes-versao"] ? provedorDeArquivo(readFileSync(a["declaracoes-versao"], "utf8")) : null;
+  const provedorVersao = a["declaracoes-versao"] ? provedorDeCaminho(a["declaracoes-versao"]) : null;
   const dir = dirname(fileURLToPath(import.meta.url));
 
   const fetcher: Fetcher = (url, init) => fetch(url, { method: "GET", signal: init?.signal, redirect: "manual" });
@@ -90,6 +98,8 @@ async function main(): Promise<number> {
     alvoMantem407: a["rollback-mantem-407"] === undefined ? undefined : a["rollback-mantem-407"] === "sim",
     modoMetricas,
     confirmarAposS,
+    inicioPublicacao,
+    toleranciaBootMin,
     observacaoInicio: a["observacao-inicio"],
   });
 

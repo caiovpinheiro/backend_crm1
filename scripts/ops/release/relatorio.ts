@@ -65,7 +65,7 @@ export function paraMarkdown(r: RelatorioJson): string {
   if (r.confirmacao) {
     const c = r.confirmacao;
     L.push("", `### Falha técnica de publicação: confirmação em duas leituras (intervalo ${c.intervalo_s} s)`, "");
-    for (const f of c.confirmadas) L.push(`- CONFIRMADA: ${f.servico}, ${ROTULO_DOMINIO[f.dominio]}. ${f.detalhe}`);
+    for (const f of c.confirmadas) L.push(`- CONFIRMADA: ${f.servico}, ${ROTULO_DOMINIO[f.dominio]}. ${f.detalhe}${f.declarada ? " (prova DECLARADA por pessoa e relida do arquivo na segunda leitura, não medida)" : ""}`);
     for (const f of c.nao_confirmadas) L.push(`- NÃO confirmada: ${f.servico}, ${ROTULO_DOMINIO[f.dominio]}. ${f.motivo}`);
   }
 

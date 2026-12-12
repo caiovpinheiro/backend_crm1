@@ -3,8 +3,10 @@ import { lintSql } from "./consultas";
 import { APLICAVEIS, AVALIADORES, GATILHOS, janelaEmMin, pior } from "./regras";
 import { CONFIRMAR_APOS_S_PADRAO, ESTADOS_DE_MONITORAMENTO, FRASES_POLITICA, OBSERVACAO_INICIO_PADRAO, ROTULO_DOMINIO, fimDaObservacao } from "./politica";
 import {
+  TOLERANCIA_BOOT_MIN_PADRAO,
   URL_API_PADRAO,
   URL_FRONTEND_PADRAO,
+  limiteDeBoot,
   lintSinais,
   aplicarDeclaracoesDeSaude,
   verificarHttp,
@@ -56,6 +58,13 @@ export interface OpcoesExecucao {
   modoMetricas?: ModoMetricas;
   /** Data (AAAA-MM-DD) do início da observação de 14 dias. */
   observacaoInicio?: string;
+  /**
+   * INÍCIO da publicação (ex.: início do workflow). O boot declarado é comparado com ele, menos a tolerância. Sem ele, vale
+   * `publicadoEm` (fim do workflow), o que a tolerância compensa.
+   */
+  inicioPublicacao?: Date | null;
+  /** Minutos de tolerância entre o boot declarado e o início da publicação (padrão proposto: 10). */
+  toleranciaBootMin?: number;
   /** Segundos entre a primeira e a segunda leitura quando a primeira indicar falha técnica de publicação. */
   confirmarAposS?: number;
   /** Espera entre as leituras (injetável nos testes). */
@@ -96,6 +105,9 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
     momentoDb = null;
   }
   const referencia = momentoDb ?? agora();
+  const toleranciaBootMin = o.toleranciaBootMin ?? TOLERANCIA_BOOT_MIN_PADRAO;
+  if (!Number.isFinite(toleranciaBootMin) || toleranciaBootMin < 0 || toleranciaBootMin > 1440) throw new UsoInvalidoError("a tolerância do boot deve ficar entre 0 e 1440 minutos");
+  if (o.inicioPublicacao && o.publicadoEm && o.inicioPublicacao.getTime() > o.publicadoEm.getTime()) throw new UsoInvalidoError("o início da publicação não pode ser depois do momento da publicação");
   const decorridoMin = o.publicadoEm ? (referencia.getTime() - o.publicadoEm.getTime()) / 60000 : null;
   if (decorridoMin !== null && decorridoMin < 0) throw new UsoInvalidoError("o momento da publicação está no futuro");
 
@@ -236,8 +248,9 @@ async function lerServicos(o: OpcoesExecucao): Promise<ItemServico[]> {
   const servicos: ItemServico[] = [];
   servicos.push(...(await verificarHttp(o.fetcher, { urlApi: o.urlApi ?? URL_API_PADRAO, urlFrontend: o.urlFrontend ?? URL_FRONTEND_PADRAO, shaFrontend: o.shaFrontend })));
   servicos.push(...(await verificarWorkers(o.banco)));
-  servicos.push(...(await verificarVersoes(o.provedorVersao, o.sha, o.publicadoEm)));
-  await aplicarDeclaracoesDeSaude(servicos, o.provedorVersao, o.publicadoEm);
+  const limiteBoot = limiteDeBoot(o.publicadoEm, o.inicioPublicacao ?? null, o.toleranciaBootMin ?? TOLERANCIA_BOOT_MIN_PADRAO);
+  servicos.push(...(await verificarVersoes(o.provedorVersao, o.sha, limiteBoot)));
+  await aplicarDeclaracoesDeSaude(servicos, o.provedorVersao, limiteBoot);
   if (o.modo === "linha-de-base") for (const s of servicos) delete s.bloqueiaSeguir;
   return servicos;
 }
@@ -249,7 +262,7 @@ export function falhasTecnicas(servicos: ItemServico[]): FalhaTecnicaConfirmacao
   const vistas = new Map<string, FalhaTecnicaConfirmacao>();
   for (const s of servicos) {
     if (s.estado === "alarme" && s.tecnica && s.dominio && !vistas.has(chaveFalha(s.servico, s.dominio))) {
-      vistas.set(chaveFalha(s.servico, s.dominio), { servico: s.servico, dominio: s.dominio, detalhe: s.detalhe });
+      vistas.set(chaveFalha(s.servico, s.dominio), { servico: s.servico, dominio: s.dominio, detalhe: s.detalhe, ...(s.declaradoPorPessoa ? { declarada: true } : {}) });
     }
   }
   return [...vistas.values()];
@@ -307,7 +320,7 @@ export function decidir(
     return {
       veredito: "voltar",
       motivos: [
-        ...confirmadas.map((f) => `Falha técnica de publicação CONFIRMADA em duas leituras (intervalo de ${ctx.confirmacao?.intervalo_s} s): ${f.servico}, ${ROTULO_DOMINIO[f.dominio]}. ${f.detalhe}. Alvo: ${alvo}`),
+        ...confirmadas.map((f) => `Falha técnica de publicação CONFIRMADA em duas leituras (intervalo de ${ctx.confirmacao?.intervalo_s} s): ${f.servico}, ${ROTULO_DOMINIO[f.dominio]}. ${f.detalhe}.${f.declarada ? " A prova é DECLARADA por pessoa em arquivo (relido na segunda leitura) e não medida: conferir o log de boot antes de voltar." : ""} Alvo: ${alvo}`),
       ],
     };
   }

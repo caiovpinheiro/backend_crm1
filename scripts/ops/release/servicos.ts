@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 import { ErroBanco, type Banco } from "./banco";
 import { lintSql } from "./consultas";
@@ -86,10 +87,10 @@ export async function verificarHttp(
       itens.push({
         servico: "frontend",
         verificacao: "revisão pública = SHA esperado",
+        // Revisão do frontend diferente é alarme para uma pessoa, NÃO falha técnica do backend: nunca dá "voltar" por si só.
         estado: confere ? "ok" : "alarme",
         dominio: "versao",
-        ...(confere ? {} : { tecnica: true }),
-        detalhe: confere ? `revisão ${revisao} confere com o SHA esperado` : `revisão ${revisao}, esperada ${esperada}`,
+        detalhe: confere ? `revisão ${revisao} confere com o SHA esperado` : `revisão ${revisao}, esperada ${esperada} (alarme para uma pessoa avaliar; não é rollback do backend)`,
         bloqueiaSeguir: true,
       });
     }
@@ -316,14 +317,40 @@ export interface DeclaracaoVersao {
  */
 export type ProvedorVersao = (servico: string) => Promise<DeclaracaoVersao | null>;
 
+type DeclaracaoBruta = string | { sha: string; fonte?: string; bootEm?: string; saude?: string };
+
+function declaracaoDe(bruto: Record<string, DeclaracaoBruta>, servico: string): DeclaracaoVersao | null {
+  const v = bruto[servico];
+  if (!v) return null;
+  if (typeof v === "string") return { sha: v, fonte: "arquivo de declaração" };
+  return { sha: v.sha, fonte: v.fonte || "arquivo de declaração", ...(v.bootEm ? { bootEm: v.bootEm } : {}), ...(v.saude === "ok" || v.saude === "ciclo_de_quedas" ? { saude: v.saude } : {}) };
+}
+
+/** Provedor de um conteúdo JSON já lido (testes e uso pontual). A releitura devolve sempre os mesmos dados. */
 export function provedorDeArquivo(conteudo: string): ProvedorVersao {
-  const bruto = JSON.parse(conteudo) as Record<string, string | { sha: string; fonte?: string; bootEm?: string; saude?: string }>;
-  return async (servico) => {
-    const v = bruto[servico];
-    if (!v) return null;
-    if (typeof v === "string") return { sha: v, fonte: "arquivo de declaração" };
-    return { sha: v.sha, fonte: v.fonte || "arquivo de declaração", ...(v.bootEm ? { bootEm: v.bootEm } : {}), ...(v.saude === "ok" || v.saude === "ciclo_de_quedas" ? { saude: v.saude } : {}) };
-  };
+  const bruto = JSON.parse(conteudo) as Record<string, DeclaracaoBruta>;
+  return async (servico) => declaracaoDe(bruto, servico);
+}
+
+/**
+ * Provedor de um arquivo no disco, RELIDO a cada consulta: a segunda leitura da confirmação pede uma releitura real (quem
+ * corrigiu o arquivo no intervalo desfaz a falha). A prova continua sendo DECLARADA por pessoa e não medida; o relatório diz isso.
+ */
+export function provedorDeCaminho(caminho: string, ler: (c: string) => string = (c) => readFileSync(c, "utf8")): ProvedorVersao {
+  provedorDeArquivo(ler(caminho)); // falha cedo se o arquivo não for JSON
+  return async (servico) => declaracaoDe(JSON.parse(ler(caminho)) as Record<string, DeclaracaoBruta>, servico);
+}
+
+/** Tolerância padrão (PROPOSTO) entre o boot declarado e o INÍCIO da publicação: boot até 10 min antes ainda vale. */
+export const TOLERANCIA_BOOT_MIN_PADRAO = 10;
+
+/**
+ * Momento mínimo do boot para a declaração provar o reinício: INÍCIO da publicação (ou, sem ele, o `publicadoEm`, que o runbook
+ * define como o fim do workflow) menos a tolerância. Serviços da primeira rodada sobem antes do fim do workflow.
+ */
+export function limiteDeBoot(publicadoEm: Date | null, inicioPublicacao: Date | null, toleranciaMin: number): Date | null {
+  const ref = inicioPublicacao ?? publicadoEm;
+  return ref ? new Date(ref.getTime() - toleranciaMin * 60_000) : null;
 }
 
 /**
@@ -332,7 +359,7 @@ export function provedorDeArquivo(conteudo: string): ProvedorVersao {
  * OBSERVAR (a declaração de versão prova a imagem, não que o contêiner ficou de pé). Uma medição (boa, ruim ou que falhou:
  * API sem resposta, frontend ilegível, consulta com erro ou sem permissão em worker com sinal) nunca é trocada por ok. Declaração com boot anterior à publicação vira alarme: o log é da versão antiga.
  */
-export async function aplicarDeclaracoesDeSaude(servicos: ItemServico[], provedor: ProvedorVersao | null, publicadoEm: Date | null): Promise<void> {
+export async function aplicarDeclaracoesDeSaude(servicos: ItemServico[], provedor: ProvedorVersao | null, limiteBoot: Date | null): Promise<void> {
   if (!provedor) return;
   const jaMarcados = new Set<string>();
   for (const s of servicos) {
@@ -344,6 +371,7 @@ export async function aplicarDeclaracoesDeSaude(servicos: ItemServico[], provedo
       s.estado = "alarme";
       s.dominio = "saude";
       s.tecnica = true;
+      s.declaradoPorPessoa = true;
       s.detalhe = `ciclo de quedas declarado (fonte: ${dec.fonte}); leitura automática: ${s.detalhe}`;
       continue;
     }
@@ -351,15 +379,15 @@ export async function aplicarDeclaracoesDeSaude(servicos: ItemServico[], provedo
     // A declaração nunca troca uma medição (boa, ruim ou falha de leitura) por ok: só vale para serviço SEM medição possível.
     if (!s.semMedicao) continue;
     if (!dec || dec.saude !== "ok") continue;
-    if (publicadoEm && dec.bootEm) {
+    if (limiteBoot && dec.bootEm) {
       const boot = Date.parse(dec.bootEm);
       if (Number.isNaN(boot)) {
         s.detalhe += `; declaração de saúde ignorada: bootEm ilegível`;
         continue;
       }
-      if (boot < publicadoEm.getTime()) {
-        s.estado = "alarme";
-        s.detalhe = `declaração de saúde com boot (${dec.bootEm}) anterior à publicação: o log é da versão antiga`;
+      if (boot < limiteBoot.getTime()) {
+        // Sem prova de reinício (log de antes da publicação): continua não verificável (observar), nunca falha técnica.
+        s.detalhe += `; declaração de saúde ignorada: boot (${dec.bootEm}) anterior à publicação (limite ${limiteBoot.toISOString()}): sem prova de reinício`;
         continue;
       }
     }
@@ -369,8 +397,11 @@ export async function aplicarDeclaracoesDeSaude(servicos: ItemServico[], provedo
   }
 }
 
-export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsperado: string, publicadoEm: Date | null = null): Promise<ItemServico[]> {
+const SHA_DECLARADO_VALIDO = /^[0-9a-f]{8,40}$/;
+
+export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsperado: string, limiteBoot: Date | null = null): Promise<ItemServico[]> {
   const itens: ItemServico[] = [];
+  const esperado = shaEsperado.toLowerCase();
   for (const s of SERVICOS_DO_BACKEND) {
     const manual = SERVICOS_REINICIO_MANUAL.includes(s);
     const dec = provedor ? await provedor(s) : null;
@@ -387,20 +418,25 @@ export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsper
       });
       continue;
     }
-    const confere = dec.sha.length >= 8 && shaEsperado.length >= 8 && (shaEsperado.startsWith(dec.sha) || dec.sha.startsWith(shaEsperado));
-    const bootAntigo = !!(publicadoEm && dec.bootEm && Date.parse(dec.bootEm) < publicadoEm.getTime());
+    const base = { servico: s, verificacao: "versão executada (SHA)", dominio: "versao" as const, bloqueiaSeguir: true, declaradoPorPessoa: true };
+    const declarado = typeof dec.sha === "string" ? dec.sha.trim().toLowerCase() : "";
+    // SHA que não seja hexadecimal de 8 a 40 caracteres (digitação, 7 caracteres, "latest") não prova nada: não verificável, nunca falha técnica.
+    if (!SHA_DECLARADO_VALIDO.test(declarado)) {
+      itens.push({ ...base, estado: "nao_verificavel", detalhe: `SHA declarado inválido (precisa ser hexadecimal de 8 a 40 caracteres; veio ${String(dec.sha ?? "").length} caractere(s)): não prova a versão (fonte: ${dec.fonte})` });
+      continue;
+    }
+    const bootMs = dec.bootEm ? Date.parse(dec.bootEm) : Number.NaN;
+    if (limiteBoot && dec.bootEm && !Number.isNaN(bootMs) && bootMs < limiteBoot.getTime()) {
+      // Boot de antes do início da publicação (com tolerância): o log é da versão antiga ou a hora foi digitada errada.
+      itens.push({ ...base, estado: "nao_verificavel", detalhe: `sem prova de reinício: declaração com boot (${dec.bootEm}) anterior ao limite ${limiteBoot.toISOString()} (início da publicação menos a tolerância); não prova a versão nova (fonte: ${dec.fonte})` });
+      continue;
+    }
+    const confere = esperado.length >= 8 && (esperado.startsWith(declarado) || declarado.startsWith(esperado));
     itens.push({
-      servico: s,
-      verificacao: "versão executada (SHA)",
-      estado: confere && !bootAntigo ? "ok" : "alarme",
-      dominio: "versao",
-      ...(confere && !bootAntigo ? {} : { tecnica: true }),
-      bloqueiaSeguir: true,
-      detalhe: bootAntigo
-        ? `declaração com boot (${dec.bootEm}) anterior à publicação: não prova a versão nova`
-        : confere
-          ? `declarou ${dec.sha.slice(0, 8)} (fonte: ${dec.fonte})`
-          : `declarou ${dec.sha.slice(0, 8)}, esperado ${shaEsperado.slice(0, 8)} (fonte: ${dec.fonte})`,
+      ...base,
+      estado: confere ? "ok" : "alarme",
+      ...(confere ? {} : { tecnica: true }),
+      detalhe: confere ? `declarou ${declarado.slice(0, 8)} (fonte: ${dec.fonte}); prova declarada por pessoa, não medida` : `declarou ${declarado.slice(0, 8)}, esperado ${esperado.slice(0, 8)} (fonte: ${dec.fonte}); prova declarada por pessoa, não medida`,
     });
   }
   return itens;

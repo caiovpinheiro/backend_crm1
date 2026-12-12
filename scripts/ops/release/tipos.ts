@@ -155,6 +155,8 @@ export interface FalhaTecnicaConfirmacao {
   servico: string;
   dominio: DominioServico;
   detalhe: string;
+  /** true quando a prova é DECLARADA por pessoa (arquivo de declarações), não medida: a segunda leitura relê o arquivo. */
+  declarada?: boolean;
 }
 
 export interface Confirmacao {

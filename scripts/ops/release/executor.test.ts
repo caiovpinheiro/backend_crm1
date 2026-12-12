@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,7 +13,7 @@ import { UsoInvalidoError, executar, type OpcoesExecucao } from "./executor";
 import { fimDaObservacao } from "./politica";
 import { paraMarkdown } from "./relatorio";
 import { CODIGOS_ERRO_PREVISTO, CODIGOS_ERRO_PROVEDOR, julgarErroIa, julgarFalhaEnvio } from "./regras";
-import { lintSinais, provedorDeArquivo, revisaoOpaca, type Fetcher } from "./servicos";
+import { lintSinais, provedorDeArquivo, provedorDeCaminho, revisaoOpaca, type Fetcher } from "./servicos";
 import type { Row } from "./tipos";
 
 const DIR = join(fileURLToPath(new URL(".", import.meta.url)), "consultas");
@@ -497,7 +498,7 @@ describe("revisão do PR #424: B1, B2, N1 a N4", () => {
     expect(r.pendencias_manuais.join(" ")).toContain("Saúde sem medição automática");
   });
 
-  it("B1: declaração explícita de saúde (com boot depois da publicação) libera; boot anterior à publicação vira alarme", async () => {
+  it("B1: declaração explícita de saúde (com boot depois da publicação) libera; boot muito anterior à publicação não prova o reinício (observar)", async () => {
     const b = new BancoFalso(40);
     b.respostas["W:distribuicao"] = [{ recente: 0, n_1h: 0, n_24h: 0, ultimo: null }];
     const ok = provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log de boot", saude: "ok", bootEm: "2026-12-15T10:05:00Z" }]))));
@@ -506,8 +507,9 @@ describe("revisão do PR #424: B1, B2, N1 a N4", () => {
     expect(r.servicos.find((s) => s.servico === "worker-distribution" && !s.verificacao.startsWith("versão"))!.detalhe).toContain("saúde declarada");
     const velho = provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log de boot", saude: "ok", bootEm: "2026-12-15T09:00:00Z" }]))));
     const r2 = await executar(opcoes(new BancoFalso(40), { provedorVersao: velho }));
-    expect(r2.veredito).toBe("voltar");
-    expect(r2.servicos.find((s) => s.servico === "api" && s.verificacao.startsWith("versão"))!.estado).toBe("alarme");
+    // Boot de uma hora antes: sem prova de reinício (não verificável), nunca "voltar".
+    expect(r2.veredito).toBe("observar");
+    expect(r2.servicos.find((s) => s.servico === "api" && s.verificacao.startsWith("versão"))!.estado).toBe("nao_verificavel");
   });
 
   it("B1: declaração de saúde nunca troca um alarme medido por ok", async () => {
@@ -1161,5 +1163,95 @@ describe("reconferência N1: zero atividade é alarme humano; só fila parada pr
     expect(servico(r, "worker-whatsapp", "messages")).toMatchObject({ estado: "alarme" });
     expect(servico(r, "worker-whatsapp", "messages").tecnica).toBeUndefined();
     expect(r.veredito).toBe("observar");
+  });
+});
+
+describe("reconferência N2: declaração de versão por relógio ou digitação não dá voltar", () => {
+  const declarar = (extra: (s: string) => Record<string, unknown>) => provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log de boot", saude: "ok", ...extra(s) }]))));
+  const versao = (r: Awaited<ReturnType<typeof executar>>, nome: string) => r.servicos.find((s) => s.servico === nome && s.verificacao.startsWith("versão"))!;
+  const antes = (min: number) => new Date(PUBLICADO.getTime() - min * 60_000).toISOString();
+
+  it("boot poucos segundos ou até 10 min antes do momento da publicação (serviço da primeira rodada) é aceito", async () => {
+    for (const min of [0.1, 5, 9.9]) {
+      const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: declarar(() => ({ bootEm: antes(min) })) }));
+      expect(versao(r, "api").estado, `${min} min`).toBe("ok");
+      expect(r.veredito, `${min} min`).toBe("seguir");
+    }
+  });
+
+  it("boot mais de 10 min antes é 'sem prova de reinício': não verificável, observar, sem segunda leitura; nunca voltar", async () => {
+    const esperas: number[] = [];
+    const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: declarar(() => ({ bootEm: antes(10.5) })), esperar: async (ms) => void esperas.push(ms) }));
+    expect(versao(r, "api")).toMatchObject({ estado: "nao_verificavel", bloqueiaSeguir: true });
+    expect(versao(r, "api").tecnica).toBeUndefined();
+    expect(versao(r, "api").detalhe).toContain("sem prova de reinício");
+    expect(r.veredito).toBe("observar");
+    expect(r.confirmacao).toBeNull();
+    expect(esperas).toEqual([]);
+    expect(r.pendencias_manuais.join(" ")).toContain("Sem prova de versão");
+  });
+
+  it("a tolerância é parâmetro e o início da publicação, quando informado, é a referência", async () => {
+    const boot = antes(15);
+    const prov = declarar(() => ({ bootEm: boot }));
+    // Padrão (10 min): 15 min antes não vale; com 20 min vale; com início 8 min antes do fim e tolerância 10 (limite 18 min antes) vale.
+    expect(versao(await executar(opcoes(new BancoFalso(40), { provedorVersao: prov })), "api").estado).toBe("nao_verificavel");
+    expect(versao(await executar(opcoes(new BancoFalso(40), { provedorVersao: prov, toleranciaBootMin: 20 })), "api").estado).toBe("ok");
+    const inicio = new Date(PUBLICADO.getTime() - 8 * 60_000);
+    expect(versao(await executar(opcoes(new BancoFalso(40), { provedorVersao: prov, inicioPublicacao: inicio })), "api").estado).toBe("ok");
+    expect(versao(await executar(opcoes(new BancoFalso(40), { provedorVersao: prov, inicioPublicacao: inicio, toleranciaBootMin: 5 })), "api").estado).toBe("nao_verificavel");
+    // Tolerância zero: boot 1 s antes já não prova.
+    const um = declarar(() => ({ bootEm: new Date(PUBLICADO.getTime() - 1000).toISOString() }));
+    expect(versao(await executar(opcoes(new BancoFalso(40), { provedorVersao: um, toleranciaBootMin: 0 })), "api").estado).toBe("nao_verificavel");
+    await expect(executar(opcoes(new BancoFalso(40), { toleranciaBootMin: -1 }))).rejects.toThrow(UsoInvalidoError);
+    await expect(executar(opcoes(new BancoFalso(40), { inicioPublicacao: new Date(PUBLICADO.getTime() + 60_000) }))).rejects.toThrow(UsoInvalidoError);
+  });
+
+  it("SHA declarado que não é hexadecimal de 8 a 40 caracteres é não verificável (nunca falha técnica)", async () => {
+    for (const ruim of [SHA.slice(0, 7), "abcf6a0z", "latest", "", SHA + "0", " "]) {
+      const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: declarar((s) => (s === "api" ? { sha: ruim } : {})) }));
+      expect(versao(r, "api").estado, JSON.stringify(ruim)).toBe("nao_verificavel");
+      expect(versao(r, "api").tecnica, JSON.stringify(ruim)).toBeUndefined();
+      expect(versao(r, "api").detalhe, JSON.stringify(ruim)).toContain("SHA declarado inválido");
+      expect(r.veredito, JSON.stringify(ruim)).toBe("observar");
+      expect(r.confirmacao, JSON.stringify(ruim)).toBeNull();
+    }
+    // Maiúsculas valem; prefixo de 8 caracteres vale.
+    const ok = await executar(opcoes(new BancoFalso(40), { provedorVersao: declarar(() => ({ sha: SHA.slice(0, 8).toUpperCase() })) }));
+    expect(ok.veredito).toBe("seguir");
+  });
+
+  it("SHA válido e DIFERENTE do esperado continua sendo falha técnica, confirmada relendo o arquivo, e o relatório diz que a prova é declarada", async () => {
+    const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: declarar((s) => (s === "api" ? { sha: "f4fd2c96ef23" } : {})) }));
+    expect(versao(r, "api")).toMatchObject({ estado: "alarme", tecnica: true, declaradoPorPessoa: true });
+    expect(r.veredito).toBe("voltar");
+    expect(r.confirmacao!.confirmadas[0]).toMatchObject({ servico: "api", dominio: "versao", declarada: true });
+    expect(r.motivos[0]).toContain("DECLARADA por pessoa");
+    expect(paraMarkdown(r)).toContain("DECLARADA por pessoa e relida");
+  });
+
+  it("a segunda leitura relê o ARQUIVO de declarações: quem corrigiu o SHA no intervalo desfaz a falha", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "decl-"));
+    const arq = join(dir, "declaracoes.json");
+    const escrever = (shaApi: string) => writeFileSync(arq, JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: s === "api" ? shaApi : SHA, fonte: "teste", saude: "ok" }]))));
+    escrever("f4fd2c96ef23");
+    const sem = await executar(opcoes(new BancoFalso(40), { provedorVersao: provedorDeCaminho(arq) }));
+    expect(sem.veredito).toBe("voltar");
+    const corrigido = await executar(opcoes(new BancoFalso(40), { provedorVersao: provedorDeCaminho(arq), esperar: async () => escrever(SHA) }));
+    expect(corrigido.veredito).toBe("observar");
+    expect(corrigido.confirmacao!.nao_confirmadas[0]).toMatchObject({ servico: "api", dominio: "versao" });
+    expect(() => provedorDeCaminho(join(dir, "nao-existe.json"))).toThrow();
+  });
+
+  it("revisão do frontend diferente é alarme para pessoa, não voltar do backend", async () => {
+    const esperas: number[] = [];
+    const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ revisao: { status: 200, corpo: '{"revision":"d5c70e586e24"}' } }), esperar: async (ms) => void esperas.push(ms) }));
+    const fe = r.servicos.find((s) => s.servico === "frontend")!;
+    expect(fe.estado).toBe("alarme");
+    expect(fe.tecnica).toBeUndefined();
+    expect(r.veredito).toBe("observar");
+    expect(r.confirmacao).toBeNull();
+    expect(esperas).toEqual([]);
+    expect(r.motivos.join(" ")).toContain("frontend em alarme");
   });
 });
