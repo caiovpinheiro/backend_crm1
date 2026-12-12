@@ -2505,3 +2505,83 @@ esac
     expect(r.stderr).not.toContain(AVISO_SEM_VOLTAR_AUTOMATICO);
   });
 });
+
+describe("sexta conferência: varredura geral (falha de leitura nunca dá seguir; todo observar por problema tem alarme em destaque com o nome)", () => {
+  const arquivoComChave = provedorDeArquivo(JSON.stringify({ ...Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log", saude: "ok" }])), redis: { sha: SHA } }));
+  const cicloEtl = provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log", saude: s === "worker-etl" ? "ciclo_de_quedas" : "ok", bootEm: "2026-12-15T10:05:00Z" }]))));
+
+  // `falha` marca a leitura que NÃO foi feita (erro, permissão, rede, HTTP, relógio): nunca pode dar seguir.
+  const metricas: Array<{ falha: boolean; resp: Record<string, Resposta> }> = [
+    { falha: false, resp: {} },
+    { falha: true, resp: { M1: new ErroBanco("canceling statement due to statement timeout", "outro") } },
+    { falha: true, resp: { M3: new ErroBanco("permission denied", "permissao") } },
+    { falha: false, resp: { M4: [{ org: "Cruzeiro EaD", direction: "in", agora: 100, semana_passada: 500 }] } },
+  ];
+  const workers: Array<{ falha: boolean; resp: Record<string, Resposta>; naoMedido?: boolean }> = [
+    { falha: false, resp: {} },
+    { falha: false, resp: { "W:meta": SEM_ATIVIDADE, "W:whatsapp": SEM_ATIVIDADE, "W:automacoes": SEM_ATIVIDADE } },
+    { falha: true, resp: { "W:whatsapp": new ErroBanco("connection reset", "outro") } },
+    { falha: true, resp: { "W:automacoes": new ErroBanco("denied", "permissao"), "W:meta": new ErroBanco("fuso da sessão é outro", "fuso") } },
+    { falha: false, resp: { "W:meta": PARADO } },
+    // Sinal indireto sem atividade: sem prova de parada; só a declaração de pessoa a libera (decisão do dono, registrada no runbook).
+    { falha: false, naoMedido: true, resp: { "W:campanhas": SEM_ATIVIDADE, "W:distribuicao": SEM_ATIVIDADE, "W:etl": SEM_ATIVIDADE } },
+  ];
+  const apis: Array<{ falha: boolean; resp: RespHttp | undefined }> = [
+    { falha: false, resp: undefined },
+    { falha: true, resp: { status: 503, corpo: "" } },
+    { falha: false, resp: { status: 503, corpo: '{"status":"degraded"}' } },
+    { falha: true, resp: new Error("aborted") },
+  ];
+  const frontends: Array<{ falha: boolean; resp: RespHttp | undefined }> = [
+    { falha: false, resp: undefined },
+    { falha: true, resp: { status: 502, corpo: "" } },
+    { falha: true, resp: new Error("ECONNRESET") },
+    { falha: false, resp: { status: 200, corpo: '{"revision":"d5c70e586e24"}' } },
+  ];
+  const relogios: Array<{ falha: boolean; resp: FalhaRelogio[] }> = [
+    { falha: false, resp: [] },
+    { falha: true, resp: ["erro", "ok"] },
+    { falha: true, resp: ["ok", "erro"] },
+    { falha: true, resp: ["erro", "erro"] },
+    { falha: true, resp: ["fuso", "vazio"] },
+  ];
+  const provedores = [null, soVersao, declaracoes, arquivoComChave, cicloEtl];
+
+  it("(a) nenhuma falha de leitura (consulta, rede, HTTP, relógio do banco em cada chamada) dá seguir; (b) todo observar por problema traz alarme em destaque não vazio com o nome", async () => {
+    let total = 0;
+    let seguiu = 0;
+    let observarPorProblema = 0;
+    for (const [im, m] of metricas.entries()) for (const [iw, w] of workers.entries()) for (const [ia, a] of apis.entries()) for (const [ife, fe] of frontends.entries()) for (const [ir, rel] of relogios.entries()) for (const [ip, prov] of provedores.entries()) {
+      const b = relogioComFalhas(new BancoFalso(40), rel.resp);
+      Object.assign(b.respostas, m.resp, w.resp);
+      const r = await executar(opcoes(b, { fetcher: fetcherFalso({ saude: a.resp, revisao: fe.resp }), provedorVersao: prov, agora: MAQUINA_40 }));
+      const rotulo = JSON.stringify([im, iw, ia, ife, ir, ip]);
+      total++;
+
+      // (a) Falha de leitura: nunca seguir (e, no modo padrão, nunca voltar). Só a combinação sem falha, sem alarme e com a declaração completa segue.
+      const houveFalha = m.falha || w.falha || a.falha || fe.falha || rel.falha;
+      expect(r.veredito, rotulo).not.toBe("voltar");
+      if (houveFalha) expect(r.veredito, rotulo).not.toBe("seguir");
+      const podeSeguir = im === 0 && (iw === 0 || workers[iw].naoMedido === true) && ia === 0 && ife === 0 && ir === 0 && prov === declaracoes;
+      if (r.veredito === "seguir") {
+        seguiu++;
+        expect(podeSeguir, rotulo).toBe(true);
+      }
+
+      // (b) Observar por problema (alarme, leitura que falhou ou não verificável com falha de leitura): alarme em destaque não vazio com o nome.
+      const problemas = new Set([
+        ...r.verificacoes.filter((v) => ["alarme", "erro", "nao_verificavel"].includes(v.estado)).map((v) => v.id),
+        ...r.servicos.filter((s) => s.estado === "alarme" || s.estado === "erro" || (s.estado === "nao_verificavel" && s.falhaDeLeitura)).map((s) => s.servico),
+      ]);
+      if (r.veredito === "observar" && problemas.size) {
+        observarPorProblema++;
+        expect(r.alarmes_destacados.length, rotulo).toBeGreaterThan(0);
+        for (const p of problemas) expect(nomeia(r, p), `${rotulo}: ${p}`).toBe(true);
+      }
+    }
+    expect(total).toBe(metricas.length * workers.length * apis.length * frontends.length * relogios.length * provedores.length);
+    // A varredura não é vazia: seguem só as duas combinações toda boas (workers medidos ou indiretos sem atividade declarados por pessoa).
+    expect(seguiu).toBe(2);
+    expect(observarPorProblema).toBeGreaterThan(total / 2);
+  }, 300_000);
+});
