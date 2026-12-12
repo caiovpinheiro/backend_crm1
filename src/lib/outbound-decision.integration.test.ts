@@ -262,10 +262,13 @@ describe.skipIf(!ENABLED)("decisão central de envio — Postgres real", () => {
     });
 
     it("L2: pedido do cliente em execução, criado depois do bloqueio, com mensagem do cliente nas 24 h anteriores", async () => {
-      const c = await contact(ids.orgA);
-      // Um pedido por conversa (o banco tem índice único por conversa e tipo). Mensagem do cliente 12 h atrás em todas.
+      // O banco tem índice único por conversa e tipo, e por contato e canal: cada pedido fica num contato próprio
+      // (o vínculo é consultado com todos eles como "o contato" do destino). Mensagem do cliente 12 h atrás em todos.
+      const all: string[] = [];
       const mk = async (kind: string, status: string, createdAt: Date) => {
         seq += 1;
+        const c = await contact(ids.orgA);
+        all.push(c);
         const cv = await conversation(ids.orgA, c);
         await inbound(ids.orgA, cv, 12);
         return (await db.aIV2ScheduledSend.create({
@@ -278,12 +281,15 @@ describe.skipIf(!ENABLED)("decisão central de envio — Postgres real", () => {
       const regua = await mk("followup", "SENDING", hoursAgo(10));
       const pend = await mk("scheduled", "PENDING", hoursAgo(10));
       // Canal que não casa o L3 (as conversas acima estão no canal 1), para provar que o L2 sozinho vale.
-      const via = (requestId: string) => link(c, { channelId: ids.channel2, requestId });
+      const via = (requestId: string, contactIds = all) =>
+        reader.findOperationalLink({ organizationId: ids.orgA, contactIds, channelId: ids.channel2, optedOutAt: hoursAgo(48), now: NOW, requestId });
       expect(await via(ok)).toBe("L2_pedido_do_cliente");
       expect(await via(before)).toBeNull();
       expect(await via(regua)).toBeNull();
       expect(await via(pend)).toBeNull();
       expect(await via("nao-existe")).toBeNull();
+      // Pedido de outro contato não vale para este.
+      expect(await via(ok, [await contact(ids.orgA)])).toBeNull();
     });
   });
 
