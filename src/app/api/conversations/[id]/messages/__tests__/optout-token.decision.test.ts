@@ -25,7 +25,12 @@ vi.mock("@/lib/api-auth", () => ({
     viaToken: m.viaToken,
     user: { id: "u1", name: "U", email: "u@x", role: "ADMIN", organizationId: "o1", isSuperAdmin: false },
   }),
-  runWithApiUserContext: async (_u: unknown, fn: () => unknown) => fn(),
+  // Como o real: o token abre o escopo `api_external` (proativo por padrão).
+  runWithApiUserContext: async (_u: unknown, fn: () => unknown) => {
+    if (!m.viaToken) return fn();
+    const { withProactiveSendScope } = await import("@/lib/proactive-send-guard");
+    return withProactiveSendScope("api_external", fn as () => Promise<unknown>, "o1");
+  },
 }));
 vi.mock("@/lib/rate-limit", () => ({ withRateLimit: async () => ({ ok: true }) }));
 vi.mock("@/lib/auth-helpers", () => ({ userOrgFilter: () => ({}) }));
@@ -118,6 +123,33 @@ describe("POST /api/conversations/:id/messages — opt-out no envio por token", 
     const res = await POST(req({ content: "oi" }), ctx);
     expect(res.status).toBe(423);
     expect(m.prisma.message.create).not.toHaveBeenCalled();
+  });
+
+  describe("B1c: resposta individual por token (a rota declara a conversa; a decisão confere no banco)", () => {
+    it("token respondendo ao cliente que escreveu há 1 h NESTA conversa ativa do canal: sai, como pessoa e IA", async () => {
+      record();
+      world.inbound(world.conversation({ id: "c1", organizationId: "o1", contactId: "ct1", channelId: "ch1" }).id, { organizationId: "o1", hoursAgo: 1, channelId: "ch1" });
+      expect((await POST(req({ content: "oi" }), ctx)).status).toBe(201);
+    });
+    it("a mensagem do cliente está em OUTRA conversa do mesmo contato: 409", async () => {
+      record();
+      world.conversation({ id: "c1", organizationId: "o1", contactId: "ct1", channelId: "ch1" });
+      world.inbound(world.conversation({ id: "c-outra", organizationId: "o1", contactId: "ct1", channelId: "ch2" }).id, { organizationId: "o1", hoursAgo: 1, channelId: "ch2" });
+      expect((await POST(req({ content: "oi" }), ctx)).status).toBe(409);
+      expect(m.prisma.message.create).not.toHaveBeenCalled();
+    });
+    it("fora da janela (25 h): 409", async () => {
+      record();
+      world.inbound(world.conversation({ id: "c1", organizationId: "o1", contactId: "ct1", channelId: "ch1" }).id, { organizationId: "o1", hoursAgo: 25, channelId: "ch1" });
+      expect((await POST(req({ content: "oi" }), ctx)).status).toBe(409);
+    });
+    it("leitura do contexto falhando: 423, nada criado", async () => {
+      record();
+      world.inbound(world.conversation({ id: "c1", organizationId: "o1", contactId: "ct1", channelId: "ch1" }).id, { organizationId: "o1", hoursAgo: 1, channelId: "ch1" });
+      world.w.fail.add("context");
+      expect((await POST(req({ content: "oi" }), ctx)).status).toBe(423);
+      expect(m.prisma.message.create).not.toHaveBeenCalled();
+    });
   });
 
   it("pessoa na tela sem mensagem recente do cliente: 409 (o envio manual não é exceção geral)", async () => {

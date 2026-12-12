@@ -228,7 +228,7 @@ async function createDealOnlyNote(args: {
 
 function toResponse(kind: MessageKind, dealId: string, result: OutboundResult): NextResponse {
   if (!result.ok) {
-    return NextResponse.json({ message: result.message }, { status: result.status });
+    return NextResponse.json({ message: result.message, ...(result.code ? { code: result.code } : {}) }, { status: result.status });
   }
   return NextResponse.json(
     {

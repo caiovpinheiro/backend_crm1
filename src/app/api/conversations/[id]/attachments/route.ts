@@ -2,6 +2,7 @@ import { recordNoOrgChannel } from "@/lib/outbound-no-channel";
 import { NextResponse } from "next/server";
 
 import { withOrgContext } from "@/lib/auth-helpers";
+import { outboundPrecheckResponse } from "@/lib/outbound-precheck-response";
 import { requireChannelScope } from "@/lib/authz/resource-policy";
 import { getContactChannelSession, getConversationSession } from "@/lib/channel-session";
 import { requireConversationAccessAndLoad } from "@/lib/conversation-access";
@@ -432,6 +433,18 @@ export async function POST(request: Request, context: RouteContext) {
           { message: WEBCHAT_UNSUPPORTED_SEND_MESSAGE, code: "WEBCHAT_UNSUPPORTED" },
           { status: WEBCHAT_UNSUPPORTED_STATUS },
         );
+      }
+
+      // Bloqueio por contato (a MESMA decisão central da última etapa), antes de reabrir ticket,
+      // gravar a bolha ou subir o arquivo: 409 CONTACT_OPTED_OUT; consulta que falha = 423.
+      // Resposta a mensagem do cliente (janela, conversa ativa, mesmo canal) sai; nota não é envio.
+      if (!asNote && conv.contactId) {
+        const gate = await outboundPrecheckResponse({
+          destination: { contactId: conv.contactId, conversationId: conv.id },
+          organizationId: session.user.organizationId,
+          channelId: conv.channelId ?? null,
+        });
+        if (gate) return gate;
       }
 
       // Nota interna não reabre ticket nem passa pelo canal.
