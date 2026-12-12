@@ -79,8 +79,8 @@ export const OPERATIONAL_LINK_PARAMS = {
   openServiceMaxAgeMs: 7 * 24 * 3_600_000,
   /**
    * L3: quantas mensagens do cliente (as mais recentes do prazo, posteriores ao bloqueio) o leitor
-   * examina em memória à procura de uma que NÃO seja pedido de parar. Poucas de propósito: se as
-   * mais recentes forem todas pedidos de parar, não há vínculo (erra para o lado de barrar).
+   * examina em memória à procura da mais recente COM TEXTO LEGÍVEL (mídia e vazio são ignorados).
+   * Poucas de propósito: sem nenhuma legível entre elas, não há vínculo (erra para o lado de barrar).
    */
   openServiceMaxCandidates: 20,
   /** L2: inbound do cliente nas 24 h anteriores à criação do pedido. */
@@ -114,25 +114,64 @@ export function isStopRequestText(text: string | null | undefined): boolean {
 /** Texto que é só marcador de mídia gravado no lugar do conteúdo ("[áudio]", "[imagem]"): nada a ler. */
 const MEDIA_PLACEHOLDER = /^\[[^\]\n]{1,40}\]$/;
 
-/**
- * L3: esta mensagem do cliente (posterior ao bloqueio) é uma mensagem COMUM, isto é, não é pedido de
- * parar? Sem texto legível (vazio, só marcador de mídia, valor que não é texto) ou detector que falha
- * = não conta (não presumir). O conteúdo é só testado em memória: nunca vai para log nem métrica.
- */
-export function isOrdinaryClientMessage(content: unknown, detect: (text: string) => boolean = isStopRequestText): boolean {
-  if (typeof content !== "string") return false;
+/** Texto legível da mensagem do cliente; vazio, só marcador de mídia ou valor que não é texto = null. */
+export function legibleClientText(content: unknown): string | null {
+  if (typeof content !== "string") return null;
   const text = content.trim();
-  if (!text || MEDIA_PLACEHOLDER.test(text)) return false;
+  if (!text || MEDIA_PLACEHOLDER.test(text)) return null;
+  return text;
+}
+
+/**
+ * Termos de parar PRÓPRIOS dos agentes de IA (`autoSend.optOutTerms`) nas configurações dadas (publicada
+ * e rascunho de cada agente). Configuração ausente (null) ou sem a chave = sem termos próprios. Forma
+ * inesperada (não objeto, lista que não é lista) LANÇA: configuração que não se consegue ler não é
+ * "sem termos" (não presumir). Só em memória: o conteúdo dos termos nunca vai para log nem métrica.
+ */
+export function stopTermsOfAgentConfigs(configs: unknown[]): string[] {
+  const out: string[] = [];
+  const asRecord = (v: unknown): Record<string, unknown> | null => {
+    if (v == null) return null;
+    if (typeof v !== "object" || Array.isArray(v)) throw new Error("config_ilegivel");
+    return v as Record<string, unknown>;
+  };
+  for (const cfg of configs) {
+    const auto = asRecord(asRecord(cfg)?.autoSend);
+    const terms = auto?.optOutTerms;
+    if (terms == null) continue;
+    if (!Array.isArray(terms)) throw new Error("config_ilegivel");
+    for (const t of terms) if (typeof t === "string" && t.trim()) out.push(t);
+  }
+  return out;
+}
+
+/**
+ * Pedido de parar para o vínculo L3: termos PADRÃO ou termos próprios de qualquer agente da organização
+ * (união). A lista própria SUBSTITUI a padrão na captura (`isOptOut`), por isso a união é feita aqui.
+ */
+export function isStopRequestWithAgentTerms(text: string, agentTerms: string[]): boolean {
+  return isStopRequestText(text) || (agentTerms.length > 0 && isOptOut(text, agentTerms));
+}
+
+/**
+ * L3 pela manifestação MAIS RECENTE do cliente: `contents` são as mensagens do cliente posteriores ao
+ * bloqueio, dentro do prazo, da MAIS NOVA para a mais antiga. Mensagens sem texto legível são ignoradas;
+ * o vínculo existe só se a mais recente legível NÃO é pedido de parar. Sem nenhuma legível, ou se a
+ * configuração dos agentes não puder ser lida (`loadAgentTerms` lança), ou se o detector falhar = false
+ * (não presumir). A configuração só é lida depois de achar uma mensagem legível. Nada é logado.
+ */
+export async function latestClientMessageOpensService(contents: unknown[], loadAgentTerms: () => Promise<string[]>): Promise<boolean> {
+  let latest: string | null = null;
+  for (const c of contents) {
+    latest = legibleClientText(c);
+    if (latest !== null) break;
+  }
+  if (latest === null) return false;
   try {
-    return !detect(text);
+    return !isStopRequestWithAgentTerms(latest, await loadAgentTerms());
   } catch {
     return false;
   }
-}
-
-/** Alguma das mensagens candidatas é comum (não é pedido de parar)? */
-export function hasOrdinaryClientMessage(contents: unknown[], detect?: (text: string) => boolean): boolean {
-  return contents.some((c) => isOrdinaryClientMessage(c, detect));
 }
 
 function digitsSuffix8(raw: string | null | undefined): string {
@@ -395,12 +434,13 @@ export function createPrismaFactsReader(db: FactsDb): OutboundFactsReader {
           if (inbound) return "L2_pedido_do_cliente";
         }
       }
-      // L3: atendimento aberto pelo cliente: mensagem do cliente ESTRITAMENTE posterior ao bloqueio
-      // (a mensagem que pediu para parar, e as anteriores a ela, não contam) que NÃO seja um novo
-      // pedido de parar, na conversa ativa do canal de saída, no prazo. O registro guarda a hora do
-      // pedido (nunca alterada por um segundo pedido), não o id da mensagem: a exclusão é por horário
-      // estritamente maior e o detector de pedido de parar roda em memória sobre as poucas mensagens
-      // mais recentes. Sem a hora do bloqueio, ou sem texto legível, não há como provar: não vale.
+      // L3: atendimento aberto pelo cliente: vale a manifestação MAIS RECENTE. Entre as mensagens do cliente
+      // ESTRITAMENTE posteriores ao bloqueio (a que pediu para parar, e as anteriores, não contam), na
+      // conversa ativa do canal de saída, no prazo, a mais recente com texto legível não pode ser pedido de
+      // parar (termos padrão OU termos próprios de qualquer agente da organização). O registro guarda a
+      // hora do pedido (nunca alterada por um segundo pedido), não o id da mensagem: a exclusão é por
+      // horário estritamente maior e o detector roda em memória sobre as poucas mensagens mais recentes.
+      // Sem a hora do bloqueio, sem texto legível ou sem conseguir ler a configuração dos agentes: não vale.
       if (!optedOutAt) return null;
       const since = new Date(now.getTime() - OPERATIONAL_LINK_PARAMS.openServiceMaxAgeMs);
       const candidates = await db.message.findMany({
@@ -411,11 +451,18 @@ export function createPrismaFactsReader(db: FactsDb): OutboundFactsReader {
           createdAt: { gte: since, gt: optedOutAt },
           conversation: { is: { organizationId, contactId: { in: contactIds }, status: { not: "RESOLVED" }, ...(channelId ? { channelId } : {}) } },
         },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: OPERATIONAL_LINK_PARAMS.openServiceMaxCandidates,
         select: { content: true },
       });
-      return hasOrdinaryClientMessage(candidates.map((m) => m.content)) ? "L3_atendimento_aberto" : null;
+      const opens = await latestClientMessageOpensService(
+        candidates.map((m) => m.content),
+        async () => {
+          const rows = await db.aIAgentConfig.findMany({ where: { organizationId }, select: { simpleConfig: true, draftConfig: true } });
+          return stopTermsOfAgentConfigs(rows.flatMap((r) => [r.simpleConfig, r.draftConfig]));
+        },
+      );
+      return opens ? "L3_atendimento_aberto" : null;
     },
   };
 }

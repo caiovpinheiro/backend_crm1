@@ -94,9 +94,9 @@ describe("N-A: resposta por outro número (canal de saída diferente do da conve
     const livre = k.world.contact({ id: "ct-livre", phone: "+5531988887777" });
     k.world.conversation({ contactId: livre.id, channelId: "ch-1", waJid: "999@lid" });
     for (const o of ["pessoa", "agent_template", "campaign", "automation"] as const) {
-      k.world.w.reads = { lookup: 0, resolve: 0, context: 0, link: 0 };
+      k.world.w.reads = { lookup: 0, resolve: 0, context: 0, link: 0, agents: 0 };
       expect(await outcome(send("999@lid", o, { text: "Olá" }, OUT)), o).toBe("sai");
-      expect(k.world.w.reads, o).toEqual({ lookup: 1, resolve: 0, context: 0, link: 0 });
+      expect(k.world.w.reads, o).toEqual({ lookup: 1, resolve: 0, context: 0, link: 0, agents: 0 });
     }
   });
 
