@@ -104,30 +104,50 @@ describe.skipIf(!ENABLED)("decisão central de envio — Postgres real", () => {
       }
     });
 
-    it("B2: LID resolve pela conversa (mesma organização e mesmo canal); sem correspondência é INDISPONIVEL, nunca NENHUM", async () => {
+    it("B2/N-A: LID resolve pela conversa da organização (qualquer canal) ou pela conversa do envio; sem correspondência é INDISPONIVEL, nunca NENHUM", async () => {
       const lid = `${sfx}1@lid`;
       const c = await contact(ids.orgA);
       await optOut(ids.orgA, c);
-      // Sem nenhuma conversa com o JID: INDISPONIVEL (com ou sem canal), nunca NENHUM.
-      expect(await reader.lookupOptOuts({ organizationId: ids.orgA, destination: { jid: lid, phones: [] }, channelId: ids.channel })).toMatchObject({ state: "INDISPONIVEL", cause: "jid_nao_resolvido" });
+      const dest = { jid: lid, phones: [] };
+      // Sem nenhuma conversa com o JID: INDISPONIVEL, nunca NENHUM.
+      expect(await reader.lookupOptOuts({ organizationId: ids.orgA, destination: dest })).toMatchObject({ state: "INDISPONIVEL", cause: "jid_nao_resolvido" });
+      // Conversa do JID em QUALQUER canal da organização identifica o contato (a resposta pode sair por outro número).
       await conversation(ids.orgA, c, { waJid: lid, channelId: ids.channel2 });
-      // Conversa do mesmo JID em OUTRO canal: não vale.
-      expect((await reader.lookupOptOuts({ organizationId: ids.orgA, destination: { jid: lid, phones: [] }, channelId: ids.channel })).state).toBe("INDISPONIVEL");
-      await conversation(ids.orgA, c, { waJid: lid, channelId: ids.channel });
-      const hit = await reader.lookupOptOuts({ organizationId: ids.orgA, destination: { jid: lid, phones: [] }, channelId: ids.channel });
-      expect(hit).toMatchObject({ state: "ATIVO" });
-      expect(await reader.resolveContactIds({ organizationId: ids.orgA, destination: { jid: lid, phones: [] }, seed: [], channelId: ids.channel })).toContain(c);
-      // Sem canal conhecido: não há como provar o mesmo canal.
-      expect((await reader.lookupOptOuts({ organizationId: ids.orgA, destination: { jid: lid, phones: [] } })).state).toBe("INDISPONIVEL");
+      expect(await reader.lookupOptOuts({ organizationId: ids.orgA, destination: dest })).toMatchObject({ state: "ATIVO" });
+      expect(await reader.resolveContactIds({ organizationId: ids.orgA, destination: dest, seed: [] })).toContain(c);
       // Outra organização com o mesmo JID não casa.
-      expect((await reader.lookupOptOuts({ organizationId: ids.orgB, destination: { jid: lid, phones: [] }, channelId: ids.channel })).state).toBe("INDISPONIVEL");
+      expect((await reader.lookupOptOuts({ organizationId: ids.orgB, destination: dest })).state).toBe("INDISPONIVEL");
       // Contato SEM bloqueio resolvido pelo LID: ausência comprovada.
       const livre = await contact(ids.orgA);
       const lid2 = `${sfx}2@lid`;
       await conversation(ids.orgA, livre, { waJid: lid2, channelId: ids.channel });
-      expect((await reader.lookupOptOuts({ organizationId: ids.orgA, destination: { jid: lid2, phones: [] }, channelId: ids.channel })).state).toBe("NENHUM");
+      expect((await reader.lookupOptOuts({ organizationId: ids.orgA, destination: { jid: lid2, phones: [] } })).state).toBe("NENHUM");
       // Domínio de JID desconhecido sem correspondência: INDISPONIVEL; telefone do JID resolve normalmente.
-      expect((await reader.lookupOptOuts({ organizationId: ids.orgA, destination: { jid: `${sfx}@newsletter`, phones: [] }, channelId: ids.channel })).state).toBe("INDISPONIVEL");
+      expect((await reader.lookupOptOuts({ organizationId: ids.orgA, destination: { jid: `${sfx}@newsletter`, phones: [] } })).state).toBe("INDISPONIVEL");
+    });
+
+    it("N-A: conversationId do envio identifica o contato (mesma organização), mesmo sem o LID gravado; de outra organização não", async () => {
+      const c = await contact(ids.orgA);
+      await optOut(ids.orgA, c);
+      const cv = await conversation(ids.orgA, c);
+      const lid = `${sfx}3@lid`;
+      expect(await reader.lookupOptOuts({ organizationId: ids.orgA, destination: { jid: lid, phones: [], conversationId: cv } })).toMatchObject({ state: "ATIVO" });
+      expect(await reader.resolveContactIds({ organizationId: ids.orgA, destination: { jid: lid, phones: [], conversationId: cv }, seed: [] })).toContain(c);
+      expect(await reader.lookupOptOuts({ organizationId: ids.orgB, destination: { jid: lid, phones: [], conversationId: cv } })).toMatchObject({ state: "INDISPONIVEL", cause: "jid_nao_resolvido" });
+      expect(await reader.lookupOptOuts({ organizationId: ids.orgA, destination: { jid: lid, phones: [], conversationId: "nao-existe" } })).toMatchObject({ state: "INDISPONIVEL" });
+    });
+
+    it("N-A: LID que casa com dois contatos, um bloqueado: ATIVO com o bloqueado nos hits", async () => {
+      const lid = `${sfx}4@lid`;
+      const livre = await contact(ids.orgA);
+      const bloq = await contact(ids.orgA);
+      await optOut(ids.orgA, bloq);
+      await conversation(ids.orgA, livre, { waJid: lid });
+      await conversation(ids.orgA, bloq, { waJid: lid, channelId: ids.channel2 });
+      const r = await reader.lookupOptOuts({ organizationId: ids.orgA, destination: { jid: lid, phones: [] } });
+      expect(r).toMatchObject({ state: "ATIVO" });
+      expect(r.state === "ATIVO" && r.hits.map((h) => h.contactId)).toEqual([bloq]);
+      expect([...(await reader.resolveContactIds({ organizationId: ids.orgA, destination: { jid: lid, phones: [] }, seed: [] }))].sort()).toEqual([livre, bloq].sort());
     });
 
     it("só o contactId conhecido: caminho indexado, sem juntar contatos", async () => {
@@ -341,6 +361,54 @@ describe.skipIf(!ENABLED)("decisão central de envio — Postgres real", () => {
       await expect(send()).rejects.toMatchObject({ reason: "contact_opted_out" });
       await inbound(ids.orgA, await conversation(ids.orgA, c), 0.5, { createdAt: new Date() });
       await expect(send()).resolves.toBeUndefined();
+    });
+  });
+
+  describe("N-A: resposta pelo Baileys por outro número (canal de saída trocado), LID da conversa de origem", () => {
+    const send = (destination: { jid: string; phones: string[]; conversationId?: string | null }, over: Record<string, unknown> = {}) =>
+      decision.decideOutbound({ point: "baileys", destination, content: { kind: "livre" }, organizationId: ids.orgA, channelId: ids.channel2, now: NOW, ...over } as never, { reader });
+
+    it("contato SEM registro: passa sem bloqueio (como em main)", async () => {
+      const lid = `${sfx}5@lid`;
+      const livre = await contact(ids.orgA);
+      const cv = await conversation(ids.orgA, livre, { waJid: lid, channelId: ids.channel });
+      expect(await send({ jid: lid, phones: [] })).toMatchObject({ verdict: "pass", reason: "sem_bloqueio" });
+      expect(await send({ jid: lid, phones: [], conversationId: cv })).toMatchObject({ verdict: "pass", reason: "sem_bloqueio" });
+      expect(await send({ jid: lid, phones: [] }, { scope: { origin: "campaign", organizationId: ids.orgA } })).toMatchObject({ verdict: "pass", reason: "sem_bloqueio" });
+    });
+
+    it("contato bloqueado: sem contexto no canal de saída barra; com mensagem do cliente no canal de saída, passa como resposta; proativo continua barrado", async () => {
+      const lid = `${sfx}6@lid`;
+      const bloq = await contact(ids.orgA);
+      await optOut(ids.orgA, bloq);
+      const origem = await conversation(ids.orgA, bloq, { waJid: lid, channelId: ids.channel });
+      await inbound(ids.orgA, origem, 1, { channelId: ids.channel });
+      expect(await send({ jid: lid, phones: [], conversationId: origem })).toMatchObject({ verdict: "block", reason: "contact_opted_out" });
+      expect(await send({ jid: lid, phones: [] })).toMatchObject({ verdict: "block" });
+      const viaSaida = await conversation(ids.orgA, bloq, { channelId: ids.channel2 });
+      await inbound(ids.orgA, viaSaida, 1, { channelId: ids.channel2 });
+      expect(await send({ jid: lid, phones: [], conversationId: origem })).toMatchObject({ verdict: "pass", klass: "RESPOSTA" });
+      expect(await send({ jid: lid, phones: [] }, { scope: { origin: "campaign", organizationId: ids.orgA } })).toMatchObject({ verdict: "block" });
+    });
+
+    it("LID de outra organização: não resolve, retém (inclusive com o conversationId dela)", async () => {
+      const lid = `${sfx}7@lid`;
+      const o2 = await contact(ids.orgB);
+      const cvB = await conversation(ids.orgB, o2, { waJid: lid, channelId: null });
+      expect(await send({ jid: lid, phones: [] })).toMatchObject({ verdict: "hold", reason: "read_failed" });
+      expect(await send({ jid: lid, phones: [], conversationId: cvB })).toMatchObject({ verdict: "hold", reason: "read_failed" });
+    });
+
+    it("LID que casa com dois contatos, um bloqueado: barra o proativo e a resposta sem contexto", async () => {
+      const lid = `${sfx}8@lid`;
+      const livre = await contact(ids.orgA);
+      const bloq = await contact(ids.orgA);
+      await optOut(ids.orgA, bloq);
+      await conversation(ids.orgA, livre, { waJid: lid });
+      await conversation(ids.orgA, bloq, { waJid: lid });
+      expect(await send({ jid: lid, phones: [] }, { scope: { origin: "campaign", organizationId: ids.orgA } })).toMatchObject({ verdict: "block" });
+      expect(await send({ jid: lid, phones: [] }, { scope: { origin: "automation", organizationId: ids.orgA } })).toMatchObject({ verdict: "block" });
+      expect(await send({ jid: lid, phones: [] })).toMatchObject({ verdict: "block" });
     });
   });
 });

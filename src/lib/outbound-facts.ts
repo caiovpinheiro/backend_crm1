@@ -28,7 +28,10 @@ export type OutboundDestination = {
   jid?: string | null;
   /** Visitante do webchat (= WebchatSession.id). */
   visitorId?: string | null;
-  /** Conversa do destino quando o ponto só a conhece (webchat). */
+  /**
+   * Conversa do próprio envio, quando o ponto a conhece (job do Baileys). Só serve para IDENTIFICAR o
+   * contato de um LID; o contexto de resposta continua preso ao canal de saída.
+   */
   conversationId?: string | null;
 };
 
@@ -80,12 +83,13 @@ export const OPERATIONAL_LINK_PARAMS = {
 export interface OutboundFactsReader {
   /**
    * Nunca lança: erro = INDISPONIVEL. Identificador que o leitor não sabe resolver (JID LID sem
-   * conversa correspondente, domínio de JID desconhecido) também é INDISPONIVEL, nunca NENHUM.
-   * `channelId`: canal de saída (a conversa que mapeia o LID tem de ser a do mesmo canal).
+   * conversa correspondente na organização, domínio de JID desconhecido) também é INDISPONIVEL,
+   * nunca NENHUM. O LID identifica o contato pela conversa do envio (`destination.conversationId`)
+   * ou por qualquer conversa da MESMA organização com aquele `waJid` (qualquer canal).
    */
-  lookupOptOuts(q: { organizationId: string; destination: OutboundDestination; channelId?: string | null }): Promise<OptOutLookup>;
+  lookupOptOuts(q: { organizationId: string; destination: OutboundDestination }): Promise<OptOutLookup>;
   /** Contatos da organização que o destino resolve (inclui duplicados). Lança se a leitura falhar. */
-  resolveContactIds(q: { organizationId: string; destination: OutboundDestination; seed: string[]; channelId?: string | null }): Promise<string[]>;
+  resolveContactIds(q: { organizationId: string; destination: OutboundDestination; seed: string[] }): Promise<string[]>;
   /** Existe inbound do cliente que torna o envio uma resposta? Lança se a leitura falhar. */
   hasReplyContext(q: ReplyContextQuery): Promise<boolean>;
   /** Vínculo estruturado e existente com uma necessidade real do cliente. Lança se a leitura falhar. */
@@ -130,6 +134,7 @@ function sinks(destination: OutboundDestination) {
     psid: clean(destination.psid),
     jid: clean(destination.jid),
     visitorId: clean(destination.visitorId),
+    conversationId: clean(destination.conversationId),
   };
 }
 
@@ -140,20 +145,22 @@ function jidNeedsMapping(s: ReturnType<typeof sinks>): boolean {
 }
 
 /**
- * Contatos de um JID que não é telefone. LID: a conversa que guarda o JID (`conversations.waJid`),
- * da MESMA organização e do MESMO canal. Qualquer JID: o contato que o guarda em `whatsappJid`.
- * Vazio = não resolvido.
+ * Contatos de um JID que não é telefone, para IDENTIFICAR quem é o destinatário (nunca para provar
+ * contexto de resposta, que continua preso ao canal de saída). LID: o contato da conversa do próprio
+ * envio (`conversationId`, da mesma organização) E o de qualquer conversa da MESMA organização que
+ * guarde o JID em `conversations.waJid`, de qualquer canal (o canal de saída pode ter sido trocado e
+ * o LID é o do canal de origem). Mais de um contato casando: todos entram (basta um com bloqueio
+ * ativo). Qualquer JID: também o contato que o guarda em `whatsappJid`. Outra organização nunca
+ * entra. Vazio = não resolvido.
  */
-async function resolveJidContacts(db: FactsDb, organizationId: string, jid: string, channelId: string | null | undefined): Promise<string[]> {
+async function resolveJidContacts(db: FactsDb, organizationId: string, jid: string, conversationId: string): Promise<string[]> {
   const ids = new Set<string>();
-  if (channelId) {
-    const convs = await db.conversation.findMany({
-      where: { organizationId, channelId, waJid: jid },
-      select: { contactId: true },
-      take: 50,
-    });
-    for (const c of convs) ids.add(c.contactId);
+  if (conversationId) {
+    const own = await db.conversation.findFirst({ where: { id: conversationId, organizationId }, select: { contactId: true } });
+    if (own) ids.add(own.contactId);
   }
+  const convs = await db.conversation.findMany({ where: { organizationId, waJid: jid }, select: { contactId: true }, take: 50 });
+  for (const c of convs) ids.add(c.contactId);
   const contacts = await db.contact.findMany({ where: { organizationId, whatsappJid: jid }, select: { id: true }, take: 50 });
   for (const c of contacts) ids.add(c.id);
   return [...ids];
@@ -190,7 +197,7 @@ type FactsDb = typeof prismaBase;
 /** Leitura real sobre o banco `db`. Os testes de integração a apontam para schemas quebrados de propósito. */
 export function createPrismaFactsReader(db: FactsDb): OutboundFactsReader {
   return {
-    async lookupOptOuts({ organizationId, destination, channelId }) {
+    async lookupOptOuts({ organizationId, destination }) {
       try {
         const s = sinks(destination);
         if (onlyContactId(s)) {
@@ -204,8 +211,8 @@ export function createPrismaFactsReader(db: FactsDb): OutboundFactsReader {
           // Sem nenhum identificador do destino: não há como comprovar ausência.
           return { state: "INDISPONIVEL", cause: "sem_identificador" };
         }
-        // JID que só se resolve por mapeamento (LID): o contato vem da conversa do mesmo canal.
-        const mapped = jidNeedsMapping(s) ? await resolveJidContacts(db, organizationId, s.jid, channelId) : [];
+        // JID que só se resolve por mapeamento (LID): o contato vem da conversa do envio ou da organização.
+        const mapped = jidNeedsMapping(s) ? await resolveJidContacts(db, organizationId, s.jid, s.conversationId) : [];
         const unresolvedJid = jidNeedsMapping(s) && mapped.length === 0;
         // Parte de `contact_proactive_optouts` (índice org+active, tabela pequena) e
         // junta o contato pela chave primária: o custo não cresce com a base de contatos.
@@ -253,7 +260,7 @@ export function createPrismaFactsReader(db: FactsDb): OutboundFactsReader {
       }
     },
   
-    async resolveContactIds({ organizationId, destination, seed, channelId }) {
+    async resolveContactIds({ organizationId, destination, seed }) {
       const s = sinks(destination);
       const variants = [...new Set(s.phones.flatMap((p) => phoneMatchVariants(p)))];
       const or: Array<Record<string, unknown>> = [];
@@ -265,7 +272,7 @@ export function createPrismaFactsReader(db: FactsDb): OutboundFactsReader {
       if (s.visitorId) or.push({ webchatVisitorId: s.visitorId });
       const ids = new Set(seed);
       if (s.contactId) ids.add(s.contactId);
-      if (jidNeedsMapping(s)) for (const id of await resolveJidContacts(db, organizationId, s.jid, channelId)) ids.add(id);
+      if (jidNeedsMapping(s)) for (const id of await resolveJidContacts(db, organizationId, s.jid, s.conversationId)) ids.add(id);
       if (or.length) {
         const rows = await db.contact.findMany({ where: { organizationId, OR: or as never }, select: { id: true }, take: 50 });
         for (const r of rows) ids.add(r.id);

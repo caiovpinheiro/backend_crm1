@@ -60,10 +60,17 @@ export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")
     if (w.fail.has(k)) throw Object.assign(new Error(`falha injetada: ${k}`), { code: "P2021" });
   };
   const hoursAgo = (h: number) => new Date(w.now.getTime() - h * 3_600_000);
-  /** Espelha o leitor real: LID/JID desconhecido resolve pela conversa do mesmo canal ou por contacts.whatsappJid. */
-  const jidContacts = (organizationId: string, jid: string, channelId: string | null | undefined): string[] => {
+  /**
+   * Espelha o leitor real: LID/JID desconhecido resolve pela conversa do envio (mesma organização), por
+   * qualquer conversa da MESMA organização com aquele waJid (qualquer canal) ou por contacts.whatsappJid.
+   */
+  const jidContacts = (organizationId: string, jid: string, conversationId: string | null | undefined): string[] => {
     const ids = new Set<string>();
-    if (channelId) for (const c of w.conversations) if (c.organizationId === organizationId && c.channelId === channelId && c.waJid === jid) ids.add(c.contactId);
+    if (conversationId) {
+      const own = w.conversations.find((c) => c.id === conversationId && c.organizationId === organizationId);
+      if (own) ids.add(own.contactId);
+    }
+    for (const c of w.conversations) if (c.organizationId === organizationId && c.waJid === jid) ids.add(c.contactId);
     for (const c of w.contacts) if (c.organizationId === organizationId && c.jid === jid) ids.add(c.id);
     return [...ids];
   };
@@ -73,7 +80,7 @@ export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")
   };
 
   const reader: OutboundFactsReader = {
-    async lookupOptOuts({ organizationId, destination, channelId }): Promise<OptOutLookup> {
+    async lookupOptOuts({ organizationId, destination }): Promise<OptOutLookup> {
       w.reads.lookup++;
       if (w.fail.has("lookup")) return { state: "INDISPONIVEL", cause: "P2021" };
       const d = destination;
@@ -81,7 +88,7 @@ export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")
       const emails = (d.emails ?? []).filter(Boolean).map((e) => String(e).toLowerCase());
       const noId = !d.contactId && !phones.some((p) => p.replace(/\D/g, "").length >= 8) && !emails.length && !d.bsuid && !d.psid && !d.jid && !d.visitorId;
       if (noId) return { state: "INDISPONIVEL", cause: "sem_identificador" };
-      const mapped = needsMapping(d.jid) ? jidContacts(organizationId, d.jid!, channelId) : [];
+      const mapped = needsMapping(d.jid) ? jidContacts(organizationId, d.jid!, d.conversationId) : [];
       const hits = w.optouts
         .filter((o) => o.organizationId === organizationId && o.active)
         .filter((o) => {
@@ -102,7 +109,7 @@ export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")
       return { state: "NENHUM" };
     },
 
-    async resolveContactIds({ organizationId, destination, seed, channelId }) {
+    async resolveContactIds({ organizationId, destination, seed }) {
       w.reads.resolve++;
       boom("resolve");
       const d: OutboundDestination = destination;
@@ -110,7 +117,7 @@ export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")
       const emails = (d.emails ?? []).filter(Boolean).map((e) => String(e).toLowerCase());
       const ids = new Set(seed);
       if (d.contactId) ids.add(d.contactId);
-      if (needsMapping(d.jid)) for (const id of jidContacts(organizationId, d.jid!, channelId)) ids.add(id);
+      if (needsMapping(d.jid)) for (const id of jidContacts(organizationId, d.jid!, d.conversationId)) ids.add(id);
       for (const c of w.contacts.filter((x) => x.organizationId === organizationId)) {
         if (c.phone && variants.has(c.phone)) ids.add(c.id);
         if (c.email && emails.includes(c.email.toLowerCase())) ids.add(c.id);

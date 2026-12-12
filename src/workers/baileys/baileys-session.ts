@@ -717,7 +717,11 @@ export class BaileysSession {
     jid: string,
     content: AnyMessageContent,
     /** Mensagem citada (resposta), como no WhatsApp. */
-    opts?: { quoted?: WAMessage },
+    opts?: {
+      quoted?: WAMessage;
+      /** Conversa do próprio envio (do job): só identifica o contato de um LID na decisão de bloqueio. */
+      conversationId?: string | null;
+    },
   ): Promise<WAMessage | undefined> {
     if (!this.socket) throw new Error("Socket não conectado");
     if (!this.socket.user) {
@@ -751,7 +755,7 @@ export class BaileysSession {
     const outbound = describeBaileysSend(dest, content);
     await assertOutboundAllowed({
       point: "baileys",
-      destination: outbound.destination,
+      destination: { ...outbound.destination, conversationId: opts?.conversationId ?? null },
       content: outbound.content,
       nonContact: outbound.nonContact,
       organizationId: this.organizationId,
