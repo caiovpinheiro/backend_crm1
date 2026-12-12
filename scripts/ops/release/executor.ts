@@ -268,9 +268,7 @@ async function lerServicos(o: OpcoesExecucao): Promise<ItemServico[]> {
   const ctxData = { agoraBanco, margemMin: o.margemRelogioMin ?? MARGEM_RELOGIO_MIN_PADRAO };
   const segundosDesdeLimite = limiteBoot && agoraBanco ? (agoraBanco.getTime() - limiteBoot.getTime()) / 1000 : null;
   const workers = await verificarWorkers(o.banco, { segundosDesdeLimite });
-  // A ferramenta alcançou o banco quando nenhuma consulta de sinal falhou por outro motivo que não permissão (permissão negada é resposta do banco).
-  const bancoAlcancado = agoraBanco !== null && !workers.some((w) => w.estado === "erro");
-  servicos.push(...(await verificarHttp(o.fetcher, { urlApi: o.urlApi ?? URL_API_PADRAO, urlFrontend: o.urlFrontend ?? URL_FRONTEND_PADRAO, shaFrontend: o.shaFrontend, bancoAlcancado })));
+  servicos.push(...(await verificarHttp(o.fetcher, { urlApi: o.urlApi ?? URL_API_PADRAO, urlFrontend: o.urlFrontend ?? URL_FRONTEND_PADRAO, shaFrontend: o.shaFrontend })));
   servicos.push(...workers);
   servicos.push(...(await verificarVersoes(o.provedorVersao, o.sha, limiteBoot, ctxData)));
   const ciclosNaLinhaDeBase = new Set((o.baseline?.servicos ?? []).filter((b) => b.cicloDeclarado).map((b) => b.servico));

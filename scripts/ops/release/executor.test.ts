@@ -1459,7 +1459,7 @@ describe("regra geral da política (varredura de combinações)", () => {
     ];
     const apis = [undefined, { status: 503, corpo: "" }, new Error("aborted"), { status: 503, corpo: '{"status":"degraded"}' }, { status: 503, corpo: '{"status":"draining"}' }, { status: 503, corpo: JSON.stringify({ status: "degraded", db: { ok: true }, redis: { ok: false } }) }];
     const frontends = [undefined, { status: 200, corpo: '{"revision":"d5c70e586e24"}' }, new Error("ECONNRESET")];
-    const provedores = [null, soVersao, declaracoes, declarar_ruim("abcf6a0"), declarar_ruim("latest"), cicloAntigo, cicloSemData, cicloFrontend, bootIlegivel, shaSemData, bootFuturo, bootSemFuso, cicloFuturo, cicloSemFuso];
+    const provedores = [null, soVersao, declaracoes, declarar_ruim("abcf6a0"), declarar_ruim("latest"), ciclo, shaErrado, cicloAntigo, cicloSemData, cicloFrontend, bootIlegivel, shaSemData, bootFuturo, bootSemFuso, cicloFuturo, cicloSemFuso];
     let n = 0;
     let seguiu = 0;
     for (const [im, m] of metricas.entries()) for (const [iw, w] of workers.entries()) for (const [ia, api] of apis.entries()) for (const [ife, fe] of frontends.entries()) for (const [ip, prov] of provedores.entries()) {
@@ -1714,15 +1714,18 @@ describe("terceira reconferência: /api/health degraded e draining", () => {
     expect(r.alarmes_destacados).toContain(ALARME_DEGRADADA);
   });
 
-  it("degraded por BANCO e a ferramenta alcança o banco na mesma leitura: falha técnica; voltar só com a segunda leitura repetindo", async () => {
-    const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: detalhe(false, true) }) }));
-    expect(api(r)).toMatchObject({ estado: "alarme", tecnica: true, dominio: "saude" });
-    expect(r.veredito).toBe("voltar");
-    expect(r.confirmacao!.confirmadas[0]).toMatchObject({ servico: "api", dominio: "saude" });
-    // Primeira leitura com banco ruim, segunda saudável: não confirma.
-    const nao = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: [detalhe(false, true), { status: 200, corpo: '{"status":"ok"}' }] }) }));
+  it("quinta conferência: degraded por BANCO apenas (detalhe identifica o banco) com a ferramenta alcançando o banco: alarme em destaque, nunca voltar, em qualquer modo", async () => {
+    for (const modo of ["pos-30min", "pos-24h", "pos-rollback"] as const) {
+      const r = await executar(opcoes(new BancoFalso(40), { modo, fetcher: fetcherFalso({ saude: SAUDE_BANCO }) }));
+      expect(r.veredito, modo).toBe("observar");
+      expect(api(r), modo).toMatchObject({ estado: "alarme", dominio: "saude" });
+      expect(api(r).detalhe, modo).toContain("sem atribuição inequívoca à publicação");
+      expect(r.alarmes_destacados, modo).toContain(ALARME_DEGRADADA);
+      expect(paraMarkdown(r), modo).toContain("**ALARME: API degradada");
+    }
+    // Primeira leitura com banco ruim e depois saudável: continua sendo só o que a leitura mostrou (não há mais segunda leitura).
+    const nao = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: [SAUDE_BANCO, { status: 200, corpo: '{"status":"ok"}' }] }) }));
     expect(nao.veredito).toBe("observar");
-    expect(nao.confirmacao!.confirmadas).toEqual([]);
   });
 
   it("degraded por banco, mas a ferramenta TAMBÉM não alcança o banco (consulta com erro na mesma leitura): é o banco, não a aplicação; nunca voltar", async () => {

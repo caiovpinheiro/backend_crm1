@@ -123,7 +123,7 @@ async function obter(fetcher: Fetcher, url: string, timeoutMs = 10_000): Promise
 
 export async function verificarHttp(
   fetcher: Fetcher,
-  opts: { urlApi: string; urlFrontend: string; shaFrontend: string | null; bancoAlcancado?: boolean },
+  opts: { urlApi: string; urlFrontend: string; shaFrontend: string | null },
 ): Promise<ItemServico[]> {
   const itens: ItemServico[] = [];
 
@@ -134,8 +134,8 @@ export async function verificarHttp(
   // nunca SEGUIR (a API não pôde ser lida), e sai o alarme destacado ALARME_API_NAO_RESPONDEU.
   // - "draining" é parada graciosa: alarme em destaque, NUNCA falha técnica.
   // - "degraded" vem de SELECT 1 no banco ou PING no Redis, ambos com limite de 2 s e gerenciados fora da aplicação (src/lib/health-check.ts).
-  //   Só é falha técnica quando o detalhe identifica o BANCO (e só ele) E a própria ferramenta alcançou o banco na MESMA leitura
-  //   (então o problema é da aplicação). Redis, banco e Redis juntos, ou sem causa identificada: alarme em destaque, nunca voltar.
+  //   NUNCA é falha técnica de publicação, qualquer que seja a causa que o detalhe identifique: banco e Redis em manutenção ou fora do ar
+  //   derrubam a API sem culpa da publicação, e a ferramenta não tem como atribuir a queda a ela. Sempre alarme em destaque.
   const falhaApi = (detalhe: string): ItemServico => ({ servico: "api", verificacao: "GET /api/health", estado: "nao_verificavel", dominio: "saude", falhaDeLeitura: true, alarmeDestacado: ALARME_API_NAO_RESPONDEU, detalhe: `falha de monitoramento: ${detalhe}` });
   try {
     const r = await obter(fetcher, `${opts.urlApi}/api/health`);
@@ -156,12 +156,8 @@ export async function verificarHttp(
       itens.push({ servico: "api", verificacao: "GET /api/health", estado: "alarme", dominio: "saude", alarmeDestacado: ALARME_API_DRENANDO, detalhe: `HTTP ${r.status}, status=draining (parada graciosa: alarme para uma pessoa avaliar, não é falha técnica de publicação)` });
     } else if (status === "degraded" && (r.status === 200 || r.status === 503)) {
       const soBanco = dependencias.db === false && dependencias.redis === true;
-      if (soBanco && opts.bancoAlcancado === true) {
-        itens.push({ servico: "api", verificacao: "GET /api/health", estado: "alarme", dominio: "saude", tecnica: true, detalhe: `HTTP ${r.status}, status=degraded por BANCO, e as consultas da ferramenta ao banco responderam normalmente na mesma leitura (problema da aplicação)` });
-      } else {
-        const causa = dependencias.db === false && dependencias.redis === false ? "banco e Redis" : dependencias.redis === false ? "Redis" : soBanco ? "banco, mas a ferramenta também não alcançou o banco na mesma leitura" : "causa não identificada (a resposta pública não diz qual dependência falhou)";
-        itens.push({ servico: "api", verificacao: "GET /api/health", estado: "alarme", dominio: "saude", alarmeDestacado: ALARME_API_DEGRADADA, detalhe: `HTTP ${r.status}, status=degraded; ${causa}: dependência externa, alarme para uma pessoa avaliar, não é falha técnica de publicação` });
-      }
+      const causa = dependencias.db === false && dependencias.redis === false ? "banco e Redis" : dependencias.redis === false ? "Redis" : soBanco ? "banco" : "causa não identificada (a resposta pública não diz qual dependência falhou)";
+      itens.push({ servico: "api", verificacao: "GET /api/health", estado: "alarme", dominio: "saude", alarmeDestacado: ALARME_API_DEGRADADA, detalhe: `HTTP ${r.status}, status=degraded; ${causa}: dependência gerenciada fora da aplicação, sem atribuição inequívoca à publicação; alarme para uma pessoa avaliar` });
     } else {
       itens.push(falhaApi(`HTTP ${r.status}, status=${reconhecido ? `${status} (HTTP inesperado)` : status ? "desconhecido" : "ilegível"}`));
     }
