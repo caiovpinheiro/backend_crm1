@@ -14859,6 +14859,7 @@
     "src/lib/outbound-adversarial/escopo.decision.test.ts",
     "src/lib/outbound-adversarial/vinculo.decision.test.ts",
     "src/lib/outbound-decision.decision.test.ts",
+    "src/lib/outbound-decision.integration.test.ts",
     "src/lib/outbound-guard.test.ts",
     "src/lib/proactive-send-coverage.test.ts",
     "src/lib/proactive-send-optout.decision.test.ts",
@@ -15340,13 +15341,17 @@
     "decisao"
    ],
    "testes": [
+    "src/lib/outbound-adversarial/vinculo.decision.test.ts",
+    "src/lib/outbound-decision.integration.test.ts",
+    "src/lib/outbound-facts.l3.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/closure.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
-    "src/services/ai-v2/__tests__/llm.test.ts"
+    "src/services/ai-v2/__tests__/llm.test.ts",
+    "src/test-setup/outbound-world.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -15354,7 +15359,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-executors.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/outbound-adversarial/vinculo.decision.test.ts, src/lib/outbound-decision.integration.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -15717,6 +15722,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/lib/outbound-facts.ts",
     "src/services/ai-v2/agenda-worker.ts",
     "src/services/ai-v2/closure.ts",
     "src/services/ai-v2/engine.ts",
@@ -15726,8 +15732,12 @@
     "decisao"
    ],
    "testes": [
+    "src/lib/outbound-adversarial/vinculo.decision.test.ts",
+    "src/lib/outbound-decision.integration.test.ts",
+    "src/lib/outbound-facts.l3.test.ts",
     "src/services/ai-v2/__tests__/closure.test.ts",
-    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts"
+    "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
+    "src/test-setup/outbound-world.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -15735,11 +15745,11 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/closure.test.ts, src/services/ai-v2/__tests__/inactivity-opt-out.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/outbound-adversarial/vinculo.decision.test.ts, src/lib/outbound-decision.integration.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/closure.ts, src/services/ai-v2/engine.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/lib/outbound-facts.ts, src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/closure.ts). Estático: o ramo exato não é provado."
    }
   },
   {
