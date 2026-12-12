@@ -1061,7 +1061,7 @@ describe("processV2Turn", () => {
     });
     const setup = (state: Record<string, unknown>, orgId = "org-1") => {
       mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: baseConfig(), active: true });
-      mocks.prismaConversationFindUnique.mockResolvedValue({ contactId: "contact-1", organizationId: orgId });
+      mocks.prismaConversationFindUnique.mockResolvedValue({ assignedToId: "user-1", contactId: "contact-1", organizationId: orgId });
       mocks.getState.mockResolvedValue(state);
     };
     const turn = async (text = "Pronto, o boleto foi resolvido. Agora quero falar da pós") => {
