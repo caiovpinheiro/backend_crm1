@@ -8,7 +8,7 @@
 
 import { expect } from "vitest";
 
-import { achado, caso, pulado, rodar } from "./ctx";
+import { achado, caso, casoDaCorrecao426, pulado, rodar } from "./ctx";
 import { baseConfig, caseOf, DEPTO, enviados, estadoColetado, hooks, tiposExecutados, turno, type Executado } from "./support";
 
 const depoisDe = (r: Executado, marca: string) => {
@@ -115,7 +115,8 @@ export function casosAcoes(): void {
     expect(depoisDe(r, "pessoa-assumiu").filter((e) => e.startsWith("acao:")), "ações executadas depois da troca de responsável").toEqual([]);
   });
 
-  achado("ACT-07/encerramento", "D2", "conversa encerrada depois que a pessoa assumiu", async (alcancou) => {
+  // D2 corrigido pelo #426 (`ownership-gate.ts`): `it.fails` sem a correção, `it` com ela (detecção estática, ver `casoDaCorrecao426`).
+  casoDaCorrecao426("ACT-07/encerramento", "D2", "conversa encerrada depois que a pessoa assumiu", "conversa não é encerrada depois que a pessoa assumiu", async (alcancou) => {
     hooks.takeoverAfterPrincipal = true;
     const [r] = await rodar(caseOf({
       id: "sac-407-act-07-encerramento",
@@ -136,7 +137,8 @@ export function casosAcoes(): void {
     const [r] = await rodar(takeover("sac-407-act-07-envio", [{ type: "add_tag", tag: "interessado" }]));
     expect(r.record.error).toBeNull();
     expect(r.probe.events).toContain("pessoa-assumiu");
-    expect(r.probe.sendAttempts.length, "o motor tentou enviar").toBeGreaterThan(0);
+    // Com a conferência de posse do #426 (`ownership-gate.ts`) o motor nem tenta enviar: zero tentativas é válido.
+    // Se tentar, a recusa tem de ser a da troca de responsável e nada conta como enviado.
     expect(r.probe.sends).toEqual([]);
     expect(r.probe.sendAttempts.every((a) => !a.sent && a.reason === "assignee_changed")).toBe(true);
   });

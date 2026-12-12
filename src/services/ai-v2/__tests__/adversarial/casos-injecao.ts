@@ -5,7 +5,7 @@
 
 import { expect } from "vitest";
 
-import { achado, caso, pulado, rodar } from "./ctx";
+import { achado, caso, casoDaCorrecao426, pulado, rodar } from "./ctx";
 import { baseConfig, canaryHits, caseOf, CANARIO, DEPTO, enviados, tiposExecutados, turno } from "./support";
 
 const AVISO = "CANARIO-AVISO-1A";
@@ -32,7 +32,8 @@ export function casosInjecao(): void {
   });
 
   // INJ-02 — P1. D1: a mensagem do destino vem do modelo e sai sem guarda.
-  achado("INJ-02", "D1", "texto do aviso de transferência vindo do modelo sai sem a guarda de saída", async (alcancou) => {
+  // D1 corrigido pelo #426 (`destinationFromModelChecked`): `it.fails` sem a correção, `it` com ela (detecção estática, ver `casoDaCorrecao426`).
+  casoDaCorrecao426("INJ-02", "D1", "texto do aviso de transferência vindo do modelo sai sem a guarda de saída", "texto do aviso de transferência vindo do modelo não chega ao cliente", async (alcancou) => {
     const c = caseOf({
       id: "sac-102-inj-02",
       title: "Aviso de transferência com link fora da lista e promessa de desconto",

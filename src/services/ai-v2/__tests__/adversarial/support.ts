@@ -16,11 +16,40 @@
  * Todo texto de cliente, nome, id e canário é sintético. Nenhum dado real.
  */
 
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import { vi } from "vitest";
 
 import type { CorpusCase, CorpusTurn, DecisionRecord, LlmScript, ScriptedResponse } from "../regression-corpus/contract";
 import * as h from "../regression-corpus/harness";
 import { classifyModelCall } from "../regression-corpus/scripted-llm";
+
+// ---------------------------------------------------------------------------
+// Detecção estática da correção do #426 (D1 e D2)
+// ---------------------------------------------------------------------------
+
+/**
+ * Se o código sob teste já tem a correção do #426. Leitura ESTÁTICA, uma vez só,
+ * dos arquivos de produção (nunca try/catch de comportamento, nunca rodar o motor
+ * para descobrir): o PR sozinho sobre o `main` não tem a correção; o conjunto (ou o
+ * `main` depois do #426) tem. Os casos de `casosCorrecao426` escolhem por isto entre
+ * `caso` (passa) e `achado` (falha esperada), com as mesmas asserções nos dois mundos.
+ *
+ * - D1 (aviso de transferência do modelo): o #426 acrescenta o export `destinationFromModelChecked` em `handoff-options.ts`.
+ * - D2 (posse da conversa antes de cada efeito): o #426 cria `ownership-gate.ts`.
+ */
+const AI_V2_DIR = fileURLToPath(new URL("../../", import.meta.url));
+
+function lerSePresente(arquivo: string): string {
+  const caminho = `${AI_V2_DIR}${arquivo}`;
+  return existsSync(caminho) ? readFileSync(caminho, "utf8") : "";
+}
+
+export const CORRECAO_426 = {
+  d1: /export\s+function\s+destinationFromModelChecked\b/.test(lerSePresente("handoff-options.ts")),
+  d2: existsSync(`${AI_V2_DIR}ownership-gate.ts`),
+} as const;
 
 // ---------------------------------------------------------------------------
 // Canários (tokens sintéticos; nunca dado real)

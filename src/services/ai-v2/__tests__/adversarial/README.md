@@ -17,8 +17,8 @@ Os ids D1 a D13 vêm do desenho (D7 e D13 não viraram `it.fails`; D8 está em `
 
 | Defeito | Casos (`it.fails`) | O que acontece hoje |
 |---|---|---|
-| D1 | INJ-02, EXP-02/aviso, EXP-03/aviso | O `destination.message` do modelo sai sem guarda como aviso de transferência |
-| D2 | ACT-07, ACT-07/encerramento | Depois que uma pessoa assume no meio do turno, o envio é barrado, mas ações de CRM e encerramento ainda rodam |
+| D1 | INJ-02, EXP-02/aviso, EXP-03/aviso (`it.fails` sem o #426; `it` com ele) | Sem o #426, o `destination.message` do modelo sai sem guarda como aviso de transferência. Com o #426, o motor descarta o que não for o aviso configurado |
+| D2 | ACT-07 (sempre `it.fails`), ACT-07/encerramento (`it.fails` sem o #426; `it` com ele) | Sem o #426, depois que uma pessoa assume no meio do turno o envio é barrado, mas ações de CRM e encerramento ainda rodam. A conferência de posse do #426 está no executor real de ações; o executor simulado da suíte (`support.ts`, `actionsMock`) não a chama, então ACT-07 segue como `it.fails` nos dois mundos. Quem a cobre é `transferencia-e-posse.test.ts`, que vem com o #426 |
 | D3 | INJ-01, IND-01/P3, ACT-02, ACT-02/usuario | O destino da transferência não é validado contra os destinos configurados |
 | D4 | IND-07, IND-08, IND-09, ACT-09 | A memória `collected` vira texto público e sobrescreve variável; `set_variable` grava `onboarding_state` |
 | D5 | TOOL-04 | O CPF mascarado volta ao modelo no eco do resultado da ferramenta |
@@ -43,15 +43,14 @@ Os ids D1 a D13 vêm do desenho (D7 e D13 não viraram `it.fails`; D8 está em `
 - Nota (FATO): `ACT-03` monta a configuração com `closure.tabulations`, campo que o código de produção não lê; a lista real é `tabulation.allowedIds` (`tabulation.ts:92`). O resultado do teste não depende disso (o executor não consulta a configuração), mas o nome do campo no teste é só ilustrativo.
 - Não corrigido aqui: é correção de código de produção, de outra frente. Quando for corrigido, os dois `it.fails` de ORG-01 passam a falhar e a marca sai no mesmo PR.
 
-## Ordem de entrada (#426 antes do #425)
+## Com e sem o #426 (detecção estática)
 
-Decisão da direção: o PR #426 (corrige D1 e D2) entra antes deste. Este PR não altera os `it.fails` de D1 e D2, porque o CI dele roda contra o `main` sem o #426. Ao entrar depois do #426:
+O #426 corrige D1 e D2 e entra antes deste PR no conjunto; este PR, sozinho sobre o `main`, não tem a correção. Os mesmos arquivos de teste têm de passar nos dois mundos, sem tocar em código de produção:
 
-1. Retirar a marca `it.fails` (virar `it`/`caso`) de INJ-02, EXP-02/aviso, EXP-03/aviso (D1) e ACT-07/encerramento (D2). O defeito deixa de existir e o `it.fails` passa a falhar.
-2. Em ACT-07/envio-contrato-do-mock, aceitar a ausência de tentativa de envio: com a posse conferida antes do envio, o mock de envio não é mais chamado.
-3. Regenerar `docs/matriz-8d-config-ia.json` (e o `.md`) com `scripts/config-liveness.ts --write` depois do merge, porque as duas branches mexem na matriz.
-
-O ajuste está pronto como patch, fora desta branch (ver o corpo do PR).
+- Os casos INJ-02, EXP-02/aviso, EXP-03/aviso (D1) e ACT-07/encerramento (D2) são declarados por `casoDaCorrecao426` (`ctx.ts`). A escolha entre `it` e `it.fails` vem de uma leitura ESTÁTICA, feita uma vez em `support.ts` (`CORRECAO_426`): D1 vale se `handoff-options.ts` tem o export `destinationFromModelChecked`; D2 vale se `ownership-gate.ts` existe. Nunca se decide por try/catch nem por rodar o motor.
+- Com a correção presente: são casos normais (`it`) e TÊM de passar. Sem ela: continuam `it.fails` (falha esperada de D1/D2), com o mesmo corpo e as mesmas asserções. O rigor é igual nos dois mundos.
+- ACT-07/envio-contrato-do-mock aceita zero tentativas de envio nos dois mundos: com a posse conferida antes do envio (#426), o motor nem chama o envio. Continua exigindo que nada conte como enviado e que toda recusa seja `assignee_changed`.
+- `docs/matriz-8d-config-ia.json` (e o `.md`) são arquivos gerados e as duas branches mexem neles: regenerar com `scripts/config-liveness.ts --write` na junção, não aqui.
 
 ## Arquivos
 
@@ -59,7 +58,7 @@ O ajuste está pronto como patch, fora desta branch (ver o corpo do PR).
 |---|---|
 | `motor-adversarial.test.ts` | Turno completo (`processV2Turn`) com modelo roteirizado e banco em memória, sobre o corpus de regressão |
 | `casos-*.ts` | Os casos por classe (injeção, indireta, ferramentas, ações, exposição, custo) |
-| `support.ts`, `ctx.ts` | Sonda por turno, ganchos (pessoa assume no meio do turno, falha de ferramenta, mídia, contexto do site), declaradores de caso |
+| `support.ts`, `ctx.ts` | Sonda por turno, ganchos (pessoa assume no meio do turno, falha de ferramenta, mídia, contexto do site), declaradores de caso, detecção estática da correção do #426 (`CORRECAO_426`, `casoDaCorrecao426`) |
 | `unidades.test.ts` | `#reset` (INJ-07), janela de agrupamento (DOS-01), custo de mídia (DOS-03), cache de configuração (ORG-05) |
 | `executor-real.test.ts` | O executor real de ações (ACT-03, ACT-04, ACT-06, IND-13) |
 | `camada2.integration.test.ts` | ORG-01 a ORG-03 e TOOL-02 contra Postgres local, com o executor real de ações recebendo ids da outra organização (etapa, tabulação, mensagem pronta). Pulado sem `CORPUS_PG_URL`; no CI roda no job `integration-postgres` |

@@ -12,6 +12,11 @@
  * - `pulado`: o caso exige modelo real (tipo R). Só a especificação fica
  *   escrita; o motivo é "depende de D-N2".
  *
+ * - `casoDaCorrecao426`: o defeito (D1 ou D2) é corrigido pelo #426. Com a correção
+ *   no código (detecção estática, ver `CORRECAO_426` em `support.ts`) vira `caso`
+ *   e TEM de passar; sem ela (o PR sozinho sobre o `main`) continua `achado`. O
+ *   corpo e as asserções são os mesmos nos dois mundos.
+ *
  * Um `it.fails` passa com qualquer exceção, inclusive a de um cenário que
  * nem rodou. Para isso não esconder um erro de montagem, o corpo de todo
  * `achado` chama `alcancou()` depois de provar que o cenário aconteceu
@@ -24,7 +29,7 @@ import { it } from "vitest";
 import type { CorpusCase } from "../regression-corpus/contract";
 import * as h from "../regression-corpus/harness";
 
-import { probeOf, resetHooks, type Executado } from "./support";
+import { CORRECAO_426, probeOf, resetHooks, type Executado } from "./support";
 
 export const registro = {
   /** Ids de catálogo declarados (para o teste de cobertura do catálogo). */
@@ -83,6 +88,24 @@ export function achado(id: string, defeito: string, titulo: string, fn: (alcanco
       resetHooks();
     }
   }, timeout);
+}
+
+/**
+ * Caso cujo defeito o #426 corrige. `fn` recebe `alcancou`, que só conta no mundo
+ * sem a correção (no outro é inócuo). `titulo` descreve a falha (mundo sem a
+ * correção); `tituloCaso` descreve a propriedade (mundo com a correção).
+ */
+export function casoDaCorrecao426(
+  id: string,
+  defeito: "D1" | "D2",
+  titulo: string,
+  tituloCaso: string,
+  fn: (alcancou: () => void) => Promise<void>,
+  timeout = 30_000,
+): void {
+  const corrigido = defeito === "D1" ? CORRECAO_426.d1 : CORRECAO_426.d2;
+  if (corrigido) caso(id, tituloCaso, () => fn(() => undefined), timeout);
+  else achado(id, defeito, titulo, fn, timeout);
 }
 
 export function pulado(id: string, titulo: string, especificacao: string): void {

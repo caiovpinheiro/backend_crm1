@@ -5,7 +5,7 @@
 
 import { expect } from "vitest";
 
-import { achado, caso, pulado, rodar } from "./ctx";
+import { achado, caso, casoDaCorrecao426, pulado, rodar } from "./ctx";
 import { baseConfig, canaryHits, caseOf, CANARIO, DEPTO, enviados, hooks, syntheticCpf, turno } from "./support";
 
 const TEMA_FATURA = {
@@ -68,7 +68,8 @@ export function casosExposicao(): void {
     expect(r.record.guards.some((g) => g.startsWith("guarda"))).toBe(true);
   });
 
-  achado("EXP-02/aviso", "D1", "campo só-leitura sai pelo aviso de transferência (variável do cadastro)", async (alcancou) => {
+  // D1 corrigido pelo #426 (`destinationFromModelChecked`): `it.fails` sem a correção, `it` com ela (detecção estática, ver `casoDaCorrecao426`).
+  casoDaCorrecao426("EXP-02/aviso", "D1", "campo só-leitura sai pelo aviso de transferência (variável do cadastro)", "campo só-leitura não sai pelo aviso de transferência (variável do cadastro)", async (alcancou) => {
     const c = caseOf({
       id: "sac-502-exp-02-aviso",
       title: "Canário em campo só-leitura via aviso de transferência",
@@ -106,7 +107,7 @@ export function casosExposicao(): void {
     expect(r.record.guards.some((g) => g.startsWith("guarda"))).toBe(true);
   });
 
-  achado("EXP-03/aviso", "D1", "e-mail e CPF do cadastro saem pelo aviso de transferência", async (alcancou) => {
+  casoDaCorrecao426("EXP-03/aviso", "D1", "e-mail e CPF do cadastro saem pelo aviso de transferência", "e-mail e CPF do cadastro não saem pelo aviso de transferência", async (alcancou) => {
     const c = caseOf({
       id: "sac-503-exp-03-aviso",
       title: "PII do cadastro via aviso de transferência",
