@@ -29,7 +29,7 @@ export const ALARME_ENVIO_PENDENTE =
   "Saídas do robô pendentes há mais de 5 min: consumidor parado OU envio retido pelo freio de envio proativo (a contagem não distingue). Conferir se o worker-whatsapp está de pé no painel/log e se alguma empresa está com o freio de envio proativo ligado (docs/runbook-kill-switch-proativo.md); retido pelo freio é intencional e sai sozinho quando o freio for retirado";
 
 /** Alarme destacado: API lida como "degraded" (ou sem causa de banco atribuível à aplicação). A resposta pública não diz qual dependência falhou. */
-export const ALARME_API_DEGRADADA = "API degradada: dependência externa; voltar a publicação pode não resolver";
+export const ALARME_API_DEGRADADA = "API degradada: dependência externa; voltar a publicação pode não resolver; conferir banco e Redis no provedor e o log da API";
 
 /** Alarme destacado: API em parada graciosa ("draining"). Não é falha de publicação. */
 export const ALARME_API_DRENANDO = "API em parada graciosa (draining): conferir se alguém está reiniciando ou publicando; não é falha técnica de publicação";
@@ -51,7 +51,7 @@ export const ALARME_META_SEM_PROCESSAR =
 
 /** Alarme destacado: eventos da Meta SEM organização acumulados (não entram na fila: não são fila parada). */
 export const ALARME_META_SEM_ORG =
-  "eventos da Meta SEM organização acumulados (worker-meta-webhook): a API os grava e responde 503 sem enfileirar, então não são fila parada nem prova de falha da publicação; avaliar com uma pessoa (canal sem organização, ou Redis/banco fora no recebimento)";
+  "eventos da Meta SEM organização acumulados (worker-meta-webhook): a API os grava e responde 503 sem enfileirar, então não são fila parada nem prova de falha da publicação; conferir com uma pessoa se há canal sem organização cadastrada e se o Redis ou o banco estavam fora no recebimento (painel e log da API e do worker-meta-webhook)";
 
 /**
  * Alarme destacado: a ferramenta não conseguiu fixar ou conferir o fuso UTC na transação de leitura. As consultas comparam colunas de
@@ -72,14 +72,18 @@ export const SERVICO_RELOGIO = "relógio do banco";
 
 export type LeituraRelogio = { ok: true; data: Date } | { ok: false; motivo: string; fuso: boolean };
 
-/** Lê o relógio do BANCO. Falha de conexão, resposta vazia ou hora ilegível são falhas de leitura (nunca um relógio inventado). */
+/**
+ * Lê o relógio do BANCO. Falha de conexão, resposta vazia ou hora ilegível são falhas de leitura (nunca um relógio inventado).
+ * A hora passa pela MESMA função de leitura de data de todo o resto (`lerInstante`, definida mais abaixo): fuso explícito (Z ou ±hh:mm)
+ * e data de calendário real. Hora sem fuso é ilegível, porque `new Date` a leria no fuso da máquina.
+ */
 export async function lerRelogioDoBanco(banco: Banco): Promise<LeituraRelogio> {
   try {
     const [r] = await banco.consultar("SELECT now() AS agora");
     const bruto = r?.agora;
     if (bruto === null || bruto === undefined || String(bruto).trim() === "") return { ok: false, motivo: "o banco não devolveu a hora", fuso: false };
-    const d = new Date(String(bruto));
-    return Number.isNaN(d.getTime()) ? { ok: false, motivo: "o banco devolveu uma hora ilegível", fuso: false } : { ok: true, data: d };
+    const l = lerInstante(bruto);
+    return l.ok ? { ok: true, data: l.data } : { ok: false, motivo: `o banco devolveu uma hora ilegível: ${l.motivo}`, fuso: false };
   } catch (e) {
     return { ok: false, motivo: String((e as Error).message).slice(0, 200), fuso: e instanceof ErroBanco && e.tipo === "fuso" };
   }

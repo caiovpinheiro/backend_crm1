@@ -12,7 +12,7 @@ import { carregarConsultas, lintSql } from "./consultas";
 import { UsoInvalidoError, executar, type OpcoesExecucao } from "./executor";
 import { AVISO_MODO_ANTIGO, AVISO_SEM_VOLTAR_AUTOMATICO, fimDaObservacao } from "./politica";
 import { paraMarkdown } from "./relatorio";
-import { CODIGOS_ERRO_IGNORADO, CODIGOS_ERRO_PREVISTO, CODIGOS_ERRO_PROVEDOR, classificarCodigoErro, julgarErroIa, julgarFalhaEnvio } from "./regras";
+import { APLICAVEIS, AVALIADORES, CODIGOS_ERRO_IGNORADO, CODIGOS_ERRO_PREVISTO, CODIGOS_ERRO_PROVEDOR, DEPENDEM_DA_LINHA_DE_BASE, classificarCodigoErro, julgarErroIa, julgarFalhaEnvio } from "./regras";
 import { lintSinais, provedorDeArquivo, provedorDeCaminho, revisaoOpaca, type Fetcher } from "./servicos";
 import type { Row } from "./tipos";
 
@@ -1612,7 +1612,7 @@ describe("terceira reconferência: /api/health degraded e draining", () => {
   const SEM_CAUSA = { status: 503, corpo: '{"status":"degraded"}' };
   const detalhe = (db: boolean, redis: boolean) => ({ status: 503, corpo: JSON.stringify({ status: "degraded", db: db ? { ok: true, latencyMs: 3 } : { ok: false, error: "x" }, redis: redis ? { ok: true, latencyMs: 2 } : { ok: false, error: "y" } }) });
   const api = (r: Awaited<ReturnType<typeof executar>>) => servico(r, "api", "GET /api/health");
-  const ALARME_DEGRADADA = "API degradada: dependência externa; voltar a publicação pode não resolver";
+  const ALARME_DEGRADADA = "API degradada: dependência externa; voltar a publicação pode não resolver; conferir banco e Redis no provedor e o log da API";
 
   it("degraded por REDIS (detalhe identifica o Redis): alarme em destaque, nunca voltar", async () => {
     const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: detalhe(true, false) }) }));
@@ -2261,7 +2261,7 @@ describe("quinta conferência: textos corrigidos", () => {
 // ---------------------------------------------------------------------------
 // Sexta conferência (head 218f3a21): N1 (relógio do banco), N2 (observar por problema sempre com alarme em destaque) e o nit da saída de erro
 // ---------------------------------------------------------------------------
-type FalhaRelogio = "ok" | "erro" | "vazio" | "invalido" | "fuso";
+type FalhaRelogio = "ok" | "erro" | "vazio" | "invalido" | "sem_fuso" | "fuso";
 
 /** Faz a n-ésima leitura de `SELECT now()` falhar (a 1ª é a do início da execução; a 2ª, a da leitura dos serviços). */
 function relogioComFalhas(b: BancoFalso, falhas: FalhaRelogio[]): BancoFalso {
@@ -2275,6 +2275,7 @@ function relogioComFalhas(b: BancoFalso, falhas: FalhaRelogio[]): BancoFalso {
       if (f === "fuso") throw new ErroBanco('fuso da sessão é "America/Sao_Paulo", não UTC', "fuso");
       if (f === "vazio") return [];
       if (f === "invalido") return [{ agora: "ontem" }];
+      if (f === "sem_fuso") return [{ agora: AGORA_DB(b.minDepois).replace("Z", "") }];
       return [{ agora: AGORA_DB(b.minDepois) }];
     }
     return consultar(sql);
@@ -2294,6 +2295,7 @@ describe("sexta conferência N1: relógio do banco indisponível nunca dá segui
     ["só a segunda falha", ["ok", "erro"]],
     ["a hora volta vazia", ["vazio", "vazio"]],
     ["a hora volta ilegível", ["invalido", "invalido"]],
+    ["a hora volta SEM fuso (leria no fuso da máquina)", ["sem_fuso", "sem_fuso"]],
   ];
 
   it("controle: com as duas leituras do relógio boas, segue, sem alarme e sem aproximação", async () => {
@@ -2435,8 +2437,9 @@ describe("sexta conferência N2: observar por problema sempre traz alarme em des
   });
 
   it("pendência rotineira de versão sem arquivo de declarações continua SEM alarme em destaque (observar só pela pendência)", async () => {
+    const base = await executar(opcoes(new BancoFalso(0), { modo: "linha-de-base", publicadoEm: null, provedorVersao: null }));
     for (const modo of ["pos-30min", "pos-24h"] as const) {
-      const r = await executar(opcoes(new BancoFalso(40), { modo, provedorVersao: null }));
+      const r = await executar(opcoes(new BancoFalso(40), { modo, provedorVersao: null, baseline: base }));
       expect(r.veredito, modo).toBe("observar");
       expect(r.alarmes_destacados, modo).toEqual([]);
       expect(r.pendencias_manuais.join(" "), modo).toContain("Sem prova de versão de 11 serviço(s)");
@@ -2516,6 +2519,7 @@ describe("sexta conferência: varredura geral (falha de leitura nunca dá seguir
     { falha: true, resp: { M1: new ErroBanco("canceling statement due to statement timeout", "outro") } },
     { falha: true, resp: { M3: new ErroBanco("permission denied", "permissao") } },
     { falha: false, resp: { M4: [{ org: "Cruzeiro EaD", direction: "in", agora: 100, semana_passada: 500 }] } },
+    { falha: false, resp: { M4: [{ org: "Cruzeiro EaD", direction: "in", agora: 5, semana_passada: 50 }] } },
   ];
   const workers: Array<{ falha: boolean; resp: Record<string, Resposta>; naoMedido?: boolean }> = [
     { falha: false, resp: {} },
@@ -2544,6 +2548,7 @@ describe("sexta conferência: varredura geral (falha de leitura nunca dá seguir
     { falha: true, resp: ["ok", "erro"] },
     { falha: true, resp: ["erro", "erro"] },
     { falha: true, resp: ["fuso", "vazio"] },
+    { falha: true, resp: ["sem_fuso", "ok"] },
   ];
   const provedores = [null, soVersao, declaracoes, arquivoComChave, cicloEtl];
 
@@ -2577,6 +2582,8 @@ describe("sexta conferência: varredura geral (falha de leitura nunca dá seguir
         observarPorProblema++;
         expect(r.alarmes_destacados.length, rotulo).toBeGreaterThan(0);
         for (const p of problemas) expect(nomeia(r, p), `${rotulo}: ${p}`).toBe(true);
+        // (b) sétima conferência: todo alarme em destaque traz uma instrução de conferência (verbo de ação), não só o nome.
+        for (const a of r.alarmes_destacados) expect(a, `${rotulo}: ${a}`).toMatch(/\b(conferir|verificar)\b/i);
       }
     }
     expect(total).toBe(metricas.length * workers.length * apis.length * frontends.length * relogios.length * provedores.length);
@@ -2584,4 +2591,313 @@ describe("sexta conferência: varredura geral (falha de leitura nunca dá seguir
     expect(seguiu).toBe(2);
     expect(observarPorProblema).toBeGreaterThan(total / 2);
   }, 300_000);
+});
+
+// ---------------------------------------------------------------------------
+// Sétima conferência (head 3ec04849): N1 (M11 sem linha de base válida), N2 (alarme da API degradada diz o que conferir) e detalhes
+// ---------------------------------------------------------------------------
+type Rel7 = Awaited<ReturnType<typeof executar>>;
+
+/** Variações da linha de base: ausente, M11 falho nela (erro, permissão, fuso) e válida. */
+type TipoBase = "sem" | "m11_erro" | "m11_permissao" | "m11_fuso" | "valida";
+const TIPOS_BASE: TipoBase[] = ["sem", "m11_erro", "m11_permissao", "m11_fuso", "valida"];
+
+async function baselineDe(tipo: TipoBase, orfasNaBase = 4): Promise<Rel7 | null> {
+  if (tipo === "sem") return null;
+  const b = new BancoFalso(0);
+  if (tipo === "m11_erro") b.respostas.M11 = new ErroBanco("canceling statement due to statement timeout", "outro");
+  else if (tipo === "m11_permissao") b.respostas.M11 = new ErroBanco("permission denied for table conversations", "permissao");
+  else if (tipo === "m11_fuso") b.respostas.M11 = new ErroBanco('fuso da sessão é "America/Sao_Paulo", não UTC', "fuso");
+  else b.respostas.M11 = [{ orfas: orfasNaBase }];
+  return executar(opcoes(b, { modo: "linha-de-base", publicadoEm: null, provedorVersao: null }));
+}
+
+/** Minutos desde a publicação em que cada modo já tem a janela completa. */
+const MIN_DO_MODO = { "pos-30min": 40, "pos-24h": 1440, "pos-rollback": 45 } as const;
+const MODOS_POS = ["pos-30min", "pos-24h", "pos-rollback"] as const;
+
+describe("sétima conferência N1: M11 sem linha de base válida é não verificável com alarme, nunca seguir", () => {
+  it("a baseline de teste com M11 falho realmente não tem linha de M11 (a falha é da própria linha de base)", async () => {
+    for (const tipo of ["m11_erro", "m11_permissao", "m11_fuso"] as const) {
+      const base = (await baselineDe(tipo))!;
+      expect(verificacao(base, "M11").linhas, tipo).toEqual([]);
+      expect(["erro", "nao_verificavel"], tipo).toContain(verificacao(base, "M11").estado);
+    }
+    expect(verificacao((await baselineDe("valida"))!, "M11").estado).toBe("referencia");
+  });
+
+  it("sem --baseline, com 5.000 conversas órfãs: pos-24h e pos-rollback ficam não verificáveis, com alarme em destaque que nomeia M11 e manda gravar/conferir a linha de base (--baseline); observar", async () => {
+    for (const modo of ["pos-24h", "pos-rollback"] as const) {
+      const b = new BancoFalso(MIN_DO_MODO[modo]);
+      b.respostas.M11 = [{ orfas: 5000 }];
+      const r = await executar(opcoes(b, { modo }));
+      const m11 = verificacao(r, "M11");
+      expect(m11.estado, modo).toBe("nao_verificavel");
+      expect(m11.linhas[0], modo).toMatchObject({ estado: "nao_verificavel", valor: 5000, base: null });
+      expect(m11.alarmeDestacado, modo).toMatch(/^M11 \(/);
+      expect(m11.alarmeDestacado, modo).toContain("--baseline");
+      expect(m11.alarmeDestacado, modo).toMatch(/gravar/);
+      expect(m11.alarmeDestacado, modo).toMatch(/conferir/);
+      expect(r.alarmes_destacados, modo).toContain(m11.alarmeDestacado);
+      expect(nomeia(r, "M11"), modo).toBe(true);
+      expect(r.motivos.join(" "), modo).toContain("M11 não verificável");
+      expect(r.pendencias_manuais.join(" "), modo).toContain("--baseline");
+      expect(paraMarkdown(r), modo).toContain("**ALARME: M11");
+      expect(r.veredito, modo).toBe("observar");
+    }
+  });
+
+  it("com a linha de base falha no próprio M11 (erro, permissão ou fuso): mesma regra, em pos-24h e pos-rollback", async () => {
+    for (const tipo of ["m11_erro", "m11_permissao", "m11_fuso"] as const) {
+      const baseline = await baselineDe(tipo);
+      for (const modo of ["pos-24h", "pos-rollback"] as const) {
+        const b = new BancoFalso(MIN_DO_MODO[modo]);
+        b.respostas.M11 = [{ orfas: 5000 }];
+        const r = await executar(opcoes(b, { modo, baseline }));
+        const rotulo = `${tipo} / ${modo}`;
+        expect(verificacao(r, "M11").estado, rotulo).toBe("nao_verificavel");
+        expect(verificacao(r, "M11").alarmeDestacado, rotulo).toContain("--baseline");
+        expect(r.veredito, rotulo).toBe("observar");
+      }
+    }
+  });
+
+  it("sem baseline e com poucas órfãs (4) também não segue: o problema é a ausência de base, não o número", async () => {
+    for (const modo of ["pos-24h", "pos-rollback"] as const) {
+      const r = await executar(opcoes(new BancoFalso(MIN_DO_MODO[modo]), { modo }));
+      expect(verificacao(r, "M11").estado, modo).toBe("nao_verificavel");
+      expect(r.veredito, modo).toBe("observar");
+    }
+  });
+
+  it("controle: com linha de base válida, 4 órfãs segue (sem alarme) e 5.000 órfãs contra a base 4 é alarme", async () => {
+    const baseline = await baselineDe("valida", 4);
+    for (const modo of ["pos-24h", "pos-rollback"] as const) {
+      const ok = await executar(opcoes(new BancoFalso(MIN_DO_MODO[modo]), { modo, baseline }));
+      expect(verificacao(ok, "M11").estado, modo).toBe("ok");
+      expect(ok.alarmes_destacados, modo).toEqual([]);
+      expect(ok.veredito, modo).toBe("seguir");
+      const b = new BancoFalso(MIN_DO_MODO[modo]);
+      b.respostas.M11 = [{ orfas: 5000 }];
+      const r = await executar(opcoes(b, { modo, baseline }));
+      expect(verificacao(r, "M11").estado, modo).toBe("alarme");
+      expect(r.veredito, modo).toBe("observar");
+    }
+  });
+
+  it("pos-30min: M11 não faz parte do modo, então a linha de base não muda nada (nenhuma verificação desse modo depende dela)", async () => {
+    expect(APLICAVEIS["pos-30min"].filter((id) => DEPENDEM_DA_LINHA_DE_BASE.includes(id))).toEqual([]);
+    for (const tipo of TIPOS_BASE) {
+      const r = await executar(opcoes(new BancoFalso(40), { modo: "pos-30min", baseline: await baselineDe(tipo) }));
+      expect(verificacao(r, "M11").estado, tipo).toBe("nao_aplicavel");
+      expect(r.veredito, tipo).toBe("seguir");
+    }
+  });
+
+  it("linha de base gravada em si: M11 segue como referência (o modo linha-de-base não exige base)", async () => {
+    const r = await executar(opcoes(new BancoFalso(0), { modo: "linha-de-base", publicadoEm: null, provedorVersao: null }));
+    expect(verificacao(r, "M11")).toMatchObject({ estado: "referencia" });
+    expect(verificacao(r, "M11").alarmeDestacado).toBeUndefined();
+  });
+});
+
+describe("sétima conferência: varredura da linha de base (a: ausência ou falha dela nunca dá seguir depois da publicação)", () => {
+  it("(a) modo x tipo de linha de base x órfãs: só segue com base válida e órfãs perto dela; em pos-30min (sem M11) a base não importa", async () => {
+    let total = 0;
+    let seguiu = 0;
+    for (const modo of MODOS_POS) {
+      const dependeNoModo = APLICAVEIS[modo].some((id) => DEPENDEM_DA_LINHA_DE_BASE.includes(id));
+      for (const tipo of TIPOS_BASE) {
+        const baseline = await baselineDe(tipo, 4);
+        for (const orfas of [0, 4, 12, 5000]) {
+          const b = new BancoFalso(MIN_DO_MODO[modo]);
+          b.respostas.M11 = [{ orfas }];
+          const r = await executar(opcoes(b, { modo, baseline }));
+          const rotulo = `${modo} / base ${tipo} / ${orfas} órfãs`;
+          total++;
+          const baseValida = tipo === "valida";
+          // Depois da publicação, onde M11 roda, sem base válida nunca segue (e nunca "ok"/"referência" em M11).
+          if (dependeNoModo && !baseValida) {
+            expect(r.veredito, rotulo).not.toBe("seguir");
+            expect(verificacao(r, "M11").estado, rotulo).toBe("nao_verificavel");
+            expect(verificacao(r, "M11").alarmeDestacado, rotulo).toContain("--baseline");
+          }
+          // Com base válida (4), até 1,2x do máximo(base, 10) = 12 segue; acima disso é atenção ou alarme.
+          const deveSeguir = !dependeNoModo || (baseValida && orfas <= 12);
+          expect(r.veredito === "seguir", rotulo).toBe(deveSeguir);
+          expect(r.veredito, rotulo).not.toBe("voltar");
+          if (r.veredito === "seguir") seguiu++;
+        }
+      }
+    }
+    expect(total).toBe(MODOS_POS.length * TIPOS_BASE.length * 4);
+    // pos-30min segue nas 20 combinações (sem M11); pos-24h e pos-rollback só com base válida e órfãs 0, 4 ou 12.
+    expect(seguiu).toBe(20 + 3 + 3);
+  });
+
+  it("a linha de base gravada não muda o estado de nenhuma verificação fora de DEPENDEM_DA_LINHA_DE_BASE (M1 a M10 julgam por limiar ou pela base da própria consulta)", () => {
+    const comBase = (v: number | null) => (_id: string, _chave: string) => v;
+    const variantes: Record<string, Row[][]> = {
+      M1: [[], [{ org: "Cruzeiro EaD", canal_marca: "882c37", bloqueadas: 3 }]],
+      M2: [[{ org: "Cruzeiro Comercial", status: "FAILED", agora: 3, base_janela: 5 }], [{ org: "Cruzeiro Comercial", status: "FAILED", agora: 30, base_janela: 2, envio_agora: 12, envio_base_janela: 1 }]],
+      M3: [[{ org: "Cruzeiro EaD", categoria: "atendimento", falhas: 4, total: 900, pct: 0.44, falhas_60: 8, total_60: 1800, pct_60: 0.44, base_pct: 0.62 }], [{ org: "Cruzeiro EaD", categoria: "atendimento", falhas: 60, total: 300, pct: 20, falhas_60: 120, total_60: 600, pct_60: 20, base_pct: 0.5 }]],
+      M4: [[{ org: "Cruzeiro EaD", direction: "in", agora: 480, semana_passada: 500 }], [{ org: "Cruzeiro EaD", direction: "in", agora: 100, semana_passada: 500 }], [{ org: "Cruzeiro EaD", direction: "in", agora: 5, semana_passada: 50 }]],
+      M5: [[{ org: "Cruzeiro EaD", agente: "149c50", turnos: 90, erros_provedor: 0, erros_aplicacao: 0, turnos_semana_passada: 95, hora_brt: 10 }], [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 30, erros_provedor: 0, erros_aplicacao: 6, turnos_semana_passada: 300, turnos_60: 50, turnos_semana_passada_60: 600, hora_brt: 10 }]],
+      M6: [[{ cruzados: 0, total: 1200 }], [{ cruzados: 5, total: 1200 }]],
+      M7: [[{ org: "Cruzeiro EaD", retidas: 2 }], [{ org: "Cruzeiro EaD", retidas: 30 }]],
+      M8: [[{ org: "Cruzeiro EaD", agente: "149c50", turnos: 1700, transf_conferencia: 15, pct_transf: 30 }], [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 1700, transf_conferencia: 50, pct_transf: 40 }]],
+      M9: [[{ codigo: "rewrite_timeout", passo: "query_rewrite", n: 10, turnos_total: 1000 }], [{ codigo: "rewrite_timeout", passo: "query_rewrite", n: 80, turnos_total: 1000 }]],
+      M10: [[{ org: "Cruzeiro EaD", turnos_com_bloqueio: 3 }], [{ org: "Cruzeiro EaD", turnos_com_bloqueio: 3000 }]],
+      M11: [[{ orfas: 4 }], [{ orfas: 5000 }]],
+    };
+    expect(Object.keys(variantes).sort()).toEqual(Object.keys(AVALIADORES).sort());
+    const dependem: string[] = [];
+    for (const [id, conjuntos] of Object.entries(variantes)) {
+      for (const modo of ["pos-30min", "pos-24h", "pos-rollback"] as const) {
+        for (const rows of conjuntos) {
+          const estados = (v: number | null) => AVALIADORES[id](rows, { modo, decorridoMin: 1440, baseline: comBase(v), janelaMin: 30 }).linhas.map((l) => l.estado);
+          const [semBase, baseBaixa, baseAlta] = [estados(null), estados(1), estados(100000)];
+          if (JSON.stringify(semBase) !== JSON.stringify(baseBaixa) || JSON.stringify(semBase) !== JSON.stringify(baseAlta)) dependem.push(id);
+        }
+      }
+    }
+    expect([...new Set(dependem)].sort()).toEqual([...DEPENDEM_DA_LINHA_DE_BASE].sort());
+  });
+});
+
+describe("sétima conferência N2: alarme da API degradada diz o que conferir", () => {
+  it("o alarme de API degradada traz a ação: conferir banco e Redis no provedor e o log da API", async () => {
+    for (const saude of [{ status: 503, corpo: '{"status":"degraded"}' }, SAUDE_BANCO]) {
+      const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude }) }));
+      expect(r.veredito).toBe("observar");
+      const a = r.alarmes_destacados.find((x) => x.startsWith("API degradada"))!;
+      expect(a).toContain("conferir banco e Redis no provedor e o log da API");
+      expect(a).toContain("voltar a publicação pode não resolver");
+    }
+  });
+
+  it("todo alarme em destaque de qualquer origem conhecida traz verbo de conferência (conferir ou verificar), em todos os modos", async () => {
+    const cenarios: Array<[string, (b: BancoFalso) => Partial<OpcoesExecucao>]> = [
+      ["API degradada", () => ({ fetcher: fetcherFalso({ saude: { status: 503, corpo: '{"status":"degraded"}' } }) })],
+      ["API drenando", () => ({ fetcher: fetcherFalso({ saude: { status: 200, corpo: '{"status":"draining"}' } }) })],
+      ["API sem resposta", () => ({ fetcher: fetcherFalso({ saude: new Error("aborted") }) })],
+      ["frontend ilegível", () => ({ fetcher: fetcherFalso({ revisao: { status: 502, corpo: "" } }) })],
+      ["frontend diferente", () => ({ fetcher: fetcherFalso({ revisao: { status: 200, corpo: '{"revision":"d5c70e586e24"}' } }) })],
+      ["meta parada", (b) => {
+        b.respostas["W:meta"] = PARADO;
+        return {};
+      }],
+      ["meta sem org", (b) => {
+        b.respostas["W:meta"] = vivo({ atrasados: 0, sem_org_atrasados: 60 });
+        return {};
+      }],
+      ["worker sem atividade", (b) => {
+        b.respostas["W:whatsapp"] = SEM_ATIVIDADE;
+        return {};
+      }],
+      ["worker com erro", (b) => {
+        b.respostas["W:automacoes"] = new ErroBanco("x", "outro");
+        return {};
+      }],
+      ["fila do whatsapp", (b) => {
+        b.respostas["W:whatsapp"] = vivo({ pendentes_antigas: 30 });
+        return {};
+      }],
+      ["M1 com erro", (b) => {
+        b.respostas.M1 = new ErroBanco("timeout", "outro");
+        return {};
+      }],
+      ["M3 sem permissão", (b) => {
+        b.respostas.M3 = new ErroBanco("denied", "permissao");
+        return {};
+      }],
+      ["M4 em alarme", (b) => {
+        b.respostas.M4 = [{ org: "Cruzeiro EaD", direction: "in", agora: 100, semana_passada: 500 }];
+        return {};
+      }],
+      ["M4 sem amostra", (b) => {
+        b.respostas.M4 = [{ org: "Cruzeiro EaD", direction: "in", agora: 5, semana_passada: 50 }];
+        return {};
+      }],
+      ["M6 sem eventos com alvo sem #407", (b) => {
+        b.respostas.M6 = [{ cruzados: 0, total: 0 }];
+        return {};
+      }],
+      ["M11 sem base", () => ({})],
+      ["declarações com chave desconhecida", () => ({ provedorVersao: provedorDeArquivo(JSON.stringify({ ...Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log", saude: "ok" }])), redis: { sha: SHA } })) })],
+    ];
+    for (const modo of MODOS_POS) {
+      for (const [nome, montar] of cenarios) {
+        const b = new BancoFalso(MIN_DO_MODO[modo]);
+        const extra = montar(b);
+        const r = await executar(opcoes(b, { modo, ...(nome.startsWith("M6") ? { alvoMantem407: false } : {}), ...extra }));
+        const rotulo = `${modo}: ${nome}`;
+        expect(r.veredito, rotulo).not.toBe("voltar");
+        if (r.veredito === "observar" && r.alarmes_destacados.length) {
+          for (const a of r.alarmes_destacados) expect(a, `${rotulo}: ${a}`).toMatch(/\b(conferir|verificar)\b/i);
+        }
+      }
+    }
+  });
+});
+
+describe("sétima conferência (detalhes): relógio do banco com a mesma leitura de data; alarme do M4 diz o que conferir", () => {
+  it("hora do banco SEM fuso explícito é ilegível (não é lida no fuso da máquina): observar, alarme, aproximação", async () => {
+    for (const falhas of [["sem_fuso", "ok"], ["ok", "sem_fuso"], ["sem_fuso", "sem_fuso"]] as FalhaRelogio[][]) {
+      const r = await executar(opcoes(relogioComFalhas(new BancoFalso(40), falhas), { agora: MAQUINA_40 }));
+      const rotulo = falhas.join("/");
+      expect(r.veredito, rotulo).toBe("observar");
+      expect(r.alarmes_destacados, rotulo).toContain(ALARME_RELOGIO);
+      const item = relogio(r)[0];
+      expect(item.detalhe, rotulo).toContain("hora ilegível");
+      expect(item.detalhe, rotulo).toContain("sem fuso explícito");
+      if (falhas[0] === "sem_fuso") {
+        expect(r.momento_db, rotulo).toBeNull();
+        expect(r.decorrido_aproximado, rotulo).toBe(true);
+      }
+    }
+  });
+
+  it("hora do banco com fuso explícito (Z, +00:00, fração de segundo) continua lida: segue, sem aproximação", async () => {
+    for (const forma of ["2026-12-15T10:40:00Z", "2026-12-15T10:40:00.123456+00:00", "2026-12-15 10:40:00+00:00", "2026-12-15T07:40:00-03:00"]) {
+      const b = new BancoFalso(40);
+      const consultar = b.consultar.bind(b);
+      b.consultar = async (sql: string) => (!/^-- id: M\d+/m.test(sql) && /SELECT now\(\)/.test(sql) ? [{ agora: forma }] : consultar(sql));
+      const r = await executar(opcoes(b, { agora: MAQUINA_40 }));
+      expect(r.decorrido_aproximado, forma).toBe(false);
+      expect(r.decorrido_min, forma).toBeCloseTo(40, 0);
+      expect(r.veredito, forma).toBe("seguir");
+    }
+  });
+
+  it("M4: falta a linha de entrada de uma org principal (sem mensagem agora nem na semana passada): o alarme manda conferir se a org está recebendo mensagens e repetir com janela maior, não só 'permissões'", async () => {
+    const b = new BancoFalso(40);
+    b.respostas.M4 = [
+      { org: "Cruzeiro EaD", direction: "in", agora: 480, semana_passada: 500 },
+      { org: "Cruzeiro Comercial", direction: "in", agora: 700, semana_passada: 720 },
+    ];
+    const r = await executar(opcoes(b));
+    expect(verificacao(r, "M4").linhas.find((l) => l.chave === "Dna Work|in")).toMatchObject({ estado: "nao_verificavel" });
+    const a = verificacao(r, "M4").alarmeDestacado!;
+    expect(a).toMatch(/^M4 \(/);
+    expect(a).toContain("Dna Work|in");
+    expect(a).toMatch(/conferir se essas orgs estão recebendo mensagens/);
+    expect(a).toContain("webhook da Meta");
+    expect(a).toContain("--janela-m4");
+    expect(a).not.toContain("permissões");
+    expect(r.alarmes_destacados).toContain(a);
+    expect(r.veredito).toBe("observar");
+  });
+
+  it("M4 com amostra pequena na semana passada: mesmo alarme orientado; a consulta que falha por permissão continua mandando conferir permissões", async () => {
+    const b = new BancoFalso(40);
+    b.respostas.M4 = [{ org: "Cruzeiro EaD", direction: "in", agora: 5, semana_passada: 50 }];
+    const r = await executar(opcoes(b));
+    expect(verificacao(r, "M4").alarmeDestacado).toContain("Cruzeiro EaD|in");
+    expect(verificacao(r, "M4").alarmeDestacado).toContain("--janela-m4");
+    const p = new BancoFalso(40);
+    p.respostas.M4 = new ErroBanco("permission denied", "permissao");
+    const rp = await executar(opcoes(p));
+    expect(verificacao(rp, "M4").alarmeDestacado).toContain("conferir as permissões");
+  });
 });

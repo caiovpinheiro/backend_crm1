@@ -222,7 +222,7 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
     alvo: GATILHOS[h.id].alvo,
     ...(h.notaAlvo ? { notaAlvo: h.notaAlvo } : {}),
   }));
-  const pendencias = pendenciasManuais(o.modo, servicos, o.alvoMantem407);
+  const pendencias = pendenciasManuais(o.modo, servicos, o.alvoMantem407, verificacoes);
   const { veredito, motivos } = decidir(o.modo, verificacoes, gatilhos, servicos, { modoMetricas });
   if (decorridoAproximado) motivos.push(`Tempo decorrido (${Math.round((decorridoMin ?? 0) * 10) / 10} min) APROXIMADO pelo relógio da máquina, porque o relógio do banco não pôde ser lido: janelas e gatilhos que dependem dele valem só como estimativa`);
 
@@ -248,12 +248,24 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
   };
 }
 
-/** Alarme em destaque de uma verificação (M1 a M11) em alarme, com erro ou não verificável. Atenção, referência e ok não geram alarme. */
+/**
+ * Alarme em destaque de uma verificação (M1 a M11) em alarme, com erro ou não verificável. Atenção, referência e ok não geram alarme.
+ * Todo alarme nomeia a verificação e diz o que conferir; no "não verificável" que vem da própria regra (não de uma consulta que falhou)
+ * a instrução é a do motivo real: M11 sem linha de base manda gravar/conferir o --baseline; M4 sem amostra manda conferir a entrada da org.
+ */
 export function alarmeDeVerificacao(v: Verificacao): string | null {
   const nome = `${v.id} (${v.titulo})`;
   const resumo = v.resumo.replace(/\s+/g, " ").slice(0, 300);
   if (v.estado === "erro") return `${nome}: a consulta falhou e não há resultado, então nada se afirma sobre ela; conferir a conexão de leitura (crm_leitura) e o erro de ${v.id} em "Detalhe por verificação", e repetir a verificação`;
-  if (v.estado === "nao_verificavel") return `${nome} NÃO VERIFICÁVEL: ${resumo}; conferir as permissões e a conexão de leitura (crm_leitura) e o detalhe de ${v.id} neste relatório`;
+  if (v.estado === "nao_verificavel") {
+    // Consulta que falhou por permissão ou fuso: o que conferir é a leitura.
+    if (v.erro !== undefined) return `${nome} NÃO VERIFICÁVEL: ${resumo}; conferir as permissões e a conexão de leitura (crm_leitura) e o detalhe de ${v.id} neste relatório`;
+    const semBase = v.linhas.some((l) => l.estado === "nao_verificavel" && l.detalhes.linha_de_base_valida === false);
+    if (semBase) return `${nome} NÃO VERIFICÁVEL: sem linha de base válida de ${v.id} (${resumo}), então não há com o que comparar e o resultado não pode dar "seguir"; conferir o arquivo passado em --baseline (precisa ser do modo linha-de-base e ter ${v.id} medido, não falho) e, se não houver, gravar a linha de base e rodar de novo com --baseline`;
+    const orgs = v.linhas.filter((l) => l.estado === "nao_verificavel").map((l) => l.chave);
+    if (v.id === "M4") return `${nome} NÃO VERIFICÁVEL: entrada de org principal sem amostra para julgar (${orgs.join(", ")}); conferir se essas orgs estão recebendo mensagens agora (webhook da Meta, canal conectado e log da API: a entrada pode ter parado) e repetir com janela maior (--janela-m4, ex.: "2 hours")`;
+    return `${nome} NÃO VERIFICÁVEL: ${resumo}; conferir ${orgs.length ? `${orgs.join(", ")} ` : ""}pelo detalhe de ${v.id} neste relatório (a nota da linha diz o que falta) e repetir a verificação`;
+  }
   if (v.estado === "alarme") return `${nome} em ALARME: ${resumo}; conferir as linhas em alarme de ${v.id} em "Detalhe por verificação" e decidir com uma pessoa`;
   return null;
 }
@@ -339,8 +351,12 @@ export function decidir(
       };
 }
 
-function pendenciasManuais(modo: Modo, servicos: ItemServico[], alvoMantem407?: boolean): string[] {
+function pendenciasManuais(modo: Modo, servicos: ItemServico[], alvoMantem407: boolean | undefined, verificacoes: Verificacao[]): string[] {
   const p: string[] = [];
+  const semBase = verificacoes.filter((v) => v.estado === "nao_verificavel" && v.linhas.some((l) => l.detalhes.linha_de_base_valida === false));
+  if (modo !== "linha-de-base" && semBase.length) {
+    p.push(`Sem linha de base válida de ${semBase.map((v) => v.id).join(", ")}: rodar de novo com --baseline apontando para o relatório do modo linha-de-base gravado ANTES da publicação, com ${semBase.map((v) => v.id).join(", ")} medido (não falho). Sem ele o veredito não passa de OBSERVAR.`);
+  }
   const semSaude = servicos.filter((s) => !s.verificacao.startsWith("versão") && s.estado === "nao_verificavel" && s.servico !== SERVICO_RELOGIO);
   if (modo !== "linha-de-base" && semSaude.length) {
     p.push(`Saúde sem medição automática de ${semSaude.length} serviço(s): ${semSaude.map((s) => s.servico).join(", ")}. Conferir no painel/log que cada um está de pé depois do boot (sem reinício em loop) e declarar \`"saude": "ok"\` com \`"bootEm"\` no arquivo de declarações. Sem a declaração o veredito não passa de OBSERVAR.`);

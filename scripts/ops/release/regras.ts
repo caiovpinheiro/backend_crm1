@@ -526,22 +526,34 @@ export function avaliarM10(rows: Row[], ctx: CtxRegra): Avaliacao {
 // ---------------------------------------------------------------------------
 // M11: conversas órfãs no SAC, contra a linha de base
 // ---------------------------------------------------------------------------
+/**
+ * Verificações cujo único julgamento é a comparação com a LINHA DE BASE gravada (--baseline). Sem linha de base válida elas NÃO podem
+ * dar "ok" nem "referência" depois da publicação: ficam "não verificável", com alarme em destaque, e bloqueiam "seguir". As demais
+ * (M1 a M10) julgam por limiar absoluto ou pela base que a própria consulta traz (semana passada, 7 dias); um teste de varredura prova
+ * que a linha de base gravada não muda o estado de nenhuma delas.
+ */
+export const DEPENDEM_DA_LINHA_DE_BASE: readonly string[] = ["M11"];
+
 export function avaliarM11(rows: Row[], ctx: CtxRegra): Avaliacao {
   const orfas = num(rows[0]?.orfas) ?? 0;
   const base = ctx.baseline("M11", "Cruzeiro EaD");
-  const lim = "alarme > 1,5x a linha de base; atenção > 1,2x (proposto); mínimo de 10 conversas";
+  const lim = "alarme > 1,5x a linha de base; atenção > 1,2x (proposto); mínimo de 10 conversas. Sem linha de base válida de M11 (--baseline), depois da publicação: NÃO VERIFICÁVEL";
   let estado: Estado = "ok";
   let nota: string | undefined;
+  const detalhes: Detalhes = { orfas };
   if (ctx.modo === "linha-de-base") {
     estado = "referencia";
     nota = "valor gravado como linha de base";
   } else if (base === null) {
-    nota = "sem linha de base gravada: só registro, sem julgamento";
+    // Sem base não há como julgar: nunca ok (e nunca "só registro"). O alarme em destaque diz o que fazer.
+    estado = "nao_verificavel";
+    detalhes.linha_de_base_valida = false;
+    nota = `sem linha de base válida de M11 (sem --baseline, ou M11 ausente ou falho no arquivo): ${orfas} conversa(s) órfã(s) sem com o que comparar; gravar a linha de base (modo linha-de-base, antes da publicação) e rodar de novo com --baseline`;
   } else {
     const ref = Math.max(base, 10);
     estado = orfas > 1.5 * ref ? "alarme" : orfas > 1.2 * ref ? "atencao" : "ok";
   }
-  return { linhas: [linha(ctx, "M11", "Cruzeiro EaD", orfas, estado, lim, { orfas }, nota)], resumo: `${orfas} conversa(s) órfã(s)`, gatilhos: [] };
+  return { linhas: [linha(ctx, "M11", "Cruzeiro EaD", orfas, estado, lim, detalhes, nota)], resumo: `${orfas} conversa(s) órfã(s)`, gatilhos: [] };
 }
 
 export type Avaliador = (rows: Row[], ctx: CtxRegra) => Avaliacao;
