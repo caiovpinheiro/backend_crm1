@@ -35,6 +35,8 @@ import { captureOptOutFromTurn } from "@/services/ai-v2/optout-capture";
 const T0 = new Date("2026-12-11T10:00:00Z");
 const T1 = new Date("2026-12-11T11:00:00Z");
 const T2 = new Date("2026-12-11T12:00:00Z");
+/** Contexto que o gancho entrega ao detector de pedido de parar (conversa e hora da mensagem). */
+const STOP = { organizationId: "org-1", conversationId: "cv-1", firstMessageAt: T1 };
 
 beforeEach(() => {
   h.fake!.rows.length = 0;
@@ -143,12 +145,12 @@ describe("volta do cliente (mensagem recebida)", () => {
     expect(await noteInboundForOptOut({ organizationId: "org-1", contactId: "ct-1", text: "Qual o valor do curso?", at: T1, opensNewConversation: true })).toBe(true);
   });
 
-  it("frases próprias da organização (optInTerms)", () => {
-    expect(isOptIn("pode retomar o contato", ["pode retomar o contato"])).toBe(true);
-    expect(isOptIn("pode retomar o contato")).toBe(false);
+  it("frases próprias da organização (optInTerms)", async () => {
+    expect(await isOptIn("pode retomar o contato", ["pode retomar o contato"], STOP)).toBe(true);
+    expect(await isOptIn("pode retomar o contato", undefined, STOP)).toBe(false);
   });
 
-  it("frase de recusa NÃO é volta: negação, pedido de parar e termos largos", () => {
+  it("frase de recusa NÃO é volta: negação, pedido de parar e termos largos", async () => {
     for (const t of [
       "não quero voltar a receber",
       "nao pode mandar mensagem",
@@ -158,14 +160,14 @@ describe("volta do cliente (mensagem recebida)", () => {
       "pode mandar mensagem pro meu marido",
       "aceito receber o boleto por email",
       "quero voltar a receber, mas não quero mais ligações",
-    ]) expect(isOptIn(t), t).toBe(false);
+    ]) expect(await isOptIn(t, undefined, STOP), t).toBe(false);
     for (const t of ["quero voltar a receber mensagens", "Pode voltar a mandar, obrigado", "Pode voltar a me mandar"]) {
-      expect(isOptIn(t), t).toBe(true);
+      expect(await isOptIn(t, undefined, STOP), t).toBe(true);
     }
   });
 
-  it("recusa com negação também não vale para frase própria da organização", () => {
-    expect(isOptIn("não pode retomar o contato", ["pode retomar o contato"])).toBe(false);
+  it("recusa com negação também não vale para frase própria da organização", async () => {
+    expect(await isOptIn("não pode retomar o contato", ["pode retomar o contato"], STOP)).toBe(false);
   });
 
   it("sem registro e sem frase de volta, nem toca o banco", async () => {

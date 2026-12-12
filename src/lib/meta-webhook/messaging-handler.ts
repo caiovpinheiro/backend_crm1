@@ -649,7 +649,7 @@ async function processEvent(
   // Contato falou: zera a trava de duplicata da conversa (época).
   await noteInboundFromContact({ organizationId: hit.organizationId, recipients: [senderId] });
   // Volta explícita do cliente ("quero voltar a receber") revoga o opt-out; nunca bloqueia nem lança.
-  void noteInboundForOptOut({ organizationId: hit.organizationId, contactId: contact.id, text, at: timestamp });
+  void noteInboundForOptOut({ organizationId: hit.organizationId, contactId: contact.id, text, at: timestamp, conversationId: conversation.id });
 
   try {
     // Org do canal, não do contexto: o guard fail-closed do sse-bus

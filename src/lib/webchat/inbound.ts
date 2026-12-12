@@ -383,7 +383,7 @@ export async function processWebchatInbound(args: {
   // Contato falou: zera a trava de duplicata da conversa (época).
   await noteInboundFromContact({ organizationId, recipients: [conversation.id] });
   // Volta explícita do cliente ("quero voltar a receber") revoga o opt-out; nunca bloqueia nem lança.
-  void noteInboundForOptOut({ organizationId, contactId: contact.id, text: content, at: timestamp });
+  void noteInboundForOptOut({ organizationId, contactId: contact.id, text: content, at: timestamp, conversationId: conversation.id });
 
   try {
     publishNewMessage({

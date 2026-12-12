@@ -3888,7 +3888,7 @@ export async function processMetaWebhookPayload(
             // Contato falou: zera a trava de duplicata da conversa (época).
             await noteInboundFromContact({ organizationId: conversation.organizationId, recipients: [from, fromUserId] });
             // Volta explícita do cliente ("quero voltar a receber") revoga o opt-out; nunca bloqueia nem lança.
-            void noteInboundForOptOut({ organizationId: conversation.organizationId, contactId: contact.id, text: parsed.text });
+            void noteInboundForOptOut({ organizationId: conversation.organizationId, contactId: contact.id, text: parsed.text, at: msgCreated.createdAt, conversationId: conversation.id });
 
             try {
               publishNewMessage({

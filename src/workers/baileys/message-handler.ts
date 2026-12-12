@@ -928,7 +928,7 @@ export async function handleBaileysMessage(
       recipients: [rawJid, jid].map((j) => String(j).replace(/@.*$/, "").replace(/:\d+$/, "")),
     });
     // Volta explícita do cliente ("quero voltar a receber") revoga o opt-out; nunca bloqueia nem lança.
-    void noteInboundForOptOut({ organizationId: channelOwner.organizationId, contactId: contact.id, text: parsed.text });
+    void noteInboundForOptOut({ organizationId: channelOwner.organizationId, contactId: contact.id, text: parsed.text, at: msgCreated.createdAt, conversationId: conversation.id });
 
     // Cliente respondeu: cancela qualquer mensagem agendada pendente.
     cancelPendingForConversation(conversation.id, "client_reply").catch(

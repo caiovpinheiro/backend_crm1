@@ -12,6 +12,21 @@ Uma linha por organização e contato em `contact_proactive_optouts`: origem (`a
 7. Mensagens operacionais necessárias são preservadas (critério abaixo).
 8. Testes adversariais obrigatórios nos caminhos manual, API, campanha, automação e resposta a mensagem recebida.
 
+## Decisões do dono sobre as duas pendências (12/12/2026)
+1. "Palavras isoladas: reconheça 'pare', 'stop' e 'sair' como pedidos de bloqueio quando o contexto indicar claramente interrupção de comunicações. Não trate essas palavras automaticamente como bloqueio em qualquer conversa. Por exemplo, 'quero sair do curso' não é necessariamente um pedido para parar mensagens. Considere também as palavras configuradas pelos agentes da empresa. A proteção deve ser consistente entre o registro do bloqueio e a decisão de envio."
+2. "Mensagem comum após bloqueio: não aprovo a liberação automática de modelos de utilidade por sete dias após qualquer mensagem, como 'ok'. Uma mensagem posterior pode permitir resposta legítima na mesma conversa e dentro da janela válida, mas não cria autorização geral para novos envios operacionais. Preserve as comunicações operacionais comprovadamente necessárias, sem confundi-las com reativação comercial."
+
+Resumo do que libera envio a contato bloqueado e do que não libera:
+
+| Situação | Libera? |
+|---|---|
+| RESPOSTA no contexto de resposta (mesma organização, contato, conversa ativa, canal e janela de 24 h), por pessoa, IA, automação pertinente ou API (resposta declarada à conversa): texto livre e modelo UTILITY | Sim (não revoga o bloqueio) |
+| OPERACIONAL com o vínculo L2: pedido do PRÓPRIO cliente em execução (agenda `scheduled` criada depois do bloqueio, com mensagem do cliente nas 24 h anteriores), conferido no banco | Sim |
+| Mensagem comum do cliente depois do bloqueio ("ok", pergunta, mídia), de qualquer idade, fora do contexto de resposta | Não: não cria vínculo nem prazo |
+| Negócio ganho | Não |
+| Campanha e qualquer envio em massa, MARKETING, categoria desconhecida, AUTHENTICATION | Não |
+| Falha de leitura de qualquer fato | Não envia (retido) |
+
 ## Como a decisão é tomada (`assertOutboundAllowed`)
 Uma única decisão, no ponto que executa o envio, independente do que a origem disse ou de política a montante (`src/lib/outbound-decision.ts`: `classifyOutbound` linha 76, `purposeFromScope` 100, `decideOutbound` 160, `assertOutboundAllowed` 312, `precheckOutbound` 351). O ator (pessoa, IA, automação, API) nunca é entrada. Entradas: finalidade (vem do escopo, aberto só por código do sistema), conteúdo (texto livre, modelo com categoria lida na Graph, ou não-comunicação) e fatos lidos no banco.
 
@@ -38,6 +53,27 @@ Sinais verificados (`src/lib/outbound-facts.ts`, parâmetros em `OPERATIONAL_LIN
 - Não existem L1 nem L3. O vínculo "negócio ganho" foi removido por decisão do dono: "O status de ganho não comprova vínculo ativo. Os 12 meses podem permanecer como limite de referência histórica configurável, mas não como autorização de envio. Comunicação operacional exige vínculo atual verificável e finalidade legítima. Não quero regras específicas de educação embutidas no motor universal." O limite de 12 meses NÃO foi criado: seria um parâmetro sem efeito na decisão (configuração morta, barrada pelo gerador `config-liveness`). Definir "vínculo ativo" configurável por empresa, sem regra de produto no motor, é **decisão futura do dono**.
 Os nomes são genéricos; o núcleo não cita curso, matrícula, empresa ou segmento.
 
+### Registro do bloqueio: detector único de pedido de parar (`src/lib/stop-request.ts`)
+A decisão de envio NÃO detecta pedido de parar (o L3, que o fazia, saiu). O texto do cliente é lido em dois pontos, e os dois usam o MESMO detector (`isStopRequest`), determinístico, sem modelo de linguagem, sem texto em log, métrica ou banco:
+- Registro: `captureOptOutFromTurn` (`src/services/ai-v2/optout-capture.ts`), no encerramento do turno da IA, com `captureFromAi` ligado. É o único registro automático por texto.
+- Gancho de mensagem recebida: `noteInboundForOptOut` (`src/lib/contact-optout.ts`), que só REVOGA; usa o detector para NÃO revogar quando a frase de volta também é pedido de parar (`isOptIn`). Os 4 pontos de entrada (`meta-webhook/handler.ts`, `meta-webhook/messaging-handler.ts`, `webchat/inbound.ts`, `workers/baileys/message-handler.ts`) passam conversa e hora da mensagem.
+
+O pedido é a união de:
+1. Frases padrão (`DEFAULT_OPT_OUT_TERMS`, lista inalterada e compartilhada com a régua de follow-up e a pesquisa de satisfação).
+2. Termos configurados nos agentes da MESMA organização (`autoSend.optOutTerms`, publicado e rascunho) e no agente do turno: UNIÃO com os padrão, nunca substituição (só para o registro do bloqueio por contato; a régua, a inatividade, o encerramento e a pesquisa seguem com `isOptOut` e a lista própria SUBSTITUINDO a padrão). Termo de outra organização nunca entra. Leitura com cache de 60 s por organização; configuração ilegível = sem termos próprios (as frases padrão e as 3 palavras continuam), com métrica sem conteúdo.
+3. Palavras soltas "pare", "stop" e "sair" (e termos de agente de uma palavra), SOMENTE com contexto claro de interrupção de comunicações. Termo de agente com 2 ou mais palavras vale como frase.
+
+Regra da palavra solta (exata). O texto normalizado (sem acento, caixa, pontuação e emoji) tem exatamente UMA palavra de {pare, stop, sair} (ou termo de agente de uma palavra), mais no máximo 2 palavras de cortesia mínima {por, favor, pfv, pf, pls, please}. Qualquer outra palavra derruba. E as 3 condições de contexto, sobre M = a mensagem anterior mais recente da MESMA conversa à PRIMEIRA mensagem do cliente (descartadas as privadas, `note`, `ai_draft`, `ai_summary`, `event`, `event_transfer`, `reaction` e as de autor `system`):
+1. M é saída e não falhou (`sendStatus` diferente de `failed`). Qualquer mensagem do cliente ou resposta livre de pessoa ou IA entre a proativa e a palavra desfaz o contexto.
+2. M tem no máximo `STOP_WORD_CONTEXT_MS` (**72 h, PROPOSTO**, constante única).
+3. M é PROATIVA comprovável por um sinal real (nunca por conteúdo): `messageType = template` (campanha, mensagem agendada, follow-up e inatividade por modelo, API de modelo); `AIV2ScheduledSend.sentMessageId` (agenda e régua de follow-up); `ScheduledMessage.sentMessageId`; `ConversationCsat.messageId` (pesquisa); `CampaignRecipient.metaMessageId = Message.externalId` (campanha em texto pela Cloud API).
+
+Exemplos: "pare", "PARE!!", "Pare.", "stop 🛑", "Sair", "sáir", "pare por favor" logo depois de modelo, campanha, follow-up, mensagem agendada ou pesquisa: registra. A mesma palavra depois de resposta livre, com mensagem do cliente no meio, com 72 h e 1 min ou depois de envio que falhou: não registra. "quero sair do curso", "pare um pouco que vou pegar o documento", "stop loss", "sair hoje?" e "pare pare de novo": não registram, nem depois de modelo. "Não quero mais" e as demais frases padrão registram em qualquer contexto.
+
+Custo: texto comum não faz leitura nova de mensagens. Palavra solta candidata: 1 leitura de mensagem (índice `conversationId, createdAt`) e até 4 leituras pontuais indexadas, curto-circuitadas (modelo resolve sem leitura extra). Falha de leitura do contexto = não registra, com métrica (`stop_request.context_read_failed`) e sem texto em log. No turno da IA a hora usada é a da PRIMEIRA mensagem do cliente do turno: a resposta que a IA acabou de enviar não quebra o contexto.
+
+Limites conhecidos (vão ao dono, ver "Decisões a apresentar"): lembrete de inatividade e passo de automação em TEXTO LIVRE não têm sinal comprovável na mensagem (autor `bot` com agente de IA é indistinguível de resposta livre), então ficam fora da regra; "Quem é? / pare" depois de campanha (há mensagem do cliente no meio); rajada juntada no turno ("oi pare"); palavra depois de 72 h; organização com `captureFromAi` desligado (só `would_capture`); turno da IA que não encerra a conversa (a captura só roda no ramo de encerramento). Em todos o cliente pode repetir com frase e o atendente pode registrar à mão. Falso positivo conhecido: "sair" como resposta literal a um modelo que oferece a opção, e "pare" respondendo a um lembrete de agenda que o próprio cliente pediu (hoje bloqueia só o proativo; a resposta continua liberada).
+
 ### A proteção é centralizada?
 Sim para o envio ao provedor: todo ponto de saída chama `assertOutboundAllowed` antes de falar com o provedor.
 - Meta WhatsApp `src/lib/meta-whatsapp/client.ts:460`, Messenger/Instagram `src/lib/meta-messaging/client.ts:74`, Baileys `src/workers/baileys/baileys-session.ts:752`, e-mail da caixa `src/services/email-smtp.ts:334`, e-mail do sistema `src/lib/mail/transport.ts:121`, webchat da IA `src/services/ai/send-agent-webchat.ts:96`.
@@ -60,7 +96,7 @@ Resolvido pelo destino real do envio (telefone com sufixo de 8 dígitos confirma
 - Adia para a última etapa: passo de modelo da automação, agenda `scheduled`, mensagem agendada por pessoa, `deals/:id/messages` kind modelo.
 - Retomada pedida pelo cliente depois do bloqueio (agenda `scheduled`) é verificada por L2 e sai como resposta (dentro da janela) ou operacional (UTILITY); sem revogar.
 - "Conversa criada" só é reativa se o cliente a abriu (mensagem recebida no banco); o campo `source` do pedido é forjável e não vale.
-- Volta do cliente: só uma frase explícita ("quero voltar a receber") revoga, com origem `client`. Falar de outro assunto não revoga.
+- Volta do cliente: só uma frase explícita ("quero voltar a receber") revoga, com origem `client`, e só se o texto não for também pedido de parar (detector único acima). Falar de outro assunto, ou só mandar mensagem comum, não revoga.
 - Reversão por pessoa: `DELETE /api/contacts/:id/optout`, permissão `contact:optout_revoke` (gestor e administrador).
 
 ### Resposta por API (decisão do dono, 11/12: "aprovada com condições")
@@ -84,7 +120,7 @@ A proteção essencial NÃO tem chave de desligamento (decisão do dono): nem va
 
 | Campo | Padrão | Efeito |
 |---|---|---|
-| `captureFromAi` | `false` | `true`: a IA grava o pedido quando o turno encerra. Desligado, só conta `contact_optout.would_capture`. |
+| `captureFromAi` | `false` | `true`: a IA grava o pedido (detector único: frases padrão, termos dos agentes e palavra solta com contexto) quando o turno encerra a conversa. Desligado, só conta `contact_optout.would_capture`. |
 | `reactivation` | `explicit` | Só `explicit` tem efeito (volta por frase explícita). `new_request` é aceito pela validação, mas **não está implementado**: nenhum ponto do código informa "conversa nova" ao gancho, então não muda nada. Não use. |
 | `optInTerms` | lista padrão | Frases de volta da organização. |
 | `humanTemplate` | `warn` | Reservado para o aviso no envio de modelo por pessoa (tela). |
@@ -117,7 +153,14 @@ Sem chave de desligamento, o caminho de reversão é **voltar a publicação** (
 - Exclusão de contato apaga o registro de bloqueio em cascata.
 - Webchat anônimo (visitante sem contato) não tem preferência registrável.
 - Decidido pelo dono (12/12): não há liberação automática de modelo de utilidade por sete dias depois de qualquer mensagem do cliente. O L3 (e o leitor, o prazo, o detector e a união de termos que só ele usava) foi removido.
-- Termos PADRÃO de parar: não incluem palavras soltas como "pare", "stop" e "sair". Quem escreve só isso, sem agente de IA da organização que as configure em `autoSend.optOutTerms`, é lido como mensagem comum (e, se for a mais recente, abre o L3 pelo prazo proposto). A lista padrão e o momento em que o bloqueio é gravado NÃO foram alterados: decisão a apresentar ao dono.
-- "Vínculo ativo" configurável por empresa (sem regra de produto no motor), que substituiria o negócio ganho: decisão futura do dono.
+- Palavras soltas (decisão 1 do dono, implementada): a lista padrão continua só com frases; "pare", "stop" e "sair" valem SOMENTE com o contexto da seção "Registro do bloqueio". Pontos abertos, com a recomendação atual entre parênteses:
+  1. O GANCHO deve REGISTRAR? Hoje ele só revoga (`noteInboundForOptOut`) e o único registro automático por texto é o turno da IA, com `captureFromAi` ligado e no ramo de encerramento. Se o dono quiser o registro no gancho, há duas formas: gravar com origem `client` (o tipo é só código; a coluna `source` é texto, sem mudança de schema), sob a mesma chave `captureFromAi` ou sob uma chave nova. (Apresentar; não implementado.)
+  2. Prazo da palavra solta depois da proativa: PROPOSTO 72 h, constante única `STOP_WORD_CONTEXT_MS`. Alternativas: 24 h (janela da sessão) ou 7 dias.
+  3. Mensagem do cliente entre a proativa e a palavra ("Quem é? / pare"): o desenho é estrito e não registra. Afrouxar para "só mensagens do cliente no meio, nenhuma resposta nossa" reduz falso negativo.
+  4. Inatividade e automação em TEXTO LIVRE não têm sinal comprovável na mensagem: ficam fora. Incluir exige uma marca de origem na mensagem (mudança de schema, fora deste escopo) ou aceitar a heurística de `idle_follow_up.lastAt` (mais ou menos 5 s).
+  5. Cortesia mínima aceita junto da palavra: {por, favor, pfv, pf, pls, please}, até 2 palavras. Confirmar ou reduzir para zero.
+  6. Termos de agente do RASCUNHO (`draftConfig`) entram na união, como o leitor do antigo L3. Confirmar ou restringir à configuração publicada.
+  7. Detecção também fora do ramo de encerramento do turno da IA: hoje não acontece; incluir amplia o escopo e muda quando o bloqueio nasce.
+- "Vínculo ativo" configurável por empresa (sem regra de produto no motor), que substituiria o negócio ganho e o antigo L3: decisão futura do dono, NÃO implementada.
 - Resposta por API: se deve ser mais estrita que pessoa e IA (exigir mensagem posterior ao bloqueio, sem contar a que pediu para parar).
 - Pré-checagem da rota que abre conversa (`conversations/create`) e da API que abre conversa: a última etapa barra; a tela ainda não recebe o 409 antes.

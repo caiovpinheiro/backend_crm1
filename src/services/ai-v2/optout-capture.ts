@@ -6,14 +6,15 @@
  */
 import { loadContactOptOutConfig, optOutChannelCode, recordContactOptOut } from "@/lib/contact-optout";
 import { prismaBase } from "@/lib/prisma-base";
-
-import { isOptOut } from "./agenda";
+import { isStopRequest } from "@/lib/stop-request";
 
 /**
- * Hora do pedido: a da mensagem mais nova do cliente neste turno; sem elas, o
- * claim do turno. Assim uma gravação atrasada não desfaz uma reversão mais nova.
+ * Horas das mensagens do cliente deste turno. `eventAt` (hora do pedido) é a da mais nova; sem elas, o
+ * claim do turno. Assim uma gravação atrasada não desfaz uma reversão mais nova. `firstAt` é a da MAIS
+ * ANTIGA: o contexto da palavra solta é a mensagem anterior a ela (a resposta que a IA acabou de enviar
+ * não conta). Sem as mensagens (ou com a leitura falhando), `firstAt` fica indefinido e a palavra solta não vale.
  */
-async function resolveEventAt(args: { organizationId: string; messageIds?: string[]; claimedAt?: Date | null }): Promise<Date | undefined> {
+async function resolveEventTimes(args: { organizationId: string; messageIds?: string[]; claimedAt?: Date | null }): Promise<{ eventAt?: Date; firstAt?: Date }> {
   try {
     if (args.messageIds && args.messageIds.length > 0) {
       const rows = await prismaBase.message.findMany({
@@ -21,12 +22,12 @@ async function resolveEventAt(args: { organizationId: string; messageIds?: strin
         select: { createdAt: true },
       });
       const times = rows.map((r) => r.createdAt.getTime());
-      if (times.length > 0) return new Date(Math.max(...times));
+      if (times.length > 0) return { eventAt: new Date(Math.max(...times)), firstAt: new Date(Math.min(...times)) };
     }
   } catch {
     /* cai no claim */
   }
-  return args.claimedAt ?? undefined;
+  return { eventAt: args.claimedAt ?? undefined };
 }
 
 export async function captureOptOutFromTurn(args: {
@@ -37,13 +38,25 @@ export async function captureOptOutFromTurn(args: {
   channel: string | null | undefined;
   /** Texto do cliente neste turno (só testado em memória, nunca gravado). */
   text: string | null | undefined;
+  /** Termos do agente do turno: UNIDOS aos padrão e aos dos outros agentes da organização (não substituem). */
   optOutTerms: string[] | undefined;
   /** Mensagens do cliente do turno e momento do claim: base da hora do pedido. */
   messageIds?: string[];
   claimedAt?: Date | null;
 }): Promise<boolean> {
   try {
-    if (!args.contactId || !isOptOut(args.text, args.optOutTerms)) return false;
+    if (!args.contactId) return false;
+    // Uma leitura só das mensagens do turno, feita só se o texto for candidato à palavra solta ou ao registro.
+    let times: Promise<{ eventAt?: Date; firstAt?: Date }> | null = null;
+    const readTimes = () => (times ??= resolveEventTimes(args));
+    const stop = await isStopRequest({
+      organizationId: args.organizationId,
+      conversationId: args.conversationId,
+      text: args.text,
+      firstMessageAt: async () => (await readTimes()).firstAt,
+      ownTerms: args.optOutTerms,
+    });
+    if (!stop) return false;
     const config = await loadContactOptOutConfig(args.organizationId);
     if (!config.captureFromAi) {
       void import("@/lib/metrics")
@@ -58,7 +71,7 @@ export async function captureOptOutFromTurn(args: {
       channel: optOutChannelCode(args.channel),
       conversationId: args.conversationId,
       aiAgentId: args.agentConfigId,
-      eventAt: await resolveEventAt(args),
+      eventAt: (await readTimes()).eventAt,
     });
   } catch {
     return false;

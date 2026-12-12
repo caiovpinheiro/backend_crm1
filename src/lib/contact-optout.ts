@@ -26,6 +26,7 @@ import {
 } from "@/lib/contact-optout-config";
 import { getLogger } from "@/lib/logger";
 import { prismaBase } from "@/lib/prisma-base";
+import { isStopRequest, type IsStopRequestArgs } from "@/lib/stop-request";
 import { DEFAULT_OPT_OUT_TERMS, isCourtesyOnly, isOptOut, normalizeForMatch } from "@/services/ai-v2/agenda";
 
 export * from "@/lib/contact-optout-config";
@@ -44,15 +45,20 @@ const NEGATION_WORDS = new Set(["nao", "nunca", "jamais", "nem", "sem"]);
 
 /**
  * Volta explícita do cliente. Recusa também é uma frase com o termo: por isso
- * NÃO conta se o texto casa com opt-out (pedido de parar vence) nem se há
- * negação nas 3 palavras antes do termo ("não quero voltar a receber").
+ * NÃO conta se o texto é pedido de parar (o MESMO detector que registra o bloqueio:
+ * `isStopRequest`, com termos padrão, termos dos agentes da organização e, para
+ * palavra solta, o contexto na conversa) nem se há negação nas 3 palavras antes
+ * do termo ("não quero voltar a receber"). O detector só roda se a frase de volta casou.
  */
-export function isOptIn(text: string | null | undefined, terms?: string[]): boolean {
+export async function isOptIn(
+  text: string | null | undefined,
+  terms: string[] | undefined,
+  stop: Pick<IsStopRequestArgs, "organizationId" | "conversationId" | "firstMessageAt">,
+): Promise<boolean> {
   const list = terms && terms.length > 0 ? terms : DEFAULT_OPT_IN_TERMS;
   if (!isOptOut(text, list)) return false;
-  if (isOptOut(text, undefined)) return false;
   const padded = ` ${normalizeForMatch(text)} `;
-  return list.map(normalizeForMatch).filter(Boolean).some((t) => {
+  const negated = !list.map(normalizeForMatch).filter(Boolean).some((t) => {
     let from = 0;
     for (;;) {
       const at = padded.indexOf(` ${t} `, from);
@@ -62,6 +68,8 @@ export function isOptIn(text: string | null | undefined, terms?: string[]): bool
       from = at + 1;
     }
   });
+  if (negated) return false;
+  return !(await isStopRequest({ ...stop, text }));
 }
 
 /** Termos de opt-out de um agente: a lista dele, senão a padrão. */
@@ -201,18 +209,22 @@ export async function noteInboundForOptOut(args: {
   contactId: string;
   text: string | null | undefined;
   at?: Date;
+  /** Conversa da mensagem: contexto da palavra solta no detector de pedido de parar (`stop-request`). */
+  conversationId?: string | null;
   opensNewConversation?: boolean;
 }): Promise<boolean> {
   try {
     const text = args.text ?? "";
     if (!text.trim()) return false;
     const config = await cachedConfig(args.organizationId);
-    const explicit = isOptIn(text, config.optInTerms);
+    // Mesmo detector do registro do bloqueio; só roda se a frase de volta (ou a conversa nova) já casou.
+    const stop = { organizationId: args.organizationId, conversationId: args.conversationId, firstMessageAt: args.at };
+    const explicit = await isOptIn(text, config.optInTerms, stop);
     const viaNewRequest =
       config.reactivation === "new_request" &&
       args.opensNewConversation === true &&
       !isCourtesyOnly(text) &&
-      !isOptOut(text, undefined);
+      !(await isStopRequest({ ...stop, text }));
     if (!explicit && !viaNewRequest) return false;
     return await revokeContactOptOut({
       organizationId: args.organizationId,
