@@ -53,6 +53,7 @@ export function paraMarkdown(r: RelatorioJson): string {
   L.push(`- Publicação (ou rollback) em: ${r.publicado_em ?? "não se aplica"}${r.decorrido_min !== null ? `, decorridos ${r.decorrido_min} min` : ""}`);
   L.push(`- SHA esperado do backend: ${r.sha_esperado}. SHA esperado do frontend: ${r.sha_frontend_esperado ?? "não informado"}`);
   L.push("", `## Veredito: ${r.veredito.toUpperCase()}`, "");
+  for (const a of r.alarmes_destacados ?? []) L.push(`> **ALARME: ${a}**`, "");
   for (const m of r.motivos) L.push(`- ${m}`);
 
   const p = r.politica;

@@ -397,17 +397,15 @@ describe("serviços, workers e versões", () => {
     expect(revisaoOpaca(SHA_FE)).toBe("3a42cab6f1ff");
   });
 
-  it("API degradada é atenção; saúde ruim lida com sucesso é alarme técnico; falha de leitura (rede, HTTP, corpo ilegível) é não verificável, nunca voltar", async () => {
+  it("API degraded ou draining lida com sucesso é alarme técnico; falha de leitura (rede, HTTP, corpo ilegível, status desconhecido) é não verificável, nunca voltar", async () => {
     const saude = (r: Awaited<ReturnType<typeof executar>>) => r.servicos.find((s) => s.servico === "api" && s.verificacao.startsWith("GET"))!;
-    let r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: { status: 200, corpo: '{"status":"degraded"}' } }) }));
-    expect(saude(r).estado).toBe("atencao");
-    expect(r.veredito).toBe("observar");
-    r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: { status: 200, corpo: '{"status":"error"}' } }) }));
-    expect(saude(r)).toMatchObject({ estado: "alarme", tecnica: true, dominio: "saude" });
-    expect(r.veredito).toBe("voltar");
-    for (const falha of [new Error("ECONNREFUSED"), new Error("This operation was aborted"), { status: 503, corpo: "" }, { status: 502, corpo: '{"status":"ok"}' }, { status: 200, corpo: "<html>" }]) {
-      // soVersao: sem declaração de saúde, que de outro modo cobriria a leitura que falhou.
-      r = await executar(opcoes(new BancoFalso(40), { provedorVersao: soVersao, fetcher: fetcherFalso({ saude: falha }) }));
+    for (const resp of [{ status: 200, corpo: '{"status":"degraded"}' }, { status: 503, corpo: '{"status":"degraded"}' }, { status: 503, corpo: '{"status":"draining"}' }]) {
+      const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: resp }) }));
+      expect(saude(r), resp.corpo).toMatchObject({ estado: "alarme", tecnica: true, dominio: "saude" });
+      expect(r.veredito).toBe("voltar");
+    }
+    for (const falha of [new Error("ECONNREFUSED"), new Error("This operation was aborted"), { status: 503, corpo: "" }, { status: 502, corpo: '{"status":"ok"}' }, { status: 200, corpo: "<html>" }, { status: 200, corpo: '{"status":"error"}' }]) {
+      const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: soVersao, fetcher: fetcherFalso({ saude: falha }) }));
       expect(saude(r).estado, String(falha instanceof Error ? falha.message : falha.status)).toBe("nao_verificavel");
       expect(saude(r).detalhe).toContain("falha de monitoramento");
       expect(r.veredito).toBe("observar");
@@ -683,7 +681,7 @@ describe("política: falha técnica de publicação com confirmação", () => {
     expect(r.confirmacao!.nao_confirmadas[0].motivo).toContain("falhou por monitoramento");
     expect(servico(r, "worker-automations", "automation_logs").estado).toBe("erro");
     // Mesma coisa na saúde HTTP: 200 com status ruim e depois timeout.
-    const h = await executar(opcoes(new BancoFalso(40), { provedorVersao: soVersao, fetcher: fetcherFalso({ saude: [{ status: 200, corpo: '{"status":"error"}' }, new Error("aborted")] }) }));
+    const h = await executar(opcoes(new BancoFalso(40), { provedorVersao: soVersao, fetcher: fetcherFalso({ saude: [{ status: 503, corpo: '{"status":"degraded"}' }, new Error("aborted")] }) }));
     expect(h.veredito).toBe("observar");
     expect(servico(h, "api", "GET /api/health").estado).toBe("nao_verificavel");
     expect(h.confirmacao!.nao_confirmadas[0].motivo).toContain("monitoramento");
@@ -994,6 +992,105 @@ describe("linha de comando", () => {
       const r = rodar(...args);
       expect(r.status, args.join(" ")).toBe(3);
       expect(r.stderr).toContain(texto);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Reconferência independente do PR #424 (head 684b6b42)
+// ---------------------------------------------------------------------------
+describe("reconferência B1: saúde da API, falha de leitura e declaração", () => {
+  const apiSaude = (r: Awaited<ReturnType<typeof executar>>) => r.servicos.find((s) => s.servico === "api" && s.verificacao.startsWith("GET"))!;
+  const ALARME_API = "API não respondeu: verificar agora";
+
+  it("503 com JSON degraded ou draining é leitura VÁLIDA de serviço não saudável (técnica), não falha de monitoramento", async () => {
+    for (const status of ["degraded", "draining"]) {
+      const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: { status: 503, corpo: JSON.stringify({ status }) } }) }));
+      expect(apiSaude(r), status).toMatchObject({ estado: "alarme", tecnica: true, dominio: "saude" });
+      expect(apiSaude(r).detalhe).toContain(`status=${status}`);
+    }
+  });
+
+  it("degraded confirmado na segunda leitura dá voltar, mesmo com declaração de saúde ok", async () => {
+    const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: { status: 503, corpo: '{"status":"degraded"}' } }) }));
+    expect(r.veredito).toBe("voltar");
+    expect(r.confirmacao!.confirmadas).toEqual([expect.objectContaining({ servico: "api", dominio: "saude" })]);
+  });
+
+  it("draining que some na segunda leitura não é falha: nunca voltar (observar, com a falha listada como não confirmada)", async () => {
+    const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: [{ status: 503, corpo: '{"status":"draining"}' }, { status: 200, corpo: '{"status":"ok"}' }] }) }));
+    expect(r.veredito).toBe("observar");
+    expect(r.confirmacao!.confirmadas).toEqual([]);
+    expect(r.confirmacao!.nao_confirmadas[0]).toMatchObject({ servico: "api", dominio: "saude", motivo: expect.stringContaining("não repetiu a falha") });
+  });
+
+  it("degraded na primeira leitura e timeout na segunda: não confirma (observar) e o alarme destacado aparece", async () => {
+    const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: [{ status: 503, corpo: '{"status":"degraded"}' }, new Error("aborted")] }) }));
+    expect(r.veredito).toBe("observar");
+    expect(r.alarmes_destacados).toEqual([ALARME_API]);
+  });
+
+  it("API que não pôde ser lida (503 sem JSON, 502, timeout, rede, corpo ilegível, status desconhecido) NUNCA dá seguir nem voltar, mesmo com declaração de saúde ok", async () => {
+    const falhas = [{ status: 503, corpo: "" }, { status: 503, corpo: "<html>no available server</html>" }, { status: 502, corpo: '{"status":"ok"}' }, { status: 502, corpo: '{"status":"degraded"}' }, { status: 504, corpo: "" }, { status: 200, corpo: "<html>" }, { status: 200, corpo: '{"status":"manutencao"}' }, { status: 503, corpo: '{"status":"ok"}' }, new Error("ECONNREFUSED"), new Error("This operation was aborted")];
+    for (const falha of falhas) {
+      const esperas: number[] = [];
+      // `declaracoes` declara saude ok para todos os serviços, inclusive a api.
+      const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: falha }), esperar: async (ms) => void esperas.push(ms) }));
+      const rotulo = falha instanceof Error ? falha.message : `${falha.status} ${falha.corpo}`;
+      expect(r.veredito, rotulo).toBe("observar");
+      expect(apiSaude(r).estado, rotulo).toBe("nao_verificavel");
+      expect(apiSaude(r).declaradoPorPessoa, rotulo).toBeUndefined();
+      expect(r.alarmes_destacados, rotulo).toEqual([ALARME_API]);
+      expect(r.motivos.join(" "), rotulo).toContain(ALARME_API);
+      expect(paraMarkdown(r), rotulo).toContain(ALARME_API);
+      expect(esperas, rotulo).toEqual([]);
+    }
+  });
+
+  it("a API fora do ar também dá observar com alarme na linha de base (nunca seguir)", async () => {
+    const r = await executar(opcoes(new BancoFalso(0), { modo: "linha-de-base", publicadoEm: null, provedorVersao: null, fetcher: fetcherFalso({ saude: new Error("ETIMEDOUT") }) }));
+    expect(r.veredito).toBe("observar");
+    expect(r.alarmes_destacados).toEqual([ALARME_API]);
+  });
+
+  it("falha de leitura da revisão do frontend nunca dá seguir, nem na linha de base, e a declaração não a cobre", async () => {
+    const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ revisao: { status: 503, corpo: "" } }), provedorVersao: provedorDeArquivo(JSON.stringify({ ...Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "teste", saude: "ok" }])), frontend: { sha: SHA, fonte: "teste", saude: "ok" } })) }));
+    expect(r.veredito).toBe("observar");
+    expect(r.servicos.find((s) => s.servico === "frontend")!.estado).toBe("nao_verificavel");
+    const base = await executar(opcoes(new BancoFalso(0), { modo: "linha-de-base", publicadoEm: null, provedorVersao: null, fetcher: fetcherFalso({ revisao: new Error("aborted") }) }));
+    expect(base.veredito).toBe("observar");
+  });
+
+  it("a declaração de saúde só vale para serviço SEM medição possível e fica marcada como declarada por pessoa", async () => {
+    const r = await executar(opcoes(new BancoFalso(40)));
+    expect(r.veredito).toBe("seguir");
+    for (const nome of ["api-public", "crm-mcp", "worker-leads", "worker-baileys"]) {
+      const s = r.servicos.find((x) => x.servico === nome && !x.verificacao.startsWith("versão"))!;
+      expect(s, nome).toMatchObject({ estado: "ok", declaradoPorPessoa: true, semMedicao: true });
+      expect(s.detalhe, nome).toContain("declarada por pessoa");
+    }
+    // Serviço com medição boa ou ruim não é tocado pela declaração.
+    expect(r.servicos.find((s) => s.servico === "worker-automations" && s.verificacao.startsWith("automation_logs"))!.declaradoPorPessoa).toBeUndefined();
+  });
+
+  it("combinação de falhas de leitura (API, frontend, consultas, workers): nunca seguir; sem falha técnica, nunca voltar", async () => {
+    const apis = [undefined, { status: 503, corpo: "" }, new Error("aborted")];
+    const frontends = [undefined, { status: 502, corpo: "" }, new Error("ECONNRESET")];
+    const workers: Array<Resposta | undefined> = [undefined, new ErroBanco("timeout", "outro"), new ErroBanco("permission denied for table messages", "permissao")];
+    for (const api of apis) {
+      for (const fe of frontends) {
+        for (const w of workers) {
+          for (const prov of [null, soVersao, declaracoes]) {
+            if (!api && !fe && !w && prov === declaracoes) continue; // tudo medido e declarado: é o caso de seguir
+            const b = new BancoFalso(40);
+            if (w) b.respostas["W:whatsapp"] = w;
+            const r = await executar(opcoes(b, { fetcher: fetcherFalso({ saude: api, revisao: fe }), provedorVersao: prov }));
+            const rotulo = JSON.stringify([!!api, !!fe, !!w, prov === null ? "nenhuma" : prov === soVersao ? "so versao" : "completa"]);
+            expect(r.veredito, rotulo).not.toBe("seguir");
+            expect(r.veredito, rotulo).not.toBe("voltar");
+          }
+        }
+      }
     }
   });
 });

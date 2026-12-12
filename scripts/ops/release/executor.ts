@@ -224,6 +224,7 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
     gatilhos_rollback: gatilhos,
     politica: { modo_metricas: modoMetricas, observacao_inicio: inicio, observacao_fim: fimDaObservacao(inicio), frases: FRASES_POLITICA },
     alarmes_humanos: alarmes,
+    alarmes_destacados: [...new Set(servicos.map((s) => s.alarmeDestacado).filter((x): x is string => !!x))],
     confirmacao,
     pendencias_manuais: pendencias,
     veredito,
@@ -315,6 +316,8 @@ export function decidir(
   }
   const aviso = modo === "linha-de-base" ? ["Linha de base: o veredito descreve a saúde de antes da publicação e NÃO autoriza publicar."] : [];
   const motivos: string[] = [];
+  // Leitura que falhou: alarme destacado em qualquer modo (a API fora do ar nunca pode parecer "seguir").
+  for (const a of new Set(servicos.map((s) => s.alarmeDestacado).filter((x): x is string => !!x))) motivos.push(`ALARME: ${a}. ${servicos.filter((s) => s.alarmeDestacado === a).map((s) => s.detalhe).join("; ")}`);
   if (modo === "linha-de-base" && atingidos.length) {
     motivos.push(`Gatilhos já "atingidos" na linha de base (${atingidos.map((g) => g.id).join(", ")}): situação anterior à publicação, investigar antes de publicar`);
   } else if (atingidos.length) {
@@ -335,7 +338,7 @@ export function decidir(
     if (s.estado === "alarme") motivos.push(`${s.servico} em alarme: ${s.detalhe}`);
     else if (s.estado === "atencao") motivos.push(`${s.servico} em atenção: ${s.detalhe}`);
     else if (s.estado === "erro") motivos.push(`${s.servico}: ${s.detalhe}`);
-    else if (s.estado === "nao_verificavel" && modo !== "linha-de-base") {
+    else if (s.estado === "nao_verificavel" && (modo !== "linha-de-base" || s.falhaDeLeitura)) {
       // Saúde ou versão sem prova NÃO é ok: impede o SEGUIR até haver medição ou declaração explícita (saude: "ok").
       motivos.push(`${s.servico}: ${s.verificacao.startsWith("versão") ? "sem prova de versão" : "saúde não verificada"}: ${s.detalhe}`);
     }

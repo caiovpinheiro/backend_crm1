@@ -15,6 +15,9 @@ export type Fetcher = (url: string, init?: { signal?: AbortSignal }) => Promise<
 export const URL_API_PADRAO = "https://api.bwipo.com";
 export const URL_FRONTEND_PADRAO = "https://bwipo.com";
 
+/** Alarme destacado quando a API não pôde ser lida (timeout, rede, HTTP sem JSON de saúde): o veredito nunca é "seguir". */
+export const ALARME_API_NAO_RESPONDEU = "API não respondeu: verificar agora";
+
 /** Mesmo cálculo de `opaqueRevision` do frontend (scripts/generate-app-revision.mjs). */
 export function revisaoOpaca(sha: string): string {
   return createHash("sha256").update(`app-revision:${sha}`).digest("hex").slice(0, 12);
@@ -37,25 +40,31 @@ export async function verificarHttp(
 ): Promise<ItemServico[]> {
   const itens: ItemServico[] = [];
 
-  // API: /api/health é público; sem token só devolve {"status":"ok"|"degraded"}.
-  // Falha de monitoramento (timeout, erro de rede, HTTP diferente de 200, corpo ilegível) NUNCA é falha técnica de publicação:
-  // vira "nao_verificavel". Só uma leitura bem-sucedida com saúde ruim (HTTP 200 e status fora de ok/degraded) é técnica.
+  // API: /api/health é público; sem token só devolve {"status":"ok"|"degraded"|"draining"} (src/app/api/health/route.ts).
+  // LEITURA VÁLIDA: HTTP 200 ou 503 com JSON legível e status reconhecido. "degraded" e "draining" são serviço não saudável
+  // (falha técnica, que só vira VOLTAR se a segunda leitura repetir). Qualquer outra coisa (timeout, erro de rede, 502, 504,
+  // 503 sem JSON, corpo ilegível, status desconhecido, "ok" com HTTP diferente de 200) é FALHA DE MONITORAMENTO: nunca VOLTAR,
+  // nunca SEGUIR (a API não pôde ser lida), e sai o alarme destacado ALARME_API_NAO_RESPONDEU.
+  const falhaApi = (detalhe: string): ItemServico => ({ servico: "api", verificacao: "GET /api/health", estado: "nao_verificavel", dominio: "saude", falhaDeLeitura: true, alarmeDestacado: ALARME_API_NAO_RESPONDEU, detalhe: `falha de monitoramento: ${detalhe}` });
   try {
     const r = await obter(fetcher, `${opts.urlApi}/api/health`);
     let status = "";
     try {
-      status = String((JSON.parse(r.corpo) as { status?: unknown }).status ?? "");
+      const j = JSON.parse(r.corpo) as { status?: unknown };
+      status = typeof j.status === "string" ? j.status : "";
     } catch {
       /* corpo não é JSON */
     }
-    if (r.status !== 200 || !status) {
-      itens.push({ servico: "api", verificacao: "GET /api/health", estado: "nao_verificavel", dominio: "saude", detalhe: `falha de monitoramento: HTTP ${r.status}, status=${status || "ilegível"}` });
+    const reconhecido = status === "ok" || status === "degraded" || status === "draining";
+    if (status === "ok" && r.status === 200) {
+      itens.push({ servico: "api", verificacao: "GET /api/health", estado: "ok", dominio: "saude", detalhe: `HTTP ${r.status}, status=${status}` });
+    } else if ((status === "degraded" || status === "draining") && (r.status === 200 || r.status === 503)) {
+      itens.push({ servico: "api", verificacao: "GET /api/health", estado: "alarme", dominio: "saude", tecnica: true, detalhe: `HTTP ${r.status}, status=${status} (leitura válida de serviço não saudável)` });
     } else {
-      const estado: Estado = status === "ok" ? "ok" : status === "degraded" ? "atencao" : "alarme";
-      itens.push({ servico: "api", verificacao: "GET /api/health", estado, dominio: "saude", ...(estado === "alarme" ? { tecnica: true } : {}), detalhe: `HTTP ${r.status}, status=${status}` });
+      itens.push(falhaApi(`HTTP ${r.status}, status=${reconhecido ? `${status} (HTTP inesperado)` : status ? "desconhecido" : "ilegível"}`));
     }
   } catch (e) {
-    itens.push({ servico: "api", verificacao: "GET /api/health", estado: "nao_verificavel", dominio: "saude", detalhe: `falha de monitoramento: sem resposta: ${(e as Error).message}` });
+    itens.push(falhaApi(`sem resposta: ${(e as Error).message}`));
   }
 
   // Frontend: revisão pública comparada com o SHA esperado.
@@ -68,7 +77,7 @@ export async function verificarHttp(
       /* corpo não é JSON */
     }
     if (r.status !== 200 || !revisao) {
-      itens.push({ servico: "frontend", verificacao: "GET /api/app-revision", estado: "nao_verificavel", dominio: "versao", detalhe: `falha de monitoramento: HTTP ${r.status}, revisão ilegível` });
+      itens.push({ servico: "frontend", verificacao: "GET /api/app-revision", estado: "nao_verificavel", dominio: "versao", falhaDeLeitura: true, detalhe: `falha de monitoramento: HTTP ${r.status}, revisão ilegível` });
     } else if (!opts.shaFrontend) {
       itens.push({ servico: "frontend", verificacao: "revisão pública", estado: "nao_verificavel", dominio: "versao", detalhe: `revisão ${revisao}; faltou informar o SHA esperado do frontend (--sha-frontend)`, bloqueiaSeguir: true });
     } else {
@@ -85,12 +94,12 @@ export async function verificarHttp(
       });
     }
   } catch (e) {
-    itens.push({ servico: "frontend", verificacao: "GET /api/app-revision", estado: "nao_verificavel", dominio: "versao", detalhe: `falha de monitoramento: sem resposta: ${(e as Error).message}` });
+    itens.push({ servico: "frontend", verificacao: "GET /api/app-revision", estado: "nao_verificavel", dominio: "versao", falhaDeLeitura: true, detalhe: `falha de monitoramento: sem resposta: ${(e as Error).message}` });
   }
 
   // Sem endpoint público documentado.
   for (const s of ["api-public", "crm-mcp"]) {
-    itens.push({ servico: s, verificacao: "endpoint público de saúde", estado: "nao_verificavel", dominio: "saude", detalhe: "sem endpoint público documentado em servicos_e_workers.md" });
+    itens.push({ servico: s, verificacao: "endpoint público de saúde", estado: "nao_verificavel", dominio: "saude", semMedicao: true, detalhe: "sem endpoint público documentado em servicos_e_workers.md" });
   }
   return itens;
 }
@@ -213,6 +222,7 @@ export async function verificarWorkers(banco: Banco): Promise<ItemServico[]> {
       let estado: Estado;
       let detalhe: string;
       let tecnica = false;
+      let semMedicao = false;
       if (recente > 0) {
         estado = "ok";
         detalhe = `vivo${s.tipo === "indireto" ? " (sinal indireto)" : ""}: ${recente} em ${s.ociosoMin} min, ${detalhes.n_1h} em 1 h, último ${detalhes.ultimo}`;
@@ -222,6 +232,8 @@ export async function verificarWorkers(banco: Banco): Promise<ItemServico[]> {
         detalhe = `parado: nenhuma atividade em ${s.ociosoMin} min (${n24} em 24 h)`;
       } else {
         estado = "nao_verificavel";
+        // Sinal indireto sem atividade é inconclusivo por desenho: não há medição que prove parada, só declaração de pessoa.
+        semMedicao = true;
         detalhe = `sem atividade em ${s.ociosoMin} min; sinal indireto não prova parada (${n24} em 24 h)`;
       }
       const extra = s.extra ? s.extra(r ?? {}) : null;
@@ -229,25 +241,27 @@ export async function verificarWorkers(banco: Banco): Promise<ItemServico[]> {
         estado = pior([estado, extra.estado]);
         detalhe += `; ${extra.detalhe}`;
       }
-      itens.push({ servico: s.worker, verificacao: s.sinal, estado, detalhe, detalhes, dominio: "sinal_de_vida", ...(tecnica ? { tecnica: true } : {}) });
+      itens.push({ servico: s.worker, verificacao: s.sinal, estado, detalhe, detalhes, dominio: "sinal_de_vida", ...(tecnica ? { tecnica: true } : {}), ...(semMedicao ? { semMedicao: true } : {}) });
     } catch (e) {
+      // Worker com sinal definido: consulta que falha (inclusive por permissão) é falha de leitura, não "sem medição possível".
       itens.push({ ...erroDeConsulta(s.worker, s.sinal, e), dominio: "sinal_de_vida" });
     }
   }
   for (const s of SEM_SINAL) {
     try {
       await banco.consultar(s.sondagem);
-      itens.push({ servico: s.worker, verificacao: `leitura de ${s.tabela}`, estado: "nao_verificavel", dominio: "sinal_de_vida", detalhe: `a tabela ${s.tabela} passou a ser legível, mas ainda não há sinal de vida definido para este worker` });
+      itens.push({ servico: s.worker, verificacao: `leitura de ${s.tabela}`, estado: "nao_verificavel", dominio: "sinal_de_vida", semMedicao: true, detalhe: `a tabela ${s.tabela} passou a ser legível, mas ainda não há sinal de vida definido para este worker` });
     } catch (e) {
-      itens.push({ ...erroDeConsulta(s.worker, `leitura de ${s.tabela}`, e), dominio: "sinal_de_vida" });
+      // Worker sem sinal definido: não há medição possível, e a declaração de pessoa pode provar a saúde.
+      itens.push({ ...erroDeConsulta(s.worker, `leitura de ${s.tabela}`, e, true), dominio: "sinal_de_vida" });
     }
   }
   return itens;
 }
 
-export function erroDeConsulta(servico: string, verificacao: string, e: unknown): ItemServico {
+export function erroDeConsulta(servico: string, verificacao: string, e: unknown, semSinalDefinido = false): ItemServico {
   if (e instanceof ErroBanco && e.tipo === "permissao") {
-    return { servico, verificacao, estado: "nao_verificavel", detalhe: "sem permissão de leitura para o papel crm_leitura" };
+    return { servico, verificacao, estado: "nao_verificavel", ...(semSinalDefinido ? { semMedicao: true } : { falhaDeLeitura: true }), detalhe: "sem permissão de leitura para o papel crm_leitura" };
   }
   return { servico, verificacao, estado: "erro", detalhe: `consulta falhou: ${(e as Error).message}` };
 }
@@ -305,9 +319,10 @@ export function provedorDeArquivo(conteudo: string): ProvedorVersao {
 }
 
 /**
- * Saúde não medida (nao_verificavel) só vira ok com declaração explícita de saúde por serviço. Sem ela, o veredito não
- * passa de OBSERVAR (a declaração de versão prova a imagem, não que o contêiner ficou de pé). Um alarme medido nunca é
- * trocado por ok. Declaração com boot anterior à publicação vira alarme: o log é da versão antiga.
+ * Saúde sem medição possível (semMedicao: api-public, crm-mcp, workers sem sinal definido, sinal indireto sem atividade) só vira
+ * ok com declaração explícita de saúde por serviço, marcada como "declarada por pessoa". Sem ela, o veredito não passa de
+ * OBSERVAR (a declaração de versão prova a imagem, não que o contêiner ficou de pé). Uma medição (boa, ruim ou que falhou:
+ * API sem resposta, frontend ilegível, consulta com erro ou sem permissão em worker com sinal) nunca é trocada por ok. Declaração com boot anterior à publicação vira alarme: o log é da versão antiga.
  */
 export async function aplicarDeclaracoesDeSaude(servicos: ItemServico[], provedor: ProvedorVersao | null, publicadoEm: Date | null): Promise<void> {
   if (!provedor) return;
@@ -325,6 +340,8 @@ export async function aplicarDeclaracoesDeSaude(servicos: ItemServico[], provedo
       continue;
     }
     if (s.estado !== "nao_verificavel") continue;
+    // A declaração nunca troca uma medição (boa, ruim ou falha de leitura) por ok: só vale para serviço SEM medição possível.
+    if (!s.semMedicao) continue;
     if (!dec || dec.saude !== "ok") continue;
     if (publicadoEm && dec.bootEm) {
       const boot = Date.parse(dec.bootEm);
@@ -339,7 +356,8 @@ export async function aplicarDeclaracoesDeSaude(servicos: ItemServico[], provedo
       }
     }
     s.estado = "ok";
-    s.detalhe = `saúde declarada (fonte: ${dec.fonte}); medição automática indisponível: ${s.detalhe}`;
+    s.declaradoPorPessoa = true;
+    s.detalhe = `saúde declarada por pessoa (fonte: ${dec.fonte}), não medida; medição automática indisponível: ${s.detalhe}`;
   }
 }
 

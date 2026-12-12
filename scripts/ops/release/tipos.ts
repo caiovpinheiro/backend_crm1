@@ -113,13 +113,26 @@ export interface ItemServico {
   detalhe: string;
   /** Quando true, "nao_verificavel" aqui impede o veredito "seguir". */
   bloqueiaSeguir?: boolean;
+  /**
+   * true quando NÃO existe medição automática possível para este serviço (sem endpoint, sem permissão de leitura, sinal indireto
+   * sem atividade). Só nesse caso uma declaração de saúde de pessoa pode trocar "nao_verificavel" por ok. Nunca vale para uma
+   * medição que foi tentada e falhou (timeout, HTTP, corpo ilegível), nem para medição boa ou ruim.
+   */
+  semMedicao?: boolean;
+  /** true quando a medição foi TENTADA e a leitura falhou (falha de monitoramento): nunca "voltar" e nunca "seguir". */
+  falhaDeLeitura?: boolean;
+  /** Alarme destacado para uma pessoa olhar agora (ex.: "API não respondeu: verificar agora"). Aparece no topo do relatório. */
+  alarmeDestacado?: string;
+  /** true quando o estado ok veio de declaração de pessoa (arquivo), não de medição. */
+  declaradoPorPessoa?: boolean;
   detalhes?: Detalhes;
   /** O que esta leitura mede. A identidade da falha técnica é servico + dominio. */
   dominio?: DominioServico;
   /**
-   * true só quando o estado "alarme" é uma FALHA TÉCNICA INEQUÍVOCA DE PUBLICAÇÃO: versão diferente da esperada,
-   * sinal de vida direto parado, saúde ruim lida com sucesso ou declarada em ciclo de quedas.
-   * Falha de monitoramento (timeout, erro HTTP, resposta ilegível, consulta com erro) nunca é técnica.
+   * true só quando o estado "alarme" é uma FALHA TÉCNICA INEQUÍVOCA DE PUBLICAÇÃO: SHA válido e diferente do esperado,
+   * fila parada provada (pendentes antigas ou eventos atrasados acima do limite), /api/health lido com sucesso dizendo
+   * "degraded" ou "draining", ou ciclo de quedas declarado. Falha de monitoramento (timeout, erro de rede, corpo ilegível,
+   * consulta com erro), zero atividade sozinho, revisão do frontend diferente e boot anterior à publicação nunca são técnicos.
    */
   tecnica?: boolean;
 }
@@ -172,6 +185,8 @@ export interface RelatorioJson {
   gatilhos_rollback: GatilhoRollback[];
   politica: PoliticaRelatorio;
   alarmes_humanos: AlarmeHumano[];
+  /** Alarmes destacados de leitura que falhou (ex.: "API não respondeu: verificar agora"). Vazio quando não há. */
+  alarmes_destacados: string[];
   /** Leitura repetida dos serviços quando a primeira indicou falha técnica; null se não houve falha técnica. */
   confirmacao: Confirmacao | null;
   pendencias_manuais: string[];
