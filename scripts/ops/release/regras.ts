@@ -250,7 +250,9 @@ export function avaliarM3(rows: Row[], ctx: CtxRegra): Avaliacao {
     const nota = estado === "ok" && total > 0 && falhas < M3_ATEND_PISO_FALHAS_ATENCAO ? "amostra pequena" : categoria === "campanhas_modelos" && estado === "referencia" ? "informativo: comparado com a base de modelos da empresa" : undefined;
     const fator = categoria === "atendimento" ? M3_ATEND_FATOR : M3_CAMP_FATOR;
     const piso = categoria === "atendimento" ? M3_ATEND_PISO_FALHAS : M3_CAMP_PISO_FALHAS;
-    if (estado === "alarme" && pct60 !== null && t60 >= M3_ATEND_MIN_ENVIOS && f60 >= piso && pct60 > fator * base) {
+    // O mínimo de envios do total de 60 min é o da própria categoria (atendimento 20; campanhas e modelos 100).
+    const minEnvios = categoria === "atendimento" ? M3_ATEND_MIN_ENVIOS : M3_CAMP_MIN_ENVIOS;
+    if (estado === "alarme" && pct60 !== null && t60 >= minEnvios && f60 >= piso && pct60 > fator * base) {
       gatilhos.push(
         hit("G5", `${r.org} (${ROTULO_CATEGORIA[categoria]}): falha ${f(pct60, 2)}% em 60 min contra base ${f(base, 2)}%`, 60, {
           rotulo: `falha de envio: ${ROTULO_CATEGORIA[categoria]} (${r.org})`,

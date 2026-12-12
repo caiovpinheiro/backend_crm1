@@ -1354,3 +1354,32 @@ describe("reconferência N5: o lint cobre a coluna error com e sem alias e com a
     expect(lintSql(SQL_CALIBRACAO_M5)).toEqual([]);
   });
 });
+
+describe("reconferência: detalhes (mínimo de campanhas no G5 e calibração)", () => {
+  const linhaM3 = (categoria: string, falhas: number, total: number, base: number, f60: number, t60: number) => ({ org: "Cruzeiro Comercial", categoria, falhas, total, pct: Math.round((10000 * falhas) / total) / 100, falhas_60: f60, total_60: t60, pct_60: Math.round((10000 * f60) / t60) / 100, base_pct: base });
+
+  it("G5 de campanhas e modelos usa o mínimo de envios de campanhas (100) no total de 60 min, não o de atendimento (20)", async () => {
+    const b = new BancoFalso(70);
+    // 30 min: 120 envios, 60 falhas (alarme de linha). 60 min: só 90 envios (dado incoerente de propósito): abaixo de 100, sem G5.
+    b.respostas.M3 = [linhaM3("campanhas_modelos", 60, 120, 9.5, 60, 90)];
+    let r = await executar(opcoes(b));
+    expect(verificacao(r, "M3").linhas[0].estado).toBe("alarme");
+    expect(r.alarmes_humanos).toEqual([]);
+    expect(r.gatilhos_rollback.find((g) => g.id === "G5")!.situacao).toBe(false);
+    // Com 100 ou mais envios em 60 min o G5 sustentado vale.
+    b.respostas.M3 = [linhaM3("campanhas_modelos", 60, 120, 9.5, 60, 100)];
+    r = await executar(opcoes(b));
+    expect(r.alarmes_humanos.map((a) => a.id)).toEqual(["G5"]);
+    // Atendimento continua com o mínimo de 20 envios.
+    b.respostas.M3 = [linhaM3("atendimento", 8, 40, 0.32, 8, 40)];
+    r = await executar(opcoes(b));
+    expect(r.alarmes_humanos.map((a) => a.id)).toEqual(["G5"]);
+  });
+
+  it("o relatório da calibração diz que conta o alarme de linha (30 min) e não o sustentado, e por isso superestima", async () => {
+    const md = calibracaoParaMarkdown({ dias: 14, alarmes: {} });
+    expect(md).toContain("alarme de LINHA");
+    expect(md).toContain("superestima");
+    expect(md).toContain("sustentado");
+  });
+});

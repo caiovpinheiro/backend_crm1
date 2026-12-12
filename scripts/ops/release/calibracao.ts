@@ -2,6 +2,7 @@
  * Modo "calibracao" (somente leitura): repete as regras de M3 (falha de envio) e M5 (erro da IA por classe) sobre os últimos
  * N dias, em janelas fixas de 30 min, e conta quantos alarmes cada regra teria dado por empresa e por dia.
  * Serve para fixar os limites ao fim dos 14 dias de observação. Mesmas proteções: conexão de leitura e lint de privacidade.
+ * Conta o alarme de LINHA (cada janela de 30 min isolada), não o alarme sustentado em 60 min: superestima os alarmes humanos (G5, G3).
  * Aproximações (FATO do desenho): janela fixa alinhada ao relógio, não deslizante; a base de M3 é a taxa da empresa e
  * categoria em TODO o período (não os 7 dias anteriores); só as regras de taxa de erro e de falha de envio (sem queda de turnos).
  */
@@ -91,7 +92,7 @@ const COLUNA: Record<RegraCalibracao, string> = { atendimento: "Envio: atendimen
 
 export function calibracaoParaMarkdown(r: ResultadoCalibracao): string {
   const L = [`# Calibração (somente leitura): alarmes que as regras de M3 e M5 teriam dado em ${r.dias} dia(s)`, ""];
-  L.push("Janelas fixas de 30 min. Cada célula é o número de janelas em alarme. Limites PROPOSTOS: servem para fixar os definitivos ao fim dos 14 dias de observação. Aproximações: base de M3 = taxa do período inteiro (não os 7 dias anteriores); só as regras de taxa (sem queda de turnos); IA conta por agente.", "");
+  L.push("Janelas fixas de 30 min. Cada célula é o número de janelas de 30 min em alarme de LINHA (a regra de cada janela isolada), e NÃO o alarme sustentado por 60 min que gera o alarme humano (G5 e G3 pedem a mesma condição na janela de 60 min). Por isso a contagem superestima os alarmes humanos reais. Limites PROPOSTOS: servem para fixar os definitivos ao fim dos 14 dias de observação. Aproximações: base de M3 = taxa do período inteiro (não os 7 dias anteriores); só as regras de taxa (sem queda de turnos); IA conta por agente.", "");
   const orgs = Object.keys(r.alarmes).sort();
   if (!orgs.length) L.push("Nenhum alarme no período.");
   for (const org of orgs) {
