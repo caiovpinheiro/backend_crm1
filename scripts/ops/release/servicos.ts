@@ -67,6 +67,12 @@ export const ALARME_FUSO_NAO_CONFERIDO = "fuso UTC da sessão do banco não fixa
  */
 export const ALARME_RELOGIO_BANCO = "relógio do banco indisponível: conferir a conexão de leitura";
 
+/**
+ * Anotação que acompanha QUALQUER declaração digitada por pessoa (decisão do dono de 12/12/2026): declaração nunca muda o estado de um
+ * serviço nem de uma verificação, em nenhum sentido, e nunca libera "seguir". Só a medição prova.
+ */
+export const ANOTACAO_DECLARADO = "declarado por pessoa: não é prova medida";
+
 /** Nome do item de serviço que carrega a falha de leitura do relógio do banco (aparece na tabela de serviços do relatório). */
 export const SERVICO_RELOGIO = "relógio do banco";
 
@@ -275,7 +281,7 @@ export async function verificarHttp(
 
   // Sem endpoint público documentado.
   for (const s of ["api-public", "crm-mcp"]) {
-    itens.push({ servico: s, verificacao: "endpoint público de saúde", estado: "nao_verificavel", dominio: "saude", semMedicao: true, detalhe: "sem endpoint público documentado em servicos_e_workers.md" });
+    itens.push({ servico: s, verificacao: "endpoint público de saúde", estado: "nao_verificavel", dominio: "saude", semMedicao: true, faltaMedir: "endpoint público de saúde (não existe) ou sinal de vida medido (frente #423, ainda não ligada)", detalhe: "sem endpoint público documentado em servicos_e_workers.md" });
   }
   return itens;
 }
@@ -475,7 +481,7 @@ export async function verificarWorkers(banco: Banco, ctx: ContextoSinal = { segu
         detalhe += `; ${extra.detalhe}`;
         if (extra.alarmeDestacado) alarmeDestacado = alarmeDestacado ? juntarAlarmes(alarmeDestacado, extra.alarmeDestacado) : extra.alarmeDestacado;
       }
-      itens.push({ servico: s.worker, verificacao: s.sinal, estado, detalhe, detalhes, dominio: "sinal_de_vida", ...(alarmeDestacado ? { alarmeDestacado } : {}), ...(semMedicao ? { semMedicao: true } : {}) });
+      itens.push({ servico: s.worker, verificacao: s.sinal, estado, detalhe, detalhes, dominio: "sinal_de_vida", ...(alarmeDestacado ? { alarmeDestacado } : {}), ...(semMedicao ? { semMedicao: true, faltaMedir: "atividade no período ou sinal de vida direto (o sinal indireto sem atividade não prova vida nem parada, frente #423, ainda não ligada)" } : {}) });
     } catch (e) {
       // Worker com sinal definido: consulta que falha (inclusive por permissão) é falha de leitura, não "sem medição possível".
       itens.push({ ...erroDeConsulta(s.worker, s.sinal, e), dominio: "sinal_de_vida" });
@@ -484,7 +490,7 @@ export async function verificarWorkers(banco: Banco, ctx: ContextoSinal = { segu
   for (const s of SEM_SINAL) {
     try {
       await banco.consultar(s.sondagem);
-      itens.push({ servico: s.worker, verificacao: `leitura de ${s.tabela}`, estado: "nao_verificavel", dominio: "sinal_de_vida", semMedicao: true, detalhe: `a tabela ${s.tabela} passou a ser legível, mas ainda não há sinal de vida definido para este worker` });
+      itens.push({ servico: s.worker, verificacao: `leitura de ${s.tabela}`, estado: "nao_verificavel", dominio: "sinal_de_vida", semMedicao: true, faltaMedir: `sinal de vida do worker (a tabela ${s.tabela} não tem sinal definido, frente #423, ainda não ligada)`, detalhe: `a tabela ${s.tabela} passou a ser legível, mas ainda não há sinal de vida definido para este worker` });
     } catch (e) {
       // Worker sem sinal definido: não há medição possível, e a declaração de pessoa pode provar a saúde.
       itens.push({ ...erroDeConsulta(s.worker, `leitura de ${s.tabela}`, e, true), dominio: "sinal_de_vida" });
@@ -496,11 +502,11 @@ export async function verificarWorkers(banco: Banco, ctx: ContextoSinal = { segu
 export function erroDeConsulta(servico: string, verificacao: string, e: unknown, semSinalDefinido = false): ItemServico {
   if (e instanceof ErroBanco && e.tipo === "permissao") {
     // Worker SEM sinal definido: não há medição possível (pendência rotineira, sem alarme). Com sinal definido, a leitura falhou: alarme em destaque.
-    return { servico, verificacao, estado: "nao_verificavel", ...(semSinalDefinido ? { semMedicao: true } : { falhaDeLeitura: true, alarmeDestacado: alarmeLeituraDeWorkerFalhou(servico, "permissao") }), detalhe: "sem permissão de leitura para o papel crm_leitura" };
+    return { servico, verificacao, estado: "nao_verificavel", ...(semSinalDefinido ? { semMedicao: true, faltaMedir: `sinal de vida do worker (${verificacao}: sem permissão de leitura para o papel crm_leitura e sem sinal definido, frente #423, ainda não ligada)` } : { falhaDeLeitura: true, alarmeDestacado: alarmeLeituraDeWorkerFalhou(servico, "permissao") }), detalhe: "sem permissão de leitura para o papel crm_leitura" };
   }
   if (e instanceof ErroBanco && e.tipo === "fuso") {
     // Sem o fuso UTC conferido, a leitura que depende de data não vale: não verificável, com alarme em destaque (nunca ok, nunca "seguir").
-    return { servico, verificacao, estado: "nao_verificavel", ...(semSinalDefinido ? { semMedicao: true } : { falhaDeLeitura: true }), alarmeDestacado: `${ALARME_FUSO_NAO_CONFERIDO} (leitura de ${servico})`, detalhe: `fuso UTC não fixado ou não conferido: leitura que depende de data não verificável (${e.message})` };
+    return { servico, verificacao, estado: "nao_verificavel", ...(semSinalDefinido ? { semMedicao: true, faltaMedir: `sinal de vida do worker (${verificacao}: leitura sem fuso conferido e sem sinal definido, frente #423, ainda não ligada)` } : { falhaDeLeitura: true }), alarmeDestacado: `${ALARME_FUSO_NAO_CONFERIDO} (leitura de ${servico})`, detalhe: `fuso UTC não fixado ou não conferido: leitura que depende de data não verificável (${e.message})` };
   }
   return { servico, verificacao, estado: "erro", alarmeDestacado: alarmeLeituraDeWorkerFalhou(servico, "erro"), detalhe: `consulta falhou: ${(e as Error).message}` };
 }
@@ -532,9 +538,9 @@ export interface DeclaracaoVersao {
   /** Hora (ISO 8601 com fuso) do boot que o log mostra. Se vier e for anterior à publicação, a declaração não prova a versão nova. */
   bootEm?: string;
   /**
-   * Declaração de saúde: "ok" = o serviço foi visto de pé (ex.: sem reinício em loop) depois do boot. Só vale quando a
-   * verificação automática de saúde do serviço é nao_verificavel; nunca troca um alarme medido por ok.
-   * "ciclo_de_quedas" = o log mostra reinícios em loop: ALARME EM DESTAQUE para pessoa, nunca "voltar" (declaração não é prova medida).
+   * Declaração de saúde: "ok" = a pessoa viu o serviço de pé (ex.: sem reinício em loop) depois do boot. É só ANOTAÇÃO ("declarado por
+   * pessoa: não é prova medida"): não muda o estado de nada e não libera "seguir" (decisão do dono de 12/12/2026).
+   * "ciclo_de_quedas" = o log mostra reinícios em loop: ALARME EM DESTAQUE para pessoa, sem mudar o estado e nunca "voltar" (declaração não é prova medida).
    */
   saude?: "ok" | "ciclo_de_quedas";
   /** Valor de `saude` que NÃO é nenhum dos dois acima (digitação, caixa, outro idioma): ignorado, mas vira alarme em destaque. */
@@ -648,13 +654,14 @@ function aplicarCicloDeQuedas(s: ItemServico, dec: DeclaracaoVersao, limiteBoot:
     nota = !boot.ok ? `; data da evidência (bootEm) sem prova: ${boot.motivo}` : boot.data.getTime() < limiteBoot.getTime() ? `; evidência (${dec.bootEm}) anterior ao limite ${limiteBoot.toISOString()}` : `; evidência datada (${dec.bootEm}) depois do limite ${limiteBoot.toISOString()}, ainda assim só declarada`;
   }
   if (jaNaLinhaDeBase) nota += "; o ciclo já constava na linha de base (anterior à publicação)";
-  s.estado = pior([s.estado, "alarme"]);
+  // O ESTADO do serviço não muda: declaração digitada nunca muda estado, em nenhum sentido (decisão do dono de 12/12/2026). O que sai é o
+  // alarme em destaque (que impede "seguir" e manda uma pessoa conferir) e a anotação no detalhe.
   s.declaradoPorPessoa = true;
   s.cicloDeclarado = true;
   s.alarmeDestacado = juntarAlarmes(s.alarmeDestacado, alarmeCicloDeclarado(s.servico, dec.fonte, nota));
-  // O detalhe NÃO repete o alarme (o motivo já o traz) e não contradiz a medição: o estado "alarme" vem só da declaração. A medição é um
-  // retrato do instante da leitura; a declaração fala de reinícios ao longo do tempo, então uma não anula a outra.
-  s.detalhe = `alarme por DECLARAÇÃO de pessoa (ciclo de quedas, não medido)${nota}; medição automática no instante da leitura: ${leitura}${medidoOk ? " (a medição não vê queda neste instante, mas um retrato não prova que não houve reinícios: o alarme vale até uma pessoa conferir o log e o painel)" : ""}`;
+  // O detalhe NÃO repete o alarme (o motivo já o traz) e não contradiz a medição. A medição é um retrato do instante da leitura; a
+  // declaração fala de reinícios ao longo do tempo, então uma não anula a outra.
+  s.detalhe = `${ANOTACAO_DECLARADO}: ciclo de quedas DECLARADO${nota}, sem mudar o estado do serviço; medição automática no instante da leitura: ${leitura}${medidoOk ? " (a medição não vê queda neste instante, mas um retrato não prova que não houve reinícios: o alarme vale até uma pessoa conferir o log e o painel)" : ""}`;
 }
 
 /** Junta alarmes destacados do mesmo item sem perder nenhum. */
@@ -663,10 +670,13 @@ export function juntarAlarmes(atual: string | undefined, novo: string): string {
 }
 
 /**
- * Saúde sem medição possível (semMedicao: api-public, crm-mcp, workers sem sinal definido, sinal indireto sem atividade) só vira
- * ok com declaração explícita de saúde por serviço, marcada como "declarada por pessoa". Sem ela, o veredito não passa de
- * OBSERVAR (a declaração de versão prova a imagem, não que o contêiner ficou de pé). Uma medição (boa, ruim ou que falhou:
- * API sem resposta, frontend ilegível, consulta com erro ou sem permissão em worker com sinal) nunca é trocada por ok. Declaração com boot anterior à publicação vira alarme: o log é da versão antiga.
+ * Declarações de saúde digitadas por pessoa (arquivo --declaracoes-versao). Decisão do dono de 12/12/2026: declaração NUNCA muda o
+ * estado de um serviço nem de uma verificação, em nenhum sentido, e nunca libera "seguir". Serviço sem medição possível (semMedicao:
+ * api-public, crm-mcp, workers sem sinal definido, sinal indireto sem atividade) continua "não verificável" com a declaração "ok",
+ * que vira só anotação no detalhe ("declarado por pessoa: não é prova medida"); o resultado não passa de OBSERVAR até haver medição
+ * (sinal de vida e versão medidos da frente #423, ainda não ligada). Uma medição (boa, ruim ou que falhou) nunca é alterada. Ciclo de
+ * quedas declarado vira alarme em destaque e anotação, sem mudar o estado. Declaração com boot anterior à publicação ou ilegível vira
+ * alarme em destaque: o log é da versão antiga ou a data não prova nada.
  */
 export async function aplicarDeclaracoesDeSaude(servicos: ItemServico[], provedor: ProvedorVersao | null, limiteBoot: Date | null, ctx: ContextoData, ciclosNaLinhaDeBase: ReadonlySet<string> = new Set()): Promise<void> {
   if (!provedor) return;
@@ -699,9 +709,9 @@ export async function aplicarDeclaracoesDeSaude(servicos: ItemServico[], provedo
         continue;
       }
     }
-    s.estado = "ok";
+    // Declaração de saúde "ok" NUNCA muda o estado: o serviço continua não verificável e a declaração vira só anotação no detalhe.
     s.declaradoPorPessoa = true;
-    s.detalhe = `saúde declarada por pessoa (fonte: ${dec.fonte}), não medida; medição automática indisponível: ${s.detalhe}`;
+    s.detalhe = `${s.detalhe}; ${ANOTACAO_DECLARADO} (saúde "ok" declarada, fonte: ${dec.fonte}); o serviço continua não verificável${s.faltaMedir ? `: falta medir ${s.faltaMedir}` : ""}`;
   }
 }
 
@@ -738,9 +748,10 @@ export function alarmeSaudeDesconhecida(itens: Array<{ servico: string; valor: s
 }
 
 /**
- * Versão declarada por serviço. NENHUMA declaração produz "voltar": SHA diferente, com ou sem data, é alarme em destaque (observar), e
- * declaração sem prova de reinício depois da publicação é "não verificável" com alarme em destaque. A prova medida de versão virá do
- * registro de sinal de vida da frente #423 (previsto, não implementado aqui). Serviço SEM declaração é pendência rotineira.
+ * Versão declarada por serviço. NENHUMA declaração produz "voltar" nem "seguir", e nenhuma muda o estado do item: com ou sem declaração
+ * (SHA que confere, SHA diferente, boot sem prova) o item de versão é "não verificável"; SHA diferente e boot sem prova acrescentam
+ * alarme em destaque (observar) e a declaração que confere acrescenta só a anotação "declarado por pessoa: não é prova medida". A prova
+ * medida de versão virá do registro de sinal de vida da frente #423 (previsto, não implementado aqui).
  */
 export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsperado: string, limiteBoot: Date | null, ctx: ContextoData): Promise<ItemServico[]> {
   const itens: ItemServico[] = [];
@@ -808,16 +819,18 @@ export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsper
       continue;
     }
     if (confere) {
-      itens.push({ ...base, estado: "ok", detalhe: `declarou ${declarado.slice(0, 8)} (fonte: ${dec.fonte}); prova declarada por pessoa, não medida` });
+      // SHA digitado que confere NÃO vira ok: declaração não é prova medida (decisão do dono de 12/12/2026). A versão só se prova por medição.
+      itens.push({ ...base, estado: "nao_verificavel", detalhe: `declarou ${declarado.slice(0, 8)}, confere com o esperado (fonte: ${dec.fonte}); ${ANOTACAO_DECLARADO}: a versão só se prova por medição (GIT_SHA lido do próprio serviço, frente #423, ainda não ligada)` });
       continue;
     }
-    // SHA diferente: SEMPRE alarme em destaque, nunca "voltar". Com data válida e posterior ao limite é "alarme"; sem data (arquivo antigo é
-    // indistinguível de serviço que não atualizou) ou sem momento da publicação é "não verificável". Nos dois casos o veredito é observar.
+    // SHA diferente: SEMPRE alarme em destaque, nunca "voltar", e o ESTADO continua "não verificável" (declaração não muda estado, em nenhum
+    // sentido). Com data de boot válida e posterior ao limite o detalhe registra o boot; sem data (arquivo antigo é indistinguível de
+    // serviço que não atualizou) ou sem momento da publicação, registra a falta de prova. Nos dois casos o veredito é observar.
     itens.push({
       ...base,
-      estado: bootValido ? "alarme" : "nao_verificavel",
+      estado: "nao_verificavel",
       alarmeDestacado: alarmeSha,
-      detalhe: bootValido ? `declarou ${declarado.slice(0, 8)}, esperado ${esperado.slice(0, 8)}, boot ${dec.bootEm} (fonte: ${dec.fonte}); prova declarada por pessoa, não medida: alarme para uma pessoa avaliar, não é "voltar"` : `sem prova: SHA declarado ${declarado.slice(0, 8)} difere do esperado ${esperado.slice(0, 8)}, sem data de boot (bootEm) posterior ao início da publicação: pode ser arquivo antigo (fonte: ${dec.fonte})`,
+      detalhe: bootValido ? `declarou ${declarado.slice(0, 8)}, esperado ${esperado.slice(0, 8)}, boot ${dec.bootEm} (fonte: ${dec.fonte}); ${ANOTACAO_DECLARADO}: alarme em destaque para uma pessoa avaliar, não é "voltar"` : `sem prova: SHA declarado ${declarado.slice(0, 8)} difere do esperado ${esperado.slice(0, 8)}, sem data de boot (bootEm) posterior ao início da publicação: pode ser arquivo antigo (fonte: ${dec.fonte})`,
     });
   }
   // Problemas do arquivo que não pertencem a um serviço da lista: um item próprio, em ALARME, com o alarme em destaque.

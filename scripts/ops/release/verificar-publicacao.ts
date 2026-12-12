@@ -13,6 +13,10 @@
  *
  *   Calibração dos limites (somente leitura): npx tsx scripts/ops/release/verificar-publicacao.ts --modo calibracao [--dias 14] [--saida-md cal.md]
  *
+ * --declaracoes-versao: declarações digitadas por pessoa (SHA, boot, saúde). Viram só anotação ("declarado por pessoa: não é prova medida") ou
+ * alarme em destaque; NUNCA mudam o estado de um serviço e NUNCA liberam "seguir". Enquanto houver serviço sem medição de versão ou de
+ * saúde (hoje: todos os de versão e quatro de saúde; medição virá da frente #423) o resultado máximo depois da publicação é "observar".
+ *
  * No modo padrão a ferramenta NÃO tem nenhum caminho automático de "voltar" (só seguir e observar, com alarmes em destaque); o status 2
  * só existe no modo antigo explícito --gatilhos-metricas rollback-por-metrica, NÃO autorizado durante os 14 dias de observação.
  * Saída de status: 0 seguir, 1 observar, 2 voltar (só no modo antigo), 3 uso inválido ou conexão recusada.

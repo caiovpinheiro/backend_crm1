@@ -336,11 +336,11 @@ export function decidir(
   }
   for (const g of gatilhos) if (g.situacao === "pendente") motivos.push(`Gatilho ${g.id} pendente: ${g.evidencia}`);
   for (const s of servicos) {
-    if (s.estado === "alarme") motivos.push(s.cicloDeclarado ? `${s.servico} em alarme por declaração de pessoa (ver o alarme em destaque): ${s.detalhe}` : `${s.servico} em alarme: ${s.detalhe}`);
+    if (s.estado === "alarme") motivos.push(`${s.servico} em alarme: ${s.detalhe}`);
     else if (s.estado === "atencao") motivos.push(`${s.servico} em atenção: ${s.detalhe}`);
     else if (s.estado === "erro") motivos.push(`${s.servico}: ${s.detalhe}`);
     else if (s.estado === "nao_verificavel" && (modo !== "linha-de-base" || s.falhaDeLeitura)) {
-      // Saúde ou versão sem prova NÃO é ok: impede o SEGUIR até haver medição ou declaração explícita (saude: "ok").
+      // Saúde ou versão sem prova medida NÃO é ok: impede o SEGUIR. Declaração digitada não libera (vira só anotação no detalhe).
       motivos.push(`${s.servico}: ${s.verificacao.startsWith("versão") ? "sem prova de versão" : "saúde não verificada"}: ${s.detalhe}`);
     }
   }
@@ -352,7 +352,7 @@ export function decidir(
     ? { veredito: "observar", motivos: [...aviso, ...motivos] }
     : {
         veredito: "seguir",
-        motivos: [...aviso, modo === "linha-de-base" ? "Nenhum alarme, atenção ou pendência. A versão de cada serviço NÃO é avaliada na linha de base." : "Nenhum alarme, atenção, pendência de janela ou versão sem prova (os 11 serviços declararam e conferiram a versão)."],
+        motivos: [...aviso, modo === "linha-de-base" ? "Nenhum alarme, atenção ou pendência. A versão de cada serviço NÃO é avaliada na linha de base." : "Nenhum alarme, atenção, pendência de janela, versão ou saúde sem prova MEDIDA (versão e saúde medidas nos 11 serviços e no frontend)."],
       };
 }
 
@@ -364,11 +364,11 @@ function pendenciasManuais(modo: Modo, servicos: ItemServico[], alvoMantem407: b
   }
   const semSaude = servicos.filter((s) => !s.verificacao.startsWith("versão") && s.estado === "nao_verificavel" && s.servico !== SERVICO_RELOGIO);
   if (modo !== "linha-de-base" && semSaude.length) {
-    p.push(`Saúde sem medição automática de ${semSaude.length} serviço(s): ${semSaude.map((s) => s.servico).join(", ")}. Conferir no painel/log que cada um está de pé depois do boot (sem reinício em loop) e declarar \`"saude": "ok"\` com \`"bootEm"\` no arquivo de declarações. Sem a declaração o veredito não passa de OBSERVAR.`);
+    p.push(`Saúde sem medição automática de ${semSaude.length} serviço(s). O que falta medir: ${semSaude.map((s) => `${s.servico}: ${s.faltaMedir ?? "leitura que falhou (ver o alarme em destaque)"}`).join("; ")}. Declaração digitada ("saude": "ok") NÃO libera: vira só anotação no detalhe ("declarado por pessoa: não é prova medida") e o serviço continua não verificável. Enquanto houver serviço sem medição o resultado máximo é OBSERVAR; a medição virá do sinal de vida medido da frente #423 (ainda não ligada). Conferir no painel/log que cada um está de pé continua sendo útil, mas é decisão de uma pessoa, fora do veredito.`);
   }
   const semProva = servicos.filter((s) => s.verificacao.startsWith("versão") && s.estado === "nao_verificavel");
   if (modo !== "linha-de-base" && semProva.length) {
-    p.push(`Sem prova de versão de ${semProva.length} serviço(s): ${semProva.map((s) => s.servico).join(", ")}. Conferir o "[entrypoint] build: GIT_SHA=..." do log de boot de cada um e registrar no arquivo de declarações (--declaracoes-versao). Reiniciar o contêiner ou aceitar o webhook (HTTP 200) não prova a atualização da imagem; sem a prova o veredito não passa de OBSERVAR.`);
+    p.push(`Sem prova de versão de ${semProva.length} serviço(s): ${semProva.map((s) => s.servico).join(", ")}. O que falta medir: a versão executada de cada um (GIT_SHA lido do próprio serviço; frente #423, ainda não ligada). A declaração digitada do "[entrypoint] build: GIT_SHA=..." do log de boot (--declaracoes-versao) NÃO libera: vira só anotação ("declarado por pessoa: não é prova medida") e o item continua não verificável. Reiniciar o contêiner ou aceitar o webhook (HTTP 200) também não prova a atualização da imagem. Enquanto houver serviço sem versão medida o resultado máximo é OBSERVAR.`);
   }
   if (modo !== "linha-de-base") {
     p.push("Limite conhecido de M1/G1: o bloqueio de automação por no_org_channel grava só automation_logs e a auditoria (nada em messages), e a falha de campanha fica em campaign_recipients, que crm_leitura não lê. O caminho de automação tem indicador INDIRETO em M2 (falha de passo de envio de WhatsApp por org, contra a base; não distingue o motivo). Complemento (dono): auditoria outbound/no_org_channel e falha de campanhas pelo painel, em especial o canal de mensagens interativas automáticas da Dna Work.");
