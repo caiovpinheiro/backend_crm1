@@ -32,8 +32,8 @@ vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(
 
 import { recordContactOptOut } from "@/lib/contact-optout";
 import { OutboundGuardBlockedError } from "@/lib/outbound-guard";
+import { assertOutboundAllowed } from "@/lib/outbound-decision";
 import {
-  assertProactiveScopeAllowed,
   checkContactProactiveOptOut,
   isProactiveSendHeldError,
   proactivePayloadMark,
@@ -41,6 +41,8 @@ import {
 } from "@/lib/proactive-send-guard";
 import { guardQueueJob, runProactiveAwareJob, type QueueGuardInput } from "@/lib/proactive-send-queue";
 
+/** Última etapa com o destino vindo só do escopo (contactId): caminho indexado por contato. */
+const lastStep = () => assertOutboundAllowed({ point: "meta", destination: {}, content: { kind: "livre" } });
 const T0 = new Date("2026-12-11T10:00:00Z");
 const NOW = 1_800_000_000_000;
 const block = (org = "org-1", contact = "ct-1") => recordContactOptOut({ organizationId: org, contactId: contact, source: "human", eventAt: T0 });
@@ -64,7 +66,7 @@ beforeEach(() => {
 describe("última milha: escopo com contactId", () => {
   it("contato bloqueado: lança o erro terminal da trava (UnrecoverableError, sem nova tentativa) com motivo próprio", async () => {
     await block();
-    const err = await withProactiveSendScope("campaign", () => assertProactiveScopeAllowed("meta"), "org-1", "ct-1").catch((e) => e);
+    const err = await withProactiveSendScope("campaign", () => lastStep(), "org-1", "ct-1").catch((e) => e);
     expect(err).toBeInstanceOf(OutboundGuardBlockedError);
     expect(err).toMatchObject({ reason: "contact_opted_out", origin: "campaign", name: "UnrecoverableError" });
     expect(err.message).toContain("CONTACT_OPTED_OUT");
@@ -73,41 +75,29 @@ describe("última milha: escopo com contactId", () => {
   it("vale para agenda, inatividade, automação, e-mail de automação, agendada, API e pesquisa", async () => {
     await block();
     for (const origin of ["agenda", "inactivity", "automation", "automation_email", "scheduled_message", "api_external", "csat"] as const) {
-      const err = await withProactiveSendScope(origin, () => assertProactiveScopeAllowed("meta"), "org-1", "ct-1").catch((e) => e);
+      const err = await withProactiveSendScope(origin, () => lastStep(), "org-1", "ct-1").catch((e) => e);
       expect(err, origin).toMatchObject({ reason: "contact_opted_out" });
     }
   });
 
-  it("resposta ao cliente (agente em turno, chamada perdida, aviso a terceiro) não é barrada", async () => {
+  it("sem escopo e sem identificador do destino: não passa em silêncio (retém); com o contato, lê o registro", async () => {
     await block();
-    for (const origin of ["agent_template", "agent_flow", "missed_call_offer", "stakeholder_notify", "group_send"] as const) {
-      await expect(withProactiveSendScope(origin, () => assertProactiveScopeAllowed("meta"), "org-1", "ct-1")).resolves.toBeUndefined();
-    }
-  });
-
-  it("mensagem receptiva (sem escopo) e humano no inbox: nem leem a tabela", async () => {
-    await block();
+    const err = await lastStep().catch((e) => e);
+    expect(isProactiveSendHeldError(err)).toBe(true);
     h.fake!.state.reads = 0;
-    await expect(assertProactiveScopeAllowed("meta")).resolves.toBeUndefined();
-    expect(h.fake!.state.reads).toBe(0);
-  });
-
-  it("contato sem registro e escopo sem contactId: inalterados, sem leitura da tabela quando não há contato", async () => {
-    await expect(withProactiveSendScope("campaign", () => assertProactiveScopeAllowed("meta"), "org-1", "ct-sem-registro")).resolves.toBeUndefined();
-    h.fake!.state.reads = 0;
-    await expect(withProactiveSendScope("campaign", () => assertProactiveScopeAllowed("meta"), "org-1")).resolves.toBeUndefined();
-    expect(h.fake!.state.reads).toBe(0);
+    await expect(withProactiveSendScope("agent_template", () => lastStep(), "org-1", "ct-sem-registro")).resolves.toBeUndefined();
+    expect(h.fake!.state.reads).toBe(1);
   });
 
   it("outra organização com o mesmo contato não é barrada", async () => {
     await block("org-ead", "ct-1");
-    await expect(withProactiveSendScope("campaign", () => assertProactiveScopeAllowed("meta"), "org-dna", "ct-1")).resolves.toBeUndefined();
+    await expect(withProactiveSendScope("campaign", () => lastStep(), "org-dna", "ct-1")).resolves.toBeUndefined();
   });
 
   it("falha de leitura RETÉM (ProactiveSendHeldError), não bloqueia nem envia", async () => {
     await block();
     h.fake!.state.failReads = true;
-    const err = await withProactiveSendScope("campaign", () => assertProactiveScopeAllowed("meta"), "org-1", "ct-1").catch((e) => e);
+    const err = await withProactiveSendScope("campaign", () => lastStep(), "org-1", "ct-1").catch((e) => e);
     expect(isProactiveSendHeldError(err)).toBe(true);
     expect(err).toMatchObject({ reason: "read_failed" });
   });
@@ -125,7 +115,7 @@ describe("última milha: escopo com contactId", () => {
   it("50 bloqueios por opt-out não acionam o kill switch nem o disjuntor da organização", async () => {
     await block();
     for (let i = 0; i < 50; i++) {
-      await withProactiveSendScope("campaign", () => assertProactiveScopeAllowed("meta"), "org-1", "ct-1").catch(() => undefined);
+      await withProactiveSendScope("campaign", () => lastStep(), "org-1", "ct-1").catch(() => undefined);
     }
     expect(h.settingWrites).toBe(0);
   });

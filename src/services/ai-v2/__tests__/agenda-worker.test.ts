@@ -579,13 +579,7 @@ describe("worker da agenda — opt-out gravado no contato", () => {
     expect(lastFinish()).toMatchObject({ status: "CANCELLED", outcome: "opt_out" });
   });
 
-  it("retomada agendada criada ANTES do pedido: cancelada", async () => {
-    record("org-1", ago(2 * HOUR));
-    expect(await processAgendaV2(NOW)).toMatchObject({ sent: 0, cancelled: 1 });
-    expect(lastFinish()).toMatchObject({ status: "CANCELLED", outcome: "opt_out" });
-  });
-
-  it("retomada que o cliente pediu DEPOIS do pedido sai, sem consulta na última milha e sem revogar", async () => {
+  it("retomada agendada (kind scheduled) segue para a última etapa, sem caso especial e sem revogar; ela leva o pedido (requestRef) e o contato no escopo", async () => {
     record();
     let seen: unknown = "unset";
     mocks.sendText.mockImplementationOnce(async () => {
@@ -594,9 +588,15 @@ describe("worker da agenda — opt-out gravado no contato", () => {
       return { sent: true };
     });
     expect(await processAgendaV2(NOW)).toMatchObject({ sent: 1 });
-    expect(seen).toMatchObject({ origin: "agenda" });
-    expect((seen as { contactId?: string }).contactId).toBeUndefined();
+    expect(seen).toMatchObject({ origin: "agenda", contactId: "ct-1", requestRef: { kind: "agenda_scheduled" } });
     expect(getOptOutFake().rows[0].active).toBe(true);
+  });
+
+  it("retomada agendada que a última etapa recusa (pedido criado antes do bloqueio, marketing, sem vínculo): CANCELLED opt_out, não FAILED", async () => {
+    record("org-1", ago(2 * HOUR));
+    mocks.sendText.mockImplementationOnce(async () => ({ sent: false, reason: "Não enviada: o contato pediu para não receber mensagens proativas (CONTACT_OPTED_OUT)." }));
+    expect(await processAgendaV2(NOW)).toMatchObject({ sent: 0, cancelled: 1 });
+    expect(lastFinish()).toMatchObject({ status: "CANCELLED", outcome: "opt_out" });
   });
 
   it("falha ao ler o registro: a linha volta a PENDING (retida), sem cancelar nem enviar", async () => {

@@ -1,9 +1,10 @@
 /**
- * Opt-out gravado no contato na API por token (api_external) da rota de
- * conversas: 409 com código próprio, 423 se a leitura falhar. Sessão humana e
- * nota privada não são barradas; contato de outra organização também não.
+ * Bloqueio por contato na rota de mensagens (decisão central, a mesma da última
+ * etapa): 409 com código próprio, 423 se a leitura falhar. Vale para token e para
+ * pessoa na tela; resposta a mensagem do cliente na janela sai; nota privada e
+ * contato de outra organização não são barrados.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
   viaToken: true,
@@ -17,12 +18,7 @@ const m = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("@/lib/prisma-base", async () => ({
-  prismaBase: {
-    contactProactiveOptOut: (await import("@/test-setup/contact-optout-fake")).installOptOutFake(),
-    organizationSetting: { findFirst: vi.fn(async () => null) },
-  },
-}));
+vi.mock("@/lib/prisma-base", async () => (await import("@/test-setup/outbound-prisma-mock")).prismaBaseMock());
 vi.mock("@/lib/api-auth", () => ({
   authenticateApiRequest: async () => ({
     ok: true,
@@ -80,21 +76,21 @@ vi.mock("@/lib/cache/message-versions", async (orig) => ({ ...(await orig<object
 vi.mock("@/services/distribution/pending", () => ({ scheduleProcessPendingDistributionQueue: vi.fn() }));
 
 import { POST } from "../route";
-import { getOptOutFake, resetOptOutFake } from "@/test-setup/contact-optout-fake";
+import { installWorld, uninstallWorld } from "@/test-setup/outbound-harness";
+import type { OutboundWorld } from "@/test-setup/outbound-world";
 
 const ctx = { params: Promise.resolve({ id: "c1" }) };
 const req = (body: unknown) => new Request("http://x", { method: "POST", body: JSON.stringify(body) });
 
-const record = (org = "o1") =>
-  getOptOutFake().rows.push({
-    id: "oo-1", organizationId: org, contactId: "ct1", active: true, optedOutAt: new Date("2026-12-01T00:00:00Z"),
-    source: "human", channel: null, originConversationId: null, actorUserId: null, aiAgentId: null, automationId: null,
-    revokedAt: null, revokedSource: null, revokedByUserId: null,
-  });
+let world: OutboundWorld;
+const record = (org = "o1") => world.block("ct1", { organizationId: org });
+
+afterEach(() => uninstallWorld());
 
 beforeEach(() => {
   vi.clearAllMocks();
-  resetOptOutFake();
+  world = installWorld();
+  world.contact({ id: "ct1", organizationId: "o1" });
   m.viaToken = true;
   m.conv = {
     id: "c1", organizationId: "o1", contactId: "ct1", status: "OPEN", channelId: "ch1", assignedToId: "u1", waJid: null,
@@ -118,22 +114,42 @@ describe("POST /api/conversations/:id/messages — opt-out no envio por token", 
 
   it("falha ao ler o registro: 423 (retém)", async () => {
     record();
-    getOptOutFake().state.failReads = true;
+    world.w.fail.add("lookup");
     const res = await POST(req({ content: "oi" }), ctx);
     expect(res.status).toBe(423);
     expect(m.prisma.message.create).not.toHaveBeenCalled();
   });
 
-  it("sessão humana, nota privada e outra organização não são barradas; sem registro, inalterado", async () => {
+  it("pessoa na tela sem mensagem recente do cliente: 409 (o envio manual não é exceção geral)", async () => {
     record();
     m.viaToken = false;
-    expect((await POST(req({ content: "oi" }), ctx)).status).not.toBe(409);
-    m.viaToken = true;
+    const res = await POST(req({ content: "oi" }), ctx);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "CONTACT_OPTED_OUT" });
+    expect(m.prisma.message.create).not.toHaveBeenCalled();
+  });
+
+  it("pessoa na tela respondendo ao cliente que escreveu há 1 h na conversa ativa do canal: sai", async () => {
+    record();
+    m.viaToken = false;
+    world.inbound(world.conversation({ organizationId: "o1", contactId: "ct1", channelId: "ch1" }).id, { organizationId: "o1", hoursAgo: 1, channelId: "ch1" });
+    expect((await POST(req({ content: "oi" }), ctx)).status).toBe(201);
+  });
+
+  it("mensagem do cliente antiga (25 h) não torna o envio uma resposta", async () => {
+    record();
+    m.viaToken = false;
+    world.inbound(world.conversation({ organizationId: "o1", contactId: "ct1", channelId: "ch1" }).id, { organizationId: "o1", hoursAgo: 25, channelId: "ch1" });
+    expect((await POST(req({ content: "oi" }), ctx)).status).toBe(409);
+  });
+
+  it("nota privada e outra organização não são barradas; sem registro, inalterado", async () => {
+    record();
     expect((await POST(req({ content: "anotação", private: true }), ctx)).status).not.toBe(409);
-    resetOptOutFake();
+    world.w.optouts.length = 0;
     record("o-outra");
     expect((await POST(req({ content: "oi" }), ctx)).status).toBe(201);
-    resetOptOutFake();
+    world.w.optouts.length = 0;
     expect((await POST(req({ content: "oi" }), ctx)).status).toBe(201);
   });
 });

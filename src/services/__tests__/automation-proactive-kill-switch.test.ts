@@ -301,15 +301,45 @@ describe("automação — opt-out gravado no contato", () => {
 
   it("passo proativo com envio é PULADO (o fluxo segue) e o motivo é só um código", async () => {
     optOut();
-    for (const [event, step] of [["stage_changed", "send_whatsapp_template"], ["campaign_trigger", "send_whatsapp_message"], ["stage_changed", "send_email"]] as const) {
+    for (const [event, step] of [["campaign_trigger", "send_whatsapp_message"], ["stage_changed", "send_whatsapp_message"], ["campaign_trigger", "send_whatsapp_template"], ["stage_changed", "send_email"]] as const) {
       const run = vi.fn(async () => ({}));
       const r = await guard(event, step, run);
-      expect(run).not.toHaveBeenCalled();
+      expect(run, `${event}/${step}`).not.toHaveBeenCalled();
       expect(r).toMatchObject({ note: expect.stringContaining("CONTACT_OPTED_OUT") });
       expect(r).not.toMatchObject({ skipRemaining: true });
       expect(r).not.toMatchObject({ proactiveHeld: true });
     }
     expect(h.createContext).not.toHaveBeenCalled();
+  });
+
+  it("modelo fora de campanha segue para a última etapa (UTILITY com vínculo pode passar); se ela recusa, o passo é pulado com o código", async () => {
+    optOut();
+    let seen: unknown = null;
+    const run = vi.fn(async () => {
+      seen = currentProactiveSendScope();
+      return { note: "enviado" };
+    });
+    expect(await guard("stage_changed", "send_whatsapp_template", run)).toEqual({ note: "enviado" });
+    expect(seen).toMatchObject({ origin: "automation", contactId: "ct-1" });
+    expect((seen as { massa?: boolean }).massa).toBeUndefined();
+    const { OutboundGuardBlockedError } = await import("@/lib/outbound-guard");
+    const refused = vi.fn(async () => {
+      throw new OutboundGuardBlockedError("contact_opted_out", "automation", "Não enviada (CONTACT_OPTED_OUT).");
+    });
+    const r = await guard("stage_changed", "send_whatsapp_template", refused);
+    expect(refused).toHaveBeenCalled();
+    expect(r).toMatchObject({ note: expect.stringContaining("CONTACT_OPTED_OUT") });
+    expect(r).not.toMatchObject({ skipRemaining: true });
+  });
+
+  it("automação disparada por campanha leva o escopo de envio em massa (sempre comercial)", async () => {
+    let seen: unknown = null;
+    const run = vi.fn(async () => {
+      seen = currentProactiveSendScope();
+      return { note: "enviado" };
+    });
+    await guard("campaign_trigger", "send_whatsapp_message", run, "ct-sem-bloqueio");
+    expect(seen).toMatchObject({ origin: "automation", massa: true });
   });
 
   it("e-mail com 'Para' fixo e interno não é barrado e não leva o contato no escopo; sem 'Para' ou igual ao do contato, é barrado", async () => {

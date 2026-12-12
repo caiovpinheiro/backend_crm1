@@ -1,9 +1,10 @@
 /**
- * Opt-out gravado no contato no envio de produtos por token (api_external):
- * 409 com código próprio e nada enviado; 423 se a leitura falhar. Sessão humana
- * não lê o registro; registro de outra organização não bloqueia.
+ * Bloqueio por contato no envio de produtos (decisão central, a mesma da última
+ * etapa): 409 com código próprio e nada enviado; 423 se a leitura falhar. Vale
+ * para token e para pessoa na tela (regra 2 do dono); resposta a mensagem do
+ * cliente na janela sai; registro de outra organização não bloqueia.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
   viaToken: true,
@@ -11,12 +12,7 @@ const m = vi.hoisted(() => ({
   mark: vi.fn(),
 }));
 
-vi.mock("@/lib/prisma-base", async () => ({
-  prismaBase: {
-    contactProactiveOptOut: (await import("@/test-setup/contact-optout-fake")).installOptOutFake(),
-    organizationSetting: { findFirst: vi.fn(async () => null) },
-  },
-}));
+vi.mock("@/lib/prisma-base", async () => (await import("@/test-setup/outbound-prisma-mock")).prismaBaseMock());
 vi.mock("@/lib/api-auth", () => ({
   authenticateApiRequest: async () => ({
     ok: true,
@@ -39,21 +35,21 @@ vi.mock("@/services/product-sent-trigger", () => ({ markMessageProductSent: m.ma
 // Carrega o mock acima mesmo se a rota deixar de importar o banco (o registro de teste depende dele).
 import "@/lib/prisma-base";
 import { POST } from "../route";
-import { getOptOutFake, resetOptOutFake } from "@/test-setup/contact-optout-fake";
+import { installWorld, uninstallWorld } from "@/test-setup/outbound-harness";
+import type { OutboundWorld } from "@/test-setup/outbound-world";
 
 const ctx = { params: Promise.resolve({ id: "c1" }) };
 const req = (body: unknown) => new Request("http://x", { method: "POST", body: JSON.stringify(body) });
 
-const record = (org = "o1") =>
-  getOptOutFake().rows.push({
-    id: "oo-1", organizationId: org, contactId: "ct1", active: true, optedOutAt: new Date("2026-12-01T00:00:00Z"),
-    source: "human", channel: null, originConversationId: null, actorUserId: null, aiAgentId: null, automationId: null,
-    revokedAt: null, revokedSource: null, revokedByUserId: null,
-  });
+let world: OutboundWorld;
+const record = (org = "o1") => world.block("ct1", { organizationId: org });
+
+afterEach(() => uninstallWorld());
 
 beforeEach(() => {
   vi.clearAllMocks();
-  resetOptOutFake();
+  world = installWorld();
+  world.contact({ id: "ct1", organizationId: "o1" });
   m.viaToken = true;
   m.send.mockResolvedValue({ ok: true, used: "legacy", fallback: true, conversationId: "c1" });
 });
@@ -69,7 +65,7 @@ describe("POST /api/conversations/:id/products — opt-out no envio por token", 
 
   it("falha ao ler o registro: 423 e nada enviado (retém)", async () => {
     record();
-    getOptOutFake().state.failReads = true;
+    world.w.fail.add("lookup");
     const res = await POST(req({ productIds: ["p1"] }), ctx);
     expect(res.status).toBe(423);
     expect(await res.json()).toMatchObject({ code: "PROACTIVE_SENDS_STOPPED" });
@@ -89,12 +85,20 @@ describe("POST /api/conversations/:id/products — opt-out no envio por token", 
     expect(m.send).toHaveBeenCalledTimes(1);
   });
 
-  it("sessão humana: envia e não lê o registro", async () => {
+  it("pessoa na tela com o contato bloqueado e sem mensagem recente do cliente: 409 (o envio manual não é exceção)", async () => {
     record();
     m.viaToken = false;
     const res = await POST(req({ productIds: ["p1"] }), ctx);
+    expect(res.status).toBe(409);
+    expect(m.send).not.toHaveBeenCalled();
+  });
+
+  it("pessoa na tela respondendo ao cliente que escreveu há 1 h na conversa ativa: envia", async () => {
+    record();
+    m.viaToken = false;
+    world.inbound(world.conversation({ id: "c1", organizationId: "o1", contactId: "ct1", channelId: null }).id, { organizationId: "o1", hoursAgo: 1, channelId: null });
+    const res = await POST(req({ productIds: ["p1"] }), ctx);
     expect(res.status).toBe(200);
     expect(m.send).toHaveBeenCalledTimes(1);
-    expect(getOptOutFake().state.reads).toBe(0);
   });
 });

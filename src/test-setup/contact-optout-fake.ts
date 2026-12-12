@@ -49,6 +49,11 @@ export function createOptOutFake() {
       if (state.failReads) throw new Error("db down");
       return rows.find((r) => matches(r, a.where)) ?? null;
     },
+    findMany: async (a: { where: Where }) => {
+      state.reads++;
+      if (state.failReads) throw new Error("db down");
+      return rows.filter((r) => matches(r, a.where));
+    },
     createMany: async (a: { data: Array<Partial<OptOutRow>>; skipDuplicates?: boolean }) => {
       let count = 0;
       for (const d of a.data) {

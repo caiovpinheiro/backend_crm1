@@ -185,14 +185,14 @@ describe("mensagem agendada — opt-out gravado no contato", () => {
   const failedWithReason = () =>
     h.updateMany.mock.calls.filter((c) => (c[0] as { data: { status?: string } }).data.status === "FAILED");
 
-  it("contato bloqueado: agendamento vira FAILED com CONTACT_OPTED_OUT e nada sai", async () => {
+  it("contato bloqueado: o agendamento segue para a última etapa (que decide por destino e conteúdo); se ela recusa, vira FAILED com CONTACT_OPTED_OUT", async () => {
     record();
+    const { OutboundGuardBlockedError } = await import("@/lib/outbound-guard");
+    h.sendWhatsAppText.mockRejectedValueOnce(new OutboundGuardBlockedError("contact_opted_out", "scheduled_message", "Não enviada (CONTACT_OPTED_OUT)."));
     await tickOnce();
-    expect(h.sendWhatsAppText).not.toHaveBeenCalled();
-    expect(claims()).toHaveLength(0);
-    const f = failedWithReason();
-    expect(f).toHaveLength(1);
-    expect((f[0][0] as { data: { failureReason: string } }).data.failureReason).toContain("CONTACT_OPTED_OUT");
+    expect(claims()).toHaveLength(1);
+    expect(h.markAsFailed).toHaveBeenCalledWith("s1", expect.stringContaining("CONTACT_OPTED_OUT"));
+    expect(h.markAsSent).not.toHaveBeenCalled();
   });
 
   it("falha ao ler o registro: continua PENDING, sem falha e sem envio", async () => {

@@ -1,0 +1,301 @@
+/**
+ * Decisão central de envio (PR 421) contra Postgres REAL: a leitura de verdade
+ * (`createPrismaFactsReader`) com os mesmos casos do mundo em memória, mais as
+ * falhas que só um banco de verdade dá (tabela ausente, coluna ausente, timeout).
+ * Dados sintéticos; nenhum texto de cliente.
+ *
+ * Só roda com INTEGRATION_PG=1 e DATABASE_URL em localhost com nome `_test`
+ * (CI: integration-postgres.yml). Sem isso, skip (skip não é validação).
+ * Local: createdb crm_optout_421_test; DATABASE_URL=postgresql://<user>@localhost:5432/crm_optout_421_test \
+ *   npx prisma db push --skip-generate; INTEGRATION_PG=1 DATABASE_URL=... npx vitest run src/lib/outbound-decision.integration.test.ts
+ */
+import { randomBytes } from "node:crypto";
+
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { isIntegrationPgSafeUrl } from "@/test-setup/integration-pg-env";
+
+const ENABLED = process.env.INTEGRATION_PG === "1" && isIntegrationPgSafeUrl(process.env.DATABASE_URL);
+
+vi.mock("@/lib/audit/log", () => ({ logAudit: vi.fn(async () => undefined) }));
+
+const sfx = randomBytes(4).toString("hex");
+const NOW = new Date("2026-12-11T12:00:00Z");
+const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3_600_000);
+
+describe.skipIf(!ENABLED)("decisão central de envio — Postgres real", () => {
+  let db: typeof import("@/lib/prisma-base").prismaBase;
+  let facts: typeof import("@/lib/outbound-facts");
+  let decision: typeof import("@/lib/outbound-decision");
+  let reader: import("@/lib/outbound-facts").OutboundFactsReader;
+  const ids: Record<string, string> = {};
+  let seq = 1000;
+
+  async function contact(org: string, data: Record<string, unknown> = {}) {
+    seq += 1;
+    return (await db.contact.create({ data: { organizationId: org, number: seq, name: `c-${seq}-${sfx}`, ...data } as never, select: { id: true } })).id;
+  }
+  async function optOut(org: string, contactId: string, at = hoursAgo(48)) {
+    await db.contactProactiveOptOut.create({ data: { organizationId: org, contactId, active: true, optedOutAt: at, source: "human" } });
+  }
+  async function conversation(org: string, contactId: string, over: Record<string, unknown> = {}) {
+    seq += 1;
+    return (await db.conversation.create({ data: { organizationId: org, number: seq, channel: "whatsapp", contactId, channelId: ids.channel, status: "OPEN", ...over } as never, select: { id: true } })).id;
+  }
+  async function inbound(org: string, conversationId: string, h: number, over: Record<string, unknown> = {}) {
+    await db.message.create({ data: { organizationId: org, conversationId, content: "x", direction: "in", channelId: ids.channel, createdAt: hoursAgo(h), ...over } as never });
+  }
+  const lookup = (destination: Parameters<typeof reader.lookupOptOuts>[0]["destination"], org = ids.orgA, r = reader) => r.lookupOptOuts({ organizationId: org, destination });
+
+  beforeAll(async () => {
+    ({ prismaBase: db } = await import("@/lib/prisma-base"));
+    facts = await import("@/lib/outbound-facts");
+    decision = await import("@/lib/outbound-decision");
+    reader = facts.createPrismaFactsReader(db);
+    ids.orgA = (await db.organization.create({ data: { name: `OD-A ${sfx}`, slug: `od-a-${sfx}` }, select: { id: true } })).id;
+    ids.orgB = (await db.organization.create({ data: { name: `OD-B ${sfx}`, slug: `od-b-${sfx}` }, select: { id: true } })).id;
+    ids.channel = (await db.channel.create({ data: { organizationId: ids.orgA, number: 1, name: `wa-${sfx}`, type: "WHATSAPP", provider: "META_CLOUD_API", config: {} } as never, select: { id: true } })).id;
+    ids.channel2 = (await db.channel.create({ data: { organizationId: ids.orgA, number: 2, name: `wa2-${sfx}`, type: "WHATSAPP", provider: "META_CLOUD_API", config: {} } as never, select: { id: true } })).id;
+  });
+
+  afterAll(async () => {
+    if (!db) return;
+    // raw-sql-revisado: limpeza de teste em Postgres descartável; remove só o schema criado por este teste.
+    await db.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "s421_${sfx}" CASCADE`).catch(() => undefined);
+    await db.organization.deleteMany({ where: { id: { in: [ids.orgA, ids.orgB].filter(Boolean) } } });
+  });
+
+  describe("consulta do bloqueio por destino", () => {
+    it("sem registro: NENHUM; sem nenhum identificador: INDISPONIVEL (não é ausência comprovada)", async () => {
+      const c = await contact(ids.orgA, { phone: "+5511911112222" });
+      expect((await lookup({ phones: ["+5511911112222"] })).state).toBe("NENHUM");
+      expect(c).toBeTruthy();
+      expect(await lookup({})).toMatchObject({ state: "INDISPONIVEL", cause: "sem_identificador" });
+      expect(await lookup({ phones: ["123"] })).toMatchObject({ state: "INDISPONIVEL" });
+    });
+
+    it("formatos do telefone: o mesmo contato bloqueado casa com todos; o mesmo sufixo com outro DDD não", async () => {
+      const c = await contact(ids.orgA, { phone: "+55 (11) 9 8765-4321" });
+      await optOut(ids.orgA, c);
+      for (const to of ["+5511987654321", "5511987654321", "+55 (11) 9 8765-4321", "551187654321"]) {
+        expect(await lookup({ phones: [to] }), to).toMatchObject({ state: "ATIVO" });
+      }
+      expect((await lookup({ phones: ["+5521987654321"] })).state).toBe("NENHUM");
+    });
+
+    it("dois contatos com o mesmo telefone, um bloqueado: ATIVO", async () => {
+      const a = await contact(ids.orgA, { phone: "5531977776666" });
+      await contact(ids.orgA, { phone: "+55 31 97777-6666" });
+      await optOut(ids.orgA, a);
+      expect(await lookup({ phones: ["5531977776666"] })).toMatchObject({ state: "ATIVO" });
+    });
+
+    it("BSUID, PSID, IGSID, JID, visitante do webchat e e-mail (caixa alta) casam", async () => {
+      const c = await contact(ids.orgA, {
+        whatsappBsuid: `US.${sfx}`, messengerPsid: `psid-${sfx}`, instagramIgsid: `ig-${sfx}`,
+        whatsappJid: `${sfx}@lid`, webchatVisitorId: `vis-${sfx}`, email: `Ana.${sfx}@Cliente.test`,
+      });
+      await optOut(ids.orgA, c);
+      for (const d of [
+        { bsuid: `US.${sfx}` }, { psid: `psid-${sfx}` }, { psid: `ig-${sfx}` }, { jid: `${sfx}@lid` },
+        { visitorId: `vis-${sfx}` }, { emails: [`ANA.${sfx}@CLIENTE.TEST`] },
+      ]) {
+        expect(await lookup(d), JSON.stringify(d)).toMatchObject({ state: "ATIVO" });
+      }
+    });
+
+    it("só o contactId conhecido: caminho indexado, sem juntar contatos", async () => {
+      const c = await contact(ids.orgA);
+      expect((await lookup({ contactId: c })).state).toBe("NENHUM");
+      await optOut(ids.orgA, c);
+      expect((await lookup({ contactId: c })).state).toBe("ATIVO");
+    });
+
+    it("outra organização com o mesmo telefone não casa; registro revogado não conta", async () => {
+      const b = await contact(ids.orgB, { phone: "5541966665555" });
+      await optOut(ids.orgB, b);
+      expect((await lookup({ phones: ["5541966665555"] }, ids.orgA)).state).toBe("NENHUM");
+      expect((await lookup({ phones: ["5541966665555"] }, ids.orgB)).state).toBe("ATIVO");
+      await db.contactProactiveOptOut.updateMany({ where: { contactId: b }, data: { active: false } });
+      expect((await lookup({ phones: ["5541966665555"] }, ids.orgB)).state).toBe("NENHUM");
+    });
+  });
+
+  describe("falhas do banco viram INDISPONIVEL (nunca ausência)", () => {
+    const schema = () => `s421_${sfx}`;
+    const urlFor = (extra = "") => {
+      const u = new URL(process.env.DATABASE_URL!);
+      u.searchParams.set("schema", schema());
+      u.searchParams.set("connection_limit", "1");
+      return `${u.toString()}${extra}`;
+    };
+    async function brokenDb(prep: string[]) {
+      for (const sql of prep) await db.$executeRawUnsafe(sql); // raw-sql-revisado: DDL de teste em schema próprio de Postgres descartável.
+      const { PrismaClient } = await import("@prisma/client");
+      return new PrismaClient({ datasources: { db: { url: urlFor() } } }) as unknown as typeof db;
+    }
+
+    it("tabela ausente (schema sem a tabela do registro)", async () => {
+      await db.$executeRawUnsafe(`CREATE SCHEMA IF NOT EXISTS "${schema()}"`); // raw-sql-revisado: DDL de teste em schema próprio de Postgres descartável.
+      const { PrismaClient } = await import("@prisma/client");
+      const empty = new PrismaClient({ datasources: { db: { url: urlFor() } } }) as unknown as typeof db;
+      try {
+        const r = await lookup({ phones: ["+5511987654321"] }, ids.orgA, facts.createPrismaFactsReader(empty));
+        expect(r.state).toBe("INDISPONIVEL");
+        const only = await lookup({ contactId: "qualquer" }, ids.orgA, facts.createPrismaFactsReader(empty));
+        expect(only.state).toBe("INDISPONIVEL");
+      } finally {
+        await (empty as unknown as { $disconnect(): Promise<void> }).$disconnect();
+      }
+    });
+
+    it("coluna ausente (contatos sem a coluna do visitante) e timeout com a tabela travada", async () => {
+      const broken = await brokenDb([
+        `CREATE SCHEMA IF NOT EXISTS "${schema()}"`,
+        `CREATE TABLE IF NOT EXISTS "${schema()}".contacts (LIKE public.contacts INCLUDING ALL)`,
+        `ALTER TABLE "${schema()}".contacts DROP COLUMN IF EXISTS webchat_visitor_id`,
+        `CREATE TABLE IF NOT EXISTS "${schema()}".contact_proactive_optouts (LIKE public.contact_proactive_optouts INCLUDING ALL)`,
+      ]);
+      try {
+        const r = facts.createPrismaFactsReader(broken);
+        expect((await lookup({ phones: ["+5511987654321"] }, ids.orgA, r)).state).toBe("INDISPONIVEL");
+        // Timeout: outra conexão segura a tabela; a leitura estoura o tempo e NÃO vira "sem bloqueio".
+        // raw-sql-revisado: DDL/lock de teste em schema próprio de Postgres descartável.
+        await db.$executeRawUnsafe(`ALTER TABLE "${schema()}".contacts ADD COLUMN IF NOT EXISTS webchat_visitor_id text`);
+        await (broken as unknown as { $executeRawUnsafe(s: string): Promise<unknown> }).$executeRawUnsafe("SET statement_timeout = 300"); // raw-sql-revisado: ajuste de sessão do teste.
+        let timedOut = "";
+        await db.$transaction(
+          async (tx) => {
+            await tx.$executeRawUnsafe(`LOCK TABLE "${schema()}".contact_proactive_optouts IN ACCESS EXCLUSIVE MODE`); // raw-sql-revisado: lock de teste.
+            const res = await lookup({ phones: ["+5511987654321"] }, ids.orgA, r);
+            timedOut = res.state;
+          },
+          { timeout: 10_000 },
+        );
+        expect(timedOut).toBe("INDISPONIVEL");
+      } finally {
+        await (broken as unknown as { $disconnect(): Promise<void> }).$disconnect();
+      }
+    });
+  });
+
+  describe("contexto de resposta", () => {
+    it("mensagem recente em conversa ativa do mesmo canal: sim; 25 h, encerrada, outro contato ou outro canal: não", async () => {
+      const c = await contact(ids.orgA);
+      const ok = (cid: string, ch: string | null = ids.channel) => reader.hasReplyContext({ organizationId: ids.orgA, contactIds: [cid], channelId: ch, mailbox: null, now: NOW });
+      expect(await ok(c)).toBe(false);
+      const cv = await conversation(ids.orgA, c);
+      await inbound(ids.orgA, cv, 25);
+      expect(await ok(c)).toBe(false);
+      await inbound(ids.orgA, cv, 1);
+      expect(await ok(c)).toBe(true);
+      expect(await ok(c, ids.channel2)).toBe(false);
+      const other = await contact(ids.orgA);
+      expect(await ok(other)).toBe(false);
+      const closed = await contact(ids.orgA);
+      await inbound(ids.orgA, await conversation(ids.orgA, closed, { status: "RESOLVED" }), 1);
+      expect(await ok(closed)).toBe(false);
+    });
+
+    it("nota privada não é contexto; ligação recebida na janela é", async () => {
+      const c = await contact(ids.orgA);
+      const cv = await conversation(ids.orgA, c);
+      await inbound(ids.orgA, cv, 1, { isPrivate: true });
+      const ok = () => reader.hasReplyContext({ organizationId: ids.orgA, contactIds: [c], channelId: ids.channel, mailbox: null, now: NOW });
+      expect(await ok()).toBe(false);
+      // Ligação recebida (cliente iniciou) em conversa ativa, dentro da janela: é contexto de resposta.
+      await db.whatsappCallEvent.create({
+        data: { organizationId: ids.orgA, contactId: c, conversationId: cv, metaCallId: `call-${sfx}`, phoneNumberId: "pn", direction: "USER_INITIATED", eventKind: "connect", createdAt: hoursAgo(1) },
+      });
+      expect(await ok()).toBe(true);
+    });
+
+    it("falha de leitura do contexto lança (quem decide retém)", async () => {
+      const { PrismaClient } = await import("@prisma/client");
+      const u = new URL(process.env.DATABASE_URL!);
+      u.searchParams.set("schema", `s421_${sfx}_vazio`);
+      const empty = new PrismaClient({ datasources: { db: { url: u.toString() } } }) as unknown as typeof db;
+      try {
+        const r = facts.createPrismaFactsReader(empty);
+        await expect(r.hasReplyContext({ organizationId: ids.orgA, contactIds: ["x"], channelId: ids.channel, mailbox: null, now: NOW })).rejects.toBeTruthy();
+      } finally {
+        await (empty as unknown as { $disconnect(): Promise<void> }).$disconnect();
+      }
+    });
+  });
+
+  describe("vínculos operacionais", () => {
+    async function stage() {
+      if (ids.stage) return ids.stage;
+      const p = await db.pipeline.create({ data: { organizationId: ids.orgA, name: `p-${sfx}`, slug: `p-${sfx}`, number: 1 } as never, select: { id: true } });
+      ids.stage = (await db.stage.create({ data: { organizationId: ids.orgA, name: "s", slug: "s", number: 1, position: 1, pipelineId: p.id } as never, select: { id: true } })).id;
+      return ids.stage;
+    }
+    async function deal(org: string, contactId: string, status: "OPEN" | "WON" | "LOST") {
+      seq += 1;
+      await db.deal.create({ data: { organizationId: org, number: seq, title: `d-${seq}`, contactId, stageId: await stage(), status } as never });
+    }
+    const link = (cid: string, extra: Partial<Parameters<typeof reader.findOperationalLink>[0]> = {}) =>
+      reader.findOperationalLink({ organizationId: ids.orgA, contactIds: [cid], channelId: ids.channel, optedOutAt: hoursAgo(48), now: NOW, ...extra });
+
+    it("L1: negócio ganho do mesmo contato e organização; aberto, perdido ou de outro contato: não", async () => {
+      const c = await contact(ids.orgA);
+      await deal(ids.orgA, c, "OPEN");
+      await deal(ids.orgA, c, "LOST");
+      expect(await link(c)).toBeNull();
+      await deal(ids.orgA, c, "WON");
+      expect(await link(c)).toBe("L1_deal_won");
+      const other = await contact(ids.orgA);
+      expect(await link(other)).toBeNull();
+    });
+
+    it("L3: atendimento aberto pelo cliente (conversa ativa do canal, mensagem em 7 dias); encerrado ou velho: não", async () => {
+      const c = await contact(ids.orgA);
+      const cv = await conversation(ids.orgA, c);
+      await inbound(ids.orgA, cv, 24 * 8);
+      expect(await link(c)).toBeNull();
+      await inbound(ids.orgA, cv, 30);
+      expect(await link(c)).toBe("L3_atendimento_aberto");
+      expect(await link(c, { channelId: ids.channel2 })).toBeNull();
+      await db.conversation.update({ where: { id: cv }, data: { status: "RESOLVED" } });
+      expect(await link(c)).toBeNull();
+    });
+
+    it("L2: pedido do cliente em execução, criado depois do bloqueio, com mensagem do cliente nas 24 h anteriores", async () => {
+      const c = await contact(ids.orgA);
+      const cv = await conversation(ids.orgA, c);
+      await inbound(ids.orgA, cv, 12);
+      // Conversa com mensagem em 12 h dá L3 por si; o pedido é conferido com o canal que não casa o L3.
+      const mk = async (kind: string, status: string, createdAt: Date) => {
+        seq += 1;
+        return (await db.aIV2ScheduledSend.create({
+          data: { organizationId: ids.orgA, conversationId: cv, contactId: c, agentId: "ag", agentUserId: "au", kind, dueAt: hoursAgo(1), status, idempotencyKey: `k-${sfx}-${seq}`, createdAt } as never,
+          select: { id: true },
+        })).id;
+      };
+      const ok = await mk("scheduled", "SENDING", hoursAgo(10));
+      const before = await mk("scheduled", "SENDING", hoursAgo(50));
+      const regua = await mk("followup", "SENDING", hoursAgo(10));
+      const pend = await mk("scheduled", "PENDING", hoursAgo(10));
+      const via = (requestId: string) => link(c, { channelId: ids.channel2, requestId });
+      expect(await via(ok)).toBe("L2_pedido_do_cliente");
+      expect(await via(before)).toBeNull();
+      expect(await via(regua)).toBeNull();
+      expect(await via(pend)).toBeNull();
+      expect(await via("nao-existe")).toBeNull();
+    });
+  });
+
+  describe("decisão completa com a leitura real", () => {
+    it("bloqueado sem contexto: barra; com cliente na janela: passa; consulta quebrada: retém", async () => {
+      const c = await contact(ids.orgA, { phone: "+5561955554444" });
+      await optOut(ids.orgA, c);
+      const { runWithContext } = await import("@/lib/request-context");
+      const run = <T,>(fn: () => Promise<T>) => runWithContext({ organizationId: ids.orgA, userId: "u", isSuperAdmin: false }, fn) as Promise<T>;
+      const send = () => run(() => decision.assertOutboundAllowed({ point: "meta", destination: { phones: ["+5561955554444"] }, content: { kind: "livre" }, channelId: ids.channel }));
+      await expect(send()).rejects.toMatchObject({ reason: "contact_opted_out" });
+      await inbound(ids.orgA, await conversation(ids.orgA, c), 0.5, { createdAt: new Date() });
+      await expect(send()).resolves.toBeUndefined();
+    });
+  });
+});

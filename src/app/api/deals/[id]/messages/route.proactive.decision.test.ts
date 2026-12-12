@@ -4,7 +4,7 @@
  * envio; sessão humana e nota não são afetadas; o handler do token roda
  * dentro do escopo proativo "api_external".
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   killSwitch: null as string | null,
@@ -12,9 +12,11 @@ const h = vi.hoisted(() => ({
   dealFindUnique: vi.fn(async (): Promise<unknown> => null),
 }));
 
-vi.mock("@/lib/prisma-base", async () => ({
-  prismaBase: { contactProactiveOptOut: (await import("@/test-setup/contact-optout-fake")).installOptOutFake(), organizationSetting: { findFirst: vi.fn(async () => (h.killSwitch === null ? null : { value: h.killSwitch })) } },
-}));
+vi.mock("@/lib/prisma-base", async () => {
+  const base = (await import("@/test-setup/outbound-prisma-mock")).prismaBaseMock();
+  (base.prismaBase.organizationSetting as { findFirst: unknown }).findFirst = vi.fn(async () => (h.killSwitch === null ? null : { value: h.killSwitch }));
+  return base;
+});
 vi.mock("@/lib/prisma", () => ({ prisma: { deal: { findUnique: h.dealFindUnique } } }));
 vi.mock("@/lib/rate-limit", () => ({ withRateLimit: vi.fn(async () => ({ ok: true })), consumeRateLimit: vi.fn() }));
 vi.mock("@/lib/auth", () => ({ auth: vi.fn(async () => null) }));
@@ -49,7 +51,8 @@ vi.mock("@/services/outbound-messaging", () => ({
 import { POST } from "./route";
 import { currentProactiveSendScope } from "@/lib/proactive-send-guard";
 import { runWithApiUserContext } from "@/lib/api-auth";
-import { getOptOutFake, resetOptOutFake } from "@/test-setup/contact-optout-fake";
+import { installWorld, uninstallWorld } from "@/test-setup/outbound-harness";
+import type { OutboundWorld } from "@/test-setup/outbound-world";
 
 const req = (body: Record<string, unknown>) =>
   new Request("http://x/api/deals/d-1/messages", {
@@ -64,7 +67,6 @@ beforeEach(() => {
   h.killSwitch = null;
   h.viaToken = true;
   h.dealFindUnique.mockResolvedValue(null);
-  resetOptOutFake();
 });
 
 describe("POST /api/deals/:id/messages — kill switch de envio proativo", () => {
@@ -109,16 +111,17 @@ describe("POST /api/deals/:id/messages — kill switch de envio proativo", () =>
   });
 });
 
-describe("POST /api/deals/:id/messages — opt-out gravado no contato", () => {
-  const record = (org = "org-1") =>
-    getOptOutFake().rows.push({
-      id: "oo-1", organizationId: org, contactId: "ct-1", active: true, optedOutAt: new Date("2026-12-01T00:00:00Z"),
-      source: "human", channel: null, originConversationId: null, actorUserId: null, aiAgentId: null, automationId: null,
-      revokedAt: null, revokedSource: null, revokedByUserId: null,
-    });
-
-  it("token Bearer, contato bloqueado: 409 CONTACT_OPTED_OUT e nenhum envio", async () => {
+describe("POST /api/deals/:id/messages — bloqueio por contato (decisão central)", () => {
+  let world: OutboundWorld;
+  const record = (org = "org-1") => world.block("ct-1", { organizationId: org });
+  beforeEach(() => {
+    world = installWorld();
+    world.contact({ id: "ct-1", organizationId: "org-1" });
     h.dealFindUnique.mockResolvedValue({ id: "d-1", contactId: "ct-1" });
+  });
+  afterEach(() => uninstallWorld());
+
+  it("token Bearer, contato bloqueado, texto sem mensagem do cliente: 409 CONTACT_OPTED_OUT e nenhum envio", async () => {
     record();
     const res = await POST(req({ kind: "text", content: "Oi" }), ctx);
     expect(res.status).toBe(409);
@@ -128,17 +131,15 @@ describe("POST /api/deals/:id/messages — opt-out gravado no contato", () => {
   });
 
   it("falha ao ler o registro: 423 (retém), como o kill switch", async () => {
-    h.dealFindUnique.mockResolvedValue({ id: "d-1", contactId: "ct-1" });
     record();
-    getOptOutFake().state.failReads = true;
+    world.w.fail.add("lookup");
     expect((await POST(req({ kind: "text", content: "Oi" }), ctx)).status).toBe(423);
   });
 
   it("nota não é envio; contato de outra organização não é barrado", async () => {
-    h.dealFindUnique.mockResolvedValue({ id: "d-1", contactId: "ct-1" });
     record();
     expect((await POST(req({ kind: "note", content: "anotação" }), ctx)).status).not.toBe(409);
-    resetOptOutFake();
+    world.w.optouts.length = 0;
     record("org-outra");
     expect((await POST(req({ kind: "text", content: "Oi" }), ctx)).status).not.toBe(409);
   });
