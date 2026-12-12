@@ -43,6 +43,14 @@ const mocks = vi.hoisted(() => ({
   versionFindFirst: vi.fn(async (_args?: unknown): Promise<{ id?: string; versionNumber: number } | null> => null),
 }));
 
+const voiceMocks = vi.hoisted(() => ({ deliver: vi.fn(), key: vi.fn(async () => "k-voz") }));
+vi.mock("../voice", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../voice")>()),
+  deliverVoiceReply: voiceMocks.deliver,
+  tryGetAgentVoiceKey: voiceMocks.key,
+  voiceCharsSince: vi.fn(async () => 0),
+}));
+
 const agendaStoreMocks = vi.hoisted(() => ({ cancelOpenScheduledSends: vi.fn(async () => 0) }));
 vi.mock("../agenda-store", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../agenda-store")>()),
@@ -4718,3 +4726,123 @@ describe("registro de decisão (E1.4)", () => {
   });
 });
 
+
+
+describe("processV2Turn — resposta por áudio: entrega protegida (voice.deliveryGuard)", () => {
+  const REPLY = "Funciona assim: você escolhe a opção, a equipe confirma os dados e em seguida libera o acesso para você começar.";
+  const setup = (guard: boolean | undefined, counters: Record<string, unknown> = {}, extra: Partial<V2AgentConfig> = {}) => {
+    const config = baseConfig({
+      voice: { enabled: true, provider: "elevenlabs", voiceId: "voz-1", model: "eleven_flash_v2_5", mode: "agent", companionLine: "off", dailyCharCap: 0, ...(guard === undefined ? {} : { deliveryGuard: guard }) },
+      ...extra,
+    } as Partial<V2AgentConfig>);
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config });
+    mocks.loadContext.mockResolvedValue({ contact: { name: "João" }, deals: [{ id: "deal-1" }], selectedDeal: { id: "deal-1" }, dealId: "deal-1" });
+    mocks.getState.mockResolvedValue(makeState("active", "agente", { voiceConsent: "granted", ...counters }));
+    mocks.callLLM.mockResolvedValue({
+      output: { reply: REPLY, speech: REPLY, voice: true, confirmed: true, handoff: false, concluded: false, outOfScope: false, sentiment: "neutral", collected: {}, reason: "r", actions: [] } satisfies V2LLMOutput,
+      inputTokens: 10, outputTokens: 5, latencyMs: 100, toolCalls: [], governorStats: { totalCalls: 1, replays: 0, denials: 0, limitHit: false },
+    });
+  };
+  const run = async () => {
+    const { processV2Turn } = await import("../engine");
+    return processV2Turn({ conversationId: "conv-1", channel: "meta", userMessage: "pode explicar melhor?", messageIds: ["m-in-1"] });
+  };
+  const sentTexts = () => mocks.sendText.mock.calls.map((c) => c[0].text as string);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.resolveAgent.mockResolvedValue({ userId: "user-1", agentConfigId: "agent-1", wasAssigned: true });
+    mocks.prismaConversationFindUnique.mockResolvedValue({ assignedToId: "user-1", contactId: "contact-1" });
+    mocks.loadBridge.mockResolvedValue({ variables: {} });
+    mocks.mapBridgeVars.mockReturnValue({});
+    mocks.executeActions.mockResolvedValue({ results: [], anyHandoff: false, anyClose: false });
+    mocks.sendText.mockResolvedValue({ sent: true });
+    mocks.upsertState.mockResolvedValue(undefined);
+    mocks.logTurn.mockResolvedValue(undefined);
+    mocks.attendanceEnabled.mockResolvedValue(true);
+    mocks.findInherited.mockResolvedValue(null);
+    mocks.writeSummary.mockResolvedValue(null);
+    mocks.loadPriorSummary.mockResolvedValue(null);
+    mocks.appliedRules.mockResolvedValue(new Set());
+    mocks.updateRunningSummary.mockResolvedValue(null);
+    mocks.messageFindMany.mockResolvedValue([]);
+    mocks.resolveInline.mockResolvedValue({ updated: 1, missing: 0 });
+    mocks.distributeNewInbound.mockResolvedValue(undefined);
+    voiceMocks.key.mockResolvedValue("k-voz");
+  });
+
+  it("padrão (sem a chave): nada novo é pedido ao envio do áudio; falha confirmada segue em texto como antes", async () => {
+    setup(undefined);
+    voiceMocks.deliver.mockResolvedValue({ sent: false, reason: "falhou", failedMessageId: "audio-1" });
+    await run();
+    const args = voiceMocks.deliver.mock.calls[0][0];
+    expect(args.preSendCheck).toBeUndefined();
+    expect(args.supersedeAfter).toBeUndefined();
+    expect(args.uncertainOnTimeout).toBeUndefined();
+    expect(sentTexts()).toContain(REPLY);
+    expect(mocks.sendText.mock.calls.find((c) => c[0].text === REPLY)?.[0].dedupeExcludeMessageIds).toBeUndefined();
+  });
+
+  it("chave ligada, entrega incerta (passou de 30 s): sem texto de contingência, estado gravado sem conteúdo", async () => {
+    setup(true);
+    voiceMocks.deliver.mockResolvedValue({ sent: false, uncertain: true, messageId: "audio-1", reason: "incerta" });
+    await run();
+    expect(voiceMocks.deliver.mock.calls[0][0].uncertainOnTimeout).toBe(true);
+    expect(sentTexts()).not.toContain(REPLY);
+    const saved = mocks.upsertState.mock.calls.map((c) => c[0].counters?.voiceDelivery).find(Boolean);
+    expect(saved).toMatchObject({ messageId: "audio-1", state: "delivery_uncertain" });
+    expect(JSON.stringify(saved)).not.toContain("Funciona");
+  });
+
+  it("chave ligada, resposta superada (mensagem nova ou job cancelou): nem áudio nem texto", async () => {
+    setup(true);
+    voiceMocks.deliver.mockResolvedValue({ sent: false, superseded: true, supersedeReason: "superseded", reason: "superado" });
+    await run();
+    expect(sentTexts()).not.toContain(REPLY);
+  });
+
+  it("chave ligada, opt-out durante a síntese: nem áudio nem texto", async () => {
+    setup(true);
+    voiceMocks.deliver.mockResolvedValue({ sent: false, superseded: true, supersedeReason: "opt_out", reason: "superado" });
+    await run();
+    expect(sentTexts()).not.toContain(REPLY);
+  });
+
+  it("chave ligada, áudio anterior ainda incerto: nova resposta sai em texto, sem outra síntese", async () => {
+    setup(true, { voiceDelivery: { messageId: "audio-0", state: "delivery_uncertain", since: new Date().toISOString(), companion: false } });
+    await run();
+    expect(voiceMocks.deliver).not.toHaveBeenCalled();
+    expect(sentTexts()).toContain(REPLY);
+  });
+
+  it("chave ligada, falha confirmada: o texto de contingência sai uma vez, sem ser barrado pelo áudio", async () => {
+    setup(true);
+    voiceMocks.deliver.mockResolvedValue({ sent: false, reason: "falhou", failedMessageId: "audio-1" });
+    await run();
+    const call = mocks.sendText.mock.calls.find((c) => c[0].text === REPLY);
+    expect(call?.[0].dedupeExcludeMessageIds).toEqual(["audio-1"]);
+  });
+
+  it("chave ligada, erro na reconferência do áudio: o áudio NÃO sai (não libera por erro); a resposta segue em texto", async () => {
+    setup(true);
+    mocks.messageFindMany.mockRejectedValue(new Error("db fora"));
+    voiceMocks.deliver.mockImplementation(async (a: { preSendCheck: () => Promise<{ ok: boolean; reason?: string }> }) => {
+      const c = await a.preSendCheck();
+      return c.ok ? { sent: true } : { sent: false, superseded: true, supersedeReason: c.reason, reason: "superado" };
+    });
+    await run();
+    expect(voiceMocks.deliver.mock.calls[0][0].preSendCheck).toBeDefined();
+    const check = await voiceMocks.deliver.mock.calls[0][0].preSendCheck();
+    expect(check).toEqual({ ok: false, reason: "check_failed" });
+    expect(sentTexts()).toContain(REPLY);
+  });
+
+  it("objetivo concluído NÃO segura a resposta ao cliente (objetivo é porta de follow-up)", async () => {
+    setup(true, {}, { objectives: [{ id: "o1", description: "d", completionFact: [{ ref: { source: "contact_tag", tag: "resolvido" }, operator: "present" }], followupCondition: { maxFollowups: 1 }, unknownPolicy: "hold", onConflict: "unknown", recheckMinutes: 10, holdMaxMinutes: 60, sendEnabled: true }], themes: [] } as Partial<V2AgentConfig>);
+    voiceMocks.deliver.mockResolvedValue({ sent: true });
+    await run();
+    const args = voiceMocks.deliver.mock.calls[0][0];
+    // a conferência recebida só olha mensagem nova e opt-out: com nada novo, segue
+    await expect(args.preSendCheck()).resolves.toEqual({ ok: true });
+  });
+});

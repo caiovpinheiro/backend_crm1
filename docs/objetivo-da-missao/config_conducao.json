@@ -1,0 +1,13 @@
+{
+  "_comentario": "Trecho de configuração do agente (mesclar na config publicada). Condução da conversa e roteiro de áudio. Tudo desligado por padrão: sem estes campos o prompt é o de sempre. mission: commercial | service | retention. Timbre, velocidade e estabilidade da voz ficam em voice (voiceId, model, settings), por agente. Valores abaixo são exemplos.",
+  "conversationProfile": "sales",
+  "conversationCraft": { "enabled": true, "mission": "commercial" },
+  "voice": {
+    "enabled": true,
+    "voiceId": "<voz-escolhida-no-provedor>",
+    "model": "eleven_multilingual_v2",
+    "settings": { "stability": 0.45, "speed": 1.0, "style": 0.2 },
+    "mode": "agent",
+    "scriptStyle": "mission"
+  }
+}

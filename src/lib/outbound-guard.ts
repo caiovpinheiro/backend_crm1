@@ -375,6 +375,16 @@ export async function guardStoreOp<T>(opName: string, op: (s: GuardStore) => Pro
   }
 }
 
+/**
+ * Reserva "uma só vez" por chave, entre réplicas (Redis SET NX; sem Redis, memória
+ * do processo; falha do Redis abre com alerta, como o resto da trava). `true` =
+ * quem chamou ganhou. Usada para garantir uma só saída entre áudio e texto de
+ * contingência (`vf:{org}:{idDoÁudio}`). Não é liberada: expira no TTL.
+ */
+export async function claimOnce(key: string, ttlSec: number): Promise<boolean> {
+  return guardStoreOp("claim_once", (st) => st.claim(`once:${key}`, ttlSec));
+}
+
 // ───────────────────────── config por org ─────────────────────────
 
 const CONFIG_TTL_MS = 30_000;

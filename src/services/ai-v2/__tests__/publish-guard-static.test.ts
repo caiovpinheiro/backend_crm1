@@ -58,6 +58,7 @@ const ID_FIELDS: Record<string, string | { notDb: string }> = {
   deliveryAgentId: "ai_agent_configs",
   nextAutomationStepId: "automation_steps",
   themeId: { notDb: "id interno de assunto, gerado dentro da própria configuração" },
+  objectiveId: { notDb: "id interno de objetivo da missão, definido dentro da própria configuração" },
   voiceId: { notDb: "id da voz no provedor externo de fala" },
 };
 

@@ -14,6 +14,10 @@ import { buildVariableMap, defaultFormatter, renderMessage } from "@/lib/ai-v2/m
 import type { V2AgentConfig, V2FollowUpStep, V2InactivityConfig, V2Theme } from "@/lib/ai-v2/types";
 import { getLogger } from "@/lib/logger";
 import { isOptOut } from "./agenda";
+import { evaluateObjective, gateReason } from "./objective-gate";
+import { findObjective } from "./objective-facts";
+import { recordCompletionObserved, recordObjectiveDecision } from "./objective-decisions";
+import { VOICE_UNCERTAIN_FINAL_MS } from "./voice-delivery-state";
 import { asksClient, classifyReply, replyEndingPhrases, withoutReplyEndings } from "./reply-ending";
 
 const log = getLogger("ai-v2.inactivity");
@@ -203,6 +207,10 @@ type IdleRow = {
   channel_kind: "meta" | "baileys";
   theme_id: string | null;
   deal_id: string | null;
+  /** Negócio escolhido na conversa (`selectedDealId`): o objetivo só lê este, nunca o "mais recente". */
+  selected_deal_id?: string | null;
+  /** Estado da entrega de voz (incerta enquanto o áudio não tem desfecho): sem lembrete nesse tempo. */
+  voice_delivery?: { state?: string; since?: string } | null;
   last_out_content: string | null;
   last_out_at: Date;
   last_inbound_at: Date | null;
@@ -275,6 +283,7 @@ async function listIdleV2(now: Date, withAgenda = false): Promise<IdleRow[]> {
             a."simpleConfig" AS simple_config,
             CASE WHEN ch."provider" = 'BAILEYS_MD' THEN 'baileys' ELSE 'meta' END AS channel_kind,
             s."themeId" AS theme_id,
+            s."selectedDealId" AS selected_deal_id,
             COALESCE(s."selectedDealId", (
               SELECT d."id" FROM "deals" d
                WHERE d."contactId" = c."contactId" AND d."status" <> 'LOST'
@@ -292,6 +301,7 @@ async function listIdleV2(now: Date, withAgenda = false): Promise<IdleRow[]> {
                 AND m2."aiAgentUserId" = c."assignedToId"
                 AND c."lastInboundAt" IS NOT NULL AND m2."createdAt" > c."lastInboundAt") AS first_out_since_inbound,
             s."counters"->'idleFollowUp' AS idle_follow_up,
+            s."counters"->'voiceDelivery' AS voice_delivery,
             ${agendaCols}
             (s."id" IS NOT NULL) AS has_state,
             (s."stage" = 'closed' AND s."counters"->>'postCloseAsked' = 'true') AS post_close_asked
@@ -472,6 +482,46 @@ async function followUpSequenceCovers(config: V2AgentConfig, dealId: string | nu
   }
 }
 
+/**
+ * Reconferência logo antes do lembrete (o texto escrito pelo modelo leva
+ * segundos): o cliente escreveu depois do retrato? pediu para parar? O
+ * objetivo mudou? `null` = pode enviar.
+ */
+async function idlePresendChanged(row: IdleRow, config: V2AgentConfig): Promise<"client_replied" | "opt_out" | null> {
+  // raw-sql-revisado: relê só a data e o texto da última entrada da própria conversa (id da linha) para decidir; o texto não é registrado.
+  const [cur] = await db.$queryRawUnsafe<Array<{ last_inbound_at: Date | null; last_in_content: string | null }>>(
+    `SELECT c."lastInboundAt" AS last_inbound_at,
+            (SELECT m3."content" FROM "messages" m3
+              WHERE m3."conversationId" = c."id" AND m3."direction" = 'in' AND COALESCE(m3."isPrivate", false) = false
+              ORDER BY m3."createdAt" DESC LIMIT 1) AS last_in_content
+       FROM "conversations" c WHERE c."id" = $1 AND c."organizationId" = $2`,
+    row.conversation_id,
+    row.organization_id,
+  );
+  if (!cur) return null;
+  const was = row.last_inbound_at ? new Date(row.last_inbound_at).getTime() : 0;
+  const now = cur.last_inbound_at ? new Date(cur.last_inbound_at).getTime() : 0;
+  if (now <= was) return null;
+  return isOptOut(cur.last_in_content, config.autoSend?.optOutTerms) ? "opt_out" : "client_replied";
+}
+
+/** Silêncio depois de mensagem de automação (régua de inscrição) antes do lembrete da IA, igual ao da agenda. */
+const IDLE_AUTOMATION_QUIET_MS = 60 * 60_000;
+
+/** Data da última mensagem de automação (robô sem agente) da conversa depois de `since`; só a data. */
+async function lastAutomationSince(row: IdleRow, since: Date): Promise<Date | null> {
+  // raw-sql-revisado: última mensagem de automação (robô sem agente) da conversa da linha, só a data; sem conteúdo.
+  const [r] = await db.$queryRawUnsafe<Array<{ at: Date | null }>>(
+    `SELECT MAX(m."createdAt") AS "at" FROM "messages" m
+      WHERE m."conversationId" = $1 AND m."organizationId" = $3 AND m."direction" = 'out' AND m."authorType" = 'bot' AND m."aiAgentUserId" IS NULL
+        AND COALESCE(m."isPrivate", false) = false AND m."messageType" <> 'note' AND m."createdAt" > $2`,
+    row.conversation_id,
+    since,
+    row.organization_id,
+  );
+  return r?.at ? new Date(r.at) : null;
+}
+
 /** Lembretes vencidos já registrados (evita repetir a métrica a cada passada). */
 const expiredIdleNoted = new Set<string>();
 
@@ -574,6 +624,9 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
       now,
     });
     if (decision.action === "none") continue;
+    // Áudio com entrega incerta (pode ainda chegar): sem lembrete nem texto até o reconciliador decidir.
+    if (decision.action === "followup" && row.voice_delivery?.state === "delivery_uncertain" && row.voice_delivery.since
+      && now.getTime() - new Date(row.voice_delivery.since).getTime() < VOICE_UNCERTAIN_FINAL_MS) continue;
     // Kill switch de envio proativo (E0.1): lembrete, encerramento com
     // mensagem e transferência por prazo ficam retidos — nada muda nesta
     // passada e a próxima relê a chave. Sem envio, sem progresso gravado.
@@ -592,6 +645,64 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
           noteProactiveHoldExpired("inactivity", "stopped", row.organization_id);
         }
         continue;
+      }
+    }
+    // Objetivo da missão: o lembrete só sai enquanto o objetivo está pendente.
+    // Roda depois de todas as travas atuais e antes da reserva (nada reservado
+    // quando a porta não deixa sair).
+    let objectiveRun: { objective: NonNullable<ReturnType<typeof findObjective>>; fact: { state: "pending" | "concluded" | "unknown"; sources: string[] } } | null = null;
+    if (decision.action === "followup") {
+      const objective = findObjective(config, theme?.objectiveId ?? config.inactivity?.objectiveId);
+      if (objective) {
+        const step = followUpSteps(inactivity)[decision.index];
+        const dueAt = new Date(progress.anchorAt.getTime() + (step?.after ?? 0) * MINUTE);
+        const ev = await evaluateObjective({
+          objective,
+          organizationId: row.organization_id,
+          conversationId: row.conversation_id,
+          contactId: row.contact_id,
+          dealId: row.selected_deal_id ?? null,
+          anchorAt: progress.anchorAt,
+          rowCreatedAt: progress.anchorAt,
+          now,
+          timeZone: config.businessHours?.timezone || "America/Sao_Paulo",
+          heldSince: dueAt,
+          firstPendingAt: progress.anchorAt,
+          sentForObjective: progress.sent,
+        }).catch((err) => {
+          log.warn({ conv: row.conversation_id, err: err instanceof Error ? err.message : err }, "[ai-v2 inatividade] objetivo falhou: lembrete não sai");
+          return null;
+        });
+        // Erro ao conferir o objetivo: na dúvida, não envia (como "segura").
+        if (!ev) continue;
+        const rec = {
+          objective, organizationId: row.organization_id, conversationId: row.conversation_id, agentId: row.agent_config_id,
+          rawConfig: row.simple_config, entryPoint: "inactivity" as const, channel: "none" as const,
+          factState: ev.fact.state, factSources: ev.fact.sources, completionEventId: ev.fact.completionEventId ?? null,
+          attempt: `${decision.index}-${progress.anchorAt.getTime()}`,
+        };
+        if (ev.fact.state === "concluded") await recordCompletionObserved(rec);
+        if (ev.gate.action === "hold" && ev.gate.until !== null) {
+          // Fato desconhecido: reconfere na próxima passada (sem reserva, sem progresso).
+          traceStep("inatividade", `Objetivo "${objective.id}" com fato desconhecido → lembrete segurado`);
+          continue;
+        }
+        if (ev.gate.action === "cancel" || ev.gate.action === "hold") {
+          // Concluído, fora da janela/teto ou envio desligado: a etapa conta como cumprida, sem mensagem.
+          traceStep("inatividade", `Objetivo "${objective.id}": lembrete não sai (${gateReason(ev.gate)})`);
+          await recordObjectiveDecision({
+            ...rec, decision: ev.gate.action === "cancel" ? "cancel" : "hold", reason: gateReason(ev.gate),
+            shadowDecision: ev.gate.action === "hold" ? (ev.gate.shadow ?? null) : null,
+          });
+          await saveProgress(row, { anchorAt: progress.anchorAt.toISOString(), sent: decision.index + 1, kind: progress.kind, text: "" }, now);
+          continue;
+        }
+        // Automação (régua de inscrição) falou há pouco: o lembrete da IA espera (sem reserva, sem progresso).
+        if (await lastAutomationSince(row, new Date(now.getTime() - IDLE_AUTOMATION_QUIET_MS)).catch(() => new Date(now))) {
+          traceStep("inatividade", `Objetivo "${objective.id}": automação falou com o cliente há pouco → lembrete espera`);
+          continue;
+        }
+        objectiveRun = { objective, fact: ev.fact };
       }
     }
     // Reserva sem desfecho recente (envio em andamento em outra passada, ou que
@@ -641,7 +752,51 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
               else traceStep("inatividade", "Lembrete escrito pelo agente indisponível ou com dado → texto padrão");
             }
             traceStep("inatividade", `Cliente sem responder há ${minutes} min → lembrete ${decision.index + 1} (${mode === "fixed" ? "texto fixo" : mode === "by_reply" ? "conforme a última mensagem" : "escrito pelo agente"})`);
+            // Reconferência: mensagem nova ou pedido de parar durante a escrita, e o objetivo de novo.
+            if (objectiveRun || config.autoSend?.presendRecheck === true) {
+              // Erro na reconferência NÃO libera o envio: desconhecido = não envia. O lembrete fica retido
+              // (reserva devolvida) e a próxima passada reconfere; nada é gravado além do motivo.
+              const changed: Awaited<ReturnType<typeof idlePresendChanged>> | "recheck_failed" = await idlePresendChanged(row, config).catch((err) => {
+                log.warn({ conv: row.conversation_id, err: err instanceof Error ? err.message : err }, "[ai-v2 inatividade] reconferência falhou: lembrete retido");
+                return "recheck_failed" as const;
+              });
+              let objectiveChanged = false;
+              if (!changed && objectiveRun && await lastAutomationSince(row, new Date(now.getTime() - IDLE_AUTOMATION_QUIET_MS)).catch(() => new Date())) {
+                objectiveChanged = true;
+              }
+              if (!changed && objectiveRun && !objectiveChanged) {
+                const again = await evaluateObjective({
+                  objective: objectiveRun.objective, organizationId: row.organization_id, conversationId: row.conversation_id,
+                  contactId: row.contact_id, dealId: row.selected_deal_id ?? null, anchorAt: progress.anchorAt, rowCreatedAt: progress.anchorAt,
+                  now: new Date(), timeZone: config.businessHours?.timezone || "America/Sao_Paulo",
+                  heldSince: new Date(progress.anchorAt.getTime() + (step?.after ?? 0) * MINUTE), firstPendingAt: progress.anchorAt, sentForObjective: progress.sent,
+                }).catch(() => null);
+                objectiveChanged = !again || again.gate.action !== "send";
+              }
+              if (changed || objectiveChanged) {
+                traceStep("inatividade", `Lembrete não enviado na reconferência: ${changed ?? "objetivo mudou"}`);
+                if (objectiveRun) {
+                  await recordObjectiveDecision({
+                    objective: objectiveRun.objective, organizationId: row.organization_id, conversationId: row.conversation_id, agentId: row.agent_config_id,
+                    rawConfig: row.simple_config, entryPoint: "inactivity", channel: "text",
+                    decision: changed === "recheck_failed" ? "hold" : "cancel",
+                    reason: changed === "recheck_failed" ? "other" : changed === "opt_out" ? "opt_out" : changed === "client_replied" ? "client_replied" : "presend_changed",
+                    factState: objectiveRun.fact.state, factSources: objectiveRun.fact.sources, attempt: `presend-${decision.index}-${progress.anchorAt.getTime()}`,
+                  });
+                }
+                await releaseIdleReservation(row, reservation);
+                return;
+              }
+            }
             if ((await send(text)).sent) {
+              if (objectiveRun) {
+                await recordObjectiveDecision({
+                  objective: objectiveRun.objective, organizationId: row.organization_id, conversationId: row.conversation_id, agentId: row.agent_config_id,
+                  rawConfig: row.simple_config, entryPoint: "inactivity", channel: "text", decision: "send",
+                  reason: objectiveRun.fact.state === "unknown" ? "objective_unknown" : "objective_pending",
+                  factState: objectiveRun.fact.state, factSources: objectiveRun.fact.sources, attempt: `send-${decision.index}-${progress.anchorAt.getTime()}`,
+                });
+              }
               reply = text;
               nudged++;
               await saveProgress(row, {

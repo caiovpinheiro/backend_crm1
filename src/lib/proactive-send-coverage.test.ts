@@ -65,6 +65,7 @@ const MATRIX: Record<string, Entry> = {
   "src/services/ai-v2/engine.ts": { klass: "reativa", calls: 9, origem: "A1 resposta do turno (inclui a confirmação do clique na previsão de espera)" },
   "src/services/ai-v2/reset.ts": { klass: "reativa", calls: 1, origem: "confirmação do comando #reset" },
   "src/services/ai-v2/voice.ts": { klass: "reativa", calls: 1, origem: "A4 nota de voz da resposta" },
+  "src/services/ai-v2/voice-delivery-reconcile.ts": { klass: "reativa", calls: 1, origem: "texto de contingência da MESMA resposta cujo áudio falhou (reconferido: cliente não escreveu, IA dona, sem pedido de parar, objetivo não cumprido, até 15 min; uma vez só)" },
   "src/services/whatsapp-inbound-call-routing.ts": { klass: "reativa", calls: 1, origem: "D3 resposta a chamada recebida" },
   "src/services/product-button-click.ts": { klass: "reativa", calls: 3, origem: "resposta ao clique do cliente no botão do produto (webhook)" },
 

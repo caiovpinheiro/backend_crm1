@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { ACADEMIC_PROFILE, PROFILE_GUIDE_MAX, PROFILE_ID_PATTERN, PROFILE_LABEL_MAX, RETENTION_PROFILE, isBuiltinProfileId, type V2ProfilePreset } from "./profile-presets";
+import { ACADEMIC_PROFILE, MISSION_BLOCK_IDS, VOICE_IDENTITY_MAX_CHARS, PROFILE_GUIDE_MAX, PROFILE_ID_PATTERN, PROFILE_LABEL_MAX, RETENTION_PROFILE, isBuiltinProfileId, type V2ProfilePreset } from "./profile-presets";
 import { V2_MODELS } from "./models";
 import { SYSTEM_MESSAGE_KEYS } from "./system-messages";
 import { MESSAGE_MODEL_MODES } from "./message-model-mode";
@@ -173,6 +173,9 @@ const themeIdleSchema = z.object({
   timeoutMessage: optionalText,
 }).optional();
 
+/** Ligação do consumidor (régua, assunto, inatividade) a um objetivo. Validada na publicação. */
+const objectiveIdRefSchema = z.string().trim().min(1).max(64).optional();
+
 const themeSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -198,6 +201,8 @@ const themeSchema = z.object({
   handoffDestination: destinationSchema.optional(),
   // A tela tinha o botão, mas o schema descartava o valor ao salvar.
   directHandoff: z.boolean().optional().default(false),
+  /** Objetivo da inatividade deste assunto (lembretes só enquanto pendente). Vazio: como antes. */
+  objectiveId: objectiveIdRefSchema,
   idle: themeIdleSchema,
   tabulationId: z.string().optional(),
   maxTurns: z.number().int().min(0).optional(),
@@ -300,6 +305,8 @@ const inactivitySchema = z.object({
     reasonId: z.string().optional(),
   }).optional(),
   followUps: followUpStepsSchema.optional(),
+  /** Objetivo que decide se o lembrete sai. Vazio: como antes. */
+  objectiveId: objectiveIdRefSchema,
 }).optional();
 
 /** Modelo da Meta para envio automático fora das 24 h. */
@@ -328,6 +335,7 @@ const autoSendSchema = z.object({
   noTemplate: z.enum(["task", "handoff", "skip"]).optional().default("task"),
   optOutTerms: z.array(z.string()).max(30).optional(),
   optOutDays: z.coerce.number().int().min(1).max(365).optional().default(30),
+  presendRecheck: z.boolean().optional(),
 }).optional();
 
 const schedulingSchema = z.object({
@@ -337,6 +345,105 @@ const schedulingSchema = z.object({
   fallbackMessage: optionalText,
   stopOnStageChange: z.boolean().optional().default(false),
 }).optional();
+
+// ─── Objetivo da missão (follow-up orientado a resultado) ───────────────
+// Esquema próprio de objetivo (NÃO reaproveita ainda o completionCriteria do
+// onboarding nem o leitor de context.ts: decisão do dono pendente, ver PR).
+// Liga o resultado ao follow-up (régua, assunto, inatividade).
+// Sem a chave `objectives` nada muda. Nenhum termo de produto aqui.
+
+/** Mesmo formato de id de `decision-record.ts` (só caracteres seguros). */
+export const OBJECTIVE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
+
+/** De onde vem o fato: fontes genéricas do CRM. */
+const factRefSchema = z.discriminatedUnion("source", [
+  /** Campo do negócio: embutido (status, value, expectedClose, lostReason) ou id de campo personalizado. */
+  z.object({ source: z.literal("deal_field"), key: z.string().trim().min(1) }),
+  /** Campo do contato: embutido (email, phone...) ou id de campo personalizado. */
+  z.object({ source: z.literal("contact_field"), key: z.string().trim().min(1) }),
+  /** Etiqueta do contato, pelo nome ou pelo id. */
+  z.object({ source: z.literal("contact_tag"), tag: z.string().trim().min(1) }),
+  /** Etiqueta do negócio, pelo nome ou pelo id. */
+  z.object({ source: z.literal("deal_tag"), tag: z.string().trim().min(1) }),
+  /** Etapa atual do negócio (valor = ids de etapa). */
+  z.object({ source: z.literal("deal_stage") }),
+  /** Evento do negócio (`deal_events.type`); com `metaKey`, só conta se o evento traz essa chave. */
+  z.object({
+    source: z.literal("deal_event"),
+    eventType: z.string().trim().min(1),
+    metaKey: z.string().trim().min(1).optional(),
+    /** A partir de quando o evento conta. Padrão "any": conclusão anterior à âncora (última mensagem do agente) também vale. */
+    since: z.enum(["anchor", "row_created", "any"]).optional().default("any"),
+  }),
+  /** Variável coletada na conversa. */
+  z.object({ source: z.literal("collected_variable"), key: z.string().trim().min(1) }),
+]);
+
+const factConditionSchema = z.object({
+  ref: factRefSchema,
+  operator: z.enum([
+    "equals", "not_equals", "in", "not_in",
+    "filled", "empty",
+    "present", "absent",
+    "gte", "lte",
+    "date_passed", "date_future",
+    "occurred",
+  ]),
+  value: z.union([z.string().max(200), z.array(z.string().max(200)).max(20)]).optional(),
+  /** Fonte sem valor (campo vazio, negócio ausente): "unknown" (padrão) ou "no_match". */
+  missing: z.enum(["unknown", "no_match"]).optional().default("unknown"),
+});
+
+/** Uma condição ou uma lista (qualquer uma verdadeira vale). */
+const factConditionsSchema = z.preprocess(
+  (v) => (v && typeof v === "object" && !Array.isArray(v) ? [v] : v),
+  z.array(factConditionSchema).min(1).max(5),
+);
+
+const objectiveWindowSchema = z.object({
+  /** Dias desde o 1º passo do objetivo; depois disso a janela fecha. */
+  windowDays: z.coerce.number().int().min(1).max(90).optional(),
+  /** Campo de data que fecha a janela (ex.: validade de uma proposta). */
+  deadline: factRefSchema.optional(),
+  /** Teto de envios por objetivo na conversa (soma todas as réguas ligadas). */
+  maxFollowups: z.coerce.number().int().min(1).max(10).optional().default(3),
+  /** Horário próprio. Vazio: o de `autoSend.sendWindow`. */
+  sendWindow: z.array(z.object({
+    day: z.number().int().min(0).max(6),
+    start: z.string(),
+    end: z.string(),
+  })).max(21).optional(),
+});
+
+const objectiveSchema = z.object({
+  id: z.string().trim().regex(OBJECTIVE_ID_PATTERN),
+  description: z.string().trim().min(1).max(300),
+  /** Concluído quando qualquer condição é verdadeira. */
+  completionFact: factConditionsSchema,
+  /** Pendente quando qualquer condição é verdadeira. Ausente: "legível e não concluído" = pendente. */
+  pendingFact: factConditionsSchema.optional(),
+  /** Quando o follow-up pode sair. Só vale com o estado "pendente". */
+  followupCondition: objectiveWindowSchema.optional().default({ maxFollowups: 3 }),
+  /** Fato desconhecido: segura (padrão), cancela ou envia. */
+  unknownPolicy: z.enum(["hold", "cancel", "send"]).optional().default("hold"),
+  /**
+   * Conclusão e pendência verdadeiras ao mesmo tempo: "unknown" (padrão, a
+   * decisão fica exposta e segura) ou "completion" (a conclusão vence, para
+   * fontes que se acumulam, como etiquetas).
+   */
+  onConflict: z.enum(["unknown", "completion"]).optional().default("unknown"),
+  /** "hold": reconfere a cada N min e desiste depois do teto. */
+  recheckMinutes: z.coerce.number().int().min(5).max(24 * 60).optional().default(30),
+  holdMaxMinutes: z.coerce.number().int().min(10).max(7 * 24 * 60).optional().default(24 * 60),
+  /** false (padrão): decide e registra, mas não envia (modo sombra). */
+  sendEnabled: z.boolean().optional().default(false),
+});
+
+/** Até 5 objetivos por agente. Sem a chave, nada muda. */
+const objectivesSchema = z.preprocess(
+  (v) => (Array.isArray(v) ? v.filter((o) => o && typeof o === "object").slice(0, 5) : undefined),
+  z.array(objectiveSchema).optional(),
+);
 
 /** Réguas de follow-up por etapa: até 10, cada uma com até 5 passos. */
 const followUpSequencesSchema = z.preprocess(
@@ -356,6 +463,8 @@ const followUpSequencesSchema = z.preprocess(
       })),
     ),
     stopOnStageChange: z.boolean().optional().default(true),
+    /** Objetivo que decide se o passo sai (conclusão, janela, teto). Vazio: como antes. */
+    objectiveId: objectiveIdRefSchema,
     onEnd: z.object({
       action: z.enum(["none", "close", "handoff", "move_stage", "add_tag"]).optional().default("none"),
       after: z.coerce.number().int().min(10).max(60 * 24 * 30).optional(),
@@ -660,10 +769,17 @@ export const v2AgentConfigSchema = z.object({
       // De onde vem o texto falado: "model" (padrão) usa o roteiro que o
       // modelo escreve junto da resposta; "rewrite" sempre reescreve a
       // resposta conferida para fala, com o estilo das orientações.
+      // Roteiro de áudio no jeito da missão (ausente = como antes).
+      scriptStyle: z.enum(["mission"]).optional().catch(undefined),
+      // Frase de identificação do 1º áudio com scriptStyle=mission, se o roteiro não trouxer.
+      identityText: z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.string().max(VOICE_IDENTITY_MAX_CHARS).optional()),
       speechFrom: z.enum(["model", "rewrite"]).optional().default("model").catch("model"),
       maxChars: z.number().int().min(80).max(1200).optional().default(450).catch(450),
       maxPerConversation: z.number().int().min(1).max(30).optional().default(4).catch(4),
       dailyCharCap: z.number().int().min(0).optional().default(20000).catch(20000),
+      // Entrega protegida do áudio (desligada por padrão, como antes): espera de 30 s sem desfecho = incerta,
+      // descarte se chegou mensagem nova na síntese, cancelamento no job e reconciliador.
+      deliveryGuard: z.boolean().optional().catch(undefined),
     })
     .optional(),
   responseLength: z.enum(["short", "medium", "long"]).optional().default("medium"),
@@ -752,6 +868,14 @@ export const v2AgentConfigSchema = z.object({
   conversationProfile: z.string().trim().regex(PROFILE_ID_PATTERN).optional(),
   profileGuide: z.string().trim().max(PROFILE_GUIDE_MAX).optional(),
   profileLabel: z.string().trim().max(PROFILE_LABEL_MAX).optional(),
+  // Condução da conversa: trecho comum + bloco da missão. Desligada por padrão.
+  conversationCraft: z
+    .object({
+      enabled: z.boolean().optional().default(false),
+      mission: z.enum(MISSION_BLOCK_IDS).optional().catch(undefined),
+    })
+    .optional()
+    .catch(undefined),
   // O que o agente guarda do que a pessoa conta (motivo, momento, objeção…).
   // Vazio no perfil "sales" usa a lista padrão; nos outros, nada.
   personMemory: z
@@ -795,6 +919,7 @@ export const v2AgentConfigSchema = z.object({
   autoSend: autoSendSchema,
   scheduling: schedulingSchema,
   followUpSequences: followUpSequencesSchema,
+  objectives: objectivesSchema,
   tabulation: tabulationSchema,
   themeRecognition: themeRecognitionSchema,
   knowledgeSearch: z.object({ preset: z.enum(["all", "related", "close"]).optional() }).optional(),
@@ -841,9 +966,63 @@ export const v2AgentConfigSchema = z.object({
 
 export type V2AgentConfigInput = z.input<typeof v2AgentConfigSchema>;
 
+const FIELD_LIKE = new Set(["deal_field", "contact_field", "collected_variable"]);
+/** Operadores aceitos por fonte (objetivo da missão). */
+const OBJECTIVE_OPERATORS: Record<string, readonly string[]> = {
+  deal_field: ["equals", "not_equals", "in", "not_in", "filled", "empty", "gte", "lte", "date_passed", "date_future"],
+  contact_field: ["equals", "not_equals", "in", "not_in", "filled", "empty", "gte", "lte", "date_passed", "date_future"],
+  collected_variable: ["equals", "not_equals", "in", "not_in", "filled", "empty", "gte", "lte"],
+  deal_stage: ["equals", "not_equals", "in", "not_in"],
+  contact_tag: ["present", "absent"],
+  deal_tag: ["present", "absent"],
+  deal_event: ["occurred"],
+};
+const NEEDS_VALUE = new Set(["equals", "not_equals", "in", "not_in", "gte", "lte"]);
+
+/**
+ * Objetivos da missão: id repetido, ligação a objetivo que não existe (régua,
+ * assunto, inatividade) e operador que não serve à fonte. Em execução, id
+ * órfão é ignorado (vale o comportamento de antes); aqui ele barra a publicação.
+ */
+export function objectiveConfigIssues(data: Pick<V2AgentConfig, "objectives" | "followUpSequences" | "themes" | "inactivity">): Array<{ path: Array<string | number>; message: string }> {
+  const issues: Array<{ path: Array<string | number>; message: string }> = [];
+  const objectives = data.objectives ?? [];
+  const ids = new Set<string>();
+  objectives.forEach((objective, i) => {
+    if (ids.has(objective.id)) issues.push({ path: ["objectives", i, "id"], message: `Objetivo "${objective.id}" repetido.` });
+    ids.add(objective.id);
+    const check = (kind: "completionFact" | "pendingFact", list: typeof objective.completionFact | undefined) => {
+      (list ?? []).forEach((c, j) => {
+        if (!(OBJECTIVE_OPERATORS[c.ref.source] ?? []).includes(c.operator)) {
+          issues.push({ path: ["objectives", i, kind, j, "operator"], message: `O operador "${c.operator}" não vale para a fonte "${c.ref.source}".` });
+        } else if (NEEDS_VALUE.has(c.operator) && (c.value === undefined || (Array.isArray(c.value) && c.value.length === 0) || c.value === "")) {
+          issues.push({ path: ["objectives", i, kind, j, "value"], message: `O operador "${c.operator}" precisa de um valor.` });
+        }
+      });
+    };
+    check("completionFact", objective.completionFact);
+    check("pendingFact", objective.pendingFact);
+    const deadline = objective.followupCondition.deadline;
+    if (deadline && !FIELD_LIKE.has(deadline.source)) {
+      issues.push({ path: ["objectives", i, "followupCondition", "deadline"], message: "A data-limite precisa ser um campo (do negócio, do contato ou variável)." });
+    }
+  });
+  const orphan = (id: string | undefined, path: Array<string | number>) => {
+    if (id && !ids.has(id)) issues.push({ path, message: `Objetivo "${id}" não existe em objectives.` });
+  };
+  (data.followUpSequences ?? []).forEach((seq, i) => orphan(seq.objectiveId, ["followUpSequences", i, "objectiveId"]));
+  (data.themes ?? []).forEach((theme, i) => orphan(theme.objectiveId, ["themes", i, "objectiveId"]));
+  orphan(data.inactivity?.objectiveId, ["inactivity", "objectiveId"]);
+  return issues;
+}
+
 export function validateV2Config(input: unknown): { ok: true; data: V2AgentConfig } | { ok: false; errors: z.ZodError } {
   const parsed = v2AgentConfigSchema.safeParse(input);
   if (!parsed.success) return { ok: false, errors: parsed.error };
+  const objectiveIssues = objectiveConfigIssues(parsed.data as unknown as V2AgentConfig);
+  if (objectiveIssues.length > 0) {
+    return { ok: false, errors: new z.ZodError(objectiveIssues.map((i) => ({ code: "custom" as const, path: i.path, message: i.message }))) };
+  }
   const { conversationProfile: id, profileGuide, profileLabel } = parsed.data;
   if (profileLabel && /[#\r\n\u2028\u2029]/.test(profileLabel)) {
     return {

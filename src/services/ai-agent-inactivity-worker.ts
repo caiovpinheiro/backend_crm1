@@ -146,6 +146,16 @@ async function tickRest(now: Date): Promise<void> {
     log.warn({ err: err instanceof Error ? err.message : err }, "[ai-inactivity] enqueue stuck-inbound falhou");
   }
 
+  // Entrega de voz incerta (só existe com `voice.deliveryGuard` ligado no agente): decide o desfecho
+  // (só a linha escrita, o texto de contingência uma vez, ou nada). Sem estado incerto, uma leitura e sai.
+  {
+    await import("@/services/ai-v2/voice-delivery-reconcile")
+      .then(({ reconcileVoiceDeliveries }) => reconcileVoiceDeliveries(now))
+      .catch((err) =>
+        log.warn({ err: err instanceof Error ? err.message : err }, "[ai-inactivity] reconciliação de voz falhou"),
+      );
+  }
+
   // Alerta de prazo da transferência (opcional, desligado por padrão): sem conversa armada,
   // a passada faz UMA leitura e sai. Sem sobreposição: o tick seguinte é pulado se esta ainda roda.
   if (process.env.AI_V2_HANDOFF_SLA_WORKER !== "0") {

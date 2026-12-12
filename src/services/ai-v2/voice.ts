@@ -14,7 +14,9 @@ import { prismaBase } from "@/lib/prisma-base";
 import { decryptSecret, encryptSecret } from "@/lib/secret-crypto";
 
 import type { V2Counters } from "./limits";
+import { VOICE_UNCERTAIN_CANCEL_MS, VOICE_UNCERTAIN_FINAL_MS, type VoiceDeliveryState, type VoicePreSendCheck, type VoiceSupersedeReason } from "./voice-delivery-state";
 import { traceStep } from "./trace";
+import { VOICE_IDENTITY_DEFAULT, VOICE_IDENTITY_MAX_CHARS, VOICE_SCRIPT_IDENTITY_LINE, VOICE_SCRIPT_LINES, VOICE_SCRIPT_WRITTEN_LINE } from "@/lib/ai-v2/profile-presets";
 import { VoiceProviderError, voiceModelInfo, voiceProviderFor } from "./voice-provider";
 import { generateWithTools } from "@/services/ai/provider";
 import { v2FastAuxModel } from "@/lib/ai-v2/models";
@@ -29,6 +31,21 @@ export const VOICE_WRITTEN_PREFIX = "Por escrito:";
 export const VOICE_MIN_CHARS = 40;
 /** Quanto o motor espera o áudio sair antes de mandar a linha escrita. */
 const VOICE_SEND_WAIT_MS = 30_000;
+export { VOICE_UNCERTAIN_CANCEL_MS, VOICE_UNCERTAIN_FINAL_MS, type VoiceDeliveryState, type VoiceSupersedeReason, type VoicePreSendCheck };
+
+export type VoiceDeliveryResult = {
+  sent: boolean;
+  reason?: string;
+  /** Entre a síntese e o envio algo mudou (mensagem nova, opt-out, objetivo): nem áudio nem texto saem. */
+  superseded?: boolean;
+  supersedeReason?: VoiceSupersedeReason;
+  /** O áudio seguia "pending" depois da espera: pode ainda chegar. Nada de texto de contingência. */
+  uncertain?: boolean;
+  /** Linha do áudio (incerto ou com falha confirmada). */
+  messageId?: string;
+  /** A falha do áudio foi confirmada dentro da espera (a linha existe, com o texto da resposta). */
+  failedMessageId?: string;
+};
 
 // ─── Texto falado e texto escrito ───────────────────────────────────────
 
@@ -102,7 +119,9 @@ export function voiceCompanionText(config: V2AgentConfig, replyText: string): st
  * ou link; "off" nunca — o áudio vai sozinho, como numa conversa entre pessoas.
  */
 export function voiceCompanionLine(config: V2AgentConfig, replyText: string): string | null {
-  const mode = config.voice?.companionLine ?? "always";
+  const configured = config.voice?.companionLine ?? "always";
+  // No jeito da missão link, data e valor não são falados: "off" não pode deixá-los sem nenhum registro escrito, então vira "data".
+  const mode = configured === "off" && config.voice?.scriptStyle === "mission" ? "data" : configured;
   if (mode === "off") return null;
   if (mode === "data" && writtenData(stripAudioTags(replyText)).length === 0) return null;
   return voiceCompanionText(config, replyText);
@@ -130,7 +149,7 @@ export type VoiceDecision =
   /** Pergunta a permissão no lugar da resposta; o áudio fica para depois do "sim". */
   | { action: "ask"; question: string }
   /** `spoken` vai ao provedor (com marcações, se o modelo aceita); `plain` é o mesmo texto sem elas. */
-  | { action: "speak"; spoken: string; plain: string };
+  | { action: "speak"; spoken: string; plain: string; /** A frase de identificação do 1º áudio foi acrescentada. */ identityAdded?: boolean };
 
 /** Configuração pronta para falar: ligada e com voz escolhida. */
 export function voiceConfigured(config: V2AgentConfig): boolean {
@@ -173,8 +192,14 @@ export function decideVoice(args: {
   if (args.hasOptions) return { action: "none", reason: "a resposta vai com botões" };
   const source = args.speech?.trim() || args.replyText;
   // Limites e custo contam o que é dito, sem as marcações de interpretação.
-  const plain = speakableText(stripAudioTags(source));
-  const spoken = voiceModelInfo(v.model).audioTags ? speakableText(source) : plain;
+  const base = {
+    plain: speakableText(stripAudioTags(source)),
+    spoken: voiceModelInfo(v.model).audioTags ? speakableText(source) : speakableText(stripAudioTags(source)),
+  };
+  // Identificação do 1º áudio entra antes dos limites: conta nos caracteres do teto por áudio e do teto diário.
+  const withId = withVoiceIdentity(args.config, args.counters, base);
+  const identityAdded = withId.plain !== base.plain;
+  const { plain, spoken } = withId;
   if (plain.length < VOICE_MIN_CHARS) return { action: "none", reason: "resposta curta demais para áudio" };
   if (plain.length > v.maxChars) return { action: "none", reason: `passa do limite de ${v.maxChars} caracteres falados` };
   if ((args.counters.voiceCount ?? 0) >= v.maxPerConversation) return { action: "none", reason: `teto de ${v.maxPerConversation} áudio(s) por conversa` };
@@ -183,7 +208,7 @@ export function decideVoice(args: {
     if (args.counters.voiceAsked) return { action: "none", reason: "permissão já pedida e ainda sem resposta" };
     return { action: "ask", question: v.permissionQuestion?.trim() || VOICE_PERMISSION_QUESTION_DEFAULT };
   }
-  return { action: "speak", spoken, plain };
+  return { action: "speak", spoken, plain, ...(identityAdded ? { identityAdded: true } : {}) };
 }
 
 /**
@@ -193,6 +218,36 @@ export function decideVoice(args: {
 export function applyVoiceConsent(counters: V2Counters, answer: boolean | null | undefined): void {
   if (answer === false) counters.voiceConsent = "denied";
   else if (answer === true && counters.voiceAsked && counters.voiceConsent !== "denied") counters.voiceConsent = "granted";
+}
+
+/**
+ * Regras do roteiro falado no jeito da missão (vazio sem `scriptStyle`).
+ * O primeiro áudio da conversa se identifica como assistente virtual.
+ */
+export function voiceScriptLines(v: Pick<NonNullable<V2AgentConfig["voice"]>, "scriptStyle" | "companionLine">, counters: Pick<V2Counters, "voiceCount">): string[] {
+  if (v.scriptStyle !== "mission") return [];
+  // Na missão a linha escrita sempre acompanha link, data e valor (ver voiceCompanionLine), mesmo com companionLine "off".
+  return [...VOICE_SCRIPT_LINES, VOICE_SCRIPT_WRITTEN_LINE, ...((counters.voiceCount ?? 0) === 0 ? [VOICE_SCRIPT_IDENTITY_LINE] : [])];
+}
+
+const IDENTITY_RE = /assistente\s+(virtual|digital)|intelig[eê]ncia\s+artificial/i;
+
+/**
+ * Conferência fixa da identificação: no 1º áudio de uma conversa com
+ * `scriptStyle` = "mission", o texto falado se apresenta como assistente
+ * virtual. Se o roteiro (do modelo, refeito ou a própria resposta) não trouxer,
+ * a frase configurada (`identityText`) entra na frente.
+ */
+export function withVoiceIdentity(
+  config: V2AgentConfig,
+  counters: Pick<V2Counters, "voiceCount">,
+  speak: { spoken: string; plain: string },
+): { spoken: string; plain: string } {
+  const v = config.voice;
+  if (!v || v.scriptStyle !== "mission" || (counters.voiceCount ?? 0) > 0) return speak;
+  if (IDENTITY_RE.test(speak.plain)) return speak;
+  const line = v.identityText?.trim().slice(0, VOICE_IDENTITY_MAX_CHARS) || VOICE_IDENTITY_DEFAULT;
+  return { spoken: `${line} ${speak.spoken}`, plain: `${line} ${speak.plain}` };
 }
 
 /** Trecho do prompt: quando e como marcar a resposta para áudio. Vazio = o modelo nem fica sabendo. */
@@ -215,10 +270,17 @@ export function voicePromptSection(args: {
     lines.push("Você pode mandar esta resposta por áudio: marque voice=true. O sistema confere se pode e, se não puder, manda em texto.");
     if (v.guidance?.trim()) lines.push(`Quando usar áudio:\n${v.guidance.trim()}`);
   }
-  lines.push(`Quando a resposta for por áudio, preencha também speech: o roteiro falado da mesma resposta, como quem grava um áudio para um conhecido — coloquial, frases curtas, sem lista, sem emoji e sem link, até ${v.maxChars} caracteres. O speech diz o mesmo que a reply, com os mesmos valores e datas, e nada que não esteja nela. A reply continua sendo a resposta escrita completa: fica no registro. Valor, data e link o sistema manda por escrito junto com o áudio.`);
+  if (v.scriptStyle === "mission") {
+    // No jeito da missão o roteiro tem exceções próprias (link, data, horário e valor ficam por escrito; identificação no 1º áudio): trocam a regra "diz o mesmo", não se somam a ela.
+    lines.push(`Quando a resposta for por áudio, preencha também speech: o roteiro falado da mesma resposta, como quem grava um áudio para um conhecido — coloquial, frases curtas, sem lista, sem emoji e sem link, até ${v.maxChars} caracteres. O speech traz os mesmos fatos da reply e nada que não esteja nela, salvo as exceções do roteiro abaixo. A reply continua sendo a resposta escrita completa: fica no registro.`);
+  } else {
+    lines.push(`Quando a resposta for por áudio, preencha também speech: o roteiro falado da mesma resposta, como quem grava um áudio para um conhecido — coloquial, frases curtas, sem lista, sem emoji e sem link, até ${v.maxChars} caracteres. O speech diz o mesmo que a reply, com os mesmos valores e datas, e nada que não esteja nela. A reply continua sendo a resposta escrita completa: fica no registro. Valor, data e link o sistema manda por escrito junto com o áudio.`);
+  }
   lines.push(voiceModelInfo(v.model).audioTags
     ? "No speech você pode pôr marcações de interpretação entre colchetes, antes do trecho a que se aplicam, como [animada] ou [confiante]. Elas mudam o jeito de falar e não são lidas em voz alta; use poucas."
     : "Não use colchetes nem marcações de interpretação no speech: seriam lidos em voz alta.");
+  const script = voiceScriptLines(v, args.counters);
+  if (script.length > 0) lines.push(`Roteiro do áudio (vale para o speech):\n${script.join("\n")}`);
   if (!voiceConsented(args.counters, args.clientAudioThisTurn)) {
     lines.push(args.counters.voiceAsked
       ? "O cliente já foi perguntado se aceita áudio. Se nesta mensagem ele aceitou, devolva voiceConsent=true; se recusou, voiceConsent=false; se não respondeu a isso, null."
@@ -361,7 +423,16 @@ export async function deliverVoiceReply(args: {
   plain: string;
   /** Texto gravado na mensagem de voz, para a equipe e para o histórico. */
   record: string;
-}): Promise<{ sent: boolean; reason?: string }> {
+  /**
+   * Conferência DEPOIS da síntese (leva segundos) e antes do envio: se falhar,
+   * nem áudio nem texto saem. O custo da síntese já foi gravado.
+   */
+  preSendCheck?: VoicePreSendCheck;
+  /** O job de envio cancela o áudio se o cliente escrever depois deste instante. */
+  supersedeAfter?: Date;
+  /** Prazo esgotado com o áudio ainda "pending" = entrega incerta (não conta como enviado). Só com `voice.deliveryGuard`. */
+  uncertainOnTimeout?: boolean;
+}): Promise<VoiceDeliveryResult> {
   const v = args.config.voice;
   const voiceId = v?.voiceId?.trim();
   if (!v || !voiceId) return { sent: false, reason: "sem voz escolhida" };
@@ -380,6 +451,12 @@ export async function deliverVoiceReply(args: {
     const saved = await saveFile({ orgId: args.organizationId, bucket: "automation-media", fileName, buffer: audio.buffer });
     url = saved.url;
     mime = audio.mime;
+    if (args.preSendCheck) {
+      const check = await args.preSendCheck();
+      if (!check.ok) {
+        return { sent: false, superseded: true, supersedeReason: check.reason, reason: `superado: ${check.reason}` };
+      }
+    }
   } catch (err) {
     const reason = err instanceof VoiceProviderError ? err.message : "não foi possível gerar ou guardar o áudio";
     log.warn({ agentId: args.agentId, status: err instanceof VoiceProviderError ? err.status : undefined, reason }, "[ai-v2 voz] geração falhou");
@@ -395,13 +472,23 @@ export async function deliverVoiceReply(args: {
       agentUserId: args.agentUserId,
       attachments: [{ url, mimeType: mime, name: fileName, caption: args.record, voiceOnly: true, normalizeLoudness: true }],
       waitForSendMs: VOICE_SEND_WAIT_MS,
+      ...(args.uncertainOnTimeout ? { uncertainOnTimeout: true } : {}),
+      ...(args.supersedeAfter ? { supersedeAfter: args.supersedeAfter } : {}),
       report: (r) => {
         report = r;
       },
     });
     if (sent > 0) return { sent: true };
+    // Ainda "pending" depois da espera: pode chegar. Nada de texto de contingência (duplicaria).
+    // Cancelado pelo job (cliente escreveu enquanto o áudio esperava): nem áudio nem texto.
+    if (report?.cancelled?.length) {
+      return { sent: false, superseded: true, supersedeReason: "superseded", reason: "superado: o job cancelou o áudio" };
+    }
+    if (report?.uncertain?.length) {
+      return { sent: false, uncertain: true, messageId: report.uncertain[0], reason: "entrega do áudio incerta (ainda pendente)" };
+    }
     const why = report?.blocked ? mediaNotSentTrace("Áudio", report) : "o áudio não pôde sair como mensagem de voz";
-    return { sent: false, reason: why };
+    return { sent: false, reason: why, ...(report?.failedMessageIds?.[0] ? { failedMessageId: report.failedMessageIds[0] } : {}) };
   } catch (err) {
     log.warn({ agentId: args.agentId, err: err instanceof Error ? err.message : err }, "[ai-v2 voz] envio falhou");
     return { sent: false, reason: "falha ao enviar o áudio" };
@@ -429,6 +516,22 @@ Jeito de falar:
 - Sem link, lista, emoji, asterisco ou marcação.
 - Devolva só o texto falado.`;
 
+const SPOKEN_VERSION_SYSTEM_MISSION = `Você transforma a resposta escrita de um atendente no que ele falaria de improviso num áudio de WhatsApp para a pessoa com quem está conversando. Não é leitura do texto: é fala.
+
+Conteúdo:
+- Diga os mesmos fatos e nomes da resposta escrita. Não acrescente informação nem promessa que não esteja nela.
+- Exceções, que o "Roteiro do áudio" abaixo detalha: link, data, horário e valor não se falam (se a linha escrita vai junto, diga só que mandou por escrito); e o primeiro áudio da conversa abre se identificando como assistente virtual, mesmo que a resposta escrita não o faça.
+- Se a resposta escrita tiver muita coisa, fale o essencial e deixe o detalhe para o texto; nunca invente.
+
+Jeito de falar:
+- Frases curtas, de até 12 palavras, como alguém falando: comece reagindo ao que a pessoa disse ou com "olha", "então", "ó", "bom", e varie.
+- Use vírgulas e reticências onde a pessoa respiraria ou pensaria ("então... é bem tranquilo, tá?").
+- Linguagem do dia a dia: pra, tá, né, a gente, tipo, aí.
+- Nada de ponto e vírgula, parênteses, travessão ou palavras de texto formal (conforme, previsto, referente, disponível).
+- Números que você fala vão por extenso, do jeito que se fala.
+- Sem link, lista, emoji, asterisco ou marcação.
+- Devolva só o texto falado.`;
+
 const AUDIO_TAGS_HINT = "Este modelo de voz entende marcações de interpretação entre colchetes, antes do trecho: use de 1 a 3 por áudio para dar vida à fala, por exemplo [animado], [sorrindo], [pensativo], [confiante], [com calma]. Elas não são lidas em voz alta.";
 
 /**
@@ -437,12 +540,14 @@ const AUDIO_TAGS_HINT = "Este modelo de voz entende marcações de interpretaç�
  * algo a mais), o áudio não volta a ler o texto escrito. Quem chama confere
  * o resultado (mesmos números, sem link, guarda de saída) antes de usar.
  */
-export async function spokenVersion(args: { model: string; apiKey: string; reply: string; style?: string | null; audioTags?: boolean }): Promise<string> {
+export async function spokenVersion(args: { model: string; apiKey: string; reply: string; style?: string | null; audioTags?: boolean; script?: string[] }): Promise<string> {
   try {
     const style = args.style?.trim();
     const system = [
-      SPOKEN_VERSION_SYSTEM,
+      // Com o roteiro da missão, as regras de conteúdo que o contradizem são trocadas, não somadas.
+      args.script?.length ? SPOKEN_VERSION_SYSTEM_MISSION : SPOKEN_VERSION_SYSTEM,
       args.audioTags ? AUDIO_TAGS_HINT : "",
+      args.script?.length ? `Roteiro do áudio:\n${args.script.join("\n")}` : "",
       style ? `Jeito de falar desta empresa (use só o estilo, nunca como fonte de fato):\n${style.slice(0, 2000)}` : "",
     ].filter(Boolean).join("\n\n");
     const res = await generateWithTools({

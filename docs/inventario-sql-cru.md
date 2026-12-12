@@ -8,24 +8,24 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 532 | 96 |
-| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 256 | 27 |
+| `src/` inteiro | 554 | 99 |
+| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 278 | 30 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
-| org_no_texto | 285 | 114 |
-| sem_org_no_texto | 128 | 79 |
-| catalogo_ou_ddl | 119 | 63 |
+| org_no_texto | 301 | 130 |
+| sem_org_no_texto | 133 | 84 |
+| catalogo_ou_ddl | 120 | 64 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 532 |
+| cru | 554 |
 
 | Método | Chamadas |
 |---|---|
 | $queryRaw | 174 |
-| $executeRawUnsafe | 165 |
-| $queryRawUnsafe | 153 |
+| $queryRawUnsafe | 171 |
+| $executeRawUnsafe | 169 |
 | $executeRaw | 40 |
 
 ### Fonte dos identificadores (consultas sem org no texto)
@@ -34,10 +34,10 @@ Uma consulta pode ter mais de uma fonte, então a soma passa do total. `outro` =
 
 | Fonte (heurística) | `src/` | Motor |
 |---|---|---|
-| parametro | 68 | 49 |
-| outro | 66 | 37 |
+| parametro | 70 | 51 |
+| outro | 69 | 40 |
 | constante | 27 | 17 |
-| derivado_de_consulta | 18 | 14 |
+| derivado_de_consulta | 22 | 18 |
 | contexto | 14 | 11 |
 | gerado | 9 | 9 |
 | nenhum | 3 | 0 |
@@ -74,16 +74,38 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `uninstall` | cru | — | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
 | `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `waitEffectInFlight` | cru | `pg_stat_activity` | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
 | `src/app/api/webhooks/stripe/route.ts` | `lockOrg` | cru | — | só pg_advisory_xact_lock por org; não lê nem grava tabela. |
+| `src/services/ai-v2/agenda-worker.ts` | `agendaPresendCheck` | cru | `conversations`, `messages` | mensagens de entrada do contato depois da criação da linha (mesma consulta de loadSnapshotData, com limite); só para decidir, conteúdo não é registrado. |
 | `src/services/ai-v2/agenda-worker.ts` | `holdAgendaRow` | cru | `ai_v2_scheduled_sends` | worker de sistema sem contexto de org; atualiza por id a própria linha já lida em listDue (mesmo padrão de reschedule), sem dado pessoal |
+| `src/services/ai-v2/agenda-worker.ts` | `holdObjectiveRow` | cru | `ai_v2_scheduled_sends` | worker de sistema sem contexto de org; atualiza por id a própria linha já lida em listDue (mesmo padrão de holdAgendaRow), sem dado pessoal |
+| `src/services/ai-v2/agenda-worker.ts` | `lastAutomationAfter` | cru | `messages` | última mensagem de automação (robô sem agente) da conversa da linha, só a data; sem conteúdo. |
+| `src/services/ai-v2/agenda-worker.ts` | `objectiveTotals` | cru | `ai_v2_scheduled_sends` | contagem e 1ª data das linhas da própria conversa, das réguas ligadas ao objetivo; sem dado pessoal. |
+| `src/services/ai-v2/agenda-worker.ts` | `voiceDeliveryUncertain` | cru | `ai_simple_conversation_states` | lê só o estado da entrega de voz (código e data) da própria conversa da linha; sem conteúdo. |
 | `src/services/ai-v2/agent-task.ts` | `withAgentTaskLock` | cru | — | só pg_advisory_xact_lock(hashtext($1)); não lê nem grava tabela de nenhuma organização. |
 | `src/services/ai-v2/agents.ts` | `loadV2AgentPublishSnapshot` | cru | `ai_agent_configs` | filtra a linha do agente por id e "organizationId" (parâmetros $1 e $2). |
 | `src/services/ai-v2/agents.ts` | `publishV2AgentVersion` | cru | `ai_agent_configs` | trava a linha do agente filtrando por id e "organizationId" (parâmetros $1 e $2). |
 | `src/services/ai-v2/decision-report.ts` | `getDecisionReport` | cru | `ai_simple_turn_logs` | chaves de decisão e de versão do log de turno de um agente, organização como parâmetro ligado ($1), sem texto |
+| `src/services/ai-v2/inactivity.ts` | `idlePresendChanged` | cru | `conversations`, `messages` | relê só a data e o texto da última entrada da própria conversa (id da linha) para decidir; o texto não é registrado. |
+| `src/services/ai-v2/inactivity.ts` | `lastAutomationSince` | cru | `messages` | última mensagem de automação (robô sem agente) da conversa da linha, só a data; sem conteúdo. |
 | `src/services/ai-v2/inactivity.ts` | `markTextSent` | cru | `ai_simple_conversation_states` | marca textSent em counters.idleFollowUp por conversationId (id único da conversa), só se a reserva ainda for esta; params ligados. |
 | `src/services/ai-v2/inactivity.ts` | `releaseIdleReservation` | cru | `ai_simple_conversation_states` | devolve counters.idleFollowUp por conversationId (id único da conversa), só se a reserva ainda for esta; params ligados. |
 | `src/services/ai-v2/inactivity.ts` | `reserveIdleSend` | cru | `ai_simple_conversation_states` | UPDATE por conversationId (id único da conversa, vem do retrato da própria passada) só em counters.idleFollowUp; params ligados. |
 | `src/services/ai-v2/lineage-report.ts` | `getLineageReport` | cru | `agentId`, `ai_simple_turn_logs` | agregado por dia sobre chaves de linhagem do log de turno, organização como parâmetro ligado ($1), sem texto |
+| `src/services/ai-v2/objective-decisions.ts` | `objectiveDecisionsTableReady` | cru | — | confere só a existência da tabela (catálogo), sem dado de negócio. |
+| `src/services/ai-v2/objective-decisions.ts` | `recordObjectiveDecision` | cru | `ai_v2_objective_decisions` | INSERT só de ids, códigos de catálogo e números (sem conteúdo nem dado pessoal), idempotente por (organizationId, idempotencyKey). |
+| `src/services/ai-v2/objective-facts.ts` | `loadFactSnapshot` | cru | `deals` | leitura por id do negócio da linha da agenda + organizationId explícito; colunas de uma lista fixa; sem dado pessoal no retorno usado (só comparado). |
+| `src/services/ai-v2/objective-facts.ts` | `loadFactSnapshot` | cru | `deal_custom_field_values` | valores dos campos personalizados pedidos pelo objetivo, do negócio da linha, com organizationId explícito. |
+| `src/services/ai-v2/objective-facts.ts` | `loadFactSnapshot` | cru | `tags`, `tags_on_deals` | etiquetas do negócio da linha (nome e id), com organizationId da etiqueta; sem dado pessoal. |
+| `src/services/ai-v2/objective-facts.ts` | `loadFactSnapshot` | cru | `deal_events` | eventos do negócio da linha, só tipos pedidos; devolve id, tipo, data e as CHAVES de meta (nunca os valores). |
+| `src/services/ai-v2/objective-facts.ts` | `loadFactSnapshot` | cru | `contacts` | colunas de contato de uma lista fixa, pelo contactId da linha + organizationId explícito; só comparadas, nunca registradas. |
+| `src/services/ai-v2/objective-facts.ts` | `loadFactSnapshot` | cru | `contact_custom_field_values` | valores dos campos personalizados do contato pedidos pelo objetivo, com organizationId explícito. |
+| `src/services/ai-v2/objective-facts.ts` | `loadFactSnapshot` | cru | `tags`, `tags_on_contacts` | etiquetas do contato da linha (nome e id), com organizationId da etiqueta; sem dado pessoal. |
+| `src/services/ai-v2/objective-facts.ts` | `loadFactSnapshot` | cru | `ai_simple_conversation_states` | variáveis coletadas da própria conversa (id da linha); só as chaves pedidas são mantidas. |
 | `src/services/ai-v2/publish-guard.ts` | `crossOrgReferenceFindings` | cru | — | a consulta é feita justamente para achar linha de OUTRA organização ("organizationId" IS DISTINCT FROM $2); só devolve id e tabela. |
+| `src/services/ai-v2/voice-delivery-reconcile.ts` | `aiStillOwns` | cru | `ai_simple_conversation_states`, `conversations` | relê só responsável, status e dono da conversa (ids e códigos) pelo id da própria linha. |
+| `src/services/ai-v2/voice-delivery-reconcile.ts` | `casState` | cru | `ai_simple_conversation_states` | UPDATE por conversationId (id da linha lida) só em counters.voiceDelivery, só se o estado ainda for o lido; params ligados. |
+| `src/services/ai-v2/voice-delivery-reconcile.ts` | `listUncertain` | cru | `ai_agent_configs`, `ai_simple_conversation_states`, `channels`, `conversations`, `messages` | lê só estados de entrega de voz incertos (ids, status, datas) e o texto da própria linha do áudio, que só é reenviado ao mesmo cliente; nada é registrado. |
+| `src/services/ai-v2/voice-delivery-reconcile.ts` | `newerInboundWithTexts` | cru | `messages` | mensagens de entrada da própria conversa depois do áudio (texto só para reconhecer cortesia e pedido de parar; não é registrado). |
+| `src/services/ai-v2/voice-delivery-reconcile.ts` | `reconcileOne` | cru | `messages` | marca como cancelamento pedido só a linha do áudio (id gravado no estado) que ainda está pending. |
 | `src/services/ai/silence-safety-net.ts` | `listCandidates` | cru | `conversations`, `distribution_pending`, `messages` | filtra por organizationId e assignedToId do agente (par vindo do próprio agente); compara colunas entre tabelas, o que o ORM não faz. |
 | `src/services/coverage/shadow/shadow-sql.ts` | `bumpEndedEpisodeSeen` | cru | `?` | UPDATE só da tabela de episódios, por conversa+âncora do próprio lote da org do laço. |
 | `src/services/coverage/shadow/shadow-sql.ts` | `countEpisodesTodayByConversation` | cru | `?` | conta episódios por conversa do lote já filtrado por org; só leitura da tabela de episódios. |
@@ -143,7 +165,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/activity-outbox-metrics.ts` | 1 | 1 | 0 | 0 |  |
 | `src/services/activity-outbox.ts` | 7 | 4 | 3 | 0 |  |
 | `src/services/ai-v2/actions-report.ts` | 3 | 3 | 0 | 0 | sim |
-| `src/services/ai-v2/agenda-worker.ts` | 22 | 9 | 12 | 1 | sim |
+| `src/services/ai-v2/agenda-worker.ts` | 27 | 11 | 15 | 1 | sim |
 | `src/services/ai-v2/agent-task.ts` | 1 | 0 | 0 | 1 | sim |
 | `src/services/ai-v2/agents.ts` | 4 | 3 | 1 | 0 | sim |
 | `src/services/ai-v2/audit.ts` | 5 | 2 | 3 | 0 | sim |
@@ -151,19 +173,22 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai-v2/decision-report.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/ai-v2/ensure-schema.ts` | 18 | 0 | 0 | 18 | sim |
 | `src/services/ai-v2/feedback.ts` | 23 | 11 | 6 | 6 | sim |
-| `src/services/ai-v2/inactivity.ts` | 8 | 1 | 7 | 0 | sim |
+| `src/services/ai-v2/inactivity.ts` | 10 | 3 | 7 | 0 | sim |
 | `src/services/ai-v2/learn.ts` | 15 | 7 | 6 | 2 | sim |
 | `src/services/ai-v2/lineage-report.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/ai-v2/listen.ts` | 46 | 18 | 18 | 10 | sim |
 | `src/services/ai-v2/material-attachments.ts` | 13 | 6 | 3 | 4 | sim |
 | `src/services/ai-v2/media-understanding.ts` | 3 | 2 | 0 | 1 | sim |
 | `src/services/ai-v2/model-catalog.ts` | 20 | 13 | 1 | 6 | sim |
+| `src/services/ai-v2/objective-decisions.ts` | 2 | 1 | 0 | 1 | sim |
+| `src/services/ai-v2/objective-facts.ts` | 8 | 8 | 0 | 0 | sim |
 | `src/services/ai-v2/publish-guard.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/ai-v2/replay.ts` | 23 | 10 | 6 | 7 | sim |
 | `src/services/ai-v2/reply-quality.ts` | 18 | 8 | 7 | 3 | sim |
 | `src/services/ai-v2/rules-export-names.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/ai-v2/sent-materials.ts` | 3 | 0 | 3 | 0 | sim |
 | `src/services/ai-v2/tools.ts` | 1 | 1 | 0 | 0 | sim |
+| `src/services/ai-v2/voice-delivery-reconcile.ts` | 5 | 3 | 2 | 0 | sim |
 | `src/services/ai-v2/voice.ts` | 7 | 3 | 2 | 2 | sim |
 | `src/services/ai/embeddings.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/ai/retrieval.ts` | 2 | 2 | 0 | 0 | sim |
@@ -217,11 +242,14 @@ Motor primeiro (G1 e G2), depois o resto. A linha atual está em `raw-sql-except
 | `src/services/ai-v2/agenda-worker.ts` | `finish` | UPDATE | `ai_v2_scheduled_sends` | sim | outro, parametro |
 | `src/services/ai-v2/agenda-worker.ts` | `followUpRowsSince` | SELECT | `ai_v2_scheduled_sends` | sim | outro, parametro |
 | `src/services/ai-v2/agenda-worker.ts` | `holdAgendaRow` | UPDATE | `ai_v2_scheduled_sends` | sim | outro, parametro |
+| `src/services/ai-v2/agenda-worker.ts` | `holdObjectiveRow` | UPDATE | `ai_v2_scheduled_sends` | sim | outro, parametro |
 | `src/services/ai-v2/agenda-worker.ts` | `lastAgentMessageId` | SELECT | `messages` | sim | outro, parametro |
+| `src/services/ai-v2/agenda-worker.ts` | `lastAutomationAfter` | SELECT | `messages` | sim | derivado_de_consulta, parametro |
 | `src/services/ai-v2/agenda-worker.ts` | `loadSnapshotData` | SELECT | `ai_v2_scheduled_sends` | sim | derivado_de_consulta, outro |
 | `src/services/ai-v2/agenda-worker.ts` | `loadSnapshotData` | SELECT | `messages` | sim | derivado_de_consulta |
 | `src/services/ai-v2/agenda-worker.ts` | `loadSnapshotData` | SELECT | `messages` | sim | derivado_de_consulta, outro |
 | `src/services/ai-v2/agenda-worker.ts` | `loadSnapshotData` | SELECT | `ai_simple_conversation_states` | sim | derivado_de_consulta |
+| `src/services/ai-v2/agenda-worker.ts` | `objectiveTotals` | SELECT | `ai_v2_scheduled_sends` | sim | derivado_de_consulta |
 | `src/services/ai-v2/agenda-worker.ts` | `reschedule` | UPDATE | `ai_v2_scheduled_sends` | sim | parametro |
 | `src/services/ai-v2/agenda-worker.ts` | `writeAgendaMessage` | SELECT | `messages` | sim | parametro |
 | `src/services/ai-v2/audit.ts` | `getEngineAudit` | SELECT | `messages` | sim | derivado_de_consulta, outro |
@@ -243,6 +271,8 @@ Motor primeiro (G1 e G2), depois o resto. A linha atual está em `raw-sql-except
 | `src/services/ai-v2/sent-materials.ts` | `lastV2ResetAt` | SELECT | `ai_simple_turn_logs` | sim | parametro |
 | `src/services/ai-v2/sent-materials.ts` | `recentlyAppliedRuleIds` | SELECT | `ai_simple_turn_logs` | sim | outro, parametro |
 | `src/services/ai-v2/sent-materials.ts` | `recentlySentMessageModels` | SELECT | `ai_simple_turn_logs` | sim | outro, parametro |
+| `src/services/ai-v2/voice-delivery-reconcile.ts` | `newerInboundWithTexts` | SELECT | `messages` | sim | derivado_de_consulta, outro |
+| `src/services/ai-v2/voice-delivery-reconcile.ts` | `reconcileOne` | UPDATE | `messages` | sim | derivado_de_consulta, outro |
 | `src/services/ai-v2/agents.ts` | `currentDraftVersion` | SELECT | `ai_agent_configs` |  | parametro |
 | `src/services/ai-v2/config-review.ts` | `applyReviewSuggestions` | UPDATE | `ai_v2_config_reviews` |  | constante, parametro |
 | `src/services/ai-v2/config-review.ts` | `executeReview` | UPDATE | `ai_v2_config_reviews` |  | constante, contexto, parametro |
