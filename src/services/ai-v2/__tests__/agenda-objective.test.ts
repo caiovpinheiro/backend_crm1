@@ -66,6 +66,8 @@ function queryRaw(sql: string): unknown[] {
 
 vi.mock("@/lib/prisma-base", () => ({
   prismaBase: {
+    // Bloqueio de contato (consulta de proactive-send-guard no #421): aqui só se lê um registro ativo; "sem bloqueio" = nenhum. Declarado no teste, sem depender de arquivo de outra frente.
+    contactProactiveOptOut: { findFirst: async () => null },
     organizationSetting: { findFirst: async () => null },
     $queryRawUnsafe: vi.fn(async (sql: string) => queryRaw(sql)),
     $executeRawUnsafe: vi.fn(async (sql: string, ...params: unknown[]) => {

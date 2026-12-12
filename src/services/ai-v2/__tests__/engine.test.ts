@@ -4752,7 +4752,7 @@ describe("processV2Turn — resposta por áudio: entrega protegida (voice.delive
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.resolveAgent.mockResolvedValue({ userId: "user-1", agentConfigId: "agent-1", wasAssigned: true });
-    mocks.prismaConversationFindUnique.mockResolvedValue({ contactId: "contact-1" });
+    mocks.prismaConversationFindUnique.mockResolvedValue({ assignedToId: "user-1", contactId: "contact-1" });
     mocks.loadBridge.mockResolvedValue({ variables: {} });
     mocks.mapBridgeVars.mockReturnValue({});
     mocks.executeActions.mockResolvedValue({ results: [], anyHandoff: false, anyClose: false });
