@@ -13,7 +13,7 @@ import { noteMessageChange } from "@/lib/cache/message-versions";
 import { botOutboundReplyMark } from "@/lib/conversation-reply-marking";
 import { touchChatLastMessageAt } from "@/lib/conversation-last-message";
 import { getLogger } from "@/lib/logger";
-import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
+import { assertOutboundAllowed } from "@/lib/outbound-decision";
 import { normalizeOutboundText, reserveOutbound } from "@/lib/outbound-guard";
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
@@ -66,7 +66,7 @@ export async function deliverAgentWebchatMessage(args: {
   const orgId = getOrgIdOrNull();
   const conv = await prisma.conversation.findUnique({
     where: { id: args.conversationId },
-    select: { channelId: true },
+    select: { channelId: true, contactId: true, organizationId: true },
   });
   if (!conv) return { status: "skipped", reason: "conversation_not_found" };
 
@@ -91,8 +91,15 @@ export async function deliverAgentWebchatMessage(args: {
     const auth = await args.reauthorize();
     if (!auth.ok) return { status: "skipped", reason: auth.reason };
   }
-  // Kill switch de envio proativo (E0.1): último passo antes do widget.
-  await assertProactiveScopeAllowed("webchat");
+  // Última etapa obrigatória (kill switch E0.1 + bloqueio por contato): a
+  // conversa do webchat é o destino.
+  await assertOutboundAllowed({
+    point: "webchat",
+    destination: { contactId: conv.contactId, conversationId: args.conversationId },
+    content: { kind: "livre" },
+    organizationId: conv.organizationId,
+    channelId: conv.channelId ?? null,
+  });
   // Trava de última milha (duplicata/teto): resposta de agente, nunca humana.
   const reservation = await reserveOutbound({
     point: "webchat",

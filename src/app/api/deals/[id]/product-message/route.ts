@@ -13,14 +13,10 @@
 import { NextResponse } from "next/server";
 
 import { authenticateApiRequest, runWithApiUserContext } from "@/lib/api-auth";
-import { CONTACT_OPTED_OUT_CODE } from "@/lib/contact-optout";
+import { outboundPrecheckResponse } from "@/lib/outbound-precheck-response";
 import { getContactChannelSession, getConversationSession } from "@/lib/channel-session";
 import { pickDealSendConversation } from "@/lib/deal-send-conversation";
 import { prisma } from "@/lib/prisma";
-import {
-  checkContactProactiveOptOut,
-  PROACTIVE_SENDS_STOPPED_CODE,
-} from "@/lib/proactive-send-guard";
 import { withRateLimit } from "@/lib/rate-limit";
 import { getConversationLite } from "@/services/conversations";
 import {
@@ -154,31 +150,15 @@ export async function POST(request: Request, ctx: Ctx) {
       return NextResponse.json({ sent: false, reason: "NO_BUTTONS", ...fallback });
     }
 
-    // Opt-out do contato (registro no contato): envio por token é proativo e o
-    // escopo da API externa não leva o contactId. Mesmo código e motivo de
-    // `deals/:id/messages`: 409 CONTACT_OPTED_OUT; falha de leitura = 423.
-    // Antes de abrir conversa, para não deixar ticket vazio.
-    if (authResult.viaToken) {
-      const optOut = await checkContactProactiveOptOut({
+    // Bloqueio por contato (decisão central, a mesma da última etapa): pessoa na
+    // tela e token. 409 CONTACT_OPTED_OUT; consulta que falha = 423. Antes de
+    // abrir conversa, para não deixar ticket vazio.
+    if (deal.contactId) {
+      const gate = await outboundPrecheckResponse({
+        destination: { contactId: deal.contactId },
         organizationId: authResult.user.organizationId,
-        contactId: deal.contactId,
-        origin: "api_external",
       });
-      if (!optOut.allowed) {
-        if (optOut.reason === "read_failed") {
-          return NextResponse.json(
-            {
-              message: "Envios proativos estão parados nesta organização. Tente de novo depois.",
-              code: PROACTIVE_SENDS_STOPPED_CODE,
-            },
-            { status: 423 },
-          );
-        }
-        return NextResponse.json(
-          { message: "O contato pediu para não receber mensagens proativas.", code: CONTACT_OPTED_OUT_CODE },
-          { status: 409 },
-        );
-      }
+      if (gate) return gate;
     }
 
     // Texto revisado pelo consultor. Os botões NUNCA vêm do corpo da requisição:

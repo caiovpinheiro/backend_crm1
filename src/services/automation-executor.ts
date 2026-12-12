@@ -2753,15 +2753,23 @@ export async function runStepWithProactiveGuard(args: {
   config?: Record<string, unknown> | null;
   run: () => Promise<StepResult>;
 }): Promise<StepResult> {
-  const origin = automationStepProactiveOrigin({
+  let origin = automationStepProactiveOrigin({
     event: args.event,
     stepType: args.step.type,
     inProactiveScope: currentProactiveSendScope() !== undefined,
   });
-  if (!origin) return args.run();
   // Org explícita no escopo: contexto da execução ou, sem ele, a do
   // contato/negócio/automação (todas NOT NULL). Nunca depende só do ALS.
   const organizationId = await resolveAutomationGuardOrgId(args.rt);
+  // "Conversa criada" só é reativa se o CLIENTE a abriu. Quem abre a conversa
+  // também pode ser atendente, API ou automação, e o campo `source` do pedido é
+  // forjável: com bloqueio ativo, a abertura pelo cliente é conferida no banco.
+  if (!origin && (args.event === "conversation_created" || args.rt.event === "conversation_created")) {
+    origin = await conversationCreatedProactiveOrigin(args, organizationId);
+  }
+  if (!origin) return args.run();
+  // Envio em massa (automação disparada por campanha): sempre comercial.
+  const massa = args.event === "campaign_trigger" || args.rt.event === "campaign_trigger";
   const gate = await checkProactiveSend({ organizationId, origin });
   if (!gate.allowed) return holdAutomationStep(args, gate, origin, organizationId);
   // Opt-out do contato: o passo é PULADO (o fluxo segue) com motivo só em código.
@@ -2775,7 +2783,15 @@ export async function runStepWithProactiveGuard(args: {
     resolvedTo = await interpolateMessageVariables(rawTo, args.rt, vars).catch(() => undefined);
   }
   const optOutContactId = isInternalAutomationEmail(origin, args.config, args.rt.contact?.email, resolvedTo) ? null : args.rt.contactId;
-  const optOut = await checkContactProactiveOptOut({ organizationId, contactId: optOutContactId, origin });
+  // Só o passo de modelo pode ser operacional (UTILITY com vínculo verificado): com
+  // bloqueio ativo ele segue e a última etapa classifica. Texto, mídia etc. são
+  // comerciais, e envio em massa também: barram aqui.
+  const optOut = await checkContactProactiveOptOut({
+    organizationId,
+    contactId: optOutContactId,
+    origin: massa ? "campaign" : origin,
+    deferToLastStep: args.step.type === "send_whatsapp_template" && !massa,
+  });
   if (!optOut.allowed) {
     if (optOut.reason === "read_failed") {
       return holdAutomationStep(
@@ -2789,11 +2805,13 @@ export async function runStepWithProactiveGuard(args: {
   }
   try {
     // Execução disparada por campanha: duplicata conta como "campaign" na trava.
-    const run = () => withProactiveSendScope(origin, args.run, organizationId, optOutContactId);
-    return await (args.event === "campaign_trigger" || args.rt.event === "campaign_trigger"
-      ? withOutboundGuardScope({ campaignTrigger: true }, run)
-      : run());
+    const run = () => withProactiveSendScope(origin, args.run, organizationId, optOutContactId, massa ? { massa: true } : undefined);
+    return await (massa ? withOutboundGuardScope({ campaignTrigger: true }, run) : run());
   } catch (err) {
+    // A última etapa recusou por bloqueio do contato (modelo sem vínculo operacional etc.): passo pulado.
+    if (isOutboundGuardBlockedError(err) && err.reason === "contact_opted_out") {
+      return { note: `pulado: contato pediu para não receber mensagens proativas (${CONTACT_OPTED_OUT_CODE})` };
+    }
     if (!isProactiveSendHeldError(err)) throw err;
     // O provedor recusou: retém. Se a chave já foi retirada nesse meio, a
     // próxima tentativa (5 min) sai; a validade conta da 1ª retenção.
@@ -2802,6 +2820,34 @@ export async function runStepWithProactiveGuard(args: {
       ? { allowed: false as const, reason: "stopped" as const, stoppedAt: null, maxHoldMs: PROACTIVE_HOLD_DEFAULT_MS }
       : again;
     return holdAutomationStep(args, decision, origin, organizationId);
+  }
+}
+
+/**
+ * Gatilho "conversa criada": devolve a origem proativa quando a conversa NÃO
+ * foi aberta pelo cliente e o contato tem bloqueio ativo. Sem bloqueio: reativo
+ * como sempre (zero mudança). Falha de leitura: proativo (falha segura).
+ */
+async function conversationCreatedProactiveOrigin(
+  args: { rt: RuntimeContext },
+  organizationId: string | null,
+): Promise<ProactiveOrigin | null> {
+  const contactId = args.rt.contactId;
+  if (!contactId || !organizationId) return null;
+  const c = await checkContactProactiveOptOut({ organizationId, contactId, origin: "automation", deferToLastStep: true });
+  if (c.allowed && !c.deferred) return null;
+  if (!c.allowed) return "automation";
+  const conversationId = args.rt.conversation?.id;
+  if (!conversationId) return "automation";
+  try {
+    const { prismaBase } = await import("@/lib/prisma-base");
+    const inbound = await prismaBase.message.findFirst({
+      where: { organizationId, conversationId, direction: "in", isPrivate: false },
+      select: { id: true },
+    });
+    return inbound ? null : "automation";
+  } catch {
+    return "automation";
   }
 }
 

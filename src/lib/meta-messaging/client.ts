@@ -18,7 +18,8 @@ import {
 } from "@/lib/meta-whatsapp/client";
 import { decryptSecret, isEncryptedSecret } from "@/lib/crypto/secrets";
 import { getLogger } from "@/lib/logger";
-import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
+import { assertOutboundAllowed } from "@/lib/outbound-decision";
+import { describeMessagingSend } from "@/lib/outbound-points";
 import { fingerprintMessagingBody, guardedOutboundSend } from "@/lib/outbound-guard";
 
 const log = getLogger("meta-messaging.client");
@@ -67,8 +68,10 @@ export class MetaMessagingClient {
   }
 
   private async graphPost<T>(path: string, body: unknown): Promise<T> {
-    // Kill switch de envio proativo (E0.1). Fora de escopo proativo: nada.
-    await assertProactiveScopeAllowed("messenger");
+    // Última etapa obrigatória (kill switch E0.1 + bloqueio por contato), pelo
+    // destino real (PSID/IGSID) do payload.
+    const d = describeMessagingSend(body);
+    await assertOutboundAllowed({ point: "messenger", destination: d.destination, content: d.content });
     // Trava de última milha (duplicata/teto), só para envio não humano.
     return guardedOutboundSend(
       { point: "messenger", channelKey: this.senderId, fingerprint: fingerprintMessagingBody(body) },

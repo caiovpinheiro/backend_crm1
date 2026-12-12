@@ -231,6 +231,9 @@ export async function tickOnce() {
       organizationId: itemOrg,
       contactId: item.conversation?.contactId,
       origin: "scheduled_message",
+      // Mensagem agendada por pessoa é proativa; só modelo UTILITY com vínculo verificado
+      // passa, e quem decide é a última etapa (recusa vira FAILED com o motivo).
+      deferToLastStep: true,
     });
     if (!optOut.allowed) {
       if (optOut.reason === "contact_opted_out") {

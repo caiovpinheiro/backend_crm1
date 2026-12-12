@@ -1,7 +1,7 @@
 import https from "node:https";
 
 import { getLogger } from "@/lib/logger";
-import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
+import { assertOutboundAllowed } from "@/lib/outbound-decision";
 import { runtimeEnv } from "@/lib/runtime-env";
 
 const log = getLogger("mail");
@@ -115,8 +115,10 @@ export async function sendMail(input: {
   text: string;
   html: string;
 }): Promise<void> {
-  // Kill switch de envio proativo (E0.1). E-mail transacional não abre escopo.
-  await assertProactiveScopeAllowed("email");
+  // Kill switch de envio proativo (E0.1). Este transporte só atende usuário do
+  // sistema (redefinição de senha, verificação, convite, aviso a administrador):
+  // não é contato. Decisão explícita (NAO_CONTATO), com métrica.
+  await assertOutboundAllowed({ point: "email", destination: { emails: [input.to] }, content: { kind: "livre" }, nonContact: true });
   const user = runtimeEnv(smtpKey("USER"));
   const pass = runtimeEnv(smtpKey("PASS"));
   if (!user || !pass) {

@@ -54,11 +54,7 @@ import {
 import { relabelFlowResponseContent } from "@/lib/meta-whatsapp/parse-flow-response";
 import { occurredAtWindow } from "@/lib/activity-events-window";
 import { getLogger } from "@/lib/logger";
-import { CONTACT_OPTED_OUT_CODE } from "@/lib/contact-optout";
-import {
-  checkContactProactiveOptOut,
-  PROACTIVE_SENDS_STOPPED_CODE,
-} from "@/lib/proactive-send-guard";
+import { outboundPrecheckResponse } from "@/lib/outbound-precheck-response";
 import { notifyWebchatConversationStatus } from "@/lib/webchat/s2s/callback";
 import { recordConditionalResponse } from "@/lib/metrics";
 import {
@@ -1477,29 +1473,17 @@ export async function POST(request: Request, context: RouteContext) {
         : "outgoing";
     const isPrivateNote = b.private === true || messageType === "note";
 
-    // Opt-out do contato: envio por token (API externa) é proativo. 409 com
-    // código próprio; falha de leitura = 423, como o kill switch.
-    if (authResult.viaToken && !isPrivateNote && conv.contactId) {
-      const optOut = await checkContactProactiveOptOut({
+    // Bloqueio por contato (decisão central, a mesma da última etapa): vale para
+    // pessoa na tela e para token. Resposta a mensagem do cliente (janela,
+    // conversa ativa, mesmo canal) sai; texto proativo não. 409
+    // CONTACT_OPTED_OUT; consulta que falha = 423, como o kill switch.
+    if (!isPrivateNote && conv.contactId) {
+      const gate = await outboundPrecheckResponse({
+        destination: { contactId: conv.contactId, conversationId: conv.id },
         organizationId: authResult.user.organizationId,
-        contactId: conv.contactId,
-        origin: "api_external",
+        channelId: conv.channelId,
       });
-      if (!optOut.allowed) {
-        if (optOut.reason === "read_failed") {
-          return NextResponse.json(
-            {
-              message: "Envios proativos estão parados nesta organização. Tente de novo depois.",
-              code: PROACTIVE_SENDS_STOPPED_CODE,
-            },
-            { status: 423 },
-          );
-        }
-        return NextResponse.json(
-          { message: "O contato pediu para não receber mensagens proativas.", code: CONTACT_OPTED_OUT_CODE },
-          { status: 409 },
-        );
-      }
+      if (gate) return gate;
     }
 
     // Regra "reabrir = novo id": responder numa conversa ENCERRADA reabre

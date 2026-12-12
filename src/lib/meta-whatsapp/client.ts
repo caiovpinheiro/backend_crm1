@@ -12,10 +12,20 @@ import { maskPhone } from "@/lib/pii-mask";
 import { getLogger } from "@/lib/logger";
 import { looksLikeWebchatChannelConfig } from "@/lib/webchat/outbound-guard";
 import { getOrgIdOrNull } from "@/lib/request-context";
-import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
+import { assertOutboundAllowed, type TemplateCategory } from "@/lib/outbound-decision";
+import { describeMetaSend, resolveMetaChannelIdentity } from "@/lib/outbound-points";
 import { fingerprintMetaBody, isDefinitiveSendRejection, reserveOutbound, type OutboundReservation } from "@/lib/outbound-guard";
 
 const log = getLogger("meta-whatsapp.client");
+
+const TEMPLATE_CATEGORY_TTL_MS = 5 * 60_000;
+const TEMPLATE_CATEGORY_TIMEOUT_MS = 4_000;
+const templateCategoryCache = new Map<string, { at: number; value: TemplateCategory }>();
+
+/** Só para teste. */
+export function __resetTemplateCategoryCache(): void {
+  templateCategoryCache.clear();
+}
 
 /**
  * POST em `/{phone}/messages` que entrega conteúdo ao contato. Confirmação
@@ -375,6 +385,46 @@ export class MetaWhatsAppClient {
     return out;
   }
 
+  /** Entrada da decisão central de envio, lida do payload real (nunca do que o emissor declara). */
+  private outboundInput(body: unknown) {
+    const d = describeMetaSend(body, (name, language) => this.lookupTemplateCategory(name, language));
+    return {
+      point: "meta" as const,
+      destination: d.destination,
+      content: d.content,
+      resolveChannel: () => resolveMetaChannelIdentity(this.phoneNumberId),
+    };
+  }
+
+  /**
+   * Categoria do modelo lida da Graph (nunca do corpo de uma rota nem de
+   * configuração local, que podem estar desatualizadas ou forjadas). Uma
+   * tentativa, timeout curto, cache curto só com dado vindo da Graph. Qualquer
+   * falha = `UNKNOWN` (tratado como comercial).
+   */
+  async lookupTemplateCategory(name: string, language: string): Promise<TemplateCategory> {
+    const waba = this.businessAccountId?.trim();
+    if (!waba || !this.configured) return "UNKNOWN";
+    const key = `${waba}|${name}|${language}`;
+    const now = Date.now();
+    const hit = templateCategoryCache.get(key);
+    if (hit && now - hit.at < TEMPLATE_CATEGORY_TTL_MS) return hit.value;
+    try {
+      const params = new URLSearchParams({ name, fields: "name,language,status,category", limit: "50" });
+      const res = await this.graphFetch<{ data?: Array<{ name?: string; language?: string; category?: string }> }>(
+        `${waba}/message_templates?${params.toString()}`,
+        { maxAttempts: 1, signal: AbortSignal.timeout(TEMPLATE_CATEGORY_TIMEOUT_MS) },
+      );
+      const row = (res.data ?? []).find((r) => r.name === name && r.language === language);
+      const cat = (row?.category ?? "").toUpperCase();
+      const value: TemplateCategory = cat === "MARKETING" || cat === "UTILITY" || cat === "AUTHENTICATION" ? cat : "UNKNOWN";
+      if (value !== "UNKNOWN") templateCategoryCache.set(key, { at: now, value });
+      return value;
+    } catch {
+      return "UNKNOWN";
+    }
+  }
+
   private async graphFetch<T>(
     path: string,
     init: RequestInit & { maxAttempts?: number } = {},
@@ -404,9 +454,10 @@ export class MetaWhatsAppClient {
     const isSend = isGraphMessageSend(path, fetchInit);
     let lastErr: unknown;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      // Kill switch de envio proativo (E0.1): último passo antes da Meta,
-      // relido a cada tentativa. Fora de escopo proativo não lê nada.
-      if (isSend) await assertProactiveScopeAllowed("meta");
+      // Última etapa obrigatória (kill switch E0.1 + bloqueio por contato):
+      // relida a cada tentativa, decidida pelo destino e pelo conteúdo reais do
+      // payload, para pessoa, IA, automação e API.
+      if (isSend) await assertOutboundAllowed(this.outboundInput(fetchInit.body));
       if (isSend && !held.reservation) {
         // Kill switch antes: item retido por ele não gasta vaga do teto.
         held.reservation = await reserveOutbound({

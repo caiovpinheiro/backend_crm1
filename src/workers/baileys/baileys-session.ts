@@ -34,7 +34,8 @@ import { getLogger } from "@/lib/logger";
 import { noteMessageChange } from "@/lib/cache/message-versions";
 import { decideReconnect, disconnectReasonName } from "./reconnect-policy";
 import { PROCESS_OWNER } from "./session-lock";
-import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
+import { assertOutboundAllowed } from "@/lib/outbound-decision";
+import { describeBaileysSend } from "@/lib/outbound-points";
 import { fingerprintBaileysContent, guardedOutboundSend } from "@/lib/outbound-guard";
 
 const log = getLogger("worker.baileys.baileys-session");
@@ -745,9 +746,17 @@ export class BaileysSession {
     // Baileys 7 cifra grupo com sender-keys + addressing LID. Cache
     // parcial (groups.update) fazia o relay pular o groupMetadata vivo.
     const base = dest.endsWith("@g.us") ? { useCachedGroupMetadata: false } : {};
-    // Kill switch de envio proativo (E0.1): último passo antes do WhatsApp.
-    // Só lê a chave dentro do escopo aberto pelo consumidor da fila.
-    await assertProactiveScopeAllowed("baileys");
+    // Última etapa obrigatória (kill switch E0.1 + bloqueio por contato), pelo
+    // destino real (JID). Grupo não é contato (decisão explícita, sem leitura).
+    const outbound = describeBaileysSend(dest, content);
+    await assertOutboundAllowed({
+      point: "baileys",
+      destination: outbound.destination,
+      content: outbound.content,
+      nonContact: outbound.nonContact,
+      organizationId: this.organizationId,
+      channelId: this.channelId,
+    });
     const socket = this.socket;
     // Trava de última milha (duplicata/teto), só para envio não humano.
     return guardedOutboundSend(
