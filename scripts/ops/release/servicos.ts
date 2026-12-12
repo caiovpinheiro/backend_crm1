@@ -36,7 +36,11 @@ export const ALARME_API_DRENANDO = "API em parada graciosa (draining): conferir 
 
 /** Alarme destacado: fila da Meta com eventos sem processar que a ferramenta não consegue atribuir à publicação. */
 export const ALARME_META_SEM_PROCESSAR =
-  "eventos da Meta sem processar: podem ser órfãos de uma queda anterior à publicação (a API grava o evento antes de enfileirar e nada o recoloca na fila), ou o worker está processando com atraso. Conferir o worker-meta-webhook no painel/log; a ferramenta só dá voltar com 100 ou mais eventos recebidos depois do início da publicação, nenhum processado em 20 min e a API saudável";
+  "eventos da Meta sem processar: podem ser órfãos de uma queda anterior à publicação (a API grava o evento antes de enfileirar e nada o recoloca na fila), ou o worker está processando com atraso. Conferir o worker-meta-webhook no painel/log; a ferramenta só dá voltar com 100 ou mais eventos COM organização recebidos depois do início da publicação, nenhum processado em 20 min e a API saudável";
+
+/** Alarme destacado: eventos da Meta SEM organização acumulados (não entram na fila: não são fila parada). */
+export const ALARME_META_SEM_ORG =
+  "eventos da Meta SEM organização acumulados: a API os grava e responde 503 sem enfileirar, então não são fila parada nem prova de falha da publicação; avaliar com uma pessoa (canal sem organização, ou Redis/banco fora no recebimento)";
 
 /** Alarme destacado: fila da Meta parada, mas a API não está saudável na mesma leitura (Redis fora derruba os dois). */
 export const ALARME_META_COM_API_RUIM =
@@ -209,6 +213,12 @@ export interface ContextoSinal {
 export const ATRASO_META_MIN = 15;
 /** Eventos atrasados (recebidos depois do limite) a partir dos quais a fila é candidata a "parada" (PROPOSTO). */
 export const ATRASADOS_META_LIMITE = 100;
+/**
+ * PROPOSTO: eventos SEM organização (a API responde 503 sem enfileirar, src/lib/meta-webhook/handler.ts) recebidos e não processados há
+ * mais de 15 min, a partir dos quais sai alarme em destaque para uma pessoa. Abaixo disso só a contagem informativa. Nunca "voltar":
+ * evento sem organização nunca entra na fila, então não prova fila parada nem é atribuível à publicação.
+ */
+export const SEM_ORG_META_PISO = 50;
 
 export interface SinalWorker {
   worker: string;
@@ -244,16 +254,19 @@ export const SINAIS_WORKERS: SinalWorker[] = [
     // A API grava o evento ANTES de enfileirar (src/lib/meta-webhook/handler.ts) e, com Redis fora ou sem organização, responde 503 sem
     // enfileirar: nada recoloca esse evento, então uma queda ANTERIOR à publicação deixa linhas órfãs. Por isso a prova de fila parada
     // conta só os eventos recebidos DEPOIS do limite e exige que nenhum evento recebido nos últimos 20 min tenha sido processado.
+    // Eventos SEM organização (organizationId nulo) nunca entram na fila: ficam FORA de atrasados, atrasados_pos_limite, processados e
+    // maduros (senão os próprios órfãos satisfariam "há recebidos maduros" com pouco tráfego) e viram só a contagem sem_org_atrasados.
     // A view não tem data de processamento: "processados_20min" são os recebidos nos últimos 20 min que já constam processados.
     sql: (c) => `SELECT
   count(*) FILTER (WHERE "receivedAt" > now() - interval '20 minutes') AS recente,
   count(*) FILTER (WHERE "receivedAt" > now() - interval '1 hour') AS n_1h,
   count(*) AS n_24h,
   max("receivedAt") AS ultimo,
-  count(*) FILTER (WHERE NOT processed AND "receivedAt" < now() - interval '${ATRASO_META_MIN} minutes') AS atrasados,
-  ${c.segundosDesdeLimite === null ? "0" : `count(*) FILTER (WHERE NOT processed AND "receivedAt" < now() - interval '${ATRASO_META_MIN} minutes' AND "receivedAt" >= now() - interval '${Math.max(0, Math.ceil(c.segundosDesdeLimite))} seconds')`} AS atrasados_pos_limite,
-  count(*) FILTER (WHERE processed AND "receivedAt" > now() - interval '20 minutes') AS processados_20min,
-  count(*) FILTER (WHERE "receivedAt" > now() - interval '20 minutes' AND "receivedAt" < now() - interval '2 minutes') AS maduros_20min
+  count(*) FILTER (WHERE "organizationId" IS NOT NULL AND NOT processed AND "receivedAt" < now() - interval '${ATRASO_META_MIN} minutes') AS atrasados,
+  ${c.segundosDesdeLimite === null ? "0" : `count(*) FILTER (WHERE "organizationId" IS NOT NULL AND NOT processed AND "receivedAt" < now() - interval '${ATRASO_META_MIN} minutes' AND "receivedAt" >= now() - interval '${Math.max(0, Math.ceil(c.segundosDesdeLimite))} seconds')`} AS atrasados_pos_limite,
+  count(*) FILTER (WHERE "organizationId" IS NOT NULL AND processed AND "receivedAt" > now() - interval '20 minutes') AS processados_20min,
+  count(*) FILTER (WHERE "organizationId" IS NOT NULL AND "receivedAt" > now() - interval '20 minutes' AND "receivedAt" < now() - interval '2 minutes') AS maduros_20min,
+  count(*) FILTER (WHERE "organizationId" IS NULL AND NOT processed AND "receivedAt" < now() - interval '${ATRASO_META_MIN} minutes') AS sem_org_atrasados
 FROM v_meta_status_events
 WHERE "receivedAt" > now() - interval '24 hours'`,
     extra: (r) => {
@@ -261,17 +274,24 @@ WHERE "receivedAt" > now() - interval '24 hours'`,
       const posLimite = Number(r.atrasados_pos_limite ?? 0);
       const processados = Number(r.processados_20min ?? 0);
       const maduros = Number(r.maduros_20min ?? 0);
+      const semOrg = Number(r.sem_org_atrasados ?? 0);
+      // Eventos sem organização: contagem à parte, só informativa, e alarme em destaque para pessoa acima do piso PROPOSTO. Nunca técnico.
+      const notaSemOrg = semOrg > 0 ? `; ${semOrg} evento(s) SEM organização sem processar há mais de ${ATRASO_META_MIN} min (informativo, fora da prova de fila parada; PROPOSTO: alarme para pessoa a partir de ${SEM_ORG_META_PISO})` : "";
+      const alarmeSemOrg = semOrg >= SEM_ORG_META_PISO ? ALARME_META_SEM_ORG : undefined;
+      const juntar = (a: string | undefined) => (a && alarmeSemOrg ? `${a} | ${alarmeSemOrg}` : (a ?? alarmeSemOrg));
       if (atrasados >= ATRASADOS_META_LIMITE) {
-        // Falha técnica só com prova positiva, datada e atribuível: (a) 100 ou mais recebidos DEPOIS do limite e sem processar há mais de
-        // 15 min, E (b) nenhum processado entre os recebidos nos últimos 20 min, havendo recebidos maduros (com mais de 2 min) que o worker
-        // já deveria ter processado. Atrasados antigos ou com o worker processando: alarme para pessoa, nunca voltar.
+        // Falha técnica só com prova MEDIDA, positiva, datada e atribuível: (a) 100 ou mais recebidos COM organização DEPOIS do limite e sem
+        // processar há mais de 15 min, E (b) nenhum processado entre os recebidos (com organização) nos últimos 20 min, havendo recebidos
+        // maduros (com mais de 2 min) que o worker já deveria ter processado. Atrasados antigos ou com o worker processando: alarme para
+        // pessoa, nunca voltar.
         if (posLimite >= ATRASADOS_META_LIMITE && processados === 0 && maduros > 0) {
-          return { estado: "alarme", tecnica: true, detalhe: `${posLimite} eventos recebidos depois do início da publicação sem processar há mais de ${ATRASO_META_MIN} min e nenhum dos ${maduros} recebidos maduros nos últimos 20 min foi processado: fila parada (PROPOSTO: >= ${ATRASADOS_META_LIMITE})` };
+          return { estado: "alarme", tecnica: true, ...(alarmeSemOrg ? { alarmeDestacado: alarmeSemOrg } : {}), detalhe: `${posLimite} eventos recebidos depois do início da publicação sem processar há mais de ${ATRASO_META_MIN} min e nenhum dos ${maduros} recebidos maduros nos últimos 20 min foi processado: fila parada (PROPOSTO: >= ${ATRASADOS_META_LIMITE})${notaSemOrg}` };
         }
         const porque = posLimite < ATRASADOS_META_LIMITE ? `só ${posLimite} deles foram recebidos depois do início da publicação (o resto é anterior: sem prova de que é desta publicação)` : processados > 0 ? `o worker processou ${processados} evento(s) recebido(s) nos últimos 20 min` : "não há evento recente para provar que o worker parou";
-        return { estado: "alarme", alarmeDestacado: ALARME_META_SEM_PROCESSAR, detalhe: `${atrasados} eventos sem processar há mais de ${ATRASO_META_MIN} min; ${porque}: alarme para uma pessoa avaliar, não é falha técnica` };
+        return { estado: "alarme", alarmeDestacado: juntar(ALARME_META_SEM_PROCESSAR), detalhe: `${atrasados} eventos sem processar há mais de ${ATRASO_META_MIN} min; ${porque}: alarme para uma pessoa avaliar, não é falha técnica${notaSemOrg}` };
       }
-      if (atrasados > 0) return { estado: "atencao", detalhe: `${atrasados} evento(s) sem processar há mais de ${ATRASO_META_MIN} min (referência: 0 em 7 dias)` };
+      if (atrasados > 0) return { estado: alarmeSemOrg ? "alarme" : "atencao", ...(alarmeSemOrg ? { alarmeDestacado: alarmeSemOrg } : {}), detalhe: `${atrasados} evento(s) sem processar há mais de ${ATRASO_META_MIN} min (referência: 0 em 7 dias)${notaSemOrg}` };
+      if (semOrg > 0) return { estado: alarmeSemOrg ? "alarme" : "ok", ...(alarmeSemOrg ? { alarmeDestacado: alarmeSemOrg } : {}), detalhe: notaSemOrg.slice(2) };
       return null;
     },
   },
@@ -424,12 +444,12 @@ export const SERVICOS_REINICIO_MANUAL = ["worker-campaigns", "worker-distributio
 export interface DeclaracaoVersao {
   sha: string;
   fonte: string;
-  /** Hora (ISO 8601) do boot que o log mostra. Se vier e for anterior à publicação, a declaração não prova a versão nova. */
+  /** Hora (ISO 8601 com fuso) do boot que o log mostra. Se vier e for anterior à publicação, a declaração não prova a versão nova. */
   bootEm?: string;
   /**
    * Declaração de saúde: "ok" = o serviço foi visto de pé (ex.: sem reinício em loop) depois do boot. Só vale quando a
    * verificação automática de saúde do serviço é nao_verificavel; nunca troca um alarme medido por ok.
-   * "ciclo_de_quedas" = o log mostra reinícios em loop: falha técnica inequívoca (vale sempre, em qualquer estado medido).
+   * "ciclo_de_quedas" = o log mostra reinícios em loop: ALARME EM DESTAQUE para pessoa, nunca "voltar" (declaração não é prova medida).
    */
   saude?: "ok" | "ciclo_de_quedas";
 }
@@ -458,8 +478,8 @@ export function provedorDeArquivo(conteudo: string): ProvedorVersao {
 }
 
 /**
- * Provedor de um arquivo no disco, RELIDO a cada consulta: a segunda leitura da confirmação pede uma releitura real (quem
- * corrigiu o arquivo no intervalo desfaz a falha). A prova continua sendo DECLARADA por pessoa e não medida; o relatório diz isso.
+ * Provedor de um arquivo no disco, RELIDO a cada consulta. A prova é DECLARADA por pessoa e não medida: nada que venha daqui dá
+ * "voltar" (só alarme em destaque e observar); o relatório diz isso.
  */
 export function provedorDeCaminho(caminho: string, ler: (c: string) => string = (c) => readFileSync(c, "utf8")): ProvedorVersao {
   provedorDeArquivo(ler(caminho)); // falha cedo se o arquivo não for JSON
@@ -479,43 +499,37 @@ export function limiteDeBoot(publicadoEm: Date | null, inicioPublicacao: Date | 
 }
 
 /**
- * Ciclo de quedas declarado (`saude: "ciclo_de_quedas"`). A evidência de data é o `bootEm` do log.
- * - Chave que não é serviço do backend (ex.: "frontend"): ALARME para pessoa; ciclo no frontend não é rollback do backend.
- * - Serviço do backend, sem limite de boot (linha de base, sem momento de publicação): ALARME para pessoa; não há como provar que a
- *   evidência é posterior à publicação.
- * - Serviço do backend com `bootEm` ausente, ilegível ou anterior ao limite: "sem prova" (não verificável, observar), nunca técnica.
- *   Não troca um alarme ou erro medido por não verificável (o pior estado prevalece).
- * - Serviço do backend com `bootEm` legível e posterior ao limite: falha técnica inequívoca (a confirmação em duas leituras vale).
+ * Ciclo de quedas DECLARADO (`saude: "ciclo_de_quedas"`) nunca dá "voltar": declaração digitada por pessoa não é prova inequívoca.
+ * Fatos que a declaração não separa: o serviço pode estar reiniciando por causa de uma dependência externa (ex.: manutenção do
+ * Redis), o ciclo pode ser anterior à publicação (num ciclo o último boot é sempre recente) ou o arquivo pode estar errado.
+ * Sempre sai ALARME EM DESTAQUE (estado "alarme", sem `tecnica`) dizendo o que foi declarado, para qual serviço, e que a decisão é
+ * de uma pessoa. A prova medida virá do registro de sinal de vida da frente #423 (previsto, não implementado aqui).
  */
-function aplicarCicloDeQuedas(s: ItemServico, dec: DeclaracaoVersao, limiteBoot: Date | null, ctx: ContextoData): void {
+export function alarmeCicloDeclarado(servico: string, fonte: string, nota: string): string {
+  return `ciclo de quedas DECLARADO por pessoa em "${servico}" (fonte: ${fonte})${nota}: declaração não é prova medida e a ferramenta não manda voltar por ela; a decisão é de uma pessoa (conferir log e painel: dependência externa fora, como Redis em manutenção, ou ciclo anterior à publicação, também causam reinício em loop)`;
+}
+
+function aplicarCicloDeQuedas(s: ItemServico, dec: DeclaracaoVersao, limiteBoot: Date | null, ctx: ContextoData, jaNaLinhaDeBase: boolean): void {
   const leitura = s.detalhe;
-  const fonte = `fonte: ${dec.fonte}`;
-  if (!SERVICOS_DO_BACKEND.includes(s.servico)) {
-    s.estado = pior([s.estado, "alarme"]);
-    s.declaradoPorPessoa = true;
-    s.detalhe = `ciclo de quedas declarado em "${s.servico}", que não é serviço do backend (${fonte}): alarme para uma pessoa avaliar, não é rollback do backend; leitura automática: ${leitura}`;
-    return;
+  let nota = "";
+  if (!SERVICOS_DO_BACKEND.includes(s.servico)) nota = "; não é serviço do backend, não é rollback do backend";
+  else if (!limiteBoot) nota = "; sem momento da publicação para datar a evidência";
+  else {
+    const boot = lerDataDeEvidencia(dec.bootEm, ctx);
+    nota = !boot.ok ? `; data da evidência (bootEm) sem prova: ${boot.motivo}` : boot.data.getTime() < limiteBoot.getTime() ? `; evidência (${dec.bootEm}) anterior ao limite ${limiteBoot.toISOString()}` : `; evidência datada (${dec.bootEm}) depois do limite ${limiteBoot.toISOString()}, ainda assim só declarada`;
   }
-  if (!limiteBoot) {
-    s.estado = pior([s.estado, "alarme"]);
-    s.declaradoPorPessoa = true;
-    s.detalhe = `ciclo de quedas declarado (${fonte}); sem momento da publicação para comparar a data da evidência: alarme para uma pessoa avaliar; leitura automática: ${leitura}`;
-    return;
-  }
-  const boot = lerDataDeEvidencia(dec.bootEm, ctx);
-  if (!boot.ok || boot.data.getTime() < limiteBoot.getTime()) {
-    const motivo = !boot.ok ? `data da evidência (bootEm) sem prova: ${boot.motivo}` : `evidência (${dec.bootEm}) anterior ao limite ${limiteBoot.toISOString()}`;
-    s.estado = pior([s.estado, "nao_verificavel"]);
-    s.bloqueiaSeguir = true;
-    s.declaradoPorPessoa = true;
-    s.detalhe = `sem prova de ciclo de quedas: ${motivo} (início da publicação menos a tolerância); não é falha técnica; observar (${fonte}); leitura automática: ${leitura}`;
-    return;
-  }
-  s.estado = "alarme";
-  s.dominio = "saude";
-  s.tecnica = true;
+  if (jaNaLinhaDeBase) nota += "; o ciclo já constava na linha de base (anterior à publicação)";
+  const alarme = alarmeCicloDeclarado(s.servico, dec.fonte, nota);
+  s.estado = pior([s.estado, "alarme"]);
   s.declaradoPorPessoa = true;
-  s.detalhe = `ciclo de quedas declarado (${fonte}); leitura automática: ${leitura}`;
+  s.cicloDeclarado = true;
+  s.alarmeDestacado = juntarAlarmes(s.alarmeDestacado, alarme);
+  s.detalhe = `${alarme}; leitura automática: ${leitura}`;
+}
+
+/** Junta alarmes destacados do mesmo item sem perder nenhum. */
+export function juntarAlarmes(atual: string | undefined, novo: string): string {
+  return atual && atual !== novo ? `${atual} | ${novo}` : novo;
 }
 
 /**
@@ -524,17 +538,17 @@ function aplicarCicloDeQuedas(s: ItemServico, dec: DeclaracaoVersao, limiteBoot:
  * OBSERVAR (a declaração de versão prova a imagem, não que o contêiner ficou de pé). Uma medição (boa, ruim ou que falhou:
  * API sem resposta, frontend ilegível, consulta com erro ou sem permissão em worker com sinal) nunca é trocada por ok. Declaração com boot anterior à publicação vira alarme: o log é da versão antiga.
  */
-export async function aplicarDeclaracoesDeSaude(servicos: ItemServico[], provedor: ProvedorVersao | null, limiteBoot: Date | null, ctx: ContextoData): Promise<void> {
+export async function aplicarDeclaracoesDeSaude(servicos: ItemServico[], provedor: ProvedorVersao | null, limiteBoot: Date | null, ctx: ContextoData, ciclosNaLinhaDeBase: ReadonlySet<string> = new Set()): Promise<void> {
   if (!provedor) return;
   const jaMarcados = new Set<string>();
   for (const s of servicos) {
     if (s.verificacao.startsWith("versão")) continue;
     const dec = await provedor(s.servico);
-    // Ciclo de quedas declarado, uma vez por serviço. Só é falha técnica inequívoca quando o serviço é do backend E a evidência é
-    // datada e posterior ao limite (início da publicação menos a tolerância). Vale mesmo que a medição automática diga ok.
+    // Ciclo de quedas declarado, uma vez por serviço: alarme em destaque para pessoa, nunca falha técnica (declaração não é prova
+    // medida). Vale mesmo que a medição automática diga ok: o alarme aparece sem trocar uma medição por outra.
     if (dec?.saude === "ciclo_de_quedas" && !jaMarcados.has(s.servico)) {
       jaMarcados.add(s.servico);
-      aplicarCicloDeQuedas(s, dec, limiteBoot, ctx);
+      aplicarCicloDeQuedas(s, dec, limiteBoot, ctx, ciclosNaLinhaDeBase.has(s.servico));
       continue;
     }
     if (s.estado !== "nao_verificavel") continue;
@@ -545,11 +559,13 @@ export async function aplicarDeclaracoesDeSaude(servicos: ItemServico[], provedo
       const boot = lerDataDeEvidencia(dec.bootEm, ctx);
       if (!boot.ok) {
         s.detalhe += `; declaração de saúde ignorada: bootEm sem prova (${boot.motivo})`;
+        if (limiteBoot) s.alarmeDestacado = juntarAlarmes(s.alarmeDestacado, alarmeSemProvaDeReinicio(s.servico, `declaração de saúde com bootEm sem prova (${boot.motivo})`));
         continue;
       }
       if (limiteBoot && boot.data.getTime() < limiteBoot.getTime()) {
         // Sem prova de reinício (log de antes da publicação): continua não verificável (observar), nunca falha técnica.
         s.detalhe += `; declaração de saúde ignorada: boot (${dec.bootEm}) anterior à publicação (limite ${limiteBoot.toISOString()}): sem prova de reinício`;
+        s.alarmeDestacado = juntarAlarmes(s.alarmeDestacado, alarmeSemProvaDeReinicio(s.servico, `boot declarado (${dec.bootEm}) anterior ao limite ${limiteBoot.toISOString()}: o serviço não reiniciou depois da publicação ou a hora foi digitada errada`));
         continue;
       }
     }
@@ -561,6 +577,21 @@ export async function aplicarDeclaracoesDeSaude(servicos: ItemServico[], provedo
 
 const SHA_DECLARADO_VALIDO = /^[0-9a-f]{8,40}$/;
 
+/** Alarme em destaque: serviço declarado sem prova de reinício DEPOIS da publicação (data ausente, ilegível, sem fuso, no futuro, antiga). */
+export function alarmeSemProvaDeReinicio(servico: string, motivo: string): string {
+  return `sem prova de reinício depois da publicação em "${servico}": ${motivo}; a ferramenta não manda voltar por declaração, a decisão é de uma pessoa (conferir o log de boot)`;
+}
+
+/** Alarme em destaque: SHA DECLARADO diferente do esperado. Pode ser versão antiga de fato, ou SHA esperado/declarado digitado errado. */
+export function alarmeShaDiferente(servico: string, declarado: string, esperado: string, fonte: string): string {
+  return `versão DECLARADA por pessoa em "${servico}" difere da esperada: declarou ${declarado.slice(0, 8)}, esperado ${esperado.slice(0, 8)} (fonte: ${fonte}); declaração não é prova medida e a ferramenta não manda voltar por ela; a decisão é de uma pessoa (conferir o GIT_SHA do log de boot e se o SHA esperado e o declarado foram digitados certo)`;
+}
+
+/**
+ * Versão declarada por serviço. NENHUMA declaração produz "voltar": SHA diferente, com ou sem data, é alarme em destaque (observar), e
+ * declaração sem prova de reinício depois da publicação é "não verificável" com alarme em destaque. A prova medida de versão virá do
+ * registro de sinal de vida da frente #423 (previsto, não implementado aqui). Serviço SEM declaração é pendência rotineira.
+ */
 export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsperado: string, limiteBoot: Date | null, ctx: ContextoData): Promise<ItemServico[]> {
   const itens: ItemServico[] = [];
   const esperado = shaEsperado.trim().toLowerCase();
@@ -585,7 +616,12 @@ export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsper
     const declarado = typeof dec.sha === "string" ? dec.sha.trim().toLowerCase() : "";
     // SHA que não seja hexadecimal de 8 a 40 caracteres (digitação, 7 caracteres, "latest") não prova nada: não verificável, nunca falha técnica.
     if (!SHA_DECLARADO_VALIDO.test(declarado)) {
-      itens.push({ ...base, estado: "nao_verificavel", detalhe: `SHA declarado inválido (precisa ser hexadecimal de 8 a 40 caracteres; veio ${String(dec.sha ?? "").length} caractere(s)): não prova a versão (fonte: ${dec.fonte})` });
+      itens.push({
+        ...base,
+        estado: "nao_verificavel",
+        ...(limiteBoot ? { alarmeDestacado: alarmeSemProvaDeReinicio(s, `SHA declarado inválido (precisa ser hexadecimal de 8 a 40 caracteres; veio ${String(dec.sha ?? "").length} caractere(s))`) } : {}),
+        detalhe: `SHA declarado inválido (precisa ser hexadecimal de 8 a 40 caracteres; veio ${String(dec.sha ?? "").length} caractere(s)): não prova a versão (fonte: ${dec.fonte})`,
+      });
       continue;
     }
     // O SHA esperado digitado errado (menos de 8 caracteres) faria QUALQUER declaração parecer "diferente": não prova nada.
@@ -594,33 +630,33 @@ export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsper
       continue;
     }
     const confere = esperado.startsWith(declarado) || declarado.startsWith(esperado);
-    // Data de boot: se vier, precisa ser legível, com fuso, não no futuro e não anterior ao limite; senão a declaração não prova a versão
-    // nova (arquivo antigo, relógio errado, digitação). Boot declarado sem data só vale para o SHA que CONFERE.
+    const alarmeSha = confere ? undefined : alarmeShaDiferente(s, declarado, esperado, dec.fonte);
+    // Data de boot: se vier, precisa ser legível, com fuso, não no futuro e não anterior ao limite; senão a declaração não prova o
+    // reinício depois da publicação (arquivo antigo, relógio errado, digitação). Declaração sem data só vale para o SHA que CONFERE.
+    let semProva: string | null = null;
+    let bootValido = false;
     if (dec.bootEm !== undefined && dec.bootEm !== null && String(dec.bootEm).trim() !== "") {
       const boot = lerDataDeEvidencia(dec.bootEm, ctx);
-      if (!boot.ok) {
-        itens.push({ ...base, estado: "nao_verificavel", detalhe: `sem prova de reinício: data de boot (bootEm) sem prova (${boot.motivo}); não prova a versão nem a falha (fonte: ${dec.fonte})` });
-        continue;
-      }
-      if (limiteBoot && boot.data.getTime() < limiteBoot.getTime()) {
-        // Boot de antes do início da publicação (com tolerância): o log é da versão antiga ou a hora foi digitada errada.
-        itens.push({ ...base, estado: "nao_verificavel", detalhe: `sem prova de reinício: declaração com boot (${dec.bootEm}) anterior ao limite ${limiteBoot.toISOString()} (início da publicação menos a tolerância); não prova a versão nova (fonte: ${dec.fonte})` });
-        continue;
-      }
-      if (!confere && !limiteBoot) {
-        itens.push({ ...base, estado: "nao_verificavel", detalhe: `sem prova: sem momento da publicação para comparar a data de boot (${dec.bootEm}); SHA declarado ${declarado.slice(0, 8)}, esperado ${esperado.slice(0, 8)} (fonte: ${dec.fonte})` });
-        continue;
-      }
-    } else if (!confere) {
-      // SHA diferente SEM data de boot: um arquivo de declarações antigo é indistinguível de um serviço que não atualizou.
-      itens.push({ ...base, estado: "nao_verificavel", detalhe: `sem prova: SHA declarado ${declarado.slice(0, 8)} difere do esperado ${esperado.slice(0, 8)}, mas a declaração está sem data de boot (bootEm): pode ser arquivo antigo; só é falha técnica com data de boot legível e posterior ao início da publicação (fonte: ${dec.fonte})` });
+      if (!boot.ok) semProva = `data de boot (bootEm) sem prova (${boot.motivo})`;
+      else if (limiteBoot && boot.data.getTime() < limiteBoot.getTime()) semProva = `boot declarado (${dec.bootEm}) anterior ao limite ${limiteBoot.toISOString()} (início da publicação menos a tolerância): o serviço não reiniciou depois da publicação ou a hora foi digitada errada`;
+      else bootValido = limiteBoot !== null;
+    }
+    if (semProva) {
+      const alarmes = [limiteBoot ? alarmeSemProvaDeReinicio(s, semProva) : null, alarmeSha].filter((x): x is string => !!x);
+      itens.push({ ...base, estado: "nao_verificavel", ...(alarmes.length ? { alarmeDestacado: alarmes.join(" | ") } : {}), detalhe: `sem prova de reinício: ${semProva}; ${confere ? "não prova a versão nova" : `SHA declarado ${declarado.slice(0, 8)} difere do esperado ${esperado.slice(0, 8)}`} (fonte: ${dec.fonte})` });
       continue;
     }
+    if (confere) {
+      itens.push({ ...base, estado: "ok", detalhe: `declarou ${declarado.slice(0, 8)} (fonte: ${dec.fonte}); prova declarada por pessoa, não medida` });
+      continue;
+    }
+    // SHA diferente: SEMPRE alarme em destaque, nunca "voltar". Com data válida e posterior ao limite é "alarme"; sem data (arquivo antigo é
+    // indistinguível de serviço que não atualizou) ou sem momento da publicação é "não verificável". Nos dois casos o veredito é observar.
     itens.push({
       ...base,
-      estado: confere ? "ok" : "alarme",
-      ...(confere ? {} : { tecnica: true }),
-      detalhe: confere ? `declarou ${declarado.slice(0, 8)} (fonte: ${dec.fonte}); prova declarada por pessoa, não medida` : `declarou ${declarado.slice(0, 8)}, esperado ${esperado.slice(0, 8)}, boot ${dec.bootEm} (fonte: ${dec.fonte}); prova declarada por pessoa, não medida`,
+      estado: bootValido ? "alarme" : "nao_verificavel",
+      alarmeDestacado: alarmeSha,
+      detalhe: bootValido ? `declarou ${declarado.slice(0, 8)}, esperado ${esperado.slice(0, 8)}, boot ${dec.bootEm} (fonte: ${dec.fonte}); prova declarada por pessoa, não medida: alarme para uma pessoa avaliar, não é "voltar"` : `sem prova: SHA declarado ${declarado.slice(0, 8)} difere do esperado ${esperado.slice(0, 8)}, sem data de boot (bootEm) posterior ao início da publicação: pode ser arquivo antigo (fonte: ${dec.fonte})`,
     });
   }
   return itens;

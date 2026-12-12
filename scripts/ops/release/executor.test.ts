@@ -393,8 +393,10 @@ describe("serviços, workers e versões", () => {
     const errada = provedorDeArquivo(JSON.stringify({ "worker-campaigns": { sha: "f4fd2c96ef23", fonte: "log de boot", bootEm: "2026-12-15T10:05:00Z" }, "worker-distribution": SHA }));
     const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: errada }));
     expect(r.servicos.find((s) => s.servico === "worker-campaigns" && s.verificacao.startsWith("versão"))!.estado).toBe("alarme");
-    // Versão diferente da esperada nas duas leituras: falha técnica confirmada.
-    expect(r.veredito).toBe("voltar");
+    // Versão DECLARADA diferente da esperada: alarme em destaque para uma pessoa, nunca voltar (declaração não é prova inequívoca).
+    expect(r.veredito).toBe("observar");
+    expect(r.confirmacao).toBeNull();
+    expect(r.alarmes_destacados.join(" ")).toContain("worker-campaigns");
   });
 
   it("frontend: a revisão pública precisa bater com o SHA esperado", async () => {
@@ -709,25 +711,25 @@ describe("política: falha técnica de publicação com confirmação", () => {
     expect(por["api"]).toContain("só na segunda leitura");
   });
 
-  it("versão diferente: confirma só se a segunda leitura repetir; domínios diferentes do mesmo serviço não se confundem", async () => {
-    let chamadas = 0;
-    const flutuante = async (srv: string) => (srv === "api" ? { sha: ++chamadas === 1 ? "f4fd2c96ef23" : SHA, fonte: "teste", saude: "ok" as const, bootEm: "2026-12-15T10:05:00Z" } : { sha: SHA, fonte: "teste", saude: "ok" as const });
-    const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: flutuante }));
-    expect(r.veredito).toBe("observar");
-    expect(r.confirmacao!.nao_confirmadas[0]).toMatchObject({ servico: "api", dominio: "versao" });
+  it("versão diferente DECLARADA, repetida nas duas leituras ou não: nunca voltar, sempre alarme em destaque e sem segunda leitura", async () => {
+    const esperas: number[] = [];
     const fixa = provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: s === "api" ? "f4fd2c96ef23" : SHA, fonte: "teste", saude: "ok", bootEm: "2026-12-15T10:05:00Z" }]))));
-    const c = await executar(opcoes(new BancoFalso(40), { provedorVersao: fixa }));
-    expect(c.veredito).toBe("voltar");
-    expect(c.confirmacao!.confirmadas[0]).toMatchObject({ servico: "api", dominio: "versao" });
-    expect(c.motivos[0]).toContain("versão diferente da esperada");
+    const c = await executar(opcoes(new BancoFalso(40), { provedorVersao: fixa, esperar: async (ms) => void esperas.push(ms) }));
+    expect(c.veredito).toBe("observar");
+    expect(c.confirmacao).toBeNull();
+    expect(esperas).toEqual([]);
+    expect(c.servicos.some((x) => x.tecnica)).toBe(false);
+    expect(c.alarmes_destacados.join(" ")).toContain('"api"');
   });
 
-  it("declaração de ciclo de quedas (log) confirmada nas duas leituras dá voltar", async () => {
+  it("declaração de ciclo de quedas (log) com data válida e API ok: observar com alarme em destaque, nunca voltar", async () => {
     const decl = provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log de boot", saude: s === "worker-etl" ? "ciclo_de_quedas" : "ok", bootEm: "2026-12-15T10:05:00Z" }]))));
     const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: decl }));
-    expect(servico(r, "worker-etl", "contacts.createdAt").tecnica).toBe(true);
-    expect(r.veredito).toBe("voltar");
-    expect(r.motivos[0]).toContain("ciclo de quedas");
+    expect(servico(r, "worker-etl", "contacts.createdAt")).toMatchObject({ estado: "alarme", declaradoPorPessoa: true });
+    expect(servico(r, "worker-etl", "contacts.createdAt").tecnica).toBeUndefined();
+    expect(r.veredito).toBe("observar");
+    expect(r.confirmacao).toBeNull();
+    expect(r.alarmes_destacados.join(" ")).toContain("ciclo de quedas DECLARADO por pessoa");
   });
 
   it("falha de monitoramento persistente nunca vira voltar nem dispara segunda leitura: não verificável e observar", async () => {
@@ -1236,25 +1238,27 @@ describe("reconferência N2: declaração de versão por relógio ou digitação
     expect(ok.veredito).toBe("seguir");
   });
 
-  it("SHA válido e DIFERENTE do esperado continua sendo falha técnica, confirmada relendo o arquivo, e o relatório diz que a prova é declarada", async () => {
+  it("SHA válido e DIFERENTE do esperado, com data válida: alarme em destaque (observar), nunca voltar; o relatório diz que a prova é declarada", async () => {
     const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: declarar((s) => (s === "api" ? { sha: "f4fd2c96ef23", bootEm: BOOT_DEPOIS } : {})) }));
-    expect(versao(r, "api")).toMatchObject({ estado: "alarme", tecnica: true, declaradoPorPessoa: true });
-    expect(r.veredito).toBe("voltar");
-    expect(r.confirmacao!.confirmadas[0]).toMatchObject({ servico: "api", dominio: "versao", declarada: true });
-    expect(r.motivos[0]).toContain("DECLARADA por pessoa");
-    expect(paraMarkdown(r)).toContain("DECLARADA por pessoa e relida");
+    expect(versao(r, "api")).toMatchObject({ estado: "alarme", declaradoPorPessoa: true });
+    expect(versao(r, "api").tecnica).toBeUndefined();
+    expect(r.veredito).toBe("observar");
+    expect(r.confirmacao).toBeNull();
+    expect(r.alarmes_destacados.join(" ")).toContain("DECLARADA por pessoa");
+    expect(paraMarkdown(r)).toContain("> **ALARME: versão DECLARADA por pessoa em \"api\"");
   });
 
-  it("a segunda leitura relê o ARQUIVO de declarações: quem corrigiu o SHA no intervalo desfaz a falha", async () => {
+  it("o arquivo de declarações é relido a cada execução: quem corrigiu o SHA desfaz o alarme na execução seguinte", async () => {
     const dir = mkdtempSync(join(tmpdir(), "decl-"));
     const arq = join(dir, "declaracoes.json");
     const escrever = (shaApi: string) => writeFileSync(arq, JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: s === "api" ? shaApi : SHA, fonte: "teste", saude: "ok", bootEm: "2026-12-15T10:05:00Z" }]))));
     escrever("f4fd2c96ef23");
     const sem = await executar(opcoes(new BancoFalso(40), { provedorVersao: provedorDeCaminho(arq) }));
-    expect(sem.veredito).toBe("voltar");
-    const corrigido = await executar(opcoes(new BancoFalso(40), { provedorVersao: provedorDeCaminho(arq), esperar: async () => escrever(SHA) }));
-    expect(corrigido.veredito).toBe("observar");
-    expect(corrigido.confirmacao!.nao_confirmadas[0]).toMatchObject({ servico: "api", dominio: "versao" });
+    expect(sem.veredito).toBe("observar");
+    expect(sem.alarmes_destacados.length).toBeGreaterThan(0);
+    escrever(SHA);
+    const corrigido = await executar(opcoes(new BancoFalso(40), { provedorVersao: provedorDeCaminho(arq) }));
+    expect(corrigido.veredito).toBe("seguir");
     expect(() => provedorDeCaminho(join(dir, "nao-existe.json"))).toThrow();
   });
 
@@ -1424,39 +1428,33 @@ describe("segunda reconferência (head 70873b87): ciclo de quedas e boot ilegív
   const ciclo = (bootEm?: string) => ({ sha: SHA, fonte: "log de boot", saude: "ciclo_de_quedas", ...(bootEm === undefined ? {} : { bootEm }) });
   const saude = (r: Awaited<ReturnType<typeof executar>>, nome: string) => r.servicos.find((s) => s.servico === nome && !s.verificacao.startsWith("versão"))!;
 
-  it("ciclo de quedas com boot posterior ao limite, em serviço do backend, continua dando voltar (api e worker)", async () => {
+  it("ciclo de quedas declarado com boot posterior ao limite, em serviço do backend: alarme em destaque e observar, nunca voltar (api e worker)", async () => {
     for (const nome of ["worker-etl", "api", "worker-whatsapp"]) {
-      const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: declarar({ [nome]: ciclo(BOOT_DEPOIS) }) }));
-      expect(saude(r, nome), nome).toMatchObject({ estado: "alarme", tecnica: true, declaradoPorPessoa: true });
-      expect(r.veredito, nome).toBe("voltar");
-      expect(r.confirmacao!.confirmadas.map((c) => c.servico), nome).toContain(nome);
+      const esperas: number[] = [];
+      const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: declarar({ [nome]: ciclo(BOOT_DEPOIS) }), esperar: async (ms) => void esperas.push(ms) }));
+      expect(saude(r, nome), nome).toMatchObject({ estado: "alarme", declaradoPorPessoa: true });
+      expect(saude(r, nome).tecnica, nome).toBeUndefined();
+      expect(r.veredito, nome).toBe("observar");
+      expect(r.confirmacao, nome).toBeNull();
+      expect(esperas, nome).toEqual([]);
+      expect(r.alarmes_destacados.join(" "), nome).toContain(`"${nome}"`);
     }
-    // Dentro da tolerância (até 10 min antes do início) ainda vale.
     const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: declarar({ "worker-etl": ciclo(antes(9)) }) }));
-    expect(r.veredito).toBe("voltar");
+    expect(r.veredito).toBe("observar");
   });
 
-  it("ciclo de quedas com data anterior ao limite (boot de um dia antes) é 'sem prova': não verificável, observar, sem segunda leitura, nunca voltar", async () => {
+  it("ciclo de quedas declarado com data anterior ao limite, sem data ou ilegível: também alarme em destaque (observar), nunca voltar, nunca seguir", async () => {
     const esperas: number[] = [];
-    for (const quando of [antes(24 * 60), antes(10.5), "2026-12-14T10:00:00Z"]) {
+    for (const quando of [antes(24 * 60), antes(10.5), "2026-12-14T10:00:00Z", undefined, "", "ontem de manhã", "2026-13-45T99:00:00Z"]) {
       const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: declarar({ "worker-etl": ciclo(quando) }), esperar: async (ms) => void esperas.push(ms) }));
       const e = saude(r, "worker-etl");
-      expect(e.estado, quando).toBe("nao_verificavel");
-      expect(e.tecnica, quando).toBeUndefined();
-      expect(e.detalhe, quando).toContain("sem prova");
-      expect(r.veredito, quando).toBe("observar");
-      expect(r.confirmacao, quando).toBeNull();
+      expect(e.estado, String(quando)).toBe("alarme");
+      expect(e.tecnica, String(quando)).toBeUndefined();
+      expect(r.veredito, String(quando)).toBe("observar");
+      expect(r.confirmacao, String(quando)).toBeNull();
+      expect(r.alarmes_destacados.join(" "), String(quando)).toContain('"worker-etl"');
     }
     expect(esperas).toEqual([]);
-  });
-
-  it("ciclo de quedas sem data ou com data ilegível é 'sem prova' (nunca voltar, nunca seguir)", async () => {
-    for (const bootEm of [undefined, "", "ontem de manhã", "2026-13-45T99:00:00Z"]) {
-      const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: declarar({ "worker-etl": ciclo(bootEm) }) }));
-      expect(saude(r, "worker-etl").tecnica, JSON.stringify(bootEm)).toBeUndefined();
-      expect(saude(r, "worker-etl").estado, JSON.stringify(bootEm)).toBe("nao_verificavel");
-      expect(r.veredito, JSON.stringify(bootEm)).toBe("observar");
-    }
   });
 
   it("ciclo sem prova não troca um alarme medido por não verificável", async () => {
@@ -1465,6 +1463,16 @@ describe("segunda reconferência (head 70873b87): ciclo de quedas e boot ilegív
     const r = await executar(opcoes(b, { provedorVersao: declarar({ "worker-automations": ciclo(antes(60)) }) }));
     expect(saude(r, "worker-automations").estado).toBe("alarme");
     expect(saude(r, "worker-automations").tecnica).toBeUndefined();
+    expect(r.veredito).toBe("observar");
+  });
+
+  it("ciclo declarado não esconde o alarme medido do mesmo serviço: os dois alarmes em destaque aparecem", async () => {
+    const b = new BancoFalso(40);
+    b.respostas["W:whatsapp"] = vivo({ pendentes_antigas: 30 });
+    const r = await executar(opcoes(b, { provedorVersao: declarar({ "worker-whatsapp": ciclo(BOOT_DEPOIS) }) }));
+    const destaques = saude(r, "worker-whatsapp").alarmeDestacado ?? "";
+    expect(destaques).toContain("pendentes");
+    expect(destaques).toContain("ciclo de quedas DECLARADO");
     expect(r.veredito).toBe("observar");
   });
 
@@ -1498,9 +1506,10 @@ describe("segunda reconferência (head 70873b87): ciclo de quedas e boot ilegív
       expect(r.veredito, bootEm).toBe("observar");
       expect(r.confirmacao, bootEm).toBeNull();
     }
-    // Com data legível e posterior ao limite, SHA diferente continua dando voltar.
+    // Com data legível e posterior ao limite, SHA diferente também NÃO dá voltar: é alarme em destaque (declaração não é prova inequívoca).
     const ok = await executar(opcoes(new BancoFalso(40), { provedorVersao: declarar({ api: { sha: "f4fd2c96ef23", fonte: "log de boot", saude: "ok", bootEm: BOOT_DEPOIS } }) }));
-    expect(ok.veredito).toBe("voltar");
+    expect(ok.veredito).toBe("observar");
+    expect(ok.alarmes_destacados.join(" ")).toContain('"api"');
   });
 });
 
@@ -1561,17 +1570,21 @@ describe("regra geral da política (varredura de combinações)", () => {
     return provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: s === "api" ? sha : SHA, fonte: "log", saude: "ok" }]))));
   }
 
-  it("falha técnica real e persistente continua dando voltar, uma de cada tipo", async () => {
+  it("falha técnica real e persistente (MEDIDA pela ferramenta) continua dando voltar, uma de cada tipo; as declarações nunca", async () => {
     const casos: Array<[string, () => Promise<Awaited<ReturnType<typeof executar>>>]> = [
       ["API degraded por banco, com a ferramenta alcançando o banco", () => executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: SAUDE_BANCO }) }))],
       ["fila da Meta parada", () => { const b = new BancoFalso(40); b.respostas["W:meta"] = PARADO; return executar(opcoes(b)); }],
-      ["SHA válido e diferente", () => executar(opcoes(new BancoFalso(40), { provedorVersao: shaErrado }))],
-      ["ciclo de quedas declarado", () => executar(opcoes(new BancoFalso(40), { provedorVersao: ciclo }))],
     ];
     for (const [nome, rodar] of casos) {
       const r = await rodar();
       expect(r.veredito, nome).toBe("voltar");
       expect(r.confirmacao!.confirmadas.length, nome).toBeGreaterThan(0);
+    }
+    for (const [nome, prov] of [["SHA válido e diferente", shaErrado], ["ciclo de quedas declarado", ciclo]] as const) {
+      const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: prov }));
+      expect(r.veredito, nome).toBe("observar");
+      expect(r.confirmacao, nome).toBeNull();
+      expect(r.alarmes_destacados.length, nome).toBeGreaterThan(0);
     }
   });
 });
@@ -1700,6 +1713,7 @@ describe("terceira reconferência: data de boot (sem data, futuro, sem fuso, for
       expect(versao(r).estado).toBe("nao_verificavel");
       expect(versao(r).bloqueiaSeguir).toBe(true);
       expect(versao(r).detalhe).toContain("sem data de boot");
+      expect(r.alarmes_destacados.join(" "), JSON.stringify(bootEm)).toContain("difere da esperada");
     }
     // Como string pura (sem objeto) o arquivo também não tem data.
     await nuncaVoltar(provedorDeArquivo(JSON.stringify({ ...Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log", saude: "ok", bootEm: BOOT_DEPOIS }])), api: DIFERENTE })), "string pura");
@@ -1727,12 +1741,14 @@ describe("terceira reconferência: data de boot (sem data, futuro, sem fuso, for
 
   it("a margem do relógio é pequena e parametrizada: 1 min à frente do banco ainda vale (margem padrão 2 min), 3 min não", async () => {
     const dentro = await executar(opcoes(new BancoFalso(40), { provedorVersao: diferente("2026-12-15T10:41:00Z") }));
-    expect(versao(dentro)).toMatchObject({ estado: "alarme", tecnica: true });
-    expect(dentro.veredito).toBe("voltar");
+    expect(versao(dentro)).toMatchObject({ estado: "alarme" });
+    expect(versao(dentro).tecnica).toBeUndefined();
+    expect(dentro.veredito).toBe("observar");
     const fora = await executar(opcoes(new BancoFalso(40), { provedorVersao: diferente("2026-12-15T10:43:00Z") }));
     expect(versao(fora).estado).toBe("nao_verificavel");
     const larga = await executar(opcoes(new BancoFalso(40), { provedorVersao: diferente("2026-12-15T10:43:00Z"), margemRelogioMin: 5 }));
-    expect(versao(larga).tecnica).toBe(true);
+    expect(versao(larga).estado).toBe("alarme");
+    expect(versao(larga).tecnica).toBeUndefined();
   });
 
   it("data de boot SEM fuso: ilegível em qualquer fuso da máquina, nunca voltar (e o resultado não muda com o fuso)", async () => {
@@ -1750,7 +1766,8 @@ describe("terceira reconferência: data de boot (sem data, futuro, sem fuso, for
         // Com fuso explícito, o mesmo instante vale em qualquer máquina.
         for (const bootEm of ["2026-12-15T10:05:00Z", "2026-12-15T07:05:00-03:00", "2026-12-15T19:05:00+09:00"]) {
           const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: diferente(bootEm) }));
-          expect(r.veredito, `${tz} ${bootEm}`).toBe("voltar");
+          expect(versao(r).estado, `${tz} ${bootEm}`).toBe("alarme");
+          expect(r.veredito, `${tz} ${bootEm}`).toBe("observar");
         }
       }
     } finally {
@@ -1759,8 +1776,14 @@ describe("terceira reconferência: data de boot (sem data, futuro, sem fuso, for
     }
   });
 
-  it("formatos aceitos só com Z ou ±hh:mm e data de calendário real (30 de fevereiro, mês 13, hora 24 e fuso fora da faixa são ilegíveis)", async () => {
-    for (const bootEm of ["2026-02-30T10:05:00Z", "2026-13-01T10:05:00Z", "2026-12-15T24:00:00Z", "2026-12-15T10:05:00+25:00", "2026-12-15T10:05:00+0300", "12/15/2026 10:05", "Tue, 15 Dec 2026 10:05:00 GMT", "1765793100"]) {
+  it("formatos aceitos só com Z ou ±hh:mm e data de calendário real (dia 45, mês 13, hora 24 e fuso fora da faixa são ilegíveis)", async () => {
+    // 2026-11-45 seria 2026-12-15 (a data da publicação) numa leitura frouxa: só passa pelo motivo certo se a data for recusada por não existir.
+    const frouxa = await nuncaVoltar(diferente("2026-12-15T10:05:00Z"), "controle");
+    expect(versao(frouxa).estado).toBe("alarme");
+    const inexistente = await nuncaVoltar(diferente("2026-11-45T10:05:00Z"), "2026-11-45");
+    expect(versao(inexistente).estado).toBe("nao_verificavel");
+    expect(versao(inexistente).detalhe).toContain("inexistente no calendário");
+    for (const bootEm of ["2026-11-45T10:05:00Z", "2026-13-01T10:05:00Z", "2026-12-15T24:00:00Z", "2026-12-15T10:05:00+25:00", "2026-12-15T10:05:00+0300", "12/15/2026 10:05", "Tue, 15 Dec 2026 10:05:00 GMT", "1765793100"]) {
       const r = await nuncaVoltar(diferente(bootEm), bootEm);
       expect(versao(r).estado, bootEm).toBe("nao_verificavel");
     }
@@ -1864,5 +1887,199 @@ describe("terceira reconferência: /api/health degraded e draining", () => {
       expect(esperas).toEqual([]);
       expect(r.alarmes_destacados.join(" ")).toContain("parada graciosa");
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Quarta reconferência (head 0470af59): PROVA DECLARADA POR PESSOA NÃO É PROVA INEQUÍVOCA. Nada do arquivo de declarações dá "voltar".
+// ---------------------------------------------------------------------------
+describe("quarta reconferência: declaração nunca dá voltar, sempre alarme em destaque", () => {
+  const BOOT_DEPOIS = "2026-12-15T10:05:00Z";
+  const antes = (min: number) => new Date(PUBLICADO.getTime() - min * 60_000).toISOString();
+  const declarar = (extra: Record<string, Record<string, unknown>>) =>
+    provedorDeArquivo(JSON.stringify({ ...Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log de boot", saude: "ok", bootEm: BOOT_DEPOIS }])), ...extra }));
+  const versao = (r: Awaited<ReturnType<typeof executar>>, nome: string) => r.servicos.find((s) => s.servico === nome && s.verificacao.startsWith("versão"))!;
+  const destaques = (r: Awaited<ReturnType<typeof executar>>) => r.alarmes_destacados.join(" || ");
+  /** Uma rodada completa: nunca voltar, nunca segunda leitura, nenhum item técnico, veredito observar. */
+  const observar = async (provedor: ReturnType<typeof declarar>, extra: Partial<OpcoesExecucao> = {}) => {
+    const esperas: number[] = [];
+    const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: provedor, esperar: async (ms) => void esperas.push(ms), ...extra }));
+    expect(r.veredito).toBe("observar");
+    expect(r.confirmacao).toBeNull();
+    expect(esperas).toEqual([]);
+    expect(r.servicos.some((s) => s.tecnica)).toBe(false);
+    return r;
+  };
+  const ciclo = (bootEm?: string) => ({ sha: SHA, fonte: "log de boot", saude: "ciclo_de_quedas", ...(bootEm === undefined ? {} : { bootEm }) });
+  const trocarUmCaractere = (sha: string) => sha.slice(0, 20) + (sha[20] === "0" ? "1" : "0") + sha.slice(21);
+
+  it("N1: ciclo de quedas declarado com data válida e a API respondendo ok: observar com alarme em destaque (o serviço pode estar reiniciando por dependência externa)", async () => {
+    for (const nome of ["api", "worker-whatsapp", "worker-etl"]) {
+      const r = await observar(declarar({ [nome]: ciclo(BOOT_DEPOIS) }));
+      // A saúde da API é medida (HTTP 200 e status ok): o alarme vem só da declaração. Para a própria "api" o item de saúde recebe o alarme.
+      if (nome !== "api") expect(r.servicos.find((s) => s.servico === "api" && s.verificacao.startsWith("GET"))!.estado).toBe("ok");
+      expect(destaques(r), nome).toContain(`ciclo de quedas DECLARADO por pessoa em "${nome}"`);
+      expect(destaques(r), nome).toContain("a decisão é de uma pessoa");
+      expect(destaques(r), nome).toContain("Redis em manutenção");
+      expect(paraMarkdown(r), nome).toContain(`> **ALARME: ciclo de quedas DECLARADO por pessoa em "${nome}"`);
+    }
+  });
+
+  it("N2: ciclo que já constava na linha de base não vira voltar depois da publicação, e o alarme diz que ele já existia", async () => {
+    const decl = declarar({ "worker-etl": ciclo(BOOT_DEPOIS) });
+    const base = await executar(opcoes(new BancoFalso(0), { modo: "linha-de-base", publicadoEm: null, provedorVersao: decl }));
+    expect(base.veredito).not.toBe("voltar");
+    expect(base.servicos.find((s) => s.servico === "worker-etl" && s.cicloDeclarado)).toBeDefined();
+    const r = await observar(decl, { baseline: base });
+    expect(destaques(r)).toContain("já constava na linha de base");
+    // Sem a linha de base o alarme existe do mesmo jeito, sem a nota.
+    const sem = await observar(decl);
+    expect(destaques(sem)).toContain('"worker-etl"');
+    expect(destaques(sem)).not.toContain("já constava na linha de base");
+  });
+
+  it("N3: SHA declarado com UM caractere trocado (hexadecimal válido) dá alarme em destaque, nunca voltar", async () => {
+    const trocado = trocarUmCaractere(SHA);
+    expect(trocado).not.toBe(SHA);
+    const r = await observar(declarar({ "worker-automations": { sha: trocado, fonte: "log de boot", saude: "ok", bootEm: BOOT_DEPOIS } }));
+    expect(versao(r, "worker-automations").estado).toBe("alarme");
+    expect(destaques(r)).toContain(`"worker-automations" difere da esperada: declarou ${trocado.slice(0, 8)}, esperado ${SHA.slice(0, 8)}`);
+    expect(destaques(r)).toContain("digitados certo");
+  });
+
+  it("N3: SHA de OUTRO serviço colado (o do frontend) dá alarme em destaque, nunca voltar", async () => {
+    const r = await observar(declarar({ "worker-etl": { sha: SHA_FE, fonte: "log de boot", saude: "ok", bootEm: BOOT_DEPOIS } }));
+    expect(versao(r, "worker-etl").estado).toBe("alarme");
+    expect(destaques(r)).toContain(`"worker-etl" difere da esperada: declarou ${SHA_FE.slice(0, 8)}`);
+  });
+
+  it("N3: SHA ESPERADO digitado errado (hexadecimal válido): TODOS os serviços diferem, e mesmo assim nunca voltar", async () => {
+    const r = await observar(declarar({}), { sha: trocarUmCaractere(SHA) });
+    expect(TODOS.every((s) => versao(r, s).estado === "alarme")).toBe(true);
+    expect(r.alarmes_destacados.length).toBe(TODOS.length);
+  });
+
+  it("SHA diferente com data válida e posterior ao limite: observar com alarme em destaque, com o que foi declarado e para qual serviço", async () => {
+    const r = await observar(declarar({ api: { sha: "f4fd2c96ef23", fonte: "log de boot", saude: "ok", bootEm: BOOT_DEPOIS } }));
+    expect(versao(r, "api")).toMatchObject({ estado: "alarme", declaradoPorPessoa: true });
+    expect(destaques(r)).toContain('"api" difere da esperada: declarou f4fd2c96, esperado abcf6a06');
+    expect(destaques(r)).toContain("a decisão é de uma pessoa");
+    expect(r.motivos.join(" ")).toContain("ALARME: versão DECLARADA por pessoa");
+  });
+
+  it("N4: cada caso 'sem prova' sai com alarme em destaque, com o serviço, e não fica misturado às pendências rotineiras", async () => {
+    const casos: Array<[string, Record<string, Record<string, unknown>>, string]> = [
+      ["SHA diferente sem data", { api: { sha: "f4fd2c96ef23", fonte: "log", saude: "ok", bootEm: undefined } }, 'versão DECLARADA por pessoa em "api" difere'],
+      ["SHA diferente com data no futuro", { api: { sha: "f4fd2c96ef23", fonte: "log", saude: "ok", bootEm: "2026-12-16T10:05:00Z" } }, 'em "api"'],
+      ["SHA diferente com data sem fuso", { api: { sha: "f4fd2c96ef23", fonte: "log", saude: "ok", bootEm: "2026-12-15T10:05:00" } }, 'em "api"'],
+      ["SHA igual com data sem fuso", { api: { sha: SHA, fonte: "log", saude: "ok", bootEm: "2026-12-15T10:05:00" } }, 'sem prova de reinício depois da publicação em "api"'],
+      ["SHA igual com boot anterior à publicação (serviço que não reiniciou)", { "worker-etl": { sha: SHA, fonte: "log", saude: "ok", bootEm: antes(60) } }, 'sem prova de reinício depois da publicação em "worker-etl"'],
+      ["SHA declarado inválido", { "worker-etl": { sha: "abc", fonte: "log", saude: "ok", bootEm: BOOT_DEPOIS } }, 'sem prova de reinício depois da publicação em "worker-etl"'],
+      ["ciclo com data antiga", { "worker-etl": ciclo(antes(24 * 60)) }, 'ciclo de quedas DECLARADO por pessoa em "worker-etl"'],
+      ["ciclo sem data", { "worker-etl": ciclo() }, 'ciclo de quedas DECLARADO por pessoa em "worker-etl"'],
+      ["ciclo com data no futuro", { "worker-etl": ciclo("2026-12-16T10:05:00Z") }, 'ciclo de quedas DECLARADO por pessoa em "worker-etl"'],
+      ["ciclo sem fuso", { "worker-etl": ciclo("2026-12-15T10:05:00") }, 'ciclo de quedas DECLARADO por pessoa em "worker-etl"'],
+    ];
+    for (const [nome, extra, trecho] of casos) {
+      const r = await observar(declarar(extra));
+      expect(destaques(r), nome).toContain(trecho);
+      expect(paraMarkdown(r), nome).toContain("> **ALARME: ");
+    }
+    // Saúde sem medição declarada ok com boot anterior à publicação: também sem prova de reinício, em destaque.
+    const sa = await observar(declarar({ "crm-mcp": { sha: SHA, fonte: "log", saude: "ok", bootEm: antes(60) } }));
+    expect(destaques(sa)).toContain('sem prova de reinício depois da publicação em "crm-mcp"');
+  });
+
+  it("sem declaração nenhuma continua pendência rotineira (sem alarme em destaque); na linha de base declarações sem data não geram alarme de reinício", async () => {
+    const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: null }));
+    expect(r.alarmes_destacados).toEqual([]);
+    expect(r.pendencias_manuais.join(" ")).toContain("Sem prova de versão");
+    const base = await executar(opcoes(new BancoFalso(0), { modo: "linha-de-base", publicadoEm: null, provedorVersao: soVersao }));
+    expect(base.alarmes_destacados).toEqual([]);
+  });
+
+  it("varredura: nenhuma combinação de declarações dá voltar, em qualquer serviço, com API, métricas e frontend saudáveis", async () => {
+    const nomes = [...TODOS, "frontend"];
+    const shas = [SHA, trocarUmCaractere(SHA), SHA_FE, "f4fd2c96ef23", "abc", ""];
+    const boots = [undefined, BOOT_DEPOIS, antes(60), "2026-12-16T10:05:00Z", "2026-12-15T10:05:00", "2026-11-45T10:05:00Z"];
+    const saudes = ["ok", "ciclo_de_quedas", undefined];
+    for (const nome of nomes) for (const sha of shas) for (const bootEm of boots) for (const saude of saudes) {
+      const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: declarar({ [nome]: { sha, fonte: "log", saude, bootEm } }) }));
+      expect(r.veredito, JSON.stringify([nome, sha, bootEm, saude])).not.toBe("voltar");
+      expect(r.confirmacao).toBeNull();
+    }
+  });
+});
+
+describe("quarta reconferência: fila da Meta só conta eventos COM organização", () => {
+  const itemMeta = (r: Awaited<ReturnType<typeof executar>>) => servico(r, "worker-meta-webhook", "v_meta_status_events");
+  const linha = (o: Partial<Record<string, number>>) => vivo({ atrasados: 0, atrasados_pos_limite: 0, processados_20min: 0, maduros_20min: 0, sem_org_atrasados: 0, ...o });
+  const sqlMeta = async (b: BancoFalso) => {
+    await executar(opcoes(b));
+    return b.consultasFeitas.find((q) => q.includes("sem_org_atrasados"))!;
+  };
+  /** As colunas do SELECT: "count(*) FILTER (WHERE ...) AS nome". */
+  const coluna = (sql: string, nome: string) => sql.split("\n").find((l) => l.includes(`AS ${nome}`))!;
+
+  it("a consulta da fila filtra organização NÃO nula em atrasados, atrasados_pos_limite, processados e maduros; sem organização é só a contagem à parte", async () => {
+    const sql = await sqlMeta(new BancoFalso(40));
+    for (const nome of ["atrasados", "atrasados_pos_limite", "processados_20min", "maduros_20min"]) {
+      expect(coluna(sql, nome), nome).toContain('"organizationId" IS NOT NULL');
+    }
+    expect(coluna(sql, "sem_org_atrasados")).toContain('"organizationId" IS NULL');
+    expect(coluna(sql, "sem_org_atrasados")).toContain("NOT processed");
+    expect(lintSinais()).toEqual([]);
+  });
+
+  it("240 eventos SEM organização com pouco tráfego (nenhum com organização): nunca voltar; alarme em destaque para pessoa, sem segunda leitura", async () => {
+    const esperas: number[] = [];
+    const b = new BancoFalso(40);
+    // Com o filtro, os órfãos não entram em atrasados nem em maduros: a prova de fila parada não fecha.
+    b.respostas["W:meta"] = linha({ sem_org_atrasados: 240 });
+    const r = await executar(opcoes(b, { esperar: async (ms) => void esperas.push(ms) }));
+    expect(itemMeta(r)).toMatchObject({ estado: "alarme" });
+    expect(itemMeta(r).tecnica).toBeUndefined();
+    expect(itemMeta(r).detalhe).toContain("240 evento(s) SEM organização");
+    expect(r.veredito).toBe("observar");
+    expect(r.confirmacao).toBeNull();
+    expect(esperas).toEqual([]);
+    expect(r.alarmes_destacados.join(" ")).toContain("SEM organização acumulados");
+    expect(r.alarmes_destacados.join(" ")).toContain("não são fila parada");
+  });
+
+  it("eventos sem organização abaixo do piso: só a contagem informativa, sem alarme em destaque nem observar por eles", async () => {
+    const b = new BancoFalso(40);
+    b.respostas["W:meta"] = linha({ sem_org_atrasados: 49, maduros_20min: 30, processados_20min: 30 });
+    const r = await executar(opcoes(b));
+    expect(itemMeta(r).estado).toBe("ok");
+    expect(itemMeta(r).detalhe).toContain("49 evento(s) SEM organização");
+    expect(r.alarmes_destacados).toEqual([]);
+    expect(r.veredito).toBe("seguir");
+    const piso = new BancoFalso(40);
+    piso.respostas["W:meta"] = linha({ sem_org_atrasados: 50, maduros_20min: 30, processados_20min: 30 });
+    const rp = await executar(opcoes(piso));
+    expect(rp.alarmes_destacados.join(" ")).toContain("SEM organização acumulados");
+    expect(rp.veredito).toBe("observar");
+  });
+
+  it("fila da Meta parada de verdade com eventos COM organização: voltar confirmado em duas leituras, mesmo com órfãos sem organização ao lado", async () => {
+    for (const semOrg of [0, 240]) {
+      const esperas: number[] = [];
+      const b = new BancoFalso(40);
+      b.respostas["W:meta"] = linha({ atrasados: 150, atrasados_pos_limite: 150, processados_20min: 0, maduros_20min: 30, sem_org_atrasados: semOrg });
+      const r = await executar(opcoes(b, { esperar: async (ms) => void esperas.push(ms) }));
+      expect(itemMeta(r), `sem org ${semOrg}`).toMatchObject({ estado: "alarme", tecnica: true });
+      expect(r.veredito, `sem org ${semOrg}`).toBe("voltar");
+      expect(r.confirmacao!.confirmadas[0], `sem org ${semOrg}`).toMatchObject({ servico: "worker-meta-webhook", dominio: "sinal_de_vida" });
+      expect(esperas, `sem org ${semOrg}`).toEqual([120_000]);
+    }
+  });
+
+  it("sem órfãos a fila parada continua sendo a única fonte de voltar medida: sem tráfego com organização (maduros = 0) não prova nada", async () => {
+    const b = new BancoFalso(40);
+    b.respostas["W:meta"] = linha({ atrasados: 150, atrasados_pos_limite: 150, processados_20min: 0, maduros_20min: 0, sem_org_atrasados: 240 });
+    const r = await executar(opcoes(b));
+    expect(itemMeta(r).tecnica).toBeUndefined();
+    expect(r.veredito).toBe("observar");
   });
 });

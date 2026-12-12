@@ -8,6 +8,7 @@ import {
   TOLERANCIA_BOOT_MIN_PADRAO,
   URL_API_PADRAO,
   URL_FRONTEND_PADRAO,
+  juntarAlarmes,
   limiteDeBoot,
   lintSinais,
   aplicarDeclaracoesDeSaude,
@@ -275,7 +276,8 @@ async function lerServicos(o: OpcoesExecucao): Promise<ItemServico[]> {
   servicos.push(...workers);
   descontarApiRuimDaFilaMeta(servicos);
   servicos.push(...(await verificarVersoes(o.provedorVersao, o.sha, limiteBoot, ctxData)));
-  await aplicarDeclaracoesDeSaude(servicos, o.provedorVersao, limiteBoot, ctxData);
+  const ciclosNaLinhaDeBase = new Set((o.baseline?.servicos ?? []).filter((b) => b.cicloDeclarado).map((b) => b.servico));
+  await aplicarDeclaracoesDeSaude(servicos, o.provedorVersao, limiteBoot, ctxData, ciclosNaLinhaDeBase);
   if (o.modo === "linha-de-base") for (const s of servicos) delete s.bloqueiaSeguir;
   return servicos;
 }
@@ -290,7 +292,7 @@ function descontarApiRuimDaFilaMeta(servicos: ItemServico[]): void {
   for (const s of servicos) {
     if (s.servico !== "worker-meta-webhook" || !s.tecnica) continue;
     delete s.tecnica;
-    s.alarmeDestacado = ALARME_META_COM_API_RUIM;
+    s.alarmeDestacado = juntarAlarmes(s.alarmeDestacado, ALARME_META_COM_API_RUIM);
     s.detalhe += `; mas a API não está saudável na mesma leitura (${api ? `estado ${api.estado}` : "sem leitura"}): dependência externa pode ser a causa, sem prova de que é da publicação`;
   }
 }
@@ -302,7 +304,7 @@ export function falhasTecnicas(servicos: ItemServico[]): FalhaTecnicaConfirmacao
   const vistas = new Map<string, FalhaTecnicaConfirmacao>();
   for (const s of servicos) {
     if (s.estado === "alarme" && s.tecnica && s.dominio && !vistas.has(chaveFalha(s.servico, s.dominio))) {
-      vistas.set(chaveFalha(s.servico, s.dominio), { servico: s.servico, dominio: s.dominio, detalhe: s.detalhe, ...(s.declaradoPorPessoa ? { declarada: true } : {}) });
+      vistas.set(chaveFalha(s.servico, s.dominio), { servico: s.servico, dominio: s.dominio, detalhe: s.detalhe });
     }
   }
   return [...vistas.values()];
@@ -342,7 +344,8 @@ export interface CtxDecisao {
 
 /**
  * Veredito. "voltar" só em dois casos:
- * 1. falha técnica inequívoca de publicação CONFIRMADA em duas leituras (mesmo serviço, mesmo domínio);
+ * 1. falha técnica inequívoca de publicação, com prova MEDIDA pela ferramenta, CONFIRMADA em duas leituras (mesmo serviço, mesmo
+ *    domínio). Nada do arquivo de declarações entra aqui: declaração de pessoa nunca é prova inequívoca;
  * 2. gatilho por métrica atingido, SOMENTE no modo explícito "rollback-por-metrica" (comportamento antigo).
  * No modo padrão ("observacao") os gatilhos por métrica são alarmes para decisão humana e o veredito é "observar".
  */
@@ -360,7 +363,7 @@ export function decidir(
     return {
       veredito: "voltar",
       motivos: [
-        ...confirmadas.map((f) => `Falha técnica de publicação CONFIRMADA em duas leituras (intervalo de ${ctx.confirmacao?.intervalo_s} s): ${f.servico}, ${ROTULO_DOMINIO[f.dominio]}. ${f.detalhe}.${f.declarada ? " A prova é DECLARADA por pessoa em arquivo (relido na segunda leitura) e não medida: conferir o log de boot antes de voltar." : ""} Alvo: ${alvo}`),
+        ...confirmadas.map((f) => `Falha técnica de publicação CONFIRMADA em duas leituras (intervalo de ${ctx.confirmacao?.intervalo_s} s): ${f.servico}, ${ROTULO_DOMINIO[f.dominio]}. ${f.detalhe}. Alvo: ${alvo}`),
       ],
     };
   }
