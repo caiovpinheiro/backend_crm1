@@ -54,6 +54,11 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # Suíte da ferramenta de verificação da publicação (scripts/ops/release). Tem config própria: os testes dela não entram no
+      # `include` do vitest da raiz, então o `npm test` acima não os roda.
+      - name: Test (verificação da publicação)
+        run: npx vitest run --config scripts/ops/release/vitest.config.mts
+
       # Catraca: o passivo de tipos fica congelado em tsc-baseline.json e o
       # job só falha com erro novo (ou com erro do baseline já corrigido,
       # que precisa sair do arquivo).
