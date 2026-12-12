@@ -1383,3 +1383,52 @@ describe("reconferência: detalhes (mínimo de campanhas no G5 e calibração)",
     expect(md).toContain("sustentado");
   });
 });
+
+describe("regra geral da política (varredura de combinações)", () => {
+  const ciclo = provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log", saude: s === "worker-etl" ? "ciclo_de_quedas" : "ok" }]))));
+  const shaErrado = provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: s === "crm-mcp" ? "f4fd2c96ef23" : SHA, fonte: "log", saude: "ok" }]))));
+
+  it("nenhuma métrica (G1 a G5 atingidos) e nenhuma falha de monitoramento ou de declaração produz voltar no modo padrão", async () => {
+    const metricas: Array<Record<string, Resposta>> = [
+      {},
+      { M1: [{ org: "Cruzeiro EaD", canal_marca: "882c37", bloqueadas: 30 }] },
+      { M4: [{ org: "Cruzeiro EaD", direction: "in", agora: 100, semana_passada: 500 }] },
+      { M5: [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 100, pct_transf: 26, ...ERROS(0, 20, 20), p95_ms: 9000, transf_conferencia: 30, turnos_semana_passada: 100, turnos_60: 200, turnos_semana_passada_60: 200, hora_brt: 10 }] },
+      { M3: [{ org: "Cruzeiro Comercial", categoria: "atendimento", falhas: 50, total: 100, pct: 50, falhas_60: 90, total_60: 200, pct_60: 45, base_pct: 0.3 }] },
+      { M1: new ErroBanco("canceling statement due to statement timeout", "outro"), M3: new ErroBanco("permission denied", "permissao") },
+    ];
+    const workers: Array<Record<string, Resposta>> = [{}, { "W:meta": SEM_ATIVIDADE, "W:whatsapp": SEM_ATIVIDADE, "W:automacoes": SEM_ATIVIDADE }, { "W:meta": new ErroBanco("timeout", "outro"), "W:automacoes": new ErroBanco("denied", "permissao") }, { "W:meta": vivo({ atrasados: 99 }), "W:whatsapp": vivo({ pendentes_antigas: 40 }) }];
+    const apis = [undefined, { status: 503, corpo: "" }, new Error("aborted")];
+    const frontends = [undefined, { status: 200, corpo: '{"revision":"d5c70e586e24"}' }, new Error("ECONNRESET")];
+    const provedores = [null, soVersao, declaracoes, declarar_ruim("abcf6a0"), declarar_ruim("latest")];
+    let n = 0;
+    for (const m of metricas) for (const w of workers) for (const api of apis) for (const fe of frontends) for (const prov of provedores) {
+      const b = new BancoFalso(70);
+      Object.assign(b.respostas, m, w);
+      const r = await executar(opcoes(b, { fetcher: fetcherFalso({ saude: api, revisao: fe }), provedorVersao: prov }));
+      expect(r.veredito, JSON.stringify([Object.keys(m), Object.keys(w), !!api, !!fe])).not.toBe("voltar");
+      n++;
+    }
+    expect(n).toBe(metricas.length * workers.length * apis.length * frontends.length * provedores.length);
+  });
+
+  function declarar_ruim(sha: string) {
+    return provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: s === "api" ? sha : SHA, fonte: "log", saude: "ok" }]))));
+  }
+
+  it("falha técnica real e persistente continua dando voltar, uma de cada tipo", async () => {
+    const casos: Array<[string, () => Promise<Awaited<ReturnType<typeof executar>>>]> = [
+      ["API degraded", () => executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: { status: 503, corpo: '{"status":"degraded"}' } }) }))],
+      ["API draining", () => executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: { status: 503, corpo: '{"status":"draining"}' } }) }))],
+      ["fila da Meta parada", () => { const b = new BancoFalso(40); b.respostas["W:meta"] = PARADO; return executar(opcoes(b)); }],
+      ["fila do whatsapp parada", () => { const b = new BancoFalso(40); b.respostas["W:whatsapp"] = [{ recente: 0, n_1h: 0, n_24h: 50, ultimo: "2026-12-15T09:00:00", pendentes_antigas: 30 }]; return executar(opcoes(b)); }],
+      ["SHA válido e diferente", () => executar(opcoes(new BancoFalso(40), { provedorVersao: shaErrado }))],
+      ["ciclo de quedas declarado", () => executar(opcoes(new BancoFalso(40), { provedorVersao: ciclo }))],
+    ];
+    for (const [nome, rodar] of casos) {
+      const r = await rodar();
+      expect(r.veredito, nome).toBe("voltar");
+      expect(r.confirmacao!.confirmadas.length, nome).toBeGreaterThan(0);
+    }
+  });
+});
