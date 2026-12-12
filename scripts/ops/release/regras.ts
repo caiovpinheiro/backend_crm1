@@ -1,4 +1,4 @@
-import type { Avaliacao, CtxRegra, Detalhes, Estado, GatilhoHit, GatilhoId, Linha, Modo, Row } from "./tipos";
+import type { Avaliacao, CtxRegra, Detalhes, Estado, GatilhoHit, GatilhoId, LimitacaoObservabilidade, Linha, Modo, Row } from "./tipos";
 
 /**
  * Regras de avaliação de M1 a M11. Os limiares do cabeçalho de cada .sql e os daqui
@@ -166,6 +166,19 @@ function linha(
 
 const f = (n: number | null, d = 1) => (n === null ? "n/d" : n.toFixed(d));
 
+/**
+ * Nota padronizada de volume insuficiente (decisão do dono de 12/12/2026): baixo volume NÃO gera alarme nem diagnóstico de queda e NÃO
+ * muda o estado; só deixa explícito que a verificação não pôde julgar. `n` é o volume que o critério mede (a base da semana passada
+ * nas quedas; os envios da janela na falha de envio) e `minimo` o piso para julgar.
+ */
+export function notaVolumeInsuficiente(objeto: "queda" | "falha de envio", n: number, minimo: number): string {
+  return `volume insuficiente para julgar ${objeto}: ${n} na janela, mínimo ${minimo}`;
+}
+
+function limitacao(verificacao: string, chave: string, objeto: "queda" | "falha de envio", n: number, minimo: number, base: string): LimitacaoObservabilidade {
+  return { verificacao, chave, nota: notaVolumeInsuficiente(objeto, n, minimo), n, minimo, base };
+}
+
 // ---------------------------------------------------------------------------
 // M1: envio bloqueado por falta de canal (#405)
 // ---------------------------------------------------------------------------
@@ -236,6 +249,7 @@ const ROTULO_CATEGORIA: Record<CategoriaEnvio, string> = { atendimento: "atendim
 export function avaliarM3(rows: Row[], ctx: CtxRegra): Avaliacao {
   const lim = `ATENDIMENTO (messageType diferente de template), PROPOSTO: atenção > 1,5x a base com ${M3_ATEND_PISO_FALHAS_ATENCAO}+ falhas; alarme > ${M3_ATEND_FATOR}x a base com ${M3_ATEND_PISO_FALHAS}+ falhas e ${M3_ATEND_MIN_ENVIOS}+ envios em 30 min. CAMPANHAS E MODELOS (template), informativo: alarme só com > ${M3_CAMP_FATOR}x a base de modelos, ${M3_CAMP_PISO_FALHAS}+ falhas e ${M3_CAMP_MIN_ENVIOS}+ envios. Alarme para avaliação humana (G5) só com a mesma condição sustentada em 60 min`;
   const gatilhos: GatilhoHit[] = [];
+  const limitacoes: LimitacaoObservabilidade[] = [];
   const linhas = rows.map((r) => {
     const categoria: CategoriaEnvio = r.categoria === "campanhas_modelos" ? "campanhas_modelos" : "atendimento";
     const falhas = num(r.falhas) ?? 0;
@@ -247,7 +261,10 @@ export function avaliarM3(rows: Row[], ctx: CtxRegra): Avaliacao {
     const f60 = num(r.falhas_60) ?? 0;
     const t60 = num(r.total_60) ?? 0;
     const estado = julgarFalhaEnvio(categoria, falhas, total, pct, basePct);
-    const nota = estado === "ok" && total > 0 && falhas < M3_ATEND_PISO_FALHAS_ATENCAO ? "amostra pequena" : categoria === "campanhas_modelos" && estado === "referencia" ? "informativo: comparado com a base de modelos da empresa" : undefined;
+    // Atendimento com menos envios que o mínimo para julgar a taxa: não julga (estado ok, sem alarme) e deixa a limitação explícita.
+    const volumeInsuficiente = categoria === "atendimento" && total > 0 && total < M3_ATEND_MIN_ENVIOS;
+    if (volumeInsuficiente) limitacoes.push(limitacao("M3", `${r.org}|${categoria}`, "falha de envio", total, M3_ATEND_MIN_ENVIOS, "envios de atendimento na janela de 30 min"));
+    const nota = volumeInsuficiente ? notaVolumeInsuficiente("falha de envio", total, M3_ATEND_MIN_ENVIOS) : categoria === "campanhas_modelos" && estado === "referencia" ? "informativo: comparado com a base de modelos da empresa" : undefined;
     const fator = categoria === "atendimento" ? M3_ATEND_FATOR : M3_CAMP_FATOR;
     const piso = categoria === "atendimento" ? M3_ATEND_PISO_FALHAS : M3_CAMP_PISO_FALHAS;
     // O mínimo de envios do total de 60 min é o da própria categoria (atendimento 20; campanhas e modelos 100).
@@ -266,7 +283,7 @@ export function avaliarM3(rows: Row[], ctx: CtxRegra): Avaliacao {
   const atend = linhas.filter((l) => l.detalhes.categoria === "atendimento");
   const piorLinha = [...atend].sort((a, b) => (b.valor ?? 0) - (a.valor ?? 0))[0];
   const camp = linhas.filter((l) => l.detalhes.categoria === "campanhas_modelos").length;
-  return { linhas, resumo: (piorLinha ? `atendimento, maior taxa: ${piorLinha.chave.split("|")[0]} ${f(piorLinha.valor, 2)}%` : "sem envios de atendimento na janela") + (camp ? `; ${camp} linha(s) de campanhas e modelos (informativas)` : ""), gatilhos };
+  return { linhas, resumo: (piorLinha ? `atendimento, maior taxa: ${piorLinha.chave.split("|")[0]} ${f(piorLinha.valor, 2)}%` : "sem envios de atendimento na janela") + (camp ? `; ${camp} linha(s) de campanhas e modelos (informativas)` : ""), gatilhos, ...(limitacoes.length ? { limitacoes } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -277,6 +294,8 @@ export const M4_MIN_AMOSTRA = 200; // PROPOSTO: "org grande"
 export function avaliarM4(rows: Row[], ctx: CtxRegra): Avaliacao {
   const lim = `org grande (>= ${M4_MIN_AMOSTRA} na mesma janela da semana passada): atenção queda >= 25% (proposto); alarme queda > 40%; G2 entrada > 50%. Entrada de org principal sem amostra = NÃO VERIFICÁVEL`;
   const gatilhos: GatilhoHit[] = [];
+  const limitacoes: LimitacaoObservabilidade[] = [];
+  const BASE_M4 = "mesma janela da semana passada";
   const vistas = new Set<string>();
   const linhas = rows.map((r) => {
     const agora = num(r.agora) ?? 0;
@@ -295,23 +314,26 @@ export function avaliarM4(rows: Row[], ctx: CtxRegra): Avaliacao {
     } else if (dir === "in" && ORGS_PRINCIPAIS.includes(org)) {
       // A entrada de uma org principal não foi avaliada: não pode parecer "ok" nem deixar G2 como "não atingido".
       estado = "nao_verificavel";
-      nota = `entrada de org principal NÃO avaliada: ${sp} mensagem(ns) na janela da semana passada (mínimo ${M4_MIN_AMOSTRA}); G2 não avaliável. Use uma janela maior (--janela-m4, ex.: "2 hours") ou repita depois`;
+      limitacoes.push(limitacao("M4", `${org}|${dir}`, "queda", sp, M4_MIN_AMOSTRA, BASE_M4));
+      nota = `${notaVolumeInsuficiente("queda", sp, M4_MIN_AMOSTRA)}; entrada de org principal NÃO avaliada, G2 não avaliável. Use uma janela maior (--janela-m4, ex.: "2 hours") ou repita depois`;
     } else {
-      nota = "amostra pequena na semana passada; não avaliado (sem efeito sobre G2)";
+      limitacoes.push(limitacao("M4", `${org}|${dir}`, "queda", sp, M4_MIN_AMOSTRA, BASE_M4));
+      nota = `${notaVolumeInsuficiente("queda", sp, M4_MIN_AMOSTRA)}; não avaliado (sem efeito sobre G2)`;
     }
     return linha(ctx, "M4", `${org}|${dir}`, queda === null ? null : Math.round(queda * 10) / 10, estado, lim, { org, direction: dir, agora, semana_passada: sp }, nota);
   });
   // Org principal sem nenhuma linha de entrada (nada agora e nada na semana passada): também não avaliada.
   for (const org of ORGS_PRINCIPAIS) {
     if (!vistas.has(`${org}|in`)) {
-      linhas.push(linha(ctx, "M4", `${org}|in`, null, "nao_verificavel", lim, { org, direction: "in", agora: 0, semana_passada: 0 }, "sem nenhuma mensagem de entrada na janela nem na da semana passada: G2 não avaliável para esta org"));
+      limitacoes.push(limitacao("M4", `${org}|in`, "queda", 0, M4_MIN_AMOSTRA, BASE_M4));
+      linhas.push(linha(ctx, "M4", `${org}|in`, null, "nao_verificavel", lim, { org, direction: "in", agora: 0, semana_passada: 0 }, `${notaVolumeInsuficiente("queda", 0, M4_MIN_AMOSTRA)}; sem nenhuma mensagem de entrada na janela nem na da semana passada: G2 não avaliável para esta org`));
     }
   }
   const avaliadas = linhas.filter((l) => l.valor !== null);
   const piorLinha = [...avaliadas].sort((a, b) => (b.valor ?? 0) - (a.valor ?? 0))[0];
   const naoAval = linhas.filter((l) => l.estado === "nao_verificavel").length;
   const resumo = (piorLinha ? `maior queda: ${piorLinha.chave} ${f(piorLinha.valor)}%` : `nenhuma linha com ${M4_MIN_AMOSTRA}+ mensagens na semana passada`) + (naoAval ? `; ${naoAval} entrada(s) de org principal NÃO avaliada(s) (G2 não avaliável)` : "");
-  return { linhas, resumo, gatilhos };
+  return { linhas, resumo, gatilhos, ...(limitacoes.length ? { limitacoes } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -391,6 +413,9 @@ export function avaliarM5(rows: Row[], ctx: CtxRegra): Avaliacao {
   const spTotal = rows.reduce((a, r) => a + (num(r.turnos_semana_passada) ?? 0), 0);
   const turnos60 = rows.reduce((a, r) => a + (num(r.turnos_60) ?? 0), 0);
   const sp60 = rows.reduce((a, r) => a + (num(r.turnos_semana_passada_60) ?? 0), 0);
+  const limitacoes: LimitacaoObservabilidade[] = [];
+  const BASE_M5 = "mesma janela da semana passada";
+  if (spTotal < M5_MIN_BASE_TOTAL) limitacoes.push(limitacao("M5", "TOTAL|todos", "queda", spTotal, M5_MIN_BASE_TOTAL, `${BASE_M5} (30 min, todos os agentes)`));
   if (spTotal >= M5_MIN_BASE_TOTAL) {
     const queda = (1 - turnos / spTotal) * 100;
     const queda60 = sp60 >= M5_MIN_BASE_TOTAL_60 ? (1 - turnos60 / sp60) * 100 : null;
@@ -408,12 +433,14 @@ export function avaliarM5(rows: Row[], ctx: CtxRegra): Avaliacao {
           }),
         );
       } else {
-        nota = queda60 === null ? `queda de 30 min sem confirmação: base de 60 min abaixo de ${M5_MIN_BASE_TOTAL_60} turnos (G3 não avaliável por este caminho)` : `queda de 30 min não confirmada na janela de 60 min (${f(queda60)}%): G3 não acionado, repetir a verificação`;
+        if (queda60 === null) limitacoes.push(limitacao("M5", "TOTAL|todos (60 min)", "queda", sp60, M5_MIN_BASE_TOTAL_60, `${BASE_M5} (60 min, todos os agentes)`));
+        nota = queda60 === null ? `queda de 30 min sem confirmação: ${notaVolumeInsuficiente("queda", sp60, M5_MIN_BASE_TOTAL_60)} (janela de 60 min; G3 não avaliável por este caminho)` : `queda de 30 min não confirmada na janela de 60 min (${f(queda60)}%): G3 não acionado, repetir a verificação`;
       }
     } else if (queda > 30) estado = "atencao";
     linhas.push(linha(ctx, "M5", "TOTAL|todos", turnos, estado, `queda do total de turnos > 50% = alarme; G3 só com confirmação em 60 min (atenção > 30%); base >= ${M5_MIN_BASE_TOTAL}`, { turnos, turnos_semana_passada: spTotal, queda_turnos_pct: Math.round(queda * 10) / 10, turnos_60: turnos60, turnos_semana_passada_60: sp60, queda_turnos_60_pct: queda60 === null ? null : Math.round(queda60 * 10) / 10 }, nota));
   }
-  return { linhas, resumo: `${turnos} turno(s) em ${rows.length} agente(s)`, gatilhos };
+  const notaVolume = spTotal < M5_MIN_BASE_TOTAL ? `; ${notaVolumeInsuficiente("queda", spTotal, M5_MIN_BASE_TOTAL)} (queda do total não julgada)` : "";
+  return { linhas, resumo: `${turnos} turno(s) em ${rows.length} agente(s)${notaVolume}`, gatilhos, ...(limitacoes.length ? { limitacoes } : {}) };
 }
 
 // ---------------------------------------------------------------------------

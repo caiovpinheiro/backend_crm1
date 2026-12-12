@@ -48,10 +48,27 @@ export interface GatilhoHit {
   notaAlvo?: string;
 }
 
+/**
+ * Verificação (ou linha dela) que NÃO pôde julgar por volume insuficiente (ex.: queda com base abaixo do mínimo). Não é alarme, não é
+ * diagnóstico e não muda estado nem veredito: só deixa explícito o que esta execução não conseguiu enxergar.
+ */
+export interface LimitacaoObservabilidade {
+  verificacao: string;
+  chave: string;
+  /** Texto padronizado: "volume insuficiente para julgar queda: N na janela, mínimo M". */
+  nota: string;
+  n: number;
+  minimo: number;
+  /** De onde vem o N (ex.: "mesma janela da semana passada"). */
+  base: string;
+}
+
 export interface Avaliacao {
   linhas: Linha[];
   resumo: string;
   gatilhos: GatilhoHit[];
+  /** Linhas que não puderam ser julgadas por volume (só texto: o estado da linha não muda por causa delas). */
+  limitacoes?: LimitacaoObservabilidade[];
 }
 
 export interface CtxRegra {
@@ -117,17 +134,22 @@ export interface ItemServico {
   bloqueiaSeguir?: boolean;
   /**
    * true quando NÃO existe medição automática possível para este serviço (sem endpoint, sem permissão de leitura, sinal indireto
-   * sem atividade). Só nesse caso uma declaração de saúde de pessoa pode trocar "nao_verificavel" por ok. Nunca vale para uma
+   * sem atividade). O serviço fica "não verificável" e nenhuma declaração digitada o tira daí: só medição. Nunca vale para uma
    * medição que foi tentada e falhou (timeout, HTTP, corpo ilegível), nem para medição boa ou ruim.
    */
   semMedicao?: boolean;
+  /** O que falta medir para este item sair de "não verificável" (aparece nas pendências manuais). */
+  faltaMedir?: string;
   /** true quando a medição foi TENTADA e a leitura falhou (falha de monitoramento): nunca "seguir". */
   falhaDeLeitura?: boolean;
   /** Alarme destacado para uma pessoa olhar agora (ex.: "API não respondeu: verificar agora"). Aparece no topo do relatório. */
   alarmeDestacado?: string;
-  /** true quando o estado ok veio de declaração de pessoa (arquivo), não de medição. */
+  /**
+   * true quando o item carrega uma declaração de pessoa (arquivo). É só ANOTAÇÃO ("declarado por pessoa: não é prova medida"): uma
+   * declaração digitada nunca é a origem do estado do item, em nenhum sentido.
+   */
   declaradoPorPessoa?: boolean;
-  /** true quando o item recebeu um ciclo de quedas DECLARADO por pessoa (vira alarme em destaque; a linha de base o guarda para comparação). */
+  /** true quando o item recebeu um ciclo de quedas DECLARADO por pessoa (vira alarme em destaque, sem mudar o estado; a linha de base o guarda para comparação). */
   cicloDeclarado?: boolean;
   detalhes?: Detalhes;
   /** O que esta leitura mede. */
@@ -184,6 +206,10 @@ export interface RelatorioJson {
   /** Alarmes destacados de leitura que falhou (ex.: "API não respondeu: verificar agora"). Vazio quando não há. */
   alarmes_destacados: string[];
   pendencias_manuais: string[];
+  /**
+   * Verificações que não puderam julgar por volume insuficiente nesta execução. Só aparece quando há item; nunca altera o veredito.
+   */
+  limitacoes_observabilidade?: LimitacaoObservabilidade[];
   veredito: Veredito;
   motivos: string[];
 }

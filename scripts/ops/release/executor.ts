@@ -27,6 +27,7 @@ import type {
   GatilhoId,
   GatilhoRollback,
   ItemServico,
+  LimitacaoObservabilidade,
   Modo,
   ModoMetricas,
   RelatorioJson,
@@ -126,6 +127,7 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
   const aplicaveis = new Set(APLICAVEIS[o.modo]);
   const verificacoes: Verificacao[] = [];
   const hitsPorConsulta = new Map<string, GatilhoHit[]>();
+  const limitacoes: LimitacaoObservabilidade[] = [];
   for (const c of o.consultas) {
     const janela = janelasEfetivas[c.id] ?? c.janelaPadrao;
     const base = { id: c.id, titulo: c.titulo, correcao: c.correcao, janela, janelaMin: janelaEmMin(janela), limiar: c.limiar, significado: c.significado };
@@ -168,6 +170,7 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
       nota = "janela parcial (inclui período anterior ao rollback)";
     }
     hitsPorConsulta.set(c.id, hits);
+    limitacoes.push(...(av.limitacoes ?? []));
     verificacoes.push({
       ...base,
       janelaParcial,
@@ -243,6 +246,7 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
     alarmes_humanos: alarmes,
     alarmes_destacados: [...new Set([...servicos.map((s) => s.alarmeDestacado), ...verificacoes.map((v) => v.alarmeDestacado)].filter((x): x is string => !!x))],
     pendencias_manuais: pendencias,
+    ...(limitacoes.length ? { limitacoes_observabilidade: limitacoes } : {}),
     veredito,
     motivos,
   };

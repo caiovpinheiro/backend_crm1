@@ -80,6 +80,13 @@ export function paraMarkdown(r: RelatorioJson): string {
 
   L.push("", "## Serviços, workers e versões", "", ...tabelaServicos(r.servicos));
 
+  if (r.limitacoes_observabilidade?.length) {
+    L.push("", "## Limitações de observabilidade desta execução", "");
+    L.push("Estas verificações NÃO puderam julgar por volume insuficiente nesta execução. Não é alarme, não é diagnóstico de queda e não altera o veredito: só diz o que esta execução não enxergou. Repetir mais tarde, em horário de maior movimento, ou com janela maior onde a opção existir (M4: --janela-m4).", "");
+    L.push("| Verificação | Chave | Nota | De onde vem o N |", "|---|---|---|---|");
+    for (const l of r.limitacoes_observabilidade) L.push(`| ${celula(l.verificacao)} | ${celula(l.chave)} | ${celula(l.nota)} | ${celula(l.base)} |`);
+  }
+
   if (r.pendencias_manuais.length) {
     L.push("", "## Pendências manuais (o script não consegue verificar)", "");
     for (const p of r.pendencias_manuais) L.push(`- ${p}`);

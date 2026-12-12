@@ -2965,3 +2965,148 @@ describe("oitava conferência P1: depois do rollback sem o alvo informado, M6 é
     expect(p).toContain("OBSERVAR");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Oitava conferência (decisões do dono de 12/12/2026): P2, baixo volume não gera queda, mas a limitação fica explícita
+// ---------------------------------------------------------------------------
+describe("oitava conferência P2: baixo volume não gera alarme nem diagnóstico de queda; a limitação de observabilidade fica explícita", () => {
+  const TITULO = "Limitações de observabilidade desta execução";
+  /** M5 com volume suficiente (base de 30 min >= 100 e de 60 min >= 200): nada deixa de ser julgado. */
+  const M5_VOLUME_OK: Row[] = [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 110, pct_transf: 26, ...ERROS(0, 0, 0), p95_ms: 9000, transf_conferencia: 1, turnos_semana_passada: 120, turnos_60: 220, turnos_semana_passada_60: 240, hora_brt: 10 }];
+  const M5_POUCO: Row[] = [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 3, pct_transf: 26, ...ERROS(0, 0, 0), p95_ms: 9000, transf_conferencia: 0, turnos_semana_passada: 40, turnos_60: 6, turnos_semana_passada_60: 70, hora_brt: 3 }];
+  const bancoSemLimitacao = (min = 40) => {
+    const b = new BancoFalso(min);
+    b.respostas.M5 = M5_VOLUME_OK;
+    return b;
+  };
+
+  it("M5: base do total abaixo do mínimo (40 contra 100) com queda aparente de 92%: sem alarme, sem queda, sem gatilho; nota padronizada e limitação listada", async () => {
+    const b = new BancoFalso(40);
+    b.respostas.M5 = M5_POUCO;
+    const r = await executar(opcoes(b));
+    const m5 = verificacao(r, "M5");
+    expect(m5.estado).toBe("ok");
+    expect(m5.linhas.find((l) => l.chave === "TOTAL|todos")).toBeUndefined();
+    expect(m5.alarmeDestacado).toBeUndefined();
+    expect(m5.resumo).toContain("volume insuficiente para julgar queda: 40 na janela, mínimo 100");
+    expect(r.alarmes_humanos).toEqual([]);
+    expect(r.gatilhos_rollback.find((g) => g.id === "G3")!.situacao).not.toBe(true);
+    expect(r.limitacoes_observabilidade).toContainEqual({ verificacao: "M5", chave: "TOTAL|todos", nota: "volume insuficiente para julgar queda: 40 na janela, mínimo 100", n: 40, minimo: 100, base: expect.stringContaining("semana passada") });
+    // O veredito não muda por causa da limitação: mesmos motivos e mesmo veredito de uma execução com volume suficiente.
+    const normal = await executar(opcoes(bancoSemLimitacao()));
+    expect(r.veredito).toBe(normal.veredito);
+    expect(r.motivos).toEqual(normal.motivos);
+  });
+
+  it("M5: queda de 30 min com base de 60 min abaixo de 200: o alarme da queda de 30 min continua, a falta de confirmação vira nota padronizada e limitação", async () => {
+    const b = new BancoFalso(70);
+    b.respostas.M5 = [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 20, pct_transf: 26, ...ERROS(0, 0, 0), p95_ms: 9000, transf_conferencia: 0, turnos_semana_passada: 150, turnos_60: 40, turnos_semana_passada_60: 150, hora_brt: 10 }];
+    const r = await executar(opcoes(b));
+    const total = verificacao(r, "M5").linhas.find((l) => l.chave === "TOTAL|todos")!;
+    expect(total.estado).toBe("alarme");
+    expect(total.nota).toContain("volume insuficiente para julgar queda: 150 na janela, mínimo 200");
+    expect(r.limitacoes_observabilidade).toContainEqual(expect.objectContaining({ verificacao: "M5", chave: "TOTAL|todos (60 min)", n: 150, minimo: 200 }));
+    expect(r.alarmes_humanos).toEqual([]);
+  });
+
+  it("M4: saída e org não principal com amostra pequena na semana passada: estado ok, sem alarme nem queda, nota padronizada, G2 intacto, limitação listada", async () => {
+    const b = bancoSemLimitacao();
+    b.respostas.M4 = [
+      { org: "Cruzeiro EaD", direction: "in", agora: 480, semana_passada: 500 },
+      { org: "Cruzeiro EaD", direction: "out", agora: 3, semana_passada: 40 },
+      { org: "Cruzeiro Comercial", direction: "in", agora: 700, semana_passada: 720 },
+      { org: "Dna Work", direction: "in", agora: 260, semana_passada: 250 },
+      { org: "Empresa Pequena", direction: "in", agora: 1, semana_passada: 30 },
+    ];
+    const r = await executar(opcoes(b));
+    const m4 = verificacao(r, "M4");
+    for (const chave of ["Cruzeiro EaD|out", "Empresa Pequena|in"]) {
+      const l = m4.linhas.find((x) => x.chave === chave)!;
+      expect(l.estado, chave).toBe("ok");
+      expect(l.nota, chave).toContain(`volume insuficiente para julgar queda: ${chave === "Cruzeiro EaD|out" ? 40 : 30} na janela, mínimo 200`);
+    }
+    expect(m4.estado).toBe("ok");
+    expect(m4.alarmeDestacado).toBeUndefined();
+    expect(r.gatilhos_rollback.find((g) => g.id === "G2")!.situacao).toBe(false);
+    expect(r.limitacoes_observabilidade!.map((l) => `${l.verificacao}|${l.chave}|${l.n}|${l.minimo}`).sort()).toEqual(["M4|Cruzeiro EaD|out|40|200", "M4|Empresa Pequena|in|30|200"]);
+    expect(r.alarmes_destacados).toEqual([]);
+  });
+
+  it("M4: entrada de org principal sem amostra continua não verificável (estado e alarme não mudam) e também entra na seção de limitações", async () => {
+    const b = bancoSemLimitacao();
+    b.respostas.M4 = [
+      { org: "Cruzeiro EaD", direction: "in", agora: 5, semana_passada: 50 },
+      { org: "Cruzeiro Comercial", direction: "in", agora: 700, semana_passada: 720 },
+    ];
+    const r = await executar(opcoes(b));
+    expect(verificacao(r, "M4").linhas.find((l) => l.chave === "Cruzeiro EaD|in")).toMatchObject({ estado: "nao_verificavel" });
+    expect(verificacao(r, "M4").linhas.find((l) => l.chave === "Cruzeiro EaD|in")!.nota).toContain("volume insuficiente para julgar queda: 50 na janela, mínimo 200");
+    expect(verificacao(r, "M4").linhas.find((l) => l.chave === "Dna Work|in")!.nota).toContain("volume insuficiente para julgar queda: 0 na janela, mínimo 200");
+    expect(verificacao(r, "M4").alarmeDestacado).toContain("--janela-m4");
+    expect(r.limitacoes_observabilidade!.map((l) => `${l.chave}|${l.n}`).sort()).toEqual(["Cruzeiro EaD|in|50", "Dna Work|in|0"]);
+    expect(r.veredito).toBe("observar");
+  });
+
+  it("M3: atendimento com menos de 20 envios na janela (5) e 3 falhas: não julga a taxa (estado ok), nota padronizada, limitação listada; com 900 envios não há limitação", async () => {
+    const b = bancoSemLimitacao();
+    b.respostas.M3 = [{ org: "Cruzeiro EaD", categoria: "atendimento", falhas: 3, total: 5, pct: 60, falhas_60: 3, total_60: 9, pct_60: 33, base_pct: 0.3 }];
+    const r = await executar(opcoes(b));
+    const l = verificacao(r, "M3").linhas[0];
+    expect(l.estado).toBe("ok");
+    expect(l.nota).toBe("volume insuficiente para julgar falha de envio: 5 na janela, mínimo 20");
+    expect(verificacao(r, "M3").alarmeDestacado).toBeUndefined();
+    expect(r.alarmes_humanos).toEqual([]);
+    expect(r.limitacoes_observabilidade).toContainEqual(expect.objectContaining({ verificacao: "M3", chave: "Cruzeiro EaD|atendimento", n: 5, minimo: 20 }));
+    const normal = await executar(opcoes(bancoSemLimitacao()));
+    expect(normal.limitacoes_observabilidade).toBeUndefined();
+    expect(verificacao(normal, "M3").linhas[0].nota).toBeUndefined();
+  });
+
+  it("a seção só aparece quando há item: no Markdown e no JSON, e sem item nenhuma das duas existe", async () => {
+    const sem = await executar(opcoes(bancoSemLimitacao()));
+    expect(sem.limitacoes_observabilidade).toBeUndefined();
+    expect("limitacoes_observabilidade" in JSON.parse(JSON.stringify(sem))).toBe(false);
+    expect(paraMarkdown(sem)).not.toContain(TITULO);
+
+    const b = new BancoFalso(40);
+    b.respostas.M5 = M5_POUCO;
+    const com = await executar(opcoes(b));
+    const md = paraMarkdown(com);
+    expect(md).toContain(`## ${TITULO}`);
+    expect(md).toMatch(/\| M5 \| TOTAL\\\|todos \| volume insuficiente para julgar queda: 40 na janela, mínimo 100 \|/);
+    expect(md).toContain("não altera o veredito");
+    const json = JSON.parse(JSON.stringify(com)) as { limitacoes_observabilidade: Array<{ verificacao: string; n: number; minimo: number }> };
+    expect(json.limitacoes_observabilidade).toEqual([expect.objectContaining({ verificacao: "M5", n: 40, minimo: 100 })]);
+  });
+
+  it("varredura: baixo volume em M3, M4 e M5 nunca muda estado, alarmes, gatilhos nem veredito em relação ao mesmo cenário com volume suficiente", async () => {
+    let n = 0;
+    for (const modo of ["pos-30min"] as const) {
+      for (const sp of [0, 1, 40, 199]) {
+        for (const agoraM4 of [0, 1, 3]) {
+          for (const total of [1, 5, 19]) {
+            const b = bancoSemLimitacao(MIN_DO_MODO[modo]);
+            b.respostas.M4 = [
+              { org: "Cruzeiro EaD", direction: "in", agora: 480, semana_passada: 500 },
+              { org: "Cruzeiro EaD", direction: "out", agora: agoraM4, semana_passada: sp },
+              { org: "Cruzeiro Comercial", direction: "in", agora: 700, semana_passada: 720 },
+              { org: "Dna Work", direction: "in", agora: 260, semana_passada: 250 },
+              { org: "Outra", direction: "in", agora: agoraM4, semana_passada: sp },
+            ];
+            b.respostas.M3 = [{ org: "Cruzeiro EaD", categoria: "atendimento", falhas: total, total, pct: 100, falhas_60: total, total_60: total, pct_60: 100, base_pct: 0.3 }];
+            const r = await executar(opcoes(b, { modo }));
+            const rotulo = `${modo} sp=${sp} agora=${agoraM4} envios=${total}`;
+            expect(verificacao(r, "M4").estado, rotulo).toBe("ok");
+            expect(verificacao(r, "M3").estado, rotulo).toBe("ok");
+            expect(r.gatilhos_rollback.filter((g) => g.situacao === true), rotulo).toEqual([]);
+            expect(r.alarmes_humanos, rotulo).toEqual([]);
+            expect(r.alarmes_destacados, rotulo).toEqual([]);
+            expect(efetivo(r), rotulo).toBe("seguir");
+            n++;
+          }
+        }
+      }
+    }
+    expect(n).toBe(36);
+  });
+});
