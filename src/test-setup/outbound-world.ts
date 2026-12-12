@@ -27,7 +27,7 @@ export type WContact = {
 export type WOptOut = { organizationId: string; contactId: string; active: boolean; optedOutAt: Date; source: string };
 export type WConversation = { id: string; organizationId: string; contactId: string; channelId: string | null; status: "OPEN" | "RESOLVED" | "PENDING" | "SNOOZED" };
 export type WMessage = { id: string; organizationId: string; conversationId: string; direction: "in" | "out"; createdAt: Date; channelId?: string | null; isPrivate?: boolean };
-export type WDeal = { id: string; organizationId: string; contactId: string; status: "OPEN" | "WON" | "LOST" };
+export type WDeal = { id: string; organizationId: string; contactId: string; status: "OPEN" | "WON" | "LOST"; closedAt: Date | null };
 export type WAgenda = {
   id: string; organizationId: string; contactId: string; conversationId: string;
   kind: "scheduled" | "followup"; status: "PENDING" | "SENDING" | "SENT" | "CANCELLED" | "FAILED"; createdAt: Date;
@@ -135,7 +135,6 @@ export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")
     async findOperationalLink({ organizationId, contactIds, channelId, optedOutAt, now: at, requestId }) {
       w.reads.link++;
       boom("link");
-      if (w.deals.some((d) => d.organizationId === organizationId && contactIds.includes(d.contactId) && d.status === "WON")) return "L1_deal_won";
       if (requestId && optedOutAt) {
         const req = w.agenda.find(
           (a) => a.id === requestId && a.organizationId === organizationId && contactIds.includes(a.contactId) && a.kind === "scheduled" && a.status === "SENDING" && a.createdAt > optedOutAt,
@@ -148,11 +147,12 @@ export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")
           }
         }
       }
+      if (!optedOutAt) return null;
       const since = new Date(at.getTime() - OPERATIONAL_LINK_PARAMS.openServiceMaxAgeMs);
       const convs = w.conversations.filter(
         (c) => c.organizationId === organizationId && contactIds.includes(c.contactId) && c.status !== "RESOLVED" && (!channelId || c.channelId === channelId),
       );
-      return w.messages.some((m) => m.organizationId === organizationId && m.direction === "in" && !m.isPrivate && m.createdAt >= since && convs.some((c) => c.id === m.conversationId))
+      return w.messages.some((m) => m.organizationId === organizationId && m.direction === "in" && !m.isPrivate && m.createdAt >= since && m.createdAt > optedOutAt && convs.some((c) => c.id === m.conversationId))
         ? "L3_atendimento_aberto"
         : null;
     },
@@ -183,7 +183,7 @@ export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")
       return row;
     },
     deal(d: Partial<WDeal> & { contactId: string }): WDeal {
-      const row: WDeal = { id: d.id ?? id("dl"), organizationId: d.organizationId ?? "org-1", contactId: d.contactId, status: d.status ?? "WON" };
+      const row: WDeal = { id: d.id ?? id("dl"), organizationId: d.organizationId ?? "org-1", contactId: d.contactId, status: d.status ?? "WON", closedAt: d.closedAt === undefined ? hoursAgo(24 * 30) : d.closedAt };
       w.deals.push(row);
       return row;
     },

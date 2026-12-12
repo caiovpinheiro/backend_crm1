@@ -10,9 +10,10 @@
  * - Resposta a mensagem iniciada pelo cliente continua permitida, inclusive por
  *   IA, automação pertinente ou atendente. Não revoga o bloqueio.
  * - Modelo MARKETING ou categoria desconhecida: respeita o bloqueio.
- * - UTILITY: só passa como operacional com vínculo estruturado verificado no
- *   banco (negócio ganho, pedido do próprio cliente em execução, atendimento
- *   aberto pelo cliente). A categoria, sozinha, não autoriza.
+ * - UTILITY: só passa como operacional com vínculo ATUAL verificado no banco
+ *   (pedido do próprio cliente em execução, ou atendimento aberto por mensagem
+ *   do cliente POSTERIOR ao bloqueio). A categoria, sozinha, não autoriza e o
+ *   status de negócio ganho NÃO é vínculo (decisão do dono, 11/12).
  * - AUTHENTICATION: só com processo de autenticação do sistema. Esse processo
  *   não existe hoje (nenhum envio de modelo AUTH ao contato); fica comercial.
  * - Campanha e qualquer disparo em massa: sempre comercial.

@@ -231,22 +231,34 @@ describe.skipIf(!ENABLED)("decisão central de envio — Postgres real", () => {
       ids.stage = (await db.stage.create({ data: { organizationId: ids.orgA, name: "s", slug: "s", number: 1, position: 1, pipelineId: p.id } as never, select: { id: true } })).id;
       return ids.stage;
     }
-    async function deal(org: string, contactId: string, status: "OPEN" | "WON" | "LOST") {
+    async function deal(org: string, contactId: string, status: "OPEN" | "WON" | "LOST", closedAt: Date | null = hoursAgo(24 * 30)) {
       seq += 1;
-      await db.deal.create({ data: { organizationId: org, number: seq, title: `d-${seq}`, contactId, stageId: await stage(), status } as never });
+      await db.deal.create({ data: { organizationId: org, number: seq, title: `d-${seq}`, contactId, stageId: await stage(), status, closedAt } as never });
     }
     const link = (cid: string, extra: Partial<Parameters<typeof reader.findOperationalLink>[0]> = {}) =>
       reader.findOperationalLink({ organizationId: ids.orgA, contactIds: [cid], channelId: ids.channel, optedOutAt: hoursAgo(48), now: NOW, ...extra });
 
-    it("L1: negócio ganho do mesmo contato e organização; aberto, perdido ou de outro contato: não", async () => {
+    it("B1b: negócio ganho (ontem, há 6 meses, há 2 anos, sem data, aberto, perdido) NÃO é vínculo", async () => {
       const c = await contact(ids.orgA);
-      await deal(ids.orgA, c, "OPEN");
+      await deal(ids.orgA, c, "WON", hoursAgo(24));
+      await deal(ids.orgA, c, "WON", hoursAgo(24 * 30 * 6));
+      await deal(ids.orgA, c, "WON", hoursAgo(24 * 365 * 2));
+      await deal(ids.orgA, c, "WON", null);
+      await deal(ids.orgA, c, "OPEN", null);
       await deal(ids.orgA, c, "LOST");
       expect(await link(c)).toBeNull();
-      await deal(ids.orgA, c, "WON");
-      expect(await link(c)).toBe("L1_deal_won");
-      const other = await contact(ids.orgA);
-      expect(await link(other)).toBeNull();
+    });
+
+    it("B1 L3: só vale mensagem do cliente ESTRITAMENTE posterior ao bloqueio (a do pedido e as anteriores não contam)", async () => {
+      const c = await contact(ids.orgA);
+      const cv = await conversation(ids.orgA, c);
+      await inbound(ids.orgA, cv, 60); // antes do bloqueio
+      await inbound(ids.orgA, cv, 48); // a própria mensagem do pedido (mesmo instante do bloqueio)
+      expect(await link(c)).toBeNull();
+      await inbound(ids.orgA, cv, 47.99); // depois do bloqueio
+      expect(await link(c)).toBe("L3_atendimento_aberto");
+      // Sem a hora do bloqueio não há como provar que é posterior.
+      expect(await link(c, { optedOutAt: null })).toBeNull();
     });
 
     it("L3: atendimento aberto pelo cliente (conversa ativa do canal, mensagem em 7 dias); encerrado ou velho: não", async () => {

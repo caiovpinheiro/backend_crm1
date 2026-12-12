@@ -86,16 +86,10 @@ describe("manual: modelo (template)", () => {
   it("UTILITY sem vínculo e sem contexto: barrado", async () => {
     await expectBlocked(k, () => manual(template(k, "tpl_util")));
   });
-  it("UTILITY com negócio ganho do mesmo contato: operacional, sai", async () => {
-    k.world.deal({ contactId: k.blocked.id, status: "WON" });
-    await expectSent(k, () => manual(template(k, "tpl_util")));
-  });
-  it("UTILITY com negócio ganho de OUTRO contato, de outra organização, aberto ou perdido: barrado", async () => {
-    const other = k.world.contact({ id: "ct-other", phone: "+5521955554444" });
-    k.world.deal({ contactId: other.id, status: "WON" });
-    k.world.deal({ contactId: k.blocked.id, status: "WON", organizationId: "org-2" });
-    k.world.deal({ contactId: k.blocked.id, status: "OPEN" });
-    k.world.deal({ contactId: k.blocked.id, status: "LOST" });
+  it("UTILITY com negócio ganho (ontem, há 6 meses, há 2 anos): NÃO autoriza, barrado (decisão do dono: ganho não comprova vínculo ativo)", async () => {
+    for (const hours of [24, 24 * 30 * 6, 24 * 365 * 2]) {
+      k.world.deal({ contactId: k.blocked.id, status: "WON", closedAt: k.world.hoursAgo(hours) });
+    }
     await expectBlocked(k, () => manual(template(k, "tpl_util")));
   });
   it("UTILITY com atendimento aberto pelo cliente (L3) em conversa ativa do canal: sai; encerrada: barrado", async () => {

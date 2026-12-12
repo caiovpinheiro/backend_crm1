@@ -53,15 +53,23 @@ export type LinkQuery = {
   organizationId: string;
   contactIds: string[];
   channelId: string | null;
+  /** Hora do bloqueio ativo mais recente. Sem ela, L3 não é provável (nada prova que a mensagem é posterior). */
   optedOutAt: Date | null;
   now: Date;
 };
 
-export type OperationalLink = "L1_deal_won" | "L2_pedido_do_cliente" | "L3_atendimento_aberto";
+/**
+ * Vínculo ATUAL e verificável com uma necessidade real do cliente. Negócio ganho NÃO é vínculo
+ * (decisão do dono, 11/12: o status de ganho não comprova serviço ativo).
+ */
+export type OperationalLink = "L2_pedido_do_cliente" | "L3_atendimento_aberto";
 
-/** Parâmetros dos vínculos. Constantes de código: só podem ser estreitadas por uma mudança revisada. */
+/**
+ * Parâmetros dos vínculos. Constantes de código: só podem ser estreitadas por uma mudança revisada.
+ * O prazo do L3 é PROPOSTO (a confirmar pelo dono), num único parâmetro.
+ */
 export const OPERATIONAL_LINK_PARAMS = {
-  /** L3: último inbound do cliente na conversa ativa, no máximo há N dias. */
+  /** L3 (PROPOSTO): mensagem do cliente POSTERIOR ao bloqueio, na conversa ativa, no máximo há N dias. */
   openServiceMaxAgeMs: 7 * 24 * 3_600_000,
   /** L2: inbound do cliente nas 24 h anteriores à criação do pedido. */
   requestInboundWindowMs: SESSION_WINDOW_MS,
@@ -257,12 +265,6 @@ export function createPrismaFactsReader(db: FactsDb): OutboundFactsReader {
   
     async findOperationalLink({ organizationId, contactIds, channelId, optedOutAt, now, requestId }) {
       if (!contactIds.length) return null;
-      // L1: relação vigente (negócio ganho do mesmo contato e da mesma organização).
-      const won = await db.deal.findFirst({
-        where: { organizationId, contactId: { in: contactIds }, status: "WON" },
-        select: { id: true },
-      });
-      if (won) return "L1_deal_won";
       // L2: pedido do próprio cliente em execução (agenda "scheduled" que o motor criou depois do bloqueio).
       if (requestId && optedOutAt) {
         const req = await db.aIV2ScheduledSend.findFirst({
@@ -285,14 +287,18 @@ export function createPrismaFactsReader(db: FactsDb): OutboundFactsReader {
           if (inbound) return "L2_pedido_do_cliente";
         }
       }
-      // L3: atendimento aberto pelo cliente (conversa ativa do canal de saída com inbound recente).
+      // L3: atendimento aberto pelo cliente: mensagem do cliente ESTRITAMENTE posterior ao bloqueio
+      // (a mensagem que pediu para parar, e as anteriores a ela, não contam), na conversa ativa do
+      // canal de saída, no prazo. O registro guarda a hora do pedido, não o id da mensagem: a
+      // exclusão é por horário estritamente maior. Sem a hora do bloqueio, não há como provar: não vale.
+      if (!optedOutAt) return null;
       const since = new Date(now.getTime() - OPERATIONAL_LINK_PARAMS.openServiceMaxAgeMs);
       const open = await db.message.findFirst({
         where: {
           organizationId,
           direction: "in",
           isPrivate: false,
-          createdAt: { gte: since },
+          createdAt: { gte: since, gt: optedOutAt },
           conversation: { is: { organizationId, contactId: { in: contactIds }, status: { not: "RESOLVED" }, ...(channelId ? { channelId } : {}) } },
         },
         select: { id: true },

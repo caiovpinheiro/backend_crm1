@@ -58,13 +58,15 @@ describe("API: modelo", () => {
   it("MARKETING: barrado; UTILITY sem vínculo: barrado; AUTHENTICATION: barrado", async () => {
     for (const t of ["tpl_mkt", "tpl_util", "tpl_auth"]) await expectBlocked(k, () => api(template(k, t)));
   });
-  it("UTILITY com negócio ganho do mesmo contato: operacional, sai", async () => {
+  it("UTILITY com negócio ganho: NÃO é vínculo, barrado; com mensagem do cliente depois do bloqueio (L3): sai", async () => {
     k.world.deal({ contactId: k.blocked.id, status: "WON" });
+    await expectBlocked(k, () => api(template(k, "tpl_util")));
+    k.world.inbound(k.conv.id, { hoursAgo: 1 });
     await expectSent(k, () => api(template(k, "tpl_util")));
   });
   it("categoria vinda do corpo da requisição não existe: o ponto de saída só confia na Graph", async () => {
     k.meta.setCategories({ tpl_util: "MARKETING" });
-    k.world.deal({ contactId: k.blocked.id, status: "WON" });
+    k.world.inbound(k.conv.id, { hoursAgo: 1 });
     await expectBlocked(k, () => api(template(k, "tpl_util")));
   });
 });

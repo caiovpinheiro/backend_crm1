@@ -55,8 +55,8 @@ describe("campanha: automação do tipo campanha (campaign_trigger) é envio em 
     k.world.deal({ contactId: k.blocked.id, status: "WON" });
     await expectBlocked(k, () => massa(template(k, "tpl_util")));
   });
-  it("sem a marca de massa, a mesma automação com UTILITY e vínculo sai (é o que distingue campanha de fluxo operacional)", async () => {
-    k.world.deal({ contactId: k.blocked.id, status: "WON" });
+  it("sem a marca de massa, a mesma automação com UTILITY e vínculo atual (L3) sai (é o que distingue campanha de fluxo operacional)", async () => {
+    k.world.inbound(k.conv.id, { hoursAgo: 1 });
     await expectSent(k, () => as("automation", template(k, "tpl_util")));
   });
 });
