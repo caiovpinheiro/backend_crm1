@@ -655,62 +655,6 @@ const SEM_ATIVIDADE = [{ recente: 0, n_1h: 0, n_24h: 100, ultimo: "2026-12-15T05
 const servico = (r: Awaited<ReturnType<typeof executar>>, nome: string, inicio: string) => r.servicos.find((s) => s.servico === nome && s.verificacao.startsWith(inicio))!;
 
 describe("política: falha técnica de publicação com confirmação", () => {
-  it("confirma: o mesmo serviço parado nas duas leituras dá voltar, depois de esperar o intervalo (padrão 120 s)", async () => {
-    const esperas: number[] = [];
-    const b = new BancoFalso(40);
-    b.respostas["W:meta"] = PARADO;
-    const r = await executar(opcoes(b, { esperar: async (ms) => void esperas.push(ms) }));
-    expect(esperas).toEqual([120_000]);
-    expect(r.veredito).toBe("voltar");
-    expect(r.confirmacao!.confirmadas).toEqual([expect.objectContaining({ servico: "worker-meta-webhook", dominio: "sinal_de_vida" })]);
-    expect(r.motivos[0]).toContain("CONFIRMADA em duas leituras");
-    expect(r.motivos[0]).toContain("worker-meta-webhook");
-    expect(paraMarkdown(r)).toContain("CONFIRMADA: worker-meta-webhook");
-  });
-
-  it("o intervalo é parâmetro: 30 s esperam 30 000 ms", async () => {
-    const esperas: number[] = [];
-    const b = new BancoFalso(40);
-    b.respostas["W:meta"] = PARADO;
-    await executar(opcoes(b, { confirmarAposS: 30, esperar: async (ms) => void esperas.push(ms) }));
-    expect(esperas).toEqual([30_000]);
-  });
-
-  it("não confirma: parado na primeira leitura e vivo na segunda é observar, nunca voltar", async () => {
-    const b = new BancoFalso(40);
-    b.sequencias["W:meta"] = [PARADO, vivo()];
-    const r = await executar(opcoes(b));
-    expect(r.veredito).toBe("observar");
-    expect(r.confirmacao!.confirmadas).toEqual([]);
-    expect(r.confirmacao!.nao_confirmadas[0]).toMatchObject({ servico: "worker-meta-webhook", motivo: expect.stringContaining("não repetiu a falha") });
-    expect(r.motivos.join(" ")).toContain("NÃO confirmada");
-  });
-
-  it("segunda leitura falha por monitoramento (consulta com erro ou timeout): não confirma, observar", async () => {
-    const b = new BancoFalso(40);
-    b.sequencias["W:meta"] = [PARADO, new ErroBanco("canceling statement due to statement timeout", "outro")];
-    const r = await executar(opcoes(b));
-    expect(r.veredito).toBe("observar");
-    expect(r.confirmacao!.nao_confirmadas[0].motivo).toContain("falhou por monitoramento");
-    expect(servico(r, "worker-meta-webhook", "v_meta_status_events").estado).toBe("erro");
-    // Mesma coisa na saúde HTTP: 200 com status ruim e depois timeout.
-    const h = await executar(opcoes(new BancoFalso(40), { provedorVersao: soVersao, fetcher: fetcherFalso({ saude: [SAUDE_BANCO, new Error("aborted")] }) }));
-    expect(h.veredito).toBe("observar");
-    expect(servico(h, "api", "GET /api/health").estado).toBe("nao_verificavel");
-    expect(h.confirmacao!.nao_confirmadas[0].motivo).toContain("monitoramento");
-  });
-
-  it("falha em serviço diferente na segunda leitura não confirma nenhuma das duas", async () => {
-    const b = new BancoFalso(40);
-    b.sequencias["W:meta"] = [PARADO, vivo()];
-    const r = await executar(opcoes(b, { fetcher: fetcherFalso({ saude: [{ status: 200, corpo: '{"status":"ok"}' }, SAUDE_BANCO] }) }));
-    expect(r.veredito).toBe("observar");
-    expect(r.confirmacao!.confirmadas).toEqual([]);
-    const por = Object.fromEntries(r.confirmacao!.nao_confirmadas.map((n) => [n.servico, n.motivo]));
-    expect(por["worker-meta-webhook"]).toContain("não repetiu a falha");
-    expect(por["api"]).toContain("só na segunda leitura");
-  });
-
   it("versão diferente DECLARADA, repetida nas duas leituras ou não: nunca voltar, sempre alarme em destaque e sem segunda leitura", async () => {
     const esperas: number[] = [];
     const fixa = provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: s === "api" ? "f4fd2c96ef23" : SHA, fonte: "teste", saude: "ok", bootEm: "2026-12-15T10:05:00Z" }]))));
@@ -753,14 +697,6 @@ describe("política: falha técnica de publicação com confirmação", () => {
     expect(r.veredito).toBe("observar");
   });
 
-  it("falha técnica confirmada manda voltar mesmo no modo de observação das métricas, com o SHA anterior da linha de base", async () => {
-    const base = await executar(opcoes(new BancoFalso(0), { modo: "linha-de-base", publicadoEm: null, provedorVersao: null, sha: "f4fd2c96ef23" }));
-    const b = new BancoFalso(40);
-    b.respostas["W:meta"] = PARADO;
-    const r = await executar(opcoes(b, { baseline: base }));
-    expect(r.veredito).toBe("voltar");
-    expect(r.motivos[0]).toContain("f4fd2c96");
-  });
 });
 
 describe("política: alarmes por métrica e modo explícito", () => {
@@ -1118,24 +1054,6 @@ describe("reconferência N1: zero atividade é alarme humano; só fila parada pr
     const r = await executar(opcoes(b));
     expect(r.veredito).toBe("observar");
     expect(r.servicos.filter((s) => s.estado === "alarme").length).toBe(3);
-  });
-
-  it("fila do webhook: 100 ou mais atrasados DEPOIS do limite e nenhum processado é falha técnica (só voltar confirmada na segunda leitura); 99 não é", async () => {
-    const b = new BancoFalso(40);
-    b.respostas["W:meta"] = vivo({ atrasados: 100, atrasados_pos_limite: 100, processados_20min: 0, maduros_20min: 30 });
-    let r = await executar(opcoes(b));
-    expect(servico(r, "worker-meta-webhook", "v_meta_status_events")).toMatchObject({ estado: "alarme", tecnica: true });
-    expect(r.veredito).toBe("voltar");
-    b.respostas["W:meta"] = vivo({ atrasados: 99, atrasados_pos_limite: 99, processados_20min: 0, maduros_20min: 30 });
-    r = await executar(opcoes(b));
-    expect(servico(r, "worker-meta-webhook", "v_meta_status_events").tecnica).toBeUndefined();
-    expect(r.veredito).toBe("observar");
-    // Fila parada na primeira leitura, drenada na segunda: não confirma.
-    b.respostas["W:meta"] = PARADO;
-    b.sequencias["W:meta"] = [PARADO, vivo({ atrasados: 3 })];
-    r = await executar(opcoes(b));
-    expect(r.veredito).toBe("observar");
-    expect(r.confirmacao!.nao_confirmadas[0]).toMatchObject({ servico: "worker-meta-webhook" });
   });
 
   it("worker-whatsapp: pendentes antigas nunca são falha técnica (fila parada e envio retido pelo freio têm a mesma contagem): alarme destacado, nunca voltar", async () => {
@@ -1536,23 +1454,31 @@ describe("regra geral da política (varredura de combinações)", () => {
       { "W:meta": meta(150, 0, 500) },
       { "W:meta": meta(150, 150, 40) },
       { "W:meta": meta(150, 150, 0, 0) },
-      // Fila parada de verdade, mas com a API ruim na mesma leitura (dependência externa).
+      // Fila parada de verdade (a ferramenta não distingue worker parado de Redis que impediu a API de enfileirar): alarme, nunca voltar.
       { "W:meta": PARADO },
     ];
     const apis = [undefined, { status: 503, corpo: "" }, new Error("aborted"), { status: 503, corpo: '{"status":"degraded"}' }, { status: 503, corpo: '{"status":"draining"}' }, { status: 503, corpo: JSON.stringify({ status: "degraded", db: { ok: true }, redis: { ok: false } }) }];
     const frontends = [undefined, { status: 200, corpo: '{"revision":"d5c70e586e24"}' }, new Error("ECONNRESET")];
     const provedores = [null, soVersao, declaracoes, declarar_ruim("abcf6a0"), declarar_ruim("latest"), cicloAntigo, cicloSemData, cicloFrontend, bootIlegivel, shaSemData, bootFuturo, bootSemFuso, cicloFuturo, cicloSemFuso];
     let n = 0;
-    for (const m of metricas) for (const w of workers) for (const api of apis) for (const fe of frontends) for (const prov of provedores) {
-      // Fila parada de verdade com a API saudável é falha técnica legítima (testada à parte): aqui só vale com a API ruim ou ilegível.
-      if (w["W:meta"] === PARADO && !api) continue;
+    let seguiu = 0;
+    for (const [im, m] of metricas.entries()) for (const [iw, w] of workers.entries()) for (const [ia, api] of apis.entries()) for (const [ife, fe] of frontends.entries()) for (const [ip, prov] of provedores.entries()) {
       const b = new BancoFalso(70);
       Object.assign(b.respostas, m, w);
       const r = await executar(opcoes(b, { fetcher: fetcherFalso({ saude: api, revisao: fe }), provedorVersao: prov }));
-      expect(r.veredito, JSON.stringify([Object.keys(m), Object.keys(w), !!api, !!fe])).not.toBe("voltar");
+      const rotulo = JSON.stringify([im, iw, ia, ife, ip]);
+      // Regra 1 (decisão do dono): no modo padrão NENHUMA combinação dá "voltar", nem a fila da Meta parada de verdade com a API saudável.
+      expect(r.veredito, rotulo).not.toBe("voltar");
+      // Regra 2: leitura que falhou, serviço ruim ou métrica em alarme nunca dá "seguir". Só a combinação toda boa (índice 0 em cada eixo
+      // e a declaração completa de versão e saúde) pode seguir.
+      const tudoBom = im === 0 && iw === 0 && ia === 0 && ife === 0 && prov === declaracoes;
+      if (!tudoBom) expect(r.veredito, rotulo).not.toBe("seguir");
+      if (r.veredito === "seguir") seguiu++;
       n++;
     }
-    expect(n).toBe(metricas.length * (workers.length * apis.length - 1) * frontends.length * provedores.length);
+    expect(n).toBe(metricas.length * workers.length * apis.length * frontends.length * provedores.length);
+    // A varredura não é vazia: a combinação toda boa segue (e só ela).
+    expect(seguiu).toBe(1);
   });
 
   const arquivo = (extra: Record<string, Record<string, unknown>>) => provedorDeArquivo(JSON.stringify({ ...Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log", saude: "ok" }])), ...extra }));
@@ -1570,23 +1496,6 @@ describe("regra geral da política (varredura de combinações)", () => {
     return provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: s === "api" ? sha : SHA, fonte: "log", saude: "ok" }]))));
   }
 
-  it("falha técnica real e persistente (MEDIDA pela ferramenta) continua dando voltar, uma de cada tipo; as declarações nunca", async () => {
-    const casos: Array<[string, () => Promise<Awaited<ReturnType<typeof executar>>>]> = [
-      ["API degraded por banco, com a ferramenta alcançando o banco", () => executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: SAUDE_BANCO }) }))],
-      ["fila da Meta parada", () => { const b = new BancoFalso(40); b.respostas["W:meta"] = PARADO; return executar(opcoes(b)); }],
-    ];
-    for (const [nome, rodar] of casos) {
-      const r = await rodar();
-      expect(r.veredito, nome).toBe("voltar");
-      expect(r.confirmacao!.confirmadas.length, nome).toBeGreaterThan(0);
-    }
-    for (const [nome, prov] of [["SHA válido e diferente", shaErrado], ["ciclo de quedas declarado", ciclo]] as const) {
-      const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: prov }));
-      expect(r.veredito, nome).toBe("observar");
-      expect(r.confirmacao, nome).toBeNull();
-      expect(r.alarmes_destacados.length, nome).toBeGreaterThan(0);
-    }
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1631,17 +1540,6 @@ describe("terceira reconferência: fila da Meta (órfãos de queda anterior e de
     expect(r.alarmes_destacados.join(" ")).toContain(ALARME_META);
   });
 
-  it("150 atrasados recentes e ZERO processados em 20 min, confirmado na segunda leitura: voltar; a consulta usa o limite da publicação", async () => {
-    const b = new BancoFalso(40);
-    b.respostas["W:meta"] = meta({ atrasados: 150, pos_limite: 150, processados: 0 });
-    const r = await executar(opcoes(b));
-    expect(itemMeta(r)).toMatchObject({ estado: "alarme", tecnica: true });
-    expect(r.veredito).toBe("voltar");
-    expect(r.confirmacao!.confirmadas[0]).toMatchObject({ servico: "worker-meta-webhook" });
-    // Limite = publicação (10:00) menos 10 min de tolerância = 09:50; o banco marca 10:40, então 50 min = 3000 s.
-    expect(b.consultasFeitas.find((s) => s.includes("atrasados_pos_limite"))).toContain("3000 seconds");
-  });
-
   it("99 recentes, ou 100 recentes mas sem nenhum evento recente para o worker ter processado (sem tráfego): sem prova, nunca voltar", async () => {
     for (const linha of [meta({ atrasados: 99, pos_limite: 99, processados: 0 }), meta({ atrasados: 100, pos_limite: 100, processados: 0, maduros: 0 })]) {
       const b = new BancoFalso(40);
@@ -1650,26 +1548,6 @@ describe("terceira reconferência: fila da Meta (órfãos de queda anterior e de
       expect(itemMeta(r).tecnica).toBeUndefined();
       expect(r.veredito).toBe("observar");
       expect(r.confirmacao).toBeNull();
-    }
-  });
-
-  it("parado na primeira leitura e processando na segunda: não confirma (observar)", async () => {
-    const b = new BancoFalso(40);
-    b.sequencias["W:meta"] = [meta({ atrasados: 150, pos_limite: 150, processados: 0 }), meta({ atrasados: 150, pos_limite: 150, processados: 12 })];
-    const r = await executar(opcoes(b));
-    expect(r.veredito).toBe("observar");
-    expect(r.confirmacao!.nao_confirmadas[0]).toMatchObject({ servico: "worker-meta-webhook" });
-  });
-
-  it("fila parada com a API degradada ou ilegível na MESMA leitura (Redis fora derruba os dois): dependência externa, nunca voltar", async () => {
-    for (const saude of [{ status: 503, corpo: '{"status":"degraded"}' }, { status: 503, corpo: "" }, { status: 503, corpo: '{"status":"draining"}' }]) {
-      const b = new BancoFalso(40);
-      b.respostas["W:meta"] = meta({ atrasados: 150, pos_limite: 150, processados: 0 });
-      const r = await executar(opcoes(b, { fetcher: fetcherFalso({ saude }) }));
-      expect(itemMeta(r).tecnica, saude.corpo).toBeUndefined();
-      expect(r.veredito, saude.corpo).toBe("observar");
-      expect(r.confirmacao, saude.corpo).toBeNull();
-      expect(r.alarmes_destacados.join(" "), saude.corpo).toContain("dependência externa");
     }
   });
 
@@ -2062,24 +1940,91 @@ describe("quarta reconferência: fila da Meta só conta eventos COM organizaçã
     expect(rp.veredito).toBe("observar");
   });
 
-  it("fila da Meta parada de verdade com eventos COM organização: voltar confirmado em duas leituras, mesmo com órfãos sem organização ao lado", async () => {
-    for (const semOrg of [0, 240]) {
-      const esperas: number[] = [];
-      const b = new BancoFalso(40);
-      b.respostas["W:meta"] = linha({ atrasados: 150, atrasados_pos_limite: 150, processados_20min: 0, maduros_20min: 30, sem_org_atrasados: semOrg });
-      const r = await executar(opcoes(b, { esperar: async (ms) => void esperas.push(ms) }));
-      expect(itemMeta(r), `sem org ${semOrg}`).toMatchObject({ estado: "alarme", tecnica: true });
-      expect(r.veredito, `sem org ${semOrg}`).toBe("voltar");
-      expect(r.confirmacao!.confirmadas[0], `sem org ${semOrg}`).toMatchObject({ servico: "worker-meta-webhook", dominio: "sinal_de_vida" });
-      expect(esperas, `sem org ${semOrg}`).toEqual([120_000]);
-    }
-  });
-
   it("sem órfãos a fila parada continua sendo a única fonte de voltar medida: sem tráfego com organização (maduros = 0) não prova nada", async () => {
     const b = new BancoFalso(40);
     b.respostas["W:meta"] = linha({ atrasados: 150, atrasados_pos_limite: 150, processados_20min: 0, maduros_20min: 0, sem_org_atrasados: 240 });
     const r = await executar(opcoes(b));
     expect(itemMeta(r).tecnica).toBeUndefined();
     expect(r.veredito).toBe("observar");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Quinta conferência (head 65e6347f): a fila da Meta NUNCA liga falha técnica. Decisão do dono: se a atribuição à publicação não é
+// inequívoca, a recomendação automática de rollback vira ALARME EM DESTAQUE. Sondas S1 e S2 reproduzidas com a SQL real num Postgres local.
+// ---------------------------------------------------------------------------
+describe("quinta conferência: fila da Meta sem processar é sempre alarme em destaque, nunca voltar", () => {
+  const ALARME_FRASE = "fila da Meta sem processar depois da publicação: worker parado OU a API não conseguiu enfileirar (Redis); a ferramenta não distingue; conferir o worker-meta-webhook e o Redis agora";
+  const linha = (o: Partial<Record<string, number>>) => vivo({ atrasados: 0, atrasados_pos_limite: 0, processados_20min: 0, maduros_20min: 0, sem_org_atrasados: 0, ...o });
+  const itemMeta = (r: Awaited<ReturnType<typeof executar>>) => servico(r, "worker-meta-webhook", "v_meta_status_events");
+
+  it("S1: Redis em manutenção até 1 min atrás, 4 eventos por minuto, nenhum evento novo desde então: observar com o alarme em destaque e os números medidos, nunca voltar", async () => {
+    const b = new BancoFalso(40);
+    // 37 min de publicação a 4 eventos por minuto: 148 não processados depois do limite; nenhum processado; 72 recebidos "maduros" (2 a 20 min atrás).
+    b.respostas["W:meta"] = linha({ atrasados: 148, atrasados_pos_limite: 148, processados_20min: 0, maduros_20min: 72 });
+    for (const modo of ["pos-30min", "pos-24h"] as const) {
+      const r = await executar(opcoes(b, { modo }));
+      expect(r.veredito, modo).toBe("observar");
+      expect(itemMeta(r), modo).toMatchObject({ estado: "alarme" });
+      expect(r.alarmes_destacados.some((a) => a.startsWith(ALARME_FRASE)), modo).toBe(true);
+      // Números medidos no próprio alarme.
+      const alarme = r.alarmes_destacados.find((a) => a.startsWith(ALARME_FRASE))!;
+      expect(alarme, modo).toContain("148 eventos com organização");
+      expect(alarme, modo).toContain("0 processados entre os 72 recebidos maduros");
+      expect(r.motivos.join(" "), modo).toContain("ALARME: fila da Meta sem processar depois da publicação");
+      expect(paraMarkdown(r), modo).toContain(`> **ALARME: ${ALARME_FRASE}`);
+      expect(JSON.stringify(r)).not.toContain('"tecnica"');
+    }
+  });
+
+  it("S2: Redis que responde ao PING mas recusa escrita (API 'ok', banco com os mesmos números): a mesma leitura, observar com o alarme em destaque", async () => {
+    const b = new BancoFalso(40);
+    b.respostas["W:meta"] = linha({ atrasados: 150, atrasados_pos_limite: 150, processados_20min: 0, maduros_20min: 30 });
+    // /api/health só faz PING (src/lib/health-check.ts:91): continua "ok" mesmo com o Redis recusando escrita.
+    const r = await executar(opcoes(b, { fetcher: fetcherFalso({ saude: { status: 200, corpo: '{"status":"ok"}' } }) }));
+    expect(servico(r, "api", "GET /api/health").estado).toBe("ok");
+    expect(r.veredito).toBe("observar");
+    expect(r.alarmes_destacados.join(" ")).toContain(ALARME_FRASE);
+    expect(r.alarmes_destacados.join(" ")).toContain("a ferramenta não distingue");
+  });
+
+  it("fila parada de verdade (worker morto, mesmos números das sondas): também observar com o alarme em destaque, com a API saudável ou ruim", async () => {
+    for (const saude of [undefined, { status: 503, corpo: '{"status":"degraded"}' }, { status: 503, corpo: "" }, { status: 503, corpo: '{"status":"draining"}' }]) {
+      const b = new BancoFalso(40);
+      b.respostas["W:meta"] = PARADO;
+      const r = await executar(opcoes(b, { fetcher: fetcherFalso({ saude }) }));
+      expect(r.veredito, JSON.stringify(saude)).toBe("observar");
+      expect(r.alarmes_destacados.join(" "), JSON.stringify(saude)).toContain(ALARME_FRASE);
+    }
+  });
+
+  it("a consulta continua usando o limite da publicação (10:00 menos 10 min; o banco marca 10:40: 3000 s) e o alarme sai com órfãos sem organização ao lado", async () => {
+    for (const semOrg of [0, 240]) {
+      const b = new BancoFalso(40);
+      b.respostas["W:meta"] = linha({ atrasados: 150, atrasados_pos_limite: 150, processados_20min: 0, maduros_20min: 30, sem_org_atrasados: semOrg });
+      const r = await executar(opcoes(b));
+      expect(b.consultasFeitas.find((s) => s.includes("atrasados_pos_limite"))).toContain("3000 seconds");
+      expect(r.veredito, `sem org ${semOrg}`).toBe("observar");
+      expect(r.alarmes_destacados.join(" "), `sem org ${semOrg}`).toContain(ALARME_FRASE);
+      if (semOrg) expect(r.alarmes_destacados.join(" "), `sem org ${semOrg}`).toContain("SEM organização acumulados");
+    }
+  });
+
+  it("99 não processados, ou 100 sem recebidos maduros, ou com o worker processando: não é o alarme de fila parada (os outros alarmes continuam)", async () => {
+    for (const l of [linha({ atrasados: 99, atrasados_pos_limite: 99, maduros_20min: 30 }), linha({ atrasados: 100, atrasados_pos_limite: 100, maduros_20min: 0 }), linha({ atrasados: 150, atrasados_pos_limite: 150, processados_20min: 40, maduros_20min: 30 })]) {
+      const b = new BancoFalso(40);
+      b.respostas["W:meta"] = l;
+      const r = await executar(opcoes(b));
+      expect(r.veredito).toBe("observar");
+      expect(r.alarmes_destacados.join(" ")).not.toContain(ALARME_FRASE);
+    }
+  });
+
+  it("o texto antigo que prometia 'voltar' com a fila parada e a API saudável saiu de todos os alarmes", async () => {
+    const b = new BancoFalso(40);
+    b.respostas["W:meta"] = linha({ atrasados: 150, atrasados_pos_limite: 0, processados_20min: 500, maduros_20min: 30 });
+    const r = await executar(opcoes(b));
+    expect(r.alarmes_destacados.join(" ")).toContain("eventos da Meta sem processar");
+    expect(r.alarmes_destacados.join(" ")).not.toMatch(/dar voltar|só dá voltar/);
   });
 });

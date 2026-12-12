@@ -3,12 +3,10 @@ import { lintSql } from "./consultas";
 import { APLICAVEIS, AVALIADORES, GATILHOS, janelaEmMin, pior } from "./regras";
 import { CONFIRMAR_APOS_S_PADRAO, ESTADOS_DE_MONITORAMENTO, FRASES_POLITICA, OBSERVACAO_INICIO_PADRAO, ROTULO_DOMINIO, fimDaObservacao } from "./politica";
 import {
-  ALARME_META_COM_API_RUIM,
   MARGEM_RELOGIO_MIN_PADRAO,
   TOLERANCIA_BOOT_MIN_PADRAO,
   URL_API_PADRAO,
   URL_FRONTEND_PADRAO,
-  juntarAlarmes,
   limiteDeBoot,
   lintSinais,
   aplicarDeclaracoesDeSaude,
@@ -274,27 +272,11 @@ async function lerServicos(o: OpcoesExecucao): Promise<ItemServico[]> {
   const bancoAlcancado = agoraBanco !== null && !workers.some((w) => w.estado === "erro");
   servicos.push(...(await verificarHttp(o.fetcher, { urlApi: o.urlApi ?? URL_API_PADRAO, urlFrontend: o.urlFrontend ?? URL_FRONTEND_PADRAO, shaFrontend: o.shaFrontend, bancoAlcancado })));
   servicos.push(...workers);
-  descontarApiRuimDaFilaMeta(servicos);
   servicos.push(...(await verificarVersoes(o.provedorVersao, o.sha, limiteBoot, ctxData)));
   const ciclosNaLinhaDeBase = new Set((o.baseline?.servicos ?? []).filter((b) => b.cicloDeclarado).map((b) => b.servico));
   await aplicarDeclaracoesDeSaude(servicos, o.provedorVersao, limiteBoot, ctxData, ciclosNaLinhaDeBase);
   if (o.modo === "linha-de-base") for (const s of servicos) delete s.bloqueiaSeguir;
   return servicos;
-}
-
-/**
- * Fila da Meta parada com a API NÃO saudável na mesma leitura (degraded, draining, ilegível): Redis ou banco fora derruba as duas
- * coisas, e a ferramenta não consegue separar a causa. Sem atribuição à publicação, a fila vira alarme para pessoa, nunca voltar.
- */
-function descontarApiRuimDaFilaMeta(servicos: ItemServico[]): void {
-  const api = servicos.find((s) => s.servico === "api" && s.verificacao.startsWith("GET"));
-  if (api?.estado === "ok") return;
-  for (const s of servicos) {
-    if (s.servico !== "worker-meta-webhook" || !s.tecnica) continue;
-    delete s.tecnica;
-    s.alarmeDestacado = juntarAlarmes(s.alarmeDestacado, ALARME_META_COM_API_RUIM);
-    s.detalhe += `; mas a API não está saudável na mesma leitura (${api ? `estado ${api.estado}` : "sem leitura"}): dependência externa pode ser a causa, sem prova de que é da publicação`;
-  }
 }
 
 const chaveFalha = (servico: string, dominio: string) => `${servico}|${dominio}`;

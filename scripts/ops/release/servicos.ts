@@ -34,17 +34,24 @@ export const ALARME_API_DEGRADADA = "API degradada: dependência externa; voltar
 /** Alarme destacado: API em parada graciosa ("draining"). Não é falha de publicação. */
 export const ALARME_API_DRENANDO = "API em parada graciosa (draining): conferir se alguém está reiniciando ou publicando; não é falha técnica de publicação";
 
+/**
+ * Alarme destacado: fila da Meta sem processar DEPOIS da publicação (100 ou mais eventos com organização recebidos depois do limite, nenhum
+ * processado entre os recebidos em 20 min). A causa pode ser o worker parado OU a API que gravou o evento e não conseguiu enfileirá-lo
+ * (Redis em manutenção, ou respondendo ao PING e recusando escrita): o banco não distingue as duas. Por isso é SEMPRE alarme para uma pessoa,
+ * nunca falha técnica e nunca "voltar". A frase inicial é a do dono; os números medidos vão no fim.
+ */
+export const ALARME_META_PARADA_TEXTO = "fila da Meta sem processar depois da publicação: worker parado OU a API não conseguiu enfileirar (Redis); a ferramenta não distingue; conferir o worker-meta-webhook e o Redis agora";
+export function alarmeMetaParada(m: { posLimite: number; processados: number; maduros: number }): string {
+  return `${ALARME_META_PARADA_TEXTO} (medido: ${m.posLimite} eventos com organização recebidos depois do início da publicação sem processar há mais de ${ATRASO_META_MIN} min; ${m.processados} processados entre os ${m.maduros} recebidos maduros nos últimos 20 min)`;
+}
+
 /** Alarme destacado: fila da Meta com eventos sem processar que a ferramenta não consegue atribuir à publicação. */
 export const ALARME_META_SEM_PROCESSAR =
-  "eventos da Meta sem processar: podem ser órfãos de uma queda anterior à publicação (a API grava o evento antes de enfileirar e nada o recoloca na fila), ou o worker está processando com atraso. Conferir o worker-meta-webhook no painel/log; a ferramenta só dá voltar com 100 ou mais eventos COM organização recebidos depois do início da publicação, nenhum processado em 20 min e a API saudável";
+  "eventos da Meta sem processar: podem ser órfãos de uma queda anterior à publicação (a API grava o evento antes de enfileirar e nada o recoloca na fila), ou o worker está processando com atraso. Conferir o worker-meta-webhook e o Redis no painel/log";
 
 /** Alarme destacado: eventos da Meta SEM organização acumulados (não entram na fila: não são fila parada). */
 export const ALARME_META_SEM_ORG =
   "eventos da Meta SEM organização acumulados: a API os grava e responde 503 sem enfileirar, então não são fila parada nem prova de falha da publicação; avaliar com uma pessoa (canal sem organização, ou Redis/banco fora no recebimento)";
-
-/** Alarme destacado: fila da Meta parada, mas a API não está saudável na mesma leitura (Redis fora derruba os dois). */
-export const ALARME_META_COM_API_RUIM =
-  "eventos da Meta sem processar com a API degradada ou ilegível na mesma leitura: dependência externa (Redis ou banco) pode ser a causa; voltar a publicação pode não resolver";
 
 /** Mesmo cálculo de `opaqueRevision` do frontend (scripts/generate-app-revision.mjs). */
 export function revisaoOpaca(sha: string): string {
@@ -228,11 +235,11 @@ export interface SinalWorker {
   ociosoMin: number;
   sql: string | ((c: ContextoSinal) => string);
   /**
-   * Leitura complementar (fila). `tecnica` = PROVA DE FILA PARADA: só ela torna o alarme uma falha técnica de publicação.
-   * Zero atividade sozinho nunca é técnico (provedor de IA fora, interruptor geral da IA e 20 min sem eventos da Meta também zeram).
-   * Hoje só o atraso do webhook da Meta é prova; pendentes do robô podem ser envio retido de propósito (`alarmeDestacado`, sem `tecnica`).
+   * Leitura complementar (fila). Nunca produz falha técnica de publicação: zero atividade, fila atrasada e saídas pendentes são
+   * ALARME EM DESTAQUE para uma pessoa (`alarmeDestacado`), porque nenhuma delas é atribuível à publicação sem ambiguidade
+   * (fila da Meta: worker parado OU Redis que impediu a API de enfileirar; saídas do robô: consumidor parado OU freio de envio).
    */
-  extra?: (r: Row) => { estado: Estado; detalhe: string; tecnica?: boolean; alarmeDestacado?: string } | null;
+  extra?: (r: Row) => { estado: Estado; detalhe: string; alarmeDestacado?: string } | null;
 }
 
 export const sqlDoSinal = (s: SinalWorker, c: ContextoSinal): string => (typeof s.sql === "function" ? s.sql(c) : s.sql);
@@ -275,20 +282,20 @@ WHERE "receivedAt" > now() - interval '24 hours'`,
       const processados = Number(r.processados_20min ?? 0);
       const maduros = Number(r.maduros_20min ?? 0);
       const semOrg = Number(r.sem_org_atrasados ?? 0);
-      // Eventos sem organização: contagem à parte, só informativa, e alarme em destaque para pessoa acima do piso PROPOSTO. Nunca técnico.
-      const notaSemOrg = semOrg > 0 ? `; ${semOrg} evento(s) SEM organização sem processar há mais de ${ATRASO_META_MIN} min (informativo, fora da prova de fila parada; PROPOSTO: alarme para pessoa a partir de ${SEM_ORG_META_PISO})` : "";
+      // Eventos sem organização: contagem à parte, só informativa, e alarme em destaque para pessoa acima do piso PROPOSTO.
+      const notaSemOrg = semOrg > 0 ? `; ${semOrg} evento(s) SEM organização sem processar há mais de ${ATRASO_META_MIN} min (informativo, fora da contagem de fila parada; PROPOSTO: alarme para pessoa a partir de ${SEM_ORG_META_PISO})` : "";
       const alarmeSemOrg = semOrg >= SEM_ORG_META_PISO ? ALARME_META_SEM_ORG : undefined;
       const juntar = (a: string | undefined) => (a && alarmeSemOrg ? `${a} | ${alarmeSemOrg}` : (a ?? alarmeSemOrg));
       if (atrasados >= ATRASADOS_META_LIMITE) {
-        // Falha técnica só com prova MEDIDA, positiva, datada e atribuível: (a) 100 ou mais recebidos COM organização DEPOIS do limite e sem
-        // processar há mais de 15 min, E (b) nenhum processado entre os recebidos (com organização) nos últimos 20 min, havendo recebidos
-        // maduros (com mais de 2 min) que o worker já deveria ter processado. Atrasados antigos ou com o worker processando: alarme para
-        // pessoa, nunca voltar.
+        // 100 ou mais recebidos COM organização DEPOIS do limite e sem processar há mais de 15 min, E nenhum processado entre os
+        // recebidos (com organização) nos últimos 20 min, havendo recebidos maduros (mais de 2 min) que o worker já deveria ter
+        // processado. É a leitura mais forte que o banco permite, e AINDA ASSIM não distingue worker parado de Redis que impediu a
+        // API de enfileirar (Redis em manutenção, ou respondendo ao PING e recusando escrita): sempre alarme em destaque, nunca técnico.
         if (posLimite >= ATRASADOS_META_LIMITE && processados === 0 && maduros > 0) {
-          return { estado: "alarme", tecnica: true, ...(alarmeSemOrg ? { alarmeDestacado: alarmeSemOrg } : {}), detalhe: `${posLimite} eventos recebidos depois do início da publicação sem processar há mais de ${ATRASO_META_MIN} min e nenhum dos ${maduros} recebidos maduros nos últimos 20 min foi processado: fila parada (PROPOSTO: >= ${ATRASADOS_META_LIMITE})${notaSemOrg}` };
+          return { estado: "alarme", alarmeDestacado: juntar(alarmeMetaParada({ posLimite, processados, maduros })), detalhe: `${posLimite} eventos recebidos depois do início da publicação sem processar há mais de ${ATRASO_META_MIN} min e nenhum dos ${maduros} recebidos maduros nos últimos 20 min foi processado (PROPOSTO: >= ${ATRASADOS_META_LIMITE}): worker parado OU a API não conseguiu enfileirar (Redis); a ferramenta não distingue; alarme para uma pessoa avaliar${notaSemOrg}` };
         }
         const porque = posLimite < ATRASADOS_META_LIMITE ? `só ${posLimite} deles foram recebidos depois do início da publicação (o resto é anterior: sem prova de que é desta publicação)` : processados > 0 ? `o worker processou ${processados} evento(s) recebido(s) nos últimos 20 min` : "não há evento recente para provar que o worker parou";
-        return { estado: "alarme", alarmeDestacado: juntar(ALARME_META_SEM_PROCESSAR), detalhe: `${atrasados} eventos sem processar há mais de ${ATRASO_META_MIN} min; ${porque}: alarme para uma pessoa avaliar, não é falha técnica${notaSemOrg}` };
+        return { estado: "alarme", alarmeDestacado: juntar(ALARME_META_SEM_PROCESSAR), detalhe: `${atrasados} eventos sem processar há mais de ${ATRASO_META_MIN} min; ${porque}: alarme para uma pessoa avaliar${notaSemOrg}` };
       }
       if (atrasados > 0) return { estado: alarmeSemOrg ? "alarme" : "atencao", ...(alarmeSemOrg ? { alarmeDestacado: alarmeSemOrg } : {}), detalhe: `${atrasados} evento(s) sem processar há mais de ${ATRASO_META_MIN} min (referência: 0 em 7 dias)${notaSemOrg}` };
       if (semOrg > 0) return { estado: alarmeSemOrg ? "alarme" : "ok", ...(alarmeSemOrg ? { alarmeDestacado: alarmeSemOrg } : {}), detalhe: notaSemOrg.slice(2) };
@@ -371,15 +378,14 @@ export async function verificarWorkers(banco: Banco, ctx: ContextoSinal = { segu
       const detalhes = { recente, n_1h: Number(r?.n_1h ?? 0), n_24h: n24, ultimo: r?.ultimo === null || r?.ultimo === undefined ? null : String(r.ultimo) };
       let estado: Estado;
       let detalhe: string;
-      let tecnica = false;
       let alarmeDestacado: string | undefined;
       let semMedicao = false;
       if (recente > 0) {
         estado = "ok";
         detalhe = `vivo${s.tipo === "indireto" ? " (sinal indireto)" : ""}: ${recente} em ${s.ociosoMin} min, ${detalhes.n_1h} em 1 h, último ${detalhes.ultimo}`;
       } else if (s.tipo === "direto") {
-        // Zero atividade sozinho é ALARME para pessoa, nunca falha técnica: a causa pode ser provedor de IA fora, IA desligada pelo
-        // interruptor geral ou 20 min sem eventos da Meta. Falha técnica só com prova de fila parada (extra abaixo).
+        // Zero atividade sozinho é ALARME para pessoa: a causa pode ser provedor de IA fora, IA desligada pelo interruptor geral ou
+        // 20 min sem eventos da Meta.
         estado = "alarme";
         detalhe = `sem atividade: nenhuma em ${s.ociosoMin} min (${n24} em 24 h); alarme para uma pessoa avaliar (não prova fila parada)`;
       } else {
@@ -392,10 +398,9 @@ export async function verificarWorkers(banco: Banco, ctx: ContextoSinal = { segu
       if (extra) {
         estado = pior([estado, extra.estado]);
         detalhe += `; ${extra.detalhe}`;
-        if (extra.tecnica) tecnica = true;
         alarmeDestacado = extra.alarmeDestacado;
       }
-      itens.push({ servico: s.worker, verificacao: s.sinal, estado, detalhe, detalhes, dominio: "sinal_de_vida", ...(tecnica ? { tecnica: true } : {}), ...(alarmeDestacado ? { alarmeDestacado } : {}), ...(semMedicao ? { semMedicao: true } : {}) });
+      itens.push({ servico: s.worker, verificacao: s.sinal, estado, detalhe, detalhes, dominio: "sinal_de_vida", ...(alarmeDestacado ? { alarmeDestacado } : {}), ...(semMedicao ? { semMedicao: true } : {}) });
     } catch (e) {
       // Worker com sinal definido: consulta que falha (inclusive por permissão) é falha de leitura, não "sem medição possível".
       itens.push({ ...erroDeConsulta(s.worker, s.sinal, e), dominio: "sinal_de_vida" });
