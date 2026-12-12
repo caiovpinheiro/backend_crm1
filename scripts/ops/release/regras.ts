@@ -425,10 +425,15 @@ export function avaliarM6(rows: Row[], ctx: CtxRegra): Avaliacao {
   const rollbackMantem = ctx.modo === "pos-rollback" && ctx.alvoMantem407 === true;
   // Rollback para um alvo SEM o #407 (f4fd2c96): o valor > 0 é o sinal automático de que a volta pegou.
   const voltaSem407 = ctx.modo === "pos-rollback" && ctx.alvoMantem407 === false;
-  const referencia = ctx.modo === "linha-de-base" || (ctx.modo === "pos-rollback" && ctx.alvoMantem407 === undefined);
+  // Depois do rollback SEM o alvo informado, M6 não tem como provar a volta: não verificável (nunca "referência", que deixaria "seguir").
+  const semAlvo = ctx.modo === "pos-rollback" && ctx.alvoMantem407 === undefined;
+  const referencia = ctx.modo === "linha-de-base";
   let estado: Estado;
   let nota: string | undefined;
-  if (voltaSem407) {
+  if (semAlvo) {
+    estado = "nao_verificavel";
+    nota = `alvo do rollback NÃO informado: ${cruzados} cruzado(s) em ${total} evento(s) não provam que a volta pegou (o valor esperado depende de o alvo manter o #407 ou não); informar o alvo (--rollback-mantem-407 sim|nao) e rodar de novo`;
+  } else if (voltaSem407) {
     if (total === 0) {
       estado = "nao_verificavel";
       nota = "nenhum evento de status na janela: não há como confirmar a volta por M6 (conferir o GIT_SHA do log de boot)";
@@ -440,16 +445,18 @@ export function avaliarM6(rows: Row[], ctx: CtxRegra): Avaliacao {
       nota = "cruzados = 0 com eventos na janela: o #407 parece ainda ativo, ou seja, a volta pode não ter pegado. Conferir o GIT_SHA do log de boot dos 11 serviços e repetir com a janela completa";
     }
   } else estado = referencia ? "referencia" : cruzados > 0 ? "alarme" : "ok";
-  const lim = voltaSem407
+  const lim = semAlvo
+    ? "depois do rollback sem o alvo informado: NÃO VERIFICÁVEL (informar --rollback-mantem-407 sim|nao e rodar de novo)"
+    : voltaSem407
     ? "alvo sem o #407: esperado > 0 (cerca de 100 por hora no horário comercial); 0 com eventos na janela completa = a volta pode não ter pegado (atenção); sem eventos = não verificável"
     : referencia
-      ? "referência: antes do #407 (ou depois do rollback sem o alvo informado) o valor > 0 é esperado; NÃO prova a volta"
+      ? "referência: antes do #407 o valor > 0 é esperado; NÃO prova a volta"
       : rollbackMantem
         ? "alvo do rollback mantém o #407: esperado 0; > 0 = o filtro não está ativo"
         : "esperado 0; > 0 = o filtro do #407 não está ativo";
   return {
-    linhas: [linha(ctx, "M6", "cruzados", cruzados, estado, lim, { cruzados, total }, nota)],
-    resumo: `${cruzados} cruzado(s) em ${total} evento(s)`,
+    linhas: [linha(ctx, "M6", "cruzados", cruzados, estado, lim, semAlvo ? { cruzados, total, alvo_informado: false } : { cruzados, total }, nota)],
+    resumo: `${cruzados} cruzado(s) em ${total} evento(s)${semAlvo ? "; alvo do rollback não informado" : ""}`,
     gatilhos: [],
   };
 }

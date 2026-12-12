@@ -263,6 +263,7 @@ export function alarmeDeVerificacao(v: Verificacao): string | null {
     const semBase = v.linhas.some((l) => l.estado === "nao_verificavel" && l.detalhes.linha_de_base_valida === false);
     if (semBase) return `${nome} NÃO VERIFICÁVEL: sem linha de base válida de ${v.id} (${resumo}), então não há com o que comparar e o resultado não pode dar "seguir"; conferir o arquivo passado em --baseline (precisa ser do modo linha-de-base e ter ${v.id} medido, não falho) e, se não houver, gravar a linha de base e rodar de novo com --baseline`;
     const orgs = v.linhas.filter((l) => l.estado === "nao_verificavel").map((l) => l.chave);
+    if (v.id === "M6" && v.linhas.some((l) => l.estado === "nao_verificavel" && l.detalhes.alvo_informado === false)) return `${nome} NÃO VERIFICÁVEL: depois do rollback sem o alvo informado, M6 não prova que a volta pegou e o resultado não pode dar "seguir"; conferir para qual alvo o rollback voltou e informá-lo (--rollback-mantem-407 sim|nao: f1f7a94a, 65a98635 e 003c4427 mantêm o #407; f4fd2c96 não) e rodar de novo`;
     if (v.id === "M4") return `${nome} NÃO VERIFICÁVEL: entrada de org principal sem amostra para julgar (${orgs.join(", ")}); conferir se essas orgs estão recebendo mensagens agora (webhook da Meta, canal conectado e log da API: a entrada pode ter parado) e repetir com janela maior (--janela-m4, ex.: "2 hours")`;
     return `${nome} NÃO VERIFICÁVEL: ${resumo}; conferir ${orgs.length ? `${orgs.join(", ")} ` : ""}pelo detalhe de ${v.id} neste relatório (a nota da linha diz o que falta) e repetir a verificação`;
   }
@@ -374,7 +375,7 @@ function pendenciasManuais(modo: Modo, servicos: ItemServico[], alvoMantem407: b
   }
   if (modo === "pos-rollback") {
     p.push("Depois do rollback, reiniciar worker-campaigns e worker-distribution à mão e conferir o GIT_SHA do log de boot de cada um (e dos outros 9 serviços: o webhook aceito não prova a troca).");
-    if (alvoMantem407 === undefined) p.push("Alvo do rollback não informado (--rollback-mantem-407 sim|nao): M6 fica só como referência e NÃO prova que a volta pegou. Informe o alvo (f1f7a94a, 65a98635 e 003c4427 mantêm o #407; f4fd2c96 não).");
+    if (alvoMantem407 === undefined) p.push("Alvo do rollback não informado (--rollback-mantem-407 sim|nao): M6 fica NÃO VERIFICÁVEL e NÃO prova que a volta pegou; o veredito não passa de OBSERVAR. Informe o alvo (f1f7a94a, 65a98635 e 003c4427 mantêm o #407; f4fd2c96 não) e rode de novo.");
     else if (alvoMantem407 === false) p.push("Alvo f4fd2c96 (sem o #407): M6 > 0 depois da volta é o sinal automático de que a volta pegou; M6 = 0 com eventos na janela completa vira atenção (a volta pode não ter pegado). Confirmar sempre pelo GIT_SHA do log de boot.");
     p.push("Levantar as mensagens que falharam durante a publicação (M1 e M7, por id de conversa) para reenvio humano, sem duplicar.");
   }

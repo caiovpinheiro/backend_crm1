@@ -14,7 +14,7 @@ import { AVISO_MODO_ANTIGO, AVISO_SEM_VOLTAR_AUTOMATICO, fimDaObservacao } from 
 import { paraMarkdown } from "./relatorio";
 import { APLICAVEIS, AVALIADORES, CODIGOS_ERRO_IGNORADO, CODIGOS_ERRO_PREVISTO, CODIGOS_ERRO_PROVEDOR, DEPENDEM_DA_LINHA_DE_BASE, classificarCodigoErro, julgarErroIa, julgarFalhaEnvio } from "./regras";
 import { lintSinais, provedorDeArquivo, provedorDeCaminho, revisaoOpaca, type Fetcher } from "./servicos";
-import type { Row } from "./tipos";
+import type { RelatorioJson, Row, Veredito } from "./tipos";
 
 const DIR = join(fileURLToPath(new URL(".", import.meta.url)), "consultas");
 const CONSULTAS = carregarConsultas(DIR);
@@ -132,6 +132,20 @@ function opcoes(banco: BancoFalso, extra: Partial<OpcoesExecucao> = {}): OpcoesE
 const ERROS = (previstos: number, provedor: number, aplicacao: number) => ({ erros_previstos: previstos, erros_provedor: provedor, erros_aplicacao: aplicacao });
 
 const verificacao = (r: Awaited<ReturnType<typeof executar>>, id: string) => r.verificacoes.find((v) => v.id === id)!;
+
+/**
+ * Veredito "se só faltassem as medições que a ferramenta ainda não tem" (versão medida e sinal de vida/saúde medidos de todos os
+ * serviços, frente #423, não ligada). Enquanto houver serviço sem medição o veredito real é, no máximo, "observar" (decisão do dono de
+ * 12/12/2026: declaração digitada nunca libera "seguir"). Este auxiliar separa essa pendência PERMANENTE de qualquer outro motivo de
+ * observar (alarme, atenção, não verificável, falha de leitura, janela parcial...): devolve "seguir" só quando TODOS os motivos são
+ * dessa pendência e não há alarme em destaque. Os testes de "este problema impede seguir" usam-no para continuar provando que o
+ * problema, e não a pendência de medição, é o que impede.
+ */
+function efetivo(r: RelatorioJson): Veredito {
+  if (r.veredito !== "observar") return r.veredito;
+  const soPendenciaDeMedicao = r.alarmes_destacados.length === 0 && r.motivos.every((m) => /^[\w-]+: (sem prova de versão|saúde não verificada): /.test(m) || m.startsWith("Linha de base:"));
+  return soPendenciaDeMedicao ? "seguir" : "observar";
+}
 
 describe("estados e veredito", () => {
   it("tudo dentro do limiar, janela completa e versões provadas: seguir", async () => {
@@ -301,14 +315,14 @@ describe("falhas nunca viram ok", () => {
     expect(r.pendencias_manuais.join(" ")).toContain("reiniciar worker-campaigns");
   });
 
-  it("M6 é referência na linha de base e depois de rollback", async () => {
+  it("M6 é referência na linha de base; depois de rollback sem o alvo informado é não verificável (oitava conferência P1)", async () => {
     const b = new BancoFalso(0);
     b.respostas.M6 = [{ cruzados: 40, total: 1200 }];
     const base = await executar(opcoes(b, { modo: "linha-de-base", publicadoEm: null }));
     expect(verificacao(base, "M6").estado).toBe("referencia");
     b.minDepois = 45;
     const rb = await executar(opcoes(b, { modo: "pos-rollback" }));
-    expect(verificacao(rb, "M6").estado).toBe("referencia");
+    expect(verificacao(rb, "M6").estado).toBe("nao_verificavel");
   });
 
   it("B1: sem declaração de versão de nenhum serviço, nunca seguir (pos-30min e pos-rollback)", async () => {
@@ -631,10 +645,10 @@ describe("revisão do PR #424: B1, B2, N1 a N4", () => {
     b.respostas.M6 = [{ cruzados: 0, total: 0 }];
     r = await executar(opcoes(b, { modo: "pos-rollback", alvoMantem407: false }));
     expect(verificacao(r, "M6").estado).toBe("nao_verificavel");
-    // Sem alvo informado continua só referência.
+    // Sem alvo informado NÃO é mais referência: é não verificável (oitava conferência P1).
     b.respostas.M6 = [{ cruzados: 0, total: 500 }];
     r = await executar(opcoes(b, { modo: "pos-rollback" }));
-    expect(verificacao(r, "M6").estado).toBe("referencia");
+    expect(verificacao(r, "M6").estado).toBe("nao_verificavel");
   });
 });
 
@@ -2615,6 +2629,8 @@ async function baselineDe(tipo: TipoBase, orfasNaBase = 4): Promise<Rel7 | null>
 /** Minutos desde a publicação em que cada modo já tem a janela completa. */
 const MIN_DO_MODO = { "pos-30min": 40, "pos-24h": 1440, "pos-rollback": 45 } as const;
 const MODOS_POS = ["pos-30min", "pos-24h", "pos-rollback"] as const;
+/** Depois do rollback o alvo precisa ser informado (senão M6 é não verificável): nos testes que não tratam de M6, informa-se um alvo que mantém o #407. */
+const ALVO_DO_MODO = (modo: string) => (modo === "pos-rollback" ? { alvoMantem407: true } : {});
 
 describe("sétima conferência N1: M11 sem linha de base válida é não verificável com alarme, nunca seguir", () => {
   it("a baseline de teste com M11 falho realmente não tem linha de M11 (a falha é da própria linha de base)", async () => {
@@ -2673,13 +2689,13 @@ describe("sétima conferência N1: M11 sem linha de base válida é não verific
   it("controle: com linha de base válida, 4 órfãs segue (sem alarme) e 5.000 órfãs contra a base 4 é alarme", async () => {
     const baseline = await baselineDe("valida", 4);
     for (const modo of ["pos-24h", "pos-rollback"] as const) {
-      const ok = await executar(opcoes(new BancoFalso(MIN_DO_MODO[modo]), { modo, baseline }));
+      const ok = await executar(opcoes(new BancoFalso(MIN_DO_MODO[modo]), { modo, baseline, ...ALVO_DO_MODO(modo) }));
       expect(verificacao(ok, "M11").estado, modo).toBe("ok");
       expect(ok.alarmes_destacados, modo).toEqual([]);
       expect(ok.veredito, modo).toBe("seguir");
       const b = new BancoFalso(MIN_DO_MODO[modo]);
       b.respostas.M11 = [{ orfas: 5000 }];
-      const r = await executar(opcoes(b, { modo, baseline }));
+      const r = await executar(opcoes(b, { modo, baseline, ...ALVO_DO_MODO(modo) }));
       expect(verificacao(r, "M11").estado, modo).toBe("alarme");
       expect(r.veredito, modo).toBe("observar");
     }
@@ -2712,7 +2728,7 @@ describe("sétima conferência: varredura da linha de base (a: ausência ou falh
         for (const orfas of [0, 4, 12, 5000]) {
           const b = new BancoFalso(MIN_DO_MODO[modo]);
           b.respostas.M11 = [{ orfas }];
-          const r = await executar(opcoes(b, { modo, baseline }));
+          const r = await executar(opcoes(b, { modo, baseline, ...ALVO_DO_MODO(modo) }));
           const rotulo = `${modo} / base ${tipo} / ${orfas} órfãs`;
           total++;
           const baseValida = tipo === "valida";
@@ -2899,5 +2915,53 @@ describe("sétima conferência (detalhes): relógio do banco com a mesma leitura
     p.respostas.M4 = new ErroBanco("permission denied", "permissao");
     const rp = await executar(opcoes(p));
     expect(verificacao(rp, "M4").alarmeDestacado).toContain("conferir as permissões");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Oitava conferência (decisões do dono de 12/12/2026): P1, M6 sem o alvo do rollback
+// ---------------------------------------------------------------------------
+describe("oitava conferência P1: depois do rollback sem o alvo informado, M6 é não verificável e bloqueia seguir", () => {
+  it("12 combinações (cruzados e total) sem o alvo: M6 não verificável, alarme em destaque que nomeia M6 e a opção, nunca seguir", async () => {
+    let n = 0;
+    for (const cruzados of [0, 1, 5, 300]) {
+      for (const total of [0, 100, 1200]) {
+        const b = new BancoFalso(45);
+        b.respostas.M6 = [{ cruzados, total }];
+        const r = await executar(opcoes(b, { modo: "pos-rollback" }));
+        const rotulo = `cruzados=${cruzados} total=${total}`;
+        expect(verificacao(r, "M6").estado, rotulo).toBe("nao_verificavel");
+        const a = verificacao(r, "M6").alarmeDestacado!;
+        expect(a, rotulo).toMatch(/^M6 \(/);
+        expect(a, rotulo).toContain("--rollback-mantem-407");
+        expect(a, rotulo).toContain("rodar de novo");
+        expect(r.alarmes_destacados, rotulo).toContain(a);
+        expect(r.motivos.join(" "), rotulo).toContain("M6 não verificável");
+        expect(r.veredito, rotulo).toBe("observar");
+        expect(efetivo(r), rotulo).toBe("observar");
+        n++;
+      }
+    }
+    expect(n).toBe(12);
+  });
+
+  it("com o alvo informado (sim ou nao) o alarme some e M6 volta a julgar; na linha de base continua referência", async () => {
+    const b = new BancoFalso(45);
+    b.respostas.M6 = [{ cruzados: 60, total: 500 }];
+    const sem = await executar(opcoes(b, { modo: "pos-rollback", alvoMantem407: false }));
+    expect(verificacao(sem, "M6").estado).toBe("ok");
+    expect(verificacao(sem, "M6").alarmeDestacado).toBeUndefined();
+    const mantem = await executar(opcoes(b, { modo: "pos-rollback", alvoMantem407: true }));
+    expect(verificacao(mantem, "M6").estado).toBe("alarme");
+    const base = await executar(opcoes(b, { modo: "linha-de-base", publicadoEm: null }));
+    expect(verificacao(base, "M6").estado).toBe("referencia");
+    expect(verificacao(base, "M6").alarmeDestacado).toBeUndefined();
+  });
+
+  it("a pendência manual diz que M6 fica não verificável e que o veredito não passa de observar", async () => {
+    const r = await executar(opcoes(new BancoFalso(45), { modo: "pos-rollback" }));
+    const p = r.pendencias_manuais.find((x) => x.includes("--rollback-mantem-407"))!;
+    expect(p).toContain("NÃO VERIFICÁVEL");
+    expect(p).toContain("OBSERVAR");
   });
 });
