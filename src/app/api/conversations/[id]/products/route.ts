@@ -5,6 +5,11 @@ import { requireConversationAccess } from "@/lib/conversation-access";
 import { getContactChannelSession, getConversationSession } from "@/lib/channel-session";
 import { getConversationLite } from "@/services/conversations";
 import { sendProductsToConversation } from "@/services/conversation-products";
+import { CONTACT_OPTED_OUT_CODE } from "@/lib/contact-optout";
+import {
+  checkContactProactiveOptOut,
+  PROACTIVE_SENDS_STOPPED_CODE,
+} from "@/lib/proactive-send-guard";
 import { markMessageProductSent } from "@/services/product-sent-trigger";
 import {
   isProductSendFormat,
@@ -52,6 +57,33 @@ export async function POST(request: Request, context: RouteContext) {
     const conv = await getConversationLite(id);
     if (!conv) {
       return NextResponse.json({ message: "Conversa não encontrada." }, { status: 404 });
+    }
+
+    // Opt-out do contato (registro no contato): envio por token (API externa) é
+    // proativo e o escopo não leva o contactId. Mesmo bloco de
+    // `conversations/:id/messages`: 409 CONTACT_OPTED_OUT; falha de leitura = 423.
+    // Sessão humana não é barrada e não lê o registro.
+    if (authResult.viaToken && conv.contactId) {
+      const optOut = await checkContactProactiveOptOut({
+        organizationId: authResult.user.organizationId,
+        contactId: conv.contactId,
+        origin: "api_external",
+      });
+      if (!optOut.allowed) {
+        if (optOut.reason === "read_failed") {
+          return NextResponse.json(
+            {
+              message: "Envios proativos estão parados nesta organização. Tente de novo depois.",
+              code: PROACTIVE_SENDS_STOPPED_CODE,
+            },
+            { status: 423 },
+          );
+        }
+        return NextResponse.json(
+          { message: "O contato pediu para não receber mensagens proativas.", code: CONTACT_OPTED_OUT_CODE },
+          { status: 409 },
+        );
+      }
     }
 
     if (!authResult.viaToken && conv.channelRef?.provider === "META_CLOUD_API") {

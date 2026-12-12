@@ -84,6 +84,7 @@
     "src/app/api/conversations/[id]/attachments/route.test.ts",
     "src/app/api/conversations/[id]/messages/__tests__/optout-token.test.ts",
     "src/app/api/conversations/[id]/messages/__tests__/product-mark.test.ts",
+    "src/app/api/conversations/[id]/products/__tests__/optout-token.test.ts",
     "src/app/api/conversations/[id]/products/__tests__/route.test.ts",
     "src/app/api/conversations/[id]/typing/route.test.ts",
     "src/app/api/conversations/query-count.test.ts",
@@ -12211,6 +12212,7 @@
    ],
    "testes": [
     "src/app/api/conversations/[id]/attachments/route.test.ts",
+    "src/app/api/conversations/[id]/products/__tests__/optout-token.test.ts",
     "src/app/api/conversations/[id]/products/__tests__/route.test.ts",
     "src/app/api/deals/[id]/route.stage-move.test.ts",
     "src/app/api/integrations/inscricao/notify-managers/route.test.ts",
@@ -12290,7 +12292,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/[id]/attachments/route.test.ts, src/app/api/conversations/[id]/products/__tests__/route.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/[id]/attachments/route.test.ts, src/app/api/conversations/[id]/products/__tests__/optout-token.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -12310,6 +12312,7 @@
    ],
    "testes": [
     "src/app/api/conversations/[id]/attachments/route.test.ts",
+    "src/app/api/conversations/[id]/products/__tests__/optout-token.test.ts",
     "src/app/api/conversations/[id]/products/__tests__/route.test.ts",
     "src/app/api/deals/[id]/route.stage-move.test.ts",
     "src/app/api/integrations/inscricao/notify-managers/route.test.ts",
@@ -12373,7 +12376,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/[id]/attachments/route.test.ts, src/app/api/conversations/[id]/products/__tests__/route.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/conversations/[id]/attachments/route.test.ts, src/app/api/conversations/[id]/products/__tests__/optout-token.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Parcial",

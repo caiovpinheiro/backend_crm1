@@ -4,7 +4,7 @@ Uma linha por organização e contato em `contact_proactive_optouts`: origem (`a
 
 ## Regra
 - A mensagem do cliente é sempre respondida (IA, automação por mensagem recebida e pessoa no inbox). Só o envio proativo ao próprio contato é barrado.
-- Barra: agenda, inatividade, campanha (inclui o tipo automação), passo de automação proativo e e-mail de automação, mensagem agendada, API externa (409 `CONTACT_OPTED_OUT`) e pesquisa de satisfação.
+- Barra: agenda, inatividade, campanha (inclui o tipo automação), passo de automação proativo e e-mail de automação, mensagem agendada, API externa por token (409 `CONTACT_OPTED_OUT`; rotas `conversations/:id/messages`, `conversations/:id/products`, `deals/:id/messages`, `deals/:id/product-message`) e pesquisa de satisfação.
 - Não barra: resposta do agente no turno, oferta após chamada perdida, aviso a terceiro, envio a grupo.
 - Retomada pedida pelo cliente depois do pedido (agenda `scheduled`) sai sem revogar.
 - Volta do cliente: só uma frase explícita ("quero voltar a receber") revoga, com origem `client`. Falar de outro assunto não revoga.
