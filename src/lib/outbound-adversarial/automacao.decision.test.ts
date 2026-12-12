@@ -117,12 +117,12 @@ describe("automação: gatilhos proativos (etapa, etiqueta, manual, tempo, campa
     expect(o.sent).toBe(0);
     expect(o.r).toMatchObject({ note: expect.stringContaining("CONTACT_OPTED_OUT") });
   });
-  it("modelo UTILITY: negócio ganho NÃO é vínculo (pulado); com atendimento aberto pelo cliente depois do bloqueio (L3): sai", async () => {
+  it("modelo UTILITY: negócio ganho NÃO é vínculo (pulado); mensagem comum do cliente depois do bloqueio também NÃO libera", async () => {
     expect((await runSend("stage_changed", "send_whatsapp_template", template(k, "tpl_util"))).sent).toBe(0);
     k.world.deal({ contactId: k.blocked.id, status: "WON" });
     expect((await runSend("stage_changed", "send_whatsapp_template", template(k, "tpl_util"))).sent).toBe(0);
-    k.world.inbound(k.conv.id, { hoursAgo: 1 });
-    expect((await runSend("stage_changed", "send_whatsapp_template", template(k, "tpl_util"))).sent).toBe(1);
+    k.world.inbound(k.conv.id, { hoursAgo: 1, content: "ok" });
+    expect((await runSend("stage_changed", "send_whatsapp_template", template(k, "tpl_util"))).sent).toBe(0);
   });
   it("campanha que aciona automação: UTILITY com vínculo atual também é barrado (envio em massa)", async () => {
     k.world.inbound(k.conv.id, { hoursAgo: 1 });

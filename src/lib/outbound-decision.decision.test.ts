@@ -120,7 +120,7 @@ describe("decideOutbound / assertOutboundAllowed", () => {
   it("contato sem registro: passa, com exatamente 1 leitura e nenhuma de contexto", async () => {
     world.contact({ id: "ct", phone });
     await expect(send()).resolves.toBeUndefined();
-    expect(world.w.reads).toEqual({ lookup: 1, resolve: 0, context: 0, link: 0, agents: 0 });
+    expect(world.w.reads).toEqual({ lookup: 1, resolve: 0, context: 0, link: 0 });
   });
 
   it("reação e leitura: não são comunicação, não leem o bloqueio", async () => {

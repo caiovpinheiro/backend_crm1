@@ -186,13 +186,22 @@ describe("sendTemplateToConversation: bloqueio por contato (pré-checagem)", () 
     nothingSaved();
   });
 
-  it("UTILITY com atendimento aberto pelo cliente depois do bloqueio (L3): sai", async () => {
+  it("UTILITY por pessoa na conversa ativa com mensagem do cliente na janela: sai como RESPOSTA (contexto de resposta, não vínculo)", async () => {
     h.lookupCategory.mockResolvedValue("UTILITY");
     world.conversation({ id: "conv-1", organizationId: ORG, contactId: "contact-1", channelId: "ch-1" });
     world.inbound("conv-1", { organizationId: ORG, hoursAgo: 1, channelId: "ch-1" });
     const out = await withOrg(() => sendTemplateToConversation(args));
     expect(out).toMatchObject({ ok: true });
     expect(h.enqueueMetaOutbound).toHaveBeenCalledTimes(1);
+  });
+
+  it("UTILITY com mensagem comum do cliente fora da janela (3 e 6 dias): 409, mensagem comum não libera por prazo", async () => {
+    h.lookupCategory.mockResolvedValue("UTILITY");
+    world.conversation({ id: "conv-1", organizationId: ORG, contactId: "contact-1", channelId: "ch-1" });
+    world.inbound("conv-1", { organizationId: ORG, hoursAgo: 24 * 3, channelId: "ch-1" });
+    world.inbound("conv-1", { organizationId: ORG, hoursAgo: 24 * 6, channelId: "ch-1" });
+    expect(await withOrg(() => sendTemplateToConversation(args))).toMatchObject({ ok: false, status: 409, code: "CONTACT_OPTED_OUT" });
+    nothingSaved();
   });
 
   it("consulta do bloqueio falhando: 423 PROACTIVE_SENDS_STOPPED e nada gravado (retém)", async () => {

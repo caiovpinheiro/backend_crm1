@@ -45,13 +45,6 @@ describe.skipIf(!ENABLED)("decisão central de envio — Postgres real", () => {
   async function inbound(org: string, conversationId: string, h: number, over: Record<string, unknown> = {}) {
     await db.message.create({ data: { organizationId: org, conversationId, content: "x", direction: "in", channelId: ids.channel, createdAt: hoursAgo(h), ...over } as never });
   }
-  async function agent(org: string, simpleConfig: unknown, draftConfig: unknown = null) {
-    seq += 1;
-    const u = await db.user.create({ data: { name: `ag-${seq}-${sfx}`, email: `ag-${seq}-${sfx}@example.test`, organizationId: org, type: "AI" as never }, select: { id: true } });
-    await db.aIAgentConfig.create({ data: { organizationId: org, userId: u.id, systemPromptTemplate: "", active: true, engine: "v2", simpleConfig: simpleConfig as never, draftConfig: draftConfig as never } as never });
-  }
-  /** Os agentes são só da organização do teste que os criou: limpa para não vazar termos (nem config ilegível) para os outros. */
-  const clearAgents = () => db.aIAgentConfig.deleteMany({ where: { organizationId: { in: [ids.orgA, ids.orgB] } } });
   const lookup = (destination: Parameters<typeof reader.lookupOptOuts>[0]["destination"], org = ids.orgA, r = reader) => r.lookupOptOuts({ organizationId: org, destination });
 
   beforeAll(async () => {
@@ -302,56 +295,27 @@ describe.skipIf(!ENABLED)("decisão central de envio — Postgres real", () => {
       expect(await link(c)).toBeNull();
     });
 
-    it("B1 L3: só vale mensagem do cliente ESTRITAMENTE posterior ao bloqueio (a do pedido e as anteriores não contam)", async () => {
+    it("D2: mensagem comum do cliente depois do bloqueio NÃO é vínculo (qualquer idade, conversa, canal ou mídia)", async () => {
       const c = await contact(ids.orgA);
       const cv = await conversation(ids.orgA, c);
+      const outro = await conversation(ids.orgA, c, { channelId: ids.channel2 });
+      const enc = await conversation(ids.orgA, c, { status: "RESOLVED" });
       await inbound(ids.orgA, cv, 60); // antes do bloqueio
       await inbound(ids.orgA, cv, 48); // a própria mensagem do pedido (mesmo instante do bloqueio)
+      await inbound(ids.orgA, cv, 1, { content: "ok" });
+      await inbound(ids.orgA, cv, 24 * 3 - 1, { content: "qual o horário?" });
+      await inbound(ids.orgA, cv, 24 * 6, { content: "ok" });
+      await inbound(ids.orgA, cv, 5, { content: "[áudio]" });
+      await inbound(ids.orgA, cv, 4, { content: "" });
+      await inbound(ids.orgA, outro, 2, { content: "ok", channelId: ids.channel2 });
+      await inbound(ids.orgA, enc, 2, { content: "ok" });
+      // Mensagem posterior ao bloqueio, no canal de saída ou em outro, antiga ou recente: nada além do L2.
       expect(await link(c)).toBeNull();
-      await inbound(ids.orgA, cv, 47.99); // depois do bloqueio
-      expect(await link(c)).toBe("L3_atendimento_aberto");
-      // Sem a hora do bloqueio não há como provar que é posterior.
+      expect(await link(c, { channelId: ids.channel2 })).toBeNull();
+      expect(await link(c, { optedOutAt: hoursAgo(24 * 10) })).toBeNull();
       expect(await link(c, { optedOutAt: null })).toBeNull();
     });
 
-    it("N-B L3: segundo pedido de parar depois do bloqueio não abre o vínculo; mensagem comum posterior abre", async () => {
-      const c = await contact(ids.orgA);
-      const cv = await conversation(ids.orgA, c);
-      await inbound(ids.orgA, cv, 48, { content: "Pare de mandar mensagem" }); // o pedido original (mesmo instante do bloqueio)
-      await inbound(ids.orgA, cv, 20, { content: "PARE DE MANDAR!!!" });
-      await inbound(ids.orgA, cv, 19, { content: "Não me mande mais nada" });
-      await inbound(ids.orgA, cv, 18, { content: "nao quero mais" });
-      await inbound(ids.orgA, cv, 17, { content: "Oi, tudo bem? Não tenho interesse, obrigado" });
-      await inbound(ids.orgA, cv, 16, { content: "me tira da lista, por favor." });
-      expect(await link(c)).toBeNull();
-      // Sem texto legível (vazio, só marcador de mídia): também não vale.
-      await inbound(ids.orgA, cv, 15, { content: "" });
-      await inbound(ids.orgA, cv, 14, { content: "[áudio]" });
-      expect(await link(c)).toBeNull();
-      // Mensagem comum depois do bloqueio: vale.
-      await inbound(ids.orgA, cv, 2, { content: "Quanto custa a entrega?" });
-      expect(await link(c)).toBe("L3_atendimento_aberto");
-    });
-
-    it("N-B L3: só as mais recentes são examinadas (comum antiga soterrada por mais de 20 pedidos de parar não vale)", async () => {
-      const c = await contact(ids.orgA);
-      const cv = await conversation(ids.orgA, c);
-      await inbound(ids.orgA, cv, 47, { content: "Quanto custa a entrega?" });
-      for (let i = 0; i < facts.OPERATIONAL_LINK_PARAMS.openServiceMaxCandidates + 1; i++) await inbound(ids.orgA, cv, 30 - i * 0.5, { content: "pare de mandar" });
-      expect(await link(c)).toBeNull();
-    });
-
-    it("L3: atendimento aberto pelo cliente (conversa ativa do canal, mensagem em 7 dias); encerrado ou velho: não", async () => {
-      const c = await contact(ids.orgA);
-      const cv = await conversation(ids.orgA, c);
-      await inbound(ids.orgA, cv, 24 * 8);
-      expect(await link(c)).toBeNull();
-      await inbound(ids.orgA, cv, 30);
-      expect(await link(c)).toBe("L3_atendimento_aberto");
-      expect(await link(c, { channelId: ids.channel2 })).toBeNull();
-      await db.conversation.update({ where: { id: cv }, data: { status: "RESOLVED" } });
-      expect(await link(c)).toBeNull();
-    });
 
     it("L2: pedido do cliente em execução, criado depois do bloqueio, com mensagem do cliente nas 24 h anteriores", async () => {
       // O banco tem índice único por conversa e tipo, e por contato e canal: cada pedido fica num contato próprio
@@ -372,7 +336,7 @@ describe.skipIf(!ENABLED)("decisão central de envio — Postgres real", () => {
       const before = await mk("scheduled", "SENDING", hoursAgo(50));
       const regua = await mk("followup", "SENDING", hoursAgo(10));
       const pend = await mk("scheduled", "PENDING", hoursAgo(10));
-      // Canal que não casa o L3 (as conversas acima estão no canal 1), para provar que o L2 sozinho vale.
+      // Canal de saída diferente do das conversas (canal 1), para provar que o L2 vale sem depender de mensagem no canal.
       const via = (requestId: string, contactIds = all) =>
         reader.findOperationalLink({ organizationId: ids.orgA, contactIds, channelId: ids.channel2, optedOutAt: hoursAgo(48), now: NOW, requestId });
       expect(await via(ok)).toBe("L2_pedido_do_cliente");
@@ -446,124 +410,103 @@ describe.skipIf(!ENABLED)("decisão central de envio — Postgres real", () => {
     });
   });
 
-  describe("N-B: decisão completa com a leitura real (UTILITY proativo depois de um segundo pedido de parar)", () => {
-    const util = (scope: { origin: string; organizationId: string }, contactId: string) =>
+  describe("D2: decisão completa com a leitura real (UTILITY proativo depois do bloqueio)", () => {
+    const util = (scope: Record<string, unknown> | undefined, contactId: string, over: Record<string, unknown> = {}) =>
       decision.decideOutbound(
-        { point: "meta", destination: { contactId, phones: [] }, content: { kind: "modelo", category: async () => "UTILITY" }, organizationId: ids.orgA, channelId: ids.channel, now: NOW, scope } as never,
+        { point: "meta", destination: { contactId, phones: [] }, content: { kind: "modelo", category: async () => "UTILITY" }, organizationId: ids.orgA, channelId: ids.channel, now: NOW, scope, ...over } as never,
         { reader },
       );
+    const proativas = ["automation", "scheduled_message", "api_external", "inactivity"];
+    const origem = (origin: string) => ({ origin, organizationId: ids.orgA });
 
-    it("automação, mensagem agendada e API: barra com só pedidos de parar; passa com mensagem comum depois", async () => {
+    it("mensagem comum depois do bloqueio (\"ok\", pergunta, mídia, 1 h, 3 dias, 6 dias, seguida de novo pedido de parar): barra em automação, agendada, API, inatividade e campanha", async () => {
       const c = await contact(ids.orgA, { phone: "+5571955550000" });
+      await optOut(ids.orgA, c, hoursAgo(24 * 10));
+      const cv = await conversation(ids.orgA, c);
+      const enc = await conversation(ids.orgA, c, { status: "RESOLVED" });
+      await inbound(ids.orgA, cv, 24 * 9, { content: "Pare de mandar mensagem" });
+      for (const [h, content] of [[1, "ok"], [2, "Quando chega o meu pedido?"], [3, "[áudio]"], [24 * 3, "ok"], [24 * 6, "ok"]] as Array<[number, string]>) {
+        await inbound(ids.orgA, cv, h, { content });
+      }
+      await inbound(ids.orgA, enc, 1, { content: "ok" });
+      const barra = async (nome: string) => {
+        for (const origin of proativas) expect(await util(origem(origin), c), `${nome} / ${origin}`).toMatchObject({ verdict: "block", reason: "contact_opted_out" });
+        expect(await util({ ...origem("automation"), massa: true }, c), `${nome} / campanha`).toMatchObject({ verdict: "block", reason: "contact_opted_out" });
+      };
+      await barra("comuns");
+      await inbound(ids.orgA, cv, 0.5, { content: "Pare de mandar mensagem, já pedi" });
+      await barra("comuns e novo pedido de parar");
+    });
+
+    it("dentro do contexto de resposta (mesma conversa ativa, canal e janela): resposta livre e UTILITY por pessoa, IA e API (declarada à conversa) saem; fora (3 e 6 dias, outra conversa): barra", async () => {
+      const c = await contact(ids.orgA, { phone: "+5571955550001" });
       await optOut(ids.orgA, c);
       const cv = await conversation(ids.orgA, c);
-      await inbound(ids.orgA, cv, 47, { content: "Pare de mandar mensagem" });
-      await inbound(ids.orgA, cv, 3, { content: "Pare de mandar mensagem, já pedi" });
-      for (const origin of ["automation", "scheduled_message", "api_external"]) {
-        expect(await util({ origin, organizationId: ids.orgA }, c), origin).toMatchObject({ verdict: "block", reason: "contact_opted_out" });
-      }
-      await inbound(ids.orgA, cv, 1, { content: "Quando chega o meu pedido?" });
-      for (const origin of ["automation", "scheduled_message", "api_external"]) {
-        expect(await util({ origin, organizationId: ids.orgA }, c), origin).toMatchObject({ verdict: "pass", klass: "OPERACIONAL", link: "L3_atendimento_aberto" });
-      }
+      await inbound(ids.orgA, cv, 1, { content: "ok" });
+      const outro = await contact(ids.orgA, { phone: "+5571955550002" });
+      const cvOutro = await conversation(ids.orgA, outro);
+      await inbound(ids.orgA, cvOutro, 1, { content: "ok" });
+      const replyScope = (conversationId: string) => ({ origin: "api_external", organizationId: ids.orgA, apiReply: { conversationId } });
+      expect(await util(undefined, c)).toMatchObject({ verdict: "pass", klass: "RESPOSTA" });
+      expect(await util(origem("agent_template"), c)).toMatchObject({ verdict: "pass", klass: "RESPOSTA" });
+      expect(await util(replyScope(cv), c)).toMatchObject({ verdict: "pass", klass: "RESPOSTA" });
+      // Resposta declarada a OUTRA conversa (de outro contato): não vale para este destino.
+      expect(await util(replyScope(cvOutro), c)).toMatchObject({ verdict: "block", reason: "contact_opted_out" });
+      // Janela vencida (3 e 6 dias): a mesma resposta é barrada.
+      const velho = await contact(ids.orgA, { phone: "+5571955550003" });
+      await optOut(ids.orgA, velho, hoursAgo(24 * 10));
+      const cvVelho = await conversation(ids.orgA, velho);
+      await inbound(ids.orgA, cvVelho, 24 * 3, { content: "ok" });
+      await inbound(ids.orgA, cvVelho, 24 * 6, { content: "ok" });
+      expect(await util(undefined, velho)).toMatchObject({ verdict: "block", reason: "contact_opted_out" });
+      expect(await util(origem("agent_template"), velho)).toMatchObject({ verdict: "block" });
+      expect(await util(replyScope(cvVelho), velho)).toMatchObject({ verdict: "block" });
     });
 
-    it("N-B2: bloqueio gravado com termo PRÓPRIO do agente e segundo pedido com o mesmo termo: barra em automação, agendada, API e inatividade; termo de OUTRO agente da organização também; de outra organização, não", async () => {
-      // "sair" sozinho não é termo padrão: só vale como pedido de parar para quem o configurou no agente.
-      const origens = ["automation", "scheduled_message", "api_external", "inactivity"];
-      const mk = async (phone: string, content: string) => {
-        const c = await contact(ids.orgA, { phone });
-        await optOut(ids.orgA, c);
-        const cv = await conversation(ids.orgA, c);
-        await inbound(ids.orgA, cv, 47, { content });
-        await inbound(ids.orgA, cv, 3, { content });
-        return c;
-      };
-      try {
-        const sem = await mk("+5571955552000", "sair");
-        // Sem agente nenhum que configure "sair": é mensagem comum e abre o vínculo (sonda do achado).
-        expect(await util({ origin: "automation", organizationId: ids.orgA }, sem)).toMatchObject({ verdict: "pass", link: "L3_atendimento_aberto" });
-        // Agente de OUTRA organização: não conta.
-        await agent(ids.orgB, { autoSend: { optOutTerms: ["sair"] } });
-        expect(await util({ origin: "automation", organizationId: ids.orgA }, sem)).toMatchObject({ verdict: "pass" });
-        // Agente da MESMA organização (qualquer um, não só o que gravou): barra em todas as origens.
-        await agent(ids.orgA, { autoSend: { optOutTerms: ["encerrar"] } });
-        await agent(ids.orgA, { autoSend: { optOutTerms: ["sair"] } });
-        for (const origin of origens) {
-          expect(await util({ origin, organizationId: ids.orgA }, sem), origin).toMatchObject({ verdict: "block", reason: "contact_opted_out" });
-        }
-        // Os termos padrão continuam valendo ao lado da lista própria.
-        const padrao = await mk("+5571955552001", "Pare de mandar mensagem");
-        expect(await util({ origin: "automation", organizationId: ids.orgA }, padrao)).toMatchObject({ verdict: "block" });
-      } finally {
-        await clearAgents();
-      }
-    });
-
-    it("N-B2: vale a manifestação mais recente (comum e parar: barra; parar e comum: vale; comum, parar, comum: vale; só mídia depois de parar: barra)", async () => {
-      const casos: Array<[string, Array<[number, string]>, "block" | "pass"]> = [
-        ["comum e parar", [[20, "Quanto custa a entrega?"], [3, "Pare de mandar mensagem"]], "block"],
-        ["parar e comum", [[20, "Pare de mandar mensagem"], [3, "Quanto custa a entrega?"]], "pass"],
-        ["comum, parar, comum", [[30, "Quanto custa a entrega?"], [20, "Pare de mandar mensagem"], [3, "Quanto custa a entrega?"]], "pass"],
-        ["só mídia depois de parar", [[20, "Pare de mandar mensagem"], [4, "[áudio]"], [3, ""], [2, "   "]], "block"],
-        ["comum, parar, mídia", [[30, "Quanto custa a entrega?"], [20, "Pare de mandar mensagem"], [2, "[imagem]"]], "block"],
-      ];
+    it("L2 pela decisão real: pedido criado depois do bloqueio com inbound nas 24 h anteriores sai como OPERACIONAL; antes do bloqueio ou sem inbound, barra", async () => {
       let n = 0;
-      for (const [nome, msgs, esperado] of casos) {
-        const c = await contact(ids.orgA, { phone: `+55719555531${n++}0` });
+      const mk = async (createdAtH: number, comInbound: boolean) => {
+        seq += 1;
+        n += 1;
+        const c = await contact(ids.orgA, { phone: `+55719555600${n}0` });
         await optOut(ids.orgA, c);
         const cv = await conversation(ids.orgA, c);
-        for (const [h, content] of msgs) await inbound(ids.orgA, cv, h, { content });
-        for (const origin of ["automation", "scheduled_message", "api_external", "inactivity"]) {
-          expect(await util({ origin, organizationId: ids.orgA }, c), `${nome} / ${origin}`).toMatchObject({ verdict: esperado });
-        }
-      }
+        if (comInbound) await inbound(ids.orgA, cv, createdAtH + 20, { content: "pode agendar para amanhã?" }); // fora da janela de resposta agora: só o L2 libera
+        const req = await db.aIV2ScheduledSend.create({
+          data: { organizationId: ids.orgA, conversationId: cv, contactId: c, agentId: "ag", agentUserId: "au", kind: "scheduled", dueAt: hoursAgo(1), status: "SENDING", idempotencyKey: `k-${sfx}-${seq}`, createdAt: hoursAgo(createdAtH) } as never,
+          select: { id: true },
+        });
+        return { c, requestRef: { kind: "agenda_scheduled", id: req.id } };
+      };
+      const ok = await mk(10, true);
+      expect(await util({ origin: "agenda", organizationId: ids.orgA, requestRef: ok.requestRef }, ok.c)).toMatchObject({ verdict: "pass", klass: "OPERACIONAL", link: "L2_pedido_do_cliente" });
+      const antes = await mk(50, true);
+      expect(await util({ origin: "agenda", organizationId: ids.orgA, requestRef: antes.requestRef }, antes.c)).toMatchObject({ verdict: "block" });
+      const sem = await mk(10, false);
+      expect(await util({ origin: "agenda", organizationId: ids.orgA, requestRef: sem.requestRef }, sem.c)).toMatchObject({ verdict: "block" });
     });
 
-    it("N-B2: falha ao ler a configuração dos agentes = sem vínculo (barra); leitura da configuração só no caminho de contato COM bloqueio avaliando vínculo", async () => {
-      const spy = vi.spyOn(db.aIAgentConfig, "findMany");
-      try {
-        // Contato SEM registro: nenhuma leitura de configuração dos agentes.
-        const livre = await contact(ids.orgA, { phone: "+5571955554000" });
-        const cvLivre = await conversation(ids.orgA, livre);
-        await inbound(ids.orgA, cvLivre, 2, { content: "Quando chega o meu pedido?" });
-        spy.mockClear();
-        expect(await util({ origin: "automation", organizationId: ids.orgA }, livre)).toMatchObject({ verdict: "pass" });
-        expect(spy).not.toHaveBeenCalled();
-        // Contato bloqueado sem mensagem legível posterior: também não lê a configuração.
-        const semMsg = await contact(ids.orgA, { phone: "+5571955554001" });
-        await optOut(ids.orgA, semMsg);
-        expect(await util({ origin: "automation", organizationId: ids.orgA }, semMsg)).toMatchObject({ verdict: "block" });
-        expect(spy).not.toHaveBeenCalled();
-        // Contato bloqueado com mensagem comum posterior: lê uma vez e vale; a leitura falhando barra.
-        const c = await contact(ids.orgA, { phone: "+5571955554002" });
-        await optOut(ids.orgA, c);
-        const cv = await conversation(ids.orgA, c);
-        await inbound(ids.orgA, cv, 2, { content: "Quando chega o meu pedido?" });
-        expect(await util({ origin: "automation", organizationId: ids.orgA }, c)).toMatchObject({ verdict: "pass", link: "L3_atendimento_aberto" });
-        expect(spy).toHaveBeenCalledTimes(1);
-        spy.mockRejectedValueOnce(Object.assign(new Error("falha injetada"), { code: "P2021" }));
-        expect(await util({ origin: "automation", organizationId: ids.orgA }, c)).toMatchObject({ verdict: "block", reason: "contact_opted_out" });
-        // Configuração com forma ilegível em algum agente: também sem vínculo.
-        await agent(ids.orgA, { autoSend: { optOutTerms: "sair" } });
-        expect(await util({ origin: "automation", organizationId: ids.orgA }, c)).toMatchObject({ verdict: "block" });
-      } finally {
-        spy.mockRestore();
-        await clearAgents();
-      }
-    });
-
-    it("leitura do vínculo falhando: retém, nunca libera", async () => {
+    it("leitura do vínculo falhando: retém, nunca libera; a decisão não lê a configuração dos agentes nem as mensagens do cliente", async () => {
       const c = await contact(ids.orgA, { phone: "+5571955551111" });
       await optOut(ids.orgA, c);
       const cv = await conversation(ids.orgA, c);
       await inbound(ids.orgA, cv, 1, { content: "Quando chega o meu pedido?" });
+      const agentes = vi.spyOn(db.aIAgentConfig, "findMany");
+      const mensagens = vi.spyOn(db.message, "findMany");
+      try {
+        expect(await util(origem("automation"), c)).toMatchObject({ verdict: "block", reason: "contact_opted_out" });
+        expect(agentes).not.toHaveBeenCalled();
+        expect(mensagens).not.toHaveBeenCalled();
+      } finally {
+        agentes.mockRestore();
+        mensagens.mockRestore();
+      }
       const broken: typeof reader = { ...reader, findOperationalLink: async () => { throw new Error("leitura falhou"); } };
       const v = await decision.decideOutbound(
-        { point: "meta", destination: { contactId: c, phones: [] }, content: { kind: "modelo", category: async () => "UTILITY" }, organizationId: ids.orgA, channelId: ids.channel, now: NOW, scope: { origin: "automation", organizationId: ids.orgA } } as never,
+        { point: "meta", destination: { contactId: c, phones: [] }, content: { kind: "modelo", category: async () => "UTILITY" }, organizationId: ids.orgA, channelId: ids.channel, now: NOW, scope: origem("automation") } as never,
         { reader: broken },
       );
-      expect(v).toMatchObject({ verdict: "hold" });
+      expect(v).toMatchObject({ verdict: "hold", reason: "read_failed" });
     });
   });
 });

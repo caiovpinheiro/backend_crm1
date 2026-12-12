@@ -13,7 +13,6 @@
 import { prismaBase } from "@/lib/prisma-base";
 import { SESSION_WINDOW_MS, parseSessionResetAt } from "@/lib/channel-session-window";
 import { phoneMatchVariants } from "@/lib/phone";
-import { isOptOut } from "@/services/ai-v2/agenda";
 
 /** Destino real do envio (o que vai no payload do provedor), nunca o que o emissor declara. */
 export type OutboundDestination = {
@@ -59,30 +58,24 @@ export type LinkQuery = {
   organizationId: string;
   contactIds: string[];
   channelId: string | null;
-  /** Hora do bloqueio ativo mais recente. Sem ela, L3 não é provável (nada prova que a mensagem é posterior). */
+  /** Hora do bloqueio ativo mais recente. Sem ela, o L2 não vale (nada prova que o pedido é posterior ao bloqueio). */
   optedOutAt: Date | null;
   now: Date;
 };
 
 /**
- * Vínculo ATUAL e verificável com uma necessidade real do cliente. Negócio ganho NÃO é vínculo
- * (decisão do dono, 11/12: o status de ganho não comprova serviço ativo).
+ * Vínculo ATUAL e verificável com uma necessidade real do cliente. Hoje só existe um: o pedido do
+ * PRÓPRIO cliente em execução (L2). Negócio ganho NÃO é vínculo (decisão do dono, 11/12) e mensagem
+ * comum do cliente depois do bloqueio ("ok") também NÃO é (decisão do dono, 12/12: não há liberação
+ * automática de modelo de utilidade por prazo após qualquer mensagem). A definição de "vínculo ativo"
+ * configurável por empresa é decisão futura do dono e não está implementada.
  */
-export type OperationalLink = "L2_pedido_do_cliente" | "L3_atendimento_aberto";
+export type OperationalLink = "L2_pedido_do_cliente";
 
 /**
  * Parâmetros dos vínculos. Constantes de código: só podem ser estreitadas por uma mudança revisada.
- * O prazo do L3 é PROPOSTO (a confirmar pelo dono), num único parâmetro.
  */
 export const OPERATIONAL_LINK_PARAMS = {
-  /** L3 (PROPOSTO): mensagem do cliente POSTERIOR ao bloqueio, na conversa ativa, no máximo há N dias. */
-  openServiceMaxAgeMs: 7 * 24 * 3_600_000,
-  /**
-   * L3: quantas mensagens do cliente (as mais recentes do prazo, posteriores ao bloqueio) o leitor
-   * examina em memória à procura da mais recente COM TEXTO LEGÍVEL (mídia e vazio são ignorados).
-   * Poucas de propósito: sem nenhuma legível entre elas, não há vínculo (erra para o lado de barrar).
-   */
-  openServiceMaxCandidates: 20,
   /** L2: inbound do cliente nas 24 h anteriores à criação do pedido. */
   requestInboundWindowMs: SESSION_WINDOW_MS,
 } as const;
@@ -101,77 +94,6 @@ export interface OutboundFactsReader {
   hasReplyContext(q: ReplyContextQuery): Promise<boolean>;
   /** Vínculo estruturado e existente com uma necessidade real do cliente. Lança se a leitura falhar. */
   findOperationalLink(q: LinkQuery & { requestId?: string | null }): Promise<OperationalLink | null>;
-}
-
-/**
- * Pedido de parar de receber mensagens: o MESMO detector do gancho de mensagem recebida
- * (`noteInboundForOptOut`) e da captura pela IA, com os termos padrão. Só texto em memória.
- */
-export function isStopRequestText(text: string | null | undefined): boolean {
-  return isOptOut(text, undefined);
-}
-
-/** Texto que é só marcador de mídia gravado no lugar do conteúdo ("[áudio]", "[imagem]"): nada a ler. */
-const MEDIA_PLACEHOLDER = /^\[[^\]\n]{1,40}\]$/;
-
-/** Texto legível da mensagem do cliente; vazio, só marcador de mídia ou valor que não é texto = null. */
-export function legibleClientText(content: unknown): string | null {
-  if (typeof content !== "string") return null;
-  const text = content.trim();
-  if (!text || MEDIA_PLACEHOLDER.test(text)) return null;
-  return text;
-}
-
-/**
- * Termos de parar PRÓPRIOS dos agentes de IA (`autoSend.optOutTerms`) nas configurações dadas (publicada
- * e rascunho de cada agente). Configuração ausente (null) ou sem a chave = sem termos próprios. Forma
- * inesperada (não objeto, lista que não é lista) LANÇA: configuração que não se consegue ler não é
- * "sem termos" (não presumir). Só em memória: o conteúdo dos termos nunca vai para log nem métrica.
- */
-export function stopTermsOfAgentConfigs(configs: unknown[]): string[] {
-  const out: string[] = [];
-  const asRecord = (v: unknown): Record<string, unknown> | null => {
-    if (v == null) return null;
-    if (typeof v !== "object" || Array.isArray(v)) throw new Error("config_ilegivel");
-    return v as Record<string, unknown>;
-  };
-  for (const cfg of configs) {
-    const auto = asRecord(asRecord(cfg)?.autoSend);
-    const terms = auto?.optOutTerms;
-    if (terms == null) continue;
-    if (!Array.isArray(terms)) throw new Error("config_ilegivel");
-    for (const t of terms) if (typeof t === "string" && t.trim()) out.push(t);
-  }
-  return out;
-}
-
-/**
- * Pedido de parar para o vínculo L3: termos PADRÃO ou termos próprios de qualquer agente da organização
- * (união). A lista própria SUBSTITUI a padrão na captura (`isOptOut`), por isso a união é feita aqui.
- */
-export function isStopRequestWithAgentTerms(text: string, agentTerms: string[]): boolean {
-  return isStopRequestText(text) || (agentTerms.length > 0 && isOptOut(text, agentTerms));
-}
-
-/**
- * L3 pela manifestação MAIS RECENTE do cliente: `contents` são as mensagens do cliente posteriores ao
- * bloqueio, dentro do prazo, da MAIS NOVA para a mais antiga. Mensagens sem texto legível são ignoradas;
- * o vínculo existe só se a mais recente legível NÃO é pedido de parar. Sem nenhuma legível, ou se a
- * configuração dos agentes não puder ser lida (`loadAgentTerms` lança), ou se o detector falhar = false
- * (não presumir). A configuração só é lida depois de achar uma mensagem legível. Nada é logado.
- */
-export async function latestClientMessageOpensService(contents: unknown[], loadAgentTerms: () => Promise<string[]>): Promise<boolean> {
-  let latest: string | null = null;
-  for (const c of contents) {
-    latest = legibleClientText(c);
-    if (latest !== null) break;
-  }
-  if (latest === null) return false;
-  try {
-    return !isStopRequestWithAgentTerms(latest, await loadAgentTerms());
-  } catch {
-    return false;
-  }
 }
 
 function digitsSuffix8(raw: string | null | undefined): string {
@@ -410,7 +332,7 @@ export function createPrismaFactsReader(db: FactsDb): OutboundFactsReader {
       return call !== null;
     },
   
-    async findOperationalLink({ organizationId, contactIds, channelId, optedOutAt, now, requestId }) {
+    async findOperationalLink({ organizationId, contactIds, optedOutAt, requestId }) {
       if (!contactIds.length) return null;
       // L2: pedido do próprio cliente em execução (agenda "scheduled" que o motor criou depois do bloqueio).
       if (requestId && optedOutAt) {
@@ -434,35 +356,8 @@ export function createPrismaFactsReader(db: FactsDb): OutboundFactsReader {
           if (inbound) return "L2_pedido_do_cliente";
         }
       }
-      // L3: atendimento aberto pelo cliente: vale a manifestação MAIS RECENTE. Entre as mensagens do cliente
-      // ESTRITAMENTE posteriores ao bloqueio (a que pediu para parar, e as anteriores, não contam), na
-      // conversa ativa do canal de saída, no prazo, a mais recente com texto legível não pode ser pedido de
-      // parar (termos padrão OU termos próprios de qualquer agente da organização). O registro guarda a
-      // hora do pedido (nunca alterada por um segundo pedido), não o id da mensagem: a exclusão é por
-      // horário estritamente maior e o detector roda em memória sobre as poucas mensagens mais recentes.
-      // Sem a hora do bloqueio, sem texto legível ou sem conseguir ler a configuração dos agentes: não vale.
-      if (!optedOutAt) return null;
-      const since = new Date(now.getTime() - OPERATIONAL_LINK_PARAMS.openServiceMaxAgeMs);
-      const candidates = await db.message.findMany({
-        where: {
-          organizationId,
-          direction: "in",
-          isPrivate: false,
-          createdAt: { gte: since, gt: optedOutAt },
-          conversation: { is: { organizationId, contactId: { in: contactIds }, status: { not: "RESOLVED" }, ...(channelId ? { channelId } : {}) } },
-        },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        take: OPERATIONAL_LINK_PARAMS.openServiceMaxCandidates,
-        select: { content: true },
-      });
-      const opens = await latestClientMessageOpensService(
-        candidates.map((m) => m.content),
-        async () => {
-          const rows = await db.aIAgentConfig.findMany({ where: { organizationId }, select: { simpleConfig: true, draftConfig: true } });
-          return stopTermsOfAgentConfigs(rows.flatMap((r) => [r.simpleConfig, r.draftConfig]));
-        },
-      );
-      return opens ? "L3_atendimento_aberto" : null;
+      // Nada além do L2: mensagem comum do cliente depois do bloqueio não é vínculo.
+      return null;
     },
   };
 }

@@ -92,11 +92,15 @@ describe("manual: modelo (template)", () => {
     }
     await expectBlocked(k, () => manual(template(k, "tpl_util")));
   });
-  it("UTILITY com atendimento aberto pelo cliente (L3) em conversa ativa do canal: sai; encerrada: barrado", async () => {
+  it("UTILITY: mensagem comum do cliente fora do contexto de resposta (conversa encerrada, ou janela vencida) NÃO libera; no contexto (ativa, 1 h) sai como resposta", async () => {
     const closed = k.world.conversation({ contactId: k.blocked.id, status: "RESOLVED" });
-    k.world.inbound(closed.id, { hoursAgo: 30 });
+    k.world.inbound(closed.id, { hoursAgo: 1, content: "ok" });
     await expectBlocked(k, () => manual(template(k, "tpl_util")));
-    k.world.inbound(k.conv.id, { hoursAgo: 30 });
+    k.world.inbound(k.conv.id, { hoursAgo: 30, content: "ok" });
+    k.world.inbound(k.conv.id, { hoursAgo: 24 * 3, content: "ok" });
+    k.world.inbound(k.conv.id, { hoursAgo: 24 * 6, content: "ok" });
+    await expectBlocked(k, () => manual(template(k, "tpl_util")));
+    k.world.inbound(k.conv.id, { hoursAgo: 1, content: "ok" });
     await expectSent(k, () => manual(template(k, "tpl_util")));
   });
   it("categoria forjada na configuração local NÃO vale: a Graph diz MARKETING, barrado", async () => {

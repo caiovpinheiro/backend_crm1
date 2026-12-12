@@ -56,10 +56,10 @@ describe("API que não é resposta individual declarada: proativa", () => {
     await expectBlocked(k, () => as("api_external", text(k)));
     await expectBlocked(k, () => as("api_external", template(k, "tpl_mkt")));
   });
-  it("UTILITY por API sem declarar resposta só sai pelo vínculo atual (L3), nunca por parecer resposta", async () => {
+  it("UTILITY por API sem declarar resposta só sai pelo vínculo L2, nunca por parecer resposta (mensagem comum do cliente não libera)", async () => {
     await expectBlocked(k, () => as("api_external", template(k, "tpl_util")));
-    k.world.inbound(k.conv.id, { hoursAgo: 1 });
-    await expectSent(k, () => as("api_external", template(k, "tpl_util")));
+    k.world.inbound(k.conv.id, { hoursAgo: 1, content: "ok" });
+    await expectBlocked(k, () => as("api_external", template(k, "tpl_util")));
   });
   it("lote por API (vários destinos no mesmo pedido, sem declarar resposta): barrado para o bloqueado, livre sai", async () => {
     k.world.inbound(k.conv.id, { hoursAgo: 1 });

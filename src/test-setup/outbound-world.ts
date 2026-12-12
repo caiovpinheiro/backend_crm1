@@ -8,10 +8,8 @@ import { phoneMatchVariants } from "@/lib/phone";
 import { SESSION_WINDOW_MS } from "@/lib/channel-session-window";
 import {
   classifyJid,
-  latestClientMessageOpensService,
   OPERATIONAL_LINK_PARAMS,
   phonesConfirm,
-  stopTermsOfAgentConfigs,
   type OptOutLookup,
   type OutboundDestination,
   type OutboundFactsReader,
@@ -39,10 +37,7 @@ export type WChannel = { id: string; organizationId: string; sessionResetAt?: Da
 export type WCall = { id: string; organizationId: string; contactId: string; conversationId: string; direction: string; eventKind: string; createdAt: Date };
 export type WEmail = { id: string; organizationId: string; accountEmail: string; contactId: string; folder: "INBOX" | "SENT"; receivedAt: Date };
 
-/** Agente de IA: só o que o L3 lê (configurações publicada e rascunho, onde mora `autoSend.optOutTerms`). */
-export type WAgent = { id: string; organizationId: string; simpleConfig: unknown; draftConfig: unknown };
-
-export type FailKind = "lookup" | "resolve" | "context" | "link" | "agents";
+export type FailKind = "lookup" | "resolve" | "context" | "link";
 
 export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")) {
   const w = {
@@ -56,9 +51,8 @@ export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")
     channels: [] as WChannel[],
     calls: [] as WCall[],
     emails: [] as WEmail[],
-    agents: [] as WAgent[],
     fail: new Set<FailKind>(),
-    reads: { lookup: 0, resolve: 0, context: 0, link: 0, agents: 0 },
+    reads: { lookup: 0, resolve: 0, context: 0, link: 0 },
   };
   let seq = 0;
   const id = (p: string) => `${p}-${++seq}`;
@@ -163,7 +157,7 @@ export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")
       );
     },
 
-    async findOperationalLink({ organizationId, contactIds, channelId, optedOutAt, now: at, requestId }) {
+    async findOperationalLink({ organizationId, contactIds, optedOutAt, requestId }) {
       w.reads.link++;
       boom("link");
       if (requestId && optedOutAt) {
@@ -178,26 +172,8 @@ export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")
           }
         }
       }
-      if (!optedOutAt) return null;
-      const since = new Date(at.getTime() - OPERATIONAL_LINK_PARAMS.openServiceMaxAgeMs);
-      const convs = w.conversations.filter(
-        (c) => c.organizationId === organizationId && contactIds.includes(c.contactId) && c.status !== "RESOLVED" && (!channelId || c.channelId === channelId),
-      );
-      // Espelha o leitor real: as mais recentes do prazo, posteriores ao bloqueio; vale a mais recente com
-      // texto legível; o detector e a leitura da configuração dos agentes (só depois de achar uma legível) rodam em memória.
-      const candidates = w.messages
-        .filter((m) => m.organizationId === organizationId && m.direction === "in" && !m.isPrivate && m.createdAt >= since && m.createdAt > optedOutAt && convs.some((c) => c.id === m.conversationId))
-        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-        .slice(0, OPERATIONAL_LINK_PARAMS.openServiceMaxCandidates);
-      const opens = await latestClientMessageOpensService(
-        candidates.map((m) => m.content),
-        async () => {
-          w.reads.agents++;
-          boom("agents");
-          return stopTermsOfAgentConfigs(w.agents.filter((a) => a.organizationId === organizationId).flatMap((a) => [a.simpleConfig, a.draftConfig]));
-        },
-      );
-      return opens ? "L3_atendimento_aberto" : null;
+      // Só o L2: mensagem comum do cliente depois do bloqueio não é vínculo.
+      return null;
     },
   };
 
@@ -234,17 +210,6 @@ export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")
     agenda(a: Partial<WAgenda> & { contactId: string; conversationId: string }): WAgenda {
       const row: WAgenda = { id: a.id ?? id("ag"), organizationId: a.organizationId ?? "org-1", contactId: a.contactId, conversationId: a.conversationId, kind: a.kind ?? "scheduled", status: a.status ?? "SENDING", createdAt: a.createdAt ?? hoursAgo(10) };
       w.agenda.push(row);
-      return row;
-    },
-    /** Agente de IA da organização com termos de parar próprios (`autoSend.optOutTerms`) na configuração publicada. */
-    agent(a: { organizationId?: string; optOutTerms?: string[]; simpleConfig?: unknown; draftConfig?: unknown } = {}): WAgent {
-      const row: WAgent = {
-        id: id("agt"),
-        organizationId: a.organizationId ?? "org-1",
-        simpleConfig: a.simpleConfig !== undefined ? a.simpleConfig : a.optOutTerms ? { autoSend: { optOutTerms: a.optOutTerms } } : {},
-        draftConfig: a.draftConfig ?? null,
-      };
-      w.agents.push(row);
       return row;
     },
     channel(c: Partial<WChannel> = {}): WChannel {
