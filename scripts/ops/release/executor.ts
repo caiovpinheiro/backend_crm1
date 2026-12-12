@@ -177,6 +177,12 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
     });
   }
 
+  // Toda verificação em alarme, que falhou ou que não pôde ser lida traz um alarme em destaque que a nomeia e diz o que conferir.
+  for (const v of verificacoes) {
+    const a = alarmeDeVerificacao(v);
+    if (a) v.alarmeDestacado = a;
+  }
+
   // 4. Gatilhos objetivos de rollback.
   const gatilhos: GatilhoRollback[] = (Object.keys(GATILHOS) as GatilhoId[]).map((id) => {
     const origem = ORIGEM_GATILHO[id];
@@ -235,11 +241,21 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
     gatilhos_rollback: gatilhos,
     politica: { modo_metricas: modoMetricas, voltar_automatico: modoMetricas === "rollback-por-metrica", aviso_voltar: modoMetricas === "rollback-por-metrica" ? AVISO_MODO_ANTIGO : AVISO_SEM_VOLTAR_AUTOMATICO, observacao_inicio: inicio, observacao_fim: fimDaObservacao(inicio), frases: FRASES_POLITICA },
     alarmes_humanos: alarmes,
-    alarmes_destacados: [...new Set(servicos.map((s) => s.alarmeDestacado).filter((x): x is string => !!x))],
+    alarmes_destacados: [...new Set([...servicos.map((s) => s.alarmeDestacado), ...verificacoes.map((v) => v.alarmeDestacado)].filter((x): x is string => !!x))],
     pendencias_manuais: pendencias,
     veredito,
     motivos,
   };
+}
+
+/** Alarme em destaque de uma verificação (M1 a M11) em alarme, com erro ou não verificável. Atenção, referência e ok não geram alarme. */
+export function alarmeDeVerificacao(v: Verificacao): string | null {
+  const nome = `${v.id} (${v.titulo})`;
+  const resumo = v.resumo.replace(/\s+/g, " ").slice(0, 300);
+  if (v.estado === "erro") return `${nome}: a consulta falhou e não há resultado, então nada se afirma sobre ela; conferir a conexão de leitura (crm_leitura) e o erro de ${v.id} em "Detalhe por verificação", e repetir a verificação`;
+  if (v.estado === "nao_verificavel") return `${nome} NÃO VERIFICÁVEL: ${resumo}; conferir as permissões e a conexão de leitura (crm_leitura) e o detalhe de ${v.id} neste relatório`;
+  if (v.estado === "alarme") return `${nome} em ALARME: ${resumo}; conferir as linhas em alarme de ${v.id} em "Detalhe por verificação" e decidir com uma pessoa`;
+  return null;
 }
 
 /** Uma leitura dos serviços. Tudo que depende de data usa o relógio do BANCO lido NESTA leitura (nunca o da máquina). */

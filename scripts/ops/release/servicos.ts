@@ -51,7 +51,7 @@ export const ALARME_META_SEM_PROCESSAR =
 
 /** Alarme destacado: eventos da Meta SEM organização acumulados (não entram na fila: não são fila parada). */
 export const ALARME_META_SEM_ORG =
-  "eventos da Meta SEM organização acumulados: a API os grava e responde 503 sem enfileirar, então não são fila parada nem prova de falha da publicação; avaliar com uma pessoa (canal sem organização, ou Redis/banco fora no recebimento)";
+  "eventos da Meta SEM organização acumulados (worker-meta-webhook): a API os grava e responde 503 sem enfileirar, então não são fila parada nem prova de falha da publicação; avaliar com uma pessoa (canal sem organização, ou Redis/banco fora no recebimento)";
 
 /**
  * Alarme destacado: a ferramenta não conseguiu fixar ou conferir o fuso UTC na transação de leitura. As consultas comparam colunas de
@@ -96,6 +96,34 @@ export function itemRelogioIndisponivel(etapa: string, falha: { motivo: string; 
     alarmeDestacado: falha.fuso ? juntarAlarmes(ALARME_RELOGIO_BANCO, ALARME_FUSO_NAO_CONFERIDO) : ALARME_RELOGIO_BANCO,
     detalhe: `falha de monitoramento: ${falha.motivo}; ${consequencia}`,
   };
+}
+
+/**
+ * Alarme destacado de worker DIRETO sem nenhuma atividade no período. Zero atividade sozinho não prova falha da publicação: pode ser pouco
+ * tráfego, provedor de IA fora, IA desligada pelo interruptor geral ou worker parado, e a leitura não distingue (nunca "voltar").
+ */
+export function alarmeSemAtividade(worker: string, ociosoMin: number): string {
+  return `${worker} sem atividade em ${ociosoMin} min: pode ser pouco tráfego no período, provedor de IA fora, IA desligada pelo interruptor geral ou worker parado; a ferramenta não distingue as causas e isto não prova falha da publicação; conferir o painel/log do ${worker}, se há tráfego no período e o estado do provedor de IA e do interruptor geral`;
+}
+
+/** Alarme destacado: a leitura do sinal de vida de um worker falhou (erro comum ou sem permissão): sem resultado, nada se afirma sobre ele. */
+export function alarmeLeituraDeWorkerFalhou(servico: string, motivo: "erro" | "permissao"): string {
+  return `leitura do sinal de vida de ${servico} ${motivo === "permissao" ? "sem permissão para o papel crm_leitura" : "falhou"}: sem resultado não dá para dizer se o serviço está de pé; conferir ${motivo === "permissao" ? "os privilégios do papel de leitura na tabela do sinal" : "a conexão de leitura (crm_leitura) e o erro no detalhe do serviço"} e o painel/log de ${servico}`;
+}
+
+/** Alarme destacado: a leitura da revisão pública do frontend falhou (HTTP, rede, corpo ilegível). */
+export function alarmeFrontendSemLeitura(motivo: string): string {
+  return `frontend: leitura da revisão pública (/api/app-revision) falhou (${motivo}): sem ela não dá para dizer qual versão do frontend está no ar; conferir se o frontend responde em /api/app-revision e o painel/log do frontend`;
+}
+
+/** Alarme destacado: revisão pública do frontend diferente da esperada (alarme para uma pessoa; não é rollback do backend). */
+export function alarmeFrontendRevisaoDiferente(revisao: string, esperada: string): string {
+  return `frontend: revisão pública ${revisao} difere da esperada ${esperada}: alarme para uma pessoa avaliar, não é rollback do backend; conferir se o frontend publicou (revisão em /api/app-revision) e se o --sha-frontend foi digitado certo`;
+}
+
+/** Alarme destacado: SHA esperado inválido, com arquivo de declarações presente (nada pode ser comparado). */
+export function alarmeShaEsperadoInvalido(servico: string, declarado: string): string {
+  return `versão em "${servico}": o SHA esperado informado é inválido (precisa ser hexadecimal de 8 a 40 caracteres), então não dá para comparar com o declarado ${declarado.slice(0, 8)}; conferir o --sha informado`;
 }
 
 /** Mesmo cálculo de `opaqueRevision` do frontend (scripts/generate-app-revision.mjs). */
@@ -220,7 +248,7 @@ export async function verificarHttp(
       /* corpo não é JSON */
     }
     if (r.status !== 200 || !revisao) {
-      itens.push({ servico: "frontend", verificacao: "GET /api/app-revision", estado: "nao_verificavel", dominio: "versao", falhaDeLeitura: true, detalhe: `falha de monitoramento: HTTP ${r.status}, revisão ilegível` });
+      itens.push({ servico: "frontend", verificacao: "GET /api/app-revision", estado: "nao_verificavel", dominio: "versao", falhaDeLeitura: true, alarmeDestacado: alarmeFrontendSemLeitura(`HTTP ${r.status}, revisão ilegível`), detalhe: `falha de monitoramento: HTTP ${r.status}, revisão ilegível` });
     } else if (!opts.shaFrontend) {
       itens.push({ servico: "frontend", verificacao: "revisão pública", estado: "nao_verificavel", dominio: "versao", detalhe: `revisão ${revisao}; faltou informar o SHA esperado do frontend (--sha-frontend)`, bloqueiaSeguir: true });
     } else {
@@ -232,12 +260,13 @@ export async function verificarHttp(
         // Revisão do frontend diferente é alarme para uma pessoa, NÃO falha técnica do backend: nunca dá "voltar" por si só.
         estado: confere ? "ok" : "alarme",
         dominio: "versao",
+        ...(confere ? {} : { alarmeDestacado: alarmeFrontendRevisaoDiferente(revisao, esperada) }),
         detalhe: confere ? `revisão ${revisao} confere com o SHA esperado` : `revisão ${revisao}, esperada ${esperada} (alarme para uma pessoa avaliar; não é rollback do backend)`,
         bloqueiaSeguir: true,
       });
     }
   } catch (e) {
-    itens.push({ servico: "frontend", verificacao: "GET /api/app-revision", estado: "nao_verificavel", dominio: "versao", falhaDeLeitura: true, detalhe: `falha de monitoramento: sem resposta: ${(e as Error).message}` });
+    itens.push({ servico: "frontend", verificacao: "GET /api/app-revision", estado: "nao_verificavel", dominio: "versao", falhaDeLeitura: true, alarmeDestacado: alarmeFrontendSemLeitura(`sem resposta: ${(e as Error).message}`), detalhe: `falha de monitoramento: sem resposta: ${(e as Error).message}` });
   }
 
   // Sem endpoint público documentado.
@@ -428,6 +457,7 @@ export async function verificarWorkers(banco: Banco, ctx: ContextoSinal = { segu
         // Zero atividade sozinho é ALARME para pessoa: a causa pode ser provedor de IA fora, IA desligada pelo interruptor geral ou
         // 20 min sem eventos da Meta.
         estado = "alarme";
+        alarmeDestacado = alarmeSemAtividade(s.worker, s.ociosoMin);
         detalhe = `sem atividade: nenhuma em ${s.ociosoMin} min (${n24} em 24 h); alarme para uma pessoa avaliar (não prova fila parada)`;
       } else {
         estado = "nao_verificavel";
@@ -439,7 +469,7 @@ export async function verificarWorkers(banco: Banco, ctx: ContextoSinal = { segu
       if (extra) {
         estado = pior([estado, extra.estado]);
         detalhe += `; ${extra.detalhe}`;
-        alarmeDestacado = extra.alarmeDestacado;
+        if (extra.alarmeDestacado) alarmeDestacado = alarmeDestacado ? juntarAlarmes(alarmeDestacado, extra.alarmeDestacado) : extra.alarmeDestacado;
       }
       itens.push({ servico: s.worker, verificacao: s.sinal, estado, detalhe, detalhes, dominio: "sinal_de_vida", ...(alarmeDestacado ? { alarmeDestacado } : {}), ...(semMedicao ? { semMedicao: true } : {}) });
     } catch (e) {
@@ -461,13 +491,14 @@ export async function verificarWorkers(banco: Banco, ctx: ContextoSinal = { segu
 
 export function erroDeConsulta(servico: string, verificacao: string, e: unknown, semSinalDefinido = false): ItemServico {
   if (e instanceof ErroBanco && e.tipo === "permissao") {
-    return { servico, verificacao, estado: "nao_verificavel", ...(semSinalDefinido ? { semMedicao: true } : { falhaDeLeitura: true }), detalhe: "sem permissão de leitura para o papel crm_leitura" };
+    // Worker SEM sinal definido: não há medição possível (pendência rotineira, sem alarme). Com sinal definido, a leitura falhou: alarme em destaque.
+    return { servico, verificacao, estado: "nao_verificavel", ...(semSinalDefinido ? { semMedicao: true } : { falhaDeLeitura: true, alarmeDestacado: alarmeLeituraDeWorkerFalhou(servico, "permissao") }), detalhe: "sem permissão de leitura para o papel crm_leitura" };
   }
   if (e instanceof ErroBanco && e.tipo === "fuso") {
     // Sem o fuso UTC conferido, a leitura que depende de data não vale: não verificável, com alarme em destaque (nunca ok, nunca "seguir").
-    return { servico, verificacao, estado: "nao_verificavel", ...(semSinalDefinido ? { semMedicao: true } : { falhaDeLeitura: true }), alarmeDestacado: ALARME_FUSO_NAO_CONFERIDO, detalhe: `fuso UTC não fixado ou não conferido: leitura que depende de data não verificável (${e.message})` };
+    return { servico, verificacao, estado: "nao_verificavel", ...(semSinalDefinido ? { semMedicao: true } : { falhaDeLeitura: true }), alarmeDestacado: `${ALARME_FUSO_NAO_CONFERIDO} (leitura de ${servico})`, detalhe: `fuso UTC não fixado ou não conferido: leitura que depende de data não verificável (${e.message})` };
   }
-  return { servico, verificacao, estado: "erro", detalhe: `consulta falhou: ${(e as Error).message}` };
+  return { servico, verificacao, estado: "erro", alarmeDestacado: alarmeLeituraDeWorkerFalhou(servico, "erro"), detalhe: `consulta falhou: ${(e as Error).message}` };
 }
 
 // ---------------------------------------------------------------------------
@@ -752,7 +783,7 @@ export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsper
     }
     // O SHA esperado digitado errado (menos de 8 caracteres) faria QUALQUER declaração parecer "diferente": não prova nada.
     if (!esperadoValido) {
-      itens.push({ ...base, estado: "nao_verificavel", detalhe: `SHA esperado inválido (precisa ser hexadecimal de 8 a 40 caracteres): não dá para comparar com o declarado ${declarado.slice(0, 8)} (fonte: ${dec.fonte})` });
+      itens.push({ ...base, estado: "nao_verificavel", alarmeDestacado: alarmeShaEsperadoInvalido(s, declarado), detalhe: `SHA esperado inválido (precisa ser hexadecimal de 8 a 40 caracteres): não dá para comparar com o declarado ${declarado.slice(0, 8)} (fonte: ${dec.fonte})` });
       continue;
     }
     const confere = esperado.startsWith(declarado) || declarado.startsWith(esperado);
@@ -788,7 +819,7 @@ export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsper
   // Problemas do arquivo que não pertencem a um serviço da lista: um item próprio, em ALARME, com o alarme em destaque.
   const problemasDoArquivo = [chavesDesconhecidas.length ? alarmeChaveDesconhecida(chavesDesconhecidas) : null, saudesDesconhecidas.length ? alarmeSaudeDesconhecida(saudesDesconhecidas) : null].filter((x): x is string => !!x);
   if (problemasDoArquivo.length) {
-    itens.push({ servico: "arquivo-de-declaracoes", verificacao: "conferência do arquivo de declarações", estado: "alarme", dominio: "versao", alarmeDestacado: problemasDoArquivo.join(" | "), declaradoPorPessoa: true, detalhe: problemasDoArquivo.join("; ") });
+    itens.push({ servico: "arquivo-de-declaracoes", verificacao: "conferência do arquivo de declarações", estado: "alarme", dominio: "versao", alarmeDestacado: `${problemasDoArquivo.join(" | ")} [arquivo-de-declaracoes: conferir o arquivo passado em --declaracoes-versao]`, declaradoPorPessoa: true, detalhe: problemasDoArquivo.join("; ") });
   }
   return itens;
 }

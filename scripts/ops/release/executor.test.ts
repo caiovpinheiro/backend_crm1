@@ -2354,3 +2354,110 @@ describe("sexta conferência N1: relógio do banco indisponível nunca dá segui
     await expect(executar(opcoes(relogioComFalhas(new BancoFalso(40), ["erro", "erro"]), { agora: () => new Date(PUBLICADO.getTime() - 60_000) }))).rejects.toThrow(/relógio do banco indisponível/);
   });
 });
+
+type Rel = Awaited<ReturnType<typeof executar>>;
+/** O alarme em destaque nomeia o serviço (ou a verificação): palavra inteira, sem diferença de caixa ("API" nomeia "api"). */
+const nomeia = (r: Rel, nome: string) => new RegExp(`(^|[^\\w-])${nome.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&")}($|[^\\w-])`, "i").test(r.alarmes_destacados.join(" || "));
+const WORKERS_COM_SINAL: Array<[string, string]> = [["W:meta", "worker-meta-webhook"], ["W:whatsapp", "worker-whatsapp"], ["W:automacoes", "worker-automations"], ["W:campanhas", "worker-campaigns"], ["W:distribuicao", "worker-distribution"], ["W:etl", "worker-etl"]];
+
+describe("sexta conferência N2: observar por problema sempre traz alarme em destaque que nomeia o serviço e diz o que conferir", () => {
+  it("worker direto sem atividade: alarme em destaque nomeia o worker, diz as causas possíveis sem culpar a publicação e o que conferir", async () => {
+    for (const [chave, worker] of WORKERS_COM_SINAL.filter(([, w]) => ["worker-meta-webhook", "worker-whatsapp", "worker-automations"].includes(w))) {
+      const b = new BancoFalso(40);
+      b.respostas[chave] = SEM_ATIVIDADE;
+      const r = await executar(opcoes(b));
+      expect(r.veredito, worker).toBe("observar");
+      expect(nomeia(r, worker), worker).toBe(true);
+      const a = r.alarmes_destacados.find((x) => x.includes(worker))!;
+      for (const causa of ["pouco tráfego", "provedor de IA fora", "interruptor geral", "worker parado"]) expect(a, `${worker}: ${causa}`).toContain(causa);
+      expect(a, worker).toContain("não prova falha da publicação");
+      expect(a, worker).toMatch(/conferir/i);
+      expect(r.motivos.join(" "), worker).toContain("ALARME:");
+    }
+  });
+
+  it("consulta de worker que falha por erro comum ou por permissão (com sinal definido): alarme em destaque nomeia o worker e diz o que conferir", async () => {
+    for (const [chave, worker] of WORKERS_COM_SINAL) {
+      for (const erro of [new ErroBanco("canceling statement due to statement timeout", "outro"), new ErroBanco("permission denied for table messages", "permissao")]) {
+        const b = new BancoFalso(40);
+        b.respostas[chave] = erro;
+        const r = await executar(opcoes(b));
+        const rotulo = `${worker}: ${erro.tipo}`;
+        expect(r.veredito, rotulo).toBe("observar");
+        expect(nomeia(r, worker), rotulo).toBe(true);
+        expect(r.alarmes_destacados.find((x) => x.includes(worker)), rotulo).toMatch(/conferir/i);
+      }
+    }
+  });
+
+  it("leitura do frontend que falhou (HTTP, rede) ou deu revisão diferente: alarme em destaque nomeia o frontend e diz o que conferir", async () => {
+    for (const revisao of [{ status: 503, corpo: "" }, { status: 200, corpo: "<html>" }, new Error("ECONNRESET"), { status: 200, corpo: '{"revision":"d5c70e586e24"}' }]) {
+      const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ revisao }) }));
+      const rotulo = revisao instanceof Error ? revisao.message : `${revisao.status} ${revisao.corpo}`;
+      expect(r.veredito, rotulo).toBe("observar");
+      expect(nomeia(r, "frontend"), rotulo).toBe(true);
+      expect(r.alarmes_destacados.find((x) => x.includes("frontend")), rotulo).toMatch(/conferir/i);
+    }
+  });
+
+  it("verificação (M1 a M11) que falhou, não pôde ser lida ou está em alarme: alarme em destaque nomeia a verificação e diz o que conferir", async () => {
+    for (const [resp, id] of [
+      [new ErroBanco("canceling statement due to statement timeout", "outro"), "M1"],
+      [new ErroBanco("permission denied", "permissao"), "M3"],
+      [[{ org: "Cruzeiro EaD", direction: "in", agora: 100, semana_passada: 500 }], "M4"],
+    ] as Array<[Resposta, string]>) {
+      const b = new BancoFalso(70);
+      b.respostas[id] = resp;
+      const r = await executar(opcoes(b));
+      expect(r.veredito, id).toBe("observar");
+      expect(nomeia(r, id), id).toBe(true);
+      expect(r.alarmes_destacados.find((x) => new RegExp(`\\b${id}\\b`).test(x)), id).toMatch(/conferir/i);
+    }
+  });
+
+  it("alarmes que já existiam passam a nomear o serviço: fuso por worker, eventos da Meta sem organização, arquivo de declarações", async () => {
+    const fuso = new BancoFalso(40);
+    fuso.respostas["W:etl"] = new ErroBanco("fuso da sessão é \"America/Sao_Paulo\", não UTC", "fuso");
+    const rf = await executar(opcoes(fuso));
+    expect(nomeia(rf, "worker-etl")).toBe(true);
+    expect(rf.alarmes_destacados.join(" ")).toContain("fuso UTC da sessão do banco não fixado ou não conferido");
+
+    const semOrg = new BancoFalso(40);
+    semOrg.respostas["W:meta"] = vivo({ atrasados: 0, sem_org_atrasados: 60 });
+    const rs = await executar(opcoes(semOrg));
+    expect(rs.veredito).toBe("observar");
+    expect(nomeia(rs, "worker-meta-webhook")).toBe(true);
+
+    const comArquivo = provedorDeArquivo(JSON.stringify({ ...Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log", saude: "ok" }])), redis: { sha: SHA } }));
+    const ra = await executar(opcoes(new BancoFalso(40), { provedorVersao: comArquivo }));
+    expect(ra.veredito).toBe("observar");
+    expect(nomeia(ra, "arquivo-de-declaracoes")).toBe(true);
+  });
+
+  it("pendência rotineira de versão sem arquivo de declarações continua SEM alarme em destaque (observar só pela pendência)", async () => {
+    for (const modo of ["pos-30min", "pos-24h"] as const) {
+      const r = await executar(opcoes(new BancoFalso(40), { modo, provedorVersao: null }));
+      expect(r.veredito, modo).toBe("observar");
+      expect(r.alarmes_destacados, modo).toEqual([]);
+      expect(r.pendencias_manuais.join(" "), modo).toContain("Sem prova de versão de 11 serviço(s)");
+    }
+    // Sem o SHA esperado do frontend também é pendência de quem rodou, não alarme.
+    const sf = await executar(opcoes(new BancoFalso(40), { shaFrontend: null }));
+    expect(sf.veredito).toBe("observar");
+    expect(sf.alarmes_destacados).toEqual([]);
+  });
+
+  it("REGISTRO (decisão do dono, comportamento mantido): declaração de saúde ok digitada por pessoa sobre worker de sinal indireto sem atividade ou sem sinal definido vira ok e pode dar seguir", async () => {
+    const b = new BancoFalso(40);
+    for (const chave of ["W:campanhas", "W:distribuicao", "W:etl"]) b.respostas[chave] = SEM_ATIVIDADE;
+    const r = await executar(opcoes(b));
+    for (const nome of ["worker-campaigns", "worker-distribution", "worker-etl"]) {
+      expect(r.servicos.find((s) => s.servico === nome && !s.verificacao.startsWith("versão")), nome).toMatchObject({ estado: "ok", declaradoPorPessoa: true, semMedicao: true });
+    }
+    expect(r.veredito).toBe("seguir");
+    // Sem a declaração de saúde, os mesmos workers ficam não verificáveis (pendência, sem alarme).
+    const sem = await executar(opcoes(b, { provedorVersao: soVersao }));
+    expect(sem.veredito).toBe("observar");
+    expect(sem.alarmes_destacados).toEqual([]);
+  });
+});

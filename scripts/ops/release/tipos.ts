@@ -92,6 +92,8 @@ export interface Verificacao {
   significado: string;
   linhas: Linha[];
   erro?: string;
+  /** Alarme em destaque quando a verificação está em alarme, falhou ou não é verificável: nomeia o id e diz o que conferir. */
+  alarmeDestacado?: string;
 }
 
 export interface GatilhoRollback {
