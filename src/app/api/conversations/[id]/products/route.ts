@@ -6,6 +6,7 @@ import { getContactChannelSession, getConversationSession } from "@/lib/channel-
 import { getConversationLite } from "@/services/conversations";
 import { sendProductsToConversation } from "@/services/conversation-products";
 import { outboundPrecheckResponse } from "@/lib/outbound-precheck-response";
+import { declareApiIndividualReply } from "@/lib/proactive-send-guard";
 import { markMessageProductSent } from "@/services/product-sent-trigger";
 import {
   isProductSendFormat,
@@ -58,6 +59,8 @@ export async function POST(request: Request, context: RouteContext) {
     // Bloqueio por contato (decisão central, a mesma da última etapa): pessoa na
     // tela e token. 409 CONTACT_OPTED_OUT; consulta que falha = 423.
     if (conv.contactId) {
+      // Envio individual por token a ESTA conversa: pode ser resposta (conferida no banco na decisão).
+      if (authResult.viaToken) declareApiIndividualReply(conv.id);
       const gate = await outboundPrecheckResponse({
         destination: { contactId: conv.contactId, conversationId: conv.id },
         organizationId: authResult.user.organizationId,

@@ -34,6 +34,8 @@ import {
 import {
   checkProactiveSend,
   currentProactiveSendScope,
+  effectiveScopeFloor,
+  NON_CONTACT_ORIGINS,
   ProactiveSendHeldError,
   type ProactiveChokePoint,
   type ProactiveOrigin,
@@ -89,20 +91,21 @@ export function classifyOutbound(f: ClassifyFacts): OutboundClass {
   return f.purpose === "resposta_possivel" && f.replyContext ? "RESPOSTA" : "PROATIVA";
 }
 
-/** Finalidade a partir do escopo. Sem escopo = envio que pode ser resposta (pessoa no inbox, IA no turno). */
+/**
+ * Finalidade a partir do escopo: a MAIS RESTRITIVA da cadeia de escopos (o interno nunca afrouxa o
+ * externo). Sem escopo = envio que pode ser resposta (pessoa no inbox, IA no turno).
+ * Agenda "scheduled" só vira resposta possível depois de verificado o pedido (L2, na decisão).
+ * API: resposta possível só se a rota declarou resposta individual a uma conversa.
+ */
 export function purposeFromScope(scope: ProactiveSendScope | undefined): OutboundPurpose {
   if (!scope) return "resposta_possivel";
-  if (scope.massa || scope.origin === "campaign") return "massa";
-  switch (scope.origin) {
-    case "agent_template":
-    case "agent_flow":
-    case "missed_call_offer":
-      return "resposta_possivel";
-    case "agenda":
-      // Agenda "scheduled": só vira resposta possível depois de verificado o pedido (L2).
-      return scope.requestRef ? "resposta_possivel" : "proativa";
-    default:
+  switch (effectiveScopeFloor(scope)) {
+    case "massa":
+      return "massa";
+    case "proativa":
       return "proativa";
+    default:
+      return "resposta_possivel";
   }
 }
 
@@ -182,7 +185,10 @@ export async function decideOutbound(input: OutboundInput, deps?: DecideDeps): P
     }
   }
 
-  const destination: OutboundDestination = { ...input.destination, contactId: input.destination.contactId ?? scope?.contactId ?? null };
+  // O contato do escopo é só mais um sinal, e só de quem envia AO contato: aviso a gestor, grupo e
+  // encaminhamento não o carregam (o contato do negócio os motivou, não os recebe). O destino real decide.
+  const scopeContactId = scope && !NON_CONTACT_ORIGINS.has(scope.origin) ? scope.contactId ?? null : null;
+  const destination: OutboundDestination = { ...input.destination, contactId: input.destination.contactId ?? scopeContactId };
 
   let lookup: Awaited<ReturnType<OutboundFactsReader["lookupOptOuts"]>>;
   if (!organizationId) {
@@ -227,9 +233,9 @@ export async function decideOutbound(input: OutboundInput, deps?: DecideDeps): P
     } catch {
       factsFailed = true;
     }
-    // Agenda "scheduled": só é resposta se o pedido do cliente foi verificado (L2).
+    // Pedido do cliente na cadeia (agenda "scheduled"): só é resposta se foi verificado (L2).
     let effectivePurpose = purpose;
-    if (scope?.origin === "agenda" && scope.requestRef) {
+    if (scope?.requestRef) {
       let l2: OperationalLink | null = null;
       try {
         l2 = await reader.findOperationalLink({
@@ -240,9 +246,16 @@ export async function decideOutbound(input: OutboundInput, deps?: DecideDeps): P
       }
       if (l2 !== "L2_pedido_do_cliente") effectivePurpose = "proativa";
     }
-    if (effectivePurpose === "resposta_possivel" && contactIds.length) {
+    // API individual: o contexto é o da conversa que a rota declarou, e o contato dela tem de ser o
+    // bloqueado (mesma organização, contato, conversa e canal). Sem isso (contato não resolvido,
+    // conversa de outro contato, canal ausente), não é resposta.
+    const apiConversationId = scope?.apiReply?.conversationId ?? null;
+    const replyContactIds = apiConversationId ? contactIds.filter((id) => hits.some((h) => h.contactId === id)) : contactIds;
+    if (effectivePurpose === "resposta_possivel" && replyContactIds.length) {
       try {
-        replyContext = await reader.hasReplyContext({ organizationId, contactIds, channelId, mailbox: input.mailbox ?? null, now });
+        replyContext = await reader.hasReplyContext({
+          organizationId, contactIds: replyContactIds, channelId, mailbox: input.mailbox ?? null, now, conversationId: apiConversationId,
+        });
       } catch {
         factsFailed = true;
       }
@@ -252,7 +265,7 @@ export async function decideOutbound(input: OutboundInput, deps?: DecideDeps): P
       try {
         const found = await reader.findOperationalLink({
           organizationId, contactIds, channelId, optedOutAt, now,
-          requestId: scope?.origin === "agenda" ? scope.requestRef?.id ?? null : null,
+          requestId: scope?.requestRef?.id ?? null,
         });
         operationalLink = found !== null;
         link = found ?? undefined;

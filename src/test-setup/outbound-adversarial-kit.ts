@@ -7,7 +7,7 @@
 import { expect } from "vitest";
 
 import { OutboundGuardBlockedError } from "@/lib/outbound-guard";
-import { isProactiveSendHeldError, withProactiveSendScope, type ProactiveOrigin } from "@/lib/proactive-send-guard";
+import { declareApiIndividualReply, isProactiveSendHeldError, withProactiveSendScope, type ProactiveOrigin, type ProactiveScopeExtra } from "@/lib/proactive-send-guard";
 import { inOrg, installWorld, metaHarness, uninstallWorld, type MetaHarness } from "@/test-setup/outbound-harness";
 import type { OutboundWorld } from "@/test-setup/outbound-world";
 
@@ -37,9 +37,29 @@ export function teardownKit(): void {
 }
 
 /** Roda `fn` como pessoa na tela (sem escopo proativo), ou dentro do escopo de origem dado. */
-export function as<T>(origin: ProactiveOrigin | "pessoa", fn: () => Promise<T>, extra?: { massa?: boolean; requestRef?: { kind: "agenda_scheduled"; id: string } }): Promise<T> {
+export function as<T>(origin: ProactiveOrigin | "pessoa", fn: () => Promise<T>, extra?: ProactiveScopeExtra, contactId?: string): Promise<T> {
   if (origin === "pessoa") return inOrg(fn);
-  return inOrg(() => withProactiveSendScope(origin, fn, ORG, undefined, extra));
+  return inOrg(() => withProactiveSendScope(origin, fn, ORG, contactId, extra));
+}
+
+/** Rota de API individual: escopo `api_external` com a resposta declarada à conversa (o que a rota faz no código). */
+export function asApiReply<T>(conversationId: string, fn: () => Promise<T>): Promise<T> {
+  return inOrg(() =>
+    withProactiveSendScope("api_external", async () => {
+      declareApiIndividualReply(conversationId);
+      return fn();
+    }, ORG),
+  );
+}
+
+/** Escopos aninhados, do mais externo ao mais interno (cada um com seus extras). */
+export function nested<T>(chain: Array<[ProactiveOrigin, ProactiveScopeExtra?, string?]>, fn: () => Promise<T>): Promise<T> {
+  const run = (i: number): Promise<T> => {
+    if (i >= chain.length) return fn();
+    const [origin, extra, contactId] = chain[i]!;
+    return withProactiveSendScope(origin, () => run(i + 1), ORG, contactId, extra);
+  };
+  return inOrg(() => run(0));
 }
 
 // Acesso por colchetes: o inventário estático de chamadas de envio (proactive-send-coverage) olha só código de produção.

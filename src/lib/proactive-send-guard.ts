@@ -302,6 +302,9 @@ function noteHeld(origin: ProactiveOrigin, reason: ProactiveHoldReason, orgId: s
 
 // ───────────────────────── escopo da origem ─────────────────────────
 
+/** Restrição mínima herdada da cadeia de escopos: o escopo interno nunca afrouxa o externo. */
+export type ScopeFloor = "proativa" | "massa";
+
 export type ProactiveSendScope = {
   origin: ProactiveOrigin;
   /** Org canônica (consumidor de fila sem contexto de requisição). */
@@ -312,9 +315,55 @@ export type ProactiveSendScope = {
   massa?: boolean;
   /** Pedido do próprio cliente que originou o envio (agenda "scheduled"): a última etapa o confere no banco. */
   requestRef?: { kind: "agenda_scheduled"; id: string };
+  /** Restrição herdada dos escopos externos (campanha = massa; inatividade, agenda sem pedido, automação = proativa). */
+  floor?: ScopeFloor;
+  /**
+   * API individual: a rota (código do sistema) declarou que este envio responde à conversa X.
+   * Só vale para `api_external`, e a última etapa confere no banco (mesma organização, contato
+   * bloqueado, conversa ativa, mesmo canal, mensagem do cliente na janela). Ausente = proativa.
+   */
+  apiReply?: { conversationId: string };
 };
 
-export type ProactiveScopeExtra = Pick<ProactiveSendScope, "massa" | "requestRef">;
+export type ProactiveScopeExtra = Pick<ProactiveSendScope, "massa" | "requestRef" | "floor" | "apiReply">;
+
+/**
+ * Origens cujo destinatário NÃO é o contato do cliente (aviso a gestor, grupo, encaminhamento de
+ * e-mail). O contato do negócio, que só motivou o envio, não vai no escopo: o destino real do
+ * payload é que decide.
+ */
+export const NON_CONTACT_ORIGINS: ReadonlySet<ProactiveOrigin> = new Set<ProactiveOrigin>([
+  "stakeholder_notify",
+  "group_send",
+  "email_rule_forward",
+]);
+
+const FLOOR_RANK: Record<"none" | ScopeFloor, number> = { none: 0, proativa: 1, massa: 2 };
+const maxFloor = (a: "none" | ScopeFloor, b: "none" | ScopeFloor): "none" | ScopeFloor => (FLOOR_RANK[a] >= FLOOR_RANK[b] ? a : b);
+
+/** Restrição PRÓPRIA do escopo (pela origem, aberta por código do sistema). */
+function ownFloor(scope: ProactiveSendScope): "none" | ScopeFloor {
+  if (scope.massa || scope.origin === "campaign") return "massa";
+  switch (scope.origin) {
+    case "agent_template":
+    case "agent_flow":
+    case "missed_call_offer":
+      return "none";
+    // Agenda "scheduled": só vira resposta possível depois de verificado o pedido (L2, na última etapa).
+    case "agenda":
+      return scope.requestRef ? "none" : "proativa";
+    // API: proativa, salvo a rota ter declarado resposta individual a uma conversa.
+    case "api_external":
+      return scope.apiReply ? "none" : "proativa";
+    default:
+      return "proativa";
+  }
+}
+
+/** Restrição EFETIVA: a mais restritiva da cadeia (herdada + própria). */
+export function effectiveScopeFloor(scope: ProactiveSendScope): "none" | ScopeFloor {
+  return maxFloor(scope.floor ?? "none", ownFloor(scope));
+}
 
 const globalForScope = globalThis as unknown as {
   __proactiveSendScope?: AsyncLocalStorage<ProactiveSendScope>;
@@ -324,7 +373,11 @@ const scopeStorage: AsyncLocalStorage<ProactiveSendScope> =
   globalForScope.__proactiveSendScope ?? new AsyncLocalStorage<ProactiveSendScope>();
 globalForScope.__proactiveSendScope = scopeStorage;
 
-/** Roda `fn` como envio proativo da `origin`. Escopo interno vence o externo. */
+/**
+ * Roda `fn` como envio proativo da `origin`. Escopo da MESMA origem herda o que o externo
+ * carrega (massa, pedido, API). Escopo de OUTRA origem aberto dentro de um escopo NUNCA
+ * afrouxa o externo: a restrição mais forte da cadeia (massa > proativa) fica até o fim.
+ */
 export function withProactiveSendScope<T>(
   origin: ProactiveOrigin,
   fn: () => T | Promise<T>,
@@ -333,14 +386,21 @@ export function withProactiveSendScope<T>(
   extra?: ProactiveScopeExtra,
 ): Promise<T> {
   const scope: ProactiveSendScope = organizationId ? { origin, organizationId } : { origin };
-  if (contactId) scope.contactId = contactId;
-  // Um escopo da mesma origem aberto dentro de outro (a agenda chama o envio do
-  // modelo, que reabre o escopo) herda o que o externo carrega.
+  if (contactId && !NON_CONTACT_ORIGINS.has(origin)) scope.contactId = contactId;
   const outer = scopeStorage.getStore();
-  const inherit = outer && outer.origin === origin ? outer : undefined;
-  if (extra?.massa || inherit?.massa) scope.massa = true;
-  const ref = extra?.requestRef ?? inherit?.requestRef;
+  const sameOrigin = outer?.origin === origin;
+  // Restrição herdada: de outra origem, a efetiva do externo; da mesma, a herdada que ele já carrega
+  // (a própria dele é refeita pela mesma origem, que pode declarar o pedido ou a resposta de API).
+  let floor: "none" | ScopeFloor = extra?.floor ?? "none";
+  if (outer) floor = maxFloor(floor, sameOrigin ? outer.floor ?? "none" : effectiveScopeFloor(outer));
+  if (floor !== "none") scope.floor = floor;
+  if (extra?.massa || (sameOrigin && outer?.massa)) scope.massa = true;
+  // O pedido do cliente (agenda "scheduled") acompanha toda a cadeia: a última etapa o confere
+  // seja qual for a origem interna, e sem ele provado a cadeia é proativa.
+  const ref = extra?.requestRef ?? outer?.requestRef;
   if (ref) scope.requestRef = ref;
+  const reply = extra?.apiReply ?? (sameOrigin ? outer?.apiReply : undefined);
+  if (reply && origin === "api_external") scope.apiReply = reply;
   return scopeStorage.run(scope, async () => fn());
 }
 
@@ -348,6 +408,18 @@ export function withProactiveSendScope<T>(
 export function enterProactiveSendScope(origin: ProactiveOrigin, organizationId?: string | null): void {
   if (scopeStorage.getStore()) return;
   scopeStorage.enterWith(organizationId ? { origin, organizationId } : { origin });
+}
+
+/**
+ * Rota de API INDIVIDUAL: este envio responde à conversa `conversationId`. Só marca o escopo
+ * `api_external` corrente (nenhum outro) e nunca afrouxa restrição herdada. Quem decide é a
+ * última etapa, no banco; a marca sozinha não libera nada. Rota que abre conversa, cria nota,
+ * envia em lote ou dispara automação NÃO chama isto: fica proativa.
+ */
+export function declareApiIndividualReply(conversationId: string): void {
+  const scope = scopeStorage.getStore();
+  if (!scope || scope.origin !== "api_external" || !conversationId) return;
+  scope.apiReply = { conversationId };
 }
 
 /**
@@ -399,6 +471,8 @@ export type ProactivePayloadMark = {
   contactId?: string | null;
   massa?: boolean;
   requestRef?: ProactiveSendScope["requestRef"];
+  floor?: ScopeFloor;
+  apiReply?: ProactiveSendScope["apiReply"];
 };
 
 /** Carimbo do escopo atual para o payload da fila (ausente = não proativo). */
@@ -412,5 +486,9 @@ export function proactivePayloadMark(organizationId?: string | null): ProactiveP
   if (scope.contactId) mark.contactId = scope.contactId;
   if (scope.massa) mark.massa = true;
   if (scope.requestRef) mark.requestRef = scope.requestRef;
+  // A restrição HERDADA da cadeia segue na fila (a própria o consumidor refaz pela origem):
+  // ele não pode ver só a origem interna.
+  if (scope.floor) mark.floor = scope.floor;
+  if (scope.apiReply) mark.apiReply = scope.apiReply;
   return mark;
 }

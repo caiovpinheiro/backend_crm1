@@ -55,6 +55,7 @@ import { relabelFlowResponseContent } from "@/lib/meta-whatsapp/parse-flow-respo
 import { occurredAtWindow } from "@/lib/activity-events-window";
 import { getLogger } from "@/lib/logger";
 import { outboundPrecheckResponse } from "@/lib/outbound-precheck-response";
+import { declareApiIndividualReply } from "@/lib/proactive-send-guard";
 import { notifyWebchatConversationStatus } from "@/lib/webchat/s2s/callback";
 import { recordConditionalResponse } from "@/lib/metrics";
 import {
@@ -1478,6 +1479,9 @@ export async function POST(request: Request, context: RouteContext) {
     // conversa ativa, mesmo canal) sai; texto proativo não. 409
     // CONTACT_OPTED_OUT; consulta que falha = 423, como o kill switch.
     if (!isPrivateNote && conv.contactId) {
+      // Envio individual por token a ESTA conversa: pode ser resposta, pela mesma regra de contexto
+      // de pessoa e IA (conferida no banco na decisão). Sem isto a API é proativa.
+      if (authResult.viaToken) declareApiIndividualReply(conv.id);
       const gate = await outboundPrecheckResponse({
         destination: { contactId: conv.contactId, conversationId: conv.id },
         organizationId: authResult.user.organizationId,

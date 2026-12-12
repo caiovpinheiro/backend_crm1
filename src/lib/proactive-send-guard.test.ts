@@ -108,7 +108,8 @@ describe("escopo da origem e ponto de estrangulamento", () => {
       await Promise.resolve();
       expect(currentProactiveSendScope()).toEqual({ origin: "automation" });
       await withProactiveSendScope("automation_email", async () => {
-        expect(currentProactiveSendScope()).toEqual({ origin: "automation_email" });
+        // O interno é a origem do envio, mas herda a restrição do externo (nunca afrouxa).
+        expect(currentProactiveSendScope()).toEqual({ origin: "automation_email", floor: "proativa" });
       });
     });
     expect(currentProactiveSendScope()).toBeUndefined();

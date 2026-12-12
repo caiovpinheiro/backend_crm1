@@ -47,6 +47,8 @@ export type ReplyContextQuery = {
   channelId: string | null;
   mailbox?: string | null;
   now: Date;
+  /** Resposta individual por API: só vale mensagem do cliente NESTA conversa (ativa, do mesmo canal). */
+  conversationId?: string | null;
 };
 
 export type LinkQuery = {
@@ -215,8 +217,10 @@ export function createPrismaFactsReader(db: FactsDb): OutboundFactsReader {
       return [...ids];
     },
   
-    async hasReplyContext({ organizationId, contactIds, channelId, mailbox, now }) {
+    async hasReplyContext({ organizationId, contactIds, channelId, mailbox, now, conversationId }) {
       if (!contactIds.length) return false;
+      // Resposta declarada a uma conversa: sem canal de saída conhecido não há como provar o mesmo canal.
+      if (conversationId && !channelId) return false;
       let since = new Date(now.getTime() - SESSION_WINDOW_MS);
       if (channelId) {
         const ch = await db.channel.findFirst({ where: { id: channelId, organizationId }, select: { config: true } });
@@ -242,6 +246,7 @@ export function createPrismaFactsReader(db: FactsDb): OutboundFactsReader {
           direction: "in",
           isPrivate: false,
           createdAt: { gte: since },
+          ...(conversationId ? { conversationId } : {}),
           ...(channelId ? { OR: [{ channelId }, { channelId: null }] } : {}),
           conversation: { is: { organizationId, contactId: { in: contactIds }, status: { not: "RESOLVED" }, ...(channelId ? { channelId } : {}) } },
         },
@@ -256,6 +261,7 @@ export function createPrismaFactsReader(db: FactsDb): OutboundFactsReader {
           eventKind: "connect",
           createdAt: { gte: since },
           contactId: { in: contactIds },
+          ...(conversationId ? { conversationId } : {}),
           conversation: { is: { organizationId, status: { not: "RESOLVED" }, ...(channelId ? { channelId } : {}) } },
         },
         select: { id: true },

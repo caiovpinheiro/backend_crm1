@@ -105,9 +105,10 @@ export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")
       return [...ids];
     },
 
-    async hasReplyContext({ organizationId, contactIds, channelId, mailbox, now: at }) {
+    async hasReplyContext({ organizationId, contactIds, channelId, mailbox, now: at, conversationId }) {
       w.reads.context++;
       boom("context");
+      if (conversationId && !channelId) return false;
       let since = new Date(at.getTime() - SESSION_WINDOW_MS);
       const ch = channelId ? w.channels.find((c) => c.id === channelId && c.organizationId === organizationId) : null;
       if (ch?.sessionResetAt && ch.sessionResetAt.getTime() > since.getTime()) since = ch.sessionResetAt;
@@ -117,7 +118,7 @@ export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")
         );
       }
       const activeConvs = w.conversations.filter(
-        (c) => c.organizationId === organizationId && contactIds.includes(c.contactId) && c.status !== "RESOLVED" && (!channelId || c.channelId === channelId),
+        (c) => c.organizationId === organizationId && contactIds.includes(c.contactId) && c.status !== "RESOLVED" && (!channelId || c.channelId === channelId) && (!conversationId || c.id === conversationId),
       );
       const inbound = w.messages.some(
         (m) =>

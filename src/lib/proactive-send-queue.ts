@@ -274,6 +274,8 @@ export async function guardQueueJob(
         ...(mark.contactId ? { contactId: mark.contactId } : {}),
         ...(mark.massa ? { massa: true } : {}),
         ...(mark.requestRef ? { requestRef: mark.requestRef } : {}),
+        ...(mark.floor ? { floor: mark.floor } : {}),
+        ...(mark.apiReply ? { apiReply: mark.apiReply } : {}),
       },
     };
   }
@@ -323,6 +325,8 @@ export async function runProactiveAwareJob<T>(
     return await withProactiveSendScope(mark.origin, fn, mark.organizationId, mark.contactId, {
       ...(mark.massa ? { massa: true } : {}),
       ...(mark.requestRef ? { requestRef: mark.requestRef } : {}),
+      ...(mark.floor ? { floor: mark.floor } : {}),
+      ...(mark.apiReply ? { apiReply: mark.apiReply } : {}),
     });
   } catch (err) {
     if (!isProactiveSendHeldError(err)) throw err;
