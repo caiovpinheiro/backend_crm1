@@ -366,6 +366,46 @@ export function limiteDeBoot(publicadoEm: Date | null, inicioPublicacao: Date | 
 }
 
 /**
+ * Ciclo de quedas declarado (`saude: "ciclo_de_quedas"`). A evidência de data é o `bootEm` do log.
+ * - Chave que não é serviço do backend (ex.: "frontend"): ALARME para pessoa; ciclo no frontend não é rollback do backend.
+ * - Serviço do backend, sem limite de boot (linha de base, sem momento de publicação): ALARME para pessoa; não há como provar que a
+ *   evidência é posterior à publicação.
+ * - Serviço do backend com `bootEm` ausente, ilegível ou anterior ao limite: "sem prova" (não verificável, observar), nunca técnica.
+ *   Não troca um alarme ou erro medido por não verificável (o pior estado prevalece).
+ * - Serviço do backend com `bootEm` legível e posterior ao limite: falha técnica inequívoca (a confirmação em duas leituras vale).
+ */
+function aplicarCicloDeQuedas(s: ItemServico, dec: DeclaracaoVersao, limiteBoot: Date | null): void {
+  const leitura = s.detalhe;
+  const fonte = `fonte: ${dec.fonte}`;
+  if (!SERVICOS_DO_BACKEND.includes(s.servico)) {
+    s.estado = pior([s.estado, "alarme"]);
+    s.declaradoPorPessoa = true;
+    s.detalhe = `ciclo de quedas declarado em "${s.servico}", que não é serviço do backend (${fonte}): alarme para uma pessoa avaliar, não é rollback do backend; leitura automática: ${leitura}`;
+    return;
+  }
+  if (!limiteBoot) {
+    s.estado = pior([s.estado, "alarme"]);
+    s.declaradoPorPessoa = true;
+    s.detalhe = `ciclo de quedas declarado (${fonte}); sem momento da publicação para comparar a data da evidência: alarme para uma pessoa avaliar; leitura automática: ${leitura}`;
+    return;
+  }
+  const bootMs = dec.bootEm ? Date.parse(dec.bootEm) : Number.NaN;
+  if (Number.isNaN(bootMs) || bootMs < limiteBoot.getTime()) {
+    const motivo = !dec.bootEm ? "sem data da evidência (bootEm)" : Number.isNaN(bootMs) ? `data da evidência ilegível (bootEm)` : `evidência (${dec.bootEm}) anterior ao limite ${limiteBoot.toISOString()}`;
+    s.estado = pior([s.estado, "nao_verificavel"]);
+    s.bloqueiaSeguir = true;
+    s.declaradoPorPessoa = true;
+    s.detalhe = `sem prova de ciclo de quedas: ${motivo} (início da publicação menos a tolerância); não é falha técnica; observar (${fonte}); leitura automática: ${leitura}`;
+    return;
+  }
+  s.estado = "alarme";
+  s.dominio = "saude";
+  s.tecnica = true;
+  s.declaradoPorPessoa = true;
+  s.detalhe = `ciclo de quedas declarado (${fonte}); leitura automática: ${leitura}`;
+}
+
+/**
  * Saúde sem medição possível (semMedicao: api-public, crm-mcp, workers sem sinal definido, sinal indireto sem atividade) só vira
  * ok com declaração explícita de saúde por serviço, marcada como "declarada por pessoa". Sem ela, o veredito não passa de
  * OBSERVAR (a declaração de versão prova a imagem, não que o contêiner ficou de pé). Uma medição (boa, ruim ou que falhou:
@@ -377,14 +417,11 @@ export async function aplicarDeclaracoesDeSaude(servicos: ItemServico[], provedo
   for (const s of servicos) {
     if (s.verificacao.startsWith("versão")) continue;
     const dec = await provedor(s.servico);
-    // Ciclo de quedas declarado: falha técnica inequívoca, uma vez por serviço. Vale mesmo que a medição automática diga ok.
+    // Ciclo de quedas declarado, uma vez por serviço. Só é falha técnica inequívoca quando o serviço é do backend E a evidência é
+    // datada e posterior ao limite (início da publicação menos a tolerância). Vale mesmo que a medição automática diga ok.
     if (dec?.saude === "ciclo_de_quedas" && !jaMarcados.has(s.servico)) {
       jaMarcados.add(s.servico);
-      s.estado = "alarme";
-      s.dominio = "saude";
-      s.tecnica = true;
-      s.declaradoPorPessoa = true;
-      s.detalhe = `ciclo de quedas declarado (fonte: ${dec.fonte}); leitura automática: ${s.detalhe}`;
+      aplicarCicloDeQuedas(s, dec, limiteBoot);
       continue;
     }
     if (s.estado !== "nao_verificavel") continue;
@@ -438,7 +475,12 @@ export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsper
       continue;
     }
     const bootMs = dec.bootEm ? Date.parse(dec.bootEm) : Number.NaN;
-    if (limiteBoot && dec.bootEm && !Number.isNaN(bootMs) && bootMs < limiteBoot.getTime()) {
+    if (dec.bootEm && Number.isNaN(bootMs)) {
+      // Data de boot ilegível: não dá para saber se o log é da versão nova, então a declaração não prova nada (nem para SHA diferente).
+      itens.push({ ...base, estado: "nao_verificavel", detalhe: `sem prova de reinício: data de boot ilegível (bootEm); não prova a versão nem a falha (fonte: ${dec.fonte})` });
+      continue;
+    }
+    if (limiteBoot && dec.bootEm && bootMs < limiteBoot.getTime()) {
       // Boot de antes do início da publicação (com tolerância): o log é da versão antiga ou a hora foi digitada errada.
       itens.push({ ...base, estado: "nao_verificavel", detalhe: `sem prova de reinício: declaração com boot (${dec.bootEm}) anterior ao limite ${limiteBoot.toISOString()} (início da publicação menos a tolerância); não prova a versão nova (fonte: ${dec.fonte})` });
       continue;
