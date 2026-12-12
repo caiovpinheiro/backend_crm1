@@ -263,11 +263,11 @@ describe.skipIf(!ENABLED)("decisão central de envio — Postgres real", () => {
 
     it("L2: pedido do cliente em execução, criado depois do bloqueio, com mensagem do cliente nas 24 h anteriores", async () => {
       const c = await contact(ids.orgA);
-      const cv = await conversation(ids.orgA, c);
-      await inbound(ids.orgA, cv, 12);
-      // Conversa com mensagem em 12 h dá L3 por si; o pedido é conferido com o canal que não casa o L3.
+      // Um pedido por conversa (o banco tem índice único por conversa e tipo). Mensagem do cliente 12 h atrás em todas.
       const mk = async (kind: string, status: string, createdAt: Date) => {
         seq += 1;
+        const cv = await conversation(ids.orgA, c);
+        await inbound(ids.orgA, cv, 12);
         return (await db.aIV2ScheduledSend.create({
           data: { organizationId: ids.orgA, conversationId: cv, contactId: c, agentId: "ag", agentUserId: "au", kind, dueAt: hoursAgo(1), status, idempotencyKey: `k-${sfx}-${seq}`, createdAt } as never,
           select: { id: true },
@@ -277,6 +277,7 @@ describe.skipIf(!ENABLED)("decisão central de envio — Postgres real", () => {
       const before = await mk("scheduled", "SENDING", hoursAgo(50));
       const regua = await mk("followup", "SENDING", hoursAgo(10));
       const pend = await mk("scheduled", "PENDING", hoursAgo(10));
+      // Canal que não casa o L3 (as conversas acima estão no canal 1), para provar que o L2 sozinho vale.
       const via = (requestId: string) => link(c, { channelId: ids.channel2, requestId });
       expect(await via(ok)).toBe("L2_pedido_do_cliente");
       expect(await via(before)).toBeNull();
