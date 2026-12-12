@@ -49,7 +49,6 @@ describe("B1: L3 só conta mensagem do cliente posterior ao bloqueio", () => {
     await expectBlocked(k, emissores["API externa"]);
   });
   it("mensagem posterior ao bloqueio, conversa encerrada: não vale", async () => {
-    k.world.conv = undefined as never;
     const closed = k.world.conversation({ contactId: k.blocked.id, status: "RESOLVED" });
     k.world.inbound(closed.id, { hoursAgo: 1 });
     k.world.w.conversations.splice(k.world.w.conversations.findIndex((c) => c.id === k.conv.id), 1);

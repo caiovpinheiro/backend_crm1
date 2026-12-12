@@ -19524,6 +19524,7 @@
     "src/lib/outbound-adversarial/baileys.decision.test.ts",
     "src/lib/outbound-adversarial/campanha.decision.test.ts",
     "src/lib/outbound-adversarial/resposta.decision.test.ts",
+    "src/lib/outbound-adversarial/sem-chave.decision.test.ts",
     "src/lib/outbound-decision.decision.test.ts",
     "src/lib/outbound-decision.integration.test.ts",
     "src/lib/outbound-guard.redis.test.ts",
