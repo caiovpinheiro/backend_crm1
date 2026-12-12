@@ -3,6 +3,8 @@ import { lintSql } from "./consultas";
 import { APLICAVEIS, AVALIADORES, GATILHOS, janelaEmMin, pior } from "./regras";
 import { CONFIRMAR_APOS_S_PADRAO, ESTADOS_DE_MONITORAMENTO, FRASES_POLITICA, OBSERVACAO_INICIO_PADRAO, ROTULO_DOMINIO, fimDaObservacao } from "./politica";
 import {
+  ALARME_META_COM_API_RUIM,
+  MARGEM_RELOGIO_MIN_PADRAO,
   TOLERANCIA_BOOT_MIN_PADRAO,
   URL_API_PADRAO,
   URL_FRONTEND_PADRAO,
@@ -65,6 +67,8 @@ export interface OpcoesExecucao {
   inicioPublicacao?: Date | null;
   /** Minutos de tolerância entre o boot declarado e o início da publicação (padrão proposto: 10). */
   toleranciaBootMin?: number;
+  /** Margem (minutos) entre uma data de evidência e o "agora" do banco: data além dela é "no futuro" e não prova nada. Padrão proposto: 2. */
+  margemRelogioMin?: number;
   /** Segundos entre a primeira e a segunda leitura quando a primeira indicar falha técnica de publicação. */
   confirmarAposS?: number;
   /** Espera entre as leituras (injetável nos testes). */
@@ -107,6 +111,8 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
   const referencia = momentoDb ?? agora();
   const toleranciaBootMin = o.toleranciaBootMin ?? TOLERANCIA_BOOT_MIN_PADRAO;
   if (!Number.isFinite(toleranciaBootMin) || toleranciaBootMin < 0 || toleranciaBootMin > 1440) throw new UsoInvalidoError("a tolerância do boot deve ficar entre 0 e 1440 minutos");
+  const margemRelogioMin = o.margemRelogioMin ?? MARGEM_RELOGIO_MIN_PADRAO;
+  if (!Number.isFinite(margemRelogioMin) || margemRelogioMin < 0 || margemRelogioMin > 60) throw new UsoInvalidoError("a margem do relógio deve ficar entre 0 e 60 minutos");
   if (o.inicioPublicacao && o.publicadoEm && o.inicioPublicacao.getTime() > o.publicadoEm.getTime()) throw new UsoInvalidoError("o início da publicação não pode ser depois do momento da publicação");
   const decorridoMin = o.publicadoEm ? (referencia.getTime() - o.publicadoEm.getTime()) / 60000 : null;
   if (decorridoMin !== null && decorridoMin < 0) throw new UsoInvalidoError("o momento da publicação está no futuro");
@@ -244,15 +250,49 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
   };
 }
 
+/**
+ * Uma leitura dos serviços. Tudo que depende de data usa o relógio do BANCO lido NESTA leitura (nunca o da máquina). A leitura dos
+ * workers vem antes da HTTP: "a ferramenta alcançou o banco" é um dado da mesma leitura que decide se "degraded" é da aplicação.
+ */
 async function lerServicos(o: OpcoesExecucao): Promise<ItemServico[]> {
   const servicos: ItemServico[] = [];
-  servicos.push(...(await verificarHttp(o.fetcher, { urlApi: o.urlApi ?? URL_API_PADRAO, urlFrontend: o.urlFrontend ?? URL_FRONTEND_PADRAO, shaFrontend: o.shaFrontend })));
-  servicos.push(...(await verificarWorkers(o.banco)));
-  const limiteBoot = limiteDeBoot(o.publicadoEm, o.inicioPublicacao ?? null, o.toleranciaBootMin ?? TOLERANCIA_BOOT_MIN_PADRAO);
-  servicos.push(...(await verificarVersoes(o.provedorVersao, o.sha, limiteBoot)));
-  await aplicarDeclaracoesDeSaude(servicos, o.provedorVersao, limiteBoot);
+  const toleranciaMin = o.toleranciaBootMin ?? TOLERANCIA_BOOT_MIN_PADRAO;
+  const limiteBoot = limiteDeBoot(o.publicadoEm, o.inicioPublicacao ?? null, toleranciaMin);
+  let agoraBanco: Date | null = null;
+  try {
+    const [r] = await o.banco.consultar("SELECT now() AS agora");
+    const d = r?.agora ? new Date(String(r.agora)) : null;
+    agoraBanco = d && !Number.isNaN(d.getTime()) ? d : null;
+  } catch {
+    agoraBanco = null;
+  }
+  const ctxData = { agoraBanco, margemMin: o.margemRelogioMin ?? MARGEM_RELOGIO_MIN_PADRAO };
+  const segundosDesdeLimite = limiteBoot && agoraBanco ? (agoraBanco.getTime() - limiteBoot.getTime()) / 1000 : null;
+  const workers = await verificarWorkers(o.banco, { segundosDesdeLimite });
+  // A ferramenta alcançou o banco quando nenhuma consulta de sinal falhou por outro motivo que não permissão (permissão negada é resposta do banco).
+  const bancoAlcancado = agoraBanco !== null && !workers.some((w) => w.estado === "erro");
+  servicos.push(...(await verificarHttp(o.fetcher, { urlApi: o.urlApi ?? URL_API_PADRAO, urlFrontend: o.urlFrontend ?? URL_FRONTEND_PADRAO, shaFrontend: o.shaFrontend, bancoAlcancado })));
+  servicos.push(...workers);
+  descontarApiRuimDaFilaMeta(servicos);
+  servicos.push(...(await verificarVersoes(o.provedorVersao, o.sha, limiteBoot, ctxData)));
+  await aplicarDeclaracoesDeSaude(servicos, o.provedorVersao, limiteBoot, ctxData);
   if (o.modo === "linha-de-base") for (const s of servicos) delete s.bloqueiaSeguir;
   return servicos;
+}
+
+/**
+ * Fila da Meta parada com a API NÃO saudável na mesma leitura (degraded, draining, ilegível): Redis ou banco fora derruba as duas
+ * coisas, e a ferramenta não consegue separar a causa. Sem atribuição à publicação, a fila vira alarme para pessoa, nunca voltar.
+ */
+function descontarApiRuimDaFilaMeta(servicos: ItemServico[]): void {
+  const api = servicos.find((s) => s.servico === "api" && s.verificacao.startsWith("GET"));
+  if (api?.estado === "ok") return;
+  for (const s of servicos) {
+    if (s.servico !== "worker-meta-webhook" || !s.tecnica) continue;
+    delete s.tecnica;
+    s.alarmeDestacado = ALARME_META_COM_API_RUIM;
+    s.detalhe += `; mas a API não está saudável na mesma leitura (${api ? `estado ${api.estado}` : "sem leitura"}): dependência externa pode ser a causa, sem prova de que é da publicação`;
+  }
 }
 
 const chaveFalha = (servico: string, dominio: string) => `${servico}|${dominio}`;

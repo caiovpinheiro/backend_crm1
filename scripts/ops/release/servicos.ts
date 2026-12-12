@@ -28,9 +28,75 @@ export const ALARME_API_NAO_RESPONDEU = "API não respondeu: verificar agora";
 export const ALARME_ENVIO_PENDENTE =
   "Saídas do robô pendentes há mais de 5 min: consumidor parado OU envio retido pelo freio de envio proativo (a contagem não distingue). Conferir se o worker-whatsapp está de pé no painel/log e se alguma empresa está com o freio de envio proativo ligado (docs/runbook-kill-switch-proativo.md); retido pelo freio é intencional e sai sozinho quando o freio for retirado";
 
+/** Alarme destacado: API lida como "degraded" (ou sem causa de banco atribuível à aplicação). A resposta pública não diz qual dependência falhou. */
+export const ALARME_API_DEGRADADA = "API degradada: dependência externa; voltar a publicação pode não resolver";
+
+/** Alarme destacado: API em parada graciosa ("draining"). Não é falha de publicação. */
+export const ALARME_API_DRENANDO = "API em parada graciosa (draining): conferir se alguém está reiniciando ou publicando; não é falha técnica de publicação";
+
+/** Alarme destacado: fila da Meta com eventos sem processar que a ferramenta não consegue atribuir à publicação. */
+export const ALARME_META_SEM_PROCESSAR =
+  "eventos da Meta sem processar: podem ser órfãos de uma queda anterior à publicação (a API grava o evento antes de enfileirar e nada o recoloca na fila), ou o worker está processando com atraso. Conferir o worker-meta-webhook no painel/log; a ferramenta só dá voltar com 100 ou mais eventos recebidos depois do início da publicação, nenhum processado em 20 min e a API saudável";
+
+/** Alarme destacado: fila da Meta parada, mas a API não está saudável na mesma leitura (Redis fora derruba os dois). */
+export const ALARME_META_COM_API_RUIM =
+  "eventos da Meta sem processar com a API degradada ou ilegível na mesma leitura: dependência externa (Redis ou banco) pode ser a causa; voltar a publicação pode não resolver";
+
 /** Mesmo cálculo de `opaqueRevision` do frontend (scripts/generate-app-revision.mjs). */
 export function revisaoOpaca(sha: string): string {
   return createHash("sha256").update(`app-revision:${sha}`).digest("hex").slice(0, 12);
+}
+
+// ---------------------------------------------------------------------------
+// Leitura de data (uma única função, usada em todos os pontos que dependem de data)
+// ---------------------------------------------------------------------------
+
+/** Margem PROPOSTA entre a data lida e o "agora" do banco: o relógio de uma máquina de log pode adiantar um pouco. */
+export const MARGEM_RELOGIO_MIN_PADRAO = 2;
+
+export type LeituraData = { ok: true; data: Date } | { ok: false; motivo: string };
+
+export interface ContextoData {
+  /** Relógio do BANCO (nunca o da máquina). Null = não foi possível ler: nenhuma data pode ser conferida contra o futuro. */
+  agoraBanco: Date | null;
+  margemMin: number;
+}
+
+const FORMATO_DATA = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Lê um instante em ISO 8601 com FUSO EXPLÍCITO (Z ou ±hh:mm) e data de calendário real. Nunca usa `Date.parse` nem o fuso da máquina:
+ * sem fuso o mesmo texto vale instantes diferentes em máquinas diferentes, e `Date.parse` aceita 30 de fevereiro.
+ */
+export function lerInstante(texto: unknown): LeituraData {
+  if (typeof texto !== "string" || !texto.trim()) return { ok: false, motivo: "data ausente ou não é texto" };
+  const m = FORMATO_DATA.exec(texto.trim());
+  if (!m) return { ok: false, motivo: `data ilegível ou sem fuso explícito (use AAAA-MM-DDThh:mm:ssZ ou com ±hh:mm): "${texto.trim().slice(0, 40)}"` };
+  const [ano, mes, dia, hora, min] = [m[1], m[2], m[3], m[4], m[5]].map(Number);
+  const seg = m[6] === undefined ? 0 : Number(m[6]);
+  const ms = m[7] === undefined ? 0 : Number(`${m[7]}00`.slice(0, 3));
+  let deslocamentoMin = 0;
+  if (m[8] !== "Z") {
+    const [oh, om] = m[8].slice(1).split(":").map(Number);
+    if (oh > 23 || om > 59) return { ok: false, motivo: `data ilegível: fuso fora da faixa "${m[8]}"` };
+    deslocamentoMin = (m[8][0] === "-" ? -1 : 1) * (oh * 60 + om);
+  }
+  const base = Date.UTC(ano, mes - 1, dia, hora, min, seg, ms);
+  const d = new Date(base);
+  if (hora > 23 || min > 59 || seg > 59 || d.getUTCFullYear() !== ano || d.getUTCMonth() !== mes - 1 || d.getUTCDate() !== dia) {
+    return { ok: false, motivo: `data ilegível: inexistente no calendário "${texto.trim().slice(0, 40)}"` };
+  }
+  return { ok: true, data: new Date(base - deslocamentoMin * 60_000) };
+}
+
+/** Data de evidência (boot de um serviço): legível, com fuso, e NÃO posterior ao "agora" do banco mais a margem. */
+export function lerDataDeEvidencia(texto: unknown, ctx: ContextoData): LeituraData {
+  const l = lerInstante(texto);
+  if (!l.ok) return l;
+  if (!ctx.agoraBanco) return { ok: false, motivo: "relógio do banco indisponível: não dá para conferir se a data está no futuro" };
+  const teto = ctx.agoraBanco.getTime() + ctx.margemMin * 60_000;
+  if (l.data.getTime() > teto) return { ok: false, motivo: `data no futuro (${l.data.toISOString()} é depois do agora do banco ${ctx.agoraBanco.toISOString()} mais a margem de ${ctx.margemMin} min)` };
+  return l;
 }
 
 async function obter(fetcher: Fetcher, url: string, timeoutMs = 10_000): Promise<{ status: number; corpo: string }> {
@@ -46,30 +112,45 @@ async function obter(fetcher: Fetcher, url: string, timeoutMs = 10_000): Promise
 
 export async function verificarHttp(
   fetcher: Fetcher,
-  opts: { urlApi: string; urlFrontend: string; shaFrontend: string | null },
+  opts: { urlApi: string; urlFrontend: string; shaFrontend: string | null; bancoAlcancado?: boolean },
 ): Promise<ItemServico[]> {
   const itens: ItemServico[] = [];
 
-  // API: /api/health é público; sem token só devolve {"status":"ok"|"degraded"|"draining"} (src/app/api/health/route.ts).
-  // LEITURA VÁLIDA: HTTP 200 ou 503 com JSON legível e status reconhecido. "degraded" e "draining" são serviço não saudável
-  // (falha técnica, que só vira VOLTAR se a segunda leitura repetir). Qualquer outra coisa (timeout, erro de rede, 502, 504,
+  // API: /api/health é público; sem token só devolve {"status":"ok"|"degraded"|"draining"} (src/app/api/health/route.ts). O detalhe
+  // por dependência ({db:{ok}, redis:{ok}}) só sai com o token do monitor ou sessão de super-admin, que esta ferramenta NÃO usa.
+  // LEITURA VÁLIDA: HTTP 200 ou 503 com JSON legível e status reconhecido. Qualquer outra coisa (timeout, erro de rede, 502, 504,
   // 503 sem JSON, corpo ilegível, status desconhecido, "ok" com HTTP diferente de 200) é FALHA DE MONITORAMENTO: nunca VOLTAR,
   // nunca SEGUIR (a API não pôde ser lida), e sai o alarme destacado ALARME_API_NAO_RESPONDEU.
+  // - "draining" é parada graciosa: alarme em destaque, NUNCA falha técnica.
+  // - "degraded" vem de SELECT 1 no banco ou PING no Redis, ambos com limite de 2 s e gerenciados fora da aplicação (src/lib/health-check.ts).
+  //   Só é falha técnica quando o detalhe identifica o BANCO (e só ele) E a própria ferramenta alcançou o banco na MESMA leitura
+  //   (então o problema é da aplicação). Redis, banco e Redis juntos, ou sem causa identificada: alarme em destaque, nunca voltar.
   const falhaApi = (detalhe: string): ItemServico => ({ servico: "api", verificacao: "GET /api/health", estado: "nao_verificavel", dominio: "saude", falhaDeLeitura: true, alarmeDestacado: ALARME_API_NAO_RESPONDEU, detalhe: `falha de monitoramento: ${detalhe}` });
   try {
     const r = await obter(fetcher, `${opts.urlApi}/api/health`);
     let status = "";
+    let dependencias: { db: boolean | null; redis: boolean | null } = { db: null, redis: null };
     try {
-      const j = JSON.parse(r.corpo) as { status?: unknown };
+      const j = JSON.parse(r.corpo) as { status?: unknown; db?: { ok?: unknown } | null; redis?: { ok?: unknown } | null };
       status = typeof j.status === "string" ? j.status : "";
+      const ok = (d: { ok?: unknown } | null | undefined) => (d && typeof d === "object" && typeof d.ok === "boolean" ? d.ok : null);
+      dependencias = { db: ok(j.db), redis: ok(j.redis) };
     } catch {
       /* corpo não é JSON */
     }
     const reconhecido = status === "ok" || status === "degraded" || status === "draining";
     if (status === "ok" && r.status === 200) {
       itens.push({ servico: "api", verificacao: "GET /api/health", estado: "ok", dominio: "saude", detalhe: `HTTP ${r.status}, status=${status}` });
-    } else if ((status === "degraded" || status === "draining") && (r.status === 200 || r.status === 503)) {
-      itens.push({ servico: "api", verificacao: "GET /api/health", estado: "alarme", dominio: "saude", tecnica: true, detalhe: `HTTP ${r.status}, status=${status} (leitura válida de serviço não saudável)` });
+    } else if (status === "draining" && (r.status === 200 || r.status === 503)) {
+      itens.push({ servico: "api", verificacao: "GET /api/health", estado: "alarme", dominio: "saude", alarmeDestacado: ALARME_API_DRENANDO, detalhe: `HTTP ${r.status}, status=draining (parada graciosa: alarme para uma pessoa avaliar, não é falha técnica de publicação)` });
+    } else if (status === "degraded" && (r.status === 200 || r.status === 503)) {
+      const soBanco = dependencias.db === false && dependencias.redis === true;
+      if (soBanco && opts.bancoAlcancado === true) {
+        itens.push({ servico: "api", verificacao: "GET /api/health", estado: "alarme", dominio: "saude", tecnica: true, detalhe: `HTTP ${r.status}, status=degraded por BANCO, e as consultas da ferramenta ao banco responderam normalmente na mesma leitura (problema da aplicação)` });
+      } else {
+        const causa = dependencias.db === false && dependencias.redis === false ? "banco e Redis" : dependencias.redis === false ? "Redis" : soBanco ? "banco, mas a ferramenta também não alcançou o banco na mesma leitura" : "causa não identificada (a resposta pública não diz qual dependência falhou)";
+        itens.push({ servico: "api", verificacao: "GET /api/health", estado: "alarme", dominio: "saude", alarmeDestacado: ALARME_API_DEGRADADA, detalhe: `HTTP ${r.status}, status=degraded; ${causa}: dependência externa, alarme para uma pessoa avaliar, não é falha técnica de publicação` });
+      }
     } else {
       itens.push(falhaApi(`HTTP ${r.status}, status=${reconhecido ? `${status} (HTTP inesperado)` : status ? "desconhecido" : "ilegível"}`));
     }
@@ -118,13 +199,24 @@ export async function verificarHttp(
 // Sinal de vida dos workers pelo banco
 // ---------------------------------------------------------------------------
 
+/** O que a leitura sabe do momento da publicação, em segundos pelo relógio do BANCO. Null = sem relógio ou sem publicação (linha de base). */
+export interface ContextoSinal {
+  /** Segundos entre o limite (início da publicação menos a tolerância) e o "agora" do banco. */
+  segundosDesdeLimite: number | null;
+}
+
+/** Minutos sem processar a partir dos quais um evento da Meta conta como atrasado. */
+export const ATRASO_META_MIN = 15;
+/** Eventos atrasados (recebidos depois do limite) a partir dos quais a fila é candidata a "parada" (PROPOSTO). */
+export const ATRASADOS_META_LIMITE = 100;
+
 export interface SinalWorker {
   worker: string;
   sinal: string;
   /** direto: atividade zero prova parada. indireto: atividade prova vida, ausência não prova parada. */
   tipo: "direto" | "indireto";
   ociosoMin: number;
-  sql: string;
+  sql: string | ((c: ContextoSinal) => string);
   /**
    * Leitura complementar (fila). `tecnica` = PROVA DE FILA PARADA: só ela torna o alarme uma falha técnica de publicação.
    * Zero atividade sozinho nunca é técnico (provedor de IA fora, interruptor geral da IA e 20 min sem eventos da Meta também zeram).
@@ -132,6 +224,8 @@ export interface SinalWorker {
    */
   extra?: (r: Row) => { estado: Estado; detalhe: string; tecnica?: boolean; alarmeDestacado?: string } | null;
 }
+
+export const sqlDoSinal = (s: SinalWorker, c: ContextoSinal): string => (typeof s.sql === "function" ? s.sql(c) : s.sql);
 
 const ativ = (tabela: string, coluna: string, filtro: string, ociosoMin: number) => `SELECT
   count(*) FILTER (WHERE ${coluna} > now() - interval '${ociosoMin} minutes') AS recente,
@@ -147,18 +241,37 @@ export const SINAIS_WORKERS: SinalWorker[] = [
     sinal: "v_meta_status_events.receivedAt (eventos de status da Meta) e fila sem atraso",
     tipo: "direto",
     ociosoMin: 20,
-    sql: `SELECT
+    // A API grava o evento ANTES de enfileirar (src/lib/meta-webhook/handler.ts) e, com Redis fora ou sem organização, responde 503 sem
+    // enfileirar: nada recoloca esse evento, então uma queda ANTERIOR à publicação deixa linhas órfãs. Por isso a prova de fila parada
+    // conta só os eventos recebidos DEPOIS do limite e exige que nenhum evento recebido nos últimos 20 min tenha sido processado.
+    // A view não tem data de processamento: "processados_20min" são os recebidos nos últimos 20 min que já constam processados.
+    sql: (c) => `SELECT
   count(*) FILTER (WHERE "receivedAt" > now() - interval '20 minutes') AS recente,
   count(*) FILTER (WHERE "receivedAt" > now() - interval '1 hour') AS n_1h,
   count(*) AS n_24h,
   max("receivedAt") AS ultimo,
-  count(*) FILTER (WHERE NOT processed AND "receivedAt" < now() - interval '15 minutes') AS atrasados
+  count(*) FILTER (WHERE NOT processed AND "receivedAt" < now() - interval '${ATRASO_META_MIN} minutes') AS atrasados,
+  ${c.segundosDesdeLimite === null ? "0" : `count(*) FILTER (WHERE NOT processed AND "receivedAt" < now() - interval '${ATRASO_META_MIN} minutes' AND "receivedAt" >= now() - interval '${Math.max(0, Math.ceil(c.segundosDesdeLimite))} seconds')`} AS atrasados_pos_limite,
+  count(*) FILTER (WHERE processed AND "receivedAt" > now() - interval '20 minutes') AS processados_20min,
+  count(*) FILTER (WHERE "receivedAt" > now() - interval '20 minutes' AND "receivedAt" < now() - interval '2 minutes') AS maduros_20min
 FROM v_meta_status_events
 WHERE "receivedAt" > now() - interval '24 hours'`,
     extra: (r) => {
       const atrasados = Number(r.atrasados ?? 0);
-      if (atrasados >= 100) return { estado: "alarme", tecnica: true, detalhe: `${atrasados} eventos sem processar há mais de 15 min: fila parada (PROPOSTO: >= 100)` };
-      if (atrasados > 0) return { estado: "atencao", detalhe: `${atrasados} evento(s) sem processar há mais de 15 min (referência: 0 em 7 dias)` };
+      const posLimite = Number(r.atrasados_pos_limite ?? 0);
+      const processados = Number(r.processados_20min ?? 0);
+      const maduros = Number(r.maduros_20min ?? 0);
+      if (atrasados >= ATRASADOS_META_LIMITE) {
+        // Falha técnica só com prova positiva, datada e atribuível: (a) 100 ou mais recebidos DEPOIS do limite e sem processar há mais de
+        // 15 min, E (b) nenhum processado entre os recebidos nos últimos 20 min, havendo recebidos maduros (com mais de 2 min) que o worker
+        // já deveria ter processado. Atrasados antigos ou com o worker processando: alarme para pessoa, nunca voltar.
+        if (posLimite >= ATRASADOS_META_LIMITE && processados === 0 && maduros > 0) {
+          return { estado: "alarme", tecnica: true, detalhe: `${posLimite} eventos recebidos depois do início da publicação sem processar há mais de ${ATRASO_META_MIN} min e nenhum dos ${maduros} recebidos maduros nos últimos 20 min foi processado: fila parada (PROPOSTO: >= ${ATRASADOS_META_LIMITE})` };
+        }
+        const porque = posLimite < ATRASADOS_META_LIMITE ? `só ${posLimite} deles foram recebidos depois do início da publicação (o resto é anterior: sem prova de que é desta publicação)` : processados > 0 ? `o worker processou ${processados} evento(s) recebido(s) nos últimos 20 min` : "não há evento recente para provar que o worker parou";
+        return { estado: "alarme", alarmeDestacado: ALARME_META_SEM_PROCESSAR, detalhe: `${atrasados} eventos sem processar há mais de ${ATRASO_META_MIN} min; ${porque}: alarme para uma pessoa avaliar, não é falha técnica` };
+      }
+      if (atrasados > 0) return { estado: "atencao", detalhe: `${atrasados} evento(s) sem processar há mais de ${ATRASO_META_MIN} min (referência: 0 em 7 dias)` };
       return null;
     },
   },
@@ -223,16 +336,16 @@ export const SEM_SINAL: Array<{ worker: string; tabela: string; sondagem: string
 
 /** Confere em tempo de execução que os SQLs de sinal passam nas mesmas regras de privacidade. */
 export function lintSinais(): string[] {
-  return [...SINAIS_WORKERS.map((s) => ({ n: s.worker, sql: s.sql })), ...SEM_SINAL.map((s) => ({ n: s.worker, sql: s.sondagem }))].flatMap(
+  return [...SINAIS_WORKERS.flatMap((s) => [{ n: s.worker, sql: sqlDoSinal(s, { segundosDesdeLimite: null }) }, { n: s.worker, sql: sqlDoSinal(s, { segundosDesdeLimite: 3000 }) }]), ...SEM_SINAL.map((s) => ({ n: s.worker, sql: s.sondagem }))].flatMap(
     ({ n, sql }) => lintSql(sql).map((e) => `${n}: ${e}`),
   );
 }
 
-export async function verificarWorkers(banco: Banco): Promise<ItemServico[]> {
+export async function verificarWorkers(banco: Banco, ctx: ContextoSinal = { segundosDesdeLimite: null }): Promise<ItemServico[]> {
   const itens: ItemServico[] = [];
   for (const s of SINAIS_WORKERS) {
     try {
-      const [r] = await banco.consultar(s.sql);
+      const [r] = await banco.consultar(sqlDoSinal(s, ctx));
       const recente = Number(r?.recente ?? 0);
       const n24 = Number(r?.n_24h ?? 0);
       const detalhes = { recente, n_1h: Number(r?.n_1h ?? 0), n_24h: n24, ultimo: r?.ultimo === null || r?.ultimo === undefined ? null : String(r.ultimo) };
@@ -374,7 +487,7 @@ export function limiteDeBoot(publicadoEm: Date | null, inicioPublicacao: Date | 
  *   Não troca um alarme ou erro medido por não verificável (o pior estado prevalece).
  * - Serviço do backend com `bootEm` legível e posterior ao limite: falha técnica inequívoca (a confirmação em duas leituras vale).
  */
-function aplicarCicloDeQuedas(s: ItemServico, dec: DeclaracaoVersao, limiteBoot: Date | null): void {
+function aplicarCicloDeQuedas(s: ItemServico, dec: DeclaracaoVersao, limiteBoot: Date | null, ctx: ContextoData): void {
   const leitura = s.detalhe;
   const fonte = `fonte: ${dec.fonte}`;
   if (!SERVICOS_DO_BACKEND.includes(s.servico)) {
@@ -389,9 +502,9 @@ function aplicarCicloDeQuedas(s: ItemServico, dec: DeclaracaoVersao, limiteBoot:
     s.detalhe = `ciclo de quedas declarado (${fonte}); sem momento da publicação para comparar a data da evidência: alarme para uma pessoa avaliar; leitura automática: ${leitura}`;
     return;
   }
-  const bootMs = dec.bootEm ? Date.parse(dec.bootEm) : Number.NaN;
-  if (Number.isNaN(bootMs) || bootMs < limiteBoot.getTime()) {
-    const motivo = !dec.bootEm ? "sem data da evidência (bootEm)" : Number.isNaN(bootMs) ? `data da evidência ilegível (bootEm)` : `evidência (${dec.bootEm}) anterior ao limite ${limiteBoot.toISOString()}`;
+  const boot = lerDataDeEvidencia(dec.bootEm, ctx);
+  if (!boot.ok || boot.data.getTime() < limiteBoot.getTime()) {
+    const motivo = !boot.ok ? `data da evidência (bootEm) sem prova: ${boot.motivo}` : `evidência (${dec.bootEm}) anterior ao limite ${limiteBoot.toISOString()}`;
     s.estado = pior([s.estado, "nao_verificavel"]);
     s.bloqueiaSeguir = true;
     s.declaradoPorPessoa = true;
@@ -411,7 +524,7 @@ function aplicarCicloDeQuedas(s: ItemServico, dec: DeclaracaoVersao, limiteBoot:
  * OBSERVAR (a declaração de versão prova a imagem, não que o contêiner ficou de pé). Uma medição (boa, ruim ou que falhou:
  * API sem resposta, frontend ilegível, consulta com erro ou sem permissão em worker com sinal) nunca é trocada por ok. Declaração com boot anterior à publicação vira alarme: o log é da versão antiga.
  */
-export async function aplicarDeclaracoesDeSaude(servicos: ItemServico[], provedor: ProvedorVersao | null, limiteBoot: Date | null): Promise<void> {
+export async function aplicarDeclaracoesDeSaude(servicos: ItemServico[], provedor: ProvedorVersao | null, limiteBoot: Date | null, ctx: ContextoData): Promise<void> {
   if (!provedor) return;
   const jaMarcados = new Set<string>();
   for (const s of servicos) {
@@ -421,20 +534,20 @@ export async function aplicarDeclaracoesDeSaude(servicos: ItemServico[], provedo
     // datada e posterior ao limite (início da publicação menos a tolerância). Vale mesmo que a medição automática diga ok.
     if (dec?.saude === "ciclo_de_quedas" && !jaMarcados.has(s.servico)) {
       jaMarcados.add(s.servico);
-      aplicarCicloDeQuedas(s, dec, limiteBoot);
+      aplicarCicloDeQuedas(s, dec, limiteBoot, ctx);
       continue;
     }
     if (s.estado !== "nao_verificavel") continue;
     // A declaração nunca troca uma medição (boa, ruim ou falha de leitura) por ok: só vale para serviço SEM medição possível.
     if (!s.semMedicao) continue;
     if (!dec || dec.saude !== "ok") continue;
-    if (limiteBoot && dec.bootEm) {
-      const boot = Date.parse(dec.bootEm);
-      if (Number.isNaN(boot)) {
-        s.detalhe += `; declaração de saúde ignorada: bootEm ilegível`;
+    if (dec.bootEm) {
+      const boot = lerDataDeEvidencia(dec.bootEm, ctx);
+      if (!boot.ok) {
+        s.detalhe += `; declaração de saúde ignorada: bootEm sem prova (${boot.motivo})`;
         continue;
       }
-      if (boot < limiteBoot.getTime()) {
+      if (limiteBoot && boot.data.getTime() < limiteBoot.getTime()) {
         // Sem prova de reinício (log de antes da publicação): continua não verificável (observar), nunca falha técnica.
         s.detalhe += `; declaração de saúde ignorada: boot (${dec.bootEm}) anterior à publicação (limite ${limiteBoot.toISOString()}): sem prova de reinício`;
         continue;
@@ -448,9 +561,10 @@ export async function aplicarDeclaracoesDeSaude(servicos: ItemServico[], provedo
 
 const SHA_DECLARADO_VALIDO = /^[0-9a-f]{8,40}$/;
 
-export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsperado: string, limiteBoot: Date | null = null): Promise<ItemServico[]> {
+export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsperado: string, limiteBoot: Date | null, ctx: ContextoData): Promise<ItemServico[]> {
   const itens: ItemServico[] = [];
-  const esperado = shaEsperado.toLowerCase();
+  const esperado = shaEsperado.trim().toLowerCase();
+  const esperadoValido = SHA_DECLARADO_VALIDO.test(esperado);
   for (const s of SERVICOS_DO_BACKEND) {
     const manual = SERVICOS_REINICIO_MANUAL.includes(s);
     const dec = provedor ? await provedor(s) : null;
@@ -474,23 +588,39 @@ export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsper
       itens.push({ ...base, estado: "nao_verificavel", detalhe: `SHA declarado inválido (precisa ser hexadecimal de 8 a 40 caracteres; veio ${String(dec.sha ?? "").length} caractere(s)): não prova a versão (fonte: ${dec.fonte})` });
       continue;
     }
-    const bootMs = dec.bootEm ? Date.parse(dec.bootEm) : Number.NaN;
-    if (dec.bootEm && Number.isNaN(bootMs)) {
-      // Data de boot ilegível: não dá para saber se o log é da versão nova, então a declaração não prova nada (nem para SHA diferente).
-      itens.push({ ...base, estado: "nao_verificavel", detalhe: `sem prova de reinício: data de boot ilegível (bootEm); não prova a versão nem a falha (fonte: ${dec.fonte})` });
+    // O SHA esperado digitado errado (menos de 8 caracteres) faria QUALQUER declaração parecer "diferente": não prova nada.
+    if (!esperadoValido) {
+      itens.push({ ...base, estado: "nao_verificavel", detalhe: `SHA esperado inválido (precisa ser hexadecimal de 8 a 40 caracteres): não dá para comparar com o declarado ${declarado.slice(0, 8)} (fonte: ${dec.fonte})` });
       continue;
     }
-    if (limiteBoot && dec.bootEm && bootMs < limiteBoot.getTime()) {
-      // Boot de antes do início da publicação (com tolerância): o log é da versão antiga ou a hora foi digitada errada.
-      itens.push({ ...base, estado: "nao_verificavel", detalhe: `sem prova de reinício: declaração com boot (${dec.bootEm}) anterior ao limite ${limiteBoot.toISOString()} (início da publicação menos a tolerância); não prova a versão nova (fonte: ${dec.fonte})` });
+    const confere = esperado.startsWith(declarado) || declarado.startsWith(esperado);
+    // Data de boot: se vier, precisa ser legível, com fuso, não no futuro e não anterior ao limite; senão a declaração não prova a versão
+    // nova (arquivo antigo, relógio errado, digitação). Boot declarado sem data só vale para o SHA que CONFERE.
+    if (dec.bootEm !== undefined && dec.bootEm !== null && String(dec.bootEm).trim() !== "") {
+      const boot = lerDataDeEvidencia(dec.bootEm, ctx);
+      if (!boot.ok) {
+        itens.push({ ...base, estado: "nao_verificavel", detalhe: `sem prova de reinício: data de boot (bootEm) sem prova (${boot.motivo}); não prova a versão nem a falha (fonte: ${dec.fonte})` });
+        continue;
+      }
+      if (limiteBoot && boot.data.getTime() < limiteBoot.getTime()) {
+        // Boot de antes do início da publicação (com tolerância): o log é da versão antiga ou a hora foi digitada errada.
+        itens.push({ ...base, estado: "nao_verificavel", detalhe: `sem prova de reinício: declaração com boot (${dec.bootEm}) anterior ao limite ${limiteBoot.toISOString()} (início da publicação menos a tolerância); não prova a versão nova (fonte: ${dec.fonte})` });
+        continue;
+      }
+      if (!confere && !limiteBoot) {
+        itens.push({ ...base, estado: "nao_verificavel", detalhe: `sem prova: sem momento da publicação para comparar a data de boot (${dec.bootEm}); SHA declarado ${declarado.slice(0, 8)}, esperado ${esperado.slice(0, 8)} (fonte: ${dec.fonte})` });
+        continue;
+      }
+    } else if (!confere) {
+      // SHA diferente SEM data de boot: um arquivo de declarações antigo é indistinguível de um serviço que não atualizou.
+      itens.push({ ...base, estado: "nao_verificavel", detalhe: `sem prova: SHA declarado ${declarado.slice(0, 8)} difere do esperado ${esperado.slice(0, 8)}, mas a declaração está sem data de boot (bootEm): pode ser arquivo antigo; só é falha técnica com data de boot legível e posterior ao início da publicação (fonte: ${dec.fonte})` });
       continue;
     }
-    const confere = esperado.length >= 8 && (esperado.startsWith(declarado) || declarado.startsWith(esperado));
     itens.push({
       ...base,
       estado: confere ? "ok" : "alarme",
       ...(confere ? {} : { tecnica: true }),
-      detalhe: confere ? `declarou ${declarado.slice(0, 8)} (fonte: ${dec.fonte}); prova declarada por pessoa, não medida` : `declarou ${declarado.slice(0, 8)}, esperado ${esperado.slice(0, 8)} (fonte: ${dec.fonte}); prova declarada por pessoa, não medida`,
+      detalhe: confere ? `declarou ${declarado.slice(0, 8)} (fonte: ${dec.fonte}); prova declarada por pessoa, não medida` : `declarou ${declarado.slice(0, 8)}, esperado ${esperado.slice(0, 8)}, boot ${dec.bootEm} (fonte: ${dec.fonte}); prova declarada por pessoa, não medida`,
     });
   }
   return itens;

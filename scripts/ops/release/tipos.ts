@@ -129,12 +129,16 @@ export interface ItemServico {
   /** O que esta leitura mede. A identidade da falha técnica é servico + dominio. */
   dominio?: DominioServico;
   /**
-   * true só quando o estado "alarme" é uma FALHA TÉCNICA INEQUÍVOCA DE PUBLICAÇÃO: SHA válido e diferente do esperado (com data
-   * de boot ausente ou legível e dentro do limite), eventos da Meta atrasados acima do limite (fila do webhook parada),
-   * /api/health lido com sucesso dizendo "degraded" ou "draining", ou ciclo de quedas declarado em serviço do backend com
-   * evidência datada e posterior ao limite. Falha de monitoramento (timeout, erro de rede, corpo ilegível, consulta com erro),
-   * zero atividade sozinho, saídas do robô pendentes (podem ser envio retido pelo freio), revisão do frontend diferente, chave
-   * que não é serviço do backend e boot anterior, ausente (no ciclo) ou ilegível nunca são técnicos.
+   * true só quando o estado "alarme" é uma FALHA TÉCNICA INEQUÍVOCA DE PUBLICAÇÃO, com PROVA POSITIVA, DATADA, POSTERIOR ao início
+   * da publicação (menos a tolerância) e ATRIBUÍVEL a ela:
+   * - SHA válido e diferente do esperado, com data de boot legível, com fuso, não no futuro e posterior ao limite;
+   * - 100 ou mais eventos da Meta recebidos DEPOIS do limite sem processar, nenhum processado entre os recebidos em 20 min, e a API
+   *   saudável na mesma leitura;
+   * - /api/health "degraded" identificado como BANCO apenas, com a ferramenta alcançando o banco na mesma leitura;
+   * - ciclo de quedas declarado em serviço do backend, com data de evidência nas mesmas condições do SHA.
+   * Nunca são técnicos: falha de monitoramento, zero atividade sozinho, saídas do robô pendentes, revisão do frontend, chave que não
+   * é serviço do backend, "draining", "degraded" por Redis ou sem causa, fila da Meta anterior à publicação ou com worker
+   * processando, e qualquer data ausente, sem fuso, ilegível, no futuro ou anterior ao limite.
    */
   tecnica?: boolean;
 }

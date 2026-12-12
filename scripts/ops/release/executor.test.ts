@@ -103,6 +103,9 @@ function fetcherFalso(opts: { saude?: RespHttp | RespHttp[]; revisao?: RespHttp 
   };
 }
 
+/** /api/health com detalhe (token do monitor): "degraded" só por BANCO (o único caso de saúde que pode ser falha técnica da aplicação). */
+const SAUDE_BANCO = { status: 503, corpo: JSON.stringify({ status: "degraded", db: { ok: false, error: "x" }, redis: { ok: true, latencyMs: 2 } }) };
+
 const TODOS = ["worker-campaigns", "worker-distribution", "api", "api-public", "crm-mcp", "worker-whatsapp", "worker-meta-webhook", "worker-automations", "worker-leads", "worker-etl", "worker-baileys"];
 /** Declara só a versão (sem declarar saúde): a saúde não medida continua sem prova. */
 const soVersao = provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "teste" }]))));
@@ -387,7 +390,7 @@ describe("serviços, workers e versões", () => {
     const sem = await executar(opcoes(new BancoFalso(40), { provedorVersao: null }));
     expect(sem.veredito).toBe("observar");
     expect(sem.pendencias_manuais.join(" ")).toContain("GIT_SHA");
-    const errada = provedorDeArquivo(JSON.stringify({ "worker-campaigns": { sha: "f4fd2c96ef23", fonte: "log de boot" }, "worker-distribution": SHA }));
+    const errada = provedorDeArquivo(JSON.stringify({ "worker-campaigns": { sha: "f4fd2c96ef23", fonte: "log de boot", bootEm: "2026-12-15T10:05:00Z" }, "worker-distribution": SHA }));
     const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: errada }));
     expect(r.servicos.find((s) => s.servico === "worker-campaigns" && s.verificacao.startsWith("versão"))!.estado).toBe("alarme");
     // Versão diferente da esperada nas duas leituras: falha técnica confirmada.
@@ -400,12 +403,13 @@ describe("serviços, workers e versões", () => {
     expect(revisaoOpaca(SHA_FE)).toBe("3a42cab6f1ff");
   });
 
-  it("API degraded ou draining lida com sucesso é alarme técnico; falha de leitura (rede, HTTP, corpo ilegível, status desconhecido) é não verificável, nunca voltar", async () => {
+  it("API degraded ou draining lida com sucesso é alarme para pessoa (nunca técnico); falha de leitura (rede, HTTP, corpo ilegível, status desconhecido) é não verificável, nunca voltar", async () => {
     const saude = (r: Awaited<ReturnType<typeof executar>>) => r.servicos.find((s) => s.servico === "api" && s.verificacao.startsWith("GET"))!;
     for (const resp of [{ status: 200, corpo: '{"status":"degraded"}' }, { status: 503, corpo: '{"status":"degraded"}' }, { status: 503, corpo: '{"status":"draining"}' }]) {
       const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: resp }) }));
-      expect(saude(r), resp.corpo).toMatchObject({ estado: "alarme", tecnica: true, dominio: "saude" });
-      expect(r.veredito).toBe("voltar");
+      expect(saude(r), resp.corpo).toMatchObject({ estado: "alarme", dominio: "saude" });
+      expect(saude(r).tecnica, resp.corpo).toBeUndefined();
+      expect(r.veredito).toBe("observar");
     }
     for (const falha of [new Error("ECONNREFUSED"), new Error("This operation was aborted"), { status: 503, corpo: "" }, { status: 502, corpo: '{"status":"ok"}' }, { status: 200, corpo: "<html>" }, { status: 200, corpo: '{"status":"error"}' }]) {
       const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: soVersao, fetcher: fetcherFalso({ saude: falha }) }));
@@ -642,8 +646,8 @@ describe("revisão do PR #424: B1, B2, N1 a N4", () => {
 // ---------------------------------------------------------------------------
 // Política de 11/12/2026: voltar só por falha técnica inequívoca, confirmada em duas leituras
 // ---------------------------------------------------------------------------
-/** Fila do webhook da Meta parada: 150 eventos sem processar há mais de 15 min (prova de fila parada, PROPOSTO: >= 100). */
-const PARADO = vivo({ atrasados: 150 });
+/** Fila do webhook da Meta parada: 150 eventos recebidos depois do início da publicação sem processar há mais de 15 min e nenhum processado em 20 min (PROPOSTO: >= 100). */
+const PARADO = vivo({ atrasados: 150, atrasados_pos_limite: 150, processados_20min: 0, maduros_20min: 30 });
 /** Zero atividade em 20 min, sem fila atrasada: só alarme para uma pessoa. */
 const SEM_ATIVIDADE = [{ recente: 0, n_1h: 0, n_24h: 100, ultimo: "2026-12-15T05:00:00" }];
 const servico = (r: Awaited<ReturnType<typeof executar>>, nome: string, inicio: string) => r.servicos.find((s) => s.servico === nome && s.verificacao.startsWith(inicio))!;
@@ -688,7 +692,7 @@ describe("política: falha técnica de publicação com confirmação", () => {
     expect(r.confirmacao!.nao_confirmadas[0].motivo).toContain("falhou por monitoramento");
     expect(servico(r, "worker-meta-webhook", "v_meta_status_events").estado).toBe("erro");
     // Mesma coisa na saúde HTTP: 200 com status ruim e depois timeout.
-    const h = await executar(opcoes(new BancoFalso(40), { provedorVersao: soVersao, fetcher: fetcherFalso({ saude: [{ status: 503, corpo: '{"status":"degraded"}' }, new Error("aborted")] }) }));
+    const h = await executar(opcoes(new BancoFalso(40), { provedorVersao: soVersao, fetcher: fetcherFalso({ saude: [SAUDE_BANCO, new Error("aborted")] }) }));
     expect(h.veredito).toBe("observar");
     expect(servico(h, "api", "GET /api/health").estado).toBe("nao_verificavel");
     expect(h.confirmacao!.nao_confirmadas[0].motivo).toContain("monitoramento");
@@ -697,7 +701,7 @@ describe("política: falha técnica de publicação com confirmação", () => {
   it("falha em serviço diferente na segunda leitura não confirma nenhuma das duas", async () => {
     const b = new BancoFalso(40);
     b.sequencias["W:meta"] = [PARADO, vivo()];
-    const r = await executar(opcoes(b, { fetcher: fetcherFalso({ saude: [{ status: 200, corpo: '{"status":"ok"}' }, { status: 503, corpo: '{"status":"degraded"}' }] }) }));
+    const r = await executar(opcoes(b, { fetcher: fetcherFalso({ saude: [{ status: 200, corpo: '{"status":"ok"}' }, SAUDE_BANCO] }) }));
     expect(r.veredito).toBe("observar");
     expect(r.confirmacao!.confirmadas).toEqual([]);
     const por = Object.fromEntries(r.confirmacao!.nao_confirmadas.map((n) => [n.servico, n.motivo]));
@@ -707,11 +711,11 @@ describe("política: falha técnica de publicação com confirmação", () => {
 
   it("versão diferente: confirma só se a segunda leitura repetir; domínios diferentes do mesmo serviço não se confundem", async () => {
     let chamadas = 0;
-    const flutuante = async (srv: string) => (srv === "api" ? { sha: ++chamadas === 1 ? "f4fd2c96ef23" : SHA, fonte: "teste", saude: "ok" as const } : { sha: SHA, fonte: "teste", saude: "ok" as const });
+    const flutuante = async (srv: string) => (srv === "api" ? { sha: ++chamadas === 1 ? "f4fd2c96ef23" : SHA, fonte: "teste", saude: "ok" as const, bootEm: "2026-12-15T10:05:00Z" } : { sha: SHA, fonte: "teste", saude: "ok" as const });
     const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: flutuante }));
     expect(r.veredito).toBe("observar");
     expect(r.confirmacao!.nao_confirmadas[0]).toMatchObject({ servico: "api", dominio: "versao" });
-    const fixa = provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: s === "api" ? "f4fd2c96ef23" : SHA, fonte: "teste", saude: "ok" }]))));
+    const fixa = provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: s === "api" ? "f4fd2c96ef23" : SHA, fonte: "teste", saude: "ok", bootEm: "2026-12-15T10:05:00Z" }]))));
     const c = await executar(opcoes(new BancoFalso(40), { provedorVersao: fixa }));
     expect(c.veredito).toBe("voltar");
     expect(c.confirmacao!.confirmadas[0]).toMatchObject({ servico: "api", dominio: "versao" });
@@ -993,31 +997,33 @@ describe("reconferência B1: saúde da API, falha de leitura e declaração", ()
   const apiSaude = (r: Awaited<ReturnType<typeof executar>>) => r.servicos.find((s) => s.servico === "api" && s.verificacao.startsWith("GET"))!;
   const ALARME_API = "API não respondeu: verificar agora";
 
-  it("503 com JSON degraded ou draining é leitura VÁLIDA de serviço não saudável (técnica), não falha de monitoramento", async () => {
+  it("503 com JSON degraded ou draining é leitura VÁLIDA de serviço não saudável (alarme, não falha de monitoramento), mas nunca técnica", async () => {
     for (const status of ["degraded", "draining"]) {
       const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: { status: 503, corpo: JSON.stringify({ status }) } }) }));
-      expect(apiSaude(r), status).toMatchObject({ estado: "alarme", tecnica: true, dominio: "saude" });
+      expect(apiSaude(r), status).toMatchObject({ estado: "alarme", dominio: "saude" });
+      expect(apiSaude(r).tecnica, status).toBeUndefined();
+      expect(apiSaude(r).falhaDeLeitura, status).toBeUndefined();
       expect(apiSaude(r).detalhe).toContain(`status=${status}`);
     }
   });
 
-  it("degraded confirmado na segunda leitura dá voltar, mesmo com declaração de saúde ok", async () => {
+  it("degraded persistente sem causa identificada não dá voltar, mesmo com declaração de saúde ok (a prova de banco está nos testes da terceira reconferência)", async () => {
     const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: { status: 503, corpo: '{"status":"degraded"}' } }) }));
-    expect(r.veredito).toBe("voltar");
-    expect(r.confirmacao!.confirmadas).toEqual([expect.objectContaining({ servico: "api", dominio: "saude" })]);
+    expect(r.veredito).toBe("observar");
+    expect(r.confirmacao).toBeNull();
   });
 
-  it("draining que some na segunda leitura não é falha: nunca voltar (observar, com a falha listada como não confirmada)", async () => {
+  it("draining que some na segunda leitura não é falha: nunca voltar", async () => {
     const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: [{ status: 503, corpo: '{"status":"draining"}' }, { status: 200, corpo: '{"status":"ok"}' }] }) }));
     expect(r.veredito).toBe("observar");
-    expect(r.confirmacao!.confirmadas).toEqual([]);
-    expect(r.confirmacao!.nao_confirmadas[0]).toMatchObject({ servico: "api", dominio: "saude", motivo: expect.stringContaining("não repetiu a falha") });
+    expect(r.confirmacao).toBeNull();
   });
 
-  it("degraded na primeira leitura e timeout na segunda: não confirma (observar) e o alarme destacado aparece", async () => {
+  it("degraded na primeira leitura e timeout na segunda: observar; as duas leituras ficam em alarme destacado", async () => {
     const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: [{ status: 503, corpo: '{"status":"degraded"}' }, new Error("aborted")] }) }));
     expect(r.veredito).toBe("observar");
-    expect(r.alarmes_destacados).toEqual([ALARME_API]);
+    expect(r.confirmacao).toBeNull();
+    expect(r.alarmes_destacados.join(" ")).toContain("API degradada");
   });
 
   it("API que não pôde ser lida (503 sem JSON, 502, timeout, rede, corpo ilegível, status desconhecido) NUNCA dá seguir nem voltar, mesmo com declaração de saúde ok", async () => {
@@ -1112,19 +1118,19 @@ describe("reconferência N1: zero atividade é alarme humano; só fila parada pr
     expect(r.servicos.filter((s) => s.estado === "alarme").length).toBe(3);
   });
 
-  it("fila do webhook com 100 ou mais eventos atrasados é prova de fila parada: técnica, e só dá voltar confirmada na segunda leitura", async () => {
+  it("fila do webhook: 100 ou mais atrasados DEPOIS do limite e nenhum processado é falha técnica (só voltar confirmada na segunda leitura); 99 não é", async () => {
     const b = new BancoFalso(40);
-    b.respostas["W:meta"] = vivo({ atrasados: 100 });
+    b.respostas["W:meta"] = vivo({ atrasados: 100, atrasados_pos_limite: 100, processados_20min: 0, maduros_20min: 30 });
     let r = await executar(opcoes(b));
     expect(servico(r, "worker-meta-webhook", "v_meta_status_events")).toMatchObject({ estado: "alarme", tecnica: true });
     expect(r.veredito).toBe("voltar");
-    b.respostas["W:meta"] = vivo({ atrasados: 99 });
+    b.respostas["W:meta"] = vivo({ atrasados: 99, atrasados_pos_limite: 99, processados_20min: 0, maduros_20min: 30 });
     r = await executar(opcoes(b));
     expect(servico(r, "worker-meta-webhook", "v_meta_status_events").tecnica).toBeUndefined();
     expect(r.veredito).toBe("observar");
     // Fila parada na primeira leitura, drenada na segunda: não confirma.
-    b.respostas["W:meta"] = vivo({ atrasados: 100 });
-    b.sequencias["W:meta"] = [vivo({ atrasados: 100 }), vivo({ atrasados: 3 })];
+    b.respostas["W:meta"] = PARADO;
+    b.sequencias["W:meta"] = [PARADO, vivo({ atrasados: 3 })];
     r = await executar(opcoes(b));
     expect(r.veredito).toBe("observar");
     expect(r.confirmacao!.nao_confirmadas[0]).toMatchObject({ servico: "worker-meta-webhook" });
@@ -1176,6 +1182,7 @@ describe("reconferência N1: zero atividade é alarme humano; só fila parada pr
 
 describe("reconferência N2: declaração de versão por relógio ou digitação não dá voltar", () => {
   const declarar = (extra: (s: string) => Record<string, unknown>) => provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log de boot", saude: "ok", ...extra(s) }]))));
+  const BOOT_DEPOIS = "2026-12-15T10:05:00Z";
   const versao = (r: Awaited<ReturnType<typeof executar>>, nome: string) => r.servicos.find((s) => s.servico === nome && s.verificacao.startsWith("versão"))!;
   const antes = (min: number) => new Date(PUBLICADO.getTime() - min * 60_000).toISOString();
 
@@ -1230,7 +1237,7 @@ describe("reconferência N2: declaração de versão por relógio ou digitação
   });
 
   it("SHA válido e DIFERENTE do esperado continua sendo falha técnica, confirmada relendo o arquivo, e o relatório diz que a prova é declarada", async () => {
-    const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: declarar((s) => (s === "api" ? { sha: "f4fd2c96ef23" } : {})) }));
+    const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: declarar((s) => (s === "api" ? { sha: "f4fd2c96ef23", bootEm: BOOT_DEPOIS } : {})) }));
     expect(versao(r, "api")).toMatchObject({ estado: "alarme", tecnica: true, declaradoPorPessoa: true });
     expect(r.veredito).toBe("voltar");
     expect(r.confirmacao!.confirmadas[0]).toMatchObject({ servico: "api", dominio: "versao", declarada: true });
@@ -1241,7 +1248,7 @@ describe("reconferência N2: declaração de versão por relógio ou digitação
   it("a segunda leitura relê o ARQUIVO de declarações: quem corrigiu o SHA no intervalo desfaz a falha", async () => {
     const dir = mkdtempSync(join(tmpdir(), "decl-"));
     const arq = join(dir, "declaracoes.json");
-    const escrever = (shaApi: string) => writeFileSync(arq, JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: s === "api" ? shaApi : SHA, fonte: "teste", saude: "ok" }]))));
+    const escrever = (shaApi: string) => writeFileSync(arq, JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: s === "api" ? shaApi : SHA, fonte: "teste", saude: "ok", bootEm: "2026-12-15T10:05:00Z" }]))));
     escrever("f4fd2c96ef23");
     const sem = await executar(opcoes(new BancoFalso(40), { provedorVersao: provedorDeCaminho(arq) }));
     expect(sem.veredito).toBe("voltar");
@@ -1499,7 +1506,7 @@ describe("segunda reconferência (head 70873b87): ciclo de quedas e boot ilegív
 
 describe("regra geral da política (varredura de combinações)", () => {
   const ciclo = provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log", saude: s === "worker-etl" ? "ciclo_de_quedas" : "ok", bootEm: "2026-12-15T10:05:00Z" }]))));
-  const shaErrado = provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: s === "crm-mcp" ? "f4fd2c96ef23" : SHA, fonte: "log", saude: "ok" }]))));
+  const shaErrado = provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: s === "crm-mcp" ? "f4fd2c96ef23" : SHA, fonte: "log", saude: "ok", bootEm: "2026-12-15T10:05:00Z" }]))));
 
   it("nenhuma métrica (G1 a G5 atingidos) e nenhuma falha de monitoramento ou de declaração produz voltar no modo padrão", async () => {
     const metricas: Array<Record<string, Resposta>> = [
@@ -1510,19 +1517,33 @@ describe("regra geral da política (varredura de combinações)", () => {
       { M3: [{ org: "Cruzeiro Comercial", categoria: "atendimento", falhas: 50, total: 100, pct: 50, falhas_60: 90, total_60: 200, pct_60: 45, base_pct: 0.3 }] },
       { M1: new ErroBanco("canceling statement due to statement timeout", "outro"), M3: new ErroBanco("permission denied", "permissao") },
     ];
-    const workers: Array<Record<string, Resposta>> = [{}, { "W:meta": SEM_ATIVIDADE, "W:whatsapp": SEM_ATIVIDADE, "W:automacoes": SEM_ATIVIDADE }, { "W:meta": new ErroBanco("timeout", "outro"), "W:automacoes": new ErroBanco("denied", "permissao") }, { "W:meta": vivo({ atrasados: 99 }), "W:whatsapp": vivo({ pendentes_antigas: 40 }) }];
-    const apis = [undefined, { status: 503, corpo: "" }, new Error("aborted")];
+    const meta = (atrasados: number, pos: number, processados: number, maduros = 30) => vivo({ atrasados, atrasados_pos_limite: pos, processados_20min: processados, maduros_20min: maduros });
+    const workers: Array<Record<string, Resposta>> = [
+      {},
+      { "W:meta": SEM_ATIVIDADE, "W:whatsapp": SEM_ATIVIDADE, "W:automacoes": SEM_ATIVIDADE },
+      { "W:meta": new ErroBanco("timeout", "outro"), "W:automacoes": new ErroBanco("denied", "permissao") },
+      { "W:meta": vivo({ atrasados: 99 }), "W:whatsapp": vivo({ pendentes_antigas: 40 }) },
+      // Fila da Meta com atrasados que a ferramenta não consegue atribuir à publicação: antigos, ou com o worker processando, ou sem tráfego.
+      { "W:meta": meta(150, 0, 500) },
+      { "W:meta": meta(150, 150, 40) },
+      { "W:meta": meta(150, 150, 0, 0) },
+      // Fila parada de verdade, mas com a API ruim na mesma leitura (dependência externa).
+      { "W:meta": PARADO },
+    ];
+    const apis = [undefined, { status: 503, corpo: "" }, new Error("aborted"), { status: 503, corpo: '{"status":"degraded"}' }, { status: 503, corpo: '{"status":"draining"}' }, { status: 503, corpo: JSON.stringify({ status: "degraded", db: { ok: true }, redis: { ok: false } }) }];
     const frontends = [undefined, { status: 200, corpo: '{"revision":"d5c70e586e24"}' }, new Error("ECONNRESET")];
-    const provedores = [null, soVersao, declaracoes, declarar_ruim("abcf6a0"), declarar_ruim("latest"), cicloAntigo, cicloSemData, cicloFrontend, bootIlegivel];
+    const provedores = [null, soVersao, declaracoes, declarar_ruim("abcf6a0"), declarar_ruim("latest"), cicloAntigo, cicloSemData, cicloFrontend, bootIlegivel, shaSemData, bootFuturo, bootSemFuso, cicloFuturo, cicloSemFuso];
     let n = 0;
     for (const m of metricas) for (const w of workers) for (const api of apis) for (const fe of frontends) for (const prov of provedores) {
+      // Fila parada de verdade com a API saudável é falha técnica legítima (testada à parte): aqui só vale com a API ruim ou ilegível.
+      if (w["W:meta"] === PARADO && !api) continue;
       const b = new BancoFalso(70);
       Object.assign(b.respostas, m, w);
       const r = await executar(opcoes(b, { fetcher: fetcherFalso({ saude: api, revisao: fe }), provedorVersao: prov }));
       expect(r.veredito, JSON.stringify([Object.keys(m), Object.keys(w), !!api, !!fe])).not.toBe("voltar");
       n++;
     }
-    expect(n).toBe(metricas.length * workers.length * apis.length * frontends.length * provedores.length);
+    expect(n).toBe(metricas.length * (workers.length * apis.length - 1) * frontends.length * provedores.length);
   });
 
   const arquivo = (extra: Record<string, Record<string, unknown>>) => provedorDeArquivo(JSON.stringify({ ...Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log", saude: "ok" }])), ...extra }));
@@ -1530,6 +1551,11 @@ describe("regra geral da política (varredura de combinações)", () => {
   const cicloSemData = arquivo({ "worker-etl": { sha: SHA, fonte: "log", saude: "ciclo_de_quedas" } });
   const cicloFrontend = arquivo({ frontend: { sha: SHA, fonte: "log", saude: "ciclo_de_quedas", bootEm: "2026-12-15T10:05:00Z" } });
   const bootIlegivel = arquivo({ api: { sha: "f4fd2c96ef23", fonte: "log", saude: "ok", bootEm: "ontem" } });
+  const shaSemData = arquivo({ api: { sha: "f4fd2c96ef23", fonte: "log", saude: "ok" } });
+  const bootFuturo = arquivo({ api: { sha: "f4fd2c96ef23", fonte: "log", saude: "ok", bootEm: "2026-12-16T10:05:00Z" } });
+  const bootSemFuso = arquivo({ api: { sha: "f4fd2c96ef23", fonte: "log", saude: "ok", bootEm: "2026-12-15T10:05:00" } });
+  const cicloFuturo = arquivo({ "worker-etl": { sha: SHA, fonte: "log", saude: "ciclo_de_quedas", bootEm: "2026-12-16T10:05:00Z" } });
+  const cicloSemFuso = arquivo({ "worker-etl": { sha: SHA, fonte: "log", saude: "ciclo_de_quedas", bootEm: "2026-12-15T10:05:00" } });
 
   function declarar_ruim(sha: string) {
     return provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: s === "api" ? sha : SHA, fonte: "log", saude: "ok" }]))));
@@ -1537,8 +1563,7 @@ describe("regra geral da política (varredura de combinações)", () => {
 
   it("falha técnica real e persistente continua dando voltar, uma de cada tipo", async () => {
     const casos: Array<[string, () => Promise<Awaited<ReturnType<typeof executar>>>]> = [
-      ["API degraded", () => executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: { status: 503, corpo: '{"status":"degraded"}' } }) }))],
-      ["API draining", () => executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: { status: 503, corpo: '{"status":"draining"}' } }) }))],
+      ["API degraded por banco, com a ferramenta alcançando o banco", () => executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: SAUDE_BANCO }) }))],
       ["fila da Meta parada", () => { const b = new BancoFalso(40); b.respostas["W:meta"] = PARADO; return executar(opcoes(b)); }],
       ["SHA válido e diferente", () => executar(opcoes(new BancoFalso(40), { provedorVersao: shaErrado }))],
       ["ciclo de quedas declarado", () => executar(opcoes(new BancoFalso(40), { provedorVersao: ciclo }))],
@@ -1547,6 +1572,297 @@ describe("regra geral da política (varredura de combinações)", () => {
       const r = await rodar();
       expect(r.veredito, nome).toBe("voltar");
       expect(r.confirmacao!.confirmadas.length, nome).toBeGreaterThan(0);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Terceira reconferência (head f5cc1e4f): "voltar" só com PROVA POSITIVA, DATADA, POSTERIOR ao início da publicação e ATRIBUÍVEL
+// ---------------------------------------------------------------------------
+describe("terceira reconferência: fila da Meta (órfãos de queda anterior e dependência externa)", () => {
+  /** Linha do sinal da Meta: `pos_limite` = não processados recebidos DEPOIS do limite; `processados` = processados entre os recebidos em 20 min. */
+  const meta = (o: { atrasados: number; pos_limite: number; processados: number; maduros?: number }) =>
+    vivo({ atrasados: o.atrasados, atrasados_pos_limite: o.pos_limite, processados_20min: o.processados, maduros_20min: o.maduros ?? 30 });
+  const itemMeta = (r: Awaited<ReturnType<typeof executar>>) => servico(r, "worker-meta-webhook", "v_meta_status_events");
+  const ALARME_META = "eventos da Meta sem processar";
+
+  it("150 atrasados ANTIGOS (anteriores à publicação) com o worker processando: nunca voltar; alarme em destaque para pessoa", async () => {
+    const esperas: number[] = [];
+    const b = new BancoFalso(40);
+    b.respostas["W:meta"] = meta({ atrasados: 150, pos_limite: 0, processados: 500 });
+    const r = await executar(opcoes(b, { esperar: async (ms) => void esperas.push(ms) }));
+    expect(itemMeta(r).estado).toBe("alarme");
+    expect(itemMeta(r).tecnica).toBeUndefined();
+    expect(r.veredito).toBe("observar");
+    expect(r.confirmacao).toBeNull();
+    expect(esperas).toEqual([]);
+    expect(r.alarmes_destacados.join(" ")).toContain(ALARME_META);
+    expect(r.alarmes_destacados.join(" ")).toContain("órfãos de uma queda anterior");
+  });
+
+  it("150 atrasados antigos e ZERO processados: sem prova de que são da publicação (são anteriores ao limite): nunca voltar", async () => {
+    const b = new BancoFalso(40);
+    b.respostas["W:meta"] = meta({ atrasados: 150, pos_limite: 0, processados: 0 });
+    const r = await executar(opcoes(b));
+    expect(itemMeta(r).tecnica).toBeUndefined();
+    expect(r.veredito).toBe("observar");
+  });
+
+  it("150 atrasados RECENTES (depois do limite) com o worker processando: nunca voltar", async () => {
+    const b = new BancoFalso(40);
+    b.respostas["W:meta"] = meta({ atrasados: 150, pos_limite: 150, processados: 40 });
+    const r = await executar(opcoes(b));
+    expect(itemMeta(r)).toMatchObject({ estado: "alarme" });
+    expect(itemMeta(r).tecnica).toBeUndefined();
+    expect(r.veredito).toBe("observar");
+    expect(r.alarmes_destacados.join(" ")).toContain(ALARME_META);
+  });
+
+  it("150 atrasados recentes e ZERO processados em 20 min, confirmado na segunda leitura: voltar; a consulta usa o limite da publicação", async () => {
+    const b = new BancoFalso(40);
+    b.respostas["W:meta"] = meta({ atrasados: 150, pos_limite: 150, processados: 0 });
+    const r = await executar(opcoes(b));
+    expect(itemMeta(r)).toMatchObject({ estado: "alarme", tecnica: true });
+    expect(r.veredito).toBe("voltar");
+    expect(r.confirmacao!.confirmadas[0]).toMatchObject({ servico: "worker-meta-webhook" });
+    // Limite = publicação (10:00) menos 10 min de tolerância = 09:50; o banco marca 10:40, então 50 min = 3000 s.
+    expect(b.consultasFeitas.find((s) => s.includes("atrasados_pos_limite"))).toContain("3000 seconds");
+  });
+
+  it("99 recentes, ou 100 recentes mas sem nenhum evento recente para o worker ter processado (sem tráfego): sem prova, nunca voltar", async () => {
+    for (const linha of [meta({ atrasados: 99, pos_limite: 99, processados: 0 }), meta({ atrasados: 100, pos_limite: 100, processados: 0, maduros: 0 })]) {
+      const b = new BancoFalso(40);
+      b.respostas["W:meta"] = linha;
+      const r = await executar(opcoes(b));
+      expect(itemMeta(r).tecnica).toBeUndefined();
+      expect(r.veredito).toBe("observar");
+      expect(r.confirmacao).toBeNull();
+    }
+  });
+
+  it("parado na primeira leitura e processando na segunda: não confirma (observar)", async () => {
+    const b = new BancoFalso(40);
+    b.sequencias["W:meta"] = [meta({ atrasados: 150, pos_limite: 150, processados: 0 }), meta({ atrasados: 150, pos_limite: 150, processados: 12 })];
+    const r = await executar(opcoes(b));
+    expect(r.veredito).toBe("observar");
+    expect(r.confirmacao!.nao_confirmadas[0]).toMatchObject({ servico: "worker-meta-webhook" });
+  });
+
+  it("fila parada com a API degradada ou ilegível na MESMA leitura (Redis fora derruba os dois): dependência externa, nunca voltar", async () => {
+    for (const saude of [{ status: 503, corpo: '{"status":"degraded"}' }, { status: 503, corpo: "" }, { status: 503, corpo: '{"status":"draining"}' }]) {
+      const b = new BancoFalso(40);
+      b.respostas["W:meta"] = meta({ atrasados: 150, pos_limite: 150, processados: 0 });
+      const r = await executar(opcoes(b, { fetcher: fetcherFalso({ saude }) }));
+      expect(itemMeta(r).tecnica, saude.corpo).toBeUndefined();
+      expect(r.veredito, saude.corpo).toBe("observar");
+      expect(r.confirmacao, saude.corpo).toBeNull();
+      expect(r.alarmes_destacados.join(" "), saude.corpo).toContain("dependência externa");
+    }
+  });
+
+  it("sem o relógio do banco não há limite para provar que o evento é da publicação: sem prova", async () => {
+    const b = new BancoFalso(40);
+    b.respostas["W:meta"] = meta({ atrasados: 150, pos_limite: 150, processados: 0 });
+    const consultar = b.consultar.bind(b);
+    b.consultar = async (sql: string) => {
+      if (/SELECT now\(\)/.test(sql)) throw new ErroBanco("timeout", "outro");
+      return consultar(sql);
+    };
+    // O banco falso devolve a linha pronta; o que importa é a consulta enviada: sem relógio, "depois do limite" vale 0 (sem prova).
+    await executar(opcoes(b, { agora: () => new Date(AGORA_DB(40)) }));
+    const sql = b.consultasFeitas.find((q) => q.includes("atrasados_pos_limite"))!;
+    expect(sql).toMatch(/\n\s*0 AS atrasados_pos_limite/);
+    expect(sql).not.toContain("seconds");
+  });
+});
+
+describe("terceira reconferência: data de boot (sem data, futuro, sem fuso, formato)", () => {
+  const BOOT_DEPOIS = "2026-12-15T10:05:00Z";
+  const DIFERENTE = "f4fd2c96ef23";
+  const declarar = (extra: Record<string, Record<string, unknown>>) =>
+    provedorDeArquivo(JSON.stringify({ ...Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log de boot", saude: "ok", bootEm: BOOT_DEPOIS }])), ...extra }));
+  const diferente = (bootEm?: string) => declarar({ api: { sha: DIFERENTE, fonte: "log de boot", saude: "ok", ...(bootEm === undefined ? { bootEm: undefined } : { bootEm }) } });
+  const ciclo = (bootEm?: string) => declarar({ "worker-etl": { sha: SHA, fonte: "log de boot", saude: "ciclo_de_quedas", ...(bootEm === undefined ? {} : { bootEm }) } });
+  const versao = (r: Awaited<ReturnType<typeof executar>>, nome = "api") => r.servicos.find((s) => s.servico === nome && s.verificacao.startsWith("versão"))!;
+  const nuncaVoltar = async (provedor: ReturnType<typeof declarar>, rotulo: string, minDepois = 40) => {
+    const esperas: number[] = [];
+    const r = await executar(opcoes(new BancoFalso(minDepois), { provedorVersao: provedor, esperar: async (ms) => void esperas.push(ms) }));
+    expect(r.veredito, rotulo).toBe("observar");
+    expect(r.confirmacao, rotulo).toBeNull();
+    expect(esperas, rotulo).toEqual([]);
+    expect(r.servicos.some((s) => s.tecnica), rotulo).toBe(false);
+    return r;
+  };
+
+  it("SHA válido e diferente SEM data de boot: sem prova (arquivo antigo é indistinguível de serviço que não atualizou); nunca voltar", async () => {
+    for (const bootEm of [undefined, "", "   "]) {
+      const r = await nuncaVoltar(diferente(bootEm), JSON.stringify(bootEm));
+      expect(versao(r).estado).toBe("nao_verificavel");
+      expect(versao(r).bloqueiaSeguir).toBe(true);
+      expect(versao(r).detalhe).toContain("sem data de boot");
+    }
+    // Como string pura (sem objeto) o arquivo também não tem data.
+    await nuncaVoltar(provedorDeArquivo(JSON.stringify({ ...Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log", saude: "ok", bootEm: BOOT_DEPOIS }])), api: DIFERENTE })), "string pura");
+  });
+
+  it("SHA igual ao esperado sem data de boot continua valendo como versão provada (declaração do SHA novo)", async () => {
+    const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: soVersao }));
+    expect(versao(r).estado).toBe("ok");
+  });
+
+  it("data de boot no FUTURO (depois do agora do banco mais a margem): sem prova, para versão, ciclo de quedas e declaração de saúde", async () => {
+    const futuro = ["2026-12-15T10:45:00Z", "2026-12-16T10:05:00Z", "2027-12-15T10:05:00Z"];
+    for (const f of futuro) {
+      const v = await nuncaVoltar(diferente(f), `versão ${f}`);
+      expect(versao(v).estado).toBe("nao_verificavel");
+      expect(versao(v).detalhe).toContain("futuro");
+      const c = await nuncaVoltar(ciclo(f), `ciclo ${f}`);
+      expect(c.servicos.find((s) => s.servico === "worker-etl" && !s.verificacao.startsWith("versão"))!.detalhe).toContain("futuro");
+      // SHA igual com data no futuro também não prova a versão nem a saúde.
+      const ok = await executar(opcoes(new BancoFalso(40), { provedorVersao: declarar({ api: { sha: SHA, fonte: "log", saude: "ok", bootEm: f } }) }));
+      expect(versao(ok).estado, f).toBe("nao_verificavel");
+      expect(ok.veredito, f).toBe("observar");
+    }
+  });
+
+  it("a margem do relógio é pequena e parametrizada: 1 min à frente do banco ainda vale (margem padrão 2 min), 3 min não", async () => {
+    const dentro = await executar(opcoes(new BancoFalso(40), { provedorVersao: diferente("2026-12-15T10:41:00Z") }));
+    expect(versao(dentro)).toMatchObject({ estado: "alarme", tecnica: true });
+    expect(dentro.veredito).toBe("voltar");
+    const fora = await executar(opcoes(new BancoFalso(40), { provedorVersao: diferente("2026-12-15T10:43:00Z") }));
+    expect(versao(fora).estado).toBe("nao_verificavel");
+    const larga = await executar(opcoes(new BancoFalso(40), { provedorVersao: diferente("2026-12-15T10:43:00Z"), margemRelogioMin: 5 }));
+    expect(versao(larga).tecnica).toBe(true);
+  });
+
+  it("data de boot SEM fuso: ilegível em qualquer fuso da máquina, nunca voltar (e o resultado não muda com o fuso)", async () => {
+    const original = process.env.TZ;
+    try {
+      for (const tz of ["UTC", "America/Sao_Paulo", "Asia/Tokyo"]) {
+        process.env.TZ = tz;
+        for (const bootEm of ["2026-12-15T10:05:00", "2026-12-15 10:05:00", "2026-12-15T10:05"]) {
+          const v = await nuncaVoltar(diferente(bootEm), `${tz} versão ${bootEm}`);
+          expect(versao(v).estado, `${tz} ${bootEm}`).toBe("nao_verificavel");
+          expect(versao(v).detalhe, `${tz} ${bootEm}`).toContain("fuso");
+          const c = await nuncaVoltar(ciclo(bootEm), `${tz} ciclo ${bootEm}`);
+          expect(c.servicos.find((s) => s.servico === "worker-etl" && !s.verificacao.startsWith("versão"))!.detalhe, `${tz} ${bootEm}`).toContain("fuso");
+        }
+        // Com fuso explícito, o mesmo instante vale em qualquer máquina.
+        for (const bootEm of ["2026-12-15T10:05:00Z", "2026-12-15T07:05:00-03:00", "2026-12-15T19:05:00+09:00"]) {
+          const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: diferente(bootEm) }));
+          expect(r.veredito, `${tz} ${bootEm}`).toBe("voltar");
+        }
+      }
+    } finally {
+      if (original === undefined) delete process.env.TZ;
+      else process.env.TZ = original;
+    }
+  });
+
+  it("formatos aceitos só com Z ou ±hh:mm e data de calendário real (30 de fevereiro, mês 13, hora 24 e fuso fora da faixa são ilegíveis)", async () => {
+    for (const bootEm of ["2026-02-30T10:05:00Z", "2026-13-01T10:05:00Z", "2026-12-15T24:00:00Z", "2026-12-15T10:05:00+25:00", "2026-12-15T10:05:00+0300", "12/15/2026 10:05", "Tue, 15 Dec 2026 10:05:00 GMT", "1765793100"]) {
+      const r = await nuncaVoltar(diferente(bootEm), bootEm);
+      expect(versao(r).estado, bootEm).toBe("nao_verificavel");
+    }
+  });
+
+  it("sem o relógio do banco não há como conferir data no futuro: sem prova", async () => {
+    const b = new BancoFalso(40);
+    const consultar = b.consultar.bind(b);
+    b.consultar = async (sql: string) => {
+      if (/SELECT now\(\)/.test(sql)) throw new ErroBanco("timeout", "outro");
+      return consultar(sql);
+    };
+    const r = await executar(opcoes(b, { provedorVersao: diferente(BOOT_DEPOIS), agora: () => new Date(AGORA_DB(40)) }));
+    expect(versao(r).tecnica).toBeUndefined();
+    expect(r.veredito).not.toBe("voltar");
+  });
+
+  it("SHA esperado inválido (digitação, menos de 8 caracteres) não prova nada: nunca voltar", async () => {
+    const r = await executar(opcoes(new BancoFalso(40), { sha: "abcf6a0", provedorVersao: declarar({}) }));
+    expect(versao(r).estado).toBe("nao_verificavel");
+    expect(versao(r).detalhe).toContain("esperado");
+    expect(r.veredito).toBe("observar");
+    expect(r.confirmacao).toBeNull();
+  });
+
+  it("linha de comando: --publicado-em e --inicio-publicacao sem fuso são recusados (status 3), pois dependeriam do fuso da máquina", () => {
+    const rodar = (...args: string[]) => spawnSync("npx", ["tsx", join(fileURLToPath(new URL(".", import.meta.url)), "verificar-publicacao.ts"), ...args], { encoding: "utf8", timeout: 60_000 });
+    for (const [flag, valor] of [["--publicado-em", "2026-12-15T10:00:00"], ["--inicio-publicacao", "2026-12-15 09:50"]]) {
+      const r = rodar("--modo", "pos-30min", "--sha", "abcf6a06", "--publicado-em", flag === "--publicado-em" ? valor : "2026-12-15T10:00:00Z", ...(flag === "--inicio-publicacao" ? [flag, valor] : []));
+      expect(r.status, flag).toBe(3);
+      expect(r.stderr, flag).toContain("fuso");
+    }
+  });
+});
+
+describe("terceira reconferência: /api/health degraded e draining", () => {
+  const SEM_CAUSA = { status: 503, corpo: '{"status":"degraded"}' };
+  const detalhe = (db: boolean, redis: boolean) => ({ status: 503, corpo: JSON.stringify({ status: "degraded", db: db ? { ok: true, latencyMs: 3 } : { ok: false, error: "x" }, redis: redis ? { ok: true, latencyMs: 2 } : { ok: false, error: "y" } }) });
+  const api = (r: Awaited<ReturnType<typeof executar>>) => servico(r, "api", "GET /api/health");
+  const ALARME_DEGRADADA = "API degradada: dependência externa; voltar a publicação pode não resolver";
+
+  it("degraded por REDIS (detalhe identifica o Redis): alarme em destaque, nunca voltar", async () => {
+    const esperas: number[] = [];
+    const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: detalhe(true, false) }), esperar: async (ms) => void esperas.push(ms) }));
+    expect(api(r)).toMatchObject({ estado: "alarme" });
+    expect(api(r).tecnica).toBeUndefined();
+    expect(r.veredito).toBe("observar");
+    expect(r.confirmacao).toBeNull();
+    expect(esperas).toEqual([]);
+    expect(r.alarmes_destacados).toContain(ALARME_DEGRADADA);
+  });
+
+  it("degraded por BANCO e a ferramenta alcança o banco na mesma leitura: falha técnica; voltar só com a segunda leitura repetindo", async () => {
+    const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: detalhe(false, true) }) }));
+    expect(api(r)).toMatchObject({ estado: "alarme", tecnica: true, dominio: "saude" });
+    expect(r.veredito).toBe("voltar");
+    expect(r.confirmacao!.confirmadas[0]).toMatchObject({ servico: "api", dominio: "saude" });
+    // Primeira leitura com banco ruim, segunda saudável: não confirma.
+    const nao = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: [detalhe(false, true), { status: 200, corpo: '{"status":"ok"}' }] }) }));
+    expect(nao.veredito).toBe("observar");
+    expect(nao.confirmacao!.confirmadas).toEqual([]);
+  });
+
+  it("degraded por banco, mas a ferramenta TAMBÉM não alcança o banco (consulta com erro na mesma leitura): é o banco, não a aplicação; nunca voltar", async () => {
+    const b = new BancoFalso(40);
+    b.respostas["W:automacoes"] = new ErroBanco("connection refused", "outro");
+    const r = await executar(opcoes(b, { fetcher: fetcherFalso({ saude: detalhe(false, true) }) }));
+    expect(api(r).tecnica).toBeUndefined();
+    expect(r.veredito).toBe("observar");
+    expect(r.alarmes_destacados).toContain(ALARME_DEGRADADA);
+  });
+
+  it("degraded por banco e Redis ao mesmo tempo: Redis é dependência externa, nunca voltar", async () => {
+    const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: detalhe(false, false) }) }));
+    expect(api(r).tecnica).toBeUndefined();
+    expect(r.veredito).toBe("observar");
+  });
+
+  it("degraded SEM causa identificada (resposta pública traz só o status): alarme em destaque, nunca voltar", async () => {
+    for (const resp of [SEM_CAUSA, { status: 200, corpo: '{"status":"degraded"}' }, { status: 503, corpo: '{"status":"degraded","db":"x","redis":null}' }]) {
+      const esperas: number[] = [];
+      const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: resp }), esperar: async (ms) => void esperas.push(ms) }));
+      expect(api(r)).toMatchObject({ estado: "alarme" });
+      expect(api(r).tecnica, resp.corpo).toBeUndefined();
+      expect(r.veredito, resp.corpo).toBe("observar");
+      expect(r.confirmacao, resp.corpo).toBeNull();
+      expect(esperas, resp.corpo).toEqual([]);
+      expect(r.alarmes_destacados, resp.corpo).toContain(ALARME_DEGRADADA);
+      expect(paraMarkdown(r)).toContain("**ALARME: API degradada");
+    }
+  });
+
+  it("draining nas duas leituras (e em uma só): alarme em destaque, nunca voltar, sem segunda leitura", async () => {
+    for (const saude of [{ status: 503, corpo: '{"status":"draining"}' }, { status: 200, corpo: '{"status":"draining"}' }]) {
+      const esperas: number[] = [];
+      const r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude }), esperar: async (ms) => void esperas.push(ms) }));
+      expect(api(r)).toMatchObject({ estado: "alarme" });
+      expect(api(r).tecnica).toBeUndefined();
+      expect(r.veredito).toBe("observar");
+      expect(r.confirmacao).toBeNull();
+      expect(esperas).toEqual([]);
+      expect(r.alarmes_destacados.join(" ")).toContain("parada graciosa");
     }
   });
 });

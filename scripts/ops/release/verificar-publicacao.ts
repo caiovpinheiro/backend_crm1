@@ -8,7 +8,7 @@
  *     --sha <sha esperado do backend> [--sha-frontend <sha esperado do frontend>] \
  *     [--publicado-em 2026-12-15T10:00:00Z] [--baseline linha_de_base.json] \
  *     [--declaracoes-versao declaracoes.json] [--janela-m4 "2 hours"] [--rollback-mantem-407 sim|nao (só pos-rollback)] \
- *     [--inicio-publicacao 2026-12-15T09:50:00Z] [--tolerancia-boot-min 10] [--confirmar-apos-s 120] [--observacao-inicio 2026-12-11] [--gatilhos-metricas observacao|rollback-por-metrica] \
+ *     [--inicio-publicacao 2026-12-15T09:50:00Z] [--tolerancia-boot-min 10] [--margem-relogio-min 2] [--confirmar-apos-s 120] [--observacao-inicio 2026-12-11] [--gatilhos-metricas observacao|rollback-por-metrica] \
  *     --saida-md rel.md --saida-json rel.json
  *
  *   Calibração dos limites (somente leitura): npx tsx scripts/ops/release/verificar-publicacao.ts --modo calibracao [--dias 14] [--saida-md cal.md]
@@ -24,7 +24,7 @@ import { calibracaoParaMarkdown, calibrar } from "./calibracao";
 import { carregarConsultas } from "./consultas";
 import { UsoInvalidoError, executar } from "./executor";
 import { paraMarkdown } from "./relatorio";
-import { TOLERANCIA_BOOT_MIN_PADRAO, provedorDeCaminho, type Fetcher } from "./servicos";
+import { MARGEM_RELOGIO_MIN_PADRAO, TOLERANCIA_BOOT_MIN_PADRAO, lerInstante, provedorDeCaminho, type Fetcher } from "./servicos";
 import { CONFIRMAR_APOS_S_PADRAO } from "./politica";
 import { MODOS, type Modo, type ModoMetricas, type RelatorioJson } from "./tipos";
 
@@ -59,17 +59,22 @@ async function main(): Promise<number> {
   if (a["sha-frontend"] && !/^[0-9a-f]{40}$/i.test(a["sha-frontend"])) throw new UsoInvalidoError("--sha-frontend deve ter 40 caracteres hex (a revisão pública é um hash do SHA completo)");
   let publicadoEm: Date | null = null;
   if (a["publicado-em"]) {
-    publicadoEm = new Date(a["publicado-em"]);
-    if (Number.isNaN(publicadoEm.getTime())) throw new UsoInvalidoError("--publicado-em inválido (use ISO 8601, ex.: 2026-12-15T10:00:00Z)");
+    // Fuso explícito (Z ou ±hh:mm) é obrigatório: sem ele o mesmo texto vale instantes diferentes conforme o fuso da máquina.
+    const l = lerInstante(a["publicado-em"]);
+    if (!l.ok) throw new UsoInvalidoError(`--publicado-em inválido: ${l.motivo} (use ISO 8601 com fuso, ex.: 2026-12-15T10:00:00Z)`);
+    publicadoEm = l.data;
   }
   let inicioPublicacao: Date | null = null;
   if (a["inicio-publicacao"]) {
-    inicioPublicacao = new Date(a["inicio-publicacao"]);
-    if (Number.isNaN(inicioPublicacao.getTime())) throw new UsoInvalidoError("--inicio-publicacao inválido (use ISO 8601, ex.: 2026-12-15T09:50:00Z)");
+    const l = lerInstante(a["inicio-publicacao"]);
+    if (!l.ok) throw new UsoInvalidoError(`--inicio-publicacao inválido: ${l.motivo} (use ISO 8601 com fuso, ex.: 2026-12-15T09:50:00Z)`);
+    inicioPublicacao = l.data;
     if (publicadoEm && inicioPublicacao.getTime() > publicadoEm.getTime()) throw new UsoInvalidoError("--inicio-publicacao não pode ser depois de --publicado-em");
   }
   const toleranciaBootMin = a["tolerancia-boot-min"] === undefined ? TOLERANCIA_BOOT_MIN_PADRAO : Number(a["tolerancia-boot-min"]);
   if (!Number.isInteger(toleranciaBootMin) || toleranciaBootMin < 0 || toleranciaBootMin > 1440) throw new UsoInvalidoError("--tolerancia-boot-min deve ser um inteiro de 0 a 1440 (minutos)");
+  const margemRelogioMin = a["margem-relogio-min"] === undefined ? MARGEM_RELOGIO_MIN_PADRAO : Number(a["margem-relogio-min"]);
+  if (!Number.isInteger(margemRelogioMin) || margemRelogioMin < 0 || margemRelogioMin > 60) throw new UsoInvalidoError("--margem-relogio-min deve ser um inteiro de 0 a 60 (minutos)");
   if (a["rollback-mantem-407"] !== undefined && !["sim", "nao"].includes(a["rollback-mantem-407"])) throw new UsoInvalidoError("--rollback-mantem-407 deve ser sim ou nao");
   const modoMetricas = (a["gatilhos-metricas"] ?? "observacao") as ModoMetricas;
   if (!["observacao", "rollback-por-metrica"].includes(modoMetricas)) throw new UsoInvalidoError("--gatilhos-metricas deve ser observacao (padrão) ou rollback-por-metrica (modo antigo, fora da política)");
@@ -100,6 +105,7 @@ async function main(): Promise<number> {
     confirmarAposS,
     inicioPublicacao,
     toleranciaBootMin,
+    margemRelogioMin,
     observacaoInicio: a["observacao-inicio"],
   });
 
