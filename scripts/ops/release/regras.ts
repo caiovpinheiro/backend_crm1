@@ -37,15 +37,30 @@ export const M2_G1_FATOR = 5;
  * Códigos de erro do turno (ai_simple_turn_logs.error), lista fechada lida de src/services/ai-v2/turn-error.ts:
  * CODE_RE (linha 14) define os valores possíveis; o valor da coluna nunca é lido nem impresso, só contado por comparação.
  * - previsto: isLimitTurnError (linhas 16-19): "o motor parou de propósito, não houve defeito" (limit_turns, limit_tokens, limit_tools).
- *   HIPÓTESE: os códigos engine_* (turno ignorado: isSkipTurnError, linhas 21-24, e engineCode, linha 118) NÃO entram aqui: ficam em "outros (aplicação)" até a revisão dos 14 dias.
+ * - ignorado: o motor trata como TURNO IGNORADO (isSkipTurnError, linhas 21-24: engine_* menos engine_no_response), e audit.ts:166,
+ *   actions-report.ts:283 e feedback-extract.ts:184 também o pulam. Os códigos fixos são os que engineCode (linhas 118-129) devolve:
+ *   IA desligada pelo interruptor geral (engine_ai_disabled), telefone fora da lista de teste, agente inativo etc. NÃO é defeito da
+ *   aplicação nem do provedor: fora do alarme (só contado). engine_no_response (o motor terminou sem resposta e sem motivo conhecido)
+ *   fica em aplicação. Limite: um engine_* novo, fora desta lista, conta como aplicação até entrar aqui (o lint proíbe LIKE).
  * - provedor: classifyLlmError (linhas 31-38) devolve llm_timeout/llm_error; rewrite_timeout/rewrite_error vêm da mesma
  *   classificação (src/services/ai-v2/llm.ts:513).
- * - aplicação: todos os demais códigos da lista (kb_error, send_failed, handoff_failed, media_failed, turn_resumed, engine_*, tool_error:*)
- *   e qualquer valor fora da lista ("outros (aplicação)").
- * Os mesmos valores aparecem em consultas/M05_turnos_da_ia.sql; um teste confere os dois lados e o turn-error.ts.
+ * - aplicação: todos os demais códigos da lista (kb_error, send_failed, handoff_failed, media_failed, turn_resumed, engine_no_response,
+ *   tool_error:*) e qualquer valor fora da lista ("outros (aplicação)").
+ * Os mesmos valores aparecem em consultas/M05_turnos_da_ia.sql e na calibração; testes comparam lista a lista com este arquivo e com o turn-error.ts.
  */
 export const CODIGOS_ERRO_PREVISTO = ["limit_tokens", "limit_turns", "limit_tools"] as const;
 export const CODIGOS_ERRO_PROVEDOR = ["llm_timeout", "llm_error", "rewrite_timeout", "rewrite_error"] as const;
+export const CODIGOS_ERRO_IGNORADO = ["engine_no_v2_agent", "engine_config_invalid", "engine_agent_inactive", "engine_no_contact", "engine_ai_disabled", "engine_phone_not_allowed", "engine_conversation_not_found"] as const;
+
+export type ClasseCodigoErro = "previsto" | "provedor" | "ignorado" | "aplicacao";
+
+/** Classe de um código de erro do turno (a mesma que o SQL de M5 aplica por listas constantes). */
+export function classificarCodigoErro(codigo: string): ClasseCodigoErro {
+  if ((CODIGOS_ERRO_PREVISTO as readonly string[]).includes(codigo)) return "previsto";
+  if ((CODIGOS_ERRO_PROVEDOR as readonly string[]).includes(codigo)) return "provedor";
+  if ((CODIGOS_ERRO_IGNORADO as readonly string[]).includes(codigo)) return "ignorado";
+  return "aplicacao";
+}
 
 /**
  * PROPOSTO (revisar ao fim dos 14 dias de observação), alarme de falha de envio de ATENDIMENTO (messageType diferente de 'template').
@@ -91,7 +106,7 @@ export const GATILHOS: Record<GatilhoId, { descricao: string; alvo: string }> = 
     alvo: "Voltar a f4fd2c96 (suspeita no #407 ou no webhook)",
   },
   G3: {
-    descricao: "M5: erro da IA acima de 1% com 5 ou mais turnos com erro em 30 min num agente, separado em falha do provedor (llm_error e equivalentes) e regressão da aplicação (demais códigos e valores fora da lista; erro previsto como limit_turns não conta); ou turnos da IA caindo mais de 50% em 30 min E em 60 min (base de 100 e 200 turnos)",
+    descricao: "M5: erro da IA acima de 1% com 5 ou mais turnos com erro em 30 min num agente, separado em falha do provedor (llm_error e equivalentes) e regressão da aplicação (demais códigos e valores fora da lista; erro previsto como limit_turns e turno ignorado engine_* como IA desligada não contam); ou turnos da IA caindo mais de 50% em 30 min E em 60 min (base de 100 e 200 turnos)",
     alvo: "Voltar a 65a98635 (tira a IA e mantém o envio)",
   },
   G4: {
@@ -313,12 +328,13 @@ export function julgarErroIa(erros: number, turnos: number): "alarme" | "atencao
 }
 
 export function avaliarM5(rows: Row[], ctx: CtxRegra): Avaliacao {
-  const lim = `erro da IA por classe, SEM contar o previsto (limit_turns e equivalentes): falha do provedor e regressão da aplicação, cada uma > 1% com >= ${M5_MIN_ERROS_ALARME} turnos com erro (atenção: > 0,5% com >= 2); queda do total de turnos > 50% (linha TOTAL, base >= ${M5_MIN_BASE_TOTAL}; atenção > 30%); conferência > 5 em 30 min (6h-9h BRT) ou > 15. Alarme para avaliação humana (G3): erro com >= ${M5_MIN_ERROS_GATILHO} turnos com erro numa classe, ou queda do total > 50% em 30 min E em 60 min`;
+  const lim = `erro da IA por classe, SEM contar o previsto (limit_turns e equivalentes) nem o turno ignorado (engine_ai_disabled e equivalentes): falha do provedor e regressão da aplicação, cada uma > 1% com >= ${M5_MIN_ERROS_ALARME} turnos com erro (atenção: > 0,5% com >= 2); queda do total de turnos > 50% (linha TOTAL, base >= ${M5_MIN_BASE_TOTAL}; atenção > 30%); conferência > 5 em 30 min (6h-9h BRT) ou > 15. Alarme para avaliação humana (G3): erro com >= ${M5_MIN_ERROS_GATILHO} turnos com erro numa classe, ou queda do total > 50% em 30 min E em 60 min`;
   const gatilhos: GatilhoHit[] = [];
   const linhas = rows.map((r) => {
     const turnos = num(r.turnos) ?? 0;
     const sp = num(r.turnos_semana_passada) ?? 0;
     const previstos = num(r.erros_previstos) ?? 0;
+    const ignorados = num(r.erros_ignorados) ?? 0;
     const porClasse: Record<ClasseErro, number> = { provedor: num(r.erros_provedor) ?? 0, aplicacao: num(r.erros_aplicacao) ?? 0 };
     const conf = num(r.transf_conferencia) ?? 0;
     const hora = num(r.hora_brt) ?? 12;
@@ -365,7 +381,7 @@ export function avaliarM5(rows: Row[], ctx: CtxRegra): Avaliacao {
       turnos,
       estado,
       lim,
-      { org: String(r.org), agente: String(r.agente), turnos, turnos_semana_passada: sp, pct_transf: num(r.pct_transf), erros_previstos: previstos, erros_provedor: porClasse.provedor, erros_aplicacao_e_outros: porClasse.aplicacao, pct_erro_provedor: pcts.provedor, pct_erro_aplicacao: pcts.aplicacao, p95_ms: num(r.p95_ms), transf_conferencia: conf, queda_turnos_pct: queda === null ? null : Math.round(queda * 10) / 10 },
+      { org: String(r.org), agente: String(r.agente), turnos, turnos_semana_passada: sp, pct_transf: num(r.pct_transf), erros_previstos: previstos, erros_ignorados: ignorados, erros_provedor: porClasse.provedor, erros_aplicacao_e_outros: porClasse.aplicacao, pct_erro_provedor: pcts.provedor, pct_erro_aplicacao: pcts.aplicacao, p95_ms: num(r.p95_ms), transf_conferencia: conf, queda_turnos_pct: queda === null ? null : Math.round(queda * 10) / 10 },
       notas.join("; ") || undefined,
     );
   });

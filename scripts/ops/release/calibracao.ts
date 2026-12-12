@@ -7,7 +7,7 @@
  */
 import { garantirLeitura, type Banco } from "./banco";
 import { lintSql } from "./consultas";
-import { CODIGOS_ERRO_PREVISTO, CODIGOS_ERRO_PROVEDOR, M5_MIN_ERROS_ALARME, julgarErroIa, julgarFalhaEnvio, num, type CategoriaEnvio } from "./regras";
+import { CODIGOS_ERRO_IGNORADO, CODIGOS_ERRO_PREVISTO, CODIGOS_ERRO_PROVEDOR, M5_MIN_ERROS_ALARME, julgarErroIa, julgarFalhaEnvio, num, type CategoriaEnvio } from "./regras";
 
 export const REGRAS_CALIBRACAO = ["atendimento", "campanhas_modelos", "provedor", "aplicacao"] as const;
 export type RegraCalibracao = (typeof REGRAS_CALIBRACAO)[number];
@@ -42,7 +42,7 @@ export const SQL_CALIBRACAO_M5 = `WITH w AS (
          floor(extract(epoch FROM t."createdAt") / 1800) AS janela,
          count(*) AS turnos,
          count(*) FILTER (WHERE t.error IN (${lista(CODIGOS_ERRO_PROVEDOR)})) AS erros_provedor,
-         count(*) FILTER (WHERE t.error IS NOT NULL AND t.error NOT IN (${lista([...CODIGOS_ERRO_PREVISTO, ...CODIGOS_ERRO_PROVEDOR])})) AS erros_aplicacao
+         count(*) FILTER (WHERE t.error IS NOT NULL AND t.error NOT IN (${lista([...CODIGOS_ERRO_PREVISTO, ...CODIGOS_ERRO_PROVEDOR, ...CODIGOS_ERRO_IGNORADO])})) AS erros_aplicacao
   FROM ai_simple_turn_logs t
   WHERE t."createdAt" > now() - ((:'dias') || ' days')::interval
   GROUP BY t."organizationId", t."agentId", 2, 3

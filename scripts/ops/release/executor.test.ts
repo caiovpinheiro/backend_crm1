@@ -12,7 +12,7 @@ import { carregarConsultas, lintSql } from "./consultas";
 import { UsoInvalidoError, executar, type OpcoesExecucao } from "./executor";
 import { fimDaObservacao } from "./politica";
 import { paraMarkdown } from "./relatorio";
-import { CODIGOS_ERRO_PREVISTO, CODIGOS_ERRO_PROVEDOR, julgarErroIa, julgarFalhaEnvio } from "./regras";
+import { CODIGOS_ERRO_IGNORADO, CODIGOS_ERRO_PREVISTO, CODIGOS_ERRO_PROVEDOR, classificarCodigoErro, julgarErroIa, julgarFalhaEnvio } from "./regras";
 import { lintSinais, provedorDeArquivo, provedorDeCaminho, revisaoOpaca, type Fetcher } from "./servicos";
 import type { Row } from "./tipos";
 
@@ -895,22 +895,6 @@ describe("M5: erro da IA classificado por código", () => {
     expect(julgarErroIa(3, 19)).toBe("ok");
   });
 
-  it("a lista fechada do código bate com a consulta M5 e com src/services/ai-v2/turn-error.ts", () => {
-    const m5 = CONSULTAS.find((c) => c.id === "M5")!.sql;
-    const doc = readFileSync(join(fileURLToPath(new URL(".", import.meta.url)), "../../../src/services/ai-v2/turn-error.ts"), "utf8");
-    const codeRe = /const CODE_RE = (\/.*\/);/.exec(doc)![1];
-    const re = new RegExp(codeRe.slice(1, -1));
-    const todos = [...CODIGOS_ERRO_PREVISTO, ...CODIGOS_ERRO_PROVEDOR];
-    for (const c of todos) {
-      expect(re.test(c), `${c} está em CODE_RE`).toBe(true);
-      expect(m5, c).toContain(`'${c}'`);
-    }
-    // Nenhum código além dos das duas listas é citado na consulta (o resto é "aplicação").
-    const citados = [...m5.replace(/--[^\n]*/g, "").matchAll(/'((?:limit|llm|rewrite)_[a-z]+)'/g)].map((m) => m[1]);
-    expect(new Set(citados)).toEqual(new Set(todos));
-    expect(doc).toContain("startsWith(\"limit_\")");
-  });
-
   it("o lint aceita error só em IS NULL ou IN/NOT IN com lista constante, nunca o valor", () => {
     const base = (cond: string) => `SELECT count(*) FILTER (WHERE ${cond}) AS n FROM ai_simple_turn_logs t`;
     expect(lintSql(base("t.error IN ('llm_error', 'llm_timeout')"))).toEqual([]);
@@ -1253,5 +1237,69 @@ describe("reconferência N2: declaração de versão por relógio ou digitação
     expect(r.confirmacao).toBeNull();
     expect(esperas).toEqual([]);
     expect(r.motivos.join(" ")).toContain("frontend em alarme");
+  });
+});
+
+describe("reconferência N3 e N4: listas de códigos de erro da IA, lista a lista", () => {
+  const turnError = readFileSync(join(fileURLToPath(new URL(".", import.meta.url)), "../../../src/services/ai-v2/turn-error.ts"), "utf8");
+  const m5 = CONSULTAS.find((c) => c.id === "M5")!.sql;
+
+  /** Códigos literais da lista `IN (...)` ou `NOT IN (...)` da coluna `alias` (cada coluna do SQL fica numa linha). */
+  function lista(sql: string, alias: string, negada: boolean): string[] {
+    const linha = sql.split("\n").filter((l) => !l.trim().startsWith("--")).find((l) => new RegExp(`AS ${alias}\\b`).test(l));
+    expect(linha, `coluna ${alias}`).toBeDefined();
+    const m = new RegExp(negada ? "NOT IN \\(([^)]*)\\)" : "(?<!NOT )IN \\(([^)]*)\\)").exec(linha!);
+    expect(m, `lista de ${alias}`).not.toBeNull();
+    return [...m![1].matchAll(/'([^']+)'/g)].map((x) => x[1]);
+  }
+  const ordenado = (xs: readonly string[]) => [...xs].sort();
+
+  it("a consulta M5 usa EXATAMENTE as listas de cada classe (previsto, provedor, ignorado) e exclui as três da aplicação", () => {
+    expect(ordenado(lista(m5, "erros_previstos", false))).toEqual(ordenado(CODIGOS_ERRO_PREVISTO));
+    expect(ordenado(lista(m5, "erros_provedor", false))).toEqual(ordenado(CODIGOS_ERRO_PROVEDOR));
+    expect(ordenado(lista(m5, "erros_ignorados", false))).toEqual(ordenado(CODIGOS_ERRO_IGNORADO));
+    expect(ordenado(lista(m5, "erros_aplicacao", true))).toEqual(ordenado([...CODIGOS_ERRO_PREVISTO, ...CODIGOS_ERRO_PROVEDOR, ...CODIGOS_ERRO_IGNORADO]));
+  });
+
+  it("a calibração gera as listas das mesmas constantes", () => {
+    expect(ordenado(lista(SQL_CALIBRACAO_M5, "erros_provedor", false))).toEqual(ordenado(CODIGOS_ERRO_PROVEDOR));
+    expect(ordenado(lista(SQL_CALIBRACAO_M5, "erros_aplicacao", true))).toEqual(ordenado([...CODIGOS_ERRO_PREVISTO, ...CODIGOS_ERRO_PROVEDOR, ...CODIGOS_ERRO_IGNORADO]));
+  });
+
+  it("as classes não se repetem entre si e todo código está na lista fechada de turn-error.ts (CODE_RE)", () => {
+    const todos = [...CODIGOS_ERRO_PREVISTO, ...CODIGOS_ERRO_PROVEDOR, ...CODIGOS_ERRO_IGNORADO];
+    expect(new Set(todos).size).toBe(todos.length);
+    const re = new RegExp(/const CODE_RE = (\/.*\/);/.exec(turnError)![1].slice(1, -1));
+    // Os engine_* saem de engineCode (sem passar por CODE_RE, que não aceita o dígito de engine_no_v2_agent): ver o teste de N4.
+    for (const c of [...CODIGOS_ERRO_PREVISTO, ...CODIGOS_ERRO_PROVEDOR]) expect(re.test(c), `${c} está em CODE_RE`).toBe(true);
+    expect(turnError).toContain('startsWith("limit_")');
+  });
+
+  it("N4: a classe 'ignorado' é a lista fixa que o motor trata como turno ignorado (engineCode menos engine_no_response)", () => {
+    const doMotor = [...turnError.matchAll(/return "(engine_[a-z0-9_]+)"/g)].map((m) => m[1]);
+    expect(doMotor.length).toBeGreaterThan(0);
+    expect(ordenado(CODIGOS_ERRO_IGNORADO)).toEqual(ordenado(doMotor));
+    expect(turnError).toContain('code.startsWith("engine_") && code !== "engine_no_response"');
+    for (const c of ["engine_ai_disabled", "engine_phone_not_allowed", "engine_agent_inactive"]) expect(CODIGOS_ERRO_IGNORADO).toContain(c);
+    expect(CODIGOS_ERRO_IGNORADO).not.toContain("engine_no_response");
+  });
+
+  it("classificarCodigoErro: previsto, provedor e ignorado ficam fora da aplicação; engine_no_response e valores fora da lista ficam nela", () => {
+    expect(classificarCodigoErro("limit_turns")).toBe("previsto");
+    expect(classificarCodigoErro("llm_error")).toBe("provedor");
+    expect(classificarCodigoErro("rewrite_timeout")).toBe("provedor");
+    expect(classificarCodigoErro("engine_ai_disabled")).toBe("ignorado");
+    expect(classificarCodigoErro("engine_phone_not_allowed")).toBe("ignorado");
+    expect(classificarCodigoErro("engine_agent_inactive")).toBe("ignorado");
+    for (const c of ["engine_no_response", "kb_error", "send_failed", "tool_error:knowledge_search", "turn_resumed", "valor_novo"]) expect(classificarCodigoErro(c), c).toBe("aplicacao");
+  });
+
+  it("N4: turnos ignorados (IA desligada, agente inativo) não geram alarme de aplicação nem de provedor, e aparecem no detalhe", async () => {
+    const b = new BancoFalso(70);
+    b.respostas.M5 = [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 100, pct_transf: 26, ...ERROS(0, 0, 0), erros_ignorados: 60, p95_ms: 9000, transf_conferencia: 0, turnos_semana_passada: 100, turnos_60: 200, turnos_semana_passada_60: 200, hora_brt: 10 }];
+    const r = await executar(opcoes(b));
+    expect(verificacao(r, "M5").estado).toBe("ok");
+    expect(r.alarmes_humanos).toEqual([]);
+    expect(verificacao(r, "M5").linhas[0].detalhes.erros_ignorados).toBe(60);
   });
 });
