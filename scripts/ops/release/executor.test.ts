@@ -10,7 +10,7 @@ import { ConexaoNaoELeituraError, ErroBanco, PsqlBanco, classificarErro, garanti
 import { SQL_CALIBRACAO_M3, SQL_CALIBRACAO_M5, calibracaoParaMarkdown, calibrar } from "./calibracao";
 import { carregarConsultas, lintSql } from "./consultas";
 import { UsoInvalidoError, executar, type OpcoesExecucao } from "./executor";
-import { fimDaObservacao } from "./politica";
+import { AVISO_MODO_ANTIGO, AVISO_SEM_VOLTAR_AUTOMATICO, fimDaObservacao } from "./politica";
 import { paraMarkdown } from "./relatorio";
 import { CODIGOS_ERRO_IGNORADO, CODIGOS_ERRO_PREVISTO, CODIGOS_ERRO_PROVEDOR, classificarCodigoErro, julgarErroIa, julgarFalhaEnvio } from "./regras";
 import { lintSinais, provedorDeArquivo, provedorDeCaminho, revisaoOpaca, type Fetcher } from "./servicos";
@@ -2255,5 +2255,102 @@ describe("quinta conferência: textos corrigidos", () => {
       const tudo = `${r.alarmes_destacados.join(" ")} ${r.motivos.join(" ")} ${paraMarkdown(r)} ${r.servicos.map((s) => s.detalhe).join(" ")}`;
       expect(tudo).not.toMatch(/derruba|deixa a API|API ruim|API não está saudável na mesma leitura/);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Sexta conferência (head 218f3a21): N1 (relógio do banco), N2 (observar por problema sempre com alarme em destaque) e o nit da saída de erro
+// ---------------------------------------------------------------------------
+type FalhaRelogio = "ok" | "erro" | "vazio" | "invalido" | "fuso";
+
+/** Faz a n-ésima leitura de `SELECT now()` falhar (a 1ª é a do início da execução; a 2ª, a da leitura dos serviços). */
+function relogioComFalhas(b: BancoFalso, falhas: FalhaRelogio[]): BancoFalso {
+  const consultar = b.consultar.bind(b);
+  let n = 0;
+  b.consultar = async (sql: string) => {
+    if (!/^-- id: M\d+/m.test(sql) && /SELECT now\(\)/.test(sql)) {
+      b.consultasFeitas.push(sql);
+      const f = falhas[n++] ?? "ok";
+      if (f === "erro") throw new ErroBanco("connection reset by peer", "outro");
+      if (f === "fuso") throw new ErroBanco('fuso da sessão é "America/Sao_Paulo", não UTC', "fuso");
+      if (f === "vazio") return [];
+      if (f === "invalido") return [{ agora: "ontem" }];
+      return [{ agora: AGORA_DB(b.minDepois) }];
+    }
+    return consultar(sql);
+  };
+  return b;
+}
+
+const ALARME_RELOGIO = "relógio do banco indisponível: conferir a conexão de leitura";
+const relogio = (r: Awaited<ReturnType<typeof executar>>) => r.servicos.filter((s) => s.servico === "relógio do banco");
+/** A máquina "está" 40 min depois da publicação (o relógio da máquina só entra como aproximação). */
+const MAQUINA_40 = () => new Date(AGORA_DB(40));
+
+describe("sexta conferência N1: relógio do banco indisponível nunca dá seguir nem cai em silêncio para o relógio da máquina", () => {
+  const combinacoes: Array<[string, FalhaRelogio[]]> = [
+    ["as duas leituras falham", ["erro", "erro"]],
+    ["só a primeira falha", ["erro", "ok"]],
+    ["só a segunda falha", ["ok", "erro"]],
+    ["a hora volta vazia", ["vazio", "vazio"]],
+    ["a hora volta ilegível", ["invalido", "invalido"]],
+  ];
+
+  it("controle: com as duas leituras do relógio boas, segue, sem alarme e sem aproximação", async () => {
+    const r = await executar(opcoes(relogioComFalhas(new BancoFalso(40), []), { agora: MAQUINA_40 }));
+    expect(r.veredito).toBe("seguir");
+    expect(r.alarmes_destacados).toEqual([]);
+    expect(r.decorrido_aproximado).toBe(false);
+    expect(relogio(r)).toEqual([]);
+  });
+
+  it("qualquer falha na leitura do relógio, em cada uma das chamadas e em todos os modos: observar, alarme em destaque, item não verificável, nunca seguir", async () => {
+    for (const modo of ["linha-de-base", "pos-30min", "pos-24h", "pos-rollback"] as const) {
+      for (const [nome, falhas] of combinacoes) {
+        const r = await executar(opcoes(relogioComFalhas(new BancoFalso(40), falhas), { modo, publicadoEm: modo === "linha-de-base" ? null : PUBLICADO, agora: MAQUINA_40 }));
+        const rotulo = `${modo}: ${nome}`;
+        expect(r.veredito, rotulo).toBe("observar");
+        expect(r.alarmes_destacados, rotulo).toContain(ALARME_RELOGIO);
+        expect(r.motivos.join(" "), rotulo).toContain(`ALARME: ${ALARME_RELOGIO}`);
+        expect(paraMarkdown(r), rotulo).toContain(`**ALARME: ${ALARME_RELOGIO}**`);
+        const itens = relogio(r);
+        expect(itens.length, rotulo).toBe(falhas.filter((f) => f !== "ok").length);
+        for (const i of itens) expect(i, rotulo).toMatchObject({ estado: "nao_verificavel", falhaDeLeitura: true, alarmeDestacado: ALARME_RELOGIO });
+      }
+    }
+  });
+
+  it("falha na primeira leitura: sem hora do banco no relatório e o tempo decorrido sai como APROXIMAÇÃO pelo relógio da máquina (nunca em silêncio)", async () => {
+    for (const falhas of [["erro", "ok"], ["erro", "erro"]] as FalhaRelogio[][]) {
+      const r = await executar(opcoes(relogioComFalhas(new BancoFalso(40), falhas), { agora: MAQUINA_40 }));
+      expect(r.momento_db).toBeNull();
+      expect(r.decorrido_aproximado).toBe(true);
+      expect(r.decorrido_min).toBe(40);
+      expect(paraMarkdown(r)).toContain("aproximação pelo relógio da máquina");
+      expect(r.motivos.join(" ")).toContain("APROXIMADO pelo relógio da máquina");
+    }
+    const so2 = await executar(opcoes(relogioComFalhas(new BancoFalso(40), ["ok", "erro"]), { agora: MAQUINA_40 }));
+    expect(so2.momento_db).not.toBeNull();
+    expect(so2.decorrido_aproximado).toBe(false);
+  });
+
+  it("falha só na segunda leitura: o boot declarado não prova nada (sem relógio do banco não há como conferir a data) e vira alarme nomeando o serviço", async () => {
+    const comBoot = provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log", saude: "ok", bootEm: "2026-12-15T10:05:00Z" }]))));
+    const ok = await executar(opcoes(relogioComFalhas(new BancoFalso(40), []), { agora: MAQUINA_40, provedorVersao: comBoot }));
+    expect(ok.veredito).toBe("seguir");
+    const r = await executar(opcoes(relogioComFalhas(new BancoFalso(40), ["ok", "erro"]), { agora: MAQUINA_40, provedorVersao: comBoot }));
+    expect(r.veredito).toBe("observar");
+    expect(r.alarmes_destacados.join(" ")).toContain("relógio do banco indisponível: não dá para conferir se a data está no futuro");
+    expect(r.alarmes_destacados.join(" ")).toContain('"worker-campaigns"');
+  });
+
+  it("falha por fuso não conferido: o alarme do relógio continua e o do fuso é somado (nunca seguir)", async () => {
+    const r = await executar(opcoes(relogioComFalhas(new BancoFalso(40), ["fuso", "fuso"]), { agora: MAQUINA_40 }));
+    expect(r.veredito).toBe("observar");
+    expect(r.alarmes_destacados.some((a) => a.includes(ALARME_RELOGIO) && a.includes("fuso UTC da sessão do banco não fixado ou não conferido"))).toBe(true);
+  });
+
+  it("relógio da máquina atrasado em relação à publicação, com o relógio do banco fora: recusa com mensagem clara em vez de relatório com tempo inventado", async () => {
+    await expect(executar(opcoes(relogioComFalhas(new BancoFalso(40), ["erro", "erro"]), { agora: () => new Date(PUBLICADO.getTime() - 60_000) }))).rejects.toThrow(/relógio do banco indisponível/);
   });
 });

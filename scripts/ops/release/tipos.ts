@@ -167,6 +167,11 @@ export interface RelatorioJson {
   momento_db: string | null;
   publicado_em: string | null;
   decorrido_min: number | null;
+  /**
+   * true quando o relógio do banco não pôde ser lido e `decorrido_min` foi calculado pelo relógio da MÁQUINA (aproximação, sempre
+   * acompanhada de alarme em destaque e de veredito "observar").
+   */
+  decorrido_aproximado: boolean;
   sha_esperado: string;
   sha_frontend_esperado: string | null;
   verificacoes: Verificacao[];

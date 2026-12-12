@@ -49,7 +49,7 @@ export function paraMarkdown(r: RelatorioJson): string {
   const L: string[] = [];
   L.push(`# Verificação da publicação: ${MODO[r.modo]}`, "");
   L.push(`- Gerado em: ${r.gerado_em} (relógio do banco: ${r.momento_db ?? "indisponível"})`);
-  L.push(`- Publicação (ou rollback) em: ${r.publicado_em ?? "não se aplica"}${r.decorrido_min !== null ? `, decorridos ${r.decorrido_min} min` : ""}`);
+  L.push(`- Publicação (ou rollback) em: ${r.publicado_em ?? "não se aplica"}${r.decorrido_min !== null ? `, decorridos ${r.decorrido_min} min${r.decorrido_aproximado ? " (aproximação pelo relógio da máquina: relógio do banco indisponível)" : ""}` : ""}`);
   L.push(`- SHA esperado do backend: ${r.sha_esperado}. SHA esperado do frontend: ${r.sha_frontend_esperado ?? "não informado"}`);
   L.push("", `## Veredito: ${r.veredito.toUpperCase()}`, "");
   L.push(`> **${r.politica.aviso_voltar}**`, "");

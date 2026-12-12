@@ -7,6 +7,9 @@ import {
   TOLERANCIA_BOOT_MIN_PADRAO,
   URL_API_PADRAO,
   URL_FRONTEND_PADRAO,
+  itemRelogioIndisponivel,
+  lerRelogioDoBanco,
+  SERVICO_RELOGIO,
   limiteDeBoot,
   lintSinais,
   aplicarDeclaracoesDeSaude,
@@ -95,21 +98,21 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
   if (violacoes.length) throw new UsoInvalidoError(`consultas fora das regras de privacidade/leitura:\n- ${violacoes.join("\n- ")}`);
 
   // 2. Relógio do banco, para o tempo decorrido.
-  let momentoDb: Date | null = null;
-  try {
-    const [r] = await o.banco.consultar("SELECT now() AS agora");
-    momentoDb = r?.agora ? new Date(String(r.agora)) : null;
-  } catch {
-    momentoDb = null;
-  }
-  const referencia = momentoDb ?? agora();
+  // Falha na leitura NÃO cai em silêncio para o relógio da máquina: vira item "não verificável" com alarme em destaque (observar), e o
+  // tempo decorrido sai marcado como aproximação.
+  const leituraRelogio = await lerRelogioDoBanco(o.banco);
+  const momentoDb: Date | null = leituraRelogio.ok ? leituraRelogio.data : null;
+  const decorridoAproximado = !leituraRelogio.ok && o.publicadoEm !== null;
+  const referencia = leituraRelogio.ok ? leituraRelogio.data : agora();
   const toleranciaBootMin = o.toleranciaBootMin ?? TOLERANCIA_BOOT_MIN_PADRAO;
   if (!Number.isFinite(toleranciaBootMin) || toleranciaBootMin < 0 || toleranciaBootMin > 1440) throw new UsoInvalidoError("a tolerância do boot deve ficar entre 0 e 1440 minutos");
   const margemRelogioMin = o.margemRelogioMin ?? MARGEM_RELOGIO_MIN_PADRAO;
   if (!Number.isFinite(margemRelogioMin) || margemRelogioMin < 0 || margemRelogioMin > 60) throw new UsoInvalidoError("a margem do relógio deve ficar entre 0 e 60 minutos");
   if (o.inicioPublicacao && o.publicadoEm && o.inicioPublicacao.getTime() > o.publicadoEm.getTime()) throw new UsoInvalidoError("o início da publicação não pode ser depois do momento da publicação");
   const decorridoMin = o.publicadoEm ? (referencia.getTime() - o.publicadoEm.getTime()) / 60000 : null;
-  if (decorridoMin !== null && decorridoMin < 0) throw new UsoInvalidoError("o momento da publicação está no futuro");
+  if (decorridoMin !== null && decorridoMin < 0) {
+    throw new UsoInvalidoError(decorridoAproximado ? "o momento da publicação está no futuro pelo relógio da máquina (o relógio do banco está indisponível: relógio do banco indisponível, conferir a conexão de leitura)" : "o momento da publicação está no futuro");
+  }
 
   const baseline = indexarBaseline(o.baseline);
   const janelasEfetivas = o.janelas ?? {};
@@ -199,6 +202,7 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
 
   // 5. Serviços: HTTP, workers, versões (uma leitura só: não há mais nenhum caminho automático de "voltar" que exija confirmação).
   const servicos = await lerServicos(o);
+  if (!leituraRelogio.ok) servicos.push(itemRelogioIndisponivel("início da leitura", leituraRelogio, "o tempo decorrido desde a publicação foi APROXIMADO pelo relógio da máquina (não é o relógio do banco)"));
 
   // 6. Alarmes para decisão humana, pendências manuais e veredito.
   const modoMetricas = o.modoMetricas ?? "observacao";
@@ -214,6 +218,7 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
   }));
   const pendencias = pendenciasManuais(o.modo, servicos, o.alvoMantem407);
   const { veredito, motivos } = decidir(o.modo, verificacoes, gatilhos, servicos, { modoMetricas });
+  if (decorridoAproximado) motivos.push(`Tempo decorrido (${Math.round((decorridoMin ?? 0) * 10) / 10} min) APROXIMADO pelo relógio da máquina, porque o relógio do banco não pôde ser lido: janelas e gatilhos que dependem dele valem só como estimativa`);
 
   return {
     versao_schema: 2,
@@ -222,6 +227,7 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
     momento_db: momentoDb ? momentoDb.toISOString() : null,
     publicado_em: o.publicadoEm ? o.publicadoEm.toISOString() : null,
     decorrido_min: decorridoMin === null ? null : Math.round(decorridoMin * 10) / 10,
+    decorrido_aproximado: decorridoAproximado,
     sha_esperado: o.sha,
     sha_frontend_esperado: o.shaFrontend,
     verificacoes,
@@ -241,14 +247,8 @@ async function lerServicos(o: OpcoesExecucao): Promise<ItemServico[]> {
   const servicos: ItemServico[] = [];
   const toleranciaMin = o.toleranciaBootMin ?? TOLERANCIA_BOOT_MIN_PADRAO;
   const limiteBoot = limiteDeBoot(o.publicadoEm, o.inicioPublicacao ?? null, toleranciaMin);
-  let agoraBanco: Date | null = null;
-  try {
-    const [r] = await o.banco.consultar("SELECT now() AS agora");
-    const d = r?.agora ? new Date(String(r.agora)) : null;
-    agoraBanco = d && !Number.isNaN(d.getTime()) ? d : null;
-  } catch {
-    agoraBanco = null;
-  }
+  const leituraRelogio = await lerRelogioDoBanco(o.banco);
+  const agoraBanco: Date | null = leituraRelogio.ok ? leituraRelogio.data : null;
   const ctxData = { agoraBanco, margemMin: o.margemRelogioMin ?? MARGEM_RELOGIO_MIN_PADRAO };
   const segundosDesdeLimite = limiteBoot && agoraBanco ? (agoraBanco.getTime() - limiteBoot.getTime()) / 1000 : null;
   const workers = await verificarWorkers(o.banco, { segundosDesdeLimite });
@@ -257,6 +257,9 @@ async function lerServicos(o: OpcoesExecucao): Promise<ItemServico[]> {
   servicos.push(...(await verificarVersoes(o.provedorVersao, o.sha, limiteBoot, ctxData)));
   const ciclosNaLinhaDeBase = new Set((o.baseline?.servicos ?? []).filter((b) => b.cicloDeclarado).map((b) => b.servico));
   await aplicarDeclaracoesDeSaude(servicos, o.provedorVersao, limiteBoot, ctxData, ciclosNaLinhaDeBase);
+  // Sem o relógio do banco desta leitura, nenhuma data de evidência é conferida e a fila da Meta fica sem o limite da publicação:
+  // falha de leitura, nunca "seguir" (e nunca o relógio da máquina no lugar, em silêncio).
+  if (!leituraRelogio.ok) servicos.push(itemRelogioIndisponivel("leitura dos serviços", leituraRelogio, "sem ele as datas de evidência (boot declarado) não são conferidas e a fila da Meta fica sem o limite da publicação; o relógio da máquina NÃO foi usado no lugar"));
   if (o.modo === "linha-de-base") for (const s of servicos) delete s.bloqueiaSeguir;
   return servicos;
 }
@@ -322,7 +325,7 @@ export function decidir(
 
 function pendenciasManuais(modo: Modo, servicos: ItemServico[], alvoMantem407?: boolean): string[] {
   const p: string[] = [];
-  const semSaude = servicos.filter((s) => !s.verificacao.startsWith("versão") && s.estado === "nao_verificavel");
+  const semSaude = servicos.filter((s) => !s.verificacao.startsWith("versão") && s.estado === "nao_verificavel" && s.servico !== SERVICO_RELOGIO);
   if (modo !== "linha-de-base" && semSaude.length) {
     p.push(`Saúde sem medição automática de ${semSaude.length} serviço(s): ${semSaude.map((s) => s.servico).join(", ")}. Conferir no painel/log que cada um está de pé depois do boot (sem reinício em loop) e declarar \`"saude": "ok"\` com \`"bootEm"\` no arquivo de declarações. Sem a declaração o veredito não passa de OBSERVAR.`);
   }

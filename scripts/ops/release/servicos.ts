@@ -60,6 +60,44 @@ export const ALARME_META_SEM_ORG =
  */
 export const ALARME_FUSO_NAO_CONFERIDO = "fuso UTC da sessão do banco não fixado ou não conferido (SHOW timezone): as leituras que dependem de data estão NÃO VERIFICÁVEIS; conferir a conexão crm_leitura antes de confiar neste relatório";
 
+/**
+ * Alarme destacado: a leitura do relógio do banco (`SELECT now()`) falhou. Sem ele nenhuma data de evidência (boot declarado) pode ser
+ * conferida contra o futuro, o limite da publicação não chega à fila da Meta e o tempo decorrido só existe como aproximação. A ferramenta
+ * NUNCA troca o relógio do banco pelo da máquina em silêncio: o veredito não passa de "observar".
+ */
+export const ALARME_RELOGIO_BANCO = "relógio do banco indisponível: conferir a conexão de leitura";
+
+/** Nome do item de serviço que carrega a falha de leitura do relógio do banco (aparece na tabela de serviços do relatório). */
+export const SERVICO_RELOGIO = "relógio do banco";
+
+export type LeituraRelogio = { ok: true; data: Date } | { ok: false; motivo: string; fuso: boolean };
+
+/** Lê o relógio do BANCO. Falha de conexão, resposta vazia ou hora ilegível são falhas de leitura (nunca um relógio inventado). */
+export async function lerRelogioDoBanco(banco: Banco): Promise<LeituraRelogio> {
+  try {
+    const [r] = await banco.consultar("SELECT now() AS agora");
+    const bruto = r?.agora;
+    if (bruto === null || bruto === undefined || String(bruto).trim() === "") return { ok: false, motivo: "o banco não devolveu a hora", fuso: false };
+    const d = new Date(String(bruto));
+    return Number.isNaN(d.getTime()) ? { ok: false, motivo: "o banco devolveu uma hora ilegível", fuso: false } : { ok: true, data: d };
+  } catch (e) {
+    return { ok: false, motivo: String((e as Error).message).slice(0, 200), fuso: e instanceof ErroBanco && e.tipo === "fuso" };
+  }
+}
+
+/** Item "não verificável" (falha de leitura: nunca "seguir") para uma leitura do relógio do banco que falhou. */
+export function itemRelogioIndisponivel(etapa: string, falha: { motivo: string; fuso: boolean }, consequencia: string): ItemServico {
+  return {
+    servico: SERVICO_RELOGIO,
+    verificacao: `SELECT now() (${etapa})`,
+    estado: "nao_verificavel",
+    dominio: "saude",
+    falhaDeLeitura: true,
+    alarmeDestacado: falha.fuso ? juntarAlarmes(ALARME_RELOGIO_BANCO, ALARME_FUSO_NAO_CONFERIDO) : ALARME_RELOGIO_BANCO,
+    detalhe: `falha de monitoramento: ${falha.motivo}; ${consequencia}`,
+  };
+}
+
 /** Mesmo cálculo de `opaqueRevision` do frontend (scripts/generate-app-revision.mjs). */
 export function revisaoOpaca(sha: string): string {
   return createHash("sha256").update(`app-revision:${sha}`).digest("hex").slice(0, 12);
