@@ -2086,3 +2086,128 @@ describe("quinta conferência: fuso UTC fixado e conferido na transação de lei
     expect(r.veredito).toBe("observar");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Quinta conferência, item 6: o arquivo de declarações também pode estar errado como um todo. Serviço obrigatório ausente (com arquivo),
+// chave desconhecida e valor de saúde desconhecido saem como alarme em destaque. Sem arquivo nenhum continua pendência rotineira.
+// ---------------------------------------------------------------------------
+describe("quinta conferência: alarmes em destaque do arquivo de declarações", () => {
+  const entrada = (extra: Record<string, unknown> = {}) => ({ sha: SHA, fonte: "log", saude: "ok", bootEm: "2026-12-15T10:05:00Z", ...extra });
+  const completo = () => Object.fromEntries(TODOS.map((s) => [s, entrada()]));
+  const rodar = (arquivo: Record<string, unknown> | null) => executar(opcoes(new BancoFalso(40), { provedorVersao: arquivo ? provedorDeArquivo(JSON.stringify(arquivo)) : null }));
+  const alarmes = (r: Awaited<ReturnType<typeof executar>>) => r.alarmes_destacados.join(" || ");
+
+  it("controle: o arquivo completo e correto segue, sem nenhum desses alarmes", async () => {
+    const r = await rodar(completo());
+    expect(r.veredito).toBe("seguir");
+    expect(r.alarmes_destacados).toEqual([]);
+    expect(r.servicos.some((s) => s.servico === "arquivo-de-declaracoes")).toBe(false);
+  });
+
+  it("sem arquivo nenhum (ou arquivo vazio): pendência rotineira, sem alarme em destaque de ausência", async () => {
+    for (const arquivo of [null, {}]) {
+      const r = await rodar(arquivo);
+      expect(r.veredito).toBe("observar");
+      expect(alarmes(r)).not.toContain("AUSENTE");
+      expect(r.pendencias_manuais.join(" ")).toContain("Sem prova de versão de 11 serviço(s)");
+    }
+  });
+
+  it("arquivo que declara só alguns serviços (o exemplo do runbook: os dois de reinício manual): os outros 9 saem como AUSENTES, num alarme só", async () => {
+    const r = await rodar({ "worker-campaigns": entrada(), "worker-distribution": entrada() });
+    expect(r.veredito).toBe("observar");
+    const a = r.alarmes_destacados.filter((x) => x.includes("AUSENTE(S)"));
+    expect(a).toHaveLength(1);
+    for (const s of TODOS.filter((x) => !["worker-campaigns", "worker-distribution"].includes(x))) expect(a[0], s).toContain(s);
+    expect(a[0]).not.toContain("worker-campaigns,");
+    expect(a[0]).toContain("que declara outros serviços");
+    expect(paraMarkdown(r)).toContain("**ALARME: serviço(s) obrigatório(s) AUSENTE(S) do arquivo de declarações");
+  });
+
+  it("um serviço removido do arquivo completo, um de cada vez: alarme em destaque nomeando só ele; nunca seguir, nunca voltar", async () => {
+    for (const falta of TODOS) {
+      const arquivo = completo();
+      delete (arquivo as Record<string, unknown>)[falta];
+      const r = await rodar(arquivo);
+      expect(r.veredito, falta).toBe("observar");
+      const a = r.alarmes_destacados.find((x) => x.includes("AUSENTE(S)"))!;
+      expect(a, falta).toContain(`declarações, que declara outros serviços: ${falta};`);
+      expect(r.servicos.find((s) => s.servico === falta && s.verificacao.startsWith("versão"))!.alarmeDestacado, falta).toBe(a);
+    }
+  });
+
+  it("provedor sem inspeção (função simples): a ausência também é achada pelo que ele devolve", async () => {
+    const simples = async (s: string) => (["api", "worker-etl"].includes(s) ? { sha: SHA, fonte: "teste" } : null);
+    const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: simples }));
+    expect(alarmes(r)).toContain("AUSENTE(S)");
+    expect(alarmes(r)).toContain("crm-mcp");
+    expect(r.veredito).toBe("observar");
+  });
+
+  it("chave de serviço desconhecida (nome digitado errado): alarme em destaque, item próprio em ALARME, e o serviço certo fica ausente", async () => {
+    const arquivo = completo() as Record<string, unknown>;
+    arquivo["worker-campaings"] = arquivo["worker-campaigns"];
+    delete arquivo["worker-campaigns"];
+    const r = await rodar(arquivo);
+    expect(r.veredito).toBe("observar");
+    expect(alarmes(r)).toContain('chave de serviço DESCONHECIDA no arquivo de declarações (1): "worker-campaings"');
+    expect(alarmes(r)).toContain("AUSENTE(S)");
+    expect(alarmes(r)).toContain("worker-campaigns;");
+    expect(r.servicos.find((s) => s.servico === "arquivo-de-declaracoes")).toMatchObject({ estado: "alarme" });
+    expect(r.motivos.join(" ")).toContain("ALARME: chave de serviço DESCONHECIDA");
+  });
+
+  it("chave 'frontend' é conhecida (a ferramenta a lê para ciclo de quedas); qualquer outra, como 'redis' ou 'api2', é desconhecida", async () => {
+    const com = (chave: string) => ({ ...completo(), [chave]: entrada() });
+    expect(alarmes(await rodar(com("frontend")))).not.toContain("DESCONHECIDA");
+    const r = await rodar({ ...com("redis"), api2: entrada() });
+    expect(alarmes(r)).toContain("(2): \"redis\", \"api2\"");
+    expect(r.veredito).toBe("observar");
+  });
+
+  it("valor de saúde desconhecido ('OK', 'ciclo-de-quedas', número, nulo, vazio): alarme em destaque nomeando o serviço; ignorado (não vira ok nem ciclo)", async () => {
+    for (const valor of ["OK", "ciclo-de-quedas", "ciclo de quedas", "caido", 1, null, ""]) {
+      const r = await rodar({ ...completo(), "worker-etl": entrada({ saude: valor }) });
+      const rotulo = JSON.stringify(valor);
+      expect(r.veredito, rotulo).toBe("observar");
+      expect(alarmes(r), rotulo).toContain('valor de saúde DESCONHECIDO no arquivo de declarações (1): "worker-etl": ');
+      expect(alarmes(r), rotulo).toContain('só "ok" e "ciclo_de_quedas" são reconhecidos');
+      expect(r.servicos.find((s) => s.servico === "arquivo-de-declaracoes"), rotulo).toMatchObject({ estado: "alarme" });
+      // Ignorado: o ciclo de quedas digitado errado NÃO vira o alarme de ciclo, e uma saúde 'ok' errada não libera serviço sem medição.
+      expect(alarmes(r), rotulo).not.toContain("ciclo de quedas DECLARADO");
+    }
+    // Serviço sem medição possível com saúde inválida continua sem prova de saúde (não vira ok).
+    const sem = await rodar({ ...completo(), "api-public": entrada({ saude: "OK" }) });
+    expect(sem.servicos.find((s) => s.servico === "api-public")!.estado).toBe("nao_verificavel");
+  });
+
+  it("valor muito longo na chave ou na saúde é cortado no relatório", async () => {
+    const longo = "x".repeat(500);
+    const r = await rodar({ ...completo(), [longo]: entrada({ saude: longo }) });
+    const a = alarmes(r);
+    expect(a).toContain("DESCONHECIDA");
+    expect(a).not.toContain(longo);
+    expect(a.length).toBeLessThan(2000);
+  });
+
+  it("varredura: nenhum defeito do arquivo dá voltar nem seguir, com a API, as métricas e o frontend saudáveis", async () => {
+    const defeitos: Array<Record<string, unknown>> = [
+      {},
+      { "worker-etl": entrada({ saude: "OK" }) },
+      { redis: entrada() },
+      { api: entrada({ saude: "ciclo-de-quedas" }), "api-public": entrada({ saude: 3 }) },
+      { frontend: entrada({ saude: "ciclo_de_quedas" }) },
+    ];
+    for (const [i, extra] of defeitos.entries()) {
+      for (const falta of [null, "worker-campaigns", "api", "crm-mcp"]) {
+        const arquivo = { ...completo(), ...extra } as Record<string, unknown>;
+        if (falta) delete arquivo[falta];
+        const r = await rodar(arquivo);
+        const rotulo = JSON.stringify([i, falta]);
+        expect(r.veredito, rotulo).not.toBe("voltar");
+        if (i > 0 || falta) expect(r.veredito, rotulo).not.toBe("seguir");
+        else expect(r.veredito, rotulo).toBe("seguir");
+      }
+    }
+  });
+});

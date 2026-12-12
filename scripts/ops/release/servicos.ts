@@ -464,29 +464,71 @@ export interface DeclaracaoVersao {
    * "ciclo_de_quedas" = o log mostra reinícios em loop: ALARME EM DESTAQUE para pessoa, nunca "voltar" (declaração não é prova medida).
    */
   saude?: "ok" | "ciclo_de_quedas";
+  /** Valor de `saude` que NÃO é nenhum dos dois acima (digitação, caixa, outro idioma): ignorado, mas vira alarme em destaque. */
+  saudeDesconhecida?: string;
 }
+
+/** O que o arquivo de declarações traz além do que cada serviço devolve: as chaves (para achar chave desconhecida) e as saúdes inválidas. */
+export interface InspecaoDeclaracoes {
+  chaves: string[];
+  saudesDesconhecidas: Array<{ servico: string; valor: string }>;
+}
+
+/**
+ * Chaves que a ferramenta lê no arquivo: os 11 serviços do backend e "frontend" (aceito para declarar ciclo de quedas). Qualquer outra
+ * chave é DESCONHECIDA: a declaração não é lida, e o mais provável é um nome digitado errado (que deixaria o serviço sem declaração).
+ */
+export const CHAVES_CONHECIDAS_DECLARACAO: readonly string[] = [...SERVICOS_DO_BACKEND, "frontend"];
 
 /**
  * Ponto de extensão: a frente de integridade das publicações vai declarar a versão de cada serviço
  * (por exemplo, um endpoint ou uma linha em tabela). Quando existir, implemente um ProvedorVersao
  * que devolva a declaração e passe-o ao executor. Hoje o único provedor embutido lê um arquivo JSON
  * conferido à mão (--declaracoes-versao): { "worker-campaigns": { "sha": "...", "fonte": "log de boot" } }.
+ * `inspecionar` é opcional: só o provedor de arquivo o tem (chaves do arquivo e saúdes inválidas).
  */
-export type ProvedorVersao = (servico: string) => Promise<DeclaracaoVersao | null>;
+export type ProvedorVersao = ((servico: string) => Promise<DeclaracaoVersao | null>) & { inspecionar?: () => Promise<InspecaoDeclaracoes> };
 
-type DeclaracaoBruta = string | { sha: string; fonte?: string; bootEm?: string; saude?: string };
+type DeclaracaoBruta = string | { sha: string; fonte?: string; bootEm?: string; saude?: unknown };
+
+const SAUDES_VALIDAS = ["ok", "ciclo_de_quedas"];
 
 function declaracaoDe(bruto: Record<string, DeclaracaoBruta>, servico: string): DeclaracaoVersao | null {
   const v = bruto[servico];
   if (!v) return null;
   if (typeof v === "string") return { sha: v, fonte: "arquivo de declaração" };
-  return { sha: v.sha, fonte: v.fonte || "arquivo de declaração", ...(v.bootEm ? { bootEm: v.bootEm } : {}), ...(v.saude === "ok" || v.saude === "ciclo_de_quedas" ? { saude: v.saude } : {}) };
+  const saudeValida = typeof v.saude === "string" && SAUDES_VALIDAS.includes(v.saude);
+  return {
+    sha: v.sha,
+    fonte: v.fonte || "arquivo de declaração",
+    ...(v.bootEm ? { bootEm: v.bootEm } : {}),
+    ...(saudeValida ? { saude: v.saude as "ok" | "ciclo_de_quedas" } : {}),
+    ...(v.saude !== undefined && !saudeValida ? { saudeDesconhecida: recorte(v.saude) } : {}),
+  };
+}
+
+/** Valor digitado no arquivo, em texto curto (nunca despeja um conteúdo grande no relatório). */
+function recorte(v: unknown): string {
+  const t = typeof v === "string" ? v : JSON.stringify(v) ?? String(v);
+  return t.length > 40 ? `${t.slice(0, 40)}...` : t;
+}
+
+function inspecaoDe(bruto: Record<string, DeclaracaoBruta>): InspecaoDeclaracoes {
+  const chaves = Object.keys(bruto);
+  return {
+    chaves,
+    saudesDesconhecidas: chaves.flatMap((servico) => {
+      const v = bruto[servico];
+      if (!v || typeof v === "string" || v.saude === undefined) return [];
+      return typeof v.saude === "string" && SAUDES_VALIDAS.includes(v.saude) ? [] : [{ servico: recorte(servico), valor: recorte(v.saude) }];
+    }),
+  };
 }
 
 /** Provedor de um conteúdo JSON já lido (testes e uso pontual). A releitura devolve sempre os mesmos dados. */
 export function provedorDeArquivo(conteudo: string): ProvedorVersao {
   const bruto = JSON.parse(conteudo) as Record<string, DeclaracaoBruta>;
-  return async (servico) => declaracaoDe(bruto, servico);
+  return Object.assign(async (servico: string) => declaracaoDe(bruto, servico), { inspecionar: async () => inspecaoDe(bruto) });
 }
 
 /**
@@ -495,7 +537,8 @@ export function provedorDeArquivo(conteudo: string): ProvedorVersao {
  */
 export function provedorDeCaminho(caminho: string, ler: (c: string) => string = (c) => readFileSync(c, "utf8")): ProvedorVersao {
   provedorDeArquivo(ler(caminho)); // falha cedo se o arquivo não for JSON
-  return async (servico) => declaracaoDe(JSON.parse(ler(caminho)) as Record<string, DeclaracaoBruta>, servico);
+  const bruto = () => JSON.parse(ler(caminho)) as Record<string, DeclaracaoBruta>;
+  return Object.assign(async (servico: string) => declaracaoDe(bruto(), servico), { inspecionar: async () => inspecaoDe(bruto()) });
 }
 
 /** Tolerância padrão (PROPOSTO) entre o boot declarado e o INÍCIO da publicação: boot até 10 min antes ainda vale. */
@@ -600,6 +643,26 @@ export function alarmeShaDiferente(servico: string, declarado: string, esperado:
 }
 
 /**
+ * Alarme em destaque: o arquivo de declarações EXISTE e declara outros serviços, mas não declara estes. Sem arquivo nenhum é pendência
+ * rotineira (nenhum alarme); com arquivo, a ausência é suspeita (linha apagada, nome digitado errado, arquivo de outra publicação).
+ */
+export function alarmeServicoAusente(ausentes: string[]): string {
+  return `serviço(s) obrigatório(s) AUSENTE(S) do arquivo de declarações, que declara outros serviços: ${ausentes.join(", ")}; sem declaração não há prova de versão destes serviços e pode ser linha apagada, nome digitado errado ou arquivo de outra publicação (a decisão é de uma pessoa; conferir o GIT_SHA do log de boot e completar o arquivo)`;
+}
+
+/** Alarme em destaque: chave de serviço que a ferramenta não conhece no arquivo de declarações (a declaração não é lida). */
+export function alarmeChaveDesconhecida(chaves: string[]): string {
+  const mostradas = chaves.slice(0, 10).map((c) => `"${c.length > 40 ? `${c.slice(0, 40)}...` : c}"`).join(", ");
+  return `chave de serviço DESCONHECIDA no arquivo de declarações (${chaves.length}): ${mostradas}${chaves.length > 10 ? ", ..." : ""}; a declaração não é lida (provável nome digitado errado); chaves conhecidas: ${CHAVES_CONHECIDAS_DECLARACAO.join(", ")}`;
+}
+
+/** Alarme em destaque: `saude` com valor que não é "ok" nem "ciclo_de_quedas" (digitação, caixa): ignorado, o serviço fica sem declaração de saúde. */
+export function alarmeSaudeDesconhecida(itens: Array<{ servico: string; valor: string }>): string {
+  const mostradas = itens.slice(0, 10).map((i) => `"${i.servico}": ${i.valor}`).join(", ");
+  return `valor de saúde DESCONHECIDO no arquivo de declarações (${itens.length}): ${mostradas}${itens.length > 10 ? ", ..." : ""}; só "ok" e "ciclo_de_quedas" são reconhecidos, o valor é ignorado e o serviço continua sem declaração de saúde (um "ciclo_de_quedas" digitado errado esconderia o alarme de ciclo de quedas)`;
+}
+
+/**
  * Versão declarada por serviço. NENHUMA declaração produz "voltar": SHA diferente, com ou sem data, é alarme em destaque (observar), e
  * declaração sem prova de reinício depois da publicação é "não verificável" com alarme em destaque. A prova medida de versão virá do
  * registro de sinal de vida da frente #423 (previsto, não implementado aqui). Serviço SEM declaração é pendência rotineira.
@@ -608,9 +671,19 @@ export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsper
   const itens: ItemServico[] = [];
   const esperado = shaEsperado.trim().toLowerCase();
   const esperadoValido = SHA_DECLARADO_VALIDO.test(esperado);
+  // Pré-passada: o que o ARQUIVO diz como um todo (serviço ausente, chave desconhecida, saúde inválida). Sem arquivo (provedor nulo), nada disto
+  // existe: continua pendência rotineira.
+  const decs = new Map<string, DeclaracaoVersao | null>();
+  for (const s of SERVICOS_DO_BACKEND) decs.set(s, provedor ? await provedor(s) : null);
+  const insp = provedor?.inspecionar ? await provedor.inspecionar() : null;
+  const arquivoDeclara = provedor !== null && ((insp?.chaves.length ?? 0) > 0 || [...decs.values()].some(Boolean));
+  const ausentes = SERVICOS_DO_BACKEND.filter((s) => !decs.get(s));
+  const alarmeAusentes = arquivoDeclara && ausentes.length ? alarmeServicoAusente(ausentes) : undefined;
+  const chavesDesconhecidas = (insp?.chaves ?? []).filter((c) => !CHAVES_CONHECIDAS_DECLARACAO.includes(c));
+  const saudesDesconhecidas = insp ? insp.saudesDesconhecidas : SERVICOS_DO_BACKEND.flatMap((s) => (decs.get(s)?.saudeDesconhecida !== undefined ? [{ servico: s, valor: decs.get(s)!.saudeDesconhecida! }] : []));
   for (const s of SERVICOS_DO_BACKEND) {
     const manual = SERVICOS_REINICIO_MANUAL.includes(s);
-    const dec = provedor ? await provedor(s) : null;
+    const dec = decs.get(s) ?? null;
     if (!dec) {
       itens.push({
         servico: s,
@@ -618,6 +691,7 @@ export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsper
         estado: "nao_verificavel",
         dominio: "versao",
         bloqueiaSeguir: true,
+        ...(alarmeAusentes ? { alarmeDestacado: alarmeAusentes } : {}),
         detalhe: manual
           ? "sem declaração; reinício manual, a versão só se prova pelo log de boot (GIT_SHA) ou por declaração"
           : "sem declaração; o aceite do webhook (HTTP 200) não prova que o contêiner novo subiu: declarar o GIT_SHA do log de boot",
@@ -670,6 +744,11 @@ export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsper
       alarmeDestacado: alarmeSha,
       detalhe: bootValido ? `declarou ${declarado.slice(0, 8)}, esperado ${esperado.slice(0, 8)}, boot ${dec.bootEm} (fonte: ${dec.fonte}); prova declarada por pessoa, não medida: alarme para uma pessoa avaliar, não é "voltar"` : `sem prova: SHA declarado ${declarado.slice(0, 8)} difere do esperado ${esperado.slice(0, 8)}, sem data de boot (bootEm) posterior ao início da publicação: pode ser arquivo antigo (fonte: ${dec.fonte})`,
     });
+  }
+  // Problemas do arquivo que não pertencem a um serviço da lista: um item próprio, em ALARME, com o alarme em destaque.
+  const problemasDoArquivo = [chavesDesconhecidas.length ? alarmeChaveDesconhecida(chavesDesconhecidas) : null, saudesDesconhecidas.length ? alarmeSaudeDesconhecida(saudesDesconhecidas) : null].filter((x): x is string => !!x);
+  if (problemasDoArquivo.length) {
+    itens.push({ servico: "arquivo-de-declaracoes", verificacao: "conferência do arquivo de declarações", estado: "alarme", dominio: "versao", alarmeDestacado: problemasDoArquivo.join(" | "), declaradoPorPessoa: true, detalhe: problemasDoArquivo.join("; ") });
   }
   return itens;
 }
