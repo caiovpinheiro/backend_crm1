@@ -37,8 +37,6 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import {
   CONTACT_OPTED_OUT_MESSAGE,
   CONTACT_OPTOUT_ORIGINS,
-  isContactOptOutEnforceDisabledByEnv,
-  loadContactOptOutConfig,
   readContactOptOut,
 } from "@/lib/contact-optout-config";
 import { getLogger } from "@/lib/logger";
@@ -195,8 +193,8 @@ export type ContactOptOutDecision =
 /**
  * Filtro DA ORIGEM sobre o bloqueio do contato (a decisão que vale é a da
  * última etapa, `assertOutboundAllowed`, por destino). Passa direto, sem ler
- * nada, se a origem está fora da matriz, se não há contato ou organização, ou
- * se `enforce` está desligado. Erro de leitura (inclusive tabela ausente) =
+ * nada, se a origem está fora da matriz ou se não há contato ou organização.
+ * Nenhuma chave desliga a consulta. Erro de leitura (inclusive tabela ausente) =
  * `read_failed` (quem chama RETÉM o envio). Nunca lança.
  *
  * `deferToLastStep`: a origem pode enviar conteúdo operacional (modelo UTILITY
@@ -212,12 +210,9 @@ export async function checkContactProactiveOptOut(args: {
   const orgId = args.organizationId?.trim();
   const contactId = args.contactId?.trim();
   if (!orgId || !contactId || !CONTACT_OPTOUT_ORIGINS.has(args.origin)) return { allowed: true };
-  if (isContactOptOutEnforceDisabledByEnv()) return { allowed: true };
   try {
     const state = await readContactOptOut(orgId, contactId);
     if (!state.optedOut) return { allowed: true };
-    // Só com registro ativo lê a configuração (rara): `enforce: false` solta.
-    if (!(await loadContactOptOutConfig(orgId)).enforce) return { allowed: true };
     if (args.deferToLastStep && args.origin !== "campaign") return { allowed: true, deferred: true };
     countMetric("proactive.contact_optout_block", args.origin);
     return { allowed: false, reason: "contact_opted_out", optedOutAt: state.optedOutAt, source: state.source };

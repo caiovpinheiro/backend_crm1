@@ -176,11 +176,15 @@ describe("volta do cliente (mensagem recebida)", () => {
 });
 
 describe("configuração da organização", () => {
-  it("ausente, ilegível ou inválida = padrões (enforce ligado, IA não grava sozinha)", () => {
+  it("ausente, ilegível ou inválida = padrões (IA não grava sozinha)", () => {
     for (const raw of [null, "", "{", '{"enforce":"sim"}', '{"campo":1}']) {
-      expect(parseContactOptOutConfig(raw)).toMatchObject({ enforce: true, captureFromAi: false, reactivation: "explicit", humanTemplate: "warn" });
+      expect(parseContactOptOutConfig(raw)).toMatchObject({ captureFromAi: false, reactivation: "explicit", humanTemplate: "warn" });
     }
-    expect(parseContactOptOutConfig('{"enforce":false}').enforce).toBe(false);
+  });
+  it("N5: não existe chave `enforce`: valor antigo gravado é ignorado e não muda o resto", () => {
+    const cfg = parseContactOptOutConfig('{"enforce":false,"captureFromAi":true}');
+    expect(cfg.captureFromAi).toBe(true);
+    expect("enforce" in cfg).toBe(false);
   });
 });
 

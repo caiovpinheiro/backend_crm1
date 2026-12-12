@@ -13,8 +13,6 @@ import type { ProactiveOrigin } from "@/lib/proactive-send-guard";
 const log = getLogger("contact-optout");
 
 export const CONTACT_OPTOUT_CONFIG_KEY = "contact.optOut";
-/** Emergência: com "1" a consulta deixa de barrar (a gravação continua). */
-export const CONTACT_OPTOUT_ENFORCE_DISABLED_ENV = "CONTACT_OPTOUT_ENFORCE_DISABLED";
 /** Código devolvido por API e gravado em recipient/mensagem agendada. */
 export const CONTACT_OPTED_OUT_CODE = "CONTACT_OPTED_OUT";
 export const CONTACT_OPTED_OUT_MESSAGE =
@@ -37,15 +35,18 @@ export const CONTACT_OPTOUT_ORIGINS: ReadonlySet<ProactiveOrigin> = new Set<Proa
 
 const contactOptOutConfigSchema = z
   .object({
-    enforce: z.boolean().default(true),
+    // Chave removida (proteção essencial não é desligável): um valor antigo
+    // gravado é aceito e descartado, para não invalidar o resto da configuração.
+    enforce: z.unknown().optional(),
     captureFromAi: z.boolean().default(false),
     reactivation: z.enum(["explicit", "new_request"]).default("explicit"),
     optInTerms: z.array(z.string().trim().min(1).max(80)).max(50).default([]),
     humanTemplate: z.enum(["warn", "confirm"]).default("warn"),
   })
-  .strict();
+  .strict()
+  .transform(({ enforce: _legado, ...rest }) => rest);
 
-export type ContactOptOutConfig = z.infer<typeof contactOptOutConfigSchema>;
+export type ContactOptOutConfig = z.output<typeof contactOptOutConfigSchema>;
 
 export const DEFAULT_CONTACT_OPTOUT_CONFIG: ContactOptOutConfig = contactOptOutConfigSchema.parse({});
 
@@ -77,10 +78,6 @@ export async function loadContactOptOutConfig(organizationId: string): Promise<C
     log.warn({ org: organizationId, err: err instanceof Error ? err.message : err }, "[contact-optout] config ilegível: padrões");
     return DEFAULT_CONTACT_OPTOUT_CONFIG;
   }
-}
-
-export function isContactOptOutEnforceDisabledByEnv(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env[CONTACT_OPTOUT_ENFORCE_DISABLED_ENV]?.trim() === "1";
 }
 
 export type ContactOptOutState = { optedOut: boolean; optedOutAt: Date | null; source: string | null; channel: string | null };

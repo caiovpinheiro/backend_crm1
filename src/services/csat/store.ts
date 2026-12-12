@@ -245,8 +245,7 @@ export const prismaCsatStore: CsatStore = {
     });
     if (row) return true;
     // Pedido gravado no contato (vale para todas as proativas, inclusive a pesquisa).
-    // Mesma consulta e mesmas chaves de desligamento dos outros pontos
-    // (`enforce: false` na organização e CONTACT_OPTOUT_ENFORCE_DISABLED). Falha
+    // Mesma consulta dos outros pontos, sem chave que desligue. Falha
     // de leitura não vira "liberado": lança, como antes, e a pesquisa não sai.
     const decision = await checkContactProactiveOptOut({ organizationId, contactId, origin: "csat" });
     if (decision.allowed) return false;

@@ -216,14 +216,15 @@ describe("decideOutbound / assertOutboundAllowed", () => {
     expect(err).toMatchObject({ origin: "campaign" });
   });
 
-  it("enforce=false na organização solta (a gravação continua); variável de emergência também", async () => {
+  it("N5: nem `enforce:false` na organização nem a variável CONTACT_OPTOUT_ENFORCE_DISABLED desligam a proteção (proteção essencial)", async () => {
     const c = world.contact({ phone });
     world.block(c.id);
     harnessState.settings["contact.optOut"] = JSON.stringify({ enforce: false });
-    await expect(send()).resolves.toBeUndefined();
+    await expect(send()).rejects.toMatchObject({ reason: "contact_opted_out" });
     harnessState.settings["contact.optOut"] = null;
     process.env.CONTACT_OPTOUT_ENFORCE_DISABLED = "1";
-    await expect(send()).resolves.toBeUndefined();
+    await expect(send()).rejects.toMatchObject({ reason: "contact_opted_out" });
+    await expect(send({ kind: "modelo", category: async () => "MARKETING" })).rejects.toMatchObject({ reason: "contact_opted_out" });
   });
 
   it("escopo com org canônica (consumidor de fila) lê essa org mesmo sem contexto de requisição", async () => {

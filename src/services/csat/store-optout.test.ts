@@ -1,8 +1,7 @@
 /**
  * Pesquisa de satisfação (CSAT): contato com pedido de não receber mensagens
- * proativas gravado no contato não recebe a pesquisa, e o ponto respeita as
- * mesmas chaves de desligamento dos outros (`enforce: false` na organização e
- * CONTACT_OPTOUT_ENFORCE_DISABLED).
+ * proativas gravado no contato não recebe a pesquisa. Nenhuma chave desliga a
+ * proteção (`enforce` e CONTACT_OPTOUT_ENFORCE_DISABLED não existem mais).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -62,16 +61,13 @@ describe("CSAT: contactOptedOut e o opt-out gravado no contato", () => {
     expect(getOptOutFake().state.reads).toBe(0);
   });
 
-  it("enforce:false na organização solta a pesquisa (a gravação continua)", async () => {
+  it("N5: `enforce:false` na organização e CONTACT_OPTOUT_ENFORCE_DISABLED=1 não soltam a pesquisa", async () => {
     record();
     h.setting = JSON.stringify({ enforce: false });
-    expect(await prismaCsatStore.contactOptedOut("org-a", "contact-1")).toBe(false);
-  });
-
-  it("CONTACT_OPTOUT_ENFORCE_DISABLED=1 solta a pesquisa", async () => {
-    record();
+    expect(await prismaCsatStore.contactOptedOut("org-a", "contact-1")).toBe(true);
+    h.setting = null;
     process.env.CONTACT_OPTOUT_ENFORCE_DISABLED = "1";
-    expect(await prismaCsatStore.contactOptedOut("org-a", "contact-1")).toBe(false);
+    expect(await prismaCsatStore.contactOptedOut("org-a", "contact-1")).toBe(true);
   });
 
   it("falha ao ler o registro: lança (a pesquisa não sai), nunca vira liberado", async () => {

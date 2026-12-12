@@ -21,7 +21,7 @@
  * - Sem identificador do contato no escopo, a decisão resolve pelo DESTINO real
  *   do payload (telefone, BSUID, PSID/IGSID, e-mail, visitante).
  */
-import { loadContactOptOutConfig, isContactOptOutEnforceDisabledByEnv, CONTACT_OPTED_OUT_MESSAGE } from "@/lib/contact-optout-config";
+import { CONTACT_OPTED_OUT_MESSAGE } from "@/lib/contact-optout-config";
 import { getLogger } from "@/lib/logger";
 import {
   prismaFactsReader,
@@ -106,7 +106,7 @@ export function purposeFromScope(scope: ProactiveSendScope | undefined): Outboun
 }
 
 export type OutboundVerdict =
-  | { verdict: "pass"; reason: "sem_bloqueio" | "nao_comunicacao" | "nao_contato" | "sem_aplicacao" | "classificado"; klass?: OutboundClass; link?: OperationalLink }
+  | { verdict: "pass"; reason: "sem_bloqueio" | "nao_comunicacao" | "nao_contato" | "classificado"; klass?: OutboundClass; link?: OperationalLink }
   | { verdict: "block"; reason: "contact_opted_out"; klass: "PROATIVA"; hit: OptOutHit | null }
   | { verdict: "hold"; reason: "read_failed" | "no_org"; klass?: OutboundClass };
 
@@ -167,10 +167,6 @@ export async function decideOutbound(input: OutboundInput, deps?: DecideDeps): P
     noteDecision(input, "NAO_CONTATO", purpose);
     return { verdict: "pass", reason: "nao_contato" };
   }
-  if (isContactOptOutEnforceDisabledByEnv()) {
-    noteDecision(input, "ENFORCE_OFF", purpose);
-    return { verdict: "pass", reason: "sem_aplicacao" };
-  }
 
   // Organização: escopo, depois contexto, depois o dono do canal.
   let organizationId = scope?.organizationId ?? getOrgIdOrNull() ?? input.organizationId ?? null;
@@ -199,13 +195,7 @@ export async function decideOutbound(input: OutboundInput, deps?: DecideDeps): P
     return { verdict: "pass", reason: "sem_bloqueio" };
   }
 
-  if (lookup.state === "ATIVO") {
-    // Só com registro ativo lê a configuração (rara): `enforce: false` solta.
-    if (organizationId && !(await loadContactOptOutConfig(organizationId)).enforce) {
-      noteDecision(input, "ENFORCE_OFF", purpose);
-      return { verdict: "pass", reason: "sem_aplicacao" };
-    }
-  } else {
+  if (lookup.state !== "ATIVO") {
     log.warn({ point: input.point, cause: lookup.cause }, "[outbound-decision] consulta do bloqueio indisponível: classifica sem a preferência");
     countMetric("outbound.optout_lookup_unavailable", `${input.point}:${lookup.cause}`);
   }

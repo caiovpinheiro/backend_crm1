@@ -102,13 +102,13 @@ describe("última milha: escopo com contactId", () => {
     expect(err).toMatchObject({ reason: "read_failed" });
   });
 
-  it("enforce=false na organização e a variável de emergência soltam; a gravação continua", async () => {
+  it("N5: `enforce:false` na organização e a variável CONTACT_OPTOUT_ENFORCE_DISABLED não soltam mais nada", async () => {
     await block();
     h.config = JSON.stringify({ enforce: false });
-    expect(await checkContactProactiveOptOut({ organizationId: "org-1", contactId: "ct-1", origin: "campaign" })).toEqual({ allowed: true });
+    expect(await checkContactProactiveOptOut({ organizationId: "org-1", contactId: "ct-1", origin: "campaign" })).toMatchObject({ allowed: false, reason: "contact_opted_out" });
     h.config = null;
     process.env.CONTACT_OPTOUT_ENFORCE_DISABLED = "1";
-    expect(await checkContactProactiveOptOut({ organizationId: "org-1", contactId: "ct-1", origin: "campaign" })).toEqual({ allowed: true });
+    expect(await checkContactProactiveOptOut({ organizationId: "org-1", contactId: "ct-1", origin: "campaign" })).toMatchObject({ allowed: false, reason: "contact_opted_out" });
     expect(h.fake!.rows).toHaveLength(1);
   });
 
