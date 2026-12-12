@@ -38,6 +38,8 @@ export async function verificarHttp(
   const itens: ItemServico[] = [];
 
   // API: /api/health é público; sem token só devolve {"status":"ok"|"degraded"}.
+  // Falha de monitoramento (timeout, erro de rede, HTTP diferente de 200, corpo ilegível) NUNCA é falha técnica de publicação:
+  // vira "nao_verificavel". Só uma leitura bem-sucedida com saúde ruim (HTTP 200 e status fora de ok/degraded) é técnica.
   try {
     const r = await obter(fetcher, `${opts.urlApi}/api/health`);
     let status = "";
@@ -46,10 +48,14 @@ export async function verificarHttp(
     } catch {
       /* corpo não é JSON */
     }
-    const estado: Estado = r.status === 200 && status === "ok" ? "ok" : r.status === 200 && status === "degraded" ? "atencao" : "alarme";
-    itens.push({ servico: "api", verificacao: "GET /api/health", estado, detalhe: `HTTP ${r.status}, status=${status || "ilegível"}` });
+    if (r.status !== 200 || !status) {
+      itens.push({ servico: "api", verificacao: "GET /api/health", estado: "nao_verificavel", dominio: "saude", detalhe: `falha de monitoramento: HTTP ${r.status}, status=${status || "ilegível"}` });
+    } else {
+      const estado: Estado = status === "ok" ? "ok" : status === "degraded" ? "atencao" : "alarme";
+      itens.push({ servico: "api", verificacao: "GET /api/health", estado, dominio: "saude", ...(estado === "alarme" ? { tecnica: true } : {}), detalhe: `HTTP ${r.status}, status=${status}` });
+    }
   } catch (e) {
-    itens.push({ servico: "api", verificacao: "GET /api/health", estado: "alarme", detalhe: `sem resposta: ${(e as Error).message}` });
+    itens.push({ servico: "api", verificacao: "GET /api/health", estado: "nao_verificavel", dominio: "saude", detalhe: `falha de monitoramento: sem resposta: ${(e as Error).message}` });
   }
 
   // Frontend: revisão pública comparada com o SHA esperado.
@@ -62,26 +68,29 @@ export async function verificarHttp(
       /* corpo não é JSON */
     }
     if (r.status !== 200 || !revisao) {
-      itens.push({ servico: "frontend", verificacao: "GET /api/app-revision", estado: "alarme", detalhe: `HTTP ${r.status}, revisão ilegível` });
+      itens.push({ servico: "frontend", verificacao: "GET /api/app-revision", estado: "nao_verificavel", dominio: "versao", detalhe: `falha de monitoramento: HTTP ${r.status}, revisão ilegível` });
     } else if (!opts.shaFrontend) {
-      itens.push({ servico: "frontend", verificacao: "revisão pública", estado: "nao_verificavel", detalhe: `revisão ${revisao}; faltou informar o SHA esperado do frontend (--sha-frontend)`, bloqueiaSeguir: true });
+      itens.push({ servico: "frontend", verificacao: "revisão pública", estado: "nao_verificavel", dominio: "versao", detalhe: `revisão ${revisao}; faltou informar o SHA esperado do frontend (--sha-frontend)`, bloqueiaSeguir: true });
     } else {
       const esperada = revisaoOpaca(opts.shaFrontend);
+      const confere = revisao === esperada;
       itens.push({
         servico: "frontend",
         verificacao: "revisão pública = SHA esperado",
-        estado: revisao === esperada ? "ok" : "alarme",
-        detalhe: revisao === esperada ? `revisão ${revisao} confere com o SHA esperado` : `revisão ${revisao}, esperada ${esperada}`,
+        estado: confere ? "ok" : "alarme",
+        dominio: "versao",
+        ...(confere ? {} : { tecnica: true }),
+        detalhe: confere ? `revisão ${revisao} confere com o SHA esperado` : `revisão ${revisao}, esperada ${esperada}`,
         bloqueiaSeguir: true,
       });
     }
   } catch (e) {
-    itens.push({ servico: "frontend", verificacao: "GET /api/app-revision", estado: "alarme", detalhe: `sem resposta: ${(e as Error).message}` });
+    itens.push({ servico: "frontend", verificacao: "GET /api/app-revision", estado: "nao_verificavel", dominio: "versao", detalhe: `falha de monitoramento: sem resposta: ${(e as Error).message}` });
   }
 
   // Sem endpoint público documentado.
   for (const s of ["api-public", "crm-mcp"]) {
-    itens.push({ servico: s, verificacao: "endpoint público de saúde", estado: "nao_verificavel", detalhe: "sem endpoint público documentado em servicos_e_workers.md" });
+    itens.push({ servico: s, verificacao: "endpoint público de saúde", estado: "nao_verificavel", dominio: "saude", detalhe: "sem endpoint público documentado em servicos_e_workers.md" });
   }
   return itens;
 }
@@ -203,11 +212,13 @@ export async function verificarWorkers(banco: Banco): Promise<ItemServico[]> {
       const detalhes = { recente, n_1h: Number(r?.n_1h ?? 0), n_24h: n24, ultimo: r?.ultimo === null || r?.ultimo === undefined ? null : String(r.ultimo) };
       let estado: Estado;
       let detalhe: string;
+      let tecnica = false;
       if (recente > 0) {
         estado = "ok";
         detalhe = `vivo${s.tipo === "indireto" ? " (sinal indireto)" : ""}: ${recente} em ${s.ociosoMin} min, ${detalhes.n_1h} em 1 h, último ${detalhes.ultimo}`;
       } else if (s.tipo === "direto") {
         estado = "alarme";
+        tecnica = true;
         detalhe = `parado: nenhuma atividade em ${s.ociosoMin} min (${n24} em 24 h)`;
       } else {
         estado = "nao_verificavel";
@@ -218,17 +229,17 @@ export async function verificarWorkers(banco: Banco): Promise<ItemServico[]> {
         estado = pior([estado, extra.estado]);
         detalhe += `; ${extra.detalhe}`;
       }
-      itens.push({ servico: s.worker, verificacao: s.sinal, estado, detalhe, detalhes });
+      itens.push({ servico: s.worker, verificacao: s.sinal, estado, detalhe, detalhes, dominio: "sinal_de_vida", ...(tecnica ? { tecnica: true } : {}) });
     } catch (e) {
-      itens.push(erroDeConsulta(s.worker, s.sinal, e));
+      itens.push({ ...erroDeConsulta(s.worker, s.sinal, e), dominio: "sinal_de_vida" });
     }
   }
   for (const s of SEM_SINAL) {
     try {
       await banco.consultar(s.sondagem);
-      itens.push({ servico: s.worker, verificacao: `leitura de ${s.tabela}`, estado: "nao_verificavel", detalhe: `a tabela ${s.tabela} passou a ser legível, mas ainda não há sinal de vida definido para este worker` });
+      itens.push({ servico: s.worker, verificacao: `leitura de ${s.tabela}`, estado: "nao_verificavel", dominio: "sinal_de_vida", detalhe: `a tabela ${s.tabela} passou a ser legível, mas ainda não há sinal de vida definido para este worker` });
     } catch (e) {
-      itens.push(erroDeConsulta(s.worker, `leitura de ${s.tabela}`, e));
+      itens.push({ ...erroDeConsulta(s.worker, `leitura de ${s.tabela}`, e), dominio: "sinal_de_vida" });
     }
   }
   return itens;
@@ -270,8 +281,9 @@ export interface DeclaracaoVersao {
   /**
    * Declaração de saúde: "ok" = o serviço foi visto de pé (ex.: sem reinício em loop) depois do boot. Só vale quando a
    * verificação automática de saúde do serviço é nao_verificavel; nunca troca um alarme medido por ok.
+   * "ciclo_de_quedas" = o log mostra reinícios em loop: falha técnica inequívoca (vale sempre, em qualquer estado medido).
    */
-  saude?: "ok";
+  saude?: "ok" | "ciclo_de_quedas";
 }
 
 /**
@@ -288,7 +300,7 @@ export function provedorDeArquivo(conteudo: string): ProvedorVersao {
     const v = bruto[servico];
     if (!v) return null;
     if (typeof v === "string") return { sha: v, fonte: "arquivo de declaração" };
-    return { sha: v.sha, fonte: v.fonte || "arquivo de declaração", ...(v.bootEm ? { bootEm: v.bootEm } : {}), ...(v.saude === "ok" ? { saude: "ok" as const } : {}) };
+    return { sha: v.sha, fonte: v.fonte || "arquivo de declaração", ...(v.bootEm ? { bootEm: v.bootEm } : {}), ...(v.saude === "ok" || v.saude === "ciclo_de_quedas" ? { saude: v.saude } : {}) };
   };
 }
 
@@ -299,10 +311,20 @@ export function provedorDeArquivo(conteudo: string): ProvedorVersao {
  */
 export async function aplicarDeclaracoesDeSaude(servicos: ItemServico[], provedor: ProvedorVersao | null, publicadoEm: Date | null): Promise<void> {
   if (!provedor) return;
+  const jaMarcados = new Set<string>();
   for (const s of servicos) {
     if (s.verificacao.startsWith("versão")) continue;
-    if (s.estado !== "nao_verificavel") continue;
     const dec = await provedor(s.servico);
+    // Ciclo de quedas declarado: falha técnica inequívoca, uma vez por serviço. Vale mesmo que a medição automática diga ok.
+    if (dec?.saude === "ciclo_de_quedas" && !jaMarcados.has(s.servico)) {
+      jaMarcados.add(s.servico);
+      s.estado = "alarme";
+      s.dominio = "saude";
+      s.tecnica = true;
+      s.detalhe = `ciclo de quedas declarado (fonte: ${dec.fonte}); leitura automática: ${s.detalhe}`;
+      continue;
+    }
+    if (s.estado !== "nao_verificavel") continue;
     if (!dec || dec.saude !== "ok") continue;
     if (publicadoEm && dec.bootEm) {
       const boot = Date.parse(dec.bootEm);
@@ -331,6 +353,7 @@ export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsper
         servico: s,
         verificacao: "versão executada (SHA)",
         estado: "nao_verificavel",
+        dominio: "versao",
         bloqueiaSeguir: true,
         detalhe: manual
           ? "sem declaração; reinício manual, a versão só se prova pelo log de boot (GIT_SHA) ou por declaração"
@@ -344,6 +367,8 @@ export async function verificarVersoes(provedor: ProvedorVersao | null, shaEsper
       servico: s,
       verificacao: "versão executada (SHA)",
       estado: confere && !bootAntigo ? "ok" : "alarme",
+      dominio: "versao",
+      ...(confere && !bootAntigo ? {} : { tecnica: true }),
       bloqueiaSeguir: true,
       detalhe: bootAntigo
         ? `declaração com boot (${dec.bootEm}) anterior à publicação: não prova a versão nova`

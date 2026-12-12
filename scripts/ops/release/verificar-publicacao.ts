@@ -7,7 +7,11 @@
  *     --modo linha-de-base|pos-30min|pos-24h|pos-rollback \
  *     --sha <sha esperado do backend> [--sha-frontend <sha esperado do frontend>] \
  *     [--publicado-em 2026-12-15T10:00:00Z] [--baseline linha_de_base.json] \
- *     [--declaracoes-versao declaracoes.json] [--janela-m4 "2 hours"] [--rollback-mantem-407 sim|nao (só pos-rollback)] --saida-md rel.md --saida-json rel.json
+ *     [--declaracoes-versao declaracoes.json] [--janela-m4 "2 hours"] [--rollback-mantem-407 sim|nao (só pos-rollback)] \
+ *     [--confirmar-apos-s 120] [--observacao-inicio 2026-12-11] [--gatilhos-metricas observacao|rollback-por-metrica] \
+ *     --saida-md rel.md --saida-json rel.json
+ *
+ *   Calibração dos limites (somente leitura): npx tsx scripts/ops/release/verificar-publicacao.ts --modo calibracao [--dias 14] [--saida-md cal.md]
  *
  * Saída de status: 0 seguir, 1 observar, 2 voltar, 3 uso inválido ou conexão recusada.
  */
@@ -16,11 +20,13 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { PsqlBanco, SERVICO_LEITURA } from "./banco";
+import { calibracaoParaMarkdown, calibrar } from "./calibracao";
 import { carregarConsultas } from "./consultas";
 import { UsoInvalidoError, executar } from "./executor";
 import { paraMarkdown } from "./relatorio";
 import { provedorDeArquivo, type Fetcher } from "./servicos";
-import { MODOS, type Modo, type RelatorioJson } from "./tipos";
+import { CONFIRMAR_APOS_S_PADRAO } from "./politica";
+import { MODOS, type Modo, type ModoMetricas, type RelatorioJson } from "./tipos";
 
 function argumentos(argv: string[]): Record<string, string> {
   const out: Record<string, string> = {};
@@ -37,6 +43,16 @@ function argumentos(argv: string[]): Record<string, string> {
 
 async function main(): Promise<number> {
   const a = argumentos(process.argv.slice(2));
+  if (a.modo === "calibracao") {
+    const dias = a.dias === undefined ? 14 : Number(a.dias);
+    if (!Number.isInteger(dias) || dias < 1 || dias > 60) throw new UsoInvalidoError("--dias deve ser um inteiro de 1 a 60");
+    const md = calibracaoParaMarkdown(await calibrar(new PsqlBanco(a["servico-psql"] ?? SERVICO_LEITURA), dias));
+    if (a["saida-md"]) {
+      mkdirSync(dirname(a["saida-md"]), { recursive: true });
+      writeFileSync(a["saida-md"], md);
+    } else process.stdout.write(md);
+    return 0;
+  }
   const modo = a.modo as Modo;
   if (!MODOS.includes(modo)) throw new UsoInvalidoError(`--modo deve ser um de: ${MODOS.join(", ")}`);
   if (!a.sha || !/^[0-9a-f]{8,40}$/i.test(a.sha)) throw new UsoInvalidoError("--sha deve ser o SHA (8 a 40 hex) esperado do backend");
@@ -47,6 +63,11 @@ async function main(): Promise<number> {
     if (Number.isNaN(publicadoEm.getTime())) throw new UsoInvalidoError("--publicado-em inválido (use ISO 8601, ex.: 2026-12-15T10:00:00Z)");
   }
   if (a["rollback-mantem-407"] !== undefined && !["sim", "nao"].includes(a["rollback-mantem-407"])) throw new UsoInvalidoError("--rollback-mantem-407 deve ser sim ou nao");
+  const modoMetricas = (a["gatilhos-metricas"] ?? "observacao") as ModoMetricas;
+  if (!["observacao", "rollback-por-metrica"].includes(modoMetricas)) throw new UsoInvalidoError("--gatilhos-metricas deve ser observacao (padrão) ou rollback-por-metrica (modo antigo, fora da política)");
+  const confirmarAposS = a["confirmar-apos-s"] === undefined ? CONFIRMAR_APOS_S_PADRAO : Number(a["confirmar-apos-s"]);
+  if (!Number.isInteger(confirmarAposS) || confirmarAposS < 10 || confirmarAposS > 1800) throw new UsoInvalidoError("--confirmar-apos-s deve ser um inteiro de 10 a 1800 (segundos entre as duas leituras)");
+  if (a["observacao-inicio"] !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(a["observacao-inicio"])) throw new UsoInvalidoError("--observacao-inicio deve ser AAAA-MM-DD");
   const baseline = a.baseline ? (JSON.parse(readFileSync(a.baseline, "utf8")) as RelatorioJson) : null;
   if (baseline && baseline.modo !== "linha-de-base") throw new UsoInvalidoError(`--baseline deve ser um relatório do modo linha-de-base (o arquivo é do modo ${baseline.modo})`);
   const provedorVersao = a["declaracoes-versao"] ? provedorDeArquivo(readFileSync(a["declaracoes-versao"], "utf8")) : null;
@@ -67,6 +88,9 @@ async function main(): Promise<number> {
     urlFrontend: a["url-frontend"],
     janelas: a["janela-m4"] ? { M4: a["janela-m4"] } : undefined,
     alvoMantem407: a["rollback-mantem-407"] === undefined ? undefined : a["rollback-mantem-407"] === "sim",
+    modoMetricas,
+    confirmarAposS,
+    observacaoInicio: a["observacao-inicio"],
   });
 
   const md = paraMarkdown(rel);
@@ -80,7 +104,7 @@ async function main(): Promise<number> {
     writeFileSync(a["saida-json"], json);
   }
   if (!a["saida-md"]) process.stdout.write(md);
-  process.stderr.write(`Veredito: ${rel.veredito.toUpperCase()}\n`);
+  process.stderr.write(`Veredito: ${rel.veredito.toUpperCase()}${modoMetricas === "rollback-por-metrica" ? " (MODO ANTIGO: rollback por métrica)" : ""}\n`);
   return rel.veredito === "seguir" ? 0 : rel.veredito === "observar" ? 1 : 2;
 }
 

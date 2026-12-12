@@ -1,3 +1,4 @@
+import { ROTULO_DOMINIO } from "./politica";
 import type { Estado, ItemServico, RelatorioJson, Verificacao } from "./tipos";
 
 const ROTULO: Record<Estado, string> = {
@@ -54,7 +55,27 @@ export function paraMarkdown(r: RelatorioJson): string {
   L.push("", `## Veredito: ${r.veredito.toUpperCase()}`, "");
   for (const m of r.motivos) L.push(`- ${m}`);
 
-  L.push("", "## Gatilhos objetivos de rollback", "", "| Gatilho | Situação | Evidência | Alvo |", "|---|---|---|---|");
+  const p = r.politica;
+  L.push("", "## Política de rollback e alarmes (aprovada pelo dono em 11/12/2026)", "");
+  for (const f of p.frases) L.push(`> ${f}`, "");
+  L.push(`- Modo dos gatilhos por métrica (G1 a G5): **${p.modo_metricas === "observacao" ? "OBSERVAÇÃO (padrão)" : "MODO ANTIGO: ROLLBACK POR MÉTRICA (parâmetro explícito, fora da política)"}**.`);
+  if (p.modo_metricas === "observacao") L.push("- Neste modo nenhuma métrica dá VOLTAR: vira alarme para decisão de uma pessoa. VOLTAR só sai de falha técnica inequívoca de publicação confirmada em duas leituras.");
+  L.push(`- Período de observação: ${p.observacao_inicio} a ${p.observacao_fim} (14 dias). Os limites de envio e de IA marcados PROPOSTO são revistos ao fim dele.`);
+  if (r.confirmacao) {
+    const c = r.confirmacao;
+    L.push("", `### Falha técnica de publicação: confirmação em duas leituras (intervalo ${c.intervalo_s} s)`, "");
+    for (const f of c.confirmadas) L.push(`- CONFIRMADA: ${f.servico}, ${ROTULO_DOMINIO[f.dominio]}. ${f.detalhe}`);
+    for (const f of c.nao_confirmadas) L.push(`- NÃO confirmada: ${f.servico}, ${ROTULO_DOMINIO[f.dominio]}. ${f.motivo}`);
+  }
+
+  L.push("", "## Alarmes para decisão de uma pessoa", "");
+  if (!r.alarmes_humanos.length) L.push("Nenhum alarme por métrica (G1 a G5) neste momento.");
+  else {
+    L.push("Cada item abaixo exige decisão humana. O alvo é só uma SUGESTÃO, caso a pessoa decida voltar.", "", "| Alarme | Situação | Medido | Base | Alvo sugerido se a pessoa decidir voltar |", "|---|---|---|---|---|");
+    for (const a of r.alarmes_humanos) L.push(`| ${a.id}: ${celula(a.rotulo)} | ${a.situacao === "atingido" ? "**ATINGIDO**" : "pendente (janela incompleta)"} | ${celula(a.medido)} | ${celula(a.base)} | ${celula(a.alvo)}${a.notaAlvo ? ` Atenção: ${celula(a.notaAlvo)}` : ""} |`);
+  }
+
+  L.push("", "## Gatilhos por métrica (G1 a G5)", "", "| Gatilho | Situação | Evidência | Alvo |", "|---|---|---|---|");
   for (const g of r.gatilhos_rollback) {
     const sit = g.situacao === true ? "**ATINGIDO**" : g.situacao === false ? "não atingido" : g.situacao === "pendente" ? "pendente" : "não avaliável";
     L.push(`| ${g.id}: ${celula(g.descricao)} | ${sit} | ${celula(g.evidencia)} | ${celula(g.alvo)} |`);

@@ -95,10 +95,13 @@ export function lintSql(sql: string): string[] {
     if (!/^\s+like\s+''/i.test(resto)) erros.push("sendError só pode ser usado em LIKE com prefixo constante");
   }
 
-  // error de ai_simple_turn_logs: só teste de nulidade, nunca o texto.
+  // error de ai_simple_turn_logs: só teste de nulidade ou comparação com lista constante de códigos (IN / NOT IN), nunca o valor.
+  // Os literais já viraram '' em codigoSemRuido; subconsulta, LIKE e igualdade não passam.
   for (const m of limpo.matchAll(/\b(\w+)\.error\b/gi)) {
     const resto = limpo.slice((m.index ?? 0) + m[0].length);
-    if (!/^\s+is\s+(not\s+)?null/i.test(resto)) erros.push("coluna error só pode aparecer em IS [NOT] NULL");
+    const nulidade = /^\s+is\s+(not\s+)?null/i.test(resto);
+    const listaConstante = /^\s+(not\s+)?in\s*\(\s*''(\s*,\s*'')*\s*\)/i.test(resto);
+    if (!nulidade && !listaConstante) erros.push("coluna error só pode aparecer em IS [NOT] NULL ou em IN / NOT IN com lista constante de códigos");
   }
 
   return [...new Set(erros)];

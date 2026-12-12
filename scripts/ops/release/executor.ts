@@ -1,6 +1,7 @@
 import { ErroBanco, garantirLeitura, type Banco } from "./banco";
 import { lintSql } from "./consultas";
 import { APLICAVEIS, AVALIADORES, GATILHOS, janelaEmMin, pior } from "./regras";
+import { CONFIRMAR_APOS_S_PADRAO, ESTADOS_DE_MONITORAMENTO, FRASES_POLITICA, OBSERVACAO_INICIO_PADRAO, ROTULO_DOMINIO, fimDaObservacao } from "./politica";
 import {
   URL_API_PADRAO,
   URL_FRONTEND_PADRAO,
@@ -13,13 +14,17 @@ import {
   type ProvedorVersao,
 } from "./servicos";
 import type {
+  AlarmeHumano,
+  Confirmacao,
   Consulta,
   Estado,
+  FalhaTecnicaConfirmacao,
   GatilhoHit,
   GatilhoId,
   GatilhoRollback,
   ItemServico,
   Modo,
+  ModoMetricas,
   RelatorioJson,
   Verificacao,
   Veredito,
@@ -44,6 +49,17 @@ export interface OpcoesExecucao {
   /** Janela efetiva por consulta. Só M4 aceita ampliação (ex.: "2 hours"), até 24 h. */
   janelas?: Record<string, string>;
   agora?: () => Date;
+  /**
+   * Gatilhos por métrica (G1 a G5). Padrão "observacao": viram alarme para decisão de uma pessoa e o veredito é "observar".
+   * "rollback-por-metrica" (comportamento antigo) só com parâmetro explícito e aparece no relatório.
+   */
+  modoMetricas?: ModoMetricas;
+  /** Data (AAAA-MM-DD) do início da observação de 14 dias. */
+  observacaoInicio?: string;
+  /** Segundos entre a primeira e a segunda leitura quando a primeira indicar falha técnica de publicação. */
+  confirmarAposS?: number;
+  /** Espera entre as leituras (injetável nos testes). */
+  esperar?: (ms: number) => Promise<void>;
 }
 
 /** M11 é um retrato do momento: não tem janela ligada à publicação. */
@@ -167,20 +183,35 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
     return { id, ...meta, situacao: false, evidencia: "não atingido" };
   });
 
-  // 5. Serviços: HTTP, workers, versões.
-  const servicos: ItemServico[] = [];
-  servicos.push(...(await verificarHttp(o.fetcher, { urlApi: o.urlApi ?? URL_API_PADRAO, urlFrontend: o.urlFrontend ?? URL_FRONTEND_PADRAO, shaFrontend: o.shaFrontend })));
-  servicos.push(...(await verificarWorkers(o.banco)));
-  servicos.push(...(await verificarVersoes(o.provedorVersao, o.sha, o.publicadoEm)));
-  await aplicarDeclaracoesDeSaude(servicos, o.provedorVersao, o.publicadoEm);
-  if (o.modo === "linha-de-base") for (const s of servicos) delete s.bloqueiaSeguir;
+  // 5. Serviços: HTTP, workers, versões. Se a primeira leitura indicar falha técnica, repete depois do intervalo e confirma.
+  let servicos = await lerServicos(o);
+  let confirmacao: Confirmacao | null = null;
+  const primeira = falhasTecnicas(servicos);
+  const intervaloS = o.confirmarAposS ?? CONFIRMAR_APOS_S_PADRAO;
+  if (o.modo !== "linha-de-base" && primeira.length) {
+    await (o.esperar ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))))(intervaloS * 1000);
+    const segunda = await lerServicos(o);
+    confirmacao = confirmar(primeira, segunda, intervaloS);
+    servicos = segunda;
+  }
 
-  // 6. Pendências manuais e veredito.
+  // 6. Alarmes para decisão humana, pendências manuais e veredito.
+  const modoMetricas = o.modoMetricas ?? "observacao";
+  const inicio = o.observacaoInicio ?? OBSERVACAO_INICIO_PADRAO;
+  const alarmes: AlarmeHumano[] = [...hitsPorConsulta.values()].flat().map((h) => ({
+    id: h.id,
+    rotulo: h.rotulo ?? GATILHOS[h.id].descricao,
+    situacao: decorridoMin === null || decorridoMin >= h.exigeMin ? "atingido" : "pendente",
+    medido: h.medido ?? h.evidencia,
+    base: h.base ?? "n/d",
+    alvo: GATILHOS[h.id].alvo,
+    ...(h.notaAlvo ? { notaAlvo: h.notaAlvo } : {}),
+  }));
   const pendencias = pendenciasManuais(o.modo, servicos, o.alvoMantem407);
-  const { veredito, motivos } = decidir(o.modo, verificacoes, gatilhos, servicos);
+  const { veredito, motivos } = decidir(o.modo, verificacoes, gatilhos, servicos, { modoMetricas, confirmacao, alvoAnterior: o.baseline?.sha_esperado ?? null });
 
   return {
-    versao_schema: 1,
+    versao_schema: 2,
     modo: o.modo,
     gerado_em: agora().toISOString(),
     momento_db: momentoDb ? momentoDb.toISOString() : null,
@@ -191,26 +222,106 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
     verificacoes,
     servicos,
     gatilhos_rollback: gatilhos,
+    politica: { modo_metricas: modoMetricas, observacao_inicio: inicio, observacao_fim: fimDaObservacao(inicio), frases: FRASES_POLITICA },
+    alarmes_humanos: alarmes,
+    confirmacao,
     pendencias_manuais: pendencias,
     veredito,
     motivos,
   };
 }
 
+async function lerServicos(o: OpcoesExecucao): Promise<ItemServico[]> {
+  const servicos: ItemServico[] = [];
+  servicos.push(...(await verificarHttp(o.fetcher, { urlApi: o.urlApi ?? URL_API_PADRAO, urlFrontend: o.urlFrontend ?? URL_FRONTEND_PADRAO, shaFrontend: o.shaFrontend })));
+  servicos.push(...(await verificarWorkers(o.banco)));
+  servicos.push(...(await verificarVersoes(o.provedorVersao, o.sha, o.publicadoEm)));
+  await aplicarDeclaracoesDeSaude(servicos, o.provedorVersao, o.publicadoEm);
+  if (o.modo === "linha-de-base") for (const s of servicos) delete s.bloqueiaSeguir;
+  return servicos;
+}
+
+const chaveFalha = (servico: string, dominio: string) => `${servico}|${dominio}`;
+
+/** Falhas técnicas inequívocas de publicação de uma leitura (uma por serviço e domínio). */
+export function falhasTecnicas(servicos: ItemServico[]): FalhaTecnicaConfirmacao[] {
+  const vistas = new Map<string, FalhaTecnicaConfirmacao>();
+  for (const s of servicos) {
+    if (s.estado === "alarme" && s.tecnica && s.dominio && !vistas.has(chaveFalha(s.servico, s.dominio))) {
+      vistas.set(chaveFalha(s.servico, s.dominio), { servico: s.servico, dominio: s.dominio, detalhe: s.detalhe });
+    }
+  }
+  return [...vistas.values()];
+}
+
+/**
+ * Só confirma a MESMA falha no MESMO serviço (e domínio) na segunda leitura. Segunda leitura com falha de monitoramento,
+ * sem a falha, ou com falha só em outro serviço: não confirma (o veredito fica "observar").
+ */
+export function confirmar(primeira: FalhaTecnicaConfirmacao[], segundaLeitura: ItemServico[], intervaloS: number): Confirmacao {
+  const segunda = falhasTecnicas(segundaLeitura);
+  const naSegunda = new Set(segunda.map((f) => chaveFalha(f.servico, f.dominio)));
+  const confirmadas: FalhaTecnicaConfirmacao[] = [];
+  const nao: Confirmacao["nao_confirmadas"] = [];
+  for (const f of primeira) {
+    if (naSegunda.has(chaveFalha(f.servico, f.dominio))) {
+      confirmadas.push(segunda.find((x) => x.servico === f.servico && x.dominio === f.dominio) ?? f);
+      continue;
+    }
+    const item = segundaLeitura.find((s) => s.servico === f.servico && s.dominio === f.dominio);
+    const monitoramento = !item || ESTADOS_DE_MONITORAMENTO.includes(item.estado);
+    nao.push({ ...f, motivo: monitoramento ? "a segunda leitura falhou por monitoramento (não verificável): não confirma" : "a segunda leitura não repetiu a falha (transitória ou já resolvida)" });
+  }
+  const primeiras = new Set(primeira.map((f) => chaveFalha(f.servico, f.dominio)));
+  for (const f of segunda) {
+    if (!primeiras.has(chaveFalha(f.servico, f.dominio))) nao.push({ ...f, motivo: "falha vista só na segunda leitura, em serviço diferente da primeira: não confirma (uma única leitura)" });
+  }
+  return { intervalo_s: intervaloS, primeira_leitura: primeira, confirmadas, nao_confirmadas: nao };
+}
+
+export interface CtxDecisao {
+  modoMetricas: ModoMetricas;
+  confirmacao: Confirmacao | null;
+  /** SHA da publicação anterior (da linha de base), para citar o alvo de uma volta por falha técnica. */
+  alvoAnterior?: string | null;
+}
+
+/**
+ * Veredito. "voltar" só em dois casos:
+ * 1. falha técnica inequívoca de publicação CONFIRMADA em duas leituras (mesmo serviço, mesmo domínio);
+ * 2. gatilho por métrica atingido, SOMENTE no modo explícito "rollback-por-metrica" (comportamento antigo).
+ * No modo padrão ("observacao") os gatilhos por métrica são alarmes para decisão humana e o veredito é "observar".
+ */
 export function decidir(
   modo: Modo,
   verificacoes: Verificacao[],
   gatilhos: GatilhoRollback[],
   servicos: ItemServico[],
+  ctx: CtxDecisao = { modoMetricas: "observacao", confirmacao: null },
 ): { veredito: Veredito; motivos: string[] } {
   const atingidos = gatilhos.filter((g) => g.situacao === true);
-  if (modo !== "linha-de-base" && atingidos.length) {
-    return { veredito: "voltar", motivos: atingidos.map((g) => `Gatilho ${g.id} atingido: ${g.descricao}. ${g.evidencia}. Alvo: ${g.alvo}`) };
+  const confirmadas = ctx.confirmacao?.confirmadas ?? [];
+  if (modo !== "linha-de-base" && confirmadas.length) {
+    const alvo = ctx.alvoAnterior ? `a versão anterior (SHA ${ctx.alvoAnterior.slice(0, 8)}, da linha de base)` : "a versão anterior (informe --baseline para o relatório citar o SHA)";
+    return {
+      veredito: "voltar",
+      motivos: [
+        ...confirmadas.map((f) => `Falha técnica de publicação CONFIRMADA em duas leituras (intervalo de ${ctx.confirmacao?.intervalo_s} s): ${f.servico}, ${ROTULO_DOMINIO[f.dominio]}. ${f.detalhe}. Alvo: ${alvo}`),
+      ],
+    };
+  }
+  if (modo !== "linha-de-base" && ctx.modoMetricas === "rollback-por-metrica" && atingidos.length) {
+    return { veredito: "voltar", motivos: [`MODO ANTIGO (--gatilhos-metricas rollback-por-metrica): gatilho por métrica dá "voltar", fora da política de 11/12/2026.`, ...atingidos.map((g) => `Gatilho ${g.id} atingido: ${g.descricao}. ${g.evidencia}. Alvo: ${g.alvo}`)] };
   }
   const aviso = modo === "linha-de-base" ? ["Linha de base: o veredito descreve a saúde de antes da publicação e NÃO autoriza publicar."] : [];
   const motivos: string[] = [];
   if (modo === "linha-de-base" && atingidos.length) {
     motivos.push(`Gatilhos já "atingidos" na linha de base (${atingidos.map((g) => g.id).join(", ")}): situação anterior à publicação, investigar antes de publicar`);
+  } else if (atingidos.length) {
+    motivos.push(`ALARME para decisão de uma pessoa (não é "voltar" neste período de observação): ${atingidos.map((g) => g.id).join(", ")}. Ver a seção "Alarmes para decisão de uma pessoa"`);
+  }
+  for (const n of ctx.confirmacao?.nao_confirmadas ?? []) {
+    motivos.push(`Falha técnica NÃO confirmada, por isso não é "voltar": ${n.servico}, ${ROTULO_DOMINIO[n.dominio]}. ${n.motivo}`);
   }
   for (const v of verificacoes) {
     if (v.estado === "alarme") motivos.push(`${v.id} em alarme: ${v.resumo}`);

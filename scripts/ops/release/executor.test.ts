@@ -1,12 +1,17 @@
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
 import { ConexaoNaoELeituraError, ErroBanco, PsqlBanco, garantirLeitura, type Banco, type IdentidadeBanco } from "./banco";
+import { SQL_CALIBRACAO_M3, SQL_CALIBRACAO_M5, calibracaoParaMarkdown, calibrar } from "./calibracao";
 import { carregarConsultas, lintSql } from "./consultas";
 import { UsoInvalidoError, executar, type OpcoesExecucao } from "./executor";
+import { fimDaObservacao } from "./politica";
 import { paraMarkdown } from "./relatorio";
+import { CODIGOS_ERRO_PREVISTO, CODIGOS_ERRO_PROVEDOR, julgarErroIa, julgarFalhaEnvio } from "./regras";
 import { lintSinais, provedorDeArquivo, revisaoOpaca, type Fetcher } from "./servicos";
 import type { Row } from "./tipos";
 
@@ -25,6 +30,8 @@ type Resposta = Row[] | Error;
 class BancoFalso implements Banco {
   consultasFeitas: string[] = [];
   respostas: Record<string, Resposta> = {};
+  /** Respostas consumidas uma por chamada (a segunda leitura de serviços usa a próxima); acabando, vale `respostas`. */
+  sequencias: Record<string, Resposta[]> = {};
   constructor(
     public minDepois: number,
     public id: IdentidadeBanco = IDENTIDADE_OK,
@@ -47,7 +54,7 @@ class BancoFalso implements Banco {
     else if (sql.includes("bulk_operations")) chave = "W:leads";
     else if (sql.includes("baileys_auth_keys")) chave = "W:baileys";
     else throw new Error(`consulta inesperada: ${sql.slice(0, 40)}`);
-    const r = this.respostas[chave] ?? VIVO_PADRAO[chave] ?? [];
+    const r = this.sequencias[chave]?.length ? this.sequencias[chave].shift()! : (this.respostas[chave] ?? VIVO_PADRAO[chave] ?? []);
     if (r instanceof Error) throw r;
     return r;
   }
@@ -66,14 +73,14 @@ const VIVO_PADRAO: Record<string, Resposta> = {
   // Padrões saudáveis das 11 consultas.
   M1: [],
   M2: [{ org: "Cruzeiro Comercial", status: "FAILED", agora: 3, base_janela: 5 }],
-  M3: [{ org: "Cruzeiro EaD", falhas: 4, total: 900, pct: 0.44, falhas_60: 8, total_60: 1800, pct_60: 0.44, base_pct: 0.62 }],
+  M3: [{ org: "Cruzeiro EaD", categoria: "atendimento", falhas: 4, total: 900, pct: 0.44, falhas_60: 8, total_60: 1800, pct_60: 0.44, base_pct: 0.62 }],
   M4: [
     { org: "Cruzeiro EaD", direction: "in", agora: 480, semana_passada: 500 },
     { org: "Cruzeiro EaD", direction: "out", agora: 520, semana_passada: 500 },
     { org: "Cruzeiro Comercial", direction: "in", agora: 700, semana_passada: 720 },
     { org: "Dna Work", direction: "in", agora: 260, semana_passada: 250 },
   ],
-  M5: [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 90, pct_transf: 26, pct_erro: 0, erros: 0, p95_ms: 9000, transf_conferencia: 1, turnos_semana_passada: 95, turnos_60: 180, turnos_semana_passada_60: 190, hora_brt: 10 }],
+  M5: [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 90, pct_transf: 26, erros_previstos: 0, erros_provedor: 0, erros_aplicacao: 0, p95_ms: 9000, transf_conferencia: 1, turnos_semana_passada: 95, turnos_60: 180, turnos_semana_passada_60: 190, hora_brt: 10 }],
   M6: [{ cruzados: 0, total: 1200 }],
   M7: [{ org: "Cruzeiro EaD", retidas: 2 }],
   M8: [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 1700, transf_conferencia: 15, reserva_prometeu_equipe: 15, sem_destino: 0, pct_transf: 30 }],
@@ -82,11 +89,14 @@ const VIVO_PADRAO: Record<string, Resposta> = {
   M11: [{ orfas: 4 }],
 };
 
-function fetcherFalso(opts: { saude?: { status: number; corpo: string } | Error; revisao?: { status: number; corpo: string } | Error } = {}): Fetcher {
+type RespHttp = { status: number; corpo: string } | Error;
+/** `saude` e `revisao` aceitam uma lista: cada chamada consome o próximo item (a última se repete). */
+function fetcherFalso(opts: { saude?: RespHttp | RespHttp[]; revisao?: RespHttp | RespHttp[] } = {}): Fetcher {
+  const proximo = (v: RespHttp | RespHttp[] | undefined, padrao: RespHttp): RespHttp => (Array.isArray(v) ? (v.length > 1 ? v.shift()! : v[0]) : (v ?? padrao));
   return async (url) => {
     const r = url.endsWith("/api/health")
-      ? (opts.saude ?? { status: 200, corpo: '{"status":"ok"}' })
-      : (opts.revisao ?? { status: 200, corpo: JSON.stringify({ revision: revisaoOpaca(SHA_FE) }) });
+      ? proximo(opts.saude, { status: 200, corpo: '{"status":"ok"}' })
+      : proximo(opts.revisao, { status: 200, corpo: JSON.stringify({ revision: revisaoOpaca(SHA_FE) }) });
     if (r instanceof Error) throw r;
     return { status: r.status, text: async () => r.corpo };
   };
@@ -110,9 +120,13 @@ function opcoes(banco: BancoFalso, extra: Partial<OpcoesExecucao> = {}): OpcoesE
     banco,
     fetcher: fetcherFalso(),
     provedorVersao: declaracoes,
+    esperar: async () => {},
     ...extra,
   };
 }
+
+/** Colunas de erro da M5: previstos, provedor, aplicação (e outros). */
+const ERROS = (previstos: number, provedor: number, aplicacao: number) => ({ erros_previstos: previstos, erros_provedor: provedor, erros_aplicacao: aplicacao });
 
 const verificacao = (r: Awaited<ReturnType<typeof executar>>, id: string) => r.verificacoes.find((v) => v.id === id)!;
 
@@ -128,7 +142,7 @@ describe("estados e veredito", () => {
 
   it("valor acima do limiar de atenção mas abaixo do alarme: observar", async () => {
     const b = new BancoFalso(40);
-    b.respostas.M3 = [{ org: "Cruzeiro EaD", falhas: 12, total: 900, pct: 1.1, falhas_60: 20, total_60: 1800, pct_60: 1.1, base_pct: 0.62 }];
+    b.respostas.M3 = [{ org: "Cruzeiro EaD", categoria: "atendimento", falhas: 12, total: 900, pct: 1.1, falhas_60: 20, total_60: 1800, pct_60: 1.1, base_pct: 0.62 }];
     const r = await executar(opcoes(b));
     expect(verificacao(r, "M3").estado).toBe("atencao");
     expect(r.veredito).toBe("observar");
@@ -142,14 +156,20 @@ describe("estados e veredito", () => {
     expect(r.veredito).toBe("observar");
   });
 
-  it("M1 no SAC da Cruzeiro EaD atinge o gatilho G1: voltar", async () => {
+  it("M1 no SAC da Cruzeiro EaD atinge o gatilho G1: alarme para decisão humana (observar); só o modo antigo dá voltar", async () => {
     const b = new BancoFalso(40);
     b.respostas.M1 = [{ org: "Cruzeiro EaD", canal_marca: "882c37", bloqueadas: 1 }];
     const r = await executar(opcoes(b));
     expect(verificacao(r, "M1").estado).toBe("alarme");
     expect(r.gatilhos_rollback.find((g) => g.id === "G1")!.situacao).toBe(true);
-    expect(r.veredito).toBe("voltar");
-    expect(r.motivos[0]).toContain("f4fd2c96");
+    expect(r.veredito).toBe("observar");
+    expect(r.alarmes_humanos[0]).toMatchObject({ id: "G1", situacao: "atingido", medido: "1 bloqueio(s) em 30 min", base: "esperado 0" });
+    expect(r.alarmes_humanos[0].alvo).toContain("f4fd2c96");
+    const antigo = await executar(opcoes(b, { modoMetricas: "rollback-por-metrica" }));
+    expect(antigo.veredito).toBe("voltar");
+    expect(antigo.motivos[0]).toContain("MODO ANTIGO");
+    expect(antigo.motivos.join(" ")).toContain("f4fd2c96");
+    expect(paraMarkdown(antigo)).toContain("MODO ANTIGO: ROLLBACK POR MÉTRICA");
   });
 
   it("M1 com 10 ou mais bloqueios somados numa org atinge G1; abaixo disso, em org secundária, é só atenção", async () => {
@@ -164,37 +184,42 @@ describe("estados e veredito", () => {
     ];
     r = await executar(opcoes(b));
     expect(r.gatilhos_rollback.find((g) => g.id === "G1")!.situacao).toBe(true);
-    expect(r.veredito).toBe("voltar");
+    expect(r.veredito).toBe("observar");
   });
 
-  it("queda de 60% na entrada em org grande atinge G2 com a janela completa", async () => {
+  it("queda de 60% na entrada em org grande atinge G2 com a janela completa: alarme humano com alvo sugerido", async () => {
     const b = new BancoFalso(40);
     b.respostas.M4 = [{ org: "Cruzeiro EaD", direction: "in", agora: 200, semana_passada: 500 }];
     const r = await executar(opcoes(b));
     expect(r.gatilhos_rollback.find((g) => g.id === "G2")!.situacao).toBe(true);
-    expect(r.veredito).toBe("voltar");
+    expect(r.veredito).toBe("observar");
+    expect(r.alarmes_humanos[0]).toMatchObject({ id: "G2", base: "500 mensagens na mesma janela da semana passada" });
+    expect(r.alarmes_humanos[0].medido).toContain("60");
   });
 
-  it("queda do total de turnos acima de 50% atinge G3; erro acima de 1% também", async () => {
+  it("queda do total de turnos acima de 50% atinge G3; erro de aplicação acima de 1% também (ambos só alarme humano)", async () => {
     const b = new BancoFalso(70);
-    b.respostas.M5 = [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 30, pct_transf: 26, pct_erro: 0, erros: 0, p95_ms: 9000, transf_conferencia: 0, turnos_semana_passada: 120, turnos_60: 60, turnos_semana_passada_60: 250, hora_brt: 10 }];
+    b.respostas.M5 = [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 30, pct_transf: 26, ...ERROS(0, 0, 0), p95_ms: 9000, transf_conferencia: 0, turnos_semana_passada: 120, turnos_60: 60, turnos_semana_passada_60: 250, hora_brt: 10 }];
     expect((await executar(opcoes(b))).gatilhos_rollback.find((g) => g.id === "G3")!.situacao).toBe(true);
-    b.respostas.M5 = [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 100, pct_transf: 26, pct_erro: 5, erros: 5, p95_ms: 9000, transf_conferencia: 0, turnos_semana_passada: 100, turnos_60: 200, turnos_semana_passada_60: 200, hora_brt: 10 }];
-    expect((await executar(opcoes(b))).veredito).toBe("voltar");
+    b.respostas.M5 = [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 100, pct_transf: 26, ...ERROS(0, 0, 5), p95_ms: 9000, transf_conferencia: 0, turnos_semana_passada: 100, turnos_60: 200, turnos_semana_passada_60: 200, hora_brt: 10 }];
+    const r = await executar(opcoes(b));
+    expect(r.veredito).toBe("observar");
+    expect(r.gatilhos_rollback.find((g) => g.id === "G3")!.situacao).toBe(true);
+    expect((await executar(opcoes(b, { modoMetricas: "rollback-por-metrica" }))).veredito).toBe("voltar");
   });
 
   it("M5: conferência acima de 5 às 7h BRT é alarme, mas 8 fora dessa faixa (limite 15) não é", async () => {
     const b = new BancoFalso(40);
-    const linha = (hora: number) => [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 60, pct_transf: 26, pct_erro: 0, erros: 0, p95_ms: 9000, transf_conferencia: 8, turnos_semana_passada: 60, hora_brt: hora }];
+    const linha = (hora: number) => [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 60, pct_transf: 26, ...ERROS(0, 0, 0), p95_ms: 9000, transf_conferencia: 8, turnos_semana_passada: 60, hora_brt: hora }];
     b.respostas.M5 = linha(7);
     expect(verificacao(await executar(opcoes(b)), "M5").estado).toBe("alarme");
     b.respostas.M5 = linha(11);
     expect(verificacao(await executar(opcoes(b)), "M5").estado).not.toBe("alarme");
   });
 
-  it("G5 só vale com 60 min desde a publicação; antes disso fica pendente e o veredito é observar", async () => {
+  it("G5 (atendimento) só vale com 60 min desde a publicação; antes disso fica pendente; depois, alarme humano e o veredito é observar", async () => {
     const b = new BancoFalso(40);
-    b.respostas.M3 = [{ org: "Cruzeiro EaD", falhas: 30, total: 900, pct: 3.3, falhas_60: 60, total_60: 1800, pct_60: 3.3, base_pct: 0.62 }];
+    b.respostas.M3 = [{ org: "Cruzeiro EaD", categoria: "atendimento", falhas: 30, total: 900, pct: 3.3, falhas_60: 60, total_60: 1800, pct_60: 3.3, base_pct: 0.62 }];
     let r = await executar(opcoes(b));
     expect(verificacao(r, "M3").estado).toBe("alarme");
     expect(r.gatilhos_rollback.find((g) => g.id === "G5")!.situacao).toBe("pendente");
@@ -202,7 +227,9 @@ describe("estados e veredito", () => {
     b.minDepois = 65;
     r = await executar(opcoes(b));
     expect(r.gatilhos_rollback.find((g) => g.id === "G5")!.situacao).toBe(true);
-    expect(r.veredito).toBe("voltar");
+    expect(r.veredito).toBe("observar");
+    expect(r.alarmes_humanos).toHaveLength(1);
+    expect(r.alarmes_humanos[0].alvo).toContain("f4fd2c96");
   });
 
   it("M8 no modo 24h: transferência de 39% no SAC com mais de 1.000 turnos atinge G4, mas outro agente a 39% não", async () => {
@@ -213,7 +240,7 @@ describe("estados e veredito", () => {
     b.respostas.M8 = [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 1700, transf_conferencia: 12, reserva_prometeu_equipe: 12, sem_destino: 0, pct_transf: 39 }];
     r = await executar(opcoes(b, { modo: "pos-24h" }));
     expect(r.gatilhos_rollback.find((g) => g.id === "G4")!.situacao).toBe(true);
-    expect(r.veredito).toBe("voltar");
+    expect(r.veredito).toBe("observar");
   });
 
   it("M9: rewrite_timeout acima de 5% dos turnos é alarme", async () => {
@@ -340,7 +367,9 @@ describe("serviços, workers e versões", () => {
     expect(aut.estado).toBe("alarme");
     expect(aut.detalhe).toContain("parado");
     expect(camp.estado).toBe("nao_verificavel");
-    expect(r.veredito).toBe("observar");
+    // Sinal de vida direto parado nas duas leituras: falha técnica confirmada.
+    expect(r.veredito).toBe("voltar");
+    expect(camp.tecnica).toBeUndefined();
   });
 
   it("fila do webhook com atraso gera atenção; workers sem permissão ficam não verificáveis mas não bloqueiam", async () => {
@@ -358,7 +387,8 @@ describe("serviços, workers e versões", () => {
     const errada = provedorDeArquivo(JSON.stringify({ "worker-campaigns": { sha: "f4fd2c96ef23", fonte: "log de boot" }, "worker-distribution": SHA }));
     const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: errada }));
     expect(r.servicos.find((s) => s.servico === "worker-campaigns" && s.verificacao.startsWith("versão"))!.estado).toBe("alarme");
-    expect(r.veredito).toBe("observar");
+    // Versão diferente da esperada nas duas leituras: falha técnica confirmada.
+    expect(r.veredito).toBe("voltar");
   });
 
   it("frontend: a revisão pública precisa bater com o SHA esperado", async () => {
@@ -367,11 +397,22 @@ describe("serviços, workers e versões", () => {
     expect(revisaoOpaca(SHA_FE)).toBe("3a42cab6f1ff");
   });
 
-  it("API degradada é atenção; API fora do ar é alarme", async () => {
+  it("API degradada é atenção; saúde ruim lida com sucesso é alarme técnico; falha de leitura (rede, HTTP, corpo ilegível) é não verificável, nunca voltar", async () => {
+    const saude = (r: Awaited<ReturnType<typeof executar>>) => r.servicos.find((s) => s.servico === "api" && s.verificacao.startsWith("GET"))!;
     let r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: { status: 200, corpo: '{"status":"degraded"}' } }) }));
-    expect(r.servicos.find((s) => s.servico === "api" && s.verificacao.startsWith("GET"))!.estado).toBe("atencao");
-    r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: new Error("ECONNREFUSED") }) }));
-    expect(r.servicos.find((s) => s.servico === "api" && s.verificacao.startsWith("GET"))!.estado).toBe("alarme");
+    expect(saude(r).estado).toBe("atencao");
+    expect(r.veredito).toBe("observar");
+    r = await executar(opcoes(new BancoFalso(40), { fetcher: fetcherFalso({ saude: { status: 200, corpo: '{"status":"error"}' } }) }));
+    expect(saude(r)).toMatchObject({ estado: "alarme", tecnica: true, dominio: "saude" });
+    expect(r.veredito).toBe("voltar");
+    for (const falha of [new Error("ECONNREFUSED"), new Error("This operation was aborted"), { status: 503, corpo: "" }, { status: 502, corpo: '{"status":"ok"}' }, { status: 200, corpo: "<html>" }]) {
+      // soVersao: sem declaração de saúde, que de outro modo cobriria a leitura que falhou.
+      r = await executar(opcoes(new BancoFalso(40), { provedorVersao: soVersao, fetcher: fetcherFalso({ saude: falha }) }));
+      expect(saude(r).estado, String(falha instanceof Error ? falha.message : falha.status)).toBe("nao_verificavel");
+      expect(saude(r).detalhe).toContain("falha de monitoramento");
+      expect(r.veredito).toBe("observar");
+      expect(r.confirmacao).toBeNull();
+    }
   });
 });
 
@@ -434,9 +475,12 @@ describe("somente leitura e privacidade", () => {
     const r = await executar(opcoes(new BancoFalso(40)));
     const md = paraMarkdown(r);
     expect(md).toContain("## Veredito: SEGUIR");
-    expect(md).toContain("Gatilhos objetivos de rollback");
+    expect(md).toContain("Alarmes para decisão de uma pessoa");
+    expect(md).toContain("Rollback automático apenas para falhas técnicas inequívocas de publicação");
+    expect(md).toContain("OBSERVAÇÃO (padrão)");
+    expect(md).toContain("2026-12-11 a 2026-12-25");
     for (let i = 1; i <= 11; i++) expect(md).toContain(`M${i}`);
-    expect(JSON.parse(JSON.stringify(r)).versao_schema).toBe(1);
+    expect(JSON.parse(JSON.stringify(r)).versao_schema).toBe(2);
   });
 });
 
@@ -462,7 +506,7 @@ describe("revisão do PR #424: B1, B2, N1 a N4", () => {
     expect(r.servicos.find((s) => s.servico === "worker-distribution" && !s.verificacao.startsWith("versão"))!.detalhe).toContain("saúde declarada");
     const velho = provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log de boot", saude: "ok", bootEm: "2026-12-15T09:00:00Z" }]))));
     const r2 = await executar(opcoes(new BancoFalso(40), { provedorVersao: velho }));
-    expect(r2.veredito).toBe("observar");
+    expect(r2.veredito).toBe("voltar");
     expect(r2.servicos.find((s) => s.servico === "api" && s.verificacao.startsWith("versão"))!.estado).toBe("alarme");
   });
 
@@ -501,7 +545,7 @@ describe("revisão do PR #424: B1, B2, N1 a N4", () => {
     const r = await executar(opcoes(b));
     const g2 = r.gatilhos_rollback.find((g) => g.id === "G2")!;
     expect(g2.situacao).toBe(true);
-    expect(r.veredito).toBe("voltar");
+    expect(r.veredito).toBe("observar");
   });
 
   it("B2: --janela-m4 amplia só o M4; o G2 só vale com a janela completa", async () => {
@@ -523,7 +567,7 @@ describe("revisão do PR #424: B1, B2, N1 a N4", () => {
 
   it("N1: 1 erro em 29 turnos (3,4%) não aciona G3 nem alarme; 5 erros acionam", async () => {
     const b = new BancoFalso(40);
-    const ag = (erros: number, turnos: number) => [{ org: "Cruzeiro EaD", agente: "149c50", turnos, pct_transf: 26, pct_erro: Math.round((10000 * erros) / turnos) / 100, erros, p95_ms: 9000, transf_conferencia: 0, turnos_semana_passada: turnos, turnos_60: turnos * 2, turnos_semana_passada_60: turnos * 2, hora_brt: 10 }];
+    const ag = (erros: number, turnos: number) => [{ org: "Cruzeiro EaD", agente: "149c50", turnos, pct_transf: 26, ...ERROS(0, 0, erros), p95_ms: 9000, transf_conferencia: 0, turnos_semana_passada: turnos, turnos_60: turnos * 2, turnos_semana_passada_60: turnos * 2, hora_brt: 10 }];
     b.respostas.M5 = ag(1, 29);
     let r = await executar(opcoes(b));
     expect(verificacao(r, "M5").estado).toBe("ok");
@@ -539,7 +583,7 @@ describe("revisão do PR #424: B1, B2, N1 a N4", () => {
 
   it("N1: queda do total só aciona G3 com base de 100 e confirmação em 60 min", async () => {
     const b = new BancoFalso(70);
-    const ag = (turnos: number, sp: number, t60: number, sp60: number) => [{ org: "Cruzeiro EaD", agente: "149c50", turnos, pct_transf: 26, pct_erro: 0, erros: 0, p95_ms: 9000, transf_conferencia: 0, turnos_semana_passada: sp, turnos_60: t60, turnos_semana_passada_60: sp60, hora_brt: 10 }];
+    const ag = (turnos: number, sp: number, t60: number, sp60: number) => [{ org: "Cruzeiro EaD", agente: "149c50", turnos, pct_transf: 26, ...ERROS(0, 0, 0), p95_ms: 9000, transf_conferencia: 0, turnos_semana_passada: sp, turnos_60: t60, turnos_semana_passada_60: sp60, hora_brt: 10 }];
     b.respostas.M5 = ag(50, 395, 300, 600); // 30 min caiu, 60 min não
     let r = await executar(opcoes(b));
     expect(r.gatilhos_rollback.find((g) => g.id === "G3")!.situacao).toBe(false);
@@ -561,7 +605,8 @@ describe("revisão do PR #424: B1, B2, N1 a N4", () => {
     let r = await executar(opcoes(b));
     expect(r.gatilhos_rollback.find((g) => g.id === "G1")!.situacao).toBe(true);
     expect(r.gatilhos_rollback.find((g) => g.id === "G1")!.evidencia).toContain("indicador indireto");
-    expect(r.veredito).toBe("voltar");
+    expect(r.veredito).toBe("observar");
+    expect(r.alarmes_humanos[0]).toMatchObject({ id: "G1", base: "0.3 por janela (7 dias)" });
     b.respostas.M2 = [{ org: "Dna Work", status: "FAILED_HANDLED", agora: 6, base_janela: 0.3, envio_agora: 6, envio_base_janela: 0.3 }];
     r = await executar(opcoes(b));
     expect(r.gatilhos_rollback.find((g) => g.id === "G1")!.situacao).toBe(false);
@@ -589,5 +634,366 @@ describe("revisão do PR #424: B1, B2, N1 a N4", () => {
     b.respostas.M6 = [{ cruzados: 0, total: 500 }];
     r = await executar(opcoes(b, { modo: "pos-rollback" }));
     expect(verificacao(r, "M6").estado).toBe("referencia");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Política de 11/12/2026: voltar só por falha técnica inequívoca, confirmada em duas leituras
+// ---------------------------------------------------------------------------
+const PARADO = [{ recente: 0, n_1h: 0, n_24h: 100, ultimo: "2026-12-15T05:00:00" }];
+const servico = (r: Awaited<ReturnType<typeof executar>>, nome: string, inicio: string) => r.servicos.find((s) => s.servico === nome && s.verificacao.startsWith(inicio))!;
+
+describe("política: falha técnica de publicação com confirmação", () => {
+  it("confirma: o mesmo serviço parado nas duas leituras dá voltar, depois de esperar o intervalo (padrão 120 s)", async () => {
+    const esperas: number[] = [];
+    const b = new BancoFalso(40);
+    b.respostas["W:automacoes"] = PARADO;
+    const r = await executar(opcoes(b, { esperar: async (ms) => void esperas.push(ms) }));
+    expect(esperas).toEqual([120_000]);
+    expect(r.veredito).toBe("voltar");
+    expect(r.confirmacao!.confirmadas).toEqual([expect.objectContaining({ servico: "worker-automations", dominio: "sinal_de_vida" })]);
+    expect(r.motivos[0]).toContain("CONFIRMADA em duas leituras");
+    expect(r.motivos[0]).toContain("worker-automations");
+    expect(paraMarkdown(r)).toContain("CONFIRMADA: worker-automations");
+  });
+
+  it("o intervalo é parâmetro: 30 s esperam 30 000 ms", async () => {
+    const esperas: number[] = [];
+    const b = new BancoFalso(40);
+    b.respostas["W:automacoes"] = PARADO;
+    await executar(opcoes(b, { confirmarAposS: 30, esperar: async (ms) => void esperas.push(ms) }));
+    expect(esperas).toEqual([30_000]);
+  });
+
+  it("não confirma: parado na primeira leitura e vivo na segunda é observar, nunca voltar", async () => {
+    const b = new BancoFalso(40);
+    b.sequencias["W:automacoes"] = [PARADO, vivo()];
+    const r = await executar(opcoes(b));
+    expect(r.veredito).toBe("observar");
+    expect(r.confirmacao!.confirmadas).toEqual([]);
+    expect(r.confirmacao!.nao_confirmadas[0]).toMatchObject({ servico: "worker-automations", motivo: expect.stringContaining("não repetiu a falha") });
+    expect(r.motivos.join(" ")).toContain("NÃO confirmada");
+  });
+
+  it("segunda leitura falha por monitoramento (consulta com erro ou timeout): não confirma, observar", async () => {
+    const b = new BancoFalso(40);
+    b.sequencias["W:automacoes"] = [PARADO, new ErroBanco("canceling statement due to statement timeout", "outro")];
+    const r = await executar(opcoes(b));
+    expect(r.veredito).toBe("observar");
+    expect(r.confirmacao!.nao_confirmadas[0].motivo).toContain("falhou por monitoramento");
+    expect(servico(r, "worker-automations", "automation_logs").estado).toBe("erro");
+    // Mesma coisa na saúde HTTP: 200 com status ruim e depois timeout.
+    const h = await executar(opcoes(new BancoFalso(40), { provedorVersao: soVersao, fetcher: fetcherFalso({ saude: [{ status: 200, corpo: '{"status":"error"}' }, new Error("aborted")] }) }));
+    expect(h.veredito).toBe("observar");
+    expect(servico(h, "api", "GET /api/health").estado).toBe("nao_verificavel");
+    expect(h.confirmacao!.nao_confirmadas[0].motivo).toContain("monitoramento");
+  });
+
+  it("falha em serviço diferente na segunda leitura não confirma nenhuma das duas", async () => {
+    const b = new BancoFalso(40);
+    b.sequencias["W:automacoes"] = [PARADO, vivo()];
+    b.sequencias["W:whatsapp"] = [vivo(), vivo({ recente: 0, n_1h: 0 })];
+    const r = await executar(opcoes(b));
+    expect(r.veredito).toBe("observar");
+    expect(r.confirmacao!.confirmadas).toEqual([]);
+    const por = Object.fromEntries(r.confirmacao!.nao_confirmadas.map((n) => [n.servico, n.motivo]));
+    expect(por["worker-automations"]).toContain("não repetiu a falha");
+    expect(por["worker-whatsapp"]).toContain("só na segunda leitura");
+  });
+
+  it("versão diferente: confirma só se a segunda leitura repetir; domínios diferentes do mesmo serviço não se confundem", async () => {
+    let chamadas = 0;
+    const flutuante = async (srv: string) => (srv === "api" ? { sha: ++chamadas === 1 ? "f4fd2c96ef23" : SHA, fonte: "teste", saude: "ok" as const } : { sha: SHA, fonte: "teste", saude: "ok" as const });
+    const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: flutuante }));
+    expect(r.veredito).toBe("observar");
+    expect(r.confirmacao!.nao_confirmadas[0]).toMatchObject({ servico: "api", dominio: "versao" });
+    const fixa = provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: s === "api" ? "f4fd2c96ef23" : SHA, fonte: "teste", saude: "ok" }]))));
+    const c = await executar(opcoes(new BancoFalso(40), { provedorVersao: fixa }));
+    expect(c.veredito).toBe("voltar");
+    expect(c.confirmacao!.confirmadas[0]).toMatchObject({ servico: "api", dominio: "versao" });
+    expect(c.motivos[0]).toContain("versão diferente da esperada");
+  });
+
+  it("declaração de ciclo de quedas (log) confirmada nas duas leituras dá voltar", async () => {
+    const decl = provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log de boot", saude: s === "worker-etl" ? "ciclo_de_quedas" : "ok" }]))));
+    const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: decl }));
+    expect(servico(r, "worker-etl", "contacts.createdAt").tecnica).toBe(true);
+    expect(r.veredito).toBe("voltar");
+    expect(r.motivos[0]).toContain("ciclo de quedas");
+  });
+
+  it("falha de monitoramento persistente nunca vira voltar nem dispara segunda leitura: não verificável e observar", async () => {
+    const esperas: number[] = [];
+    const b = new BancoFalso(40);
+    b.respostas["W:automacoes"] = new ErroBanco("timeout", "outro");
+    b.respostas["W:whatsapp"] = new ErroBanco("permission denied for table messages", "permissao");
+    const r = await executar(opcoes(b, { provedorVersao: soVersao, fetcher: fetcherFalso({ saude: { status: 503, corpo: "" }, revisao: new Error("ETIMEDOUT") }), esperar: async (ms) => void esperas.push(ms) }));
+    expect(r.veredito).toBe("observar");
+    expect(esperas).toEqual([]);
+    expect(r.confirmacao).toBeNull();
+    expect(servico(r, "frontend", "GET /api/app-revision").estado).toBe("nao_verificavel");
+  });
+
+  it("linha de base nunca repete a leitura nem dá voltar", async () => {
+    const esperas: number[] = [];
+    const b = new BancoFalso(0);
+    b.respostas["W:automacoes"] = PARADO;
+    const r = await executar(opcoes(b, { modo: "linha-de-base", publicadoEm: null, provedorVersao: null, esperar: async (ms) => void esperas.push(ms) }));
+    expect(esperas).toEqual([]);
+    expect(r.veredito).toBe("observar");
+  });
+
+  it("falha técnica confirmada manda voltar mesmo no modo de observação das métricas, com o SHA anterior da linha de base", async () => {
+    const base = await executar(opcoes(new BancoFalso(0), { modo: "linha-de-base", publicadoEm: null, provedorVersao: null, sha: "f4fd2c96ef23" }));
+    const b = new BancoFalso(40);
+    b.respostas["W:automacoes"] = PARADO;
+    const r = await executar(opcoes(b, { baseline: base }));
+    expect(r.veredito).toBe("voltar");
+    expect(r.motivos[0]).toContain("f4fd2c96");
+  });
+});
+
+describe("política: alarmes por métrica e modo explícito", () => {
+  it("o padrão é observação, com a data de início, o fim (14 dias) e as frases do dono no JSON e no relatório", async () => {
+    const r = await executar(opcoes(new BancoFalso(40)));
+    expect(r.politica).toMatchObject({ modo_metricas: "observacao", observacao_inicio: "2026-12-11", observacao_fim: "2026-12-25" });
+    expect(r.politica.frases[0]).toContain("Rollback automático apenas para falhas técnicas inequívocas de publicação");
+    expect(r.politica.frases[1]).toContain("14 dias de observação");
+    expect(fimDaObservacao("2026-12-20")).toBe("2027-01-03");
+    const md = paraMarkdown(await executar(opcoes(new BancoFalso(40), { observacaoInicio: "2026-12-20" })));
+    expect(md).toContain("2026-12-20 a 2027-01-03");
+    expect(md).toContain("Nenhum alarme por métrica");
+  });
+
+  it("todos os gatilhos G1 a G5 são alarme humano no padrão e só o modo antigo explícito os transforma em voltar", async () => {
+    const casos: Array<[string, (b: BancoFalso) => void, number]> = [
+      ["G1", (b) => (b.respostas.M1 = [{ org: "Cruzeiro EaD", canal_marca: "882c37", bloqueadas: 2 }]), 40],
+      ["G2", (b) => (b.respostas.M4 = [{ org: "Cruzeiro EaD", direction: "in", agora: 100, semana_passada: 500 }]), 40],
+      ["G3", (b) => (b.respostas.M5 = [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 100, pct_transf: 26, ...ERROS(0, 0, 6), p95_ms: 9000, transf_conferencia: 0, turnos_semana_passada: 100, turnos_60: 200, turnos_semana_passada_60: 200, hora_brt: 10 }]), 40],
+      ["G4", (b) => (b.respostas.M8 = [{ org: "Cruzeiro EaD", agente: "149c50", turnos: 1700, transf_conferencia: 45, reserva_prometeu_equipe: 0, sem_destino: 0, pct_transf: 30 }]), 1440],
+      ["G5", (b) => (b.respostas.M3 = [{ org: "Cruzeiro EaD", categoria: "atendimento", falhas: 30, total: 900, pct: 3.3, falhas_60: 60, total_60: 1800, pct_60: 3.3, base_pct: 0.62 }]), 70],
+    ];
+    for (const [id, monta, min] of casos) {
+      const b = new BancoFalso(min);
+      monta(b);
+      const modo = min === 1440 ? "pos-24h" : "pos-30min";
+      const novo = await executar(opcoes(b, { modo }));
+      expect(novo.veredito, id).toBe("observar");
+      expect(novo.alarmes_humanos.map((a) => a.id), id).toContain(id);
+      const a = novo.alarmes_humanos.find((x) => x.id === id)!;
+      expect(a.medido.length, id).toBeGreaterThan(0);
+      expect(a.base.length, id).toBeGreaterThan(0);
+      expect(a.alvo, id).toMatch(/Voltar a [0-9a-f]{8}/);
+      expect(novo.motivos.join(" ")).toContain("ALARME para decisão de uma pessoa");
+      const antigo = await executar(opcoes(b, { modo, modoMetricas: "rollback-por-metrica" }));
+      expect(antigo.veredito, id).toBe("voltar");
+    }
+  });
+
+  it("o relatório lista cada alarme com medido, base e alvo sugerido", async () => {
+    const b = new BancoFalso(70);
+    b.respostas.M3 = [{ org: "Cruzeiro EaD", categoria: "atendimento", falhas: 30, total: 900, pct: 3.3, falhas_60: 60, total_60: 1800, pct_60: 3.3, base_pct: 0.62 }];
+    const md = paraMarkdown(await executar(opcoes(b)));
+    const secao = md.slice(md.indexOf("## Alarmes para decisão de uma pessoa"), md.indexOf("## Gatilhos por métrica"));
+    expect(secao).toContain("G5: falha de envio: atendimento (Cruzeiro EaD)");
+    expect(secao).toContain("3.30% em 30 min (30 de 900)");
+    expect(secao).toContain("0.62% (7 dias, mesma categoria)");
+    expect(secao).toContain("Voltar a f4fd2c96");
+  });
+});
+
+describe("M3: atendimento separado de campanhas e modelos", () => {
+  const linhaM3 = (categoria: string, falhas: number, total: number, base: number, f60 = falhas, t60 = total) => ({ org: "Cruzeiro Comercial", categoria, falhas, total, pct: Math.round((10000 * falhas) / total) / 100, falhas_60: f60, total_60: t60, pct_60: Math.round((10000 * f60) / t60) / 100, base_pct: base });
+
+  it("atendimento: abaixo do piso de 8 falhas não alarma mesmo com taxa alta; com 8 e taxa acima de 2x a base, alarma", async () => {
+    const b = new BancoFalso(70);
+    b.respostas.M3 = [linhaM3("atendimento", 7, 40, 0.32)];
+    let r = await executar(opcoes(b));
+    expect(verificacao(r, "M3").estado).toBe("atencao");
+    expect(r.alarmes_humanos).toEqual([]);
+    b.respostas.M3 = [linhaM3("atendimento", 8, 40, 0.32)];
+    r = await executar(opcoes(b));
+    expect(verificacao(r, "M3").estado).toBe("alarme");
+    expect(r.alarmes_humanos[0].rotulo).toContain("atendimento");
+    // Piso atingido, mas a taxa está dentro de 2x a base: não alarma.
+    b.respostas.M3 = [linhaM3("atendimento", 8, 3000, 0.32)];
+    expect(verificacao(await executar(opcoes(b)), "M3").estado).not.toBe("alarme");
+  });
+
+  it("campanhas e modelos: informativo (referência) mesmo com falha alta; alarme só com 3x a base e 50 falhas", async () => {
+    const b = new BancoFalso(70);
+    b.respostas.M3 = [linhaM3("campanhas_modelos", 40, 100, 9.5)];
+    let r = await executar(opcoes(b));
+    expect(verificacao(r, "M3").linhas[0].estado).toBe("referencia");
+    expect(r.alarmes_humanos).toEqual([]);
+    expect(r.veredito).toBe("seguir");
+    b.respostas.M3 = [linhaM3("campanhas_modelos", 60, 150, 9.5)];
+    r = await executar(opcoes(b));
+    expect(verificacao(r, "M3").linhas[0].estado).toBe("alarme");
+    expect(r.alarmes_humanos[0].rotulo).toContain("campanhas e modelos");
+    expect(r.veredito).toBe("observar");
+  });
+
+  it("cada categoria tem linha, base e alarme próprios, e a taxa de modelos não contamina o atendimento", async () => {
+    const b = new BancoFalso(70);
+    b.respostas.M3 = [linhaM3("atendimento", 2, 400, 0.32), linhaM3("campanhas_modelos", 200, 900, 9.5)];
+    const r = await executar(opcoes(b));
+    const chaves = verificacao(r, "M3").linhas.map((l) => `${l.chave}:${l.estado}`);
+    expect(chaves).toEqual(["Cruzeiro Comercial|atendimento:ok", "Cruzeiro Comercial|campanhas_modelos:referencia"]);
+    expect(verificacao(r, "M3").linhas.map((l) => l.detalhes.base_pct)).toEqual([0.32, 9.5]);
+    expect(r.alarmes_humanos).toHaveLength(0);
+  });
+
+  it("regras compartilhadas com a calibração dão o mesmo resultado", () => {
+    expect(julgarFalhaEnvio("atendimento", 8, 40, 20, 0.32)).toBe("alarme");
+    expect(julgarFalhaEnvio("atendimento", 4, 40, 10, 0.32)).toBe("ok");
+    expect(julgarFalhaEnvio("campanhas_modelos", 10, 20, 50, 9.5)).toBe("referencia");
+  });
+
+  it("M3 só consulta contagem por sendStatus e messageType (sem sendError nem content)", () => {
+    const m3 = CONSULTAS.find((c) => c.id === "M3")!;
+    expect(lintSql(m3.sql)).toEqual([]);
+    expect(m3.sql).toContain('m."messageType" = \'template\'');
+    expect(m3.sql.replace(/--[^\n]*/g, "")).not.toMatch(/sendError|content/);
+  });
+});
+
+describe("M5: erro da IA classificado por código", () => {
+  const linhaM5 = (previstos: number, provedor: number, aplicacao: number, turnos = 100) => [{ org: "Cruzeiro EaD", agente: "149c50", turnos, pct_transf: 26, ...ERROS(previstos, provedor, aplicacao), p95_ms: 9000, transf_conferencia: 0, turnos_semana_passada: turnos, turnos_60: turnos * 2, turnos_semana_passada_60: turnos * 2, hora_brt: 10 }];
+
+  it("erro previsto (limit_turns e equivalentes) fica fora do alarme, por maior que seja", async () => {
+    const b = new BancoFalso(70);
+    b.respostas.M5 = linhaM5(40, 0, 0);
+    const r = await executar(opcoes(b));
+    expect(verificacao(r, "M5").estado).toBe("ok");
+    expect(r.alarmes_humanos).toEqual([]);
+    expect(verificacao(r, "M5").linhas[0].detalhes.erros_previstos).toBe(40);
+  });
+
+  it("falha do provedor e regressão da aplicação são alarmes distintos, cada um com a sua contagem", async () => {
+    const b = new BancoFalso(70);
+    b.respostas.M5 = linhaM5(0, 6, 0);
+    let r = await executar(opcoes(b));
+    expect(r.alarmes_humanos.map((a) => a.rotulo)).toEqual(["falha do provedor (Cruzeiro EaD/149c50)"]);
+    expect(r.alarmes_humanos[0].notaAlvo).toContain("provedor");
+    expect(r.alarmes_humanos[0].alvo).toContain("65a98635");
+    b.respostas.M5 = linhaM5(0, 0, 6);
+    r = await executar(opcoes(b));
+    expect(r.alarmes_humanos.map((a) => a.rotulo)).toEqual(["regressão da aplicação (Cruzeiro EaD/149c50)"]);
+    expect(r.alarmes_humanos[0].notaAlvo).toBeUndefined();
+    // As classes não se somam: 3 de cada (2 x 3% mas nenhuma chega a 5) alarmam como estado, sem alarme de decisão.
+    b.respostas.M5 = linhaM5(0, 3, 3);
+    r = await executar(opcoes(b));
+    expect(verificacao(r, "M5").estado).toBe("alarme");
+    expect(r.alarmes_humanos).toEqual([]);
+    expect(julgarErroIa(2, 100)).toBe("atencao");
+    expect(julgarErroIa(3, 19)).toBe("ok");
+  });
+
+  it("a lista fechada do código bate com a consulta M5 e com src/services/ai-v2/turn-error.ts", () => {
+    const m5 = CONSULTAS.find((c) => c.id === "M5")!.sql;
+    const doc = readFileSync(join(fileURLToPath(new URL(".", import.meta.url)), "../../../src/services/ai-v2/turn-error.ts"), "utf8");
+    const codeRe = /const CODE_RE = (\/.*\/);/.exec(doc)![1];
+    const re = new RegExp(codeRe.slice(1, -1));
+    const todos = [...CODIGOS_ERRO_PREVISTO, ...CODIGOS_ERRO_PROVEDOR];
+    for (const c of todos) {
+      expect(re.test(c), `${c} está em CODE_RE`).toBe(true);
+      expect(m5, c).toContain(`'${c}'`);
+    }
+    // Nenhum código além dos das duas listas é citado na consulta (o resto é "aplicação").
+    const citados = [...m5.replace(/--[^\n]*/g, "").matchAll(/'((?:limit|llm|rewrite)_[a-z]+)'/g)].map((m) => m[1]);
+    expect(new Set(citados)).toEqual(new Set(todos));
+    expect(doc).toContain("startsWith(\"limit_\")");
+  });
+
+  it("o lint aceita error só em IS NULL ou IN/NOT IN com lista constante, nunca o valor", () => {
+    const base = (cond: string) => `SELECT count(*) FILTER (WHERE ${cond}) AS n FROM ai_simple_turn_logs t`;
+    expect(lintSql(base("t.error IN ('llm_error', 'llm_timeout')"))).toEqual([]);
+    expect(lintSql(base("t.error IS NOT NULL AND t.error NOT IN ('limit_turns')"))).toEqual([]);
+    for (const ruim of ["t.error = 'llm_error'", "t.error LIKE 'llm%'", "t.error IN (SELECT 'x')", "length(t.error) > 3"]) expect(lintSql(base(ruim)), ruim).not.toEqual([]);
+    expect(lintSql("SELECT t.error FROM ai_simple_turn_logs t")).not.toEqual([]);
+    expect(lintSql("SELECT t.error IN ('a') FROM ai_simple_turn_logs t").length).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Modo calibracao
+// ---------------------------------------------------------------------------
+class BancoCalibracao implements Banco {
+  chamadas: Array<{ sql: string; vars?: Record<string, string> }> = [];
+  constructor(
+    private m3: Row[],
+    private m5: Row[],
+    private id: IdentidadeBanco = IDENTIDADE_OK,
+  ) {}
+  async identidade() {
+    return this.id;
+  }
+  async consultar(sql: string, vars?: Record<string, string>): Promise<Row[]> {
+    this.chamadas.push({ sql, vars });
+    if (sql.includes("FROM messages")) return this.m3;
+    if (sql.includes("FROM ai_simple_turn_logs")) return this.m5;
+    throw new Error("consulta inesperada");
+  }
+}
+
+describe("modo calibracao (somente leitura)", () => {
+  it("conta, por empresa e dia, os alarmes de atendimento, campanhas e modelos, provedor e aplicação", async () => {
+    const banco = new BancoCalibracao(
+      [
+        { org: "Cruzeiro EaD", categoria: "atendimento", dia: "2026-12-08", total: 60, falhas: 10, base_pct: 0.62 },
+        { org: "Cruzeiro EaD", categoria: "atendimento", dia: "2026-12-08", total: 40, falhas: 9, base_pct: 0.62 },
+        { org: "Cruzeiro EaD", categoria: "atendimento", dia: "2026-12-09", total: 4000, falhas: 8, base_pct: 0.62 },
+        { org: "Dna Work", categoria: "campanhas_modelos", dia: "2026-12-08", total: 200, falhas: 90, base_pct: 9.5 },
+        { org: "Dna Work", categoria: "campanhas_modelos", dia: "2026-12-08", total: 200, falhas: 40, base_pct: 9.5 },
+      ],
+      [
+        { org: "Cruzeiro EaD", dia: "2026-12-08", turnos: 100, erros_provedor: 7, erros_aplicacao: 0 },
+        { org: "Cruzeiro EaD", dia: "2026-12-09", turnos: 100, erros_provedor: 0, erros_aplicacao: 4 },
+        { org: "Cruzeiro EaD", dia: "2026-12-09", turnos: 10, erros_provedor: 0, erros_aplicacao: 4 },
+      ],
+    );
+    const r = await calibrar(banco, 14);
+    expect(r.alarmes["Cruzeiro EaD"]["2026-12-08"]).toEqual({ atendimento: 2, campanhas_modelos: 0, provedor: 1, aplicacao: 0 });
+    expect(r.alarmes["Cruzeiro EaD"]["2026-12-09"]).toEqual({ atendimento: 0, campanhas_modelos: 0, provedor: 0, aplicacao: 1 });
+    expect(r.alarmes["Dna Work"]["2026-12-08"]).toEqual({ atendimento: 0, campanhas_modelos: 1, provedor: 0, aplicacao: 0 });
+    expect(banco.chamadas.every((c) => c.vars?.dias === "14")).toBe(true);
+    const md = calibracaoParaMarkdown(r);
+    expect(md).toContain("## Cruzeiro EaD");
+    expect(md).toContain("| 2026-12-08 | 2 | 0 | 1 | 0 |");
+    expect(md).toContain("| **Total** | **2** | **0** | **1** | **1** |");
+  });
+
+  it("sem alarmes, diz isso; dias fora de 1 a 60 são recusados; conexão que não é de leitura nada executa", async () => {
+    expect(calibracaoParaMarkdown(await calibrar(new BancoCalibracao([], []), 7))).toContain("Nenhum alarme no período");
+    for (const d of [0, 61, 1.5]) await expect(calibrar(new BancoCalibracao([], []), d)).rejects.toThrow(/--dias/);
+    const ruim = new BancoCalibracao([], [], { ...IDENTIDADE_OK, somenteLeitura: "off" });
+    await expect(calibrar(ruim, 14)).rejects.toBeInstanceOf(ConexaoNaoELeituraError);
+    expect(ruim.chamadas).toHaveLength(0);
+  });
+
+  it("os SQLs da calibração passam no lint de leitura e privacidade e só levam o número de dias", () => {
+    expect(lintSql(SQL_CALIBRACAO_M3)).toEqual([]);
+    expect(lintSql(SQL_CALIBRACAO_M5)).toEqual([]);
+    expect(SQL_CALIBRACAO_M5).toContain("'llm_error'");
+    expect(SQL_CALIBRACAO_M3).toContain(":'dias'");
+  });
+});
+
+describe("linha de comando", () => {
+  const rodar = (...args: string[]) => spawnSync("npx", ["tsx", join(fileURLToPath(new URL(".", import.meta.url)), "verificar-publicacao.ts"), ...args], { encoding: "utf8", timeout: 60_000 });
+
+  it("recusa parâmetros inválidos com status 3, antes de tocar no banco", () => {
+    const comum = ["--modo", "pos-30min", "--sha", "abcf6a06", "--publicado-em", "2026-12-15T10:00:00Z"];
+    for (const [args, texto] of [
+      [[...comum, "--gatilhos-metricas", "xyz"], "--gatilhos-metricas"],
+      [[...comum, "--confirmar-apos-s", "3"], "--confirmar-apos-s"],
+      [[...comum, "--observacao-inicio", "ontem"], "--observacao-inicio"],
+      [["--modo", "calibracao", "--dias", "0"], "--dias"],
+    ] as Array<[string[], string]>) {
+      const r = rodar(...args);
+      expect(r.status, args.join(" ")).toBe(3);
+      expect(r.stderr).toContain(texto);
+    }
   });
 });

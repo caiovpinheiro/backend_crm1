@@ -33,6 +33,52 @@ export const M2_G1_MIN_ALARME = 5;
 export const M2_G1_MIN_GATILHO = 10;
 export const M2_G1_FATOR = 5;
 
+/**
+ * Códigos de erro do turno (ai_simple_turn_logs.error), lista fechada lida de src/services/ai-v2/turn-error.ts:
+ * CODE_RE (linha 14) define os valores possíveis; o valor da coluna nunca é lido nem impresso, só contado por comparação.
+ * - previsto: isLimitTurnError (linhas 16-19): "o motor parou de propósito, não houve defeito" (limit_turns, limit_tokens, limit_tools).
+ *   HIPÓTESE: os códigos engine_* (turno ignorado: isSkipTurnError, linhas 21-24, e engineCode, linha 118) NÃO entram aqui: ficam em "outros (aplicação)" até a revisão dos 14 dias.
+ * - provedor: classifyLlmError (linhas 31-38) devolve llm_timeout/llm_error; rewrite_timeout/rewrite_error vêm da mesma
+ *   classificação (src/services/ai-v2/llm.ts:513).
+ * - aplicação: todos os demais códigos da lista (kb_error, send_failed, handoff_failed, media_failed, turn_resumed, engine_*, tool_error:*)
+ *   e qualquer valor fora da lista ("outros (aplicação)").
+ * Os mesmos valores aparecem em consultas/M05_turnos_da_ia.sql; um teste confere os dois lados e o turn-error.ts.
+ */
+export const CODIGOS_ERRO_PREVISTO = ["limit_tokens", "limit_turns", "limit_tools"] as const;
+export const CODIGOS_ERRO_PROVEDOR = ["llm_timeout", "llm_error", "rewrite_timeout", "rewrite_error"] as const;
+
+/**
+ * PROPOSTO (revisar ao fim dos 14 dias de observação), alarme de falha de envio de ATENDIMENTO (messageType diferente de 'template').
+ * FATO (psql, 30 dias, sem template, meia hora, todas as empresas somadas): mediana 0, p90 2, p95 3, p99 7, máximo 39.
+ * Piso absoluto de 8 falhas = acima do p99 (7) mesmo somando todas as empresas; a taxa precisa passar 2x a base de 7 dias.
+ */
+export const M3_ATEND_PISO_FALHAS = 8;
+export const M3_ATEND_PISO_FALHAS_ATENCAO = 5;
+export const M3_ATEND_MIN_ENVIOS = 20;
+export const M3_ATEND_FATOR = 2;
+/**
+ * PROPOSTO (revisar ao fim dos 14 dias), CAMPANHAS E MODELOS (messageType = 'template'): informativo, alarme só com desvio grande.
+ * FATO (30 dias): 96% das falhas de envio são de modelo, com taxa de falha própria de 9,5%; uma meia hora de modelo chegou a 16 gatilhos do G5 antigo.
+ * Por isso a linha compara com a base de modelos da própria empresa e só alarma com 3x a base e 50 falhas.
+ */
+export const M3_CAMP_FATOR = 3;
+export const M3_CAMP_PISO_FALHAS = 50;
+export const M3_CAMP_MIN_ENVIOS = 100;
+
+export type CategoriaEnvio = "atendimento" | "campanhas_modelos";
+
+/** Julga uma janela de envio de uma categoria contra a base (%). Compartilhada com o modo calibracao. */
+export function julgarFalhaEnvio(categoria: CategoriaEnvio, falhas: number, total: number, pct: number | null, basePct: number | null): Estado {
+  if (pct === null) return categoria === "atendimento" ? "ok" : "referencia";
+  const base = Math.max(basePct ?? 0, 0.1);
+  if (categoria === "atendimento") {
+    if (falhas >= M3_ATEND_PISO_FALHAS && total >= M3_ATEND_MIN_ENVIOS && pct > M3_ATEND_FATOR * base) return "alarme";
+    if (falhas >= M3_ATEND_PISO_FALHAS_ATENCAO && total >= M3_ATEND_MIN_ENVIOS && pct > 1.5 * base) return "atencao";
+    return "ok";
+  }
+  return falhas >= M3_CAMP_PISO_FALHAS && total >= M3_CAMP_MIN_ENVIOS && pct > M3_CAMP_FATOR * base ? "alarme" : "referencia";
+}
+
 /** Alvo de rollback de cada gatilho (seção 5 da análise). */
 export const GATILHOS: Record<GatilhoId, { descricao: string; alvo: string }> = {
   G1: {
@@ -45,7 +91,7 @@ export const GATILHOS: Record<GatilhoId, { descricao: string; alvo: string }> = 
     alvo: "Voltar a f4fd2c96 (suspeita no #407 ou no webhook)",
   },
   G3: {
-    descricao: "M5: pct_erro acima de 1% com 5 ou mais turnos com erro em 30 min num agente, ou turnos da IA caindo mais de 50% em 30 min E em 60 min (base de 100 e 200 turnos)",
+    descricao: "M5: erro da IA acima de 1% com 5 ou mais turnos com erro em 30 min num agente, separado em falha do provedor (llm_error e equivalentes) e regressão da aplicação (demais códigos e valores fora da lista; erro previsto como limit_turns não conta); ou turnos da IA caindo mais de 50% em 30 min E em 60 min (base de 100 e 200 turnos)",
     alvo: "Voltar a 65a98635 (tira a IA e mantém o envio)",
   },
   G4: {
@@ -53,7 +99,7 @@ export const GATILHOS: Record<GatilhoId, { descricao: string; alvo: string }> = 
     alvo: "Voltar a f1f7a94a (tira #410 e #414)",
   },
   G5: {
-    descricao: "M3: falha de envio acima de 2x a base por 1 h",
+    descricao: "M3: falha de envio sustentada por 1 h, separada em ATENDIMENTO (messageType diferente de template: 8 ou mais falhas em 30 min e mais de 2x a base) e CAMPANHAS E MODELOS (template: só com desvio grande, mais de 3x a base e 50 falhas)",
     alvo: "Voltar a f4fd2c96",
   },
 };
@@ -86,8 +132,8 @@ export function pior(estados: Estado[]): Estado {
   return estados.length === 0 ? "ok" : atual;
 }
 
-function hit(id: GatilhoId, evidencia: string, exigeMin: number): GatilhoHit {
-  return { id, evidencia, exigeMin };
+function hit(id: GatilhoId, evidencia: string, exigeMin: number, extra: Pick<GatilhoHit, "rotulo" | "medido" | "base" | "notaAlvo"> = {}): GatilhoHit {
+  return { id, evidencia, exigeMin, ...extra };
 }
 
 function linha(
@@ -120,11 +166,11 @@ export function avaliarM1(rows: Row[], ctx: CtxRegra): Avaliacao {
     const orgTotal = porOrg.get(org) ?? n;
     const estado: Estado = ORGS_PRINCIPAIS.includes(org) || orgTotal >= 10 ? "alarme" : n > 0 ? "atencao" : "ok";
     if (org === "Cruzeiro EaD" && marca === CANAL_SAC_EAD && n > 0) {
-      gatilhos.push(hit("G1", `bloqueio no canal ${CANAL_SAC_EAD} da Cruzeiro EaD (SAC): ${n}`, 0));
+      gatilhos.push(hit("G1", `bloqueio no canal ${CANAL_SAC_EAD} da Cruzeiro EaD (SAC): ${n}`, 0, { rotulo: "envio bloqueado no SAC da Cruzeiro EaD", medido: `${n} bloqueio(s) em 30 min`, base: "esperado 0" }));
     }
     return linha(ctx, "M1", `${org}|${marca}`, n, estado, lim, { org, canal_marca: marca, bloqueadas: n });
   });
-  for (const [org, n] of porOrg) if (n >= 10) gatilhos.push(hit("G1", `${n} bloqueios em 30 min na org ${org}`, 0));
+  for (const [org, n] of porOrg) if (n >= 10) gatilhos.push(hit("G1", `${n} bloqueios em 30 min na org ${org}`, 0, { rotulo: `envio bloqueado em ${org}`, medido: `${n} bloqueio(s) em 30 min`, base: "esperado 0" }));
   const total = [...porOrg.values()].reduce((a, b) => a + b, 0);
   return { linhas, resumo: `${total} envio(s) bloqueado(s)`, gatilhos };
 }
@@ -159,7 +205,7 @@ export function avaliarM2(rows: Row[], ctx: CtxRegra): Avaliacao {
     const desproporcional = v.agora > M2_G1_FATOR * Math.max(v.base, 1);
     const estado: Estado = v.agora >= M2_G1_MIN_ALARME && desproporcional ? "alarme" : "ok";
     if (v.agora >= M2_G1_MIN_GATILHO && desproporcional) {
-      gatilhos.push(hit("G1", `${org}: ${v.agora} falha(s) de passo de envio de WhatsApp em automação na janela contra base ${f(base)} (indicador indireto do #405; confirmar pela auditoria no_org_channel)`, 0));
+      gatilhos.push(hit("G1", `${org}: ${v.agora} falha(s) de passo de envio de WhatsApp em automação na janela contra base ${f(base)} (indicador indireto do #405; confirmar pela auditoria no_org_channel)`, 0, { rotulo: `falha de passo de envio em automação (${org})`, medido: `${v.agora} falha(s) em 30 min`, base: `${f(base)} por janela (7 dias)` }));
     }
     linhas.push(linha(ctx, "M2", `${org}|passo_envio`, v.agora, estado, limG1, { org, envio_agora: v.agora, envio_base_janela: base }));
   }
@@ -168,34 +214,42 @@ export function avaliarM2(rows: Row[], ctx: CtxRegra): Avaliacao {
 }
 
 // ---------------------------------------------------------------------------
-// M3: taxa de falha de envio (gatilho G5)
+// M3: taxa de falha de envio (gatilho G5), separada em atendimento e campanhas e modelos
 // ---------------------------------------------------------------------------
+const ROTULO_CATEGORIA: Record<CategoriaEnvio, string> = { atendimento: "atendimento", campanhas_modelos: "campanhas e modelos" };
+
 export function avaliarM3(rows: Row[], ctx: CtxRegra): Avaliacao {
-  const lim = "atenção > 1,5x a base; alarme > 2x a base (>= 5 falhas e 50 envios)";
+  const lim = `ATENDIMENTO (messageType diferente de template), PROPOSTO: atenção > 1,5x a base com ${M3_ATEND_PISO_FALHAS_ATENCAO}+ falhas; alarme > ${M3_ATEND_FATOR}x a base com ${M3_ATEND_PISO_FALHAS}+ falhas e ${M3_ATEND_MIN_ENVIOS}+ envios em 30 min. CAMPANHAS E MODELOS (template), informativo: alarme só com > ${M3_CAMP_FATOR}x a base de modelos, ${M3_CAMP_PISO_FALHAS}+ falhas e ${M3_CAMP_MIN_ENVIOS}+ envios. Alarme para avaliação humana (G5) só com a mesma condição sustentada em 60 min`;
   const gatilhos: GatilhoHit[] = [];
   const linhas = rows.map((r) => {
+    const categoria: CategoriaEnvio = r.categoria === "campanhas_modelos" ? "campanhas_modelos" : "atendimento";
     const falhas = num(r.falhas) ?? 0;
     const total = num(r.total) ?? 0;
     const pct = num(r.pct);
-    const base = Math.max(num(r.base_pct) ?? 0, 0.1);
+    const basePct = num(r.base_pct);
+    const base = Math.max(basePct ?? 0, 0.1);
     const pct60 = num(r.pct_60);
-    let estado: Estado = "ok";
-    let nota: string | undefined;
-    if (falhas >= 5 && total >= 50 && pct !== null) {
-      if (pct > 2 * base) estado = "alarme";
-      else if (pct > 1.5 * base) estado = "atencao";
-    } else if (total > 0) {
-      nota = "amostra pequena";
-    }
     const f60 = num(r.falhas_60) ?? 0;
     const t60 = num(r.total_60) ?? 0;
-    if (estado === "alarme" && pct60 !== null && t60 >= 100 && f60 >= 10 && pct60 > 2 * base) {
-      gatilhos.push(hit("G5", `${r.org}: falha ${f(pct60, 2)}% em 60 min contra base ${f(base, 2)}%`, 60));
+    const estado = julgarFalhaEnvio(categoria, falhas, total, pct, basePct);
+    const nota = estado === "ok" && total > 0 && falhas < M3_ATEND_PISO_FALHAS_ATENCAO ? "amostra pequena" : categoria === "campanhas_modelos" && estado === "referencia" ? "informativo: comparado com a base de modelos da empresa" : undefined;
+    const fator = categoria === "atendimento" ? M3_ATEND_FATOR : M3_CAMP_FATOR;
+    const piso = categoria === "atendimento" ? M3_ATEND_PISO_FALHAS : M3_CAMP_PISO_FALHAS;
+    if (estado === "alarme" && pct60 !== null && t60 >= M3_ATEND_MIN_ENVIOS && f60 >= piso && pct60 > fator * base) {
+      gatilhos.push(
+        hit("G5", `${r.org} (${ROTULO_CATEGORIA[categoria]}): falha ${f(pct60, 2)}% em 60 min contra base ${f(base, 2)}%`, 60, {
+          rotulo: `falha de envio: ${ROTULO_CATEGORIA[categoria]} (${r.org})`,
+          medido: `${f(pct, 2)}% em 30 min (${falhas} de ${total}); ${f(pct60, 2)}% em 60 min (${f60} de ${t60})`,
+          base: `${f(base, 2)}% (7 dias, mesma categoria)`,
+        }),
+      );
     }
-    return linha(ctx, "M3", String(r.org), pct, estado, lim, { org: String(r.org), falhas, total, pct, falhas_60: f60, total_60: t60, pct_60: pct60, base_pct: num(r.base_pct) }, nota);
+    return linha(ctx, "M3", `${r.org}|${categoria}`, pct, estado, lim, { org: String(r.org), categoria, falhas, total, pct, falhas_60: f60, total_60: t60, pct_60: pct60, base_pct: basePct }, nota);
   });
-  const piorLinha = [...linhas].sort((a, b) => (b.valor ?? 0) - (a.valor ?? 0))[0];
-  return { linhas, resumo: piorLinha ? `maior taxa: ${piorLinha.chave} ${f(piorLinha.valor, 2)}%` : "sem envios na janela", gatilhos };
+  const atend = linhas.filter((l) => l.detalhes.categoria === "atendimento");
+  const piorLinha = [...atend].sort((a, b) => (b.valor ?? 0) - (a.valor ?? 0))[0];
+  const camp = linhas.filter((l) => l.detalhes.categoria === "campanhas_modelos").length;
+  return { linhas, resumo: (piorLinha ? `atendimento, maior taxa: ${piorLinha.chave.split("|")[0]} ${f(piorLinha.valor, 2)}%` : "sem envios de atendimento na janela") + (camp ? `; ${camp} linha(s) de campanhas e modelos (informativas)` : ""), gatilhos };
 }
 
 // ---------------------------------------------------------------------------
@@ -220,7 +274,7 @@ export function avaliarM4(rows: Row[], ctx: CtxRegra): Avaliacao {
       queda = (1 - agora / sp) * 100;
       if (queda > 40) estado = "alarme";
       else if (queda >= 25) estado = "atencao";
-      if (dir === "in" && queda > 50) gatilhos.push(hit("G2", `${org}: entrada caiu ${f(queda)}% contra a semana passada`, ctx.janelaMin ?? 30));
+      if (dir === "in" && queda > 50) gatilhos.push(hit("G2", `${org}: entrada caiu ${f(queda)}% contra a semana passada`, ctx.janelaMin ?? 30, { rotulo: `queda da entrada (${org})`, medido: `queda de ${f(queda)}% (${agora} mensagens)`, base: `${sp} mensagens na mesma janela da semana passada` }));
     } else if (dir === "in" && ORGS_PRINCIPAIS.includes(org)) {
       // A entrada de uma org principal não foi avaliada: não pode parecer "ok" nem deixar G2 como "não atingido".
       estado = "nao_verificavel";
@@ -244,28 +298,54 @@ export function avaliarM4(rows: Row[], ctx: CtxRegra): Avaliacao {
 }
 
 // ---------------------------------------------------------------------------
-// M5: turnos da IA (gatilho G3)
+// M5: turnos da IA (gatilho G3), erro classificado por CÓDIGO (previsto, provedor, aplicação)
 // ---------------------------------------------------------------------------
+export type ClasseErro = "provedor" | "aplicacao";
+const ROTULO_ERRO: Record<ClasseErro, string> = { provedor: "falha do provedor", aplicacao: "regressão da aplicação" };
+
+/** Julga a taxa de erro de uma classe num agente e janela. Compartilhada com o modo calibracao. */
+export function julgarErroIa(erros: number, turnos: number): "alarme" | "atencao" | "ok" {
+  if (turnos < 20) return "ok";
+  const pct = (100 * erros) / turnos;
+  if (pct > 1 && erros >= M5_MIN_ERROS_ALARME) return "alarme";
+  if (pct > 0.5 && erros >= 2) return "atencao";
+  return "ok";
+}
+
 export function avaliarM5(rows: Row[], ctx: CtxRegra): Avaliacao {
-  const lim = `erro > 1% com >= ${M5_MIN_ERROS_ALARME} turnos com erro (atenção: > 0,5% com >= 2); queda do total de turnos > 50% (linha TOTAL, base >= ${M5_MIN_BASE_TOTAL}; atenção > 30%); conferência > 5 em 30 min (6h-9h BRT) ou > 15. G3: erro com >= ${M5_MIN_ERROS_GATILHO} turnos com erro, ou queda do total > 50% em 30 min E em 60 min`;
+  const lim = `erro da IA por classe, SEM contar o previsto (limit_turns e equivalentes): falha do provedor e regressão da aplicação, cada uma > 1% com >= ${M5_MIN_ERROS_ALARME} turnos com erro (atenção: > 0,5% com >= 2); queda do total de turnos > 50% (linha TOTAL, base >= ${M5_MIN_BASE_TOTAL}; atenção > 30%); conferência > 5 em 30 min (6h-9h BRT) ou > 15. Alarme para avaliação humana (G3): erro com >= ${M5_MIN_ERROS_GATILHO} turnos com erro numa classe, ou queda do total > 50% em 30 min E em 60 min`;
   const gatilhos: GatilhoHit[] = [];
   const linhas = rows.map((r) => {
     const turnos = num(r.turnos) ?? 0;
     const sp = num(r.turnos_semana_passada) ?? 0;
-    const pctErro = num(r.pct_erro);
-    const erros = num(r.erros) ?? (pctErro !== null ? Math.round((pctErro * turnos) / 100) : 0);
+    const previstos = num(r.erros_previstos) ?? 0;
+    const porClasse: Record<ClasseErro, number> = { provedor: num(r.erros_provedor) ?? 0, aplicacao: num(r.erros_aplicacao) ?? 0 };
     const conf = num(r.transf_conferencia) ?? 0;
     const hora = num(r.hora_brt) ?? 12;
     const limConf = hora >= 6 && hora < 9 ? 5 : 15;
     const estados: Estado[] = [];
     const notas: string[] = [];
-    if (turnos >= 20 && pctErro !== null) {
-      if (pctErro > 1 && erros >= M5_MIN_ERROS_ALARME) {
+    const pcts = { provedor: 0, aplicacao: 0 };
+    for (const classe of ["provedor", "aplicacao"] as const) {
+      const erros = porClasse[classe];
+      const pct = turnos > 0 ? Math.round((10000 * erros) / turnos) / 100 : 0;
+      pcts[classe] = pct;
+      const e = julgarErroIa(erros, turnos);
+      if (e === "alarme") {
         estados.push("alarme");
-        notas.push(`erro ${f(pctErro, 2)}% (${erros} turno(s))`);
-        // Um erro isolado em amostra pequena não vira rollback: o gatilho pede erro repetido.
-        if (erros >= M5_MIN_ERROS_GATILHO) gatilhos.push(hit("G3", `${r.org}/${r.agente}: pct_erro ${f(pctErro, 2)}% (${erros} turnos com erro em ${turnos})`, 30));
-      } else if (pctErro > 0.5 && erros >= 2) estados.push("atencao");
+        notas.push(`${ROTULO_ERRO[classe]} ${f(pct, 2)}% (${erros} turno(s))`);
+        // Um erro isolado em amostra pequena não vira alarme de decisão: o gatilho pede erro repetido.
+        if (erros >= M5_MIN_ERROS_GATILHO) {
+          gatilhos.push(
+            hit("G3", `${r.org}/${r.agente}: ${ROTULO_ERRO[classe]} ${f(pct, 2)}% (${erros} turnos com erro em ${turnos})`, 30, {
+              rotulo: `${ROTULO_ERRO[classe]} (${r.org}/${r.agente})`,
+              medido: `${f(pct, 2)}% (${erros} turnos com erro em ${turnos}, 30 min)`,
+              base: "referência 0,08% de erro no SAC da EaD (análise); sem base de erro por agente na linha de base",
+              ...(classe === "provedor" ? { notaAlvo: "a falha é do provedor do modelo: voltar a publicação provavelmente NÃO resolve (HIPÓTESE; as 2 ocorrências de 7 min da base medida foram anteriores a qualquer publicação)" } : {}),
+            }),
+          );
+        }
+      } else if (e === "atencao") estados.push("atencao");
     }
     let queda: number | null = null;
     if (sp >= M5_MIN_BASE_AGENTE) {
@@ -285,7 +365,7 @@ export function avaliarM5(rows: Row[], ctx: CtxRegra): Avaliacao {
       turnos,
       estado,
       lim,
-      { org: String(r.org), agente: String(r.agente), turnos, turnos_semana_passada: sp, pct_transf: num(r.pct_transf), pct_erro: pctErro, erros, p95_ms: num(r.p95_ms), transf_conferencia: conf, queda_turnos_pct: queda === null ? null : Math.round(queda * 10) / 10 },
+      { org: String(r.org), agente: String(r.agente), turnos, turnos_semana_passada: sp, pct_transf: num(r.pct_transf), erros_previstos: previstos, erros_provedor: porClasse.provedor, erros_aplicacao_e_outros: porClasse.aplicacao, pct_erro_provedor: pcts.provedor, pct_erro_aplicacao: pcts.aplicacao, p95_ms: num(r.p95_ms), transf_conferencia: conf, queda_turnos_pct: queda === null ? null : Math.round(queda * 10) / 10 },
       notas.join("; ") || undefined,
     );
   });
@@ -301,8 +381,14 @@ export function avaliarM5(rows: Row[], ctx: CtxRegra): Avaliacao {
     if (queda > 50) {
       estado = "alarme";
       if (queda60 !== null && queda60 > 50) {
-        // Confirmada nas duas janelas (30 e 60 min): só então é gatilho. A janela de 60 min inclui o período anterior à publicação, por isso exige 60 min.
-        gatilhos.push(hit("G3", `total de turnos caiu ${f(queda)}% em 30 min (${turnos} contra ${spTotal}) e ${f(queda60)}% em 60 min (${turnos60} contra ${sp60}) contra a semana passada`, 60));
+        // Confirmada nas duas janelas (30 e 60 min): só então é alarme de decisão. A janela de 60 min inclui o período anterior à publicação, por isso exige 60 min.
+        gatilhos.push(
+          hit("G3", `total de turnos caiu ${f(queda)}% em 30 min (${turnos} contra ${spTotal}) e ${f(queda60)}% em 60 min (${turnos60} contra ${sp60}) contra a semana passada`, 60, {
+            rotulo: "queda do total de turnos da IA",
+            medido: `queda de ${f(queda)}% em 30 min (${turnos} turnos) e ${f(queda60)}% em 60 min (${turnos60})`,
+            base: `${spTotal} turnos (30 min) e ${sp60} (60 min) na mesma janela da semana passada`,
+          }),
+        );
       } else {
         nota = queda60 === null ? `queda de 30 min sem confirmação: base de 60 min abaixo de ${M5_MIN_BASE_TOTAL_60} turnos (G3 não avaliável por este caminho)` : `queda de 30 min não confirmada na janela de 60 min (${f(queda60)}%): G3 não acionado, repetir a verificação`;
       }
@@ -384,7 +470,7 @@ export function avaliarM8(rows: Row[], ctx: CtxRegra): Avaliacao {
       estado = "alarme";
       notas.push(`transferência do SAC ${f(pct)}% > 38%`);
     } else if (conf > 20 || (sac && pct !== null && turnos > 1000 && pct > 33.9)) estado = "atencao";
-    if (estado === "alarme") gatilhos.push(hit("G4", `${r.org}/${r.agente}: ${notas.join("; ")}`, 0));
+    if (estado === "alarme") gatilhos.push(hit("G4", `${r.org}/${r.agente}: ${notas.join("; ")}`, 0, { rotulo: `transferência da conferência (${r.org}/${r.agente})`, medido: `${conf} transferência(s) por conferência no dia; ${f(pct)}% de transferência em ${turnos} turnos`, base: sac ? "limites: 40/dia e 38% com mais de 1.000 turnos (SAC)" : "limite: 40/dia" }));
     return linha(ctx, "M8", `${r.org}|${r.agente}`, conf, estado, lim, { org: String(r.org), agente: String(r.agente), turnos, transf_conferencia: conf, reserva_prometeu_equipe: num(r.reserva_prometeu_equipe), sem_destino: num(r.sem_destino), pct_transf: pct }, notas.join("; ") || undefined);
   });
   const total = linhas.reduce((a, l) => a + (l.valor ?? 0), 0);

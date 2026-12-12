@@ -39,6 +39,13 @@ export interface GatilhoHit {
   evidencia: string;
   /** Minutos mínimos desde a publicação para o gatilho valer (janela completa). */
   exigeMin: number;
+  /** Subtipo do alarme (ex.: "atendimento", "falha do provedor"). */
+  rotulo?: string;
+  /** Número medido e base, em texto, para a lista de alarmes de decisão humana. */
+  medido?: string;
+  base?: string;
+  /** Observação sobre o alvo sugerido (ex.: voltar não resolve falha do provedor). */
+  notaAlvo?: string;
 }
 
 export interface Avaliacao {
@@ -96,6 +103,9 @@ export interface GatilhoRollback {
   evidencia: string;
 }
 
+/** Domínio da leitura de um serviço: versão declarada, sinal de vida ou saúde. */
+export type DominioServico = "versao" | "sinal_de_vida" | "saude";
+
 export interface ItemServico {
   servico: string;
   verificacao: string;
@@ -104,10 +114,52 @@ export interface ItemServico {
   /** Quando true, "nao_verificavel" aqui impede o veredito "seguir". */
   bloqueiaSeguir?: boolean;
   detalhes?: Detalhes;
+  /** O que esta leitura mede. A identidade da falha técnica é servico + dominio. */
+  dominio?: DominioServico;
+  /**
+   * true só quando o estado "alarme" é uma FALHA TÉCNICA INEQUÍVOCA DE PUBLICAÇÃO: versão diferente da esperada,
+   * sinal de vida direto parado, saúde ruim lida com sucesso ou declarada em ciclo de quedas.
+   * Falha de monitoramento (timeout, erro HTTP, resposta ilegível, consulta com erro) nunca é técnica.
+   */
+  tecnica?: boolean;
+}
+
+/** Modo dos gatilhos por métrica (G1 a G5). "observacao" é o padrão da política de 11/12/2026. */
+export type ModoMetricas = "observacao" | "rollback-por-metrica";
+
+export interface AlarmeHumano {
+  id: GatilhoId;
+  rotulo: string;
+  situacao: "atingido" | "pendente";
+  medido: string;
+  base: string;
+  /** Alvo sugerido SE a pessoa decidir voltar. */
+  alvo: string;
+  notaAlvo?: string;
+}
+
+export interface FalhaTecnicaConfirmacao {
+  servico: string;
+  dominio: DominioServico;
+  detalhe: string;
+}
+
+export interface Confirmacao {
+  intervalo_s: number;
+  primeira_leitura: FalhaTecnicaConfirmacao[];
+  confirmadas: FalhaTecnicaConfirmacao[];
+  nao_confirmadas: Array<FalhaTecnicaConfirmacao & { motivo: string }>;
+}
+
+export interface PoliticaRelatorio {
+  modo_metricas: ModoMetricas;
+  observacao_inicio: string;
+  observacao_fim: string;
+  frases: string[];
 }
 
 export interface RelatorioJson {
-  versao_schema: 1;
+  versao_schema: 2;
   modo: Modo;
   gerado_em: string;
   momento_db: string | null;
@@ -118,6 +170,10 @@ export interface RelatorioJson {
   verificacoes: Verificacao[];
   servicos: ItemServico[];
   gatilhos_rollback: GatilhoRollback[];
+  politica: PoliticaRelatorio;
+  alarmes_humanos: AlarmeHumano[];
+  /** Leitura repetida dos serviços quando a primeira indicou falha técnica; null se não houve falha técnica. */
+  confirmacao: Confirmacao | null;
   pendencias_manuais: string[];
   veredito: Veredito;
   motivos: string[];
