@@ -7,7 +7,7 @@ Código: `scripts/ops/release/`. Consultas: `scripts/ops/release/consultas/M01` 
 ## Garantias
 
 - Banco: só `psql "service=crm_leitura"`, dentro de `BEGIN READ ONLY`. O executor recusa rodar (status 3, sem executar consulta alguma) se o serviço não for `crm_leitura`, se o usuário não for de leitura, se `default_transaction_read_only` não estiver ligado, se for superusuário ou se tiver permissão de escrita em tabela.
-- Cada SQL passa por um lint antes de rodar: só `SELECT`/`WITH`, uma instrução, nenhuma coluna proibida (conteúdo de mensagem, `automation_logs.message`/`payload`, textos de `ai_simple_turn_logs`, `waJid`, nome, telefone, e-mail, CPF, comentários livres). `sendError` só entra em `LIKE` com prefixo constante; `error` só em `IS [NOT] NULL`.
+- Cada SQL passa por um lint antes de rodar: só `SELECT`/`WITH`, uma instrução, nenhuma coluna proibida (conteúdo de mensagem, `automation_logs.message`/`payload`, textos de `ai_simple_turn_logs`, `waJid`, nome, telefone, e-mail, CPF, comentários livres). `sendError` só entra em `LIKE` com prefixo constante; `error` (código do turno da IA) só em `IS [NOT] NULL` ou em `IN` / `NOT IN` com lista constante de códigos (nunca o valor, nunca `=`, `LIKE` ou subconsulta).
 - Rede: só `GET` em `https://api.bwipo.com/api/health` e `https://bwipo.com/api/app-revision` (públicos, sem token).
 - Saída: contagens, nomes de empresa, marcas md5 de 6 caracteres (agente e canal) e estados. Nunca conteúdo de mensagem nem dado pessoal.
 
@@ -31,7 +31,9 @@ scripts/ops/release/verificar-publicacao.sh pos-rollback <SHA de destino> <SHA d
 
 O momento da publicação é o horário (UTC) em que o workflow `promote-production.yml` terminou, do resumo do run. O frontend não muda numa publicação só de backend: informe o SHA que está em produção. A linha de base mais recente da pasta de saída é usada para comparar (`BASELINE=arquivo.json` força outra). Use `SAIDA_DIR` para escolher a pasta dos relatórios (`.md` e `.json`).
 
-Chamada direta, com todas as opções: `npx tsx scripts/ops/release/verificar-publicacao.ts --modo ... --sha ... --sha-frontend ... [--publicado-em ...] [--baseline ...] [--declaracoes-versao ...] --saida-md ... --saida-json ...`.
+Chamada direta, com todas as opções: `npx tsx scripts/ops/release/verificar-publicacao.ts --modo ... --sha ... --sha-frontend ... [--publicado-em ...] [--baseline ...] [--declaracoes-versao ...] [--confirmar-apos-s 120] [--observacao-inicio AAAA-MM-DD] [--gatilhos-metricas observacao|rollback-por-metrica] --saida-md ... --saida-json ...`. No atalho `.sh`: `CONFIRMAR_APOS_S`, `GATILHOS_METRICAS`.
+
+Calibração dos limites (somente leitura, só no fim da observação): `npx tsx scripts/ops/release/verificar-publicacao.ts --modo calibracao [--dias 14] [--saida-md cal.md]`. Repete as regras de falha de envio (M3) e de erro da IA (M5) sobre os últimos N dias (1 a 60) em janelas fixas de 30 min e imprime, por empresa e por dia, quantos alarmes cada regra teria dado (atendimento, campanhas e modelos, falha do provedor, regressão da aplicação). Mesmas proteções (conexão de leitura, lint). Aproximações: base de M3 = taxa do período inteiro, não os 7 dias anteriores; sem a regra de queda de turnos; erro da IA por agente.
 
 Status de saída: `0` seguir, `1` observar, `2` voltar, `3` uso inválido ou conexão recusada.
 
@@ -46,13 +48,27 @@ Status de saída: `0` seguir, `1` observar, `2` voltar, `3` uso inválido ou con
 
 Todos os modos também verificam saúde HTTP, revisão do frontend, sinal de vida dos workers e declaração de versão por serviço.
 
+## Política de rollback e alarmes (aprovada pelo dono em 11/12/2026)
+
+> Rollback automático apenas para falhas técnicas inequívocas de publicação, com confirmação suficiente para evitar falsos positivos por falhas transitórias de monitoramento.
+
+> Erros de IA e falhas de envio ficam inicialmente como alarmes para avaliação humana, com 14 dias de observação antes de fixarmos limites definitivos. Separe campanhas de atendimento e diferencie falhas de provedor de regressões da aplicação.
+
+Em termos da ferramenta:
+
+- **O que dá VOLTAR (só isto):** falha técnica inequívoca de publicação de um serviço obrigatório, **confirmada em duas leituras**: (1) versão diferente da esperada (declaração de versão com SHA diferente ou boot anterior à publicação; revisão pública do frontend diferente); (2) sem sinal de vida (worker de sinal direto sem atividade em 20 min); (3) saúde ruim (`/api/health` respondendo 200 com status fora de `ok` e `degraded`) ou ciclo de quedas declarado (`"saude": "ciclo_de_quedas"` no arquivo de declarações, a partir do log).
+- **Confirmação:** se a primeira leitura indicar falha técnica, a ferramenta espera `--confirmar-apos-s` segundos (padrão proposto: 120; aceita de 10 a 1800) e repete a leitura dos serviços. Só dá VOLTAR se a segunda leitura repetir a MESMA falha no MESMO serviço (mesmo domínio: versão, sinal de vida ou saúde). Segunda leitura sem a falha, com falha de monitoramento ou com falha em outro serviço: não confirma, veredito OBSERVAR, e o relatório mostra a seção de confirmação. A linha de base não repete a leitura.
+- **O que nunca dá VOLTAR:** falha de monitoramento (timeout, erro de rede, HTTP diferente de 200, resposta ilegível, consulta com erro ou sem permissão). Vira "não verificável" (ou ERRO da consulta) e o veredito é OBSERVAR. HIPÓTESE a revisar: uma API que responde 5xx de forma persistente aparece como "não verificável", não como VOLTAR; quem decide é uma pessoa.
+- **Gatilhos por métrica (G1 a G5):** nenhum dá VOLTAR no período de observação. Cada um vira ALARME PARA DECISÃO DE UMA PESSOA: o veredito é OBSERVAR e o relatório traz a seção "Alarmes para decisão de uma pessoa" com cada alarme, o número medido, a base e o alvo de rollback sugerido caso a pessoa decida voltar (alvos da tabela abaixo). O modo é explícito: `--gatilhos-metricas observacao` (padrão). A volta ao comportamento antigo exige `--gatilhos-metricas rollback-por-metrica`, que aparece em destaque no relatório ("MODO ANTIGO") e no motivo do veredito.
+- **Período de observação:** 14 dias a partir de `--observacao-inicio` (padrão 2026-12-11, fim 2026-12-25). Os limites marcados PROPOSTO são revistos ao fim dele, com a ajuda do modo `calibracao`.
+
 ## Como ler o veredito
 
 | Veredito | Significa | O que fazer |
 |---|---|---|
 | **SEGUIR** | Nenhum alarme, atenção, janela parcial, gatilho pendente nem versão sem prova de QUALQUER dos 11 serviços (o aceite do webhook não prova que o contêiner subiu). | Registrar e seguir para o próximo marco. |
-| **OBSERVAR** | Há atenção, alarme sem gatilho, consulta com erro ou não verificável, janela parcial, gatilho pendente ou versão sem prova de qualquer serviço. | Ler a seção "Motivos" do relatório, resolver cada item, repetir a verificação. Alarme fora dos gatilhos: o dono decide. |
-| **VOLTAR** | Pelo menos um gatilho objetivo de rollback atingido (G1 a G5). | Seguir a coluna "Alvo" do gatilho. O rollback é decisão e ação do dono. |
+| **OBSERVAR** | Há atenção, alarme (inclusive os de métrica G1 a G5, que são alarmes para decisão humana), consulta com erro ou não verificável, falha de monitoramento, falha técnica não confirmada, janela parcial, gatilho pendente ou versão sem prova de qualquer serviço. | Ler as seções "Motivos" e "Alarmes para decisão de uma pessoa", resolver cada item, repetir a verificação. Uma pessoa decide se volta. |
+| **VOLTAR** | Falha técnica inequívoca de publicação confirmada em duas leituras (acima). No modo antigo explícito, também gatilho por métrica atingido. | Seguir o alvo do motivo (a versão anterior da linha de base). O rollback é decisão e ação do dono. |
 
 Estados de cada verificação: `ok`, `atenção`, `ALARME`, `referência` (valor registrado sem julgamento), `não verificável` (sem permissão ou sem sinal: nunca vira ok), `ERRO` (a consulta falhou: nunca vira ok) e `n/a` (não faz parte do modo).
 
@@ -83,9 +99,9 @@ Todos, no modo `pos-30min` com 30 min completos e depois no `pos-24h`:
 |---|---|
 | M1 envio bloqueado por falta de canal | 0 em todas as orgs |
 | M2 automações com falha | abaixo de 2x a base da janela (ou menos de 5) |
-| M3 falha de envio | até 1,5x a base, por org |
+| M3 falha de envio | atendimento: até 1,5x a base da empresa e abaixo do piso de falhas; campanhas e modelos: informativo |
 | M4 volume | queda abaixo de 25% em org grande, entrada e saída |
-| M5 IA | erro até 0,5%; total de turnos com queda abaixo de 30%; conferência até 60% do limite |
+| M5 IA | erro da IA (provedor e aplicação, sem contar o previsto como `limit_turns`) até 0,5% por classe; total de turnos com queda abaixo de 30%; conferência até 60% do limite |
 | M6 status de outra org | 0 |
 | M7 retentativa retida (24 h) | até 5 por dia |
 | M8 conferência (24 h) | até 20 por dia; SAC da EaD (agente 149c50) até 33,9% de transferência com mais de 1.000 turnos |
@@ -95,27 +111,46 @@ Todos, no modo `pos-30min` com 30 min completos e depois no `pos-24h`:
 | Serviços | API `ok`; revisão do frontend confere; nenhum worker com sinal direto "parado"; fila do webhook sem atraso; versões dos workers de reinício manual provadas |
 | Amostra humana (manual, 24 h) | menos de 3 transferências indevidas em 10 |
 
-## Critérios objetivos de rollback
+## Alarmes por métrica e alvo sugerido de rollback (G1 a G5)
 
-Gatilhos atingidos viram o veredito VOLTAR. A fonte é a seção 5 da análise da publicação conjunta (`fase0_publicacao_2026-12-11/analise_publicacao_conjunta.md`).
+Atingidos, viram "Alarmes para decisão de uma pessoa" (veredito OBSERVAR). O alvo só vale se a pessoa decidir voltar. A fonte é a seção 5 da análise da publicação conjunta (`fase0_publicacao_2026-12-11/analise_publicacao_conjunta.md`), ajustada à política de 11/12/2026.
 
-| Gatilho | Condição | Alvo |
+| Gatilho | Condição | Alvo sugerido |
 |---|---|---|
 | G1 | M1: 10 ou mais bloqueios em 30 min em qualquer org (somando canais), ou qualquer bloqueio no canal marca 882c37 da Cruzeiro EaD (SAC); ou, pelo caminho de automação (indicador indireto em M2): 10 ou mais falhas de passo de envio de WhatsApp em 30 min e mais de 5x a base da org | Voltar a `f4fd2c96` (ou a `003c4427`, que mantém a #404, se só a #405 causar o bloqueio). Correção preferida: completar a credencial do canal. `META_ENV_FALLBACK_ORG_IDS=*` não é a solução preferida (compromete o isolamento entre orgs) e só com ordem expressa do dono |
 | G2 | M4: entrada com queda acima de 50% na janela (30 min; ampliável com `--janela-m4`) numa org grande (semana passada com 200 ou mais mensagens na janela), fora de feriado. Sem amostra: NÃO AVALIÁVEL | Voltar a `f4fd2c96` |
-| G3 | M5: `pct_erro` acima de 1% (20 ou mais turnos e 5 ou mais turnos com erro) em 30 min num agente; ou queda do total de turnos acima de 50% contra a semana passada em 30 min (base de 100 ou mais) E em 60 min (base de 200 ou mais), com 60 min decorridos | Voltar a `65a98635` |
+| G3 | M5, erro da IA por código, separado em **falha do provedor** e **regressão da aplicação** (cada uma: acima de 1% com 5 ou mais turnos com erro em 30 min num agente); ou queda do total de turnos acima de 50% contra a semana passada em 30 min (base de 100 ou mais) E em 60 min (base de 200 ou mais), com 60 min decorridos | Voltar a `65a98635`. Para falha do provedor o relatório avisa que voltar provavelmente não resolve (HIPÓTESE: as 2 ocorrências de 7 min da base medida foram anteriores a qualquer publicação) |
 | G4 | M8: mais de 40 transferências da conferência por dia em um agente, ou transferência do SAC da EaD acima de 38% com mais de 1.000 turnos; ou 3 ou mais indevidas em 10 na amostra humana (manual) | Voltar a `f1f7a94a` |
-| G5 | M3: falha de envio acima de 2x a base por 1 h (60 min decorridos, 100 ou mais envios e 10 ou mais falhas na hora) | Voltar a `f4fd2c96` |
+| G5 | M3, falha de envio sustentada por 1 h (60 min decorridos), separada em **atendimento** (messageType diferente de `template`: 8 ou mais falhas em 30 min, 20 ou mais envios e mais de 2x a base de atendimento) e **campanhas e modelos** (`template`: só com desvio grande, mais de 3x a base de modelos, 50 ou mais falhas e 100 ou mais envios) | Voltar a `f4fd2c96` |
 
-Um gatilho cuja janela ainda não completou fica "pendente" e o veredito é "observar": repita a verificação.
+Um alarme cuja janela ainda não completou fica "pendente" e o veredito é "observar": repita a verificação.
+
+### Erro da IA: classificação por código (M5)
+
+A coluna `error` de `ai_simple_turn_logs` só guarda um código de uma lista fechada, definida em `src/services/ai-v2/turn-error.ts` (`CODE_RE`, linha 14). A consulta M5 só compara a coluna com listas constantes e conta; o valor nunca é lido nem impresso.
+
+| Classe | Códigos | Origem no código | Alarme |
+|---|---|---|---|
+| Previsto | `limit_tokens`, `limit_turns`, `limit_tools` | `isLimitTurnError`, `turn-error.ts:16-19`: "o motor parou de propósito, não houve defeito" | Fora do alarme (só contado) |
+| Provedor | `llm_timeout`, `llm_error`, `rewrite_timeout`, `rewrite_error` | `classifyLlmError`, `turn-error.ts:31-38`; `llm.ts:513` para o rewrite | "Falha do provedor" |
+| Aplicação | todos os demais códigos da lista (`kb_error`, `send_failed`, `handoff_failed`, `media_failed`, `turn_resumed`, `engine_*`, `tool_error:*`) e qualquer valor fora da lista ("outros (aplicação)") | `turn-error.ts:14` | "Regressão da aplicação" |
+
+Um teste confere que as listas do código TypeScript, da consulta M5 e do `turn-error.ts` andam juntas. O código do erro só é gravado desde o PR #390 (10/12/2026); antes disso a coluna não distingue. HIPÓTESE: os códigos `engine_*` (turno ignorado) ficam em "aplicação" até a revisão dos 14 dias.
+
+### Falha de envio: atendimento e campanhas e modelos (M3)
+
+FATO (produção, 30 dias, medido pela direção): 96% das falhas de envio são de `template` (taxa de falha própria de 9,5%); sem template, por meia hora em todas as empresas somadas: mediana 0, 90% até 2, 95% até 3, 99% até 7, máximo 39. A regra antiga (2x a base de 7 dias, sustentada em 60 min) teria dado 54 gatilhos de rollback em 23 dias de operação normal. Por isso: atendimento usa taxa contra a base mais piso absoluto (8 falhas, acima do 99% de 7), e campanhas e modelos é informativo (a linha fica como "referência") e só alarma com desvio grande. Pisos e fatores são PROPOSTOS e saem de `regras.ts` (`M3_ATEND_*`, `M3_CAMP_*`).
 
 ## Limiares propostos (a análise não fixou número)
 
-Marcados `PROPOSTO` nos cabeçalhos dos `.sql` e em `regras.ts`: toda a faixa de "atenção"; M2 (atenção acima de 2x a base e 5 ou mais; alarme acima de 4x e 20 ou mais); amostra mínima de "org grande" do M4 (200); bases mínimas do M5 (20 turnos e 3 erros para alarme, 5 erros para G3, 100 turnos em 30 min e 200 em 60 min para o total, 50 por agente); indicador indireto de G1 em M2 (5 falhas de passo de envio para alarme, 10 para gatilho, 5x a base); M7 acima de 5; M9 acima de 2%; M11 acima de 1,2x e mínimo de 10. Ajuste em `regras.ts` e no cabeçalho do `.sql` juntos.
+Marcados `PROPOSTO` nos cabeçalhos dos `.sql` e em `regras.ts`: toda a faixa de "atenção"; M2 (atenção acima de 2x a base e 5 ou mais; alarme acima de 4x e 20 ou mais); amostra mínima de "org grande" do M4 (200); bases mínimas do M5 (20 turnos e 3 erros por classe para alarme, 5 erros por classe para G3, 100 turnos em 30 min e 200 em 60 min para o total, 50 por agente); M3 (atendimento: piso de 8 falhas, 20 envios, 2x a base, atenção com 5 falhas e 1,5x; campanhas e modelos: 3x a base, 50 falhas, 100 envios); classificação do erro da IA (limit_* previsto; `engine_*` em aplicação); intervalo de 120 s da confirmação; indicador indireto de G1 em M2 (5 falhas de passo de envio para alarme, 10 para gatilho, 5x a base); M7 acima de 5; M9 acima de 2%; M11 acima de 1,2x e mínimo de 10. Ajuste em `regras.ts` e no cabeçalho do `.sql` juntos.
 
 Escolha de identificação do SAC da EaD: o agente `149c50`, por eliminação (a análise lista os outros três agentes da EaD como conferência por regras). Na linha de base o `98401a` opera perto de 37% de transferência, e por isso a regra de 38% não vale para ele.
 
 ## Limites conhecidos
+
+- A confirmação em duas leituras usa o intervalo de `--confirmar-apos-s` (padrão 120 s); falha que se resolve antes, ou que o monitoramento não consegue ler, não dá VOLTAR. A leitura de versão por declaração (arquivo JSON) é estática: só muda se o arquivo mudar entre as leituras.
+- As chaves das linhas de M3 mudaram de `org` para `org|categoria` (`atendimento` ou `campanhas_modelos`). Linhas de base gravadas antes desta mudança não casam com a coluna "Linha de base" de M3 (fica vazia); grave uma nova linha de base.
 
 - A revisão do backend não é pública: `/api/health` sem token só diz `ok` ou `degraded`. A versão por serviço depende da declaração (acima).
 - `api-public` e `crm-mcp` não têm endpoint público de saúde documentado. `worker-leads` e `worker-baileys` não têm sinal legível pelo papel de leitura.
