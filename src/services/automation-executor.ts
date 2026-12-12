@@ -1,3 +1,4 @@
+import { CONTACT_OPTED_OUT_CODE } from "@/lib/contact-optout";
 import { randomUUID } from "node:crypto";
 import { sendFlowWithWabaFallback } from "@/lib/meta-whatsapp/resolve-flow-for-waba";
 import {
@@ -160,6 +161,7 @@ import {
   parseHoldSince,
 } from "@/services/automation-context";
 import {
+  checkContactProactiveOptOut,
   checkProactiveSend,
   currentProactiveSendScope,
   isProactiveSendHeldError,
@@ -2717,32 +2719,99 @@ export const AUTOMATION_PROACTIVE_HOLD_MS = 5 * 60_000;
  * curto e o sweeper executa o mesmo passo de novo (nada é descartado). Dentro
  * do passo o escopo faz o provedor reler a chave (acionamento no meio).
  */
+/**
+ * `send_email` com "Para" literal e nenhum destinatário igual ao e-mail do
+ * contato. "Para" vazio (= e-mail do contato) ou com variável `{{...}}` ainda
+ * não resolvida conta como destino possível do contato (barra). Com `resolvedTo`
+ * (variáveis já interpoladas) decide pelos endereços reais. Exportado para os testes.
+ */
+export function isInternalAutomationEmail(
+  origin: string,
+  config: Record<string, unknown> | null | undefined,
+  contactEmail: string | null | undefined,
+  /** "Para" já interpolado (variáveis resolvidas); sem ele usa o texto cru da configuração. */
+  resolvedTo?: string,
+): boolean {
+  if (origin !== "automation_email") return false;
+  const to = (resolvedTo ?? (typeof config?.to === "string" ? config.to : "")).trim();
+  if (!to || to.includes("{")) return false;
+  const own = (contactEmail ?? "").trim().toLowerCase();
+  return to
+    .split(/[,;]/)
+    .map((x) => x.trim().toLowerCase())
+    .filter(Boolean)
+    .every((x) => x !== own);
+}
+
 /** Exportado para os testes. */
 export async function runStepWithProactiveGuard(args: {
   event: string | null | undefined;
   step: { id: string; type: string };
   rt: RuntimeContext;
   flowVariables: Record<string, unknown>;
+  /** Configuração do passo: só lida para saber se o e-mail vai para o próprio contato. */
+  config?: Record<string, unknown> | null;
   run: () => Promise<StepResult>;
 }): Promise<StepResult> {
-  const origin = automationStepProactiveOrigin({
+  let origin = automationStepProactiveOrigin({
     event: args.event,
     stepType: args.step.type,
     inProactiveScope: currentProactiveSendScope() !== undefined,
   });
-  if (!origin) return args.run();
   // Org explícita no escopo: contexto da execução ou, sem ele, a do
   // contato/negócio/automação (todas NOT NULL). Nunca depende só do ALS.
   const organizationId = await resolveAutomationGuardOrgId(args.rt);
+  // "Conversa criada" só é reativa se o CLIENTE a abriu. Quem abre a conversa
+  // também pode ser atendente, API ou automação, e o campo `source` do pedido é
+  // forjável: com bloqueio ativo, a abertura pelo cliente é conferida no banco.
+  if (!origin && (args.event === "conversation_created" || args.rt.event === "conversation_created")) {
+    origin = await conversationCreatedProactiveOrigin(args, organizationId);
+  }
+  if (!origin) return args.run();
+  // Envio em massa (automação disparada por campanha): sempre comercial.
+  const massa = args.event === "campaign_trigger" || args.rt.event === "campaign_trigger";
   const gate = await checkProactiveSend({ organizationId, origin });
   if (!gate.allowed) return holdAutomationStep(args, gate, origin, organizationId);
+  // Opt-out do contato: o passo é PULADO (o fluxo segue) com motivo só em código.
+  // Falha de leitura retém o passo como o kill switch (nova tentativa em 5 min).
+  // E-mail com "Para" fixo e interno (outro endereço que não o do contato) não é
+  // proativo ao contato: não entra no opt-out nem leva o contato no escopo.
+  let resolvedTo: string | undefined;
+  const rawTo = origin === "automation_email" && typeof args.config?.to === "string" ? args.config.to.trim() : "";
+  if (rawTo.includes("{")) {
+    const vars = args.config?.["__variables"] as Record<string, unknown> | undefined;
+    resolvedTo = await interpolateMessageVariables(rawTo, args.rt, vars).catch(() => undefined);
+  }
+  const optOutContactId = isInternalAutomationEmail(origin, args.config, args.rt.contact?.email, resolvedTo) ? null : args.rt.contactId;
+  // Só o passo de modelo pode ser operacional (UTILITY com vínculo verificado): com
+  // bloqueio ativo ele segue e a última etapa classifica. Texto, mídia etc. são
+  // comerciais, e envio em massa também: barram aqui.
+  const optOut = await checkContactProactiveOptOut({
+    organizationId,
+    contactId: optOutContactId,
+    origin: massa ? "campaign" : origin,
+    deferToLastStep: args.step.type === "send_whatsapp_template" && !massa,
+  });
+  if (!optOut.allowed) {
+    if (optOut.reason === "read_failed") {
+      return holdAutomationStep(
+        args,
+        { allowed: false, reason: "read_failed", stoppedAt: null, maxHoldMs: PROACTIVE_HOLD_DEFAULT_MS },
+        origin,
+        organizationId,
+      );
+    }
+    return { note: `pulado: contato pediu para não receber mensagens proativas (${CONTACT_OPTED_OUT_CODE})` };
+  }
   try {
     // Execução disparada por campanha: duplicata conta como "campaign" na trava.
-    const run = () => withProactiveSendScope(origin, args.run, organizationId);
-    return await (args.event === "campaign_trigger" || args.rt.event === "campaign_trigger"
-      ? withOutboundGuardScope({ campaignTrigger: true }, run)
-      : run());
+    const run = () => withProactiveSendScope(origin, args.run, organizationId, optOutContactId, massa ? { massa: true } : undefined);
+    return await (massa ? withOutboundGuardScope({ campaignTrigger: true }, run) : run());
   } catch (err) {
+    // A última etapa recusou por bloqueio do contato (modelo sem vínculo operacional etc.): passo pulado.
+    if (isOutboundGuardBlockedError(err) && err.reason === "contact_opted_out") {
+      return { note: `pulado: contato pediu para não receber mensagens proativas (${CONTACT_OPTED_OUT_CODE})` };
+    }
     if (!isProactiveSendHeldError(err)) throw err;
     // O provedor recusou: retém. Se a chave já foi retirada nesse meio, a
     // próxima tentativa (5 min) sai; a validade conta da 1ª retenção.
@@ -2751,6 +2820,34 @@ export async function runStepWithProactiveGuard(args: {
       ? { allowed: false as const, reason: "stopped" as const, stoppedAt: null, maxHoldMs: PROACTIVE_HOLD_DEFAULT_MS }
       : again;
     return holdAutomationStep(args, decision, origin, organizationId);
+  }
+}
+
+/**
+ * Gatilho "conversa criada": devolve a origem proativa quando a conversa NÃO
+ * foi aberta pelo cliente e o contato tem bloqueio ativo. Sem bloqueio: reativo
+ * como sempre (zero mudança). Falha de leitura: proativo (falha segura).
+ */
+async function conversationCreatedProactiveOrigin(
+  args: { rt: RuntimeContext },
+  organizationId: string | null,
+): Promise<ProactiveOrigin | null> {
+  const contactId = args.rt.contactId;
+  if (!contactId || !organizationId) return null;
+  const c = await checkContactProactiveOptOut({ organizationId, contactId, origin: "automation", deferToLastStep: true });
+  if (c.allowed && !c.deferred) return null;
+  if (!c.allowed) return "automation";
+  const conversationId = args.rt.conversation?.id;
+  if (!conversationId) return "automation";
+  try {
+    const { prismaBase } = await import("@/lib/prisma-base");
+    const inbound = await prismaBase.message.findFirst({
+      where: { organizationId, conversationId, direction: "in", isPrivate: false },
+      select: { id: true },
+    });
+    return inbound ? null : "automation";
+  } catch {
+    return "automation";
   }
 }
 
@@ -6649,6 +6746,7 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
         step,
         rt,
         flowVariables,
+        config: enrichedConfig as Record<string, unknown>,
         run: async () =>
           runWithAutomationOrigin(
             buildStepOrigin(rt, automation.name, step, automation.steps),
@@ -7132,6 +7230,7 @@ export async function continueFromStep(
         step,
         rt,
         flowVariables,
+        config: stepConfig as Record<string, unknown>,
         run: async () =>
           runWithAutomationOrigin(
             buildStepOrigin(rt, automation.name, step, automation.steps),

@@ -18,8 +18,8 @@ const h = vi.hoisted(() => {
   };
 });
 
-vi.mock("@/lib/prisma-base", () => ({
-  prismaBase: {
+vi.mock("@/lib/prisma-base", async () => ({
+  prismaBase: { contactProactiveOptOut: (await import("@/test-setup/contact-optout-fake")).installOptOutFake(),
     organizationSetting: {
       findFirst: vi.fn(async (a?: { where?: { key?: string } }) => {
         if (h.readFails) throw new Error("db down");
@@ -47,6 +47,7 @@ import {
   withProactiveSendScope,
 } from "@/lib/proactive-send-guard";
 import { runWithContext } from "@/lib/request-context";
+import { getOptOutFake, resetOptOutFake } from "@/test-setup/contact-optout-fake";
 
 const rt = {
   automationId: "auto-1",
@@ -69,13 +70,14 @@ const rt = {
 const inOrg = <T>(fn: () => Promise<T>) =>
   runWithContext({ organizationId: "org-1", userId: "system", isSuperAdmin: false }, fn) as Promise<T>;
 
-function guard(event: string, stepType: string, run: () => Promise<Record<string, unknown>> = vi.fn(async () => ({ note: "enviado" })), contactId: string | null = "ct-1") {
+function guard(event: string, stepType: string, run: () => Promise<Record<string, unknown>> = vi.fn(async () => ({ note: "enviado" })), contactId: string | null = "ct-1", config?: Record<string, unknown>) {
   return inOrg(() =>
     runStepWithProactiveGuard({
       event,
       step: { id: "step-1", type: stepType },
       rt: { ...rt, contactId: contactId ?? undefined } as never,
       flowVariables: { nome: "Ana" },
+      config,
       run,
     }),
   );
@@ -83,6 +85,7 @@ function guard(event: string, stepType: string, run: () => Promise<Record<string
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetOptOutFake();
   h.killSwitch = null;
   h.backoffMax = null;
   h.readFails = false;
@@ -162,7 +165,7 @@ describe("automação — kill switch de envio proativo", () => {
         seen.push(currentProactiveSendScope());
         return {};
       }));
-      expect(seen.at(-1)).toEqual({ origin, organizationId: "org-1" });
+      expect(seen.at(-1)).toMatchObject({ origin, organizationId: "org-1" });
     }
     expect(h.createContext).not.toHaveBeenCalled();
   });
@@ -272,5 +275,147 @@ describe("automação — backoff da nova leitura do retido (opcional por org)",
     h.getActiveContext.mockResolvedValue(heldFor(10 * 3_600_000));
     await guard("stage_changed", "send_whatsapp_message");
     expect(lastTimer()).toBe(60 * MIN);
+  });
+});
+
+function runStepWithProactiveGuardWithContact(run: () => Promise<Record<string, unknown>>, config: Record<string, unknown>) {
+  return inOrg(() =>
+    runStepWithProactiveGuard({
+      event: "stage_changed",
+      step: { id: "step-1", type: "send_email" },
+      rt: { ...rt, contact: { email: "ana@cliente.test", organizationId: "org-1" } } as never,
+      flowVariables: {},
+      config,
+      run,
+    }),
+  );
+}
+
+describe("automação — opt-out gravado no contato", () => {
+  const optOut = (org = "org-1", contact = "ct-1") =>
+    getOptOutFake().rows.push({
+      id: "oo-1", organizationId: org, contactId: contact, active: true, optedOutAt: new Date("2026-12-01T00:00:00Z"),
+      source: "ai", channel: "whatsapp", originConversationId: null, actorUserId: null, aiAgentId: null, automationId: null,
+      revokedAt: null, revokedSource: null, revokedByUserId: null,
+    });
+
+  it("passo proativo com envio é PULADO (o fluxo segue) e o motivo é só um código", async () => {
+    optOut();
+    for (const [event, step] of [["campaign_trigger", "send_whatsapp_message"], ["stage_changed", "send_whatsapp_message"], ["campaign_trigger", "send_whatsapp_template"], ["stage_changed", "send_email"]] as const) {
+      const run = vi.fn(async () => ({}));
+      const r = await guard(event, step, run);
+      expect(run, `${event}/${step}`).not.toHaveBeenCalled();
+      expect(r).toMatchObject({ note: expect.stringContaining("CONTACT_OPTED_OUT") });
+      expect(r).not.toMatchObject({ skipRemaining: true });
+      expect(r).not.toMatchObject({ proactiveHeld: true });
+    }
+    expect(h.createContext).not.toHaveBeenCalled();
+  });
+
+  it("modelo fora de campanha segue para a última etapa (UTILITY com vínculo pode passar); se ela recusa, o passo é pulado com o código", async () => {
+    optOut();
+    let seen: unknown = null;
+    const run = vi.fn(async () => {
+      seen = currentProactiveSendScope();
+      return { note: "enviado" };
+    });
+    expect(await guard("stage_changed", "send_whatsapp_template", run)).toEqual({ note: "enviado" });
+    expect(seen).toMatchObject({ origin: "automation", contactId: "ct-1" });
+    expect((seen as { massa?: boolean }).massa).toBeUndefined();
+    const { OutboundGuardBlockedError } = await import("@/lib/outbound-guard");
+    const refused = vi.fn(async () => {
+      throw new OutboundGuardBlockedError("contact_opted_out", "automation", "Não enviada (CONTACT_OPTED_OUT).");
+    });
+    const r = await guard("stage_changed", "send_whatsapp_template", refused);
+    expect(refused).toHaveBeenCalled();
+    expect(r).toMatchObject({ note: expect.stringContaining("CONTACT_OPTED_OUT") });
+    expect(r).not.toMatchObject({ skipRemaining: true });
+  });
+
+  it("automação disparada por campanha leva o escopo de envio em massa (sempre comercial)", async () => {
+    let seen: unknown = null;
+    const run = vi.fn(async () => {
+      seen = currentProactiveSendScope();
+      return { note: "enviado" };
+    });
+    await guard("campaign_trigger", "send_whatsapp_message", run, "ct-sem-bloqueio");
+    expect(seen).toMatchObject({ origin: "automation", massa: true });
+  });
+
+  it("e-mail com 'Para' fixo e interno não é barrado e não leva o contato no escopo; sem 'Para' ou igual ao do contato, é barrado", async () => {
+    optOut();
+    let seen: unknown = null;
+    const internal = vi.fn(async () => {
+      seen = currentProactiveSendScope();
+      return { note: "enviado" };
+    });
+    expect(await guard("stage_changed", "send_email", internal, "ct-1", { to: "vendas@empresa.test" })).toEqual({ note: "enviado" });
+    expect(seen).toMatchObject({ origin: "automation_email" });
+    expect((seen as { contactId?: string }).contactId).toBeUndefined();
+    for (const config of [{}, { to: "" }, { to: "{{contact.email}}" }, { to: "vendas@empresa.test, ana@cliente.test" }]) {
+      const run = vi.fn(async () => ({}));
+      const r = await runStepWithProactiveGuardWithContact(run, config);
+      expect(run, JSON.stringify(config)).not.toHaveBeenCalled();
+      expect(r).toMatchObject({ note: expect.stringContaining("CONTACT_OPTED_OUT") });
+    }
+  });
+
+  it("e-mail com 'Para' em variável: decide pelo endereço resolvido (interno passa; o do contato é barrado)", async () => {
+    optOut();
+    const internal = vi.fn(async () => ({ note: "enviado" }));
+    const vars = { vendedor: "vendas@empresa.test", cliente: "ana@cliente.test" };
+    expect(await runStepWithProactiveGuardWithContact(internal, { to: "{{vendedor}}", __variables: vars })).toEqual({ note: "enviado" });
+    expect(internal).toHaveBeenCalledTimes(1);
+    for (const to of ["{{cliente}}", "{{vendedor}}, {{cliente}}"]) {
+      const run = vi.fn(async () => ({}));
+      const r = await runStepWithProactiveGuardWithContact(run, { to, __variables: vars });
+      expect(run, to).not.toHaveBeenCalled();
+      expect(r).toMatchObject({ note: expect.stringContaining("CONTACT_OPTED_OUT") });
+    }
+  });
+
+  it("gatilho de mensagem recebida (reativo) continua enviando: o cliente é atendido", async () => {
+    optOut();
+    const run = vi.fn(async () => ({ note: "enviado" }));
+    expect(await guard("message_received", "send_whatsapp_message", run)).toEqual({ note: "enviado" });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("passo que não fala com o contato (aviso a terceiro, grupo) não é pulado", async () => {
+    optOut();
+    for (const step of ["stakeholder_notify", "send_company_group"]) {
+      const run = vi.fn(async () => ({ note: "ok" }));
+      await guard("stage_changed", step, run);
+      expect(run).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("o passo que roda leva o contactId no escopo proativo", async () => {
+    let seen: unknown = null;
+    await guard("stage_changed", "send_whatsapp_message", vi.fn(async () => {
+      seen = currentProactiveSendScope();
+      return {};
+    }));
+    expect(seen).toMatchObject({ origin: "automation", contactId: "ct-1" });
+  });
+
+  it("outra organização com o mesmo contato: não é pulado", async () => {
+    optOut("org-outra");
+    const run = vi.fn(async () => ({}));
+    await guard("stage_changed", "send_whatsapp_message", run);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("falha ao ler o registro: o passo fica retido (como o kill switch), sem enviar nem pular", async () => {
+    optOut();
+    getOptOutFake().state.failReads = true;
+    const run = vi.fn(async () => ({}));
+    expect(await guard("stage_changed", "send_whatsapp_message", run)).toMatchObject({ proactiveHeld: true });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("contato sem registro: inalterado", async () => {
+    const run = vi.fn(async () => ({ note: "enviado" }));
+    expect(await guard("stage_changed", "send_whatsapp_message", run)).toEqual({ note: "enviado" });
   });
 });

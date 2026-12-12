@@ -57,7 +57,7 @@ vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(
 
 import { metaAttachProcessor, metaOutboundProcessor } from "@/workers/campaign-worker";
 import { baileysOutboundProcessor } from "@/workers/baileys/outbound-consumer";
-import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
+import { assertOutboundAllowed } from "@/lib/outbound-decision";
 
 type AnyProcessor = (job: Job, token?: string) => Promise<unknown>;
 
@@ -69,7 +69,7 @@ const manager = {
   getSession: () => ({
     socket: {},
     sendMessage: async (..._a: unknown[]) => {
-      await assertProactiveScopeAllowed("baileys");
+      await assertOutboundAllowed({ point: "baileys", destination: {}, content: { kind: "livre" } });
       await h.provider("baileys-outbound");
       return { key: { id: "wa-1" } };
     },
@@ -137,7 +137,7 @@ describe.each(QUEUES)("fila $name — processador real (jobs simulados)", ({ nam
     const job = fakeJob(data({ proactive: mark }));
     h.provider.mockImplementationOnce(async () => {
       h.stopped.add("org-1");
-      await assertProactiveScopeAllowed(name === "baileys-outbound" ? "baileys" : "meta");
+      await assertOutboundAllowed({ point: name === "baileys-outbound" ? "baileys" : "meta", destination: {}, content: { kind: "livre" } });
     });
     await expect(processor(job as never, "tok")).rejects.toBeInstanceOf(DelayedError);
     expect(job.moveToDelayed).toHaveBeenCalledTimes(1);

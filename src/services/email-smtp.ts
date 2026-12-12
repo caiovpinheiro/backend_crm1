@@ -9,7 +9,8 @@ import {
   isOutboundGuardBlockedError,
   reserveOutbound,
 } from "@/lib/outbound-guard";
-import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
+import { assertOutboundAllowed } from "@/lib/outbound-decision";
+import { extractEmailAddresses } from "@/lib/outbound-points";
 import { runtimeEnv } from "@/lib/runtime-env";
 import {
   flattenMailerError,
@@ -329,7 +330,13 @@ export async function sendSmtpMail(
   // regra, passo send_email) passa por duplicata e teto. Retido = ok:false.
   let reservation: Awaited<ReturnType<typeof reserveOutbound>>;
   try {
-    await assertProactiveScopeAllowed("email");
+    // Última etapa obrigatória, pelos destinatários reais do e-mail.
+    await assertOutboundAllowed({
+      point: "email",
+      destination: { emails: extractEmailAddresses(mail.to) },
+      content: { kind: "livre" },
+      mailbox: input.email,
+    });
     reservation = await reserveOutbound({
       point: "email",
       channelKey: `email:${input.email.trim().toLowerCase()}`,

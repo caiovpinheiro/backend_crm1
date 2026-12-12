@@ -49,6 +49,7 @@ import { sanitizeContactName } from "@/lib/display-name";
 import { notifyInboundMessage } from "@/lib/web-push";
 import { touchInbound, warnTouchInboundFailed } from "@/lib/conversation-inbound";
 import { noteInboundFromContact } from "@/lib/outbound-guard";
+import { noteInboundForOptOut } from "@/lib/contact-optout";
 import { getLogger } from "@/lib/logger";
 import { fireTrigger, buildMessageTriggerData, emitConversationCreated, openingMessageTriggerExtra } from "@/services/automation-triggers";
 import { ensureOpenDealForContact } from "@/services/auto-deals";
@@ -647,6 +648,8 @@ async function processEvent(
   );
   // Contato falou: zera a trava de duplicata da conversa (época).
   await noteInboundFromContact({ organizationId: hit.organizationId, recipients: [senderId] });
+  // Volta explícita do cliente ("quero voltar a receber") revoga o opt-out; nunca bloqueia nem lança.
+  void noteInboundForOptOut({ organizationId: hit.organizationId, contactId: contact.id, text, at: timestamp, conversationId: conversation.id });
 
   try {
     // Org do canal, não do contexto: o guard fail-closed do sse-bus

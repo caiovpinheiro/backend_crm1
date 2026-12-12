@@ -25,8 +25,8 @@ vi.mock("@/lib/prisma-base", () => ({
 }));
 vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 
+import { assertOutboundAllowed } from "./outbound-decision";
 import {
-  assertProactiveScopeAllowed,
   currentProactiveSendScope,
   ProactiveSendHeldError,
   type ProactivePayloadMark,
@@ -136,7 +136,7 @@ describe("runProactiveAwareJob", () => {
     let seen: unknown = null;
     const out = await runProactiveAwareJob(job(), "tok", input({ guardVersion: 1, proactive: mark }), async () => {
       seen = currentProactiveSendScope();
-      await assertProactiveScopeAllowed("baileys");
+      await assertOutboundAllowed({ point: "baileys", destination: {}, content: { kind: "livre" } });
       return "sent";
     });
     expect(out).toBe("sent");

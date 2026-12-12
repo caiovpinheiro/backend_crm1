@@ -85,7 +85,8 @@ vi.mock("../sent-materials", async (importOriginal) => ({
 
 import { normalizeV2Config } from "@/lib/ai-v2/config";
 import type { V2Action, V2AgentConfig, V2LLMOutput } from "@/lib/ai-v2/types";
-import { applyV2ClosureFieldUpdates, executeV2Actions } from "../actions";
+import { applyV2ClosureFieldUpdates, executeV2Actions, sendV2WhatsappTemplate } from "../actions";
+import { currentProactiveSendScope } from "@/lib/proactive-send-guard";
 import { attachmentsBlockedByResend } from "../material-attachments";
 
 const config = (over: Record<string, unknown> = {}): V2AgentConfig =>
@@ -357,6 +358,16 @@ describe("template e flow do WhatsApp", () => {
     expect(await run({ type: "send_whatsapp_template", templateName: "boas_vindas" })).toMatchObject({ ok: false, error: "Contact without phone" });
   });
 
+  it("modelo proativo da agenda leva o contactId no escopo (a última milha consulta o opt-out do contato)", async () => {
+    let seen: unknown = null;
+    mocks.conversationFindUnique.mockImplementation(async () => {
+      seen = currentProactiveSendScope();
+      return null;
+    });
+    await sendV2WhatsappTemplate({ conversationId: "conv-1", contactId: "contact-1", agentUserId: "user-1", templateName: "boas_vindas", proactiveOrigin: "agenda" });
+    expect(seen).toMatchObject({ origin: "agenda", contactId: "contact-1" });
+  });
+
   it("send_whatsapp_template: envia pela API, grava a mensagem com o rótulo do template e publica em tempo real", async () => {
     const sendTemplate = vi.fn(async () => ({ messages: [{ id: "wamid.1" }] }));
     mocks.conversationFindUnique.mockResolvedValue({ organizationId: "org-1", channelRef: { config: { token: "x" } } });
@@ -479,7 +490,6 @@ describe("template e flow do agente — kill switch de envio proativo (E0.1)", (
   });
 
   it("A3: liberado, o envio roda no escopo proativo do modelo", async () => {
-    const { currentProactiveSendScope } = await import("@/lib/proactive-send-guard");
     let seen: unknown = null;
     const sendTemplate = vi.fn(async () => {
       seen = currentProactiveSendScope();
@@ -487,7 +497,7 @@ describe("template e flow do agente — kill switch de envio proativo (E0.1)", (
     });
     readyTemplate(sendTemplate);
     expect(await run({ type: "send_whatsapp_template", templateName: "boas_vindas" })).toMatchObject({ ok: true });
-    expect(seen).toEqual({ origin: "agent_template", organizationId: "org-1" });
+    expect(seen).toEqual({ origin: "agent_template", organizationId: "org-1", contactId: "contact-1" });
   });
 
   it("A2 fluxo emitido pelo agente: acionado, não grava bolha nem chama a Meta", async () => {

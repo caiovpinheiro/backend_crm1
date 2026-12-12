@@ -15,8 +15,8 @@ const h = vi.hoisted(() => ({
   markAsFailed: vi.fn(async () => undefined),
 }));
 
-vi.mock("@/lib/prisma-base", () => ({
-  prismaBase: {
+vi.mock("@/lib/prisma-base", async () => ({
+  prismaBase: { contactProactiveOptOut: (await import("@/test-setup/contact-optout-fake")).installOptOutFake(),
     organizationSetting: {
       findFirst: vi.fn(async () => {
         if (h.readFails) throw new Error("db down");
@@ -49,6 +49,7 @@ vi.mock("@/lib/webhook-context", () => ({
 }));
 
 import { tickOnce } from "@/services/scheduled-messages-worker";
+import { getOptOutFake, resetOptOutFake } from "@/test-setup/contact-optout-fake";
 import { currentProactiveSendScope, ProactiveSendHeldError } from "@/lib/proactive-send-guard";
 
 const item = (id: string, org = "org-1", scheduledAt = new Date()) => ({
@@ -78,6 +79,7 @@ const backToPending = () =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetOptOutFake();
   h.killSwitch = null;
   h.readFails = false;
   h.due = [item("s1")];
@@ -109,7 +111,7 @@ describe("mensagem agendada — kill switch de envio proativo", () => {
     });
     await tickOnce();
     expect(claims()).toHaveLength(1);
-    expect(seen).toEqual({ origin: "scheduled_message", organizationId: "org-1" });
+    expect(seen).toMatchObject({ origin: "scheduled_message", organizationId: "org-1" });
     expect(h.markAsSent).toHaveBeenCalledTimes(1);
   });
 
@@ -165,5 +167,52 @@ describe("mensagem agendada — validade da retenção (E0.1, ajuste do dono)", 
     h.due = [item("s1", "org-1", new Date(Date.now() - 30 * HOUR))];
     await tickOnce();
     expect(expiredWrites()).toHaveLength(0);
+  });
+});
+
+describe("mensagem agendada — opt-out gravado no contato", () => {
+  beforeEach(async () => {
+    // O teste de validade acima troca a implementação da leitura de chaves e não a restaura.
+    const { prismaBase } = await import("@/lib/prisma-base");
+    (prismaBase.organizationSetting.findFirst as ReturnType<typeof vi.fn>).mockImplementation(async () => null);
+  });
+  const record = (org = "org-1") =>
+    getOptOutFake().rows.push({
+      id: "oo-1", organizationId: org, contactId: "ct-1", active: true, optedOutAt: new Date("2026-12-01T00:00:00Z"),
+      source: "ai", channel: "whatsapp", originConversationId: null, actorUserId: null, aiAgentId: null, automationId: null,
+      revokedAt: null, revokedSource: null, revokedByUserId: null,
+    });
+  const failedWithReason = () =>
+    h.updateMany.mock.calls.filter((c) => (c[0] as { data: { status?: string } }).data.status === "FAILED");
+
+  it("contato bloqueado: o agendamento segue para a última etapa (que decide por destino e conteúdo); se ela recusa, vira FAILED com CONTACT_OPTED_OUT", async () => {
+    record();
+    const { OutboundGuardBlockedError } = await import("@/lib/outbound-guard");
+    h.sendWhatsAppText.mockRejectedValueOnce(new OutboundGuardBlockedError("contact_opted_out", "scheduled_message", "Não enviada (CONTACT_OPTED_OUT)."));
+    await tickOnce();
+    expect(claims()).toHaveLength(1);
+    expect(h.markAsFailed).toHaveBeenCalledWith("s1", expect.stringContaining("CONTACT_OPTED_OUT"));
+    expect(h.markAsSent).not.toHaveBeenCalled();
+  });
+
+  it("falha ao ler o registro: continua PENDING, sem falha e sem envio", async () => {
+    record();
+    getOptOutFake().state.failReads = true;
+    await tickOnce();
+    expect(failedWithReason()).toHaveLength(0);
+    expect(claims()).toHaveLength(0);
+    expect(h.sendWhatsAppText).not.toHaveBeenCalled();
+  });
+
+  it("outra organização com o mesmo contato: envia no escopo com o contactId", async () => {
+    record("org-outra");
+    let seen: unknown = null;
+    h.sendWhatsAppText.mockImplementationOnce(async () => {
+      seen = currentProactiveSendScope();
+      return { externalId: "w1", failed: false, error: null };
+    });
+    await tickOnce();
+    expect(seen).toMatchObject({ origin: "scheduled_message", contactId: "ct-1" });
+    expect(h.markAsSent).toHaveBeenCalledTimes(1);
   });
 });

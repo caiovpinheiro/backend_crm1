@@ -23,12 +23,14 @@
  * buscará o binário e chamará o endpoint de media do canal.
  */
 
+import { CONTACT_OPTED_OUT_MESSAGE } from "@/lib/contact-optout";
 import {
   touchChatLastMessageAt,
   touchConversationLastMessageAt,
 } from "@/lib/conversation-last-message";
 import { bumpScheduledMessages } from "@/lib/cache/scheduled-versions";
 import {
+  checkContactProactiveOptOut,
   checkProactiveSend,
   isProactiveSendHeldError,
   noteProactiveHoldExpired,
@@ -223,6 +225,28 @@ export async function tickOnce() {
       }
       continue;
     }
+    // Opt-out do contato: FAILED com motivo (a pessoa reverte o registro e
+    // reagenda se o cliente pedir de novo). Falha de leitura retém (PENDING).
+    const optOut = await checkContactProactiveOptOut({
+      organizationId: itemOrg,
+      contactId: item.conversation?.contactId,
+      origin: "scheduled_message",
+      // Mensagem agendada por pessoa é proativa; só modelo UTILITY com vínculo verificado
+      // passa, e quem decide é a última etapa (recusa vira FAILED com o motivo).
+      deferToLastStep: true,
+    });
+    if (!optOut.allowed) {
+      if (optOut.reason === "contact_opted_out") {
+        const r = await prismaBase.scheduledMessage
+          .updateMany({
+            where: { id: item.id, status: ScheduledMessageStatus.PENDING },
+            data: { status: ScheduledMessageStatus.FAILED, failedAt: new Date(), failureReason: CONTACT_OPTED_OUT_MESSAGE },
+          })
+          .catch(() => ({ count: 0 }));
+        if (r.count > 0) failed++;
+      }
+      continue;
+    }
     const claimed = await claimScheduledMessage(item.id, {
       organizationId: item.organizationId,
       conversationId: item.conversationId,
@@ -254,7 +278,7 @@ export async function tickOnce() {
       // Conversation, Contact, Channel, etc.) — precisa do contexto
       // da org do item para o extension de org-scope injetar filtros.
       await withSystemContext(orgId, () =>
-        withProactiveSendScope("scheduled_message", () => dispatchOne(item), orgId),
+        withProactiveSendScope("scheduled_message", () => dispatchOne(item), orgId, item.conversation?.contactId),
       );
       sent++;
     } catch (err) {

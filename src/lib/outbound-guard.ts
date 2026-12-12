@@ -160,7 +160,13 @@ export function isOutboundGuardDisabledByEnv(env: NodeJS.ProcessEnv = process.en
 
 // ───────────────────────── erro de bloqueio ─────────────────────────
 
-export type OutboundGuardReason = "duplicate" | "duplicate_unconfirmed" | "conversation_cap" | "proactive_cap";
+export type OutboundGuardReason =
+  | "duplicate"
+  | "duplicate_unconfirmed"
+  | "conversation_cap"
+  | "proactive_cap"
+  /** O contato pediu para não receber mensagens proativas. Nunca alimenta o disjuntor. */
+  | "contact_opted_out";
 export type OutboundPoint = "meta" | "baileys" | "messenger" | "webchat" | "email";
 
 /**
@@ -188,6 +194,9 @@ function blockMessage(reason: OutboundGuardReason, cfg: OutboundGuardConfig): st
   }
   if (reason === "duplicate_unconfirmed") {
     return `Retida pela trava de envio: o envio anterior desta mesma mensagem não teve confirmação da Meta (timeout ou erro ambíguo) e pode já ter chegado ao contato. Nova tentativa idêntica retida por até ${min(cfg.dupWindowSec)} para não duplicar.`;
+  }
+  if (reason === "contact_opted_out") {
+    return "Não enviada: o contato pediu para não receber mensagens proativas (CONTACT_OPTED_OUT).";
   }
   if (reason === "proactive_cap") {
     return `Retida pela trava de envio: limite de ${cfg.proactiveMax} envios proativos por conversa em ${min(cfg.proactiveWindowSec)}.`;

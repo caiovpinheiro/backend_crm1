@@ -8,6 +8,7 @@
 import { NON_CHAT_MESSAGE_TYPES } from "@/lib/conversation-last-message";
 import { CSAT_CONFIG_KEY, type CsatConfig } from "@/lib/csat/config";
 import { prismaBase } from "@/lib/prisma-base";
+import { checkContactProactiveOptOut } from "@/lib/proactive-send-guard";
 import { attendantKindOf, type AttendantKind } from "@/services/deal-outcome/classify";
 
 import { attendedByOf, countAttendants, isSampled, sampleBucketOf, type AttendedByOrNone, type CsatStatus } from "./eligibility";
@@ -242,7 +243,14 @@ export const prismaCsatStore: CsatStore = {
       where: { organizationId, contactId, status: "opted_out" },
       select: { id: true },
     });
-    return !!row;
+    if (row) return true;
+    // Pedido gravado no contato (vale para todas as proativas, inclusive a pesquisa).
+    // Mesma consulta dos outros pontos, sem chave que desligue. Falha
+    // de leitura não vira "liberado": lança, como antes, e a pesquisa não sai.
+    const decision = await checkContactProactiveOptOut({ organizationId, contactId, origin: "csat" });
+    if (decision.allowed) return false;
+    if (decision.reason === "read_failed") throw new Error("contact_optout_read_failed");
+    return true;
   },
 
   async lastSentAt(organizationId, contactId) {

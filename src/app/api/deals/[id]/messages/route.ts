@@ -30,10 +30,13 @@
  *                 faz a resposta de um operador. `false` mantém o salesbot.
  */
 
+import { CONTACT_OPTED_OUT_CODE } from "@/lib/contact-optout";
+import { outboundPrecheckResponse } from "@/lib/outbound-precheck-response";
 import { NextResponse } from "next/server";
 
 import { authenticateApiRequest, runWithApiUserContext } from "@/lib/api-auth";
 import {
+  checkContactProactiveOptOut,
   checkProactiveSend,
   isProactiveSendHeldError,
   PROACTIVE_SENDS_STOPPED_CODE,
@@ -225,7 +228,7 @@ async function createDealOnlyNote(args: {
 
 function toResponse(kind: MessageKind, dealId: string, result: OutboundResult): NextResponse {
   if (!result.ok) {
-    return NextResponse.json({ message: result.message }, { status: result.status });
+    return NextResponse.json({ message: result.message, ...(result.code ? { code: result.code } : {}) }, { status: result.status });
   }
   return NextResponse.json(
     {
@@ -295,6 +298,36 @@ export async function POST(request: Request, ctx: Ctx) {
       // 404 (não 403) para não vazar existência entre orgs — a Prisma
       // Extension já filtrou por organizationId.
       if (!deal) return NextResponse.json({ message: "Deal não encontrado." }, { status: 404 });
+
+      // Bloqueio por contato. Texto, botões e lista: decisão central (a mesma da
+      // última etapa), pessoa ou token. Modelo: a categoria só é lida na Graph, na
+      // última etapa (UTILITY com vínculo verificado passa); aqui só o filtro da
+      // origem, que adia para ela. 409 CONTACT_OPTED_OUT; consulta que falha = 423.
+      if (kind !== "note") {
+        if (kind === "template") {
+          if (authResult.viaToken) {
+            const optOut = await checkContactProactiveOptOut({
+              organizationId: authResult.user.organizationId,
+              contactId: deal.contactId,
+              origin: "api_external",
+              deferToLastStep: true,
+            });
+            if (!optOut.allowed) {
+              if (optOut.reason === "read_failed") return proactiveStoppedResponse();
+              return NextResponse.json(
+                { message: "O contato pediu para não receber mensagens proativas.", code: CONTACT_OPTED_OUT_CODE },
+                { status: 409 },
+              );
+            }
+          }
+        } else if (deal.contactId) {
+          const gate = await outboundPrecheckResponse({
+            destination: { contactId: deal.contactId },
+            organizationId: authResult.user.organizationId,
+          });
+          if (gate) return gate;
+        }
+      }
 
       const actor: OutboundActor = {
         id: authResult.user.id,

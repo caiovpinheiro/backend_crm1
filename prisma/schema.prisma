@@ -213,6 +213,7 @@ model Organization {
   coverageEpisodes         ConversationCoverageEpisode[]
   dealConversationOutcomes DealConversationOutcome[]
   conversationCsats        ConversationCsat[]
+  contactProactiveOptOuts  ContactProactiveOptOut[]
 
   @@index([status])
   @@map("organizations")
@@ -1319,6 +1320,7 @@ model Contact {
 
   dealConversationOutcomes DealConversationOutcome[]
   conversationCsats        ConversationCsat[]
+  proactiveOptOuts         ContactProactiveOptOut[]
 
   @@unique([organizationId, number])
   @@unique([organizationId, externalId])
@@ -7814,4 +7816,37 @@ model DealConversationOutcome {
   @@index([contactId])
   @@index([conversationId])
   @@map("deal_conversation_outcomes")
+}
+
+/// Pedido do contato para não receber mensagens PROATIVAS (uma linha por
+/// organização e contato). Só ids, códigos e datas; nenhum texto de cliente.
+/// Consultado na última milha junto do kill switch de envio proativo.
+model ContactProactiveOptOut {
+  id              String       @id @default(cuid())
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contactId       String
+  contact         Contact      @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  /// true = bloqueado. A reversão mantém a linha (active=false) para a trilha.
+  active          Boolean      @default(true)
+  optedOutAt      DateTime
+  /// ai | human | automation | import.
+  source          String
+  /// whatsapp | instagram | messenger | webchat | email | other.
+  channel         String?
+  /// Só id, sem FK (nome fora das colunas-chave do registro de privacidade).
+  originConversationId String?
+  actorUserId     String?
+  aiAgentId       String?
+  automationId    String?
+  revokedAt       DateTime?
+  /// human | client | import | automation.
+  revokedSource   String?
+  revokedByUserId String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@unique([organizationId, contactId], map: "contact_proactive_optouts_org_contact_key")
+  @@index([organizationId, active], map: "contact_proactive_optouts_org_active_idx")
+  @@map("contact_proactive_optouts")
 }

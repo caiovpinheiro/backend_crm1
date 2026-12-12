@@ -39,7 +39,13 @@ import {
   type AgentTemplateRow,
   type TemplateCandidate,
 } from "./agenda";
+import { CONTACT_OPTED_OUT_CODE } from "@/lib/contact-optout";
 import { PROACTIVE_SENDS_STOPPED_CODE, ProactiveSendHeldError } from "@/lib/proactive-send-guard";
+
+/** A última etapa recusou por bloqueio do contato (o motivo chega em texto, com o código). */
+function isOptOutReason(reason: string | null | undefined): boolean {
+  return typeof reason === "string" && reason.includes(CONTACT_OPTED_OUT_CODE);
+}
 
 const log = getLogger("ai-v2.agenda");
 
@@ -702,6 +708,10 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     }
     traceStep("agenda", `${label} → texto (dentro da janela de 24 h${channel === "baileys" ? " / WhatsApp QR" : ""})`);
     const res = await sendText(text);
+    if (!res.sent && isOptOutReason(res.reason)) {
+      await finish(row.id, "CANCELLED", { outcome: "opt_out" });
+      return "cancelled";
+    }
     if (!res.sent) {
       await finish(row.id, "FAILED", { outcome: "send_failed", lastError: res.reason ?? "não enviado" });
       await turnLog(undefined, [{ action: { type: "send_message", agenda: row.kind }, ok: false }]);
@@ -734,6 +744,10 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
   if (!res.ok && res.error === PROACTIVE_SENDS_STOPPED_CODE) {
     // Kill switch acionado entre a leitura e o Graph: o laço reagenda.
     throw new ProactiveSendHeldError("agenda", "stopped");
+  }
+  if (!res.ok && isOptOutReason(res.error)) {
+    await finish(row.id, "CANCELLED", { outcome: "opt_out", templateName: chosen.name });
+    return "cancelled";
   }
   if (!res.ok) {
     await finish(row.id, "FAILED", { outcome: "send_failed", templateName: chosen.name, lastError: res.error });
@@ -911,7 +925,7 @@ export async function processAgendaV2(now: Date = new Date()): Promise<{ planned
   if (due.length === 0) return { planned, sent, cancelled };
   const { withSystemContext } = await import("@/lib/webhook-context");
   const { runWithV2Trace } = await import("./trace");
-  const { checkProactiveSend, isProactiveSendHeldError, noteProactiveHoldExpired, proactiveHoldExpired, readProactiveHoldLimitMs, withProactiveSendScope } =
+  const { checkContactProactiveOptOut, checkProactiveSend, isProactiveSendHeldError, noteProactiveHoldExpired, proactiveHoldExpired, readProactiveHoldLimitMs, withProactiveSendScope } =
     await import("@/lib/proactive-send-guard");
   for (const row of due) {
     if (!(await claimAgendaRow(row.id))) continue;
@@ -934,9 +948,37 @@ export async function processAgendaV2(now: Date = new Date()): Promise<{ planned
       await holdAgendaRow(row.id, new Date(now.getTime() + AGENDA_PROACTIVE_HOLD_MS), since ?? now).catch(() => undefined);
       continue;
     }
+    // Opt-out gravado no contato: cancela com o código de sempre ("opt_out").
+    // Regra única, sem caso especial: a retomada "scheduled" (pedido do cliente)
+    // segue para a última etapa, que a trata como resposta só se o pedido for
+    // verificado no banco (L2: criado depois do bloqueio, em execução, com
+    // inbound do cliente nas 24 h anteriores). Marketing e pedido criado antes
+    // do bloqueio voltam como `CONTACT_OPTED_OUT` e a linha é cancelada.
+    // Falha de leitura (inclusive tabela ausente) retém.
+    const optOut = await checkContactProactiveOptOut({
+      organizationId: row.organizationId,
+      contactId: row.contactId,
+      origin: "agenda",
+      deferToLastStep: row.kind === "scheduled",
+    });
+    if (!optOut.allowed) {
+      if (optOut.reason === "read_failed") {
+        await holdAgendaRow(row.id, new Date(now.getTime() + AGENDA_PROACTIVE_HOLD_MS), since ?? now).catch(() => undefined);
+        continue;
+      }
+      await finish(row.id, "CANCELLED", { outcome: "opt_out" }).catch(() => undefined);
+      cancelled++;
+      continue;
+    }
     try {
       const r = await withSystemContext(row.organizationId, () =>
-        withProactiveSendScope("agenda", () => runWithV2Trace(() => dispatchAgendaRow(row, now)), row.organizationId),
+        withProactiveSendScope(
+          "agenda",
+          () => runWithV2Trace(() => dispatchAgendaRow(row, now)),
+          row.organizationId,
+          row.contactId,
+          row.kind === "scheduled" ? { requestRef: { kind: "agenda_scheduled", id: row.id } } : undefined,
+        ),
       );
       if (r === "sent") sent++;
       if (r === "cancelled") cancelled++;

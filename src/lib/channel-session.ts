@@ -1,6 +1,8 @@
 import { prisma } from "@/lib/prisma";
 
-export const SESSION_WINDOW_MS = 24 * 60 * 60 * 1000;
+import { SESSION_WINDOW_MS, parseSessionResetAt } from "@/lib/channel-session-window";
+
+export { SESSION_WINDOW_MS, parseSessionResetAt };
 
 export type ChannelSessionInfo = {
   active: boolean;
@@ -18,19 +20,6 @@ export function sessionFromLastInbound(
     ? new Date(lastInboundAt.getTime() + SESSION_WINDOW_MS)
     : null;
   return { active, lastInboundAt, expiresAt };
-}
-
-/**
- * Corte da janela 24h no canal. Gravado em `config.sessionResetAt` quando
- * o `phoneNumberId` (ou a WABA) muda — a Meta trata o número na BM nova
- * como outra identidade; inbound anterior não reabre texto livre.
- */
-export function parseSessionResetAt(config: unknown): Date | null {
-  if (!config || typeof config !== "object") return null;
-  const raw = (config as Record<string, unknown>).sessionResetAt;
-  if (typeof raw !== "string" || !raw.trim()) return null;
-  const d = new Date(raw);
-  return Number.isNaN(d.getTime()) ? null : d;
 }
 
 function channelMessagingIdentity(config: Record<string, unknown>): {

@@ -16,12 +16,13 @@ const m = vi.hoisted(() => ({
   getContactChannelSession: vi.fn(),
   pick: vi.fn(),
   resolveDefault: vi.fn(),
+  viaToken: false,
 }));
 
 vi.mock("@/lib/api-auth", () => ({
   authenticateApiRequest: async () => ({
     ok: true,
-    viaToken: false,
+    viaToken: m.viaToken,
     user: { id: "u1", name: "U", email: "u@x", role: "ADMIN", organizationId: "o1", isSuperAdmin: false },
   }),
   runWithApiUserContext: async (_u: unknown, fn: () => unknown) => fn(),
@@ -29,6 +30,7 @@ vi.mock("@/lib/api-auth", () => ({
 vi.mock("@/lib/rate-limit", () => ({
   withRateLimit: async () => ({ ok: true }),
 }));
+vi.mock("@/lib/prisma-base", async () => (await import("@/test-setup/outbound-prisma-mock")).prismaBaseMock());
 vi.mock("@/lib/prisma", () => ({ prisma: m.prisma }));
 vi.mock("@/lib/deal-send-conversation", () => ({
   pickDealSendConversation: m.pick,
@@ -73,6 +75,7 @@ const rendered = (over: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.viaToken = false;
   m.prisma.deal.findUnique.mockResolvedValue({ id: "d1", contactId: "ct1" });
   m.prisma.dealProduct.findFirst.mockResolvedValue({ id: "dp1" });
   m.prisma.conversation.findMany.mockResolvedValue([]);

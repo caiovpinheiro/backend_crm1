@@ -113,6 +113,7 @@ async function defaultSend(facts: CsatConversationFacts, text: string): Promise<
         }
       },
       orgId,
+      facts.contactId,
     ),
   );
 }

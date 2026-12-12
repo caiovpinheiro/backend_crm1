@@ -54,6 +54,8 @@ import {
 import { relabelFlowResponseContent } from "@/lib/meta-whatsapp/parse-flow-response";
 import { occurredAtWindow } from "@/lib/activity-events-window";
 import { getLogger } from "@/lib/logger";
+import { outboundPrecheckResponse } from "@/lib/outbound-precheck-response";
+import { declareApiIndividualReply } from "@/lib/proactive-send-guard";
 import { notifyWebchatConversationStatus } from "@/lib/webchat/s2s/callback";
 import { recordConditionalResponse } from "@/lib/metrics";
 import {
@@ -1471,6 +1473,22 @@ export async function POST(request: Request, context: RouteContext) {
         ? b.messageType
         : "outgoing";
     const isPrivateNote = b.private === true || messageType === "note";
+
+    // Bloqueio por contato (decisão central, a mesma da última etapa): vale para
+    // pessoa na tela e para token. Resposta a mensagem do cliente (janela,
+    // conversa ativa, mesmo canal) sai; texto proativo não. 409
+    // CONTACT_OPTED_OUT; consulta que falha = 423, como o kill switch.
+    if (!isPrivateNote && conv.contactId) {
+      // Envio individual por token a ESTA conversa: pode ser resposta, pela mesma regra de contexto
+      // de pessoa e IA (conferida no banco na decisão). Sem isto a API é proativa.
+      if (authResult.viaToken) declareApiIndividualReply(conv.id);
+      const gate = await outboundPrecheckResponse({
+        destination: { contactId: conv.contactId, conversationId: conv.id },
+        organizationId: authResult.user.organizationId,
+        channelId: conv.channelId,
+      });
+      if (gate) return gate;
+    }
 
     // Regra "reabrir = novo id": responder numa conversa ENCERRADA reabre
     // como NOVO ticket. A mensagem entra no ticket novo; o id antigo fica

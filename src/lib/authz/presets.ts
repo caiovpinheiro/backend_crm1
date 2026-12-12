@@ -27,7 +27,7 @@ export const MANAGER_PERMISSIONS: readonly string[] = [
   "pipeline:view", "pipeline:create", "pipeline:edit", "pipeline:delete", "pipeline:manage_stages",
   // Contact
   "contact:view", "contact:create", "contact:edit", "contact:delete",
-  "contact:export", "contact:import", "contact:merge", "contact:bulk_edit",
+  "contact:export", "contact:import", "contact:merge", "contact:bulk_edit", "contact:optout_revoke",
   // Company
   "company:view", "company:create", "company:edit", "company:delete",
   // Deal

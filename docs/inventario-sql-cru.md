@@ -8,22 +8,22 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 532 | 96 |
+| `src/` inteiro | 533 | 97 |
 | Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 256 | 27 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
-| org_no_texto | 285 | 114 |
+| org_no_texto | 286 | 114 |
 | sem_org_no_texto | 128 | 79 |
 | catalogo_ou_ddl | 119 | 63 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 532 |
+| cru | 533 |
 
 | Método | Chamadas |
 |---|---|
-| $queryRaw | 174 |
+| $queryRaw | 175 |
 | $executeRawUnsafe | 165 |
 | $queryRawUnsafe | 153 |
 | $executeRaw | 40 |
@@ -74,6 +74,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `uninstall` | cru | — | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
 | `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `waitEffectInFlight` | cru | `pg_stat_activity` | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
 | `src/app/api/webhooks/stripe/route.ts` | `lockOrg` | cru | — | só pg_advisory_xact_lock por org; não lê nem grava tabela. |
+| `src/lib/outbound-facts.ts` | `lookupOptOuts` | cru | `contact_proactive_optouts`, `contacts` | leitura parametrizada, sempre filtrada por o."organizationId"; o contato juntado é o do próprio registro (mesma org); só lê. |
 | `src/services/ai-v2/agenda-worker.ts` | `holdAgendaRow` | cru | `ai_v2_scheduled_sends` | worker de sistema sem contexto de org; atualiza por id a própria linha já lida em listDue (mesmo padrão de reschedule), sem dado pessoal |
 | `src/services/ai-v2/agent-task.ts` | `withAgentTaskLock` | cru | — | só pg_advisory_xact_lock(hashtext($1)); não lê nem grava tabela de nenhuma organização. |
 | `src/services/ai-v2/agents.ts` | `loadV2AgentPublishSnapshot` | cru | `ai_agent_configs` | filtra a linha do agente por id e "organizationId" (parâmetros $1 e $2). |
@@ -130,6 +131,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/lib/import-helpers.ts` | 2 | 1 | 1 | 0 |  |
 | `src/lib/mcp/tools-tracking.ts` | 1 | 0 | 1 | 0 |  |
 | `src/lib/meta-whatsapp/ensure-hidden-at.ts` | 4 | 0 | 0 | 4 |  |
+| `src/lib/outbound-facts.ts` | 1 | 1 | 0 | 0 |  |
 | `src/lib/perf/report.ts` | 1 | 0 | 0 | 1 |  |
 | `src/lib/prisma.ts` | 1 | 1 | 0 | 0 |  |
 | `src/lib/rls.ts` | 4 | 0 | 0 | 4 |  |
