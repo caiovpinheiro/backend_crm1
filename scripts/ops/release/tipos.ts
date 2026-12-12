@@ -119,7 +119,7 @@ export interface ItemServico {
    * medição que foi tentada e falhou (timeout, HTTP, corpo ilegível), nem para medição boa ou ruim.
    */
   semMedicao?: boolean;
-  /** true quando a medição foi TENTADA e a leitura falhou (falha de monitoramento): nunca "voltar" e nunca "seguir". */
+  /** true quando a medição foi TENTADA e a leitura falhou (falha de monitoramento): nunca "seguir". */
   falhaDeLeitura?: boolean;
   /** Alarme destacado para uma pessoa olhar agora (ex.: "API não respondeu: verificar agora"). Aparece no topo do relatório. */
   alarmeDestacado?: string;
@@ -128,19 +128,8 @@ export interface ItemServico {
   /** true quando o item recebeu um ciclo de quedas DECLARADO por pessoa (vira alarme em destaque; a linha de base o guarda para comparação). */
   cicloDeclarado?: boolean;
   detalhes?: Detalhes;
-  /** O que esta leitura mede. A identidade da falha técnica é servico + dominio. */
+  /** O que esta leitura mede. */
   dominio?: DominioServico;
-  /**
-   * true só quando o estado "alarme" é uma FALHA TÉCNICA INEQUÍVOCA DE PUBLICAÇÃO, com PROVA MEDIDA pela própria ferramenta, datada,
-   * posterior ao início da publicação (menos a tolerância) e atribuível a ela:
-   * - 100 ou mais eventos da Meta COM organização recebidos DEPOIS do limite sem processar, nenhum processado entre os recebidos em
-   *   20 min, e a API saudável na mesma leitura;
-   * - /api/health "degraded" identificado como BANCO apenas, com a ferramenta alcançando o banco na mesma leitura.
-   * Nunca são técnicos: NADA que venha do arquivo de declarações (SHA diferente, ciclo de quedas, saúde: prova declarada por pessoa
-   * não é prova inequívoca), falha de monitoramento, zero atividade sozinho, saídas do robô pendentes, revisão do frontend, "draining",
-   * "degraded" por Redis ou sem causa, fila da Meta anterior à publicação, sem organização ou com worker processando.
-   */
-  tecnica?: boolean;
 }
 
 /** Modo dos gatilhos por métrica (G1 a G5). "observacao" é o padrão da política de 11/12/2026. */
@@ -157,21 +146,15 @@ export interface AlarmeHumano {
   notaAlvo?: string;
 }
 
-export interface FalhaTecnicaConfirmacao {
-  servico: string;
-  dominio: DominioServico;
-  detalhe: string;
-}
-
-export interface Confirmacao {
-  intervalo_s: number;
-  primeira_leitura: FalhaTecnicaConfirmacao[];
-  confirmadas: FalhaTecnicaConfirmacao[];
-  nao_confirmadas: Array<FalhaTecnicaConfirmacao & { motivo: string }>;
-}
-
 export interface PoliticaRelatorio {
   modo_metricas: ModoMetricas;
+  /**
+   * false no modo padrão: a ferramenta NÃO tem nenhum caminho automático de "voltar" (só "seguir" e "observar", com alarmes em
+   * destaque). true só no modo antigo explícito por métrica, que não está autorizado durante os 14 dias de observação.
+   */
+  voltar_automatico: boolean;
+  /** Frase que diz isso com todas as letras e a evolução prevista (frente #423). Aparece no topo do relatório. */
+  aviso_voltar: string;
   observacao_inicio: string;
   observacao_fim: string;
   frases: string[];
@@ -193,8 +176,6 @@ export interface RelatorioJson {
   alarmes_humanos: AlarmeHumano[];
   /** Alarmes destacados de leitura que falhou (ex.: "API não respondeu: verificar agora"). Vazio quando não há. */
   alarmes_destacados: string[];
-  /** Leitura repetida dos serviços quando a primeira indicou falha técnica; null se não houve falha técnica. */
-  confirmacao: Confirmacao | null;
   pendencias_manuais: string[];
   veredito: Veredito;
   motivos: string[];

@@ -8,12 +8,14 @@
  *     --sha <sha esperado do backend> [--sha-frontend <sha esperado do frontend>] \
  *     [--publicado-em 2026-12-15T10:00:00Z] [--baseline linha_de_base.json] \
  *     [--declaracoes-versao declaracoes.json] [--janela-m4 "2 hours"] [--rollback-mantem-407 sim|nao (só pos-rollback)] \
- *     [--inicio-publicacao 2026-12-15T09:50:00Z] [--tolerancia-boot-min 10] [--margem-relogio-min 2] [--confirmar-apos-s 120] [--observacao-inicio 2026-12-11] [--gatilhos-metricas observacao|rollback-por-metrica] \
+ *     [--inicio-publicacao 2026-12-15T09:50:00Z] [--tolerancia-boot-min 10] [--margem-relogio-min 2] [--observacao-inicio 2026-12-11] [--gatilhos-metricas observacao|rollback-por-metrica] \
  *     --saida-md rel.md --saida-json rel.json
  *
  *   Calibração dos limites (somente leitura): npx tsx scripts/ops/release/verificar-publicacao.ts --modo calibracao [--dias 14] [--saida-md cal.md]
  *
- * Saída de status: 0 seguir, 1 observar, 2 voltar, 3 uso inválido ou conexão recusada.
+ * No modo padrão a ferramenta NÃO tem nenhum caminho automático de "voltar" (só seguir e observar, com alarmes em destaque); o status 2
+ * só existe no modo antigo explícito --gatilhos-metricas rollback-por-metrica, NÃO autorizado durante os 14 dias de observação.
+ * Saída de status: 0 seguir, 1 observar, 2 voltar (só no modo antigo), 3 uso inválido ou conexão recusada.
  */
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -25,7 +27,6 @@ import { carregarConsultas } from "./consultas";
 import { UsoInvalidoError, executar } from "./executor";
 import { paraMarkdown } from "./relatorio";
 import { MARGEM_RELOGIO_MIN_PADRAO, TOLERANCIA_BOOT_MIN_PADRAO, lerInstante, provedorDeCaminho, type Fetcher } from "./servicos";
-import { CONFIRMAR_APOS_S_PADRAO } from "./politica";
 import { MODOS, type Modo, type ModoMetricas, type RelatorioJson } from "./tipos";
 
 function argumentos(argv: string[]): Record<string, string> {
@@ -78,8 +79,6 @@ async function main(): Promise<number> {
   if (a["rollback-mantem-407"] !== undefined && !["sim", "nao"].includes(a["rollback-mantem-407"])) throw new UsoInvalidoError("--rollback-mantem-407 deve ser sim ou nao");
   const modoMetricas = (a["gatilhos-metricas"] ?? "observacao") as ModoMetricas;
   if (!["observacao", "rollback-por-metrica"].includes(modoMetricas)) throw new UsoInvalidoError("--gatilhos-metricas deve ser observacao (padrão) ou rollback-por-metrica (modo antigo, fora da política)");
-  const confirmarAposS = a["confirmar-apos-s"] === undefined ? CONFIRMAR_APOS_S_PADRAO : Number(a["confirmar-apos-s"]);
-  if (!Number.isInteger(confirmarAposS) || confirmarAposS < 10 || confirmarAposS > 1800) throw new UsoInvalidoError("--confirmar-apos-s deve ser um inteiro de 10 a 1800 (segundos entre as duas leituras)");
   if (a["observacao-inicio"] !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(a["observacao-inicio"])) throw new UsoInvalidoError("--observacao-inicio deve ser AAAA-MM-DD");
   const baseline = a.baseline ? (JSON.parse(readFileSync(a.baseline, "utf8")) as RelatorioJson) : null;
   if (baseline && baseline.modo !== "linha-de-base") throw new UsoInvalidoError(`--baseline deve ser um relatório do modo linha-de-base (o arquivo é do modo ${baseline.modo})`);
@@ -102,7 +101,6 @@ async function main(): Promise<number> {
     janelas: a["janela-m4"] ? { M4: a["janela-m4"] } : undefined,
     alvoMantem407: a["rollback-mantem-407"] === undefined ? undefined : a["rollback-mantem-407"] === "sim",
     modoMetricas,
-    confirmarAposS,
     inicioPublicacao,
     toleranciaBootMin,
     margemRelogioMin,
@@ -120,6 +118,7 @@ async function main(): Promise<number> {
     writeFileSync(a["saida-json"], json);
   }
   if (!a["saida-md"]) process.stdout.write(md);
+  process.stderr.write(`${rel.politica.aviso_voltar}\n`);
   process.stderr.write(`Veredito: ${rel.veredito.toUpperCase()}${modoMetricas === "rollback-por-metrica" ? " (MODO ANTIGO: rollback por métrica)" : ""}\n`);
   return rel.veredito === "seguir" ? 0 : rel.veredito === "observar" ? 1 : 2;
 }

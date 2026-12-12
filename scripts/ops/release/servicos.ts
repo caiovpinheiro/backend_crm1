@@ -503,7 +503,7 @@ export function limiteDeBoot(publicadoEm: Date | null, inicioPublicacao: Date | 
  * Ciclo de quedas DECLARADO (`saude: "ciclo_de_quedas"`) nunca dá "voltar": declaração digitada por pessoa não é prova inequívoca.
  * Fatos que a declaração não separa: o serviço pode estar reiniciando por causa de uma dependência externa (ex.: manutenção do
  * Redis), o ciclo pode ser anterior à publicação (num ciclo o último boot é sempre recente) ou o arquivo pode estar errado.
- * Sempre sai ALARME EM DESTAQUE (estado "alarme", sem `tecnica`) dizendo o que foi declarado, para qual serviço, e que a decisão é
+ * Sempre sai ALARME EM DESTAQUE (estado "alarme") dizendo o que foi declarado, para qual serviço, e que a decisão é
  * de uma pessoa. A prova medida virá do registro de sinal de vida da frente #423 (previsto, não implementado aqui).
  */
 export function alarmeCicloDeclarado(servico: string, fonte: string, nota: string): string {

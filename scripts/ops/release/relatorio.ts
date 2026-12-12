@@ -1,4 +1,3 @@
-import { ROTULO_DOMINIO } from "./politica";
 import type { Estado, ItemServico, RelatorioJson, Verificacao } from "./tipos";
 
 const ROTULO: Record<Estado, string> = {
@@ -53,6 +52,7 @@ export function paraMarkdown(r: RelatorioJson): string {
   L.push(`- Publicação (ou rollback) em: ${r.publicado_em ?? "não se aplica"}${r.decorrido_min !== null ? `, decorridos ${r.decorrido_min} min` : ""}`);
   L.push(`- SHA esperado do backend: ${r.sha_esperado}. SHA esperado do frontend: ${r.sha_frontend_esperado ?? "não informado"}`);
   L.push("", `## Veredito: ${r.veredito.toUpperCase()}`, "");
+  L.push(`> **${r.politica.aviso_voltar}**`, "");
   for (const a of r.alarmes_destacados ?? []) L.push(`> **ALARME: ${a}**`, "");
   for (const m of r.motivos) L.push(`- ${m}`);
 
@@ -60,15 +60,8 @@ export function paraMarkdown(r: RelatorioJson): string {
   L.push("", "## Política de rollback e alarmes (aprovada pelo dono em 11/12/2026)", "");
   for (const f of p.frases) L.push(`> ${f}`, "");
   L.push(`- Modo dos gatilhos por métrica (G1 a G5): **${p.modo_metricas === "observacao" ? "OBSERVAÇÃO (padrão)" : "MODO ANTIGO: ROLLBACK POR MÉTRICA (parâmetro explícito, fora da política)"}**.`);
-  if (p.modo_metricas === "observacao") L.push("- Neste modo nenhuma métrica dá VOLTAR: vira alarme para decisão de uma pessoa. VOLTAR só sai de falha técnica inequívoca de publicação confirmada em duas leituras.");
+  if (p.modo_metricas === "observacao") L.push("- Neste modo nenhuma métrica dá VOLTAR: vira alarme para decisão de uma pessoa, e a ferramenta não tem nenhum caminho automático de VOLTAR (só SEGUIR e OBSERVAR).");
   L.push(`- Período de observação: ${p.observacao_inicio} a ${p.observacao_fim} (14 dias). Os limites de envio e de IA marcados PROPOSTO são revistos ao fim dele.`);
-  if (r.confirmacao) {
-    const c = r.confirmacao;
-    L.push("", `### Falha técnica de publicação: confirmação em duas leituras (intervalo ${c.intervalo_s} s)`, "");
-    for (const f of c.confirmadas) L.push(`- CONFIRMADA: ${f.servico}, ${ROTULO_DOMINIO[f.dominio]}. ${f.detalhe}`);
-    for (const f of c.nao_confirmadas) L.push(`- NÃO confirmada: ${f.servico}, ${ROTULO_DOMINIO[f.dominio]}. ${f.motivo}`);
-  }
-
   L.push("", "## Alarmes para decisão de uma pessoa", "");
   if (!r.alarmes_humanos.length) L.push("Nenhum alarme por métrica (G1 a G5) neste momento.");
   else {
