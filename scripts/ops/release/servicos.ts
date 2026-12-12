@@ -53,6 +53,13 @@ export const ALARME_META_SEM_PROCESSAR =
 export const ALARME_META_SEM_ORG =
   "eventos da Meta SEM organização acumulados: a API os grava e responde 503 sem enfileirar, então não são fila parada nem prova de falha da publicação; avaliar com uma pessoa (canal sem organização, ou Redis/banco fora no recebimento)";
 
+/**
+ * Alarme destacado: a ferramenta não conseguiu fixar ou conferir o fuso UTC na transação de leitura. As consultas comparam colunas de
+ * data sem fuso (gravadas em UTC) com `now()`; numa sessão em outro fuso as janelas deslocam. As leituras que dependem de data ficam
+ * "não verificável" (nunca ok).
+ */
+export const ALARME_FUSO_NAO_CONFERIDO = "fuso UTC da sessão do banco não fixado ou não conferido (SHOW timezone): as leituras que dependem de data estão NÃO VERIFICÁVEIS; conferir a conexão crm_leitura antes de confiar neste relatório";
+
 /** Mesmo cálculo de `opaqueRevision` do frontend (scripts/generate-app-revision.mjs). */
 export function revisaoOpaca(sha: string): string {
   return createHash("sha256").update(`app-revision:${sha}`).digest("hex").slice(0, 12);
@@ -417,6 +424,10 @@ export async function verificarWorkers(banco: Banco, ctx: ContextoSinal = { segu
 export function erroDeConsulta(servico: string, verificacao: string, e: unknown, semSinalDefinido = false): ItemServico {
   if (e instanceof ErroBanco && e.tipo === "permissao") {
     return { servico, verificacao, estado: "nao_verificavel", ...(semSinalDefinido ? { semMedicao: true } : { falhaDeLeitura: true }), detalhe: "sem permissão de leitura para o papel crm_leitura" };
+  }
+  if (e instanceof ErroBanco && e.tipo === "fuso") {
+    // Sem o fuso UTC conferido, a leitura que depende de data não vale: não verificável, com alarme em destaque (nunca ok, nunca "seguir").
+    return { servico, verificacao, estado: "nao_verificavel", ...(semSinalDefinido ? { semMedicao: true } : { falhaDeLeitura: true }), alarmeDestacado: ALARME_FUSO_NAO_CONFERIDO, detalhe: `fuso UTC não fixado ou não conferido: leitura que depende de data não verificável (${e.message})` };
   }
   return { servico, verificacao, estado: "erro", detalhe: `consulta falhou: ${(e as Error).message}` };
 }

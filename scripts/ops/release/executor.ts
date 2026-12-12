@@ -136,11 +136,13 @@ export async function executar(o: OpcoesExecucao): Promise<RelatorioJson> {
       rows = await o.banco.consultar(c.sql, { janela });
     } catch (e) {
       const permissao = e instanceof ErroBanco && e.tipo === "permissao";
+      // Sem o fuso UTC fixado e conferido, a leitura depende de data deslocada: não verificável (nunca ok).
+      const fuso = e instanceof ErroBanco && e.tipo === "fuso";
       verificacoes.push({
         ...base,
         janelaParcial: false,
-        estado: permissao ? "nao_verificavel" : "erro",
-        resumo: permissao ? "sem permissão de leitura" : "a consulta falhou",
+        estado: permissao || fuso ? "nao_verificavel" : "erro",
+        resumo: permissao ? "sem permissão de leitura" : fuso ? "fuso UTC da sessão não fixado ou não conferido: leitura que depende de data não verificável" : "a consulta falhou",
         linhas: [],
         erro: (e as Error).message,
       });

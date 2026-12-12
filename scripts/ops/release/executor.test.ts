@@ -1,12 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { ConexaoNaoELeituraError, ErroBanco, PsqlBanco, garantirLeitura, type Banco, type IdentidadeBanco } from "./banco";
+import { ConexaoNaoELeituraError, ErroBanco, PsqlBanco, classificarErro, garantirLeitura, interpretarSaida, montarScript, type Banco, type IdentidadeBanco } from "./banco";
 import { SQL_CALIBRACAO_M3, SQL_CALIBRACAO_M5, calibracaoParaMarkdown, calibrar } from "./calibracao";
 import { carregarConsultas, lintSql } from "./consultas";
 import { UsoInvalidoError, executar, type OpcoesExecucao } from "./executor";
@@ -1953,5 +1953,136 @@ describe("quinta conferência: a saída diz com todas as letras que não há cam
     expect(antigo.politica.aviso_voltar).toContain("NÃO AUTORIZADO durante os 14 dias de observação");
     expect(antigo.motivos[0]).toContain("NÃO autorizado durante os 14 dias de observação");
     expect(paraMarkdown(antigo)).toContain("NÃO AUTORIZADO durante os 14 dias de observação");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Quinta conferência, item 4: o fuso UTC é fixado e CONFERIDO na própria transação de leitura. As consultas comparam colunas de data sem
+// fuso (gravadas em UTC pelo Prisma) com now(); numa sessão em outro fuso as janelas deslocam. Sem fixar ou conferir: não verificável.
+// ---------------------------------------------------------------------------
+describe("quinta conferência: fuso UTC fixado e conferido na transação de leitura", () => {
+  const ORDEM = (script: string, ...trechos: string[]) => trechos.map((t) => script.indexOf(t));
+
+  it("o script de uma consulta de dados fixa UTC, confere (SHOW timezone) e só então roda a consulta; a identidade não depende disso", () => {
+    const script = montarScript("SELECT 1 AS x", true);
+    const [begin, local, set, mostra, guarda, consulta] = ORDEM(script, "BEGIN READ ONLY", "SET LOCAL statement_timeout", "SET LOCAL TIME ZONE 'UTC'", "'FUSO:' || current_setting('TimeZone')", "RAISE EXCEPTION 'fuso_nao_utc", "'RESULT:'");
+    for (const i of [begin, local, set, mostra, guarda, consulta]) expect(i).toBeGreaterThanOrEqual(0);
+    expect([begin, local, set, mostra, guarda, consulta]).toEqual([...[begin, local, set, mostra, guarda, consulta]].sort((a, b) => a - b));
+    expect(script).toContain("'UTC', 'Etc/UTC'");
+    // Fixado só dentro da transação (SET LOCAL), nunca na sessão.
+    expect(script).not.toMatch(/SET (SESSION )?TIME ZONE|SET timezone/i);
+    const semFuso = montarScript("SELECT 1 AS x", false);
+    expect(semFuso).not.toContain("TIME ZONE");
+    expect(semFuso).not.toContain("FUSO:");
+  });
+
+  it("a conferência exige a linha FUSO: em UTC; outro fuso, linha ausente ou a trava do script falhando é erro do tipo fuso, nunca resultado", () => {
+    const resultado = 'RESULT:[{"x":1}]';
+    expect(interpretarSaida(0, `FUSO:UTC\n${resultado}\n`, "", true)).toEqual([{ x: 1 }]);
+    expect(interpretarSaida(0, `FUSO:Etc/UTC\n${resultado}\n`, "", true)).toEqual([{ x: 1 }]);
+    for (const [saida, rotulo] of [[`FUSO:America/Sao_Paulo\n${resultado}\n`, "outro fuso"], [`${resultado}\n`, "sem a linha de conferência"], [`FUSO:\n${resultado}\n`, "linha vazia"]] as const) {
+      expect(() => interpretarSaida(0, saida, "", true), rotulo).toThrowError(ErroBanco);
+      try {
+        interpretarSaida(0, saida, "", true);
+      } catch (e) {
+        expect((e as ErroBanco).tipo, rotulo).toBe("fuso");
+      }
+    }
+    // Sem a conferência pedida (identidade), a linha não é exigida.
+    expect(interpretarSaida(0, `${resultado}\n`, "", false)).toEqual([{ x: 1 }]);
+    // psql falhando: a trava (nas duas línguas do servidor), um SET de fuso recusado e erros comuns.
+    expect(classificarErro("ERROR:  fuso_nao_utc: America/Sao_Paulo")).toBe("fuso");
+    expect(classificarErro('ERRO:  valor inválido para o parâmetro "TimeZone": "UTC"')).toBe("fuso");
+    expect(classificarErro('ERROR:  invalid value for parameter "TimeZone": "x"')).toBe("fuso");
+    expect(classificarErro("ERROR:  permission denied for table messages")).toBe("permissao");
+    // Erro de SQL que só cita "time zone" (tipo da coluna) continua sendo erro da consulta, não fuso.
+    expect(classificarErro("ERROR:  operator does not exist: timestamp with time zone > text")).toBe("outro");
+    expect(() => interpretarSaida(3, "", "ERROR:  fuso_nao_utc: America/Sao_Paulo", true)).toThrowError(/fuso_nao_utc/);
+  });
+
+  describe("PsqlBanco com um psql de mentira (sem rede e sem banco)", () => {
+    function psqlFalso(saida: string, codigo = 0, stderr = "") {
+      const dir = mkdtempSync(join(tmpdir(), "psql-falso-"));
+      const entrada = join(dir, "entrada.sql");
+      writeFileSync(join(dir, "psql"), `#!/bin/sh\ncat > "${entrada}"\nprintf '%s' "$FALSO_SAIDA"\nprintf '%s' "$FALSO_ERRO" >&2\nexit ${codigo}\n`);
+      chmodSync(join(dir, "psql"), 0o755);
+      return { dir, entrada, env: { FALSO_SAIDA: saida, FALSO_ERRO: stderr } };
+    }
+    async function comPsql<T>(f: ReturnType<typeof psqlFalso>, rodar: () => Promise<T>): Promise<T> {
+      const antes = { PATH: process.env.PATH, S: process.env.FALSO_SAIDA, E: process.env.FALSO_ERRO };
+      process.env.PATH = `${f.dir}:${antes.PATH}`;
+      process.env.FALSO_SAIDA = f.env.FALSO_SAIDA;
+      process.env.FALSO_ERRO = f.env.FALSO_ERRO;
+      try {
+        return await rodar();
+      } finally {
+        process.env.PATH = antes.PATH;
+        if (antes.S === undefined) delete process.env.FALSO_SAIDA;
+        else process.env.FALSO_SAIDA = antes.S;
+        if (antes.E === undefined) delete process.env.FALSO_ERRO;
+        else process.env.FALSO_ERRO = antes.E;
+      }
+    }
+
+    it("consultar envia o script com UTC fixado e conferido e devolve as linhas quando o psql confirma UTC", async () => {
+      const f = psqlFalso('FUSO:UTC\nRESULT:[{"n":4}]\n');
+      const rows = await comPsql(f, () => new PsqlBanco().consultar("SELECT 4 AS n"));
+      expect(rows).toEqual([{ n: 4 }]);
+      const enviado = readFileSync(f.entrada, "utf8");
+      expect(enviado).toContain("SET LOCAL TIME ZONE 'UTC'");
+      expect(enviado.indexOf("SET LOCAL TIME ZONE 'UTC'")).toBeLessThan(enviado.indexOf("SELECT 4 AS n"));
+    });
+
+    it("psql que devolve outro fuso (sessão fora de UTC que a trava não corrigiu) ou nenhuma conferência: a leitura falha com tipo fuso", async () => {
+      for (const saida of ['FUSO:America/Sao_Paulo\nRESULT:[{"n":4}]\n', 'RESULT:[{"n":4}]\n']) {
+        const f = psqlFalso(saida);
+        await expect(comPsql(f, () => new PsqlBanco().consultar("SELECT 4 AS n"))).rejects.toMatchObject({ name: "ErroBanco", tipo: "fuso" });
+      }
+      const recusado = psqlFalso("", 3, "ERROR:  fuso_nao_utc: America/Sao_Paulo");
+      await expect(comPsql(recusado, () => new PsqlBanco().consultar("SELECT 4 AS n"))).rejects.toMatchObject({ tipo: "fuso" });
+    });
+
+    it("a identidade (recusa de conexão que não é de leitura) roda sem a trava de fuso e continua funcionando", async () => {
+      const f = psqlFalso('RESULT:[{"usuario":"crm_leitura","somente_leitura":"on","superusuario":false,"escrita":0}]\n');
+      const id = await comPsql(f, () => new PsqlBanco().identidade());
+      expect(id).toMatchObject({ usuario: "crm_leitura", somenteLeitura: "on", permissoesDeEscrita: 0 });
+      expect(readFileSync(f.entrada, "utf8")).not.toContain("TIME ZONE");
+    });
+  });
+
+  it("sem o fuso conferido, as leituras que dependem de data viram não verificável (M1 a M6, workers), com alarme em destaque: observar, nunca seguir nem ok", async () => {
+    const b = new BancoFalso(40);
+    const consultar = b.consultar.bind(b);
+    b.consultar = async (sql: string) => {
+      if (/^-- id: M\d+/m.test(sql) || sql.includes("now()")) throw new ErroBanco("fuso da sessão é \"America/Sao_Paulo\", não UTC", "fuso");
+      return consultar(sql);
+    };
+    for (const provedor of [declaracoes, soVersao, null]) {
+      // Sem o relógio do banco (a mesma trava), o "agora" vem da máquina: aqui fixo no mesmo instante do banco falso.
+      const r = await executar(opcoes(b, { provedorVersao: provedor, agora: () => new Date(AGORA_DB(40)) }));
+      expect(r.veredito).toBe("observar");
+      for (const v of r.verificacoes.filter((x) => x.estado !== "nao_aplicavel")) {
+        expect(v.estado, v.id).toBe("nao_verificavel");
+        expect(v.resumo, v.id).toContain("fuso UTC da sessão não fixado ou não conferido");
+      }
+      for (const nome of ["worker-meta-webhook", "worker-whatsapp", "worker-automations", "worker-campaigns", "worker-distribution", "worker-etl"]) {
+        const w = r.servicos.find((s) => s.servico === nome && !s.verificacao.startsWith("versão"))!;
+        expect(w.estado, nome).toBe("nao_verificavel");
+        expect(w.falhaDeLeitura, nome).toBe(true);
+      }
+      expect(r.alarmes_destacados.join(" ")).toContain("fuso UTC da sessão do banco não fixado ou não conferido");
+      expect(r.gatilhos_rollback.every((g) => g.situacao !== false)).toBe(true);
+    }
+  });
+
+  it("uma leitura em outro fuso nunca é 'erro' mudo nem 'ok': o motivo do veredito cita o fuso", async () => {
+    const b = new BancoFalso(40);
+    b.respostas.M3 = new ErroBanco("fuso da sessão é \"America/Sao_Paulo\", não UTC", "fuso");
+    b.respostas["W:automacoes"] = new ErroBanco("fuso da sessão é \"America/Sao_Paulo\", não UTC", "fuso");
+    const r = await executar(opcoes(b));
+    expect(r.verificacoes.find((v) => v.id === "M3")!.estado).toBe("nao_verificavel");
+    expect(r.servicos.find((s) => s.servico === "worker-automations" && !s.verificacao.startsWith("versão"))).toMatchObject({ estado: "nao_verificavel", falhaDeLeitura: true });
+    expect(r.motivos.join(" ")).toContain("fuso UTC");
+    expect(r.veredito).toBe("observar");
   });
 });
