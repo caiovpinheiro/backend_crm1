@@ -45,6 +45,13 @@ describe.skipIf(!ENABLED)("decisão central de envio — Postgres real", () => {
   async function inbound(org: string, conversationId: string, h: number, over: Record<string, unknown> = {}) {
     await db.message.create({ data: { organizationId: org, conversationId, content: "x", direction: "in", channelId: ids.channel, createdAt: hoursAgo(h), ...over } as never });
   }
+  async function agent(org: string, simpleConfig: unknown, draftConfig: unknown = null) {
+    seq += 1;
+    const u = await db.user.create({ data: { name: `ag-${seq}-${sfx}`, email: `ag-${seq}-${sfx}@example.test`, organizationId: org, type: "AI" as never }, select: { id: true } });
+    await db.aIAgentConfig.create({ data: { organizationId: org, userId: u.id, systemPromptTemplate: "", active: true, engine: "v2", simpleConfig: simpleConfig as never, draftConfig: draftConfig as never } as never });
+  }
+  /** Os agentes são só da organização do teste que os criou: limpa para não vazar termos (nem config ilegível) para os outros. */
+  const clearAgents = () => db.aIAgentConfig.deleteMany({ where: { organizationId: { in: [ids.orgA, ids.orgB] } } });
   const lookup = (destination: Parameters<typeof reader.lookupOptOuts>[0]["destination"], org = ids.orgA, r = reader) => r.lookupOptOuts({ organizationId: org, destination });
 
   beforeAll(async () => {
@@ -458,6 +465,91 @@ describe.skipIf(!ENABLED)("decisão central de envio — Postgres real", () => {
       await inbound(ids.orgA, cv, 1, { content: "Quando chega o meu pedido?" });
       for (const origin of ["automation", "scheduled_message", "api_external"]) {
         expect(await util({ origin, organizationId: ids.orgA }, c), origin).toMatchObject({ verdict: "pass", klass: "OPERACIONAL", link: "L3_atendimento_aberto" });
+      }
+    });
+
+    it("N-B2: bloqueio gravado com termo PRÓPRIO do agente e segundo pedido com o mesmo termo: barra em automação, agendada, API e inatividade; termo de OUTRO agente da organização também; de outra organização, não", async () => {
+      // "sair" sozinho não é termo padrão: só vale como pedido de parar para quem o configurou no agente.
+      const origens = ["automation", "scheduled_message", "api_external", "inactivity"];
+      const mk = async (phone: string, content: string) => {
+        const c = await contact(ids.orgA, { phone });
+        await optOut(ids.orgA, c);
+        const cv = await conversation(ids.orgA, c);
+        await inbound(ids.orgA, cv, 47, { content });
+        await inbound(ids.orgA, cv, 3, { content });
+        return c;
+      };
+      try {
+        const sem = await mk("+5571955552000", "sair");
+        // Sem agente nenhum que configure "sair": é mensagem comum e abre o vínculo (sonda do achado).
+        expect(await util({ origin: "automation", organizationId: ids.orgA }, sem)).toMatchObject({ verdict: "pass", link: "L3_atendimento_aberto" });
+        // Agente de OUTRA organização: não conta.
+        await agent(ids.orgB, { autoSend: { optOutTerms: ["sair"] } });
+        expect(await util({ origin: "automation", organizationId: ids.orgA }, sem)).toMatchObject({ verdict: "pass" });
+        // Agente da MESMA organização (qualquer um, não só o que gravou): barra em todas as origens.
+        await agent(ids.orgA, { autoSend: { optOutTerms: ["encerrar"] } });
+        await agent(ids.orgA, { autoSend: { optOutTerms: ["sair"] } });
+        for (const origin of origens) {
+          expect(await util({ origin, organizationId: ids.orgA }, sem), origin).toMatchObject({ verdict: "block", reason: "contact_opted_out" });
+        }
+        // Os termos padrão continuam valendo ao lado da lista própria.
+        const padrao = await mk("+5571955552001", "Pare de mandar mensagem");
+        expect(await util({ origin: "automation", organizationId: ids.orgA }, padrao)).toMatchObject({ verdict: "block" });
+      } finally {
+        await clearAgents();
+      }
+    });
+
+    it("N-B2: vale a manifestação mais recente (comum e parar: barra; parar e comum: vale; comum, parar, comum: vale; só mídia depois de parar: barra)", async () => {
+      const casos: Array<[string, Array<[number, string]>, "block" | "pass"]> = [
+        ["comum e parar", [[20, "Quanto custa a entrega?"], [3, "Pare de mandar mensagem"]], "block"],
+        ["parar e comum", [[20, "Pare de mandar mensagem"], [3, "Quanto custa a entrega?"]], "pass"],
+        ["comum, parar, comum", [[30, "Quanto custa a entrega?"], [20, "Pare de mandar mensagem"], [3, "Quanto custa a entrega?"]], "pass"],
+        ["só mídia depois de parar", [[20, "Pare de mandar mensagem"], [4, "[áudio]"], [3, ""], [2, "   "]], "block"],
+        ["comum, parar, mídia", [[30, "Quanto custa a entrega?"], [20, "Pare de mandar mensagem"], [2, "[imagem]"]], "block"],
+      ];
+      let n = 0;
+      for (const [nome, msgs, esperado] of casos) {
+        const c = await contact(ids.orgA, { phone: `+55719555531${n++}0` });
+        await optOut(ids.orgA, c);
+        const cv = await conversation(ids.orgA, c);
+        for (const [h, content] of msgs) await inbound(ids.orgA, cv, h, { content });
+        for (const origin of ["automation", "scheduled_message", "api_external", "inactivity"]) {
+          expect(await util({ origin, organizationId: ids.orgA }, c), `${nome} / ${origin}`).toMatchObject({ verdict: esperado });
+        }
+      }
+    });
+
+    it("N-B2: falha ao ler a configuração dos agentes = sem vínculo (barra); leitura da configuração só no caminho de contato COM bloqueio avaliando vínculo", async () => {
+      const spy = vi.spyOn(db.aIAgentConfig, "findMany");
+      try {
+        // Contato SEM registro: nenhuma leitura de configuração dos agentes.
+        const livre = await contact(ids.orgA, { phone: "+5571955554000" });
+        const cvLivre = await conversation(ids.orgA, livre);
+        await inbound(ids.orgA, cvLivre, 2, { content: "Quando chega o meu pedido?" });
+        spy.mockClear();
+        expect(await util({ origin: "automation", organizationId: ids.orgA }, livre)).toMatchObject({ verdict: "pass" });
+        expect(spy).not.toHaveBeenCalled();
+        // Contato bloqueado sem mensagem legível posterior: também não lê a configuração.
+        const semMsg = await contact(ids.orgA, { phone: "+5571955554001" });
+        await optOut(ids.orgA, semMsg);
+        expect(await util({ origin: "automation", organizationId: ids.orgA }, semMsg)).toMatchObject({ verdict: "block" });
+        expect(spy).not.toHaveBeenCalled();
+        // Contato bloqueado com mensagem comum posterior: lê uma vez e vale; a leitura falhando barra.
+        const c = await contact(ids.orgA, { phone: "+5571955554002" });
+        await optOut(ids.orgA, c);
+        const cv = await conversation(ids.orgA, c);
+        await inbound(ids.orgA, cv, 2, { content: "Quando chega o meu pedido?" });
+        expect(await util({ origin: "automation", organizationId: ids.orgA }, c)).toMatchObject({ verdict: "pass", link: "L3_atendimento_aberto" });
+        expect(spy).toHaveBeenCalledTimes(1);
+        spy.mockRejectedValueOnce(Object.assign(new Error("falha injetada"), { code: "P2021" }));
+        expect(await util({ origin: "automation", organizationId: ids.orgA }, c)).toMatchObject({ verdict: "block", reason: "contact_opted_out" });
+        // Configuração com forma ilegível em algum agente: também sem vínculo.
+        await agent(ids.orgA, { autoSend: { optOutTerms: "sair" } });
+        expect(await util({ origin: "automation", organizationId: ids.orgA }, c)).toMatchObject({ verdict: "block" });
+      } finally {
+        spy.mockRestore();
+        await clearAgents();
       }
     });
 

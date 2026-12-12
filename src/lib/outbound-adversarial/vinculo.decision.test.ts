@@ -7,6 +7,10 @@
  * N-B: um segundo pedido de parar, depois do bloqueio, NÃO abre o vínculo: só vale mensagem do
  *     cliente posterior ao bloqueio que não seja pedido de parar (mesmo detector do gancho de
  *     mensagem recebida, em memória). Sem texto legível ou com falha do detector, não há vínculo.
+ * N-B2: vale a manifestação MAIS RECENTE do cliente com texto legível (mídia e vazio são ignorados), e o
+ *     pedido de parar é o dos termos padrão OU dos termos próprios de QUALQUER agente da mesma organização
+ *     (a captura pela IA grava com a lista do agente, que substitui a padrão). Falha ao ler a configuração
+ *     dos agentes = sem vínculo.
  * B1b: negócio ganho (ontem, há 6 meses, há 2 anos) NÃO autoriza UTILITY: só
  *     vínculo ATUAL (L2 pedido do cliente em execução, L3 atendimento aberto).
  */
@@ -89,10 +93,12 @@ describe("N-B: segundo pedido de parar depois do bloqueio não abre o vínculo L
     });
   }
 
-  it("mensagem comum (ok) DEPOIS do bloqueio e um segundo pedido de parar por último: a comum continua abrindo o L3 (prazo proposto, decisão do dono pendente)", async () => {
+  it("mensagem comum (ok) DEPOIS do bloqueio e um novo pedido de parar por último: vale a mais recente, barrado", async () => {
     k.world.inbound(k.conv.id, { hoursAgo: 20, content: "ok" });
     k.world.inbound(k.conv.id, { hoursAgo: 3, content: PARAR });
-    await expectSent(k, emissores["API externa"]);
+    for (const [nome, send] of Object.entries(emissores)) {
+      await expect(expectBlocked(k, send), nome).resolves.toBeUndefined();
+    }
   });
 
   it("só pedidos de parar repetidos, em variações de escrita que o detector reconhece: barrado", async () => {
@@ -143,6 +149,125 @@ describe("N-B: segundo pedido de parar depois do bloqueio não abre o vínculo L
     k.world.inbound(k.conv.id, { hoursAgo: 46, content: "Quanto custa a entrega?" });
     for (let i = 0; i < 25; i++) k.world.inbound(k.conv.id, { hoursAgo: 30 - i * 0.5, content: PARAR });
     await expectBlocked(k, emissores["API externa"]);
+  });
+});
+
+describe("N-B2: manifestação mais recente e termos de parar de qualquer agente da organização", () => {
+  // "sair" sozinho NÃO é termo padrão: só vale para quem o configurou no agente (autoSend.optOutTerms).
+  const SAIR = "sair";
+  const PARAR = "Pare de mandar mensagem, por favor";
+  const COMUM = "Quanto custa a entrega?";
+  const origens = Object.entries(emissores);
+
+  it("sonda: \"sair\" não é termo padrão (sem agente que o configure, a mensagem é comum)", async () => {
+    k.world.inbound(k.conv.id, { hoursAgo: AT_BLOCK, content: SAIR });
+    k.world.inbound(k.conv.id, { hoursAgo: 5, content: SAIR });
+    await expectSent(k, emissores["API externa"]);
+  });
+
+  it("bloqueio gravado com termo PRÓPRIO do agente e segundo pedido com o mesmo termo: barra em automação, agendada, API e inatividade", async () => {
+    k.world.agent({ optOutTerms: [SAIR] });
+    k.world.inbound(k.conv.id, { hoursAgo: AT_BLOCK, content: SAIR });
+    k.world.inbound(k.conv.id, { hoursAgo: 5, content: SAIR });
+    for (const [nome, send] of origens) await expect(expectBlocked(k, send), nome).resolves.toBeUndefined();
+  });
+
+  it("termo próprio de OUTRO agente da mesma organização: barra (união, não só o agente que gravou)", async () => {
+    k.world.agent({ optOutTerms: ["encerrar"] });
+    k.world.agent({ optOutTerms: [SAIR] });
+    k.world.inbound(k.conv.id, { hoursAgo: 5, content: SAIR });
+    await expectBlocked(k, emissores["API externa"]);
+  });
+
+  it("termo próprio só no rascunho de um agente: também barra (erra para o lado de barrar)", async () => {
+    k.world.agent({ simpleConfig: {}, draftConfig: { autoSend: { optOutTerms: [SAIR] } } });
+    k.world.inbound(k.conv.id, { hoursAgo: 5, content: SAIR });
+    await expectBlocked(k, emissores["API externa"]);
+  });
+
+  it("termo de agente de OUTRA organização não conta como parar: a mensagem é comum, vale", async () => {
+    k.world.agent({ organizationId: "org-2", optOutTerms: [SAIR] });
+    k.world.inbound(k.conv.id, { hoursAgo: 5, content: SAIR });
+    await expectSent(k, emissores["API externa"]);
+  });
+
+  it("os termos padrão continuam valendo mesmo com agente de lista própria", async () => {
+    k.world.agent({ optOutTerms: [SAIR] });
+    k.world.inbound(k.conv.id, { hoursAgo: 5, content: PARAR });
+    await expectBlocked(k, emissores["API externa"]);
+  });
+
+  it("comum e depois parar: barra", async () => {
+    k.world.inbound(k.conv.id, { hoursAgo: 20, content: COMUM });
+    k.world.inbound(k.conv.id, { hoursAgo: 3, content: PARAR });
+    for (const [nome, send] of origens) await expect(expectBlocked(k, send), nome).resolves.toBeUndefined();
+  });
+
+  it("parar e depois comum: vale", async () => {
+    k.world.inbound(k.conv.id, { hoursAgo: 20, content: PARAR });
+    k.world.inbound(k.conv.id, { hoursAgo: 3, content: COMUM });
+    await expectSent(k, emissores["API externa"]);
+  });
+
+  it("comum, parar, comum: vale (a mais recente é comum)", async () => {
+    k.world.inbound(k.conv.id, { hoursAgo: 30, content: COMUM });
+    k.world.inbound(k.conv.id, { hoursAgo: 20, content: PARAR });
+    k.world.inbound(k.conv.id, { hoursAgo: 3, content: COMUM });
+    await expectSent(k, emissores["API externa"]);
+  });
+
+  it("termo próprio: comum, parar (termo próprio), comum vale; comum, comum, parar (termo próprio) barra", async () => {
+    k.world.agent({ optOutTerms: [SAIR] });
+    k.world.inbound(k.conv.id, { hoursAgo: 30, content: SAIR });
+    k.world.inbound(k.conv.id, { hoursAgo: 3, content: COMUM });
+    await expectSent(k, emissores["API externa"]);
+    k.world.inbound(k.conv.id, { hoursAgo: 1, content: SAIR });
+    await expectBlocked(k, emissores["API externa"]);
+  });
+
+  it("só mídia depois de parar: barra (mídia é ignorada; a mais recente legível é o pedido de parar)", async () => {
+    k.world.inbound(k.conv.id, { hoursAgo: 20, content: PARAR });
+    k.world.inbound(k.conv.id, { hoursAgo: 4, content: "[áudio]" });
+    k.world.inbound(k.conv.id, { hoursAgo: 3, content: "" });
+    k.world.inbound(k.conv.id, { hoursAgo: 2, content: null });
+    for (const [nome, send] of origens) await expect(expectBlocked(k, send), nome).resolves.toBeUndefined();
+  });
+
+  it("comum, parar, depois só mídia: barra (a mídia não reabre o vínculo)", async () => {
+    k.world.inbound(k.conv.id, { hoursAgo: 30, content: COMUM });
+    k.world.inbound(k.conv.id, { hoursAgo: 20, content: PARAR });
+    k.world.inbound(k.conv.id, { hoursAgo: 2, content: "[imagem]" });
+    await expectBlocked(k, emissores["API externa"]);
+  });
+
+  it("comum e depois só mídia: vale (a mais recente legível é comum)", async () => {
+    k.world.inbound(k.conv.id, { hoursAgo: 20, content: COMUM });
+    k.world.inbound(k.conv.id, { hoursAgo: 2, content: "[áudio]" });
+    await expectSent(k, emissores["API externa"]);
+  });
+
+  it("falha ao ler a configuração dos agentes: sem vínculo, barra (e volta a valer sem a falha)", async () => {
+    k.world.inbound(k.conv.id, { hoursAgo: 3, content: COMUM });
+    k.world.w.fail.add("agents");
+    for (const [nome, send] of origens) await expect(expectBlocked(k, send), nome).resolves.toBeUndefined();
+    k.world.w.fail.delete("agents");
+    await expectSent(k, emissores["API externa"]);
+  });
+
+  it("configuração de agente com forma ilegível: sem vínculo, barra", async () => {
+    k.world.agent({ simpleConfig: { autoSend: { optOutTerms: "sair" } } });
+    k.world.inbound(k.conv.id, { hoursAgo: 3, content: COMUM });
+    await expectBlocked(k, emissores["API externa"]);
+  });
+
+  it("a configuração só é lida quando há mensagem legível para avaliar (sem mensagem ou só mídia: nenhuma leitura extra)", async () => {
+    await expectBlocked(k, emissores["API externa"]);
+    k.world.inbound(k.conv.id, { hoursAgo: 3, content: "[áudio]" });
+    await expectBlocked(k, emissores["API externa"]);
+    expect(k.world.w.reads.agents).toBe(0);
+    k.world.inbound(k.conv.id, { hoursAgo: 2, content: COMUM });
+    await expectSent(k, emissores["API externa"]);
+    expect(k.world.w.reads.agents).toBeGreaterThan(0);
   });
 });
 
