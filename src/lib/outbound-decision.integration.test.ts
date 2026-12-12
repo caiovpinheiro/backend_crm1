@@ -307,6 +307,33 @@ describe.skipIf(!ENABLED)("decisão central de envio — Postgres real", () => {
       expect(await link(c, { optedOutAt: null })).toBeNull();
     });
 
+    it("N-B L3: segundo pedido de parar depois do bloqueio não abre o vínculo; mensagem comum posterior abre", async () => {
+      const c = await contact(ids.orgA);
+      const cv = await conversation(ids.orgA, c);
+      await inbound(ids.orgA, cv, 48, { content: "Pare de mandar mensagem" }); // o pedido original (mesmo instante do bloqueio)
+      await inbound(ids.orgA, cv, 20, { content: "PARE DE MANDAR!!!" });
+      await inbound(ids.orgA, cv, 19, { content: "Não me mande mais nada" });
+      await inbound(ids.orgA, cv, 18, { content: "nao quero mais" });
+      await inbound(ids.orgA, cv, 17, { content: "Oi, tudo bem? Não tenho interesse, obrigado" });
+      await inbound(ids.orgA, cv, 16, { content: "me tira da lista, por favor." });
+      expect(await link(c)).toBeNull();
+      // Sem texto legível (vazio, só marcador de mídia): também não vale.
+      await inbound(ids.orgA, cv, 15, { content: "" });
+      await inbound(ids.orgA, cv, 14, { content: "[áudio]" });
+      expect(await link(c)).toBeNull();
+      // Mensagem comum depois do bloqueio: vale.
+      await inbound(ids.orgA, cv, 2, { content: "Quanto custa a entrega?" });
+      expect(await link(c)).toBe("L3_atendimento_aberto");
+    });
+
+    it("N-B L3: só as mais recentes são examinadas (comum antiga soterrada por mais de 20 pedidos de parar não vale)", async () => {
+      const c = await contact(ids.orgA);
+      const cv = await conversation(ids.orgA, c);
+      await inbound(ids.orgA, cv, 47, { content: "Quanto custa a entrega?" });
+      for (let i = 0; i < facts.OPERATIONAL_LINK_PARAMS.openServiceMaxCandidates + 1; i++) await inbound(ids.orgA, cv, 30 - i * 0.5, { content: "pare de mandar" });
+      expect(await link(c)).toBeNull();
+    });
+
     it("L3: atendimento aberto pelo cliente (conversa ativa do canal, mensagem em 7 dias); encerrado ou velho: não", async () => {
       const c = await contact(ids.orgA);
       const cv = await conversation(ids.orgA, c);
@@ -409,6 +436,42 @@ describe.skipIf(!ENABLED)("decisão central de envio — Postgres real", () => {
       expect(await send({ jid: lid, phones: [] }, { scope: { origin: "campaign", organizationId: ids.orgA } })).toMatchObject({ verdict: "block" });
       expect(await send({ jid: lid, phones: [] }, { scope: { origin: "automation", organizationId: ids.orgA } })).toMatchObject({ verdict: "block" });
       expect(await send({ jid: lid, phones: [] })).toMatchObject({ verdict: "block" });
+    });
+  });
+
+  describe("N-B: decisão completa com a leitura real (UTILITY proativo depois de um segundo pedido de parar)", () => {
+    const util = (scope: { origin: string; organizationId: string }, contactId: string) =>
+      decision.decideOutbound(
+        { point: "meta", destination: { contactId, phones: [] }, content: { kind: "modelo", category: async () => "UTILITY" }, organizationId: ids.orgA, channelId: ids.channel, now: NOW, scope } as never,
+        { reader },
+      );
+
+    it("automação, mensagem agendada e API: barra com só pedidos de parar; passa com mensagem comum depois", async () => {
+      const c = await contact(ids.orgA, { phone: "+5571955550000" });
+      await optOut(ids.orgA, c);
+      const cv = await conversation(ids.orgA, c);
+      await inbound(ids.orgA, cv, 47, { content: "Pare de mandar mensagem" });
+      await inbound(ids.orgA, cv, 3, { content: "Pare de mandar mensagem, já pedi" });
+      for (const origin of ["automation", "scheduled_message", "api_external"]) {
+        expect(await util({ origin, organizationId: ids.orgA }, c), origin).toMatchObject({ verdict: "block", reason: "contact_opted_out" });
+      }
+      await inbound(ids.orgA, cv, 1, { content: "Quando chega o meu pedido?" });
+      for (const origin of ["automation", "scheduled_message", "api_external"]) {
+        expect(await util({ origin, organizationId: ids.orgA }, c), origin).toMatchObject({ verdict: "pass", klass: "OPERACIONAL", link: "L3_atendimento_aberto" });
+      }
+    });
+
+    it("leitura do vínculo falhando: retém, nunca libera", async () => {
+      const c = await contact(ids.orgA, { phone: "+5571955551111" });
+      await optOut(ids.orgA, c);
+      const cv = await conversation(ids.orgA, c);
+      await inbound(ids.orgA, cv, 1, { content: "Quando chega o meu pedido?" });
+      const broken: typeof reader = { ...reader, findOperationalLink: async () => { throw new Error("leitura falhou"); } };
+      const v = await decision.decideOutbound(
+        { point: "meta", destination: { contactId: c, phones: [] }, content: { kind: "modelo", category: async () => "UTILITY" }, organizationId: ids.orgA, channelId: ids.channel, now: NOW, scope: { origin: "automation", organizationId: ids.orgA } } as never,
+        { reader: broken },
+      );
+      expect(v).toMatchObject({ verdict: "hold" });
     });
   });
 });

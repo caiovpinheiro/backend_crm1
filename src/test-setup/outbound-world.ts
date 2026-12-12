@@ -8,6 +8,7 @@ import { phoneMatchVariants } from "@/lib/phone";
 import { SESSION_WINDOW_MS } from "@/lib/channel-session-window";
 import {
   classifyJid,
+  hasOrdinaryClientMessage,
   OPERATIONAL_LINK_PARAMS,
   phonesConfirm,
   type OptOutLookup,
@@ -27,7 +28,7 @@ export type WContact = {
 };
 export type WOptOut = { organizationId: string; contactId: string; active: boolean; optedOutAt: Date; source: string };
 export type WConversation = { id: string; organizationId: string; contactId: string; channelId: string | null; status: "OPEN" | "RESOLVED" | "PENDING" | "SNOOZED"; waJid?: string | null };
-export type WMessage = { id: string; organizationId: string; conversationId: string; direction: "in" | "out"; createdAt: Date; channelId?: string | null; isPrivate?: boolean };
+export type WMessage = { id: string; organizationId: string; conversationId: string; direction: "in" | "out"; createdAt: Date; channelId?: string | null; isPrivate?: boolean; content?: string | null };
 export type WDeal = { id: string; organizationId: string; contactId: string; status: "OPEN" | "WON" | "LOST"; closedAt: Date | null };
 export type WAgenda = {
   id: string; organizationId: string; contactId: string; conversationId: string;
@@ -177,9 +178,12 @@ export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")
       const convs = w.conversations.filter(
         (c) => c.organizationId === organizationId && contactIds.includes(c.contactId) && c.status !== "RESOLVED" && (!channelId || c.channelId === channelId),
       );
-      return w.messages.some((m) => m.organizationId === organizationId && m.direction === "in" && !m.isPrivate && m.createdAt >= since && m.createdAt > optedOutAt && convs.some((c) => c.id === m.conversationId))
-        ? "L3_atendimento_aberto"
-        : null;
+      // Espelha o leitor real: as mais recentes do prazo, posteriores ao bloqueio; o detector roda em memória.
+      const candidates = w.messages
+        .filter((m) => m.organizationId === organizationId && m.direction === "in" && !m.isPrivate && m.createdAt >= since && m.createdAt > optedOutAt && convs.some((c) => c.id === m.conversationId))
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .slice(0, OPERATIONAL_LINK_PARAMS.openServiceMaxCandidates);
+      return hasOrdinaryClientMessage(candidates.map((m) => m.content)) ? "L3_atendimento_aberto" : null;
     },
   };
 
@@ -202,8 +206,9 @@ export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")
       w.conversations.push(row);
       return row;
     },
-    inbound(conversationId: string, o: { hoursAgo?: number; channelId?: string | null; organizationId?: string; at?: Date } = {}): WMessage {
-      const row: WMessage = { id: id("m"), organizationId: o.organizationId ?? "org-1", conversationId, direction: "in", createdAt: o.at ?? hoursAgo(o.hoursAgo ?? 1), channelId: o.channelId === undefined ? "ch-1" : o.channelId };
+    /** Mensagem do cliente. Sem `content`, é uma mensagem comum (nunca pedido de parar). */
+    inbound(conversationId: string, o: { hoursAgo?: number; channelId?: string | null; organizationId?: string; at?: Date; content?: string | null } = {}): WMessage {
+      const row: WMessage = { id: id("m"), organizationId: o.organizationId ?? "org-1", conversationId, direction: "in", createdAt: o.at ?? hoursAgo(o.hoursAgo ?? 1), channelId: o.channelId === undefined ? "ch-1" : o.channelId, content: o.content === undefined ? "Qual é o prazo de entrega?" : o.content };
       w.messages.push(row);
       return row;
     },

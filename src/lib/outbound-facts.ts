@@ -13,6 +13,7 @@
 import { prismaBase } from "@/lib/prisma-base";
 import { SESSION_WINDOW_MS, parseSessionResetAt } from "@/lib/channel-session-window";
 import { phoneMatchVariants } from "@/lib/phone";
+import { isOptOut } from "@/services/ai-v2/agenda";
 
 /** Destino real do envio (o que vai no payload do provedor), nunca o que o emissor declara. */
 export type OutboundDestination = {
@@ -76,6 +77,12 @@ export type OperationalLink = "L2_pedido_do_cliente" | "L3_atendimento_aberto";
 export const OPERATIONAL_LINK_PARAMS = {
   /** L3 (PROPOSTO): mensagem do cliente POSTERIOR ao bloqueio, na conversa ativa, no máximo há N dias. */
   openServiceMaxAgeMs: 7 * 24 * 3_600_000,
+  /**
+   * L3: quantas mensagens do cliente (as mais recentes do prazo, posteriores ao bloqueio) o leitor
+   * examina em memória à procura de uma que NÃO seja pedido de parar. Poucas de propósito: se as
+   * mais recentes forem todas pedidos de parar, não há vínculo (erra para o lado de barrar).
+   */
+  openServiceMaxCandidates: 20,
   /** L2: inbound do cliente nas 24 h anteriores à criação do pedido. */
   requestInboundWindowMs: SESSION_WINDOW_MS,
 } as const;
@@ -94,6 +101,38 @@ export interface OutboundFactsReader {
   hasReplyContext(q: ReplyContextQuery): Promise<boolean>;
   /** Vínculo estruturado e existente com uma necessidade real do cliente. Lança se a leitura falhar. */
   findOperationalLink(q: LinkQuery & { requestId?: string | null }): Promise<OperationalLink | null>;
+}
+
+/**
+ * Pedido de parar de receber mensagens: o MESMO detector do gancho de mensagem recebida
+ * (`noteInboundForOptOut`) e da captura pela IA, com os termos padrão. Só texto em memória.
+ */
+export function isStopRequestText(text: string | null | undefined): boolean {
+  return isOptOut(text, undefined);
+}
+
+/** Texto que é só marcador de mídia gravado no lugar do conteúdo ("[áudio]", "[imagem]"): nada a ler. */
+const MEDIA_PLACEHOLDER = /^\[[^\]\n]{1,40}\]$/;
+
+/**
+ * L3: esta mensagem do cliente (posterior ao bloqueio) é uma mensagem COMUM, isto é, não é pedido de
+ * parar? Sem texto legível (vazio, só marcador de mídia, valor que não é texto) ou detector que falha
+ * = não conta (não presumir). O conteúdo é só testado em memória: nunca vai para log nem métrica.
+ */
+export function isOrdinaryClientMessage(content: unknown, detect: (text: string) => boolean = isStopRequestText): boolean {
+  if (typeof content !== "string") return false;
+  const text = content.trim();
+  if (!text || MEDIA_PLACEHOLDER.test(text)) return false;
+  try {
+    return !detect(text);
+  } catch {
+    return false;
+  }
+}
+
+/** Alguma das mensagens candidatas é comum (não é pedido de parar)? */
+export function hasOrdinaryClientMessage(contents: unknown[], detect?: (text: string) => boolean): boolean {
+  return contents.some((c) => isOrdinaryClientMessage(c, detect));
 }
 
 function digitsSuffix8(raw: string | null | undefined): string {
@@ -357,12 +396,14 @@ export function createPrismaFactsReader(db: FactsDb): OutboundFactsReader {
         }
       }
       // L3: atendimento aberto pelo cliente: mensagem do cliente ESTRITAMENTE posterior ao bloqueio
-      // (a mensagem que pediu para parar, e as anteriores a ela, não contam), na conversa ativa do
-      // canal de saída, no prazo. O registro guarda a hora do pedido, não o id da mensagem: a
-      // exclusão é por horário estritamente maior. Sem a hora do bloqueio, não há como provar: não vale.
+      // (a mensagem que pediu para parar, e as anteriores a ela, não contam) que NÃO seja um novo
+      // pedido de parar, na conversa ativa do canal de saída, no prazo. O registro guarda a hora do
+      // pedido (nunca alterada por um segundo pedido), não o id da mensagem: a exclusão é por horário
+      // estritamente maior e o detector de pedido de parar roda em memória sobre as poucas mensagens
+      // mais recentes. Sem a hora do bloqueio, ou sem texto legível, não há como provar: não vale.
       if (!optedOutAt) return null;
       const since = new Date(now.getTime() - OPERATIONAL_LINK_PARAMS.openServiceMaxAgeMs);
-      const open = await db.message.findFirst({
+      const candidates = await db.message.findMany({
         where: {
           organizationId,
           direction: "in",
@@ -370,9 +411,11 @@ export function createPrismaFactsReader(db: FactsDb): OutboundFactsReader {
           createdAt: { gte: since, gt: optedOutAt },
           conversation: { is: { organizationId, contactId: { in: contactIds }, status: { not: "RESOLVED" }, ...(channelId ? { channelId } : {}) } },
         },
-        select: { id: true },
+        orderBy: { createdAt: "desc" },
+        take: OPERATIONAL_LINK_PARAMS.openServiceMaxCandidates,
+        select: { content: true },
       });
-      return open ? "L3_atendimento_aberto" : null;
+      return hasOrdinaryClientMessage(candidates.map((m) => m.content)) ? "L3_atendimento_aberto" : null;
     },
   };
 }

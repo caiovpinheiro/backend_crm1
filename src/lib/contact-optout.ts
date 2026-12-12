@@ -25,6 +25,7 @@ import {
   type ContactOptOutSource,
 } from "@/lib/contact-optout-config";
 import { getLogger } from "@/lib/logger";
+import { isStopRequestText } from "@/lib/outbound-facts";
 import { prismaBase } from "@/lib/prisma-base";
 import { DEFAULT_OPT_OUT_TERMS, isCourtesyOnly, isOptOut, normalizeForMatch } from "@/services/ai-v2/agenda";
 
@@ -50,7 +51,7 @@ const NEGATION_WORDS = new Set(["nao", "nunca", "jamais", "nem", "sem"]);
 export function isOptIn(text: string | null | undefined, terms?: string[]): boolean {
   const list = terms && terms.length > 0 ? terms : DEFAULT_OPT_IN_TERMS;
   if (!isOptOut(text, list)) return false;
-  if (isOptOut(text, undefined)) return false;
+  if (isStopRequestText(text)) return false;
   const padded = ` ${normalizeForMatch(text)} `;
   return list.map(normalizeForMatch).filter(Boolean).some((t) => {
     let from = 0;
@@ -212,7 +213,7 @@ export async function noteInboundForOptOut(args: {
       config.reactivation === "new_request" &&
       args.opensNewConversation === true &&
       !isCourtesyOnly(text) &&
-      !isOptOut(text, undefined);
+      !isStopRequestText(text);
     if (!explicit && !viaNewRequest) return false;
     return await revokeContactOptOut({
       organizationId: args.organizationId,

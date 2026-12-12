@@ -57,6 +57,14 @@ describe.skipIf(!ENABLED)("opt-out do contato — Postgres real (T9)", () => {
     expect(await mod.readContactOptOut(ids.orgA, ct)).toMatchObject({ optedOut: true, source: "ai" });
   });
 
+  it("N-B: um segundo pedido de parar, com o bloqueio já ativo, não altera a data original do registro", async () => {
+    const ct = await newContact(ids.orgA);
+    const base = { organizationId: ids.orgA, contactId: ct };
+    expect(await mod.recordContactOptOut({ ...base, source: "human", eventAt: T0 })).toBe(true);
+    expect(await mod.recordContactOptOut({ ...base, source: "ai", eventAt: T2 })).toBe(false);
+    expect(await mod.readContactOptOut(ids.orgA, ct)).toMatchObject({ optedOut: true, optedOutAt: T0, source: "human" });
+  });
+
   it("empate vence o bloqueio e reversão mais velha que o pedido não vale", async () => {
     const ct = await newContact(ids.orgA);
     const base = { organizationId: ids.orgA, contactId: ct };
