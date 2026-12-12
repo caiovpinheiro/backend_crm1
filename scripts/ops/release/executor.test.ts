@@ -2461,3 +2461,47 @@ describe("sexta conferência N2: observar por problema sempre traz alarme em des
     expect(sem.alarmes_destacados).toEqual([]);
   });
 });
+
+describe("sexta conferência (nit): a saída de erro da linha de comando traz o aviso de que não há caminho automático de voltar", () => {
+  /** psql de mentira: identidade de leitura e resultado vazio em UTC. Sem rede e sem banco. */
+  function psqlDeMentira(): string {
+    const dir = mkdtempSync(join(tmpdir(), "psql-cli-"));
+    writeFileSync(
+      join(dir, "psql"),
+      `#!/bin/sh
+entrada=$(cat)
+case "$entrada" in
+  *current_user*) printf 'RESULT:[{"usuario":"crm_leitura","somente_leitura":"on","superusuario":false,"escrita":0}]\\n' ;;
+  *) printf 'FUSO:UTC\\nRESULT:[]\\n' ;;
+esac
+`,
+    );
+    chmodSync(join(dir, "psql"), 0o755);
+    return dir;
+  }
+  const rodarCli = (dir: string, ...args: string[]) =>
+    spawnSync("npx", ["tsx", join(fileURLToPath(new URL(".", import.meta.url)), "verificar-publicacao.ts"), "--modo", "linha-de-base", "--sha", "abcf6a06e1c9", "--url-api", "http://127.0.0.1:9", "--url-frontend", "http://127.0.0.1:9", ...args], {
+      encoding: "utf8",
+      timeout: 60_000,
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+    });
+
+  it("modo padrão: stderr traz o aviso inteiro e a linha do veredito; status 1 (observar: API não respondeu)", () => {
+    const r = rodarCli(psqlDeMentira());
+    expect(r.status).toBe(1);
+    const linhas = r.stderr.trim().split("\n");
+    const i = linhas.indexOf(AVISO_SEM_VOLTAR_AUTOMATICO);
+    expect(i, r.stderr).toBeGreaterThanOrEqual(0);
+    expect(linhas[i + 1]).toBe("Veredito: OBSERVAR");
+    expect(r.stderr).not.toContain("MODO ANTIGO");
+  });
+
+  it("modo antigo explícito: stderr traz o aviso do modo antigo (NÃO AUTORIZADO) e o veredito marcado", () => {
+    const r = rodarCli(psqlDeMentira(), "--gatilhos-metricas", "rollback-por-metrica");
+    const linhas = r.stderr.trim().split("\n");
+    const i = linhas.indexOf(AVISO_MODO_ANTIGO);
+    expect(i, r.stderr).toBeGreaterThanOrEqual(0);
+    expect(linhas[i + 1]).toBe("Veredito: OBSERVAR (MODO ANTIGO: rollback por métrica)");
+    expect(r.stderr).not.toContain(AVISO_SEM_VOLTAR_AUTOMATICO);
+  });
+});
