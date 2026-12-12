@@ -1405,7 +1405,8 @@ describe("regra geral da política (varredura de combinações)", () => {
     expect(n).toBe(metricas.length * workers.length * apis.length * frontends.length * provedores.length);
     // A varredura não é vazia: a combinação toda boa segue (e só ela).
     expect(seguiu).toBe(1);
-  });
+    // 13.824 execuções: em runner lento o limite padrão de 5 s não basta.
+  }, 120_000);
 
   const arquivo = (extra: Record<string, Record<string, unknown>>) => provedorDeArquivo(JSON.stringify({ ...Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log", saude: "ok" }])), ...extra }));
   const cicloAntigo = arquivo({ "worker-etl": { sha: SHA, fonte: "log", saude: "ciclo_de_quedas", bootEm: "2026-12-14T10:00:00Z" } });
