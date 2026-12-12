@@ -300,7 +300,7 @@ export function decidir(
   }
   for (const g of gatilhos) if (g.situacao === "pendente") motivos.push(`Gatilho ${g.id} pendente: ${g.evidencia}`);
   for (const s of servicos) {
-    if (s.estado === "alarme") motivos.push(`${s.servico} em alarme: ${s.detalhe}`);
+    if (s.estado === "alarme") motivos.push(s.cicloDeclarado ? `${s.servico} em alarme por declaração de pessoa (ver o alarme em destaque): ${s.detalhe}` : `${s.servico} em alarme: ${s.detalhe}`);
     else if (s.estado === "atencao") motivos.push(`${s.servico} em atenção: ${s.detalhe}`);
     else if (s.estado === "erro") motivos.push(`${s.servico}: ${s.detalhe}`);
     else if (s.estado === "nao_verificavel" && (modo !== "linha-de-base" || s.falhaDeLeitura)) {

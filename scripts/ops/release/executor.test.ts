@@ -2211,3 +2211,48 @@ describe("quinta conferência: alarmes em destaque do arquivo de declarações",
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// Quinta conferência, item 7: textos que a conferência refutou.
+// ---------------------------------------------------------------------------
+describe("quinta conferência: textos corrigidos", () => {
+  const ciclo = (nomes: string[]) => provedorDeArquivo(JSON.stringify(Object.fromEntries(TODOS.map((s) => [s, { sha: SHA, fonte: "log", saude: nomes.includes(s) ? "ciclo_de_quedas" : "ok", bootEm: "2026-12-15T10:05:00Z" }]))));
+
+  it("ciclo declarado junto com medição boa: o motivo não se contradiz (alarme só por declaração, medição no instante) e não repete o texto do alarme", async () => {
+    const r = await executar(opcoes(new BancoFalso(40), { provedorVersao: ciclo(["api", "worker-etl"]) }));
+    expect(r.veredito).toBe("observar");
+    for (const nome of ["api", "worker-etl"]) {
+      const item = r.servicos.find((s) => s.servico === nome && !s.verificacao.startsWith("versão"))!;
+      const alarme = item.alarmeDestacado!;
+      expect(alarme, nome).toContain(`ciclo de quedas DECLARADO por pessoa em "${nome}"`);
+      // O alarme aparece uma única vez no conjunto de motivos (antes aparecia duas: no ALARME e de novo no detalhe do item).
+      expect(r.motivos.join("\n").split(alarme).length - 1, nome).toBe(1);
+      expect(item.detalhe, nome).toContain("alarme por DECLARAÇÃO de pessoa (ciclo de quedas, não medido)");
+      expect(item.detalhe, nome).toContain("medição automática no instante da leitura");
+      expect(item.detalhe, nome).toContain("um retrato não prova que não houve reinícios");
+      expect(item.detalhe, nome).not.toContain("a decisão é de uma pessoa");
+      expect(r.motivos.some((m) => m.startsWith(`${nome} em alarme por declaração de pessoa`)), nome).toBe(true);
+      expect(r.motivos.some((m) => m.startsWith(`${nome} em alarme: ciclo`)), nome).toBe(false);
+    }
+  });
+
+  it("ciclo declarado em serviço sem medição boa: o detalhe também não repete o alarme nem afirma que a medição está ok", async () => {
+    const b = new BancoFalso(40);
+    b.respostas["W:automacoes"] = [{ recente: 0, n_1h: 0, n_24h: 100, ultimo: "2026-12-15T05:00:00" }];
+    const r = await executar(opcoes(b, { provedorVersao: ciclo(["worker-automations"]) }));
+    const item = r.servicos.find((s) => s.servico === "worker-automations" && !s.verificacao.startsWith("versão"))!;
+    expect(item.detalhe).toContain("sem atividade");
+    expect(item.detalhe).not.toContain("um retrato não prova");
+    expect(r.motivos.join("\n").split(item.alarmeDestacado!.split(" | ")[0]).length - 1).toBe(1);
+  });
+
+  it("nenhum alarme, motivo ou relatório afirma que Redis ou banco fora 'derruba' ou 'deixa ruim' a API na mesma leitura (refutado: manutenção já terminada e PING ok com escrita recusada)", async () => {
+    const b = new BancoFalso(40);
+    b.respostas["W:meta"] = PARADO;
+    for (const saude of [undefined, { status: 503, corpo: '{"status":"degraded"}' }, { status: 503, corpo: JSON.stringify({ status: "degraded", db: { ok: false }, redis: { ok: true } }) }]) {
+      const r = await executar(opcoes(b, { fetcher: fetcherFalso({ saude }) }));
+      const tudo = `${r.alarmes_destacados.join(" ")} ${r.motivos.join(" ")} ${paraMarkdown(r)} ${r.servicos.map((s) => s.detalhe).join(" ")}`;
+      expect(tudo).not.toMatch(/derruba|deixa a API|API ruim|API não está saudável na mesma leitura/);
+    }
+  });
+});

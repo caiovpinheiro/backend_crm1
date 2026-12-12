@@ -566,6 +566,7 @@ export function alarmeCicloDeclarado(servico: string, fonte: string, nota: strin
 
 function aplicarCicloDeQuedas(s: ItemServico, dec: DeclaracaoVersao, limiteBoot: Date | null, ctx: ContextoData, jaNaLinhaDeBase: boolean): void {
   const leitura = s.detalhe;
+  const medidoOk = s.estado === "ok";
   let nota = "";
   if (!SERVICOS_DO_BACKEND.includes(s.servico)) nota = "; não é serviço do backend, não é rollback do backend";
   else if (!limiteBoot) nota = "; sem momento da publicação para datar a evidência";
@@ -574,12 +575,13 @@ function aplicarCicloDeQuedas(s: ItemServico, dec: DeclaracaoVersao, limiteBoot:
     nota = !boot.ok ? `; data da evidência (bootEm) sem prova: ${boot.motivo}` : boot.data.getTime() < limiteBoot.getTime() ? `; evidência (${dec.bootEm}) anterior ao limite ${limiteBoot.toISOString()}` : `; evidência datada (${dec.bootEm}) depois do limite ${limiteBoot.toISOString()}, ainda assim só declarada`;
   }
   if (jaNaLinhaDeBase) nota += "; o ciclo já constava na linha de base (anterior à publicação)";
-  const alarme = alarmeCicloDeclarado(s.servico, dec.fonte, nota);
   s.estado = pior([s.estado, "alarme"]);
   s.declaradoPorPessoa = true;
   s.cicloDeclarado = true;
-  s.alarmeDestacado = juntarAlarmes(s.alarmeDestacado, alarme);
-  s.detalhe = `${alarme}; leitura automática: ${leitura}`;
+  s.alarmeDestacado = juntarAlarmes(s.alarmeDestacado, alarmeCicloDeclarado(s.servico, dec.fonte, nota));
+  // O detalhe NÃO repete o alarme (o motivo já o traz) e não contradiz a medição: o estado "alarme" vem só da declaração. A medição é um
+  // retrato do instante da leitura; a declaração fala de reinícios ao longo do tempo, então uma não anula a outra.
+  s.detalhe = `alarme por DECLARAÇÃO de pessoa (ciclo de quedas, não medido)${nota}; medição automática no instante da leitura: ${leitura}${medidoOk ? " (a medição não vê queda neste instante, mas um retrato não prova que não houve reinícios: o alarme vale até uma pessoa conferir o log e o painel)" : ""}`;
 }
 
 /** Junta alarmes destacados do mesmo item sem perder nenhum. */
