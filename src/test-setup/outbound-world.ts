@@ -7,6 +7,7 @@
 import { phoneMatchVariants } from "@/lib/phone";
 import { SESSION_WINDOW_MS } from "@/lib/channel-session-window";
 import {
+  classifyJid,
   OPERATIONAL_LINK_PARAMS,
   phonesConfirm,
   type OptOutLookup,
@@ -25,7 +26,7 @@ export type WContact = {
   visitorId?: string | null;
 };
 export type WOptOut = { organizationId: string; contactId: string; active: boolean; optedOutAt: Date; source: string };
-export type WConversation = { id: string; organizationId: string; contactId: string; channelId: string | null; status: "OPEN" | "RESOLVED" | "PENDING" | "SNOOZED" };
+export type WConversation = { id: string; organizationId: string; contactId: string; channelId: string | null; status: "OPEN" | "RESOLVED" | "PENDING" | "SNOOZED"; waJid?: string | null };
 export type WMessage = { id: string; organizationId: string; conversationId: string; direction: "in" | "out"; createdAt: Date; channelId?: string | null; isPrivate?: boolean };
 export type WDeal = { id: string; organizationId: string; contactId: string; status: "OPEN" | "WON" | "LOST"; closedAt: Date | null };
 export type WAgenda = {
@@ -59,9 +60,20 @@ export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")
     if (w.fail.has(k)) throw Object.assign(new Error(`falha injetada: ${k}`), { code: "P2021" });
   };
   const hoursAgo = (h: number) => new Date(w.now.getTime() - h * 3_600_000);
+  /** Espelha o leitor real: LID/JID desconhecido resolve pela conversa do mesmo canal ou por contacts.whatsappJid. */
+  const jidContacts = (organizationId: string, jid: string, channelId: string | null | undefined): string[] => {
+    const ids = new Set<string>();
+    if (channelId) for (const c of w.conversations) if (c.organizationId === organizationId && c.channelId === channelId && c.waJid === jid) ids.add(c.contactId);
+    for (const c of w.contacts) if (c.organizationId === organizationId && c.jid === jid) ids.add(c.id);
+    return [...ids];
+  };
+  const needsMapping = (jid: string | null | undefined) => {
+    const k = classifyJid(jid);
+    return k === "lid" || k === "other";
+  };
 
   const reader: OutboundFactsReader = {
-    async lookupOptOuts({ organizationId, destination }): Promise<OptOutLookup> {
+    async lookupOptOuts({ organizationId, destination, channelId }): Promise<OptOutLookup> {
       w.reads.lookup++;
       if (w.fail.has("lookup")) return { state: "INDISPONIVEL", cause: "P2021" };
       const d = destination;
@@ -69,12 +81,14 @@ export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")
       const emails = (d.emails ?? []).filter(Boolean).map((e) => String(e).toLowerCase());
       const noId = !d.contactId && !phones.some((p) => p.replace(/\D/g, "").length >= 8) && !emails.length && !d.bsuid && !d.psid && !d.jid && !d.visitorId;
       if (noId) return { state: "INDISPONIVEL", cause: "sem_identificador" };
+      const mapped = needsMapping(d.jid) ? jidContacts(organizationId, d.jid!, channelId) : [];
       const hits = w.optouts
         .filter((o) => o.organizationId === organizationId && o.active)
         .filter((o) => {
           const c = w.contacts.find((x) => x.id === o.contactId && x.organizationId === organizationId);
           if (!c) return o.contactId === d.contactId;
           if (d.contactId && c.id === d.contactId) return true;
+          if (mapped.includes(c.id)) return true;
           if (emails.length && c.email && emails.includes(c.email.toLowerCase())) return true;
           if (d.bsuid && c.bsuid === d.bsuid) return true;
           if (d.psid && c.psid === d.psid) return true;
@@ -83,10 +97,12 @@ export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")
           return phonesConfirm(c.phone, phones);
         })
         .map((o) => ({ contactId: o.contactId, optedOutAt: o.optedOutAt, source: o.source }));
-      return hits.length ? { state: "ATIVO", hits } : { state: "NENHUM" };
+      if (hits.length) return { state: "ATIVO", hits };
+      if (needsMapping(d.jid) && mapped.length === 0) return { state: "INDISPONIVEL", cause: "jid_nao_resolvido" };
+      return { state: "NENHUM" };
     },
 
-    async resolveContactIds({ organizationId, destination, seed }) {
+    async resolveContactIds({ organizationId, destination, seed, channelId }) {
       w.reads.resolve++;
       boom("resolve");
       const d: OutboundDestination = destination;
@@ -94,6 +110,7 @@ export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")
       const emails = (d.emails ?? []).filter(Boolean).map((e) => String(e).toLowerCase());
       const ids = new Set(seed);
       if (d.contactId) ids.add(d.contactId);
+      if (needsMapping(d.jid)) for (const id of jidContacts(organizationId, d.jid!, channelId)) ids.add(id);
       for (const c of w.contacts.filter((x) => x.organizationId === organizationId)) {
         if (c.phone && variants.has(c.phone)) ids.add(c.id);
         if (c.email && emails.includes(c.email.toLowerCase())) ids.add(c.id);
@@ -174,7 +191,7 @@ export function createOutboundWorld(now: Date = new Date("2026-12-11T12:00:00Z")
       return row;
     },
     conversation(c: Partial<WConversation> & { contactId: string }): WConversation {
-      const row: WConversation = { id: c.id ?? id("cv"), organizationId: c.organizationId ?? "org-1", contactId: c.contactId, channelId: c.channelId === undefined ? "ch-1" : c.channelId, status: c.status ?? "OPEN" };
+      const row: WConversation = { id: c.id ?? id("cv"), organizationId: c.organizationId ?? "org-1", contactId: c.contactId, channelId: c.channelId === undefined ? "ch-1" : c.channelId, status: c.status ?? "OPEN", waJid: c.waJid ?? null };
       w.conversations.push(row);
       return row;
     },

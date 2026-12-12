@@ -194,7 +194,7 @@ export async function decideOutbound(input: OutboundInput, deps?: DecideDeps): P
   if (!organizationId) {
     lookup = { state: "INDISPONIVEL", cause: "no_org" };
   } else {
-    lookup = await reader.lookupOptOuts({ organizationId, destination });
+    lookup = await reader.lookupOptOuts({ organizationId, destination, channelId });
   }
 
   if (lookup.state === "NENHUM") {
@@ -229,7 +229,7 @@ export async function decideOutbound(input: OutboundInput, deps?: DecideDeps): P
   if (organizationId && purpose !== "massa") {
     let contactIds: string[] = [];
     try {
-      contactIds = await reader.resolveContactIds({ organizationId, destination, seed: hits.map((h) => h.contactId) });
+      contactIds = await reader.resolveContactIds({ organizationId, destination, seed: hits.map((h) => h.contactId), channelId });
     } catch {
       factsFailed = true;
     }

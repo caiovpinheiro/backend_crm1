@@ -1240,6 +1240,7 @@
     "src/lib/mcp/mcp-logs.integration.test.ts",
     "src/lib/mcp/mcp-tracking.integration.test.ts",
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",
+    "src/lib/outbound-adversarial/baileys.decision.test.ts",
     "src/lib/proactive-send-optout.decision.test.ts",
     "src/lib/webchat/__tests__/identify-signed.test.ts",
     "src/lib/webhook-headers.test.ts",
@@ -14832,6 +14833,8 @@
    ],
    "testes": [
     "src/lib/outbound-adversarial/api-resposta.decision.test.ts",
+    "src/lib/outbound-adversarial/baileys.decision.test.ts",
+    "src/lib/outbound-adversarial/escopo.decision.test.ts",
     "src/lib/outbound-adversarial/vinculo.decision.test.ts",
     "src/lib/outbound-decision.decision.test.ts",
     "src/lib/outbound-guard.test.ts",
@@ -14861,7 +14864,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/outbound-adversarial/api-resposta.decision.test.ts, src/lib/outbound-adversarial/vinculo.decision.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/outbound-adversarial/api-resposta.decision.test.ts, src/lib/outbound-adversarial/baileys.decision.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -19495,6 +19498,7 @@
     "src/lib/meta-whatsapp/client-outbound-guard.test.ts",
     "src/lib/meta-whatsapp/client-proactive-guard.test.ts",
     "src/lib/outbound-adversarial/automacao.decision.test.ts",
+    "src/lib/outbound-adversarial/baileys.decision.test.ts",
     "src/lib/outbound-adversarial/campanha.decision.test.ts",
     "src/lib/outbound-adversarial/resposta.decision.test.ts",
     "src/lib/outbound-decision.decision.test.ts",

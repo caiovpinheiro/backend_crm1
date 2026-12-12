@@ -4,7 +4,7 @@
  * Nada vem do que o emissor declara.
  */
 import type { OutboundContent, OutboundInput, TemplateCategory } from "@/lib/outbound-decision";
-import type { OutboundDestination } from "@/lib/outbound-facts";
+import { classifyJid, type OutboundDestination } from "@/lib/outbound-facts";
 import { prismaBase } from "@/lib/prisma-base";
 import { getOrgIdOrNull } from "@/lib/request-context";
 
@@ -56,13 +56,21 @@ export function describeMessagingSend(body: unknown): { destination: OutboundDes
   return { destination, content: { kind: "livre" } };
 }
 
-/** Conteúdo do Baileys. Reação e revogação não são comunicação nova. */
+/**
+ * Conteúdo e destino do Baileys. Reação e revogação não são comunicação nova.
+ * Destino por tipo de JID: telefone (`@s.whatsapp.net`, `@c.us`, ou só dígitos) vira telefone; LID
+ * vai como JID e a decisão o resolve pela conversa do mesmo canal (sem correspondência =
+ * INDISPONIVEL, nunca "sem bloqueio"); grupo não é contato; domínio desconhecido vai como JID
+ * e, sem correspondência, também é INDISPONIVEL.
+ */
 export function describeBaileysSend(jid: string, content: unknown): { destination: OutboundDestination; content: OutboundContent; nonContact: boolean } {
   const c = (content && typeof content === "object" ? content : {}) as Json;
-  const isGroup = jid.endsWith("@g.us");
+  const kind = classifyJid(jid);
+  const isGroup = kind === "group";
   const user = jid.split("@")[0]?.split(":")[0] ?? "";
-  const isPhoneJid = jid.endsWith("@s.whatsapp.net");
-  const destination: OutboundDestination = { jid, phones: isPhoneJid ? [user] : [] };
+  const rawPhone = !jid.includes("@") && /^\+?\d{8,}$/.test(jid.trim());
+  const isPhoneJid = kind === "phone" || rawPhone;
+  const destination: OutboundDestination = rawPhone ? { phones: [jid.trim()] } : { jid, phones: isPhoneJid ? [user] : [] };
   if ("react" in c || "delete" in c) return { destination, content: { kind: "nao_comunicacao" }, nonContact: isGroup };
   return { destination, content: { kind: "livre" }, nonContact: isGroup };
 }

@@ -104,6 +104,32 @@ describe.skipIf(!ENABLED)("decisão central de envio — Postgres real", () => {
       }
     });
 
+    it("B2: LID resolve pela conversa (mesma organização e mesmo canal); sem correspondência é INDISPONIVEL, nunca NENHUM", async () => {
+      const lid = `${sfx}1@lid`;
+      const c = await contact(ids.orgA);
+      await optOut(ids.orgA, c);
+      // Sem nenhuma conversa com o JID: INDISPONIVEL (com ou sem canal), nunca NENHUM.
+      expect(await reader.lookupOptOuts({ organizationId: ids.orgA, destination: { jid: lid, phones: [] }, channelId: ids.channel })).toMatchObject({ state: "INDISPONIVEL", cause: "jid_nao_resolvido" });
+      await conversation(ids.orgA, c, { waJid: lid, channelId: ids.channel2 });
+      // Conversa do mesmo JID em OUTRO canal: não vale.
+      expect((await reader.lookupOptOuts({ organizationId: ids.orgA, destination: { jid: lid, phones: [] }, channelId: ids.channel })).state).toBe("INDISPONIVEL");
+      await conversation(ids.orgA, c, { waJid: lid, channelId: ids.channel });
+      const hit = await reader.lookupOptOuts({ organizationId: ids.orgA, destination: { jid: lid, phones: [] }, channelId: ids.channel });
+      expect(hit).toMatchObject({ state: "ATIVO" });
+      expect(await reader.resolveContactIds({ organizationId: ids.orgA, destination: { jid: lid, phones: [] }, seed: [], channelId: ids.channel })).toContain(c);
+      // Sem canal conhecido: não há como provar o mesmo canal.
+      expect((await reader.lookupOptOuts({ organizationId: ids.orgA, destination: { jid: lid, phones: [] } })).state).toBe("INDISPONIVEL");
+      // Outra organização com o mesmo JID não casa.
+      expect((await reader.lookupOptOuts({ organizationId: ids.orgB, destination: { jid: lid, phones: [] }, channelId: ids.channel })).state).toBe("INDISPONIVEL");
+      // Contato SEM bloqueio resolvido pelo LID: ausência comprovada.
+      const livre = await contact(ids.orgA);
+      const lid2 = `${sfx}2@lid`;
+      await conversation(ids.orgA, livre, { waJid: lid2, channelId: ids.channel });
+      expect((await reader.lookupOptOuts({ organizationId: ids.orgA, destination: { jid: lid2, phones: [] }, channelId: ids.channel })).state).toBe("NENHUM");
+      // Domínio de JID desconhecido sem correspondência: INDISPONIVEL; telefone do JID resolve normalmente.
+      expect((await reader.lookupOptOuts({ organizationId: ids.orgA, destination: { jid: `${sfx}@newsletter`, phones: [] }, channelId: ids.channel })).state).toBe("INDISPONIVEL");
+    });
+
     it("só o contactId conhecido: caminho indexado, sem juntar contatos", async () => {
       const c = await contact(ids.orgA);
       expect((await lookup({ contactId: c })).state).toBe("NENHUM");

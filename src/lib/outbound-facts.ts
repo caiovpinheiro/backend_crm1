@@ -78,10 +78,14 @@ export const OPERATIONAL_LINK_PARAMS = {
 } as const;
 
 export interface OutboundFactsReader {
-  /** Nunca lança: erro = INDISPONIVEL. */
-  lookupOptOuts(q: { organizationId: string; destination: OutboundDestination }): Promise<OptOutLookup>;
+  /**
+   * Nunca lança: erro = INDISPONIVEL. Identificador que o leitor não sabe resolver (JID LID sem
+   * conversa correspondente, domínio de JID desconhecido) também é INDISPONIVEL, nunca NENHUM.
+   * `channelId`: canal de saída (a conversa que mapeia o LID tem de ser a do mesmo canal).
+   */
+  lookupOptOuts(q: { organizationId: string; destination: OutboundDestination; channelId?: string | null }): Promise<OptOutLookup>;
   /** Contatos da organização que o destino resolve (inclui duplicados). Lança se a leitura falhar. */
-  resolveContactIds(q: { organizationId: string; destination: OutboundDestination; seed: string[] }): Promise<string[]>;
+  resolveContactIds(q: { organizationId: string; destination: OutboundDestination; seed: string[]; channelId?: string | null }): Promise<string[]>;
   /** Existe inbound do cliente que torna o envio uma resposta? Lança se a leitura falhar. */
   hasReplyContext(q: ReplyContextQuery): Promise<boolean>;
   /** Vínculo estruturado e existente com uma necessidade real do cliente. Lança se a leitura falhar. */
@@ -91,6 +95,23 @@ export interface OutboundFactsReader {
 function digitsSuffix8(raw: string | null | undefined): string {
   const d = (raw ?? "").replace(/\D/g, "");
   return d.length >= 8 ? d.slice(-8) : "";
+}
+
+/**
+ * Tipo do JID do WhatsApp (Baileys). Telefone (`@s.whatsapp.net`, `@c.us`) o adaptador já traduz em
+ * telefone; grupo não é contato; LID só se resolve pela conversa; qualquer outro domínio não se resolve.
+ */
+export type JidKind = "phone" | "lid" | "group" | "other";
+export function classifyJid(jid: string | null | undefined): JidKind | null {
+  const j = (jid ?? "").trim().toLowerCase();
+  if (!j) return null;
+  const at = j.lastIndexOf("@");
+  if (at < 0) return "other";
+  const domain = j.slice(at + 1);
+  if (domain === "s.whatsapp.net" || domain === "c.us") return "phone";
+  if (domain === "lid" || domain === "hosted.lid") return "lid";
+  if (domain === "g.us") return "group";
+  return "other";
 }
 
 function clean(v: string | null | undefined): string {
@@ -110,6 +131,32 @@ function sinks(destination: OutboundDestination) {
     jid: clean(destination.jid),
     visitorId: clean(destination.visitorId),
   };
+}
+
+/** JID que só se resolve por mapeamento (LID ou domínio desconhecido): sem ele, o leitor não sabe quem é. */
+function jidNeedsMapping(s: ReturnType<typeof sinks>): boolean {
+  const k = classifyJid(s.jid);
+  return k === "lid" || k === "other";
+}
+
+/**
+ * Contatos de um JID que não é telefone. LID: a conversa que guarda o JID (`conversations.waJid`),
+ * da MESMA organização e do MESMO canal. Qualquer JID: o contato que o guarda em `whatsappJid`.
+ * Vazio = não resolvido.
+ */
+async function resolveJidContacts(db: FactsDb, organizationId: string, jid: string, channelId: string | null | undefined): Promise<string[]> {
+  const ids = new Set<string>();
+  if (channelId) {
+    const convs = await db.conversation.findMany({
+      where: { organizationId, channelId, waJid: jid },
+      select: { contactId: true },
+      take: 50,
+    });
+    for (const c of convs) ids.add(c.contactId);
+  }
+  const contacts = await db.contact.findMany({ where: { organizationId, whatsappJid: jid }, select: { id: true }, take: 50 });
+  for (const c of contacts) ids.add(c.id);
+  return [...ids];
 }
 
 /** Só o contactId, sem nenhum outro sinal? Então a consulta indexada por contato basta. */
@@ -143,7 +190,7 @@ type FactsDb = typeof prismaBase;
 /** Leitura real sobre o banco `db`. Os testes de integração a apontam para schemas quebrados de propósito. */
 export function createPrismaFactsReader(db: FactsDb): OutboundFactsReader {
   return {
-    async lookupOptOuts({ organizationId, destination }) {
+    async lookupOptOuts({ organizationId, destination, channelId }) {
       try {
         const s = sinks(destination);
         if (onlyContactId(s)) {
@@ -157,6 +204,9 @@ export function createPrismaFactsReader(db: FactsDb): OutboundFactsReader {
           // Sem nenhum identificador do destino: não há como comprovar ausência.
           return { state: "INDISPONIVEL", cause: "sem_identificador" };
         }
+        // JID que só se resolve por mapeamento (LID): o contato vem da conversa do mesmo canal.
+        const mapped = jidNeedsMapping(s) ? await resolveJidContacts(db, organizationId, s.jid, channelId) : [];
+        const unresolvedJid = jidNeedsMapping(s) && mapped.length === 0;
         // Parte de `contact_proactive_optouts` (índice org+active, tabela pequena) e
         // junta o contato pela chave primária: o custo não cresce com a base de contatos.
         // raw-sql-revisado: leitura parametrizada, sempre filtrada por o."organizationId"; o contato juntado é o do próprio registro (mesma org); só lê.
@@ -171,6 +221,7 @@ export function createPrismaFactsReader(db: FactsDb): OutboundFactsReader {
              AND o."active" = true
              AND (
                o."contactId" = ${s.contactId}
+               OR (cardinality(${mapped}::text[]) > 0 AND o."contactId" = ANY(${mapped}::text[]))
                OR (cardinality(${s.suffixes}::text[]) > 0
                    AND right(regexp_replace(coalesce(c."phone", ''), '\\D', '', 'g'), 8) = ANY(${s.suffixes}::text[]))
                OR (cardinality(${s.emails}::text[]) > 0 AND lower(c."email") = ANY(${s.emails}::text[]))
@@ -183,6 +234,7 @@ export function createPrismaFactsReader(db: FactsDb): OutboundFactsReader {
         for (const r of rows) {
           const byId =
             (s.contactId && r.contactId === s.contactId) ||
+            mapped.includes(r.contactId) ||
             (s.emails.length > 0 && !!r.email && s.emails.includes(r.email.toLowerCase())) ||
             (s.bsuid && r.bsuid === s.bsuid) ||
             (s.psid && (r.psid === s.psid || r.igsid === s.psid)) ||
@@ -191,14 +243,17 @@ export function createPrismaFactsReader(db: FactsDb): OutboundFactsReader {
           // Sufixo igual não basta: outro DDD tem os mesmos 8 últimos dígitos.
           if (byId || phonesConfirm(r.phone, s.phones)) hits.push({ contactId: r.contactId, optedOutAt: r.optedOutAt, source: r.source });
         }
-        return hits.length ? { state: "ATIVO", hits } : { state: "NENHUM" };
+        if (hits.length) return { state: "ATIVO", hits };
+        // Sem bloqueio achado, mas o destino (LID) não foi resolvido: não é ausência comprovada.
+        if (unresolvedJid) return { state: "INDISPONIVEL", cause: "jid_nao_resolvido" };
+        return { state: "NENHUM" };
       } catch (err) {
         const code = (err as { code?: unknown } | null)?.code;
         return { state: "INDISPONIVEL", cause: typeof code === "string" ? code : "erro_de_leitura" };
       }
     },
   
-    async resolveContactIds({ organizationId, destination, seed }) {
+    async resolveContactIds({ organizationId, destination, seed, channelId }) {
       const s = sinks(destination);
       const variants = [...new Set(s.phones.flatMap((p) => phoneMatchVariants(p)))];
       const or: Array<Record<string, unknown>> = [];
@@ -210,6 +265,7 @@ export function createPrismaFactsReader(db: FactsDb): OutboundFactsReader {
       if (s.visitorId) or.push({ webchatVisitorId: s.visitorId });
       const ids = new Set(seed);
       if (s.contactId) ids.add(s.contactId);
+      if (jidNeedsMapping(s)) for (const id of await resolveJidContacts(db, organizationId, s.jid, channelId)) ids.add(id);
       if (or.length) {
         const rows = await db.contact.findMany({ where: { organizationId, OR: or as never }, select: { id: true }, take: 50 });
         for (const r of rows) ids.add(r.id);
