@@ -19,6 +19,15 @@ export const URL_FRONTEND_PADRAO = "https://bwipo.com";
 /** Alarme destacado quando a API não pôde ser lida (timeout, rede, HTTP sem JSON de saúde): o veredito nunca é "seguir". */
 export const ALARME_API_NAO_RESPONDEU = "API não respondeu: verificar agora";
 
+/**
+ * Alarme destacado do worker-whatsapp: saída do robô pendente há mais de 5 min sem externalId. A contagem NÃO distingue fila parada
+ * de envio retido de propósito: o freio de envio proativo devolve o job para a fila sem marcar falha (src/lib/proactive-send-queue.ts),
+ * e a linha fica "pending" por até 24 h. O papel de leitura não lê organization_settings, então não dá para descontar as empresas
+ * com o freio ligado. Por isso é alarme para pessoa, nunca falha técnica (nunca "voltar").
+ */
+export const ALARME_ENVIO_PENDENTE =
+  "Saídas do robô pendentes há mais de 5 min: consumidor parado OU envio retido pelo freio de envio proativo (a contagem não distingue). Conferir se o worker-whatsapp está de pé no painel/log e se alguma empresa está com o freio de envio proativo ligado (docs/runbook-kill-switch-proativo.md); retido pelo freio é intencional e sai sozinho quando o freio for retirado";
+
 /** Mesmo cálculo de `opaqueRevision` do frontend (scripts/generate-app-revision.mjs). */
 export function revisaoOpaca(sha: string): string {
   return createHash("sha256").update(`app-revision:${sha}`).digest("hex").slice(0, 12);
@@ -119,8 +128,9 @@ export interface SinalWorker {
   /**
    * Leitura complementar (fila). `tecnica` = PROVA DE FILA PARADA: só ela torna o alarme uma falha técnica de publicação.
    * Zero atividade sozinho nunca é técnico (provedor de IA fora, interruptor geral da IA e 20 min sem eventos da Meta também zeram).
+   * Hoje só o atraso do webhook da Meta é prova; pendentes do robô podem ser envio retido de propósito (`alarmeDestacado`, sem `tecnica`).
    */
-  extra?: (r: Row) => { estado: Estado; detalhe: string; tecnica?: boolean } | null;
+  extra?: (r: Row) => { estado: Estado; detalhe: string; tecnica?: boolean; alarmeDestacado?: string } | null;
 }
 
 const ativ = (tabela: string, coluna: string, filtro: string, ociosoMin: number) => `SELECT
@@ -168,9 +178,9 @@ FROM messages
 WHERE "createdAt" > now() - interval '24 hours' AND direction = 'out' AND "authorType" = 'bot'`,
     extra: (r) => {
       const p = Number(r.pendentes_antigas ?? 0);
-      // Fila parada = 20 ou mais pendentes antigas E nenhuma saída enviada (externalId) em 20 min. Com saída recente o consumidor
-      // está enviando (rajada de campanha, limite de ritmo): alarme para pessoa, não falha técnica.
-      if (p >= 20) return { estado: "alarme", tecnica: Number(r.recente ?? 0) === 0, detalhe: `${p} saída(s) pendente(s) há mais de 5 min sem externalId (PROPOSTO: >= 20)${Number(r.recente ?? 0) === 0 ? ": fila parada (nenhuma saída enviada em 20 min)" : ": o consumidor ainda está enviando, não é fila parada"}` };
+      // 20 ou mais pendentes antigas, com ou sem saída recente: ALARME destacado para pessoa, NUNCA falha técnica. A contagem não
+      // distingue consumidor parado de envio retido de propósito pelo freio de envio proativo (ver ALARME_ENVIO_PENDENTE).
+      if (p >= 20) return { estado: "alarme", alarmeDestacado: ALARME_ENVIO_PENDENTE, detalhe: `${p} saída(s) pendente(s) há mais de 5 min sem externalId (PROPOSTO: >= 20); ${Number(r.recente ?? 0) === 0 ? "nenhuma saída enviada em 20 min" : "há saída enviada nos últimos 20 min"}; causa possível: consumidor parado ou envio retido pelo freio` };
       if (p > 0) return { estado: "atencao", detalhe: `${p} saída(s) pendente(s) há mais de 5 min sem externalId` };
       return null;
     },
@@ -229,6 +239,7 @@ export async function verificarWorkers(banco: Banco): Promise<ItemServico[]> {
       let estado: Estado;
       let detalhe: string;
       let tecnica = false;
+      let alarmeDestacado: string | undefined;
       let semMedicao = false;
       if (recente > 0) {
         estado = "ok";
@@ -249,8 +260,9 @@ export async function verificarWorkers(banco: Banco): Promise<ItemServico[]> {
         estado = pior([estado, extra.estado]);
         detalhe += `; ${extra.detalhe}`;
         if (extra.tecnica) tecnica = true;
+        alarmeDestacado = extra.alarmeDestacado;
       }
-      itens.push({ servico: s.worker, verificacao: s.sinal, estado, detalhe, detalhes, dominio: "sinal_de_vida", ...(tecnica ? { tecnica: true } : {}), ...(semMedicao ? { semMedicao: true } : {}) });
+      itens.push({ servico: s.worker, verificacao: s.sinal, estado, detalhe, detalhes, dominio: "sinal_de_vida", ...(tecnica ? { tecnica: true } : {}), ...(alarmeDestacado ? { alarmeDestacado } : {}), ...(semMedicao ? { semMedicao: true } : {}) });
     } catch (e) {
       // Worker com sinal definido: consulta que falha (inclusive por permissão) é falha de leitura, não "sem medição possível".
       itens.push({ ...erroDeConsulta(s.worker, s.sinal, e), dominio: "sinal_de_vida" });

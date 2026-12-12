@@ -129,10 +129,12 @@ export interface ItemServico {
   /** O que esta leitura mede. A identidade da falha técnica é servico + dominio. */
   dominio?: DominioServico;
   /**
-   * true só quando o estado "alarme" é uma FALHA TÉCNICA INEQUÍVOCA DE PUBLICAÇÃO: SHA válido e diferente do esperado,
-   * fila parada provada (pendentes antigas ou eventos atrasados acima do limite), /api/health lido com sucesso dizendo
-   * "degraded" ou "draining", ou ciclo de quedas declarado. Falha de monitoramento (timeout, erro de rede, corpo ilegível,
-   * consulta com erro), zero atividade sozinho, revisão do frontend diferente e boot anterior à publicação nunca são técnicos.
+   * true só quando o estado "alarme" é uma FALHA TÉCNICA INEQUÍVOCA DE PUBLICAÇÃO: SHA válido e diferente do esperado (com data
+   * de boot ausente ou legível e dentro do limite), eventos da Meta atrasados acima do limite (fila do webhook parada),
+   * /api/health lido com sucesso dizendo "degraded" ou "draining", ou ciclo de quedas declarado em serviço do backend com
+   * evidência datada e posterior ao limite. Falha de monitoramento (timeout, erro de rede, corpo ilegível, consulta com erro),
+   * zero atividade sozinho, saídas do robô pendentes (podem ser envio retido pelo freio), revisão do frontend diferente, chave
+   * que não é serviço do backend e boot anterior, ausente (no ciclo) ou ilegível nunca são técnicos.
    */
   tecnica?: boolean;
 }
