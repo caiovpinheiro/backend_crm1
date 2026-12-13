@@ -1,4 +1,5 @@
 import { DelayedError, Queue, Worker, type Job } from "bullmq";
+import { isOrgBlocked } from "@/lib/platform/org-status";
 import { recordNoOrgChannelOnce } from "@/lib/outbound-no-channel";
 import IORedis from "ioredis";
 import { Prisma, type ChannelProvider } from "@prisma/client";
@@ -1595,6 +1596,9 @@ function startRoundRobinSender(opts: {
           if (roomLeft <= 0) break;
           // Kill switch (E0.1): org com envios parados não é reivindicada.
           if (await orgProactiveHeld(org)) continue;
+          // Empresa suspensa (Etapa 2.1): pendências ficam PENDING; voltam
+          // a sair quando a empresa for reativada.
+          if (await isOrgBlocked(org)) continue;
           const batch = await claimBatch(org, Math.min(perOrg, roomLeft));
           if (batch.length === 0) continue;
           claimed += batch.length;
@@ -1789,6 +1793,10 @@ export function startCampaignLoops() {
         log.warn({ campaignId: job.data.campaignId }, "[campaign-dispatch] Campaign não encontrada");
         return;
       }
+      if (await isOrgBlocked(camp.organizationId)) {
+        log.warn({ campaignId: job.data.campaignId }, "[campaign-dispatch] empresa suspensa — disparo não executado");
+        return;
+      }
       await withSystemContext(camp.organizationId, () => handleDispatch(job.data));
     },
     { connection, concurrency: 2 },
@@ -1835,6 +1843,10 @@ export function startCampaignLoops() {
         const orgId = await resolveCampaignOrgId(job.data.campaignId);
         if (!orgId) {
           log.warn({ campaignId: job.data.campaignId }, "[campaign-send] Campaign não encontrada");
+          return;
+        }
+        if (await isOrgBlocked(orgId)) {
+          log.warn({ campaignId: job.data.campaignId }, "[campaign-send] empresa suspensa — envio não executado");
           return;
         }
         await withSystemContext(orgId, () => handleSend(job.data, job, token));

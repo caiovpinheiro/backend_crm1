@@ -35,6 +35,9 @@ vi.mock("@/lib/mail/send", () => ({
 vi.mock("@/lib/rate-limit", () => ({
   getClientIp: () => "203.0.113.10",
   withRateLimit: mocks.withRateLimit,
+  // Teto por e-mail (Etapa 2.1): liberado neste teste de tempo uniforme.
+  consumeRateLimit: async () => ({ allowed: true }),
+  hashRateLimitId: (v: string) => `h:${v}`,
 }));
 
 // Captura a tarefa em vez de executá-la: o teste decide quando "depois da

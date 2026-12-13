@@ -10,6 +10,8 @@ import {
   reserveOutbound,
 } from "@/lib/outbound-guard";
 import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
+import { consumeRateLimit } from "@/lib/rate-limit";
+import { getOrgIdOrNull } from "@/lib/request-context";
 import { runtimeEnv } from "@/lib/runtime-env";
 import {
   flattenMailerError,
@@ -21,7 +23,7 @@ import {
   type EmailOk,
 } from "@/services/email-imap";
 import { buildSmtpMailPayload, type SmtpMailInput } from "@/services/email-smtp-payload";
-import { getSmtpRelayConfig, type SmtpRelayConfig } from "@/services/smtp-relay";
+import { resolveSmtpRelay, type SmtpRelayConfig } from "@/services/smtp-relay";
 
 const log = getLogger("email-smtp");
 
@@ -296,9 +298,22 @@ export async function testSmtpConnection(input: SmtpConnectInput): Promise<Email
     await transport.verify();
     return { ok: true };
   } catch (err) {
-    const relay = await getSmtpRelayConfig();
-    if (!relay || !isConnectionFailure(err)) {
+    const resolved = isConnectionFailure(err) ? await resolveSmtpRelay() : null;
+    if (!resolved) {
       return mapSmtpError(err, input.smtpHost);
+    }
+    const relay = resolved.config;
+    // Relay compartilhado: teto por empresa por hora (Etapa 2.1). Estourado,
+    // devolve o erro original da conexão, como se não houvesse relay.
+    if (resolved.source === "global") {
+      const orgId = getOrgIdOrNull();
+      const quota = orgId
+        ? await consumeRateLimit(`org:${orgId}:smtp-relay`, "smtp.relay.global")
+        : { allowed: true };
+      if (!quota.allowed) {
+        log.warn({ organizationId: orgId }, "relay SMTP compartilhado: teto por empresa atingido");
+        return mapSmtpError(err, input.smtpHost);
+      }
     }
     log.warn(
       {
@@ -355,9 +370,22 @@ async function sendSmtpMailUnguarded(
     const info = await transport.sendMail(payload);
     return { ok: true, messageId: info.messageId || `smtp-${Date.now()}@${input.smtpHost}` };
   } catch (err) {
-    const relay = await getSmtpRelayConfig();
-    if (!relay || !isConnectionFailure(err)) {
+    const resolved = isConnectionFailure(err) ? await resolveSmtpRelay() : null;
+    if (!resolved) {
       return mapSmtpError(err, input.smtpHost);
+    }
+    const relay = resolved.config;
+    // Relay compartilhado: teto por empresa por hora (Etapa 2.1). Estourado,
+    // devolve o erro original da conexão, como se não houvesse relay.
+    if (resolved.source === "global") {
+      const orgId = getOrgIdOrNull();
+      const quota = orgId
+        ? await consumeRateLimit(`org:${orgId}:smtp-relay`, "smtp.relay.global")
+        : { allowed: true };
+      if (!quota.allowed) {
+        log.warn({ organizationId: orgId }, "relay SMTP compartilhado: teto por empresa atingido");
+        return mapSmtpError(err, input.smtpHost);
+      }
     }
     log.warn(
       {

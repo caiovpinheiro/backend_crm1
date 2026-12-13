@@ -15,7 +15,7 @@ vi.mock("@/lib/prisma-base", () => ({
   prismaBase: { organizationSetting: { findFirst: vi.fn(async () => (h.value === null ? null : { value: h.value })) } },
 }));
 vi.mock("nodemailer", () => ({ default: { createTransport: () => ({ sendMail: h.sendMail, close: vi.fn() }) } }));
-vi.mock("@/services/smtp-relay", () => ({ getSmtpRelayConfig: vi.fn(async () => null) }));
+vi.mock("@/services/smtp-relay", () => ({ getSmtpRelayConfig: vi.fn(async () => null), resolveSmtpRelay: vi.fn(async () => null) }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     conversation: { findUnique: vi.fn(async () => ({ channelId: "ch-wc" })), update: vi.fn(async () => ({})) },

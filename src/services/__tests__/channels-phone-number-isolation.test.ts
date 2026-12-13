@@ -5,13 +5,14 @@
  * número segue editável (compatibilidade com dados legados).
  */
 import type { Channel } from "@prisma/client";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   orgId: "org-b",
   otherOrgChannel: null as null | { id: string },
   before: null as null | Record<string, unknown>,
   baseFindFirst: vi.fn(),
+  baseCount: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
   findUnique: vi.fn(),
@@ -22,7 +23,7 @@ vi.mock("@/lib/request-context", async (importOriginal) => ({
   getOrgIdOrThrow: () => h.orgId,
 }));
 vi.mock("@/lib/prisma-base", () => ({
-  prismaBase: { channel: { findFirst: h.baseFindFirst } },
+  prismaBase: { channel: { findFirst: h.baseFindFirst, count: h.baseCount } },
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: { channel: { create: h.create, update: h.update, findUnique: h.findUnique } },
@@ -48,6 +49,7 @@ vi.mock("@/lib/channels/config", () => ({
 import {
   assertMetaPhoneNumberIdAvailable,
   ChannelIdentityConflictError,
+  ChannelQuotaError,
   createChannel,
   redactWebchatChannel,
   updateChannel,
@@ -59,6 +61,7 @@ beforeEach(() => {
   h.orgId = "org-b";
   h.otherOrgChannel = null;
   h.baseFindFirst.mockImplementation(async () => h.otherOrgChannel);
+  h.baseCount.mockResolvedValue(0);
   h.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
     id: "ch-new",
     ...data,
@@ -237,5 +240,44 @@ describe("Instagram/Página — ids da Meta únicos entre orgs (Etapa 1.1)", () 
       ChannelIdentityConflictError,
     );
     expect(h.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("Etapa 2.1 — teto técnico de canais por empresa", () => {
+  afterEach(() => {
+    delete process.env.MAX_CHANNELS_PER_ORG;
+    delete process.env.MAX_BAILEYS_CHANNELS_PER_ORG;
+  });
+
+  it("abaixo do teto cria normalmente e conta só a própria empresa", async () => {
+    h.baseCount.mockResolvedValue(99);
+    await createChannel({ name: "W", type: "WHATSAPP", provider: "META_CLOUD_API", config: {} } as never);
+    expect(h.create).toHaveBeenCalledTimes(1);
+    expect(h.baseCount).toHaveBeenCalledWith({ where: { organizationId: "org-b" } });
+  });
+
+  it("no teto total recusa e não grava", async () => {
+    h.baseCount.mockResolvedValue(100);
+    await expect(
+      createChannel({ name: "W", type: "WHATSAPP", provider: "META_CLOUD_API", config: {} } as never),
+    ).rejects.toBeInstanceOf(ChannelQuotaError);
+    expect(h.create).not.toHaveBeenCalled();
+  });
+
+  it("Baileys tem teto próprio (padrão 20); 0 desliga", async () => {
+    h.baseCount.mockImplementation(async ({ where }: { where: { provider?: string } }) =>
+      where.provider === "BAILEYS_MD" ? 20 : 25,
+    );
+    const baileys = { name: "Q", type: "WHATSAPP", provider: "BAILEYS_MD", config: {} } as never;
+    await expect(createChannel(baileys)).rejects.toBeInstanceOf(ChannelQuotaError);
+    process.env.MAX_BAILEYS_CHANNELS_PER_ORG = "0";
+    await createChannel(baileys);
+    expect(h.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("erro de teto é tratado pelas rotas como os de identidade (status 409)", () => {
+    const e = new ChannelQuotaError("x");
+    expect(e).toBeInstanceOf(ChannelIdentityConflictError);
+    expect(e.status).toBe(409);
   });
 });

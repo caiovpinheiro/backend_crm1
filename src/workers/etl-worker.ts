@@ -1,5 +1,6 @@
 import { Worker, type Job } from "bullmq";
 
+import { guardOrgJob } from "@/lib/platform/org-status";
 import { getLogger } from "@/lib/logger";
 import { prismaBase } from "@/lib/prisma-base";
 import {
@@ -139,7 +140,8 @@ export function startEtlWorker() {
 
   const worker = new Worker<ContactImportPayload>(
     IMPORT_ETL_QUEUE_NAME,
-    router,
+    // Empresa suspensa (Etapa 2.1): job descartado.
+    guardOrgJob(IMPORT_ETL_QUEUE_NAME, router),
     { connection, concurrency },
   );
 

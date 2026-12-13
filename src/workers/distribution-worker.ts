@@ -1,5 +1,6 @@
 import { Worker } from "bullmq";
 
+import { guardOrgJob } from "@/lib/platform/org-status";
 import { waitUntilCacheReady } from "@/lib/cache";
 import { getLogger } from "@/lib/logger";
 import {
@@ -69,15 +70,17 @@ export async function startDistributionWorker() {
 
   const drainWorker = new Worker<DistributionDrainPayload>(
     DISTRIBUTION_DRAIN_QUEUE_NAME,
-    async (job) => {
+    // Empresa suspensa (Etapa 2.1): job descartado.
+    guardOrgJob(DISTRIBUTION_DRAIN_QUEUE_NAME, async (job) => {
       await processDistributionDrainJob(job.data);
-    },
+    }),
     { connection: drainConnection, concurrency: drainConcurrency },
   );
 
   const executeWorker = new Worker<DistributionExecuteJobData>(
     DISTRIBUTION_EXECUTE_QUEUE_NAME,
-    async (job) => {
+    // Empresa suspensa (Etapa 2.1): job descartado.
+    guardOrgJob(DISTRIBUTION_EXECUTE_QUEUE_NAME, async (job) => {
       if (job.name === DISTRIBUTION_REDISTRIBUTE_JOB_NAME) {
         return processDistributionRedistributeJob(
           job.data as Parameters<typeof processDistributionRedistributeJob>[0],
@@ -94,7 +97,7 @@ export async function startDistributionWorker() {
       return processDistributionExecuteJob(
         job.data as Parameters<typeof processDistributionExecuteJob>[0],
       );
-    },
+    }),
     { connection: executeConnection, concurrency: executeConcurrency },
   );
 

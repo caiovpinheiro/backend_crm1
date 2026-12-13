@@ -8,22 +8,22 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 532 | 96 |
+| `src/` inteiro | 534 | 97 |
 | Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 256 | 27 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
-| org_no_texto | 299 | 120 |
-| sem_org_no_texto | 114 | 73 |
+| org_no_texto | 300 | 120 |
+| sem_org_no_texto | 115 | 73 |
 | catalogo_ou_ddl | 119 | 63 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 532 |
+| cru | 534 |
 
 | Método | Chamadas |
 |---|---|
-| $queryRaw | 174 |
+| $queryRaw | 176 |
 | $executeRawUnsafe | 165 |
 | $queryRawUnsafe | 153 |
 | $executeRaw | 40 |
@@ -34,8 +34,8 @@ Uma consulta pode ter mais de uma fonte, então a soma passa do total. `outro` =
 
 | Fonte (heurística) | `src/` | Motor |
 |---|---|---|
+| outro | 60 | 33 |
 | parametro | 60 | 45 |
-| outro | 59 | 33 |
 | constante | 27 | 17 |
 | contexto | 14 | 11 |
 | derivado_de_consulta | 14 | 11 |
@@ -96,6 +96,8 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/coverage/shadow/shadow-sql.ts` | `loadConversationStates` | cru | `ai_simple_conversation_states`, `automation_contexts`, `channels`, `conversations`, `messages`, `users` | estado das conversas já escolhidas por consulta com org; só leitura, sem texto de mensagem. |
 | `src/services/coverage/shadow/shadow-sql.ts` | `loadPendingInbound` | cru | `messages` | mensagens do cliente das conversas já escolhidas (org do laço); texto só em memória, nunca gravado nem logado. |
 | `src/services/coverage/shadow/shadow-sql.ts` | `updateOpenEpisode` | cru | `?` | UPDATE só da tabela de episódios, por id do próprio episódio já lido da org do laço. |
+| `src/services/platform/unverified-signup-cleanup.ts` | `deleted` | cru | `OF`, `organizations`, `users` | reconfere UMA empresa (id ligado) com trava FOR UPDATE antes de apagar; mesmos critérios da busca. |
+| `src/services/platform/unverified-signup-cleanup.ts` | `findUnverifiedSignupCandidates` | cru | `organizations`, `users` | varredura da plataforma entre empresas (job diário / super-admin); só lê id, slug e data da empresa e o e-mail do admin (vira hash), NOT EXISTS por organizationId. |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | SET TRANSACTION READ ONLY, sem dado de cliente |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | catálogo (to_regclass), nome de tabela constante do registro |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | só count(*) por id do titular, sem devolver linha; uso real só com autorização do dono (E0.5c) |
@@ -195,6 +197,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/painel-service.ts` | 15 | 15 | 0 | 0 |  |
 | `src/services/painel-snapshots.ts` | 3 | 3 | 0 | 0 |  |
 | `src/services/painel-team.ts` | 6 | 6 | 0 | 0 |  |
+| `src/services/platform/unverified-signup-cleanup.ts` | 2 | 1 | 1 | 0 |  |
 | `src/services/privacy/post-deletion-check.ts` | 3 | 0 | 1 | 2 |  |
 | `src/services/privacy/retention-backlog.ts` | 4 | 0 | 1 | 3 |  |
 | `src/services/quota.ts` | 3 | 3 | 0 | 0 |  |
@@ -320,6 +323,7 @@ Motor primeiro (G1 e G2), depois o resto. A linha atual está em `raw-sql-except
 | `src/services/deal-duplicates.ts` | `runFrozenPairsSql` | WITH | (SQL dinâmico) |  | derivado_de_consulta, outro, parametro |
 | `src/services/demands.ts` | `ensureDemandTables` | OTHER | (SQL dinâmico) |  | outro |
 | `src/services/mcp/retention.ts` | `deleteInBatches` | OTHER | (SQL dinâmico) |  | parametro |
+| `src/services/platform/unverified-signup-cleanup.ts` | `findUnverifiedSignupCandidates` | SELECT | `organizations`, `users` |  | outro |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | OTHER | (SQL dinâmico) |  | outro |
 | `src/services/privacy/retention-backlog.ts` | `result` | OTHER | (SQL dinâmico) |  | outro |
 | `src/services/system-activity.ts` | `sweepInactiveActivitySessions` | WITH | `system_activity_sessions` |  | outro |

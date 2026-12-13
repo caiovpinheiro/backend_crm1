@@ -104,6 +104,9 @@ function withGuardSender<T>(
  * switch antes do provedor: relê a chave e a validade da org dona da
  * conversa (E0.1).
  */
+/** Motivo gravado na bolha não enviada por empresa suspensa (Etapa 2.1). */
+const ORG_SUSPENDED_SEND_MESSAGE = "Empresa suspensa: mensagem não enviada.";
+
 export async function metaAttachProcessor(job: Job<MetaAttachPayload>, token?: string): Promise<void> {
   await withSystemContext(job.data.organizationId, () =>
     runProactiveAwareJob(
@@ -120,6 +123,13 @@ export async function metaAttachProcessor(job: Job<MetaAttachPayload>, token?: s
             conversationId: job.data.conversationId,
             messageId: job.data.messageId,
             error: PROACTIVE_HOLD_EXPIRED_MESSAGE,
+          }),
+        onOrgSuspended: () =>
+          markInboxJobFailed({
+            organizationId: job.data.organizationId,
+            conversationId: job.data.conversationId,
+            messageId: job.data.messageId,
+            error: ORG_SUSPENDED_SEND_MESSAGE,
           }),
       },
       () => withGuardSender(job.data, () => processMetaAttach(job.data)),
@@ -143,6 +153,13 @@ export async function metaOutboundProcessor(job: Job<MetaOutboundPayload>, token
             conversationId: job.data.conversationId,
             messageId: job.data.messageId,
             error: PROACTIVE_HOLD_EXPIRED_MESSAGE,
+          }),
+        onOrgSuspended: () =>
+          markInboxJobFailed({
+            organizationId: job.data.organizationId,
+            conversationId: job.data.conversationId,
+            messageId: job.data.messageId,
+            error: ORG_SUSPENDED_SEND_MESSAGE,
           }),
       },
       () => withGuardSender(job.data, () => processMetaOutbound(job.data)),

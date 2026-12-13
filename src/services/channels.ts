@@ -505,7 +505,53 @@ export async function assertMessagingIdsAvailable(ids: Iterable<string>): Promis
 const MESSAGING_IDENTITY_CONFLICT_MESSAGE =
   "Esta conta do Instagram ou Página do Facebook já está conectada em outra empresa. Desconecte lá antes de conectar aqui.";
 
+/**
+ * Etapa 2.1 — teto técnico de canais por empresa (proteção de
+ * infraestrutura, não é plano comercial). Só barra canal NOVO: canais que já
+ * existem seguem funcionando mesmo acima do teto. Padrões folgados:
+ * `MAX_CHANNELS_PER_ORG` (100) e `MAX_BAILEYS_CHANNELS_PER_ORG` (20) — cada
+ * sessão Baileys é um socket vivo no worker. `0` desliga o teto.
+ */
+export class ChannelQuotaError extends ChannelIdentityConflictError {
+  constructor(message: string) {
+    super(message);
+    this.name = "ChannelQuotaError";
+  }
+}
+
+function channelCap(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+}
+
+export async function assertChannelQuota(provider: CreateChannelData["provider"]): Promise<void> {
+  const orgId = getOrgIdOrThrow();
+  const maxAll = channelCap("MAX_CHANNELS_PER_ORG", 100);
+  if (maxAll > 0) {
+    const total = await prismaBase.channel.count({ where: { organizationId: orgId } });
+    if (total >= maxAll) {
+      throw new ChannelQuotaError(
+        `Limite técnico de ${maxAll} canais por empresa atingido. Remova um canal sem uso ou fale com o suporte.`,
+      );
+    }
+  }
+  if (provider === "BAILEYS_MD") {
+    const maxBaileys = channelCap("MAX_BAILEYS_CHANNELS_PER_ORG", 20);
+    if (maxBaileys > 0) {
+      const n = await prismaBase.channel.count({ where: { organizationId: orgId, provider: "BAILEYS_MD" } });
+      if (n >= maxBaileys) {
+        throw new ChannelQuotaError(
+          `Limite técnico de ${maxBaileys} conexões de WhatsApp via QR por empresa atingido. Remova uma sem uso ou fale com o suporte.`,
+        );
+      }
+    }
+  }
+}
+
 export async function createChannel(data: CreateChannelData): Promise<Channel> {
+  await assertChannelQuota(data.provider);
   // PR-1.2: encripta campos sensiveis (accessToken, appSecret, verifyToken)
   // antes de gravar. encryptChannelConfig e idempotente — se ja vier encriptado
   // (caso raro de re-uso de config), mantem como esta.

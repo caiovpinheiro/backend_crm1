@@ -1,5 +1,6 @@
 import { Worker, type Job } from "bullmq";
 
+import { isOrgBlocked } from "@/lib/platform/org-status";
 import { getLogger } from "@/lib/logger";
 import { prismaBase } from "@/lib/prisma-base";
 import {
@@ -20,6 +21,10 @@ import {
   startDbRetentionSweeper,
   stopDbRetentionSweeper,
 } from "@/services/db-retention-sweeper";
+import {
+  startUnverifiedSignupCleanupSweeper,
+  stopUnverifiedSignupCleanupSweeper,
+} from "@/services/platform/unverified-signup-cleanup";
 import {
   startDealStageSnapshotSweeper,
   stopDealStageSnapshotSweeper,
@@ -56,6 +61,9 @@ function envInt(name: string, defaultValue: number): number {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : defaultValue;
 }
 
+/** Marca do evento Meta não processado por empresa suspensa. */
+const ORG_SUSPENDED_PROCESSING_ERROR = "org_suspended";
+
 async function processMetaWebhookJob(
   job: Job<MetaWebhookJobPayload>,
 ): Promise<void> {
@@ -68,6 +76,18 @@ async function processMetaWebhookJob(
 
   if (!organizationId) {
     jobCtx.warn("Job sem organizationId — descartando");
+    return;
+  }
+
+  // Empresa suspensa (Etapa 2.1): o evento fica gravado (pode ser
+  // reprocessado se a empresa voltar), marcado como processado para o
+  // reenfileiramento de backlog não insistir nele.
+  if (await isOrgBlocked(organizationId)) {
+    jobCtx.warn({ organizationId }, "empresa suspensa — evento Meta não processado");
+    await prismaBase.metaWebhookEvent.updateMany({
+      where: { id: metaWebhookEventId, processed: false },
+      data: { processed: true, processingError: ORG_SUSPENDED_PROCESSING_ERROR },
+    });
     return;
   }
 
@@ -123,6 +143,9 @@ export function startMetaWebhookWorker() {
   // Retenção diária de meta_webhook_events (só processados, janela por env).
   // Uma instância por dia ganha a trava no Redis. `DB_RETENTION_WORKER=0` desliga.
   startDbRetentionSweeper();
+  // Cadastros públicos nunca confirmados (Etapa 2.1): relatório diário; só
+  // apaga com UNVERIFIED_SIGNUP_CLEANUP_APPLY=1. `UNVERIFIED_SIGNUP_CLEANUP_WORKER=0` desliga.
+  startUnverifiedSignupCleanupSweeper();
   // Snapshot diário do estoque por etapa (Evolução diária do Painel), 03:05 de
   // São Paulo. Uma instância por dia (trava no Redis). `DEAL_STAGE_SNAPSHOT_WORKER=0` desliga.
   startDealStageSnapshotSweeper();
@@ -143,6 +166,7 @@ function metaWebhookShutdownSteps(worker: Pick<Worker, "close">): ShutdownStep[]
         stopAiTurnSweeper();
         stopListenSweeper();
         stopDbRetentionSweeper();
+        stopUnverifiedSignupCleanupSweeper();
         stopDealStageSnapshotSweeper();
         stopWebchatRetentionSweeper();
       },

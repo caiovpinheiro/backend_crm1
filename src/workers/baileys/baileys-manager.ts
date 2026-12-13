@@ -1,5 +1,6 @@
 // prismaBase sem org-scope: worker precisa listar canais cross-tenant no
 // bootstrap. Cada canal depois executa sob seu proprio withSystemContext.
+import { isOrgBlocked } from "@/lib/platform/org-status";
 import { prismaBase } from "@/lib/prisma-base";
 import { withSystemContext } from "@/lib/webhook-context";
 import { credsAreRegistered } from "./auth-state-postgres";
@@ -45,6 +46,8 @@ export class BaileysManager {
   private lockWaitTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private lockWaitAttempts = new Map<string, number>();
   private renewTimer: ReturnType<typeof setInterval> | null = null;
+  /** Empresa de cada canal com sessão neste processo (checagem de suspensão). */
+  private channelOrg = new Map<string, string>();
   private shuttingDown = false;
 
   constructor(private readonly lock: SessionLock | null = null) {}
@@ -66,13 +69,22 @@ export class BaileysManager {
       : [];
     const credsByChannel = new Map(creds.map((c) => [c.channelId, c.value]));
 
-    const toStart = channels.filter((ch) =>
+    const reconnectable = channels.filter((ch) =>
       shouldReconnectOnBoot({
         status: ch.status,
         sessionData: ch.sessionData,
         credsValue: credsByChannel.get(ch.id) ?? null,
       }),
     );
+    // Empresa suspensa (Etapa 2.1) não reabre o WhatsApp no boot.
+    const toStart: typeof reconnectable = [];
+    for (const ch of reconnectable) {
+      if (await isOrgBlocked(ch.organizationId)) {
+        log.warn({ channelId: ch.id }, "[baileys-manager] empresa suspensa — canal não reaberto no boot");
+        continue;
+      }
+      toStart.push(ch);
+    }
 
     log.info(
       { total: channels.length, reconectar: toStart.length, owner: PROCESS_OWNER },
@@ -115,6 +127,11 @@ export class BaileysManager {
       log.warn({ channelId }, "[baileys-manager] canal ausente ou não é BAILEYS_MD");
       return;
     }
+    if (await isOrgBlocked(ch.organizationId)) {
+      log.warn({ channelId }, "[baileys-manager] empresa suspensa — conexão recusada");
+      return;
+    }
+    this.channelOrg.set(channelId, ch.organizationId);
 
     if (this.lock) {
       const got = await this.lock.acquire(channelId).catch((err) => {
@@ -155,6 +172,15 @@ export class BaileysManager {
   }
 
   /** Encerra a sessão local sem mudar status e volta a esperar a trava. */
+  private async closeForSuspension(channelId: string): Promise<void> {
+    const session = this.sessions.get(channelId);
+    log.warn({ channelId, owner: PROCESS_OWNER }, "[baileys-manager] empresa suspensa — sessão encerrada");
+    this.sessions.delete(channelId);
+    this.clearLockWait(channelId);
+    await session?.stop().catch(() => {});
+    await this.lock?.release(channelId).catch(() => {});
+  }
+
   private async dropSession(channelId: string, motivo: string): Promise<void> {
     const session = this.sessions.get(channelId);
     log.warn({ channelId, motivo, owner: PROCESS_OWNER }, "[baileys-manager] sessão local encerrada");
@@ -207,6 +233,13 @@ export class BaileysManager {
     if (!this.lock) return;
     for (const [channelId, session] of this.sessions) {
       if (session.isDestroyed) continue;
+      // Empresa suspensa depois de conectar (Etapa 2.1): fecha o socket sem
+      // mudar status nem credencial — reativada, o boot ou o "conectar" reabre.
+      const orgId = this.channelOrg.get(channelId);
+      if (orgId && (await isOrgBlocked(orgId))) {
+        await this.closeForSuspension(channelId);
+        continue;
+      }
       const ok = await this.lock.renew(channelId).catch((err) => {
         // Redis instável: não derruba o WhatsApp por isso; tenta no próximo ciclo.
         log.warn({ channelId, err }, "[baileys-manager] renovação da trava falhou (Redis)");

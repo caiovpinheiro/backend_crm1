@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth-helpers";
 import { CRM_ACTION_KEYS, type CrmActionKey } from "@/lib/authz/scope-grants";
 import {
+  INVITE_QUOTA_EXCEEDED,
   issueOrganizationInvite,
   listPendingInvites,
   type PendingCrmActions,
@@ -76,6 +77,6 @@ export async function POST(request: Request) {
     );
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Erro ao criar convite.";
-    return NextResponse.json({ message: msg }, { status: 400 });
+    return NextResponse.json({ message: msg }, { status: msg === INVITE_QUOTA_EXCEEDED ? 429 : 400 });
   }
 }

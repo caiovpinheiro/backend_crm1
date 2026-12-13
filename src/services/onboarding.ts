@@ -7,6 +7,7 @@ import {
 } from "@/lib/authz/sync-user-role";
 import { bumpResponseFamilies, RESPONSE_FAMILIES } from "@/lib/cache/response-families";
 import { normalizeOrganizationLogoUrl } from "@/lib/organization-logo-url";
+import { isReservedSlug } from "@/lib/platform/signup-policy";
 import { prismaBase } from "@/lib/prisma-base";
 import { nextUserNumber } from "@/lib/public-id";
 import { logAudit } from "@/lib/audit/log";
@@ -360,7 +361,7 @@ export async function signupOrganizationWithAdmin(input: {
       "Slug inválido: use letras minúsculas, números e hífens (2-40 caracteres).",
     );
   }
-  if (slug === "connect") {
+  if (isReservedSlug(slug)) {
     throw new Error("Este endereço é reservado.");
   }
   if (adminName.length < 2) throw new Error("Informe um nome válido.");

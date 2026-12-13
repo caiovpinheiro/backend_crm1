@@ -17,6 +17,7 @@
  */
 import { DelayedError, type Job } from "bullmq";
 
+import { isOrgBlocked } from "@/lib/platform/org-status";
 import { getLogger } from "@/lib/logger";
 import { gateReleasedItem, holdRequeueDelayMs, readHoldBackoffMaxMs } from "@/lib/proactive-release";
 import {
@@ -71,6 +72,11 @@ export type QueueGuardInput = {
    * mensagem como não enviada). O job conclui sem chamar o provedor.
    */
   onExpired?: (info: { origin: ProactiveOrigin; reason: ProactiveHoldReason }) => Promise<void>;
+  /**
+   * Empresa dona suspensa ou arquivada (Etapa 2.1): o job conclui sem chamar
+   * o provedor e o consumidor marca o item como não enviado.
+   */
+  onOrgSuspended?: () => Promise<void>;
 };
 
 /** Resultado da guarda: segue (com ou sem escopo) ou foi descartado por validade. */
@@ -281,6 +287,25 @@ export async function runProactiveAwareJob<T>(
   fn: () => Promise<T>,
   now: () => number = Date.now,
 ): Promise<T | undefined> {
+  // Suspensão (Etapa 2.1): vale para todo envio, humano ou proativo.
+  let ownerOrgId: string | null = null;
+  try {
+    ownerOrgId = await input.resolveOrganizationId();
+  } catch {
+    ownerOrgId = null;
+  }
+  if (ownerOrgId && (await isOrgBlocked(ownerOrgId))) {
+    log.warn({ jobId: job.id, queue: input.queue, org: ownerOrgId }, "[org-status] empresa suspensa: envio descartado");
+    countMetric("org_suspended.discarded", input.queue);
+    if (input.onOrgSuspended) {
+      try {
+        await input.onOrgSuspended();
+      } catch (err) {
+        log.warn({ err, jobId: job.id }, "[org-status] falha ao marcar envio descartado");
+      }
+    }
+    return undefined;
+  }
   const g = await guardQueueJob(job, token, input, now);
   if (g.action === "discard") return undefined;
   const mark = g.mark;

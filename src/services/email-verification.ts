@@ -3,7 +3,7 @@ import { generateNumericCode, hashSecret } from "@/lib/auth/token-hash";
 import { invalidateCorsTenantOrigin } from "@/lib/cache/keys";
 import { sendVerifyEmail } from "@/lib/mail/send";
 import { prismaBase } from "@/lib/prisma-base";
-import { consumeRateLimit } from "@/lib/rate-limit";
+import { consumeRateLimit, hashRateLimitId } from "@/lib/rate-limit";
 import { buildTenantUrl } from "@/lib/tenant-url";
 
 const TTL_MS = 30 * 60 * 1000;
@@ -83,12 +83,27 @@ export async function resendVerificationOnLogin(input: {
 
 const GENERIC_OK = { ok: true as const };
 
+export const VERIFY_ATTEMPTS_EXCEEDED =
+  "Muitas tentativas de código. Aguarde alguns minutos e peça um novo código.";
+
+/** "Reenviar código" e "Esqueci a senha": teto por e-mail (hash), por hora. */
+export async function authMailAllowed(email: string): Promise<boolean> {
+  const d = await consumeRateLimit(
+    `email:${hashRateLimitId(email.trim().toLowerCase())}:auth.mail`,
+    "auth.mail.email",
+  );
+  return d.allowed;
+}
+
 export async function resendEmailVerification(input: {
   email: string;
   organizationSlug?: string | null;
 }): Promise<{ ok: true }> {
   const email = input.email.trim().toLowerCase();
   if (!email.includes("@")) return GENERIC_OK;
+  // Teto por e-mail (Etapa 2.1): o teto por IP não segura bombardeio da
+  // caixa de alguém a partir de vários IPs. Estourado, só não envia.
+  if (!(await authMailAllowed(email))) return GENERIC_OK;
 
   const user = await prismaBase.user.findFirst({
     where: {
@@ -125,6 +140,15 @@ export async function confirmEmailVerification(input: {
   const code = input.code.trim().replace(/\s/g, "");
   if (!email.includes("@") || !/^\d{6}$/.test(code)) {
     throw new Error("Código inválido.");
+  }
+  // Tentativas por e-mail na vida do código (Etapa 2.1): 6 dígitos com o
+  // teto só por IP caem com IPs variados. Conta acerto e erro.
+  const attempt = await consumeRateLimit(
+    `email:${hashRateLimitId(email)}:auth.verify-code`,
+    "auth.verify-code",
+  );
+  if (!attempt.allowed) {
+    throw new Error(VERIFY_ATTEMPTS_EXCEEDED);
   }
 
   const user = await prismaBase.user.findFirst({

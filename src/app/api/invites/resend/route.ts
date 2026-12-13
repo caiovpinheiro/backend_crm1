@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { requireAdmin } from "@/lib/auth-helpers";
-import { resendOrganizationInvite } from "@/services/invites";
+import { INVITE_QUOTA_EXCEEDED, resendOrganizationInvite } from "@/services/invites";
 
 export const runtime = "nodejs";
 
@@ -39,6 +39,6 @@ export async function POST(request: Request) {
     });
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Erro ao reenviar convite.";
-    return NextResponse.json({ message: msg }, { status: 400 });
+    return NextResponse.json({ message: msg }, { status: msg === INVITE_QUOTA_EXCEEDED ? 429 : 400 });
   }
 }

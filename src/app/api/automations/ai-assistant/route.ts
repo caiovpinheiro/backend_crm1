@@ -31,8 +31,28 @@ import {
   type CopilotMessage,
 } from "@/services/ai/automation-copilot";
 import { getLogger } from "@/lib/logger";
+import { recordCopilotTokens, reservePlatformAi } from "@/lib/platform/ai-budget";
+import { DEFAULT_COPILOT_MODEL } from "@/services/ai/anthropic-provider";
 
 const log = getLogger("api/automations/ai-assistant");
+
+/** Teto de texto por mensagem do histórico (caracteres): limita tokens de entrada. */
+const MAX_MESSAGE_CHARS = 8000;
+
+/**
+ * Modelos aceitos do corpo (Etapa 2.1): `COPILOT_ALLOWED_MODELS` (vírgulas).
+ * Sem a env, só o padrão. Modelo fora da lista é ignorado (vale o padrão):
+ * o cliente não escolhe um modelo mais caro com a nossa chave.
+ */
+function allowedCopilotModel(requested: unknown): string | undefined {
+  if (typeof requested !== "string" || !requested.trim()) return undefined;
+  const allowed = new Set(
+    [DEFAULT_COPILOT_MODEL, ...(process.env.COPILOT_ALLOWED_MODELS ?? "").split(",")]
+      .map((m) => m.trim())
+      .filter(Boolean),
+  );
+  return allowed.has(requested.trim()) ? requested.trim() : undefined;
+}
 
 // 27/abr/26: envolvido em withOrgContext por consistencia com os
 // outros endpoints de /api/automations. O copilot pode chamar tools
@@ -105,7 +125,7 @@ export async function POST(request: Request) {
               (m as { role: string }).role === "assistant") &&
             typeof (m as { content?: unknown }).content === "string",
         )
-        .map((m) => ({ role: m.role, content: m.content }));
+        .map((m) => ({ role: m.role, content: m.content.slice(0, MAX_MESSAGE_CHARS) }));
 
       if (messages.length === 0 || messages[messages.length - 1].role !== "user") {
         return NextResponse.json(
@@ -114,13 +134,24 @@ export async function POST(request: Request) {
         );
       }
 
-      const model = typeof body.model === "string" ? body.model : undefined;
+      const model = allowedCopilotModel(body.model);
+
+      // Chave da plataforma: ritmo e orçamento diário por empresa (Etapa 2.1).
+      const orgId = session.user.organizationId ?? "";
+      const reserve = await reservePlatformAi(orgId, "copilot");
+      if (!reserve.ok) {
+        return NextResponse.json(
+          { message: reserve.message, code: reserve.reason === "rate" ? "AI_RATE_LIMITED" : "AI_DAILY_BUDGET" },
+          { status: 429, headers: { "Retry-After": String(reserve.retryAfterSec) } },
+        );
+      }
 
       const result = await runAutomationCopilot({
         currentAutomation,
         messages,
         model,
       });
+      await recordCopilotTokens(orgId, (result.inputTokens ?? 0) + (result.outputTokens ?? 0));
 
       return NextResponse.json(result);
     } catch (e) {

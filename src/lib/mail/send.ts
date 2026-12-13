@@ -1,4 +1,5 @@
 import { getLogger } from "@/lib/logger";
+import { consumeRateLimit, hashRateLimitId } from "@/lib/rate-limit";
 import { MailNotConfiguredError, sendMail } from "@/lib/mail/transport";
 import {
   outboundGuardTrippedEmail,
@@ -10,12 +11,36 @@ import {
 
 const log = getLogger("mail");
 
-export type MailSendResult = { sent: true } | { sent: false; reason: "not_configured" | "failed" };
+export type MailSendResult =
+  | { sent: true }
+  | { sent: false; reason: "not_configured" | "failed" | "throttled" };
+
+/**
+ * Teto técnico do envio transacional (Etapa 2.1): por destinatário e da
+ * plataforma inteira, por hora. Protege a reputação do remetente e a caixa
+ * de terceiros contra disparo em massa (cadastro, convite, reenvio).
+ * Estourado, não envia e devolve `throttled`; quem chama já trata `sent:false`.
+ */
+async function mailAllowed(to: string): Promise<boolean> {
+  const recipient = hashRateLimitId(to.trim().toLowerCase());
+  const perRecipient = await consumeRateLimit(`mail:${recipient}`, "mail.recipient");
+  if (!perRecipient.allowed) {
+    log.warn({ recipient }, "e-mail transacional retido: teto por destinatário");
+    return false;
+  }
+  const global = await consumeRateLimit("mail:global", "mail.global");
+  if (!global.allowed) {
+    log.error("e-mail transacional retido: teto global da plataforma");
+    return false;
+  }
+  return true;
+}
 
 async function trySend(
   to: string,
   tpl: { subject: string; text: string; html: string },
 ): Promise<MailSendResult> {
+  if (!(await mailAllowed(to))) return { sent: false, reason: "throttled" };
   try {
     await sendMail({ to, ...tpl });
     return { sent: true };

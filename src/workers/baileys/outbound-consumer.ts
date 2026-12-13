@@ -141,6 +141,9 @@ export function baileysOutboundProcessor(manager: BaileysManager) {
         onExpired: async () => {
           if (job.data.messageId) await markFailed(job.data.messageId, PROACTIVE_HOLD_EXPIRED_MESSAGE);
         },
+        onOrgSuspended: async () => {
+          if (job.data.messageId) await markFailed(job.data.messageId, "Empresa suspensa: mensagem não enviada.");
+        },
       },
       () =>
         withOutboundGuardScope(

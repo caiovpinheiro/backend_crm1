@@ -100,6 +100,16 @@ function mcpRateLimitRpm(): number {
   return Math.min(600, Math.max(10, Math.floor(n)));
 }
 
+/**
+ * Teto técnico vindo de env (Etapa 2.1): inteiro positivo ou o padrão.
+ * Lido no carregamento do módulo — mudar a env exige reiniciar o processo.
+ */
+export function envLimit(name: string, fallback: number): number {
+  const n = Number(process.env[name]);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  return Math.floor(n);
+}
+
 export const RATE_LIMIT_PROFILES = {
   /** Endpoints quentes do CRM (mensagens, search, kanban). Teto por rota = ORG_RATE_LIMIT_RPM. */
   "api.default": { points: getOrgRateLimitRpm(), durationSec: 60 },
@@ -141,6 +151,35 @@ export const RATE_LIMIT_PROFILES = {
   "auth.org-switch": { points: 10, durationSec: 60 },
   /** Convites: previne enumeration. 30 tentativas/hora/IP. */
   "auth.invite": { points: 30, durationSec: 3600 },
+  // ── Proteção operacional (Etapa 2.1). Tetos técnicos, não comerciais. ──
+  /** Cadastro público por IP por dia (`SIGNUP_MAX_PER_IP_PER_DAY`, padrão 5). */
+  "auth.signup.daily": { points: envLimit("SIGNUP_MAX_PER_IP_PER_DAY", 5), durationSec: 86_400 },
+  /** Cadastro público na plataforma inteira por hora (`SIGNUP_MAX_PER_HOUR`, padrão 30). */
+  "auth.signup.global": { points: envLimit("SIGNUP_MAX_PER_HOUR", 30), durationSec: 3600 },
+  /**
+   * Tentativas de código de verificação por e-mail (hash), em 30 min — o
+   * tempo de vida do código. Sem isso, 6 dígitos caem com IPs variados.
+   */
+  "auth.verify-code": { points: envLimit("VERIFY_CODE_MAX_ATTEMPTS", 10), durationSec: 1800 },
+  /** "Reenviar código" e "Esqueci a senha" por e-mail (hash), por hora. */
+  "auth.mail.email": { points: envLimit("AUTH_MAIL_MAX_PER_EMAIL_PER_HOUR", 5), durationSec: 3600 },
+  /** E-mail transacional por destinatário (hash), por hora. */
+  "mail.recipient": { points: envLimit("MAIL_MAX_PER_RECIPIENT_PER_HOUR", 10), durationSec: 3600 },
+  /** E-mail transacional da plataforma inteira, por hora (protege o remetente). */
+  "mail.global": { points: envLimit("MAIL_MAX_PER_HOUR", 2000), durationSec: 3600 },
+  /** Convites criados ou reenviados por empresa, por dia. */
+  "org.invites": { points: envLimit("INVITES_MAX_PER_ORG_PER_DAY", 100), durationSec: 86_400 },
+  // IA e transcrição com as CHAVES DA PLATAFORMA (não a do cliente).
+  /** Copiloto de automação: chamadas por empresa por minuto. */
+  "ai.copilot.rpm": { points: envLimit("PLATFORM_COPILOT_MAX_PER_MINUTE", 10), durationSec: 60 },
+  /** Copiloto de automação: tokens (entrada + saída) por empresa por dia. */
+  "ai.copilot.tokens": { points: envLimit("PLATFORM_COPILOT_DAILY_TOKENS", 3_000_000), durationSec: 86_400 },
+  /** Transcrição pela chave da plataforma (Groq): áudios por empresa por minuto. */
+  "ai.transcribe.rpm": { points: envLimit("PLATFORM_TRANSCRIBE_MAX_PER_MINUTE", 30), durationSec: 60 },
+  /** Transcrição pela chave da plataforma (Groq): áudios por empresa por dia. */
+  "ai.transcribe.daily": { points: envLimit("PLATFORM_TRANSCRIBE_DAILY_MAX", 3000), durationSec: 86_400 },
+  /** Relay SMTP compartilhado (env da plataforma): envios por empresa por hora. */
+  "smtp.relay.global": { points: envLimit("SMTP_RELAY_GLOBAL_MAX_PER_ORG_PER_HOUR", 300), durationSec: 3600 },
   /** Bulk-ops (import contatos, export). 5/min/org. */
   "api.bulk": { points: 5, durationSec: 60 },
 

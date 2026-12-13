@@ -9,6 +9,7 @@
  * do marcador "[Áudio]". Nenhum domínio de cliente.
  */
 
+import { reservePlatformAi } from "@/lib/platform/ai-budget";
 import { prismaBase } from "@/lib/prisma-base";
 import { fetchAuthorizedAudioBuffer } from "@/lib/fetch-authorized-audio";
 import { guessInputExt } from "@/lib/audio-convert";
@@ -226,6 +227,9 @@ export async function understandMedia(args: UnderstandArgs): Promise<{ text: str
           return { text: null, error: `transcrição pela chave do agente falhou: ${err instanceof Error ? err.message : String(err)}`, cached: false };
         }
       } else {
+        // Chave da plataforma: mesmo teto por empresa da rota de transcrição (Etapa 2.1).
+        const reserve = await reservePlatformAi(args.organizationId, "transcribe");
+        if (!reserve.ok) return { text: null, error: reserve.message, cached: false };
         const ext = guessInputExt(mime);
         const r = await transcribeWithGroq(media.buffer, ext === "bin" ? "ogg" : ext);
         if ("error" in r) return { text: null, error: `agente sem chave do modelo; ${r.error}`, cached: false };

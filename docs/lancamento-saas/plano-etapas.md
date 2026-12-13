@@ -12,17 +12,18 @@ Documento de continuidade entre sessões. Pagamentos estão fora do escopo.
 |---|---|---|
 | 0 | Fora do código (Meta, e-mail, DNS, env, jurídico) | Pendente. Responsável: operação |
 | 1 | Segurança e isolamento entre empresas | Implementada e aprovada |
-| 1.1 | Pendências de segurança da Etapa 1 | **Implementada, aguardando aprovação** |
-| 2 | Custo e abuso | Não iniciada. Depende das decisões abaixo |
+| 1.1 | Pendências de segurança da Etapa 1 | Implementada e aprovada (sem deploy). Pendências de isolamento **obrigatórias antes do lançamento** (ver Etapa 2.1) |
+| 2 | Custo e abuso | Reformulada: sem planos nem preços por enquanto. Virou a 2.1 |
+| 2.1 | Proteção operacional contra abuso | **Implementada, aguardando aprovação** |
 | 3 | Jornada sem intervenção | Não iniciada |
 | 4 | Neutralizar a operação interna | Não iniciada |
 | 5 | Ensaio de lançamento | Não iniciada |
 
-### Decisões pendentes do dono, antes da Etapa 2
+### Decisões pendentes do dono
 
-1. O WhatsApp por QR (Baileys) faz parte da oferta comercial ou fica desligado por padrão?
-2. Quais os limites do plano gratuito: usuários, canais, contatos, armazenamento e minutos de transcrição?
-3. O cadastro abre totalmente, ou durante o beta a empresa nasce pendente e depende de aprovação?
+1. O WhatsApp por QR (Baileys) faz parte da oferta comercial ou fica desligado por padrão? (Na 2.1 ganhou só teto técnico por empresa.)
+2. Planos e limites comerciais (usuários, canais, contatos, armazenamento, minutos de transcrição): adiados por decisão do dono.
+3. O cadastro abre totalmente, ou fica fechado durante o beta? A 2.1 deu o controle ao super-admin (`platform.signups.mode`); falta decidir o valor no lançamento.
 
 ---
 
@@ -135,7 +136,7 @@ O backend novo lê a coluna (login com troca de empresa, convites, redefinição
   - Junto rodam as suítes existentes `tenant-isolation.integration` e `cross-org.integration`.
 
 
-## Etapa 1.1 — Pendências de segurança (implementada, aguardando aprovação)
+## Etapa 1.1 — Pendências de segurança (implementada e aprovada, sem deploy)
 
 Mesma branch da Etapa 1. Nada foi aplicado em produção.
 
@@ -230,23 +231,115 @@ Nenhuma migration nova. A migration da Etapa 1 (`20261214120000_user_email_owner
 
 ---
 
-## Etapa 2 — Custo e abuso
+## Etapa 2 — Reformulada: Etapa 2.1, proteção operacional contra abuso
 
-- **Cadastro e e-mail:** captcha no cadastro; rate limit por e-mail e por empresa em convite, reenvio e verificação de código (tentativas por usuário).
-- **Copiloto de automação:**
-  - lista fixa de modelos;
-  - perfil `api.ai` aplicado;
-  - orçamento diário por empresa.
-- **Transcrição (Groq):** cache, limite de tamanho e cota por empresa.
-- **Relay SMTP:** desligar o fallback global para clientes.
-- **Plano e limites:**
-  - assinatura "free" criada no cadastro;
-  - tetos mínimos aplicados: usuários, canais, sessões Baileys, armazenamento e importações simultâneas;
-  - `recordUsage` com chamadores reais.
-- **Super-admin:** rota para ajustar plano e override de limites.
-- **Empresa suspensa:** bloqueio também na API por token, nos workers, nas campanhas e na IA.
-- **Controle do cadastro:** chave para desligar o cadastro; limpeza das empresas nunca verificadas, que liberam o slug; lista única de slugs reservados (`www`, `api`, `mcp`, `integrations`, `admin`, `status`, `connect`…).
-- **Pendências da Etapa 1:** verificação entre empresas de Instagram, Página e Baileys.
+Decisão do dono (aprovação da Etapa 1.1): **sem planos, produtos, preços, assinaturas ou limites comerciais por enquanto**. A Etapa 2 virou a 2.1: proteção técnica contra abuso. Todos os limites são técnicos, configuráveis por env ou pelo super-admin, e independentes de plano. Os padrões são folgados para não afetar as empresas que já operam. Os temas comerciais (assinatura "free", tetos por plano, `recordUsage` com chamadores, override de limites por plano) ficam para quando o dono decidir.
+
+## Etapa 2.1 — Proteção operacional contra abuso (implementada, aguardando aprovação)
+
+### Correções
+
+| Tema | Correção |
+|---|---|
+| Cadastro público | `POST /api/signup`, nesta ordem: cadastro fechado → 403 `SIGNUPS_CLOSED`; limite por IP (curto e diário); captcha (Cloudflare Turnstile, só quando configurado) → 400 `CAPTCHA_FAILED`; domínio de e-mail recusado → 400 `EMAIL_DOMAIN_BLOCKED`; teto global por hora → 429 `SIGNUPS_BUSY`. `GET /api/signup` diz ao frontend se o cadastro está aberto e se o captcha é exigido. Lista única de slugs reservados (`src/lib/platform/signup-policy.ts`: `www`, `api`, `app`, `admin`, `mcp`, `integrations`, `status`, `connect`, `auth`, `mail`, `bwipo`, `eduit`, `crm` e outros). |
+| Controle pelo super-admin | `GET/PUT /api/admin/platform/signups`: `mode` (`open`/`closed`) e `blockedEmailDomains` (domínio e subdomínios). Gravado em `system_settings`, vale na hora em todas as réplicas, auditado (`signups_policy_update`). Valor desconhecido no modo, ou erro ao ler o banco, = **fechado**. |
+| E-mails transacionais | Toda saída de e-mail da plataforma (`src/lib/mail/send.ts`) passa por limite por destinatário (hash do e-mail) e por teto global por hora; acima disso o envio é pulado com `reason: "throttled"`. Reenvio de confirmação e "esqueci a senha" têm limite próprio por e-mail (`auth.mail.email`), sem revelar se a conta existe. |
+| Código de confirmação | Tentativas por e-mail limitadas (`auth.verify-code`); acima do limite a confirmação é recusada até a janela passar. |
+| Convites | Teto diário de convites por empresa (`org.invites`), 429 nas rotas de convite e reenvio. Convites criados pelo super-admin não contam. |
+| IA da plataforma (copiloto) | Só modelos da lista (`DEFAULT_COPILOT_MODEL` + `COPILOT_ALLOWED_MODELS`); outro modelo pedido é ignorado. Mensagem truncada em 8.000 caracteres. Por empresa: requisições por minuto e orçamento diário de tokens (429 `AI_RATE_LIMITED` / `AI_DAILY_BUDGET`). Os tokens usados são descontados depois da resposta. |
+| Transcrição (Groq da plataforma) | `/api/transcribe`: cache por empresa + hash do áudio (7 dias, áudio repetido não gasta de novo), requisições por minuto e teto diário por empresa. O fallback de transcrição dos agentes de IA sem chave própria passa pela mesma cota. Agente com chave própria não é afetado. |
+| SMTP compartilhado | O relay global (env) deixou de valer para qualquer empresa. `platform.smtpRelay.globalMode`: `legacy` (padrão: só empresas criadas antes de `SMTP_RELAY_GLOBAL_CUTOFF`), `allowlist` (só as de `platform.smtpRelay.globalOrgIds`) ou `off`. Empresa com relay próprio não muda. Quem usa o relay global tem teto por hora por empresa (`SMTP_RELAY_GLOBAL_MAX_PER_ORG_PER_HOUR`). |
+| Empresa suspensa ou arquivada | Além de sessão, token de API, MCP, webchat e webhook por empresa (já existentes): `isOrgBlocked` (cache de 30 s, `invalidateOrgStatus` ao mudar o status) é conferido no webhook da Meta (evento marcado `org_suspended`, sem processar), automações, campanhas (refill, disparo e envio), leads, ETL, distribuição, fila de envio proativo e outbound do Baileys (mensagem marcada como falha "Empresa suspensa: mensagem não enviada."), `reserveOutbound` para remetente não humano, e sessões Baileys (não sobem no `startAll`, `connect` recusa, `renewAll` fecha a sessão sem mudar o status do canal). Falha ao ler o status = segue (não derruba operação por erro de banco). |
+| Cadastros não confirmados | `src/services/platform/unverified-signup-cleanup.ts`. Candidata: nasceu do cadastro público (`createdById` = o próprio admin, membro da empresa), mais velha que `UNVERIFIED_SIGNUP_CLEANUP_DAYS` (padrão 14, mínimo 3), onboarding não concluído, um único usuário com e-mail nunca confirmado e **nenhum** canal, contato, negócio, conversa, mensagem, empresa-cliente, produto, automação, token de API ou convite. Padrão = só relatório (log diário no worker `meta-webhook`, uma instância por dia). Apagar exige `UNVERIFIED_SIGNUP_CLEANUP_APPLY=1` ou `POST /api/admin/platform/unverified-signups {"apply": true}` (super-admin; `GET` é a prévia). Cada candidata é reconferida em transação com trava na linha; qualquer dado novo a mantém. Exclusão auditada com hash do e-mail, nunca o e-mail. Apagar a empresa libera slug e e-mail. |
+| Infraestrutura | Teto técnico de canais por empresa: `MAX_CHANNELS_PER_ORG` (100) e `MAX_BAILEYS_CHANNELS_PER_ORG` (20, cada um é um socket vivo no worker). Só barra canal **novo** (409 com mensagem clara); canais existentes seguem funcionando mesmo acima do teto. `0` desliga. Já existiam e foram mantidos: upload de 16 MB, uma importação ativa por empresa, ritmo de campanha, justiça entre empresas nas automações, guarda de sobrecarga e buckets de custo por usuário. |
+| Frontend | Cadastro mostra o widget do Turnstile quando `NEXT_PUBLIC_TURNSTILE_SITE_KEY` existe (token enviado como `captchaToken`, renovado a cada falha) e avisa "cadastros temporariamente fechados" quando o `GET /api/signup` diz fechado. Sem a chave, nada muda. |
+
+### Configuração (env do backend; todos opcionais, padrão entre parênteses)
+
+| Variável | Uso |
+|---|---|
+| `SIGNUPS_MODE` (`open`) | Modo do cadastro quando não há valor no `system_settings`. |
+| `SIGNUP_BLOCKED_EMAIL_DOMAINS` | Domínios recusados, separados por vírgula (somados aos do super-admin). |
+| `TURNSTILE_SECRET_KEY` | Liga o captcha no backend (fail-closed). Ligar junto com `NEXT_PUBLIC_TURNSTILE_SITE_KEY` no frontend. |
+| `SIGNUP_MAX_PER_IP_PER_DAY` (5), `SIGNUP_MAX_PER_HOUR` (30) | Cadastro por IP por dia e global por hora. |
+| `VERIFY_CODE_MAX_ATTEMPTS` (10 / 30 min) | Tentativas de código por e-mail. |
+| `AUTH_MAIL_MAX_PER_EMAIL_PER_HOUR` (5) | Reenvio de confirmação e redefinição de senha por e-mail. |
+| `MAIL_MAX_PER_RECIPIENT_PER_HOUR` (10), `MAIL_MAX_PER_HOUR` (2000) | E-mail transacional por destinatário e global. |
+| `INVITES_MAX_PER_ORG_PER_DAY` (100) | Convites por empresa por dia. |
+| `COPILOT_ALLOWED_MODELS` | Modelos extras aceitos pelo copiloto (vírgula). |
+| `PLATFORM_COPILOT_MAX_PER_MINUTE` (10), `PLATFORM_COPILOT_DAILY_TOKENS` (3.000.000) | Copiloto por empresa. |
+| `PLATFORM_TRANSCRIBE_MAX_PER_MINUTE` (30), `PLATFORM_TRANSCRIBE_DAILY_MAX` (3000) | Transcrição com a chave da plataforma por empresa. |
+| `SMTP_RELAY_GLOBAL_CUTOFF` (`2026-12-15T00:00:00Z`) | No modo `legacy`, empresas criadas antes desta data mantêm o relay global. **Ajustar para a data/hora do deploy.** |
+| `SMTP_RELAY_GLOBAL_MAX_PER_ORG_PER_HOUR` (300) | E-mails por hora por empresa no relay global. |
+| `ORG_STATUS_CACHE_MS` (30000) | Atraso máximo para a suspensão chegar aos workers. |
+| `UNVERIFIED_SIGNUP_CLEANUP_DAYS` (14), `UNVERIFIED_SIGNUP_CLEANUP_APPLY` (desligado), `UNVERIFIED_SIGNUP_CLEANUP_WORKER` (ligado; `0` desliga) | Limpeza de cadastros não confirmados. |
+| `MAX_CHANNELS_PER_ORG` (100), `MAX_BAILEYS_CHANNELS_PER_ORG` (20) | Teto técnico de canais novos. |
+
+Frontend: `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (opcional).
+
+Chaves do `system_settings` (super-admin; `PUT /api/settings/system` ou rota própria):
+
+- `platform.signups.mode`: `open` / `closed`;
+- `platform.signups.blockedEmailDomains`: lista separada por vírgula;
+- `platform.smtpRelay.globalMode`: `legacy` / `allowlist` / `off`;
+- `platform.smtpRelay.globalOrgIds`: ids de empresa separados por vírgula.
+
+Os limites usam o Redis (`rate-limiter-flexible`). Perfis de autenticação (`auth.*`) caem para limite em memória se o Redis falhar; os demais deixam passar (não derrubam operação).
+
+### Verificações para o operador (antes do deploy)
+
+1. **Relay SMTP global:** definir `SMTP_RELAY_GLOBAL_CUTOFF` com a data/hora do deploy, para que só empresas novas percam o relay global. Se alguma empresa atual não deve usá-lo, passar para `allowlist`.
+2. **Relatório da limpeza:** depois do deploy, ler o log `[unverified-signup-cleanup] relatório diário` ou chamar `GET /api/admin/platform/unverified-signups`. Só ligar `UNVERIFIED_SIGNUP_CLEANUP_APPLY=1` depois de conferir a lista.
+3. **Empresas acima do teto de canais** (só informativo; elas não perdem nada, só não criam canal novo):
+
+```sql
+SELECT "organizationId", count(*) AS canais,
+       count(*) FILTER (WHERE provider = 'BAILEYS_MD') AS baileys
+  FROM channels GROUP BY 1
+ HAVING count(*) >= 100 OR count(*) FILTER (WHERE provider = 'BAILEYS_MD') >= 20;
+```
+
+4. **Captcha:** ligar `TURNSTILE_SECRET_KEY` (backend) e `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (frontend) **juntos**. Só o segredo no backend recusa todo cadastro.
+5. **Copiloto:** se alguma empresa usa outro modelo além do padrão, incluí-lo em `COPILOT_ALLOWED_MODELS`.
+
+### Migrations da Etapa 2.1
+
+Nenhuma. Os ajustes usam a tabela `system_settings`, que já existe.
+
+### Testes da Etapa 2.1
+
+- **Unitários novos:**
+  - `src/lib/platform/__tests__/signup-protection.test.ts` (modo, domínios, captcha, slugs, limites de e-mail e de código);
+  - `src/lib/platform/__tests__/ai-budget.test.ts`;
+  - `src/lib/platform/__tests__/org-status.test.ts`;
+  - `src/services/__tests__/smtp-relay-global-guard.test.ts`;
+  - `channels-phone-number-isolation.test.ts` ampliado com o teto de canais;
+  - frontend: `src/components/auth/__tests__/turnstile-widget.test.tsx`.
+- **Integração com Postgres real:** `src/services/__tests__/unverified-signup-cleanup.integration.test.ts` (só a empresa "lixo" é apagada; ficam a com e-mail confirmado, com dado, recente, criada pelo super-admin e com onboarding concluído).
+- **Suíte completa:** ver relatório da etapa.
+
+### Riscos residuais da Etapa 2.1
+
+- **Suspensão não é instantânea:** até `ORG_STATUS_CACHE_MS` (30 s) por processo.
+- **Sweepers e crons** ainda podem gravar dados de CRM de empresa suspensa (por exemplo, snapshots e retenção). Nenhuma mensagem automática sai.
+- **Trabalho pulado não é retomado sozinho:** disparos de campanha e operações em lote pulados durante a suspensão precisam ser reiniciados pela empresa (os destinatários de campanha ficam `PENDING`).
+- **Limites por IP** dependem do IP real no proxy (`x-forwarded-for` confiável).
+- **Teto de canais** não cobre armazenamento nem número de contatos: sem limite técnico por empresa ainda (seriam limites de plano).
+- **`recordUsage`** segue sem chamadores (era item comercial).
+
+### Pendências de isolamento da Etapa 1.1 — OBRIGATÓRIAS antes do lançamento
+
+Continuam abertas e **bloqueiam o lançamento** (Etapa 5) mesmo sem fazer parte da 2.1:
+
+1. Rodar as verificações do operador da Etapa 1.1 e o diagnóstico do B1 em produção (só leitura) e resolver duplicidades.
+2. Depois do diagnóstico, criar índice único no banco para `phoneNumberId` da Meta, Instagram e Página (hoje a regra fica só na aplicação).
+3. Decidir o número do Baileys em mais de uma empresa (hoje só alerta).
+4. Ligar `TENANT_LOOKUP_STRICT` (depende da Etapa 0).
+5. Revisar os modelos fora do `SCOPED_MODELS` por defesa em profundidade e o `connect` de FK sem validação de empresa.
+6. Conferir `stageId`/`pipelineId` dos grants de papel contra a empresa (`roles.ts`).
+7. Gravar a empresa no buffer de status de campanha (`flushRecipients`).
+
+---
 
 ## Etapa 3 — Jornada sem intervenção
 

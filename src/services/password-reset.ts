@@ -9,6 +9,7 @@ import { generateUrlToken, hashSecret } from "@/lib/auth/token-hash";
 import { sendPasswordResetEmail } from "@/lib/mail/send";
 import { prismaBase } from "@/lib/prisma-base";
 import { buildTenantUrl } from "@/lib/tenant-url";
+import { authMailAllowed } from "@/services/email-verification";
 
 const TTL_MS = 30 * 60 * 1000;
 const GENERIC_OK = { ok: true as const };
@@ -23,6 +24,8 @@ export async function requestPasswordReset(input: {
 }): Promise<{ ok: true }> {
   const email = input.email.trim().toLowerCase();
   if (!email.includes("@") || email.length > 320) return GENERIC_OK;
+  // Teto por e-mail (Etapa 2.1), além do teto por IP da rota.
+  if (!(await authMailAllowed(email))) return GENERIC_OK;
 
   const users = await prismaBase.user.findMany({
     where: {

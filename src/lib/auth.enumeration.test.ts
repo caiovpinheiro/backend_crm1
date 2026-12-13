@@ -121,11 +121,13 @@ vi.mock("@/lib/rate-limit", () => ({
   getClientIp: () => "198.51.100.7",
   withRateLimit: mocks.withRateLimit,
   consumeRateLimit: mocks.consumeRateLimit,
+  hashRateLimitId: (v: string) => `h:${v}`,
 }));
 vi.mock("./rate-limit", () => ({
   getClientIp: () => "198.51.100.7",
   withRateLimit: mocks.withRateLimit,
   consumeRateLimit: mocks.consumeRateLimit,
+  hashRateLimitId: (v: string) => `h:${v}`,
 }));
 vi.mock("@/lib/mail/send", () => ({ sendVerifyEmail: mocks.sendVerifyEmail }));
 // Captura a tarefa: "segundo plano" só roda quando o teste mandar.

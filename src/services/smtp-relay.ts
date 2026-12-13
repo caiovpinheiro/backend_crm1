@@ -2,6 +2,7 @@ import { cache } from "@/lib/cache";
 import { decryptSecret, encryptSecret } from "@/lib/crypto/secrets";
 import { getLogger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
+import { prismaBase } from "@/lib/prisma-base";
 import { getOrgIdOrNull, getOrgIdOrThrow } from "@/lib/request-context";
 import { runtimeEnv } from "@/lib/runtime-env";
 
@@ -126,13 +127,95 @@ async function resolveDbRelay(orgId: string): Promise<DbRelayResolution> {
  * scoped (que throwaria fora de RequestContext).
  */
 export async function getSmtpRelayConfig(): Promise<SmtpRelayConfig | null> {
+  return (await resolveSmtpRelay())?.config ?? null;
+}
+
+/**
+ * Igual a `getSmtpRelayConfig`, dizendo de onde veio: `org` (relay da própria
+ * empresa) ou `global` (relay compartilhado da plataforma, env).
+ */
+export async function resolveSmtpRelay(): Promise<{ config: SmtpRelayConfig; source: "org" | "global" } | null> {
   const orgId = getOrgIdOrNull();
   if (orgId) {
     const db = await resolveDbRelay(orgId);
-    if (db.kind === "config") return db.config;
+    if (db.kind === "config") return { config: db.config, source: "org" };
     if (db.kind === "disabled") return null;
+    // Relay compartilhado só para empresa autorizada (Etapa 2.1).
+    if (!(await globalRelayAllowedForOrg(orgId))) return null;
   }
-  return getSmtpRelayConfigFromEnv();
+  const env = getSmtpRelayConfigFromEnv();
+  return env ? { config: env, source: "global" } : null;
+}
+
+// ── Relay compartilhado: quem pode usar (Etapa 2.1) ──────────
+
+export const GLOBAL_RELAY_MODE_KEY = "platform.smtpRelay.globalMode";
+export const GLOBAL_RELAY_ORG_IDS_KEY = "platform.smtpRelay.globalOrgIds";
+/**
+ * Empresas criadas antes desta data mantêm o relay compartilhado no modo
+ * `legacy` (padrão): preserva quem já usa. Empresa nova (cadastro público)
+ * só usa se o super-admin a puser na lista. `SMTP_RELAY_GLOBAL_CUTOFF` muda a data.
+ */
+const DEFAULT_GLOBAL_RELAY_CUTOFF = "2026-12-15T00:00:00Z";
+
+type GlobalRelayMode = "legacy" | "allowlist" | "off";
+
+const ORG_CREATED_TTL_MS = 5 * 60_000;
+const orgCreatedCache = new Map<string, { at: number; createdAt: Date | null }>();
+
+async function readSystemSetting(key: string): Promise<string | null> {
+  try {
+    const row = await prismaBase.systemSetting.findUnique({ where: { key }, select: { value: true } });
+    return row?.value ?? null;
+  } catch (err) {
+    log.warn({ err, key }, "falha ao ler chave do relay compartilhado");
+    return null;
+  }
+}
+
+function globalRelayCutoff(): Date {
+  const raw = process.env.SMTP_RELAY_GLOBAL_CUTOFF?.trim() || DEFAULT_GLOBAL_RELAY_CUTOFF;
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? new Date(DEFAULT_GLOBAL_RELAY_CUTOFF) : d;
+}
+
+async function orgCreatedAt(orgId: string): Promise<Date | null> {
+  const hit = orgCreatedCache.get(orgId);
+  if (hit && Date.now() - hit.at < ORG_CREATED_TTL_MS) return hit.createdAt;
+  const row = await prismaBase.organization.findUnique({ where: { id: orgId }, select: { createdAt: true } });
+  const createdAt = row?.createdAt ?? null;
+  orgCreatedCache.set(orgId, { at: Date.now(), createdAt });
+  return createdAt;
+}
+
+/**
+ * Modo (`platform.smtpRelay.globalMode`):
+ *   - `legacy` (padrão): lista do super-admin + empresas anteriores ao corte;
+ *   - `allowlist`: só a lista (`platform.smtpRelay.globalOrgIds`, ids por vírgula);
+ *   - `off`: ninguém.
+ */
+export async function globalRelayAllowedForOrg(orgId: string): Promise<boolean> {
+  const modeRaw = ((await readSystemSetting(GLOBAL_RELAY_MODE_KEY)) ?? "legacy").trim().toLowerCase();
+  const mode: GlobalRelayMode = modeRaw === "allowlist" || modeRaw === "off" ? modeRaw : "legacy";
+  if (mode === "off") return false;
+  const list = ((await readSystemSetting(GLOBAL_RELAY_ORG_IDS_KEY)) ?? "")
+    .split(/[\s,;]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  if (list.includes(orgId)) return true;
+  if (mode === "allowlist") return false;
+  try {
+    const createdAt = await orgCreatedAt(orgId);
+    return createdAt !== null && createdAt < globalRelayCutoff();
+  } catch (err) {
+    log.warn({ err, orgId }, "falha ao ler a empresa — relay compartilhado negado");
+    return false;
+  }
+}
+
+/** Só testes. */
+export function resetGlobalRelayCacheForTests(): void {
+  orgCreatedCache.clear();
 }
 
 async function invalidateRelayCache(orgId: string): Promise<void> {

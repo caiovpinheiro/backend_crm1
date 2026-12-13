@@ -1,7 +1,21 @@
 import { NextResponse } from "next/server";
 
-import { getClientIp, withRateLimit } from "@/lib/rate-limit";
+import { getLogger } from "@/lib/logger";
+import {
+  SIGNUP_BUSY_MSG,
+  SIGNUP_CAPTCHA_MSG,
+  SIGNUP_EMAIL_DOMAIN_MSG,
+  SIGNUPS_CLOSED_MSG,
+  getBlockedEmailDomains,
+  getSignupsMode,
+  isCaptchaEnabled,
+  isEmailDomainBlocked,
+  verifyCaptcha,
+} from "@/lib/platform/signup-policy";
+import { consumeRateLimit, getClientIp, withRateLimit } from "@/lib/rate-limit";
 import { signupOrganizationWithAdmin } from "@/services/onboarding";
+
+const log = getLogger("api/signup");
 
 /**
  * Signup publico self-service: cria Organization + User(ADMIN) em uma
@@ -32,6 +46,11 @@ const GENERIC_CONFLICT_MSG =
 export async function POST(request: Request) {
   const ip = getClientIp(request);
 
+  // Chave do super-admin (Etapa 2.1). Antes de qualquer outro custo.
+  if ((await getSignupsMode()) !== "open") {
+    return NextResponse.json({ message: SIGNUPS_CLOSED_MSG, code: "SIGNUPS_CLOSED" }, { status: 403 });
+  }
+
   const rl = await withRateLimit({
     route: "auth.signup",
     profile: "auth.public",
@@ -39,6 +58,14 @@ export async function POST(request: Request) {
     id: ip,
   });
   if (!rl.ok) return rl.response;
+  // Segunda janela por IP: no máximo N empresas por dia do mesmo endereço.
+  const daily = await withRateLimit({
+    route: "auth.signup",
+    profile: "auth.signup.daily",
+    scope: "ip",
+    id: ip,
+  });
+  if (!daily.ok) return daily.response;
 
   let body: unknown;
   try {
@@ -53,6 +80,29 @@ export async function POST(request: Request) {
 
   const adminEmail = String(b.adminEmail ?? "").trim().toLowerCase();
   const slug = String(b.slug ?? "").trim().toLowerCase();
+
+  if (!(await verifyCaptcha(typeof b.captchaToken === "string" ? b.captchaToken : null, ip))) {
+    return NextResponse.json(
+      { message: SIGNUP_CAPTCHA_MSG, code: "CAPTCHA_FAILED" },
+      { status: 400, headers: rl.headers },
+    );
+  }
+  if (isEmailDomainBlocked(adminEmail, await getBlockedEmailDomains())) {
+    return NextResponse.json(
+      { message: SIGNUP_EMAIL_DOMAIN_MSG, code: "EMAIL_DOMAIN_BLOCKED" },
+      { status: 400, headers: rl.headers },
+    );
+  }
+  // Teto da plataforma inteira por hora: segura criação em massa vinda de
+  // muitos IPs. Conta só pedido que passou no captcha e nas validações acima.
+  const global = await consumeRateLimit("global:auth.signup", "auth.signup.global");
+  if (!global.allowed) {
+    log.error("cadastro público: teto global por hora atingido");
+    return NextResponse.json(
+      { message: SIGNUP_BUSY_MSG, code: "SIGNUPS_BUSY" },
+      { status: 429, headers: { ...rl.headers, "Retry-After": String(global.retryAfterSec) } },
+    );
+  }
 
   try {
     const result = await signupOrganizationWithAdmin({
@@ -74,4 +124,16 @@ export async function POST(request: Request) {
       { status: 400, headers: rl.headers },
     );
   }
+}
+
+/**
+ * Estado do cadastro para a tela pública (Etapa 2.1): aberto ou fechado e se
+ * o captcha é exigido. Sem dados internos.
+ */
+export async function GET() {
+  const mode = await getSignupsMode();
+  return NextResponse.json(
+    { open: mode === "open", captchaRequired: isCaptchaEnabled() },
+    { headers: { "Cache-Control": "no-store" } },
+  );
 }

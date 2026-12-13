@@ -1,5 +1,6 @@
 import { Worker, type Job } from "bullmq";
 
+import { guardOrgJob } from "@/lib/platform/org-status";
 import { getLogger } from "@/lib/logger";
 import { prismaBase } from "@/lib/prisma-base";
 import {
@@ -217,7 +218,8 @@ export function startLeadsWorker() {
 
   const worker = new Worker<LeadsBulkPayload>(
     LEADS_BULK_QUEUE_NAME,
-    router,
+    // Empresa suspensa (Etapa 2.1): job descartado.
+    guardOrgJob(LEADS_BULK_QUEUE_NAME, router),
     { connection, concurrency },
   );
 

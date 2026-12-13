@@ -1,5 +1,6 @@
 import { Worker, type Job } from "bullmq";
 
+import { isOrgBlocked } from "@/lib/platform/org-status";
 import { getLogger } from "@/lib/logger";
 import { prismaBase } from "@/lib/prisma-base";
 import {
@@ -84,6 +85,13 @@ async function processAutomationJob(job: Job<AutomationJobPayload>): Promise<voi
     if (!automation) {
       jobCtx.warn("Automação não encontrada — descartando job");
       // Não re-throw: retries não vão recuperar um ID inexistente.
+      await releaseFairSlot(true);
+      return;
+    }
+
+    // Empresa suspensa (Etapa 2.1): não roda, não tenta de novo.
+    if (await isOrgBlocked(automation.organizationId)) {
+      jobCtx.warn({ organizationId: automation.organizationId }, "empresa suspensa — job de automação descartado");
       await releaseFairSlot(true);
       return;
     }

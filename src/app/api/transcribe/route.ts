@@ -14,6 +14,11 @@ import {
   MediaTooLargeError,
 } from "@/lib/fetch-authorized-audio";
 import { getLogger } from "@/lib/logger";
+import {
+  getCachedTranscript,
+  reservePlatformAi,
+  setCachedTranscript,
+} from "@/lib/platform/ai-budget";
 
 const log = getLogger("api/transcribe");
 
@@ -75,6 +80,19 @@ export async function POST(request: Request) {
       );
     }
 
+    // Mesmo áudio já transcrito nesta empresa: sem nova chamada paga.
+    const cachedText = await getCachedTranscript(orgId, resolved.buffer);
+    if (cachedText !== null) return NextResponse.json({ transcript: cachedText });
+
+    // Chave da plataforma (Groq): ritmo e teto diário por empresa (Etapa 2.1).
+    const reserve = await reservePlatformAi(orgId, "transcribe");
+    if (!reserve.ok) {
+      return NextResponse.json(
+        { error: reserve.message, code: reserve.reason === "rate" ? "AI_RATE_LIMITED" : "AI_DAILY_BUDGET" },
+        { status: 429, headers: { "Retry-After": String(reserve.retryAfterSec) } },
+      );
+    }
+
     const ext = resolved.filename.includes(".")
       ? resolved.filename.split(".").pop()!
       : "ogg";
@@ -117,6 +135,7 @@ export async function POST(request: Request) {
 
     const data = (await groqRes.json()) as { text?: string };
     const transcript = (data.text ?? "").trim();
+    await setCachedTranscript(orgId, resolved.buffer, transcript);
 
     return NextResponse.json({ transcript });
   });

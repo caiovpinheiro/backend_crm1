@@ -17,6 +17,7 @@ import { invalidateCorsTenantOrigin } from "@/lib/cache/keys";
 import { generateUrlToken, hashSecret } from "@/lib/auth/token-hash";
 import { sendInviteEmail, sendWelcomeEmail } from "@/lib/mail/send";
 import { prismaBase } from "@/lib/prisma-base";
+import { consumeRateLimit } from "@/lib/rate-limit";
 import { nextUserNumber } from "@/lib/public-id";
 import { logAudit } from "@/lib/audit/log";
 import { buildTenantUrl } from "@/lib/tenant-url";
@@ -121,6 +122,9 @@ async function revokeOpenInvitesForEmail(params: {
   });
 }
 
+export const INVITE_QUOTA_EXCEEDED =
+  "Limite diário de convites desta empresa atingido. Tente novamente amanhã.";
+
 export async function issueOrganizationInvite(params: {
   organizationId: string;
   email: string;
@@ -129,6 +133,8 @@ export async function issueOrganizationInvite(params: {
   inviteeName?: string | null;
   pendingRoleId?: string | null;
   pendingCrmActions?: PendingCrmActions | null;
+  /** Super-admin criando a empresa pelo painel: fora do teto diário da empresa. */
+  skipOrgQuota?: boolean;
 }): Promise<{
   id: string;
   email: string;
@@ -139,6 +145,13 @@ export async function issueOrganizationInvite(params: {
   const email = params.email.trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
     throw new Error("Email inválido.");
+  }
+  // Teto técnico (Etapa 2.1): convites criados ou reenviados por empresa, por
+  // dia (`INVITES_MAX_PER_ORG_PER_DAY`). Barra o uso do convite como disparador
+  // de e-mail em massa a partir de uma empresa recém-criada.
+  if (!params.skipOrgQuota) {
+    const quota = await consumeRateLimit(`org:${params.organizationId}:invites`, "org.invites");
+    if (!quota.allowed) throw new Error(INVITE_QUOTA_EXCEEDED);
   }
 
   const existingUser = await prismaBase.user.findFirst({

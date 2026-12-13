@@ -37,6 +37,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 
+import { isOrgBlocked } from "@/lib/platform/org-status";
 import { circuitIsOpen, getCacheClient, noteFailure, noteSuccess } from "@/lib/cache/redis-client";
 import { getLogger } from "@/lib/logger";
 import { prismaBase } from "@/lib/prisma-base";
@@ -160,7 +161,15 @@ export function isOutboundGuardDisabledByEnv(env: NodeJS.ProcessEnv = process.en
 
 // ───────────────────────── erro de bloqueio ─────────────────────────
 
-export type OutboundGuardReason = "duplicate" | "duplicate_unconfirmed" | "conversation_cap" | "proactive_cap";
+export type OutboundGuardReason =
+  | "duplicate"
+  | "duplicate_unconfirmed"
+  | "conversation_cap"
+  | "proactive_cap"
+  /** Empresa suspensa ou arquivada (Etapa 2.1). */
+  | "org_suspended";
+
+export const ORG_SUSPENDED_BLOCK_MESSAGE = "Empresa suspensa: envio automático não executado.";
 export type OutboundPoint = "meta" | "baileys" | "messenger" | "webchat" | "email";
 
 /**
@@ -642,6 +651,19 @@ export async function reserveOutbound(input: {
   /** Org conhecida pelo chamador (vence escopo e contexto). */
   organizationId?: string | null;
 }): Promise<OutboundReservation> {
+  // Empresa suspensa (Etapa 2.1): nenhum envio automático (IA, automação,
+  // campanha, régua) sai, com ou sem a trava ligada. Humano não chega aqui
+  // com a empresa suspensa: a sessão cai no próximo refresh.
+  if (resolveOutboundSender() !== "human") {
+    const statusOrgId =
+      input.organizationId ??
+      outboundGuardScope()?.organizationId ??
+      currentProactiveSendScope()?.organizationId ??
+      getOrgIdOrNull();
+    if (statusOrgId && (await isOrgBlocked(statusOrgId))) {
+      throw new OutboundGuardBlockedError("org_suspended", resolveOutboundOrigin(), ORG_SUSPENDED_BLOCK_MESSAGE);
+    }
+  }
   if (!input.fingerprint) return NOOP_RESERVATION;
   if (isOutboundGuardDisabledByEnv()) return NOOP_RESERVATION;
   try {
