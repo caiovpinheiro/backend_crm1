@@ -1,14 +1,17 @@
 import type { ChannelProvider, ChannelType } from "@prisma/client";
 import { NextResponse } from "next/server";
 
-import { requireAuth, withOrgContext } from "@/lib/auth-helpers";
+import { requireAdmin, withOrgContext } from "@/lib/auth-helpers";
 import { createChannel } from "@/services/channels";
 
 const TYPES = new Set<string>(["WHATSAPP", "INSTAGRAM", "FACEBOOK", "EMAIL", "WEBCHAT"]);
 const PROVIDERS = new Set<string>(["META_CLOUD_API", "BAILEYS_MD", "WEBCHAT"]);
 
 export async function POST(request: Request) {
-  const r = await requireAuth();
+  // Configuração da organização: só ADMIN (mesmo gate de /api/invites e
+  // /api/users). Antes bastava estar logado — um MEMBER renomeava a org,
+  // criava canal e convidava MANAGER (Etapa 1, bloqueador B2).
+  const r = await requireAdmin();
   if (!r.ok) return r.response;
   if (!r.session.user.organizationId) {
     return NextResponse.json({ message: "Sem organização." }, { status: 400 });

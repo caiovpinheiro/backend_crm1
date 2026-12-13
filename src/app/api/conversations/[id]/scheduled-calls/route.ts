@@ -4,6 +4,7 @@ import { withOrgContext } from "@/lib/auth-helpers";
 import { requireConversationAccess } from "@/lib/conversation-access";
 import { prisma } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
+import { userBelongsToCurrentOrg } from "@/lib/tenant-refs";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -65,9 +66,9 @@ export async function POST(req: Request, ctx: Ctx) {
     const sourceMetaCallId =
       typeof body.sourceMetaCallId === "string" ? body.sourceMetaCallId.trim() || null : null;
 
-    if (assigneeUserId) {
-      const u = await prisma.user.findUnique({ where: { id: assigneeUserId }, select: { id: true } });
-      if (!u) return NextResponse.json({ message: "Agente não encontrado." }, { status: 400 });
+    // Etapa 1 / B6: `User` é global — o agente precisa ser da org atual.
+    if (assigneeUserId && !(await userBelongsToCurrentOrg(assigneeUserId))) {
+      return NextResponse.json({ message: "Agente não encontrado." }, { status: 400 });
     }
 
     const conv = await prisma.conversation.findUnique({

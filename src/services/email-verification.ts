@@ -167,7 +167,8 @@ export async function confirmEmailVerification(input: {
     });
     await tx.user.update({
       where: { id: user.id },
-      data: { emailVerifiedAt: new Date() },
+      // O código chegou na caixa do titular: login liberado E posse comprovada.
+      data: { emailVerifiedAt: new Date(), emailOwnershipVerifiedAt: new Date() },
     });
   });
   // Tentativas de login antes de confirmar contam como falha (resposta

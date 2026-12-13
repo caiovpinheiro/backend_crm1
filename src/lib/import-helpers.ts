@@ -8,6 +8,7 @@ import {
 } from "@/lib/import-file-guard";
 import { prisma } from "@/lib/prisma";
 import { getOrgIdOrThrow } from "@/lib/request-context";
+import { userBelongsToCurrentOrg } from "@/lib/tenant-refs";
 
 /**
  * Lookups case-insensitive por e-mail/nome que USAM os índices funcionais
@@ -36,15 +37,34 @@ export async function findContactIdByEmailCI(email: string): Promise<string | nu
   return rows[0]?.id ?? null;
 }
 
+/**
+ * Usuário da ORG ATUAL pelo e-mail. Etapa 1 / B6: antes não filtrava a org
+ * (`users` não passa pela extension e aqui é SQL cru) — `owner_email` de uma
+ * planilha apontava o responsável para a conta de outra empresa, e o
+ * negócio passava a exibir nome/e-mail/foto dessa pessoa.
+ */
 export async function findUserIdByEmailCI(email: string): Promise<string | null> {
   const trimmed = email.trim();
   if (!trimmed) return null;
+  const orgId = getOrgIdOrThrow();
   const rows = await prisma.$queryRaw<{ id: string }[]>`
     SELECT id FROM users
-    WHERE lower(email) = lower(${trimmed})
+    WHERE "organizationId" = ${orgId} AND lower(email) = lower(${trimmed})
     LIMIT 1
   `;
   return rows[0]?.id ?? null;
+}
+
+/**
+ * `owner_id` / `assigned_to_id` vindos crus da planilha: só valem se o
+ * usuário for da org atual (Etapa 1 / B6). Id de outra org (ou inexistente)
+ * vira "sem responsável" — o import segue, como já acontecia com e-mail que
+ * não casa.
+ */
+export async function resolveUserIdInOrg(id: string | null | undefined): Promise<string | undefined> {
+  const trimmed = id?.trim();
+  if (!trimmed) return undefined;
+  return (await userBelongsToCurrentOrg(trimmed)) ? trimmed : undefined;
 }
 
 /**

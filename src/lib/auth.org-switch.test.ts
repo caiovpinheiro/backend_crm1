@@ -97,6 +97,7 @@ const USER_A: Row = {
   isSuperAdmin: false,
   organizationId: "orgA",
   sessionVersion: 2,
+  emailOwnershipVerifiedAt: new Date("2026-01-01T00:00:00Z"),
   organization: { status: "ACTIVE", slug: "acme" },
 };
 /** Conta REAL do mesmo e-mail na org B (registro independente). */

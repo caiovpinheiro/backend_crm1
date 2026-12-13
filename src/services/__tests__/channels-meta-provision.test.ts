@@ -6,19 +6,34 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { createChannel, updateChannel, getChannelById, findMetaCloudChannelByPhoneNumberId } =
-  vi.hoisted(() => ({
+const {
+  createChannel,
+  updateChannel,
+  getChannelById,
+  findMetaCloudChannelByPhoneNumberId,
+  assertMetaPhoneNumberIdAvailable,
+  ChannelIdentityConflictError,
+} = vi.hoisted(() => {
+  class ChannelIdentityConflictError extends Error {
+    readonly status = 409;
+  }
+  return {
     createChannel: vi.fn(),
     updateChannel: vi.fn(),
     getChannelById: vi.fn(),
     findMetaCloudChannelByPhoneNumberId: vi.fn(),
-  }));
+    assertMetaPhoneNumberIdAvailable: vi.fn(),
+    ChannelIdentityConflictError,
+  };
+});
 
 vi.mock("@/services/channels", () => ({
   createChannel,
   updateChannel,
   getChannelById,
   findMetaCloudChannelByPhoneNumberId,
+  assertMetaPhoneNumberIdAvailable,
+  ChannelIdentityConflictError,
 }));
 
 type FetchResp = { ok: boolean; json: () => Promise<unknown> };
@@ -29,6 +44,10 @@ function routeFetch(map: Record<string, FetchResp>) {
     const url = String(input);
     for (const [needle, resp] of Object.entries(map)) {
       if (url.includes(needle)) return resp as unknown as Response;
+    }
+    // Padrão: a WABA autorizada contém o número dos testes (pn-1).
+    if (url.includes("/phone_numbers")) {
+      return { ok: true, json: async () => ({ data: [{ id: "pn-1" }] }) } as unknown as Response;
     }
     return { ok: true, json: async () => ({}) } as unknown as Response;
   });
@@ -50,6 +69,8 @@ describe("provisionMetaCloudChannel", () => {
     getChannelById.mockReset();
     findMetaCloudChannelByPhoneNumberId.mockReset();
     findMetaCloudChannelByPhoneNumberId.mockResolvedValue(null);
+    assertMetaPhoneNumberIdAvailable.mockReset();
+    assertMetaPhoneNumberIdAvailable.mockResolvedValue(undefined);
     createChannel.mockResolvedValue({ id: "ch-1", provider: "META_CLOUD_API" });
     updateChannel.mockResolvedValue({
       id: "ch-1",
@@ -235,5 +256,97 @@ describe("provisionMetaCloudChannel", () => {
         wabaId: "waba",
       }),
     ).rejects.toBeInstanceOf(MetaProvisionError);
+  });
+});
+
+describe("provisionMetaCloudChannel — isolamento do número (Etapa 1 / B1)", () => {
+  beforeEach(() => {
+    createChannel.mockReset();
+    updateChannel.mockReset();
+    getChannelById.mockReset();
+    findMetaCloudChannelByPhoneNumberId.mockReset();
+    findMetaCloudChannelByPhoneNumberId.mockResolvedValue(null);
+    assertMetaPhoneNumberIdAvailable.mockReset();
+    assertMetaPhoneNumberIdAvailable.mockResolvedValue(undefined);
+    createChannel.mockResolvedValue({ id: "ch-1", provider: "META_CLOUD_API" });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("recusa número que não está na WABA autorizada (id trocado no navegador)", async () => {
+    const fetchMock = routeFetch({
+      "/phone_numbers": ok({ data: [{ id: "pn-do-atacante" }] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { provisionMetaCloudChannel, MetaProvisionError } = await import(
+      "@/services/channels-meta-provision"
+    );
+    const err = await provisionMetaCloudChannel({
+      accessToken: "tok-atacante",
+      phoneNumberId: "pn-da-vitima",
+      wabaId: "waba-atacante",
+    }).catch((e) => e);
+    expect(err).toBeInstanceOf(MetaProvisionError);
+    expect(err.status).toBe(400);
+    expect(createChannel).not.toHaveBeenCalled();
+    // Nenhum efeito na Meta antes da recusa.
+    const urls = fetchMock.mock.calls.map((c) => String(c[0]));
+    expect(urls.some((u) => u.includes("/subscribed_apps"))).toBe(false);
+    expect(urls.some((u) => u.includes("/register"))).toBe(false);
+  });
+
+  it("falha fechado quando o token não enxerga a WABA", async () => {
+    vi.stubGlobal("fetch", routeFetch({ "/phone_numbers": fail() }));
+    const { provisionMetaCloudChannel, MetaProvisionError } = await import(
+      "@/services/channels-meta-provision"
+    );
+    const err = await provisionMetaCloudChannel({
+      accessToken: "tok",
+      phoneNumberId: "pn-1",
+      wabaId: "waba-alheia",
+    }).catch((e) => e);
+    expect(err).toBeInstanceOf(MetaProvisionError);
+    expect(createChannel).not.toHaveBeenCalled();
+  });
+
+  it("segue a paginação da Graph até achar o número", async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: unknown) => {
+        const url = String(input);
+        if (url.includes("/phone_numbers") || url.includes("page=2")) {
+          calls++;
+          return (calls === 1
+            ? ok({ data: [{ id: "outro" }], paging: { next: "https://graph.facebook.com/v21.0/next?page=2" } })
+            : ok({ data: [{ id: "pn-1" }] })) as unknown as Response;
+        }
+        return ok() as unknown as Response;
+      }),
+    );
+    const { provisionMetaCloudChannel } = await import("@/services/channels-meta-provision");
+    const res = await provisionMetaCloudChannel({ accessToken: "tok", phoneNumberId: "pn-1", wabaId: "w" });
+    expect(res.created).toBe(true);
+    expect(calls).toBe(2);
+  });
+
+  it("número já usado por outra organização → 409, sem efeito na Meta", async () => {
+    assertMetaPhoneNumberIdAvailable.mockRejectedValue(new ChannelIdentityConflictError("em uso"));
+    const fetchMock = routeFetch({});
+    vi.stubGlobal("fetch", fetchMock);
+    const { provisionMetaCloudChannel, MetaProvisionError } = await import(
+      "@/services/channels-meta-provision"
+    );
+    const err = await provisionMetaCloudChannel({
+      accessToken: "tok",
+      phoneNumberId: "pn-1",
+      wabaId: "waba-1",
+    }).catch((e) => e);
+    expect(err).toBeInstanceOf(MetaProvisionError);
+    expect(err.status).toBe(409);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(createChannel).not.toHaveBeenCalled();
   });
 });

@@ -166,6 +166,15 @@ export async function PUT(request: Request) {
       );
     }
     data.email = email;
+    // Trocar o próprio e-mail não prova a posse do novo: sai da troca de
+    // organização até comprovar (redefinição de senha) — Etapa 1, B3.
+    const current = await prisma.user.findUnique({
+      where: { id: session.user.id },
+      select: { email: true },
+    });
+    if (!current || current.email.toLowerCase() !== email) {
+      data.emailOwnershipVerifiedAt = null;
+    }
   }
 
   const avatar = nullableString(body.avatarUrl);

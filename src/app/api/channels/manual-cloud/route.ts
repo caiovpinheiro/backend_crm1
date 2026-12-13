@@ -21,6 +21,7 @@ import {
   MetaProvisionError,
   provisionMetaCloudChannel,
 } from "@/services/channels-meta-provision";
+import { redactWebchatChannel } from "@/services/channels";
 import { getLogger } from "@/lib/logger";
 
 const log = getLogger("api/channels/manual-cloud");
@@ -94,7 +95,7 @@ export async function POST(request: Request) {
       });
 
       return NextResponse.json(
-        { channel: result.channel },
+        { channel: redactWebchatChannel(result.channel) },
         { status: result.created ? 201 : 200 },
       );
     } catch (e: unknown) {

@@ -51,6 +51,7 @@ const SOURCE_ROW = {
   isSuperAdmin: false,
   organizationId: "orgA",
   sessionVersion: 2,
+  emailOwnershipVerifiedAt: new Date("2026-01-01T00:00:00Z"),
   organization: { status: "ACTIVE" },
 };
 const TARGET_ROW = {
@@ -104,6 +105,9 @@ describe("contas elegíveis (isolamento multi-tenant)", () => {
       { isSuperAdmin: true },
       { organizationId: null },
       { organization: { status: "SUSPENDED" } },
+      // Etapa 1 / B3: conta criada pelo admin com e-mail de terceiro (posse
+      // nunca comprovada pelo titular) não descobre as orgs desse e-mail.
+      { emailOwnershipVerifiedAt: null },
     ]) {
       mocks.userFindUnique.mockResolvedValueOnce({ ...SOURCE_ROW, ...over });
       expect(await loadSourceAccount("uA")).toBeNull();
@@ -124,6 +128,7 @@ describe("contas elegíveis (isolamento multi-tenant)", () => {
       isSuperAdmin: false,
       hashedPassword: { not: null },
       emailVerifiedAt: { not: null },
+      emailOwnershipVerifiedAt: { not: null },
       organizationId: { not: null },
       organization: { status: "ACTIVE" },
     });

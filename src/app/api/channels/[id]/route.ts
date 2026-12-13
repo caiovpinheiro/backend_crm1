@@ -5,6 +5,7 @@ import { auth } from "@/lib/auth";
 import { requireChannelScope } from "@/lib/authz/resource-policy";
 import { enqueueBaileysControl } from "@/lib/queue";
 import {
+  ChannelIdentityConflictError,
   deleteChannel,
   getChannelById,
   redactWebchatChannel,
@@ -156,6 +157,9 @@ export async function PUT(request: Request, context: RouteContext) {
     const channel = await updateChannel(id, patch);
     return NextResponse.json({ channel: await withWebchatDefaults(channel) });
   } catch (e: unknown) {
+    if (e instanceof ChannelIdentityConflictError) {
+      return NextResponse.json({ message: e.message }, { status: e.status });
+    }
     if (e instanceof WebchatConfigError) {
       return NextResponse.json({ message: e.message }, { status: 400 });
     }

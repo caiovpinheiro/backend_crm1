@@ -64,6 +64,8 @@ vi.mock("@/lib/prisma", () => ({
   allocateOrgNumber: h.allocateOrgNumber,
 }));
 vi.mock("@/lib/prisma-base", () => ({ prismaBase: {} }));
+// Posse de contato/dono por org (Etapa 1, B6) tem teste próprio (tenant-refs).
+vi.mock("@/lib/tenant-refs", () => ({ assertDealRefsInOrg: vi.fn(async () => undefined) }));
 vi.mock("@/lib/cache/keys", () => ({
   boardDataKey: () => "board",
   invalidateBoardData: h.invalidateBoardData,

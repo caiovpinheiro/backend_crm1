@@ -59,6 +59,8 @@ vi.mock("@/lib/prisma", () => ({
   allocateOrgNumber: h.allocateOrgNumber,
 }));
 vi.mock("@/lib/prisma-base", () => ({ prismaBase: {} }));
+// Fora do escopo deste teste (coberto em src/lib/__tests__/tenant-refs.test.ts).
+vi.mock("@/lib/tenant-refs", () => ({ assertDealRefsInOrg: vi.fn(async () => undefined) }));
 vi.mock("@/lib/cache/keys", () => ({
   boardDataKey: () => "board",
   invalidateBoardData: h.invalidateBoardData,

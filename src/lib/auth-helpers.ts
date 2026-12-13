@@ -18,6 +18,7 @@ import { isSessionVersionCurrent } from "./auth/session-version-check";
 import {
   loadAuthzContext,
   can,
+  canAny,
   type AuthzContext,
   type PermissionKey,
 } from "./authz";
@@ -436,6 +437,36 @@ export async function requireCan(
       ok: false,
       response: NextResponse.json(
         { message: "Acesso negado.", required: key },
+        { status: 403 },
+      ),
+    };
+  }
+
+  return { ok: true, session: r.session, ctx };
+}
+
+/**
+ * Como `requireCan`, mas aceita QUALQUER uma das chaves. Use quando a mesma
+ * ação é liberada por mais de uma permissão (ex.: criar canal com
+ * `channel:create` ou `settings:channels`, que o preset Gestor já tem).
+ */
+export async function requireCanAny(
+  keys: PermissionKey[],
+): Promise<AuthResultWithCtx<AppSession>> {
+  const r = await requireAuth();
+  if (!r.ok) return r;
+
+  const ctx = await loadAuthzContext({
+    userId: r.session.user.id,
+    organizationId: r.session.user.organizationId,
+    isSuperAdmin: r.session.user.isSuperAdmin,
+  });
+
+  if (!canAny(ctx, keys)) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { message: "Acesso negado.", required: keys[0] },
         { status: 403 },
       ),
     };

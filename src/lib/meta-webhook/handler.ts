@@ -2677,6 +2677,11 @@ export async function handleMetaWebhookPost(
               provider: "META_CLOUD_API",
               config: { path: ["phoneNumberId"], equals: phoneNumberId },
             },
+            // Determinístico se houver duplicata legada (mesmo número em mais
+            // de um canal): CONNECTED primeiro (ordem do enum no Postgres),
+            // depois o editado por último. Canal novo com número de outra org
+            // é recusado na criação (assertMetaPhoneNumberIdAvailable).
+            orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
             select: { organizationId: true, organization: { select: { slug: true } } },
           });
           return ch
@@ -4375,6 +4380,8 @@ async function createMetaWebhookEvent(args: {
           provider: "META_CLOUD_API",
           config: { path: ["phoneNumberId"], equals: summary.phoneNumberId },
         },
+        // Mesma ordem do roteamento (CONNECTED, depois mais recente).
+        orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
         select: { id: true, organizationId: true },
       });
       if (channel) {

@@ -72,6 +72,7 @@ const SOURCE_SELECT = {
   isSuperAdmin: true,
   organizationId: true,
   sessionVersion: true,
+  emailOwnershipVerifiedAt: true,
   organization: { select: { status: true } },
 } as const;
 
@@ -88,6 +89,9 @@ export async function loadSourceAccount(userId: string): Promise<SourceAccount |
     row.type !== "HUMAN" ||
     row.isSuperAdmin ||
     !row.organizationId ||
+    // Conta criada pelo admin (ou com e-mail trocado) sem o titular ter
+    // comprovado a posse não descobre orgs do mesmo e-mail (Etapa 1, B3).
+    !row.emailOwnershipVerifiedAt ||
     row.organization?.status !== "ACTIVE"
   ) {
     return null;
@@ -128,6 +132,9 @@ function eligibleTargetWhere(source: SourceAccount) {
     isSuperAdmin: false,
     hashedPassword: { not: null },
     emailVerifiedAt: { not: null },
+    // Destino também precisa ser do titular: senão a vítima veria no
+    // seletor a org do atacante que cadastrou o e-mail dela.
+    emailOwnershipVerifiedAt: { not: null },
     organizationId: { not: null },
     organization: { status: "ACTIVE" as const },
   };

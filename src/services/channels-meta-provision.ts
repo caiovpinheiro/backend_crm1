@@ -18,6 +18,8 @@
 import type { Channel } from "@prisma/client";
 
 import {
+  assertMetaPhoneNumberIdAvailable,
+  ChannelIdentityConflictError,
   createChannel,
   findMetaCloudChannelByPhoneNumberId,
   getChannelById,
@@ -94,6 +96,54 @@ export class MetaProvisionError extends Error {
 }
 
 /**
+ * Confere na Graph API que `phoneNumberId` pertence ao WABA `wabaId` E que o
+ * token enxerga esse WABA. Os ids vêm do navegador (postMessage do Embedded
+ * Signup / formulário manual): sem isso, um tenant conectava a própria WABA
+ * e gravava o `phoneNumberId` de outra empresa, desviando o inbound dela.
+ * Falha fechada: qualquer erro da Meta impede o provisionamento.
+ */
+export async function assertPhoneNumberBelongsToWaba(input: {
+  accessToken: string;
+  wabaId: string;
+  phoneNumberId: string;
+}): Promise<void> {
+  let url: string | null =
+    `${GRAPH_BASE}/${encodeURIComponent(input.wabaId)}/phone_numbers?fields=id&limit=100`;
+  // Paginação defensiva: WABA com muitos números (limite de páginas evita
+  // laço infinito se a Meta devolver `next` circular).
+  for (let page = 0; url && page < 10; page++) {
+    let res: Response;
+    try {
+      res = await fetch(url, { headers: { Authorization: `Bearer ${input.accessToken}` } });
+    } catch (err) {
+      log.warn({ err }, "[assertPhoneNumberBelongsToWaba] falha de rede");
+      throw new MetaProvisionError(
+        "Não foi possível confirmar o número com a Meta. Tente novamente em instantes.",
+        502,
+      );
+    }
+    const body = (await res.json().catch(() => ({}))) as {
+      data?: Array<{ id?: unknown }>;
+      paging?: { next?: unknown };
+      error?: { message?: unknown };
+    };
+    if (!res.ok) {
+      log.warn({ err: body?.error }, "[assertPhoneNumberBelongsToWaba] Graph recusou");
+      throw new MetaProvisionError(
+        "O token autorizado não tem acesso a esta conta do WhatsApp Business. Refaça a conexão com a Meta.",
+        400,
+      );
+    }
+    if ((body.data ?? []).some((n) => String(n?.id ?? "") === input.phoneNumberId)) return;
+    url = typeof body.paging?.next === "string" ? body.paging.next : null;
+  }
+  throw new MetaProvisionError(
+    "Este número não pertence à conta do WhatsApp Business autorizada.",
+    400,
+  );
+}
+
+/**
  * Executa os passos 1-4 acima. Se `subscribed_apps` falhar, joga erro
  * (o cliente precisa saber que o webhook não foi assinado — do contrário
  * o canal fica "criado" mas mudo). `/register` é non-fatal.
@@ -128,6 +178,19 @@ export async function provisionMetaCloudChannel(
       409,
     );
   }
+
+  // Número de outra organização: recusa ANTES de qualquer efeito na Meta.
+  try {
+    await assertMetaPhoneNumberIdAvailable(phoneNumberId);
+  } catch (err) {
+    if (err instanceof ChannelIdentityConflictError) {
+      throw new MetaProvisionError(err.message, 409);
+    }
+    throw err;
+  }
+
+  // O número precisa ser da WABA que o token autoriza (ids vêm do cliente).
+  await assertPhoneNumberBelongsToWaba({ accessToken, wabaId, phoneNumberId });
 
   // 1. Assina o app do CRM ao WABA do cliente. Sem isso, a Meta não
   // envia eventos desse número para o nosso Callback URL.

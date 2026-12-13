@@ -6,6 +6,7 @@ import {
   MetaProvisionError,
   provisionMetaCloudChannel,
 } from "@/services/channels-meta-provision";
+import { redactWebchatChannel } from "@/services/channels";
 import { exchangeEmbeddedSignupCode } from "@/services/meta-embedded-signup-token";
 import { getLogger } from "@/lib/logger";
 
@@ -69,7 +70,7 @@ export async function POST(request: Request) {
 
       return NextResponse.json(
         {
-          channel: result.channel,
+          channel: redactWebchatChannel(result.channel),
           webhookSubscribed: result.webhookSubscribed,
           phoneRegistered: result.phoneRegistered,
           displayPhone: result.displayPhone,

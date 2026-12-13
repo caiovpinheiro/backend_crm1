@@ -12,6 +12,8 @@ import {
 } from "@/lib/channels/config";
 import { applySessionResetOnIdentityChange } from "@/lib/channel-session";
 import { prisma } from "@/lib/prisma";
+import { prismaBase } from "@/lib/prisma-base";
+import { getOrgIdOrThrow } from "@/lib/request-context";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
 import { logAudit } from "@/lib/audit/log";
 import { pickFields } from "@/lib/audit/redact";
@@ -116,10 +118,30 @@ export type ChannelWithOrgSlug = Channel & {
  * (`identitySecret`/`s2sSecret`) e `webchatSecrets` com o status. Outros
  * tipos passam intactos. Use em TODA resposta que devolve a linha do canal.
  */
+/**
+ * Campos do `config` que NUNCA saem na resposta, de qualquer provider.
+ * `twoStepPin`: PIN de 2 etapas do número na Meta (Etapa 1) — quem lê o
+ * canal não precisa dele, e com ele dá para re-registrar o número noutro
+ * lugar. O `updateChannel` preserva o gravado quando o PUT não o reenvia.
+ */
+const CLIENT_HIDDEN_CONFIG_FIELDS = ["twoStepPin"] as const;
+
+function stripClientHiddenConfig(config: unknown): unknown {
+  if (!config || typeof config !== "object" || Array.isArray(config)) return config;
+  const c = config as Record<string, unknown>;
+  if (!CLIENT_HIDDEN_CONFIG_FIELDS.some((k) => k in c)) return config;
+  const out = { ...c };
+  for (const k of CLIENT_HIDDEN_CONFIG_FIELDS) delete out[k];
+  return out;
+}
+
 export function redactWebchatChannel<T extends { provider: ChannelProvider; config: unknown }>(
   channel: T,
 ): T & { webchatSecrets?: WebchatSecretsStatus } {
-  if (channel.provider !== "WEBCHAT") return channel;
+  if (channel.provider !== "WEBCHAT") {
+    const config = stripClientHiddenConfig(channel.config);
+    return config === channel.config ? channel : { ...channel, config: config as T["config"] };
+  }
   return {
     ...channel,
     config: stripWebchatSecrets(channel.config) as T["config"],
@@ -155,7 +177,7 @@ export async function withWebchatDefaults<T extends Channel>(
     webchatSecrets?: WebchatSecretsStatus;
   }
 > {
-  if (channel.provider !== "WEBCHAT") return channel;
+  if (channel.provider !== "WEBCHAT") return redactWebchatChannel(channel);
   const org = await prisma.organization.findUnique({
     where: { id: channel.organizationId },
     select: { primaryColor: true, logoUrl: true },
@@ -414,11 +436,54 @@ async function createWebchatChannel(data: CreateChannelData): Promise<Channel> {
   }
 }
 
+/**
+ * Número da Meta (`phoneNumberId`) já usado por canal de OUTRA organização.
+ * O webhook global resolve a org pelo `phoneNumberId`; dois tenants com o
+ * mesmo id deixariam o inbound de um cair no outro (Etapa 1, B1).
+ */
+export class ChannelIdentityConflictError extends Error {
+  readonly status = 409;
+  constructor(
+    message = "Este número de WhatsApp já está conectado em outra conta. Remova o canal na outra conta ou fale com o suporte.",
+  ) {
+    super(message);
+    this.name = "ChannelIdentityConflictError";
+  }
+}
+
+function metaPhoneNumberIdOf(config: unknown): string {
+  if (!config || typeof config !== "object") return "";
+  const raw = (config as Record<string, unknown>).phoneNumberId;
+  return typeof raw === "string" ? raw.trim() : "";
+}
+
+/**
+ * Lança `ChannelIdentityConflictError` se outra org já tem canal com este
+ * `phoneNumberId`. `prismaBase` de propósito: a checagem é ENTRE orgs (o
+ * `prisma` escopado só enxergaria a própria). Só lê `organizationId`.
+ */
+export async function assertMetaPhoneNumberIdAvailable(phoneNumberId: string): Promise<void> {
+  const id = phoneNumberId.trim();
+  if (!id) return;
+  const orgId = getOrgIdOrThrow();
+  const other = await prismaBase.channel.findFirst({
+    where: {
+      organizationId: { not: orgId },
+      config: { path: ["phoneNumberId"], equals: id },
+    },
+    select: { id: true },
+  });
+  if (other) throw new ChannelIdentityConflictError();
+}
+
 export async function createChannel(data: CreateChannelData): Promise<Channel> {
   // PR-1.2: encripta campos sensiveis (accessToken, appSecret, verifyToken)
   // antes de gravar. encryptChannelConfig e idempotente — se ja vier encriptado
   // (caso raro de re-uso de config), mantem como esta.
   const plainConfig = (data.config ?? {}) as Record<string, unknown>;
+  if (data.provider !== "WEBCHAT") {
+    await assertMetaPhoneNumberIdAvailable(metaPhoneNumberIdOf(plainConfig));
+  }
   const encryptedConfig = encryptChannelConfig(data.provider, plainConfig);
 
   const created =
@@ -487,6 +552,17 @@ export async function updateChannel(id: string, data: UpdateChannelData): Promis
       data.config !== undefined
         ? { ...(data.config as Record<string, unknown>) }
         : { ...previousPlain };
+    // Campo oculto na resposta (o painel não o tem): mantém o gravado.
+    for (const k of CLIENT_HIDDEN_CONFIG_FIELDS) {
+      if (incomingPlain[k] === undefined && previousPlain[k] !== undefined) {
+        incomingPlain[k] = previousPlain[k];
+      }
+    }
+    // Só confere quando o número MUDA: canais já gravados seguem editáveis.
+    const nextPhoneNumberId = metaPhoneNumberIdOf(incomingPlain);
+    if (nextPhoneNumberId && nextPhoneNumberId !== metaPhoneNumberIdOf(previousPlain)) {
+      await assertMetaPhoneNumberIdAvailable(nextPhoneNumberId);
+    }
     const stamped = applySessionResetOnIdentityChange(previousPlain, incomingPlain);
     if (data.resetSessionWindow) {
       stamped.sessionResetAt = new Date().toISOString();

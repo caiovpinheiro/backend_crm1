@@ -1,8 +1,13 @@
 import type { ChannelProvider, ChannelType } from "@prisma/client";
 import { NextResponse } from "next/server";
 
-import { withOrgContext } from "@/lib/auth-helpers";
-import { createChannel, getChannels, withWebchatDefaults } from "@/services/channels";
+import { requireCanAny, withOrgContext } from "@/lib/auth-helpers";
+import {
+  ChannelIdentityConflictError,
+  createChannel,
+  getChannels,
+  withWebchatDefaults,
+} from "@/services/channels";
 import { channelsSpec } from "@/services/startup-cache";
 import { respondWithCachedJson } from "@/lib/cache/response-cache";
 import { getLogger } from "@/lib/logger";
@@ -59,6 +64,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  // Criar canal exige `channel:create` (ou `settings:channels`, que o preset
+  // Gestor já tem — preserva quem cria canal hoje). Antes bastava sessão.
+  const gate = await requireCanAny(["channel:create", "settings:channels"]);
+  if (!gate.ok) return gate.response;
   return withOrgContext(async () => {
     try {
       let body: unknown;
@@ -102,6 +111,9 @@ export async function POST(request: Request) {
 
       return NextResponse.json({ channel: await withWebchatDefaults(channel) }, { status: 201 });
     } catch (e: unknown) {
+      if (e instanceof ChannelIdentityConflictError) {
+        return NextResponse.json({ message: e.message }, { status: e.status });
+      }
       if (e instanceof WebchatConfigError) {
         return NextResponse.json({ message: e.message }, { status: 400 });
       }

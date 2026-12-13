@@ -1,6 +1,5 @@
 import { Worker, type Job } from "bullmq";
 import IORedis from "ioredis";
-import path from "path";
 import fs from "fs/promises";
 
 import { guessInputExt, prepareWhatsAppAudio } from "@/lib/audio-convert";
@@ -11,6 +10,7 @@ import {
   type BaileysOutboundPayload,
 } from "@/lib/queue";
 import { parseStoragePath, readStoredFile } from "@/lib/storage/local";
+import { resolveLegacyUploadPath } from "@/lib/meta-whatsapp/template-example-media";
 import { logMessageFailed } from "@/services/activity-log";
 import { publishMessageStatus } from "@/lib/realtime-events";
 import { withSystemContext } from "@/lib/webhook-context";
@@ -197,16 +197,25 @@ async function processBaileysOutbound(
     // mídias antigas existirem no FS.
     let buffer: Buffer | undefined;
 
+    // Etapa 1 / B7: storage só da org dona do canal; legado confinado a
+    // `public/uploads` (sem `..`). Fora disso não lê o arquivo.
     const parsed = parseStoragePath(mediaUrl);
     if (parsed) {
-      const stored = await readStoredFile(parsed.orgId, parsed.bucket, parsed.fileName);
-      if (stored) buffer = stored.buffer;
+      const ownerOrgId = await channelOrganizationId(channelId);
+      if (ownerOrgId && parsed.orgId === ownerOrgId) {
+        const stored = await readStoredFile(parsed.orgId, parsed.bucket, parsed.fileName);
+        if (stored) buffer = stored.buffer;
+      } else {
+        log.warn({ channelId }, "[baileys-outbound] mídia de storage de outra org ignorada");
+      }
     } else if (mediaUrl.startsWith("/uploads/")) {
-      const localPath = path.join(process.cwd(), "public", mediaUrl);
-      try {
-        buffer = await fs.readFile(localPath);
-      } catch {
-        /* file not found — fallback to URL */
+      const localPath = resolveLegacyUploadPath(mediaUrl);
+      if (localPath) {
+        try {
+          buffer = await fs.readFile(localPath);
+        } catch {
+          /* file not found — fallback to URL */
+        }
       }
     }
 

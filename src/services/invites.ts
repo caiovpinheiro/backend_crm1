@@ -366,6 +366,8 @@ export async function acceptInvite(input: {
         organizationId: organization.id,
         number: await nextUserNumber(organization.id, tx),
         emailVerifiedAt: new Date(),
+        // O token do convite só chega pela caixa do convidado.
+        emailOwnershipVerifiedAt: new Date(),
       },
       select: { id: true },
     });

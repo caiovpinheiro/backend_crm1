@@ -577,6 +577,15 @@ model User {
   /// existentes foram backfillados na migration (não são forçados).
   emailVerifiedAt DateTime?
 
+  /// Posse do e-mail comprovada PELO TITULAR (código de verificação, link
+  /// de convite ou de redefinição de senha). Diferente de `emailVerifiedAt`,
+  /// que libera o login e que o admin marca ao criar usuário direto: aqui o
+  /// admin não marca. A troca de organização (`org-switch.ts`) só considera
+  /// contas com este campo, nos dois lados — senão um admin criava
+  /// "fulano@outra.com" e enxergava as orgs do titular real (Etapa 1, B3).
+  /// Troca de e-mail zera. Backfill = `emailVerifiedAt` (status quo).
+  emailOwnershipVerifiedAt DateTime?
+
   /// Versão da sessão (SV-1). O JWT carrega o valor do login; quando o banco
   /// já incrementou (troca de senha, "sair de todos os dispositivos", erase,
   /// remoção da org) o token antigo é rejeitado com 401. Default 0: usuários

@@ -236,6 +236,12 @@ const SCOPED_MODELS = new Set<Prisma.ModelName>([
   "KeepNote",
   "KeepAttachment",
   "KeepImport",
+  // Etapa 1 / B5: itens de trabalho do chat de equipe (checklist, reunião).
+  // Antes fora do set: `getWorkItem` buscava só por `id`, e item sem sala
+  // de outra org era lido por quem soubesse o id.
+  "TeamChatWorkItem",
+  "TeamChatWorkItemEntry",
+  "TeamChatWorkItemEntryRevision",
 ]);
 
 type AnyArgs = Record<string, unknown>;

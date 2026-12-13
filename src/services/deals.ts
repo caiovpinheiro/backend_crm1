@@ -62,6 +62,7 @@ import {
 import { NON_CHAT_MESSAGE_TYPES } from "@/lib/conversation-last-message";
 import { getLogger } from "@/lib/logger";
 import { noteDealEventForOutcome, noteDealStatusForOutcome } from "@/services/deal-outcome/record";
+import { assertDealRefsInOrg } from "@/lib/tenant-refs";
 
 const log = getLogger("deals");
 
@@ -1073,6 +1074,8 @@ export type CreateDealOptions = {
 };
 
 export async function createDeal(data: CreateDealInput, options?: CreateDealOptions) {
+  // Etapa 1 / B6: FK de responsável/contato só da org atual.
+  await assertDealRefsInOrg({ ownerId: data.ownerId, contactId: data.contactId });
   const publish = options?.publishBoardEvent !== false;
   const scope = await openCommercialCreateScope(data);
   if (scope) {
@@ -1298,6 +1301,8 @@ export async function updateDeal(
   if (data.expectedClose !== undefined) payload.expectedClose = data.expectedClose;
   if (data.lostReason !== undefined) payload.lostReason = data.lostReason;
   if (data.position !== undefined) payload.position = data.position;
+  // Etapa 1 / B6: FK de responsável/contato só da org atual.
+  await assertDealRefsInOrg({ ownerId: data.ownerId, contactId: data.contactId });
   if (data.contactId !== undefined) payload.contactId = data.contactId;
   if (data.stageId !== undefined) payload.stageId = data.stageId;
   if (data.ownerId !== undefined) payload.ownerId = data.ownerId;

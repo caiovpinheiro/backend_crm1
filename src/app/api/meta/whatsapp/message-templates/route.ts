@@ -9,6 +9,7 @@ import {
 } from "@/lib/meta-whatsapp/ensure-hidden-at";
 import { extractMetaPlaceholderKeys } from "@/lib/meta-whatsapp/operator-template-variables";
 import { resolveMetaTemplatesClient } from "@/lib/meta-whatsapp/resolve-templates-client";
+import { resolveTemplateExampleMedia } from "@/lib/meta-whatsapp/template-example-media";
 import { prisma } from "@/lib/prisma";
 import { getLogger } from "@/lib/logger";
 
@@ -20,84 +21,6 @@ function requireAdminOrManager(session: { user?: { role?: string } }): NextRespo
     return NextResponse.json({ message: "Apenas administrador ou gestor." }, { status: 403 });
   }
   return null;
-}
-
-/**
- * Timeout pra baixar a mídia de exemplo (HEADER IMAGE/VIDEO/DOCUMENT) de uma
- * URL HTTPS externa antes de subir via Resumable Upload API. Mesmo racional
- * do `GRAPH_TIMEOUT_MS` do client: falhar cedo com erro claro em vez de
- * pendurar a requisição até o proxy reverso devolver 502.
- */
-const HEADER_MEDIA_FETCH_TIMEOUT_MS = 20_000;
-
-/**
- * Resolve os bytes da mídia de exemplo do HEADER (IMAGE/VIDEO/DOCUMENT) a
- * partir de `headerMediaUrl` — aceita upload interno (`/api/storage/...`
- * tenant-scoped ou `/uploads/...` legacy) ou URL HTTPS pública. Mesmo
- * padrão usado pelo executor de automações ao resolver mídia de envio
- * (ver `resolveTemplateHeaderMediaParam` em `automation-executor.ts`).
- */
-async function resolveHeaderMediaBuffer(
-  mediaUrl: string,
-): Promise<{ buffer: Buffer; mimeType: string; fileName: string }> {
-  const trimmed = mediaUrl.trim();
-  const { parseStoragePath, readStoredFile, mimeFromFilename } = await import(
-    "@/lib/storage/local"
-  );
-  const parsedStorage = parseStoragePath(trimmed);
-  const isLegacyLocal = !parsedStorage && trimmed.startsWith("/uploads/");
-
-  if (parsedStorage) {
-    const stored = await readStoredFile(
-      parsedStorage.orgId,
-      parsedStorage.bucket,
-      parsedStorage.fileName,
-    );
-    if (!stored) {
-      throw new Error(`Arquivo da mídia de exemplo não encontrado em storage (${trimmed}).`);
-    }
-    return { buffer: stored.buffer, mimeType: stored.mimeType, fileName: parsedStorage.fileName };
-  }
-
-  if (isLegacyLocal) {
-    const { readFile } = await import("fs/promises");
-    const { join, basename } = await import("path");
-    const filePath = join(process.cwd(), "public", trimmed);
-    const buffer = await readFile(filePath);
-    const fileName = basename(trimmed);
-    return { buffer, mimeType: mimeFromFilename(fileName), fileName };
-  }
-
-  if (trimmed.startsWith("https://")) {
-    let res: Response;
-    try {
-      res = await fetch(trimmed, {
-        cache: "no-store",
-        signal: AbortSignal.timeout(HEADER_MEDIA_FETCH_TIMEOUT_MS),
-      });
-    } catch (err) {
-      if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
-        throw new Error(
-          `Tempo limite ao baixar a mídia de exemplo do cabeçalho (${HEADER_MEDIA_FETCH_TIMEOUT_MS}ms): ${trimmed}`,
-        );
-      }
-      throw new Error(
-        `Falha ao baixar a mídia de exemplo do cabeçalho (${trimmed}): ${err instanceof Error ? err.message : err}`,
-      );
-    }
-    if (!res.ok) {
-      throw new Error(`Falha ao baixar a mídia de exemplo do cabeçalho (HTTP ${res.status}): ${trimmed}`);
-    }
-    const buffer = Buffer.from(await res.arrayBuffer());
-    const contentType = res.headers.get("content-type")?.split(";")[0]?.trim();
-    const fileName = trimmed.split("?")[0].split("/").pop() || "header-media";
-    const mimeType = contentType || mimeFromFilename(fileName);
-    return { buffer, mimeType, fileName };
-  }
-
-  throw new Error(
-    `URL da mídia de exemplo inválida — use uma URL HTTPS pública ou um caminho de upload interno (/api/storage/... ou /uploads/...): ${trimmed}`,
-  );
 }
 
 /**
@@ -366,7 +289,11 @@ export async function POST(request: Request) {
           );
         }
         try {
-          const { buffer, mimeType, fileName } = await resolveHeaderMediaBuffer(headerMediaUrl);
+          const { buffer, mimeType, fileName } = await resolveTemplateExampleMedia(
+            headerMediaUrl,
+            // Etapa 1 / B7: storage só da org da sessão.
+            session.user.organizationId ?? "",
+          );
           const headerHandle = await metaClient.uploadResumableHandle(buffer, mimeType, fileName);
           components.push({
             type: "HEADER",

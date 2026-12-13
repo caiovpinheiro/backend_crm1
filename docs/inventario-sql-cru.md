@@ -13,8 +13,8 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Classe | `src/` | Motor |
 |---|---|---|
-| org_no_texto | 285 | 114 |
-| sem_org_no_texto | 128 | 79 |
+| org_no_texto | 287 | 114 |
+| sem_org_no_texto | 126 | 79 |
 | catalogo_ou_ddl | 119 | 63 |
 
 | Via | Chamadas |
@@ -35,9 +35,9 @@ Uma consulta pode ter mais de uma fonte, então a soma passa do total. `outro` =
 | Fonte (heurística) | `src/` | Motor |
 |---|---|---|
 | parametro | 68 | 49 |
-| outro | 66 | 37 |
+| outro | 65 | 37 |
 | constante | 27 | 17 |
-| derivado_de_consulta | 18 | 14 |
+| derivado_de_consulta | 17 | 14 |
 | contexto | 14 | 11 |
 | gerado | 9 | 9 |
 | nenhum | 3 | 0 |
@@ -125,9 +125,9 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/lib/board-invalidation.ts` | 1 | 1 | 0 | 0 |  |
 | `src/lib/conversation-inbound.ts` | 1 | 0 | 1 | 0 |  |
 | `src/lib/conversation-last-message.ts` | 3 | 0 | 3 | 0 |  |
-| `src/lib/deal-import-core.ts` | 2 | 1 | 1 | 0 |  |
+| `src/lib/deal-import-core.ts` | 2 | 2 | 0 | 0 |  |
 | `src/lib/health-check.ts` | 1 | 0 | 0 | 1 |  |
-| `src/lib/import-helpers.ts` | 2 | 1 | 1 | 0 |  |
+| `src/lib/import-helpers.ts` | 2 | 2 | 0 | 0 |  |
 | `src/lib/mcp/tools-tracking.ts` | 1 | 0 | 1 | 0 |  |
 | `src/lib/meta-whatsapp/ensure-hidden-at.ts` | 4 | 0 | 0 | 4 |  |
 | `src/lib/perf/report.ts` | 1 | 0 | 0 | 1 |  |
@@ -314,8 +314,6 @@ Motor primeiro (G1 e G2), depois o resto. A linha atual está em `raw-sql-except
 | `src/app/api/products/route.ts` | `searchProductIds` | SELECT | `products` |  | outro |
 | `src/app/api/products/route.ts` | `searchProductIds` | SELECT | `course_configs`, `products` |  | outro, parametro |
 | `src/app/api/users/[id]/route.ts` | `DELETE` | UPDATE | `discount_requests` |  | contexto |
-| `src/lib/deal-import-core.ts` | `preloadOwnersByEmail` | SELECT | `users` |  | derivado_de_consulta |
-| `src/lib/import-helpers.ts` | `findUserIdByEmailCI` | SELECT | `users` |  | outro |
 | `src/lib/status-write-buffer.ts` | `flushRecipients` | UPDATE | `campaign_recipients` |  | outro |
 | `src/services/activity-outbox.ts` | `cleanupActivityOutbox` | DELETE | `activity_outbox` |  | parametro |
 | `src/services/activity-outbox.ts` | `projectConversationClosedOutboxBatch` | SELECT | `activity_outbox` |  | parametro |

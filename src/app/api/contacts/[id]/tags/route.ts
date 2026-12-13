@@ -11,6 +11,24 @@ import { notifyTagAdded } from "@/services/automation-triggers";
 
 type Ctx = { params: Promise<{ id: string }> };
 
+/**
+ * Etapa 1 / B4 — `TagOnContact` não tem `organizationId` (fora da extension):
+ * contato e tag precisam ser conferidos na org da sessão ANTES de gravar.
+ * Sem isso, quem soubesse o id ligava/desligava tags em contato de outra
+ * org. `prisma` escopado: id de outra org responde como inexistente.
+ */
+async function contactInOrg(contactId: string): Promise<boolean> {
+  if (!contactId) return false;
+  const row = await prisma.contact.findFirst({ where: { id: contactId }, select: { id: true } });
+  return Boolean(row);
+}
+
+async function tagInOrg(tagId: string): Promise<boolean> {
+  if (!tagId) return false;
+  const row = await prisma.tag.findFirst({ where: { id: tagId }, select: { id: true } });
+  return Boolean(row);
+}
+
 // Bug 27/abr/26: usavamos `auth()` direto. A rota chama `withOrgFromCtx`
 // (direto ou via service), avaliado ANTES da Prisma extension popular
 // o ctx. Migrado para withOrgContext.
@@ -30,6 +48,12 @@ export async function POST(request: Request, ctx: Ctx) {
 
       if (!tagId && !tagName) {
         return NextResponse.json({ message: "tagId ou tagName obrigatório." }, { status: 400 });
+      }
+      if (!(await contactInOrg(contactId))) {
+        return NextResponse.json({ message: "Contato não encontrado." }, { status: 404 });
+      }
+      if (tagId && !(await tagInOrg(tagId))) {
+        return NextResponse.json({ message: "Tag não encontrada." }, { status: 404 });
       }
 
       let resolvedTagId = tagId;
@@ -102,6 +126,12 @@ export async function DELETE(request: Request, ctx: Ctx) {
       const body = (await request.json()) as Record<string, unknown>;
       const tagId = typeof body.tagId === "string" ? body.tagId : "";
       if (!tagId) return NextResponse.json({ message: "tagId obrigatório." }, { status: 400 });
+      if (!(await contactInOrg(contactId))) {
+        return NextResponse.json({ message: "Contato não encontrado." }, { status: 404 });
+      }
+      if (!(await tagInOrg(tagId))) {
+        return NextResponse.json({ message: "Tag não encontrada." }, { status: 404 });
+      }
 
       const tag = await prisma.tag.findUnique({
         where: { id: tagId },

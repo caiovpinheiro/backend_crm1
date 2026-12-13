@@ -78,7 +78,7 @@ export async function PUT(request: Request, context: RouteContext) {
     // super-admin com org ativa, fechando o vetor cross-org.
     const scopedTarget = await prisma.user.findFirst({
       where: { id, ...userOrgFilter(r.session) },
-      select: { id: true },
+      select: { id: true, email: true },
     });
     if (!scopedTarget) {
       return NextResponse.json({ message: "Usuário não encontrado." }, { status: 404 });
@@ -104,6 +104,7 @@ export async function PUT(request: Request, context: RouteContext) {
       phone?: string | null;
       avatarUrl?: string | null;
       sessionVersion?: { increment: number };
+      emailOwnershipVerifiedAt?: null;
     } = {};
 
     if (b.name !== undefined) {
@@ -118,6 +119,11 @@ export async function PUT(request: Request, context: RouteContext) {
         return NextResponse.json({ message: "E-mail inválido." }, { status: 400 });
       }
       data.email = b.email.trim().toLowerCase();
+      // E-mail novo definido pelo admin: o titular ainda não comprovou a
+      // posse — sai da troca de organização até comprovar (Etapa 1, B3).
+      if (data.email !== scopedTarget.email.toLowerCase()) {
+        data.emailOwnershipVerifiedAt = null;
+      }
     }
 
     if (b.phone !== undefined) {

@@ -11,6 +11,7 @@ import {
   attachTagToContact,
   findContactIdByEmailCI,
   findUserIdByEmailCI,
+  resolveUserIdInOrg,
 } from "@/lib/import-helpers";
 // ETL: roda no pool dedicado de import (lock_timeout=3s, pool max=4) —
 // ver src/lib/prisma-import.ts. O nome `prisma` é mantido para não
@@ -228,7 +229,7 @@ async function resolveAssignedToId(
     row.assignedtoid?.trim() ||
     row.owner_id?.trim() ||
     row.ownertoid?.trim();
-  if (id) return id;
+  if (id) return resolveUserIdInOrg(id);
 
   const emailRaw =
     row.assigned_to_email?.trim() ||

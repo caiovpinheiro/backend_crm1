@@ -3,6 +3,7 @@ import {
   attachTagToDeal,
   findContactIdByEmailCI,
   findUserIdByEmailCI,
+  resolveUserIdInOrg,
 } from "@/lib/import-helpers";
 // ETL: roda no pool dedicado de import (lock_timeout=3s, pool max=4) —
 // ver src/lib/prisma-import.ts. O nome `prisma` é mantido para não
@@ -193,8 +194,11 @@ export async function preloadOwnersByEmail(
   const norm = [...new Set(emails.map((e) => e.trim().toLowerCase()).filter(Boolean))]
     .filter((e) => !cache.ownerByEmail.has(e));
   if (norm.length === 0) return;
+  // Etapa 1 / B6: só usuários da org atual (SQL cru não passa pela extension).
+  const orgId = getOrgIdOrThrow();
   const rows = await prisma.$queryRaw<{ id: string; le: string }[]>`
-    SELECT id, lower(email) AS le FROM users WHERE lower(email) = ANY(${norm})
+    SELECT id, lower(email) AS le FROM users
+    WHERE "organizationId" = ${orgId} AND lower(email) = ANY(${norm})
   `;
   const found = new Map(rows.map((r) => [r.le, r.id]));
   for (const e of norm) cache.ownerByEmail.set(e, found.get(e) ?? null);
@@ -364,7 +368,7 @@ async function resolveOwnerId(
   cache: DealImportCache,
 ): Promise<string | undefined> {
   const id = row.owner_id?.trim() || row.ownertoid?.trim();
-  if (id) return id;
+  if (id) return resolveUserIdInOrg(id);
 
   const emailRaw = row.owner_email?.trim() || row.owneremail?.trim();
   if (!emailRaw) return undefined;

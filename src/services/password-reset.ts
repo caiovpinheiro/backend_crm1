@@ -114,6 +114,8 @@ export async function consumePasswordReset(input: {
       data: {
         hashedPassword,
         ...(row.user.emailVerifiedAt ? {} : { emailVerifiedAt: new Date() }),
+        // O link chegou na caixa do titular: posse do e-mail comprovada.
+        emailOwnershipVerifiedAt: new Date(),
         // SV-1: quem redefine a senha derruba sessões antigas (conta
         // possivelmente comprometida é o caso típico de "esqueci a senha").
         ...SESSION_VERSION_BUMP,
