@@ -149,6 +149,15 @@ export async function wrapChannelLookup<T extends { organizationId: string }>(
 }
 
 /**
+ * Carimbo "qualquer canal mudou" (`channel:_all`): sobe a cada escrita de
+ * canal de qualquer org. Para caches locais que guardam dono de identificador
+ * e precisam cair quando um número troca de org.
+ */
+export async function channelAnyOrgStamp(): Promise<string> {
+  return getCacheVersion(channelVersion(null));
+}
+
+/**
  * Chame em todo create/update/delete de canal. Invalida os lookups e os
  * appSecrets da org do canal, mais os "não mapeado" e a lista global de
  * appSecrets. Dois INCR — não toca nas entradas das outras orgs.

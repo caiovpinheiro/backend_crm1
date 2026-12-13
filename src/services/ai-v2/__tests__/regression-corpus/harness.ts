@@ -242,6 +242,7 @@ export const handoffMock = {
   simpleHandoff: vi.fn(async (args: { destination: { type: string; id?: string }; ownership?: string; keepDealOwner?: boolean | null }) => {
     session.cap.handoffs.push({ type: args.destination.type, id: args.destination.id ?? null });
     session.cap.handoffRouting.push({ ownership: args.ownership ?? null, keepDealOwner: args.keepDealOwner ?? null });
+    return { ok: true as const };
   }),
 };
 

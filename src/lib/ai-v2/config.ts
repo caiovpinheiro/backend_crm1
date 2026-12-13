@@ -98,6 +98,10 @@ const vocabularySchema = z.preprocess(
       z.array(termListSchema),
     ).transform((groups) => groups.filter((g) => g.length >= 2)),
     processSteps: termListSchema,
+    offerTerms: termListSchema,
+    offerNameIgnore: termListSchema,
+    advancedLevelTerms: termListSchema,
+    completedMarkers: termListSchema,
   }).optional(),
 );
 
@@ -215,6 +219,7 @@ const ruleConditionSchema = z.object({
     "no_deal",
     "survey_received",
     "media_kind",
+    "reply_to_template",
   ]),
   values: z.array(z.string()).optional().default([]),
   field: z.string().optional(),
@@ -243,6 +248,8 @@ const ruleActionSchema = z.object({
     .object({ key: z.string(), value: z.string() })
     .optional(),
   modelId: z.string().optional(),
+  /** Só no_reply. Valor desconhecido volta ao padrão ("none"). */
+  releaseTo: z.enum(["none", "queue", "department"]).optional().catch(undefined),
 });
 
 const ruleSchema = z.object({
@@ -395,6 +402,8 @@ const entryConfigSchema = z.object({
   maxAttempts: z.number().int().min(1).optional().default(2),
   /** Ao receber conversa de outro agente de IA: apresenta-se ou segue como se fosse o mesmo. */
   onAiTransfer: z.enum(["present", "continue"]).optional().default("present"),
+  /** Volta da fila para o mesmo agente: refaz boas-vindas/confirmação ("present") ou segue ("continue"). */
+  onQueueReturn: z.enum(["present", "continue"]).optional().catch(undefined),
   /**
    * 1º atendimento: o que o agente leva ao assumir uma conversa sem responsável.
    * Ausente = `take_unowned` (contato e negócio em escopo sem dono ou com dono IA).
@@ -546,6 +555,11 @@ export const v2AgentConfigSchema = z.object({
       roleIds: z.array(z.string()).optional(),
       userIds: z.array(z.string()).optional(),
     }).optional(),
+    /** Rede de segurança do silêncio. Ausente ou desligada = nada muda. */
+    silenceSafetyNet: z.object({
+      enabled: z.boolean().optional().catch(undefined),
+      afterMinutes: z.number().int().min(5).max(10080).optional().catch(undefined),
+    }).optional().catch(undefined),
     /** Transferência sem destino. Ausente ou valor desconhecido = comportamento de sempre. */
     noDestination: z.object({
       mode: z.enum(["off", "keep_ai", "fallback_department", "queue_with_notice"]).optional().catch(undefined),
@@ -553,6 +567,29 @@ export const v2AgentConfigSchema = z.object({
       notice: optionalText,
       requireOnline: z.boolean().optional().catch(undefined),
       treatFullQueueAsUnavailable: z.boolean().optional().catch(undefined),
+    }).optional().catch(undefined),
+    /** Previsão de espera na transferência. Ausente ou "off" = comportamento de sempre. */
+    waitEstimate: z.object({
+      mode: z.enum(["off", "above_threshold", "always"]).optional().catch(undefined),
+      thresholdMinutes: z.number().int().min(1).max(1440).optional().catch(undefined),
+      windowMinutes: z.number().int().min(15).max(240).optional().catch(undefined),
+      minSamples: z.number().int().min(3).max(50).optional().catch(undefined),
+      minutesPerService: z.number().int().min(1).max(240).optional().catch(undefined),
+      concurrentPerAgent: z.number().int().min(1).max(50).optional().catch(undefined),
+      minMinutes: z.number().int().min(1).max(1440).optional().catch(undefined),
+      maxMinutes: z.number().int().min(1).max(1440).optional().catch(undefined),
+      busyMessage: optionalText,
+      unknownMessage: optionalText,
+      closedMessage: optionalText,
+      waitLabel: optionalText,
+      laterLabel: optionalText,
+      laterAction: z.enum(["keep_queue", "close", "callback_task"]).optional().catch(undefined),
+      laterTabulationId: optionalText,
+    }).optional().catch(undefined),
+    /** Alerta de prazo da transferência. Ausente (padrão) = nenhum aviso. */
+    slaAlert: z.object({
+      minutes: z.number().int().min(1).max(10080).optional().catch(undefined),
+      notify: z.enum(["admins", "department"]).optional().catch(undefined),
     }).optional().catch(undefined),
     /** Valor desconhecido volta ao padrão em vez de derrubar a leitura da config. */
     departmentDistribution: z.enum(["org", "department", "tag_only"]).optional().catch(undefined),
@@ -630,6 +667,11 @@ export const v2AgentConfigSchema = z.object({
     })
     .optional(),
   responseLength: z.enum(["short", "medium", "long"]).optional().default("medium"),
+  /** Privacidade do contato nas mensagens. Ausente = primeiro nome apenas (padrão). */
+  privacy: z.object({
+    greetingFirstNameOnly: z.boolean().optional().catch(undefined),
+    contactPlaceholderNames: z.array(z.string().min(1).max(60)).max(50).optional().catch(undefined),
+  }).optional().catch(undefined),
   emojis: z.enum(["none", "light", "moderate"]).optional().default("none"),
   bold: z.enum(["auto", "key", "off"]).optional(),
   // Avisos temporários. Linha sem texto ou sem início (recém-adicionada na
@@ -689,6 +731,16 @@ export const v2AgentConfigSchema = z.object({
   // "model" (padrão): além das regras, um modelo confere cada afirmação da
   // resposta contra os materiais. "rules": só as regras fixas.
   groundingCheck: z.enum(["model", "rules"]).optional(),
+  // Nome de oferta inventado: "off" (padrão) não confere; "flag" marca o nome
+  // citado após um termo de vocabulary.offerTerms que não está no catálogo, nas
+  // fontes nem no texto do cliente. Sem offerTerms, inerte.
+  offerNameCheck: z.enum(["off", "flag"]).optional(),
+  // Fatia do limite de fontes da checagem por modelo reservada à evidência do
+  // turno quando as fontes passam do limite (padrão 0,5). Cabendo, sem efeito.
+  groundingEvidenceShare: z.number().min(0.1).max(0.9).optional(),
+  // Prazo (ms) da reformulação da pergunta para a busca nos materiais. Estourou
+  // ou falhou: o turno segue com a pergunta original (padrão 3500).
+  queryRewriteTimeoutMs: z.number().int().min(500).max(30000).optional(),
   // Quando a conferência barra uma frase e a reescrita não resolve:
   // "handoff" (padrão) transfere; "answer" manda o que sobrou da resposta
   // conferida e diz que vai confirmar o ponto, sem transferir.
@@ -718,6 +770,26 @@ export const v2AgentConfigSchema = z.object({
    * e continua a partir dessa resposta. Desligado: não busca esse texto.
    */
   useDispatchText: z.boolean().optional().default(false),
+  /**
+   * Disparo a que o cliente responde. Sem o bloco: o último modelo da
+   * conversa (comportamento de sempre). "reply_to_first" usa a mensagem
+   * respondida (citação ou botão) quando ela for um modelo da conversa.
+   */
+  dispatch: z
+    .object({
+      resolveBy: z.enum(["last_template", "reply_to_first"]).optional(),
+      allowContentBody: z.boolean().optional(),
+      recordFact: z.boolean().optional(),
+    })
+    .optional(),
+  /**
+   * Afirmação sem base marcada pelo verificador: "log" (padrão, fluxo de
+   * sempre), "regenerate_once" (uma nova tentativa só com o que está na base)
+   * ou "safe_fallback" (resposta neutra ou transferência).
+   */
+  unsupportedClaimPolicy: z.enum(["log", "regenerate_once", "safe_fallback"]).optional(),
+  unsupportedClaimFallbackMessage: z.string().max(300).optional(),
+  unsupportedClaimFallbackAction: z.enum(["message", "handoff"]).optional(),
   vocabulary: vocabularySchema,
   inactivity: inactivitySchema,
   autoSend: autoSendSchema,

@@ -54,7 +54,7 @@ vi.mock("@/lib/sse-bus", () => ({
 }));
 
 vi.mock("../handoff", () => ({
-  simpleHandoff: vi.fn().mockResolvedValue(undefined),
+  simpleHandoff: vi.fn().mockResolvedValue({ ok: true }),
   leadsHandoffOption: () => undefined,
 }));
 

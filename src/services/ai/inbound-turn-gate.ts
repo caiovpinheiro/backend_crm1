@@ -14,7 +14,9 @@ export type AiTurnSkipReason =
   | "no_text"
   | "post_close_return_to_human"
   | "automation_consumed_silent"
-  | "automation_replied";
+  | "automation_replied"
+  /** Política da org `automation_first`: automação com envio disparou e a IA cede (#precedência). */
+  | "automation_precedence";
 
 export function aiTurnSkipReason(input: {
   isSystemMessage?: boolean;

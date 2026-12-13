@@ -331,6 +331,17 @@ export interface V2Vocabulary {
   cardEquivalents: string[][];
   /** Etapas do processo: "a gente confirma na <etapa>" adia para o processo, não promete retorno. */
   processSteps: string[];
+  /**
+   * Termos que introduzem o nome de uma oferta da organização ("curso", "pós em").
+   * Alimentam a checagem `offerNameCheck`; vazio = nenhum nome é marcado, mesmo em "flag" (o prompt da checagem por modelo ainda muda).
+   */
+  offerTerms: string[];
+  /** Nomes que `offerNameCheck` nunca marca (exceções). */
+  offerNameIgnore: string[];
+  /** Termos do nível avançado ("pós*", "mba"): conversa nesse nível não anexa cartão nem preço de produto de outro nível. */
+  advancedLevelTerms: string[];
+  /** Marcadores a mais de "já concluí o produto X" ("tenho <X> em"); os neutros ("sou formada em") já valem. */
+  completedMarkers: string[];
 }
 
 export type V2VoiceModel = "eleven_flash_v2_5" | "eleven_multilingual_v2" | "eleven_v3";
@@ -436,6 +447,21 @@ export interface V2Theme {
   replyEnding?: V2ReplyEnding;
 }
 
+export type V2UnsupportedClaimPolicy = "log" | "regenerate_once" | "safe_fallback";
+
+export interface V2DispatchConfig {
+  /**
+   * "last_template" (padrão): o último modelo enviado na conversa.
+   * "reply_to_first": a mensagem a que o cliente respondeu (citação ou botão),
+   * se for um modelo/campanha da mesma conversa; sem ela, o último modelo.
+   */
+  resolveBy?: "last_template" | "reply_to_first";
+  /** Aceita como corpo do disparo o texto gravado na bolha do modelo (quando não é só o rótulo). */
+  allowContentBody?: boolean;
+  /** Grava `facts.dispatch` no turno mesmo com `useDispatchText` desligado. */
+  recordFact?: boolean;
+}
+
 export type V2RuleConditionType =
   | "message_type"
   | "keywords"
@@ -446,7 +472,8 @@ export type V2RuleConditionType =
   | "field_equals"
   | "no_deal"
   | "survey_received"
-  | "media_kind";
+  | "media_kind"
+  | "reply_to_template";
 
 export interface V2RuleCondition {
   type: V2RuleConditionType;
@@ -487,6 +514,14 @@ export interface V2RuleAction {
   variable?: { key: string; value: string };
   /** Id do modelo de mensagem/template. */
   modelId?: string;
+  /**
+   * Só em no_reply. Para onde vai a conversa quando a regra cala a IA:
+   * "none" (padrão, ausente) = fica com a IA como hoje; "queue" = sai da IA e
+   * entra na fila humana pela rota da transferência (destino padrão do agente
+   * se for departamento ou regra de distribuição); "department" = idem, para o
+   * departamento de `destination`. Nunca envia mensagem ao cliente.
+   */
+  releaseTo?: "none" | "queue" | "department";
 }
 
 export interface V2Rule {
@@ -507,6 +542,12 @@ export interface V2EntryConfig {
    * segue o atendimento sem se apresentar, como se fosse o mesmo assistente.
    */
   onAiTransfer?: "present" | "continue";
+  /**
+   * Conversa que volta da fila para o mesmo agente (atribuída de novo à IA):
+   * "present" (padrão) refaz boas-vindas e confirmação de cadastro; "continue"
+   * segue de onde parou, sem repetir nenhuma das duas.
+   */
+  onQueueReturn?: "present" | "continue";
   /**
    * 1º atendimento (conversa que chega sem responsável): "take_unowned"
    * (ausente = padrão) leva também o contato e o negócio em escopo quando
@@ -603,6 +644,17 @@ export interface V2HandoffConfig {
    * agente de IA). "queue_with_notice": transfere para a fila e manda, uma
    * vez, o aviso neutro (`notice`, sem prazo nem promessa).
    */
+  /**
+   * Rede de segurança do silêncio (opcional, desligada por padrão): conversa
+   * com este agente como dono, mensagem do cliente sem nenhuma saída há
+   * `afterMinutes` e fora da fila vai para a fila humana, mesmo que uma pessoa
+   * já tenha falado antes. Nunca envia mensagem ao cliente.
+   */
+  silenceSafetyNet?: {
+    enabled?: boolean;
+    /** Minutos sem saída depois da última mensagem do cliente (5 a 10080). Padrão 30. */
+    afterMinutes?: number;
+  };
   noDestination?: {
     mode?: "off" | "keep_ai" | "fallback_department" | "queue_with_notice";
     fallbackDestination?: Pick<V2Destination, "type" | "id">;
@@ -611,6 +663,54 @@ export interface V2HandoffConfig {
     requireOnline?: boolean;
     /** true = fila cheia conta como "sem quem atenda". Padrão false (a fila esvazia quando abre vaga). */
     treatFullQueueAsUnavailable?: boolean;
+  };
+  /**
+   * Previsão de espera na transferência. Ausente ou mode "off" (padrão) = nada
+   * é consultado e a mensagem de transferência é a de sempre. Ligada, calcula
+   * a espera pelo que está acontecendo (fila à frente, atendentes disponíveis,
+   * ritmo recente) e, no lugar do aviso de transferência, avisa o cliente e
+   * oferece "aguardar" ou "chamar depois". A transferência acontece na hora:
+   * quem não responde segue na fila.
+   * Modelos: {minutos}, {faixa}, {posicao_fila}, {horario_retorno}.
+   */
+  waitEstimate?: {
+    mode?: "off" | "above_threshold" | "always";
+    /** above_threshold: só avisa quando a previsão passa deste valor (min). Padrão 10. */
+    thresholdMinutes?: number;
+    /** Janela do ritmo recente (min), 15 a 240. Padrão 60. */
+    windowMinutes?: number;
+    /** Respostas na janela para confiar no ritmo medido (3 a 50). Padrão 5. */
+    minSamples?: number;
+    /** Pouca amostra: minutos por atendimento. Padrão 10. */
+    minutesPerService?: number;
+    /** Atendimentos simultâneos por atendente. Padrão 1. */
+    concurrentPerAgent?: number;
+    /** Piso e teto da previsão (min). Padrão 2 e 120. */
+    minMinutes?: number;
+    maxMinutes?: number;
+    /** Modelo do aviso com minutos. Vazio = texto padrão. */
+    busyMessage?: string;
+    /** Modelo quando não dá para estimar (ninguém disponível). Vazio = texto padrão. */
+    unknownMessage?: string;
+    /** Modelo fora do horário. Vazio = o aviso de horário de sempre. */
+    closedMessage?: string;
+    /** Rótulos dos botões (1 a 20 caracteres, diferentes). */
+    waitLabel?: string;
+    laterLabel?: string;
+    /** O que "chamar depois" faz. Padrão "keep_queue" (confirma e mantém na fila). */
+    laterAction?: "keep_queue" | "close" | "callback_task";
+    /** laterAction "close": tabulação aplicada ao encerrar. */
+    laterTabulationId?: string;
+  };
+  /**
+   * Alerta de prazo da transferência. Ausente (padrão) = nenhum aviso. Com
+   * `minutes`, uma conversa transferida que passa desse prazo sem resposta de
+   * pessoa gera UMA notificação interna do CRM (nunca mensagem ao cliente) para
+   * `notify`: "admins" (padrão) ou "department" (equipe do departamento da conversa).
+   */
+  slaAlert?: {
+    minutes?: number;
+    notify?: "admins" | "department";
   };
   /**
    * O que a transferência leva. "follow_department" (padrão): vale o
@@ -911,6 +1011,22 @@ export interface V2AgentConfig {
   voice?: V2VoiceConfig;
   /** Tamanho preferido das respostas. */
   responseLength?: "short" | "medium" | "long";
+  /**
+   * Privacidade do contato. `greetingFirstNameOnly` (padrão ligado; só `false`
+   * explícito desliga): saudações, mensagens com @nome e os dados que o modelo
+   * pode citar usam só o primeiro nome. E-mail, telefone e CPF do contato que o
+   * cliente não escreveu no turno saem mascarados da resposta, sempre.
+   */
+  privacy?: {
+    greetingFirstNameOnly?: boolean;
+    /**
+     * Nomes de cadastro que a org usa como rótulo (origem, campanha) e não são
+     * pessoa: o contato com esse nome fica "sem nome" para o agente (não é
+     * chamado por ele nem entra em informação montada do nome). Vazio = só a
+     * lista padrão do motor.
+     */
+    contactPlaceholderNames?: string[];
+  };
   /** Quanto emoji o agente usa nas respostas. */
   emojis?: "none" | "light" | "moderate";
   /**
@@ -939,6 +1055,27 @@ export interface V2AgentConfig {
    * modelo para cada afirmação, além das regras; "rules" só as regras fixas.
    */
   groundingCheck?: "model" | "rules";
+  /**
+   * Nome de oferta inventado: "off" (padrão) não confere; "flag" marca como
+   * afirmação sem fonte o nome (2 a 5 palavras com inicial maiúscula) citado logo
+   * após um termo de `vocabulary.offerTerms` que não está no catálogo permitido,
+   * nas fontes, no texto do cliente nem em `vocabulary.offerNameIgnore`. Sem
+   * `offerTerms` a checagem não faz nada.
+   */
+  offerNameCheck?: "off" | "flag";
+  /**
+   * Só quando as fontes passam do limite da checagem por modelo: fatia do
+   * limite (0,1 a 0,9; padrão 0,5) reservada à evidência do turno (materiais
+   * recuperados, consultas, catálogo, cartões, contexto do contato), antes das
+   * regras globais longas. Cabendo tudo, não muda nada.
+   */
+  groundingEvidenceShare?: number;
+  /**
+   * Prazo (ms, 500 a 30000; padrão 3500) da reformulação da pergunta para a
+   * busca nos materiais. Estourou ou falhou: o turno segue com a pergunta
+   * original e registra o passo em `contextSnapshot.facts.auxDegraded`.
+   */
+  queryRewriteTimeoutMs?: number;
   /** Conferência barrou e a reescrita não resolveu: transfere (padrão) ou responde com o que foi conferido. */
   groundingFallback?: "handoff" | "answer";
   /** Frase de "vou confirmar" usada pelo groundingFallback="answer". */
@@ -959,6 +1096,19 @@ export interface V2AgentConfig {
   replyBubbles?: "single" | "split";
   /** Lê o texto do último disparo no chat e atende a partir dele. */
   useDispatchText?: boolean;
+  /** Como o motor acha o disparo a que o cliente responde. Ausente = o último modelo da conversa. */
+  dispatch?: V2DispatchConfig;
+  /**
+   * Quando o verificador marca afirmação sem base na resposta: "log" (padrão)
+   * segue o fluxo de sempre (corta a frase, reescreve, responde só com o
+   * conferido ou transfere); "regenerate_once" refaz a resposta uma vez só com
+   * o que está na base; "safe_fallback" troca por uma resposta neutra.
+   */
+  unsupportedClaimPolicy?: V2UnsupportedClaimPolicy;
+  /** Frase neutra do "safe_fallback" (vazio = a frase de "sem fonte" do agente). */
+  unsupportedClaimFallbackMessage?: string;
+  /** O que o "safe_fallback" faz: "message" (padrão) responde a frase neutra; "handoff" transfere. */
+  unsupportedClaimFallbackAction?: "message" | "handoff";
   /**
    * Vocabulário do negócio que o motor usa (busca de produto, pergunta de
    * preço/condição, conferência, categorias). Vazio = comportamento neutro.

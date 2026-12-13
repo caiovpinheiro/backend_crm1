@@ -32,6 +32,7 @@ vi.mock("@/services/deals", () => ({
   assertStageEntryFields: mocks.assertStageEntryFields,
   createDealEventsMany: mocks.createDealEventsMany,
   invalidateBoardsForPipelines: mocks.invalidateBoardsForPipelines,
+  repriceOnReopen: vi.fn(),
   syncBoardsAfterDealChanges: mocks.syncBoardsAfterDealChanges,
   DEAL_MOVED_BATCH_LIMIT: 50,
   StageFieldsRequiredError: class StageFieldsRequiredError extends Error {},

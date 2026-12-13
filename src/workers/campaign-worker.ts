@@ -15,6 +15,7 @@ import {
   type MetaAttachPayload,
   type MetaOutboundPayload,
 } from "@/lib/queue";
+import { isOutboundGuardBlockedError, withOutboundGuardScope, type OutboundSender } from "@/lib/outbound-guard-scope";
 import { processMetaAttach } from "@/jobs/whatsapp/meta-attach.job";
 import { processMetaOutbound } from "@/jobs/whatsapp/meta-outbound.job";
 import { startWhatsappOwnedSweepers } from "@/lib/sse-bus";
@@ -86,6 +87,17 @@ async function conversationOrganizationId(conversationId: string): Promise<strin
   return conv?.organizationId ?? null;
 }
 
+/** Autor carimbado no enfileiramento (ausente = humano, job anterior à trava). */
+function withGuardSender<T>(
+  data: { outboundSender?: OutboundSender; outboundOrigin?: string; organizationId: string },
+  fn: () => Promise<T>,
+): Promise<T> {
+  return withOutboundGuardScope(
+    { sender: data.outboundSender ?? "human", organizationId: data.organizationId, origin: data.outboundOrigin },
+    fn,
+  );
+}
+
 /**
  * Processadores das filas de envio Meta (exportados para os testes). Cada
  * tentativa do BullMQ (inclusive a retentativa) passa pela guarda do kill
@@ -110,7 +122,7 @@ export async function metaAttachProcessor(job: Job<MetaAttachPayload>, token?: s
             error: PROACTIVE_HOLD_EXPIRED_MESSAGE,
           }),
       },
-      () => processMetaAttach(job.data),
+      () => withGuardSender(job.data, () => processMetaAttach(job.data)),
     ),
   );
 }
@@ -133,7 +145,7 @@ export async function metaOutboundProcessor(job: Job<MetaOutboundPayload>, token
             error: PROACTIVE_HOLD_EXPIRED_MESSAGE,
           }),
       },
-      () => processMetaOutbound(job.data),
+      () => withGuardSender(job.data, () => processMetaOutbound(job.data)),
     ),
   );
 }
@@ -159,7 +171,7 @@ export function startCampaignWorkers() {
     );
     if (!job?.data) return;
     const attempts = job.opts.attempts ?? 1;
-    if (job.attemptsMade < attempts) return;
+    if (job.attemptsMade < attempts && !isOutboundGuardBlockedError(err)) return;
     const error =
       err instanceof Error ? err.message : "Falha no envio de mídia";
     void withSystemContext(job.data.organizationId, () =>
@@ -192,7 +204,7 @@ export function startCampaignWorkers() {
     );
     if (!job?.data) return;
     const attempts = job.opts.attempts ?? 1;
-    if (job.attemptsMade < attempts) return;
+    if (job.attemptsMade < attempts && !isOutboundGuardBlockedError(err)) return;
     const error =
       err instanceof Error ? err.message : "Falha no envio de texto";
     void withSystemContext(job.data.organizationId, () =>

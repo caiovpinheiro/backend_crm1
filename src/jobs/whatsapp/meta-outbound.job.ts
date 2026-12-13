@@ -5,6 +5,7 @@
  * A API só persiste a mensagem `pending` e enfileira; fallback síncrono
  * quando Redis está down (rota de messages / sendTemplateToConversation).
  */
+import { recordNoOrgChannel } from "@/lib/outbound-no-channel";
 import { logEvent } from "@/services/activity-log";
 import { fireTrigger, buildMessageTriggerData } from "@/services/automation-triggers";
 import { getContactWhatsAppTargets } from "@/lib/contact-whatsapp-target";
@@ -21,6 +22,7 @@ import { publishMessageStatus } from "@/lib/realtime-events";
 import { maskPhone } from "@/lib/pii-mask";
 import { getLogger } from "@/lib/logger";
 import { noteMessageChange } from "@/lib/cache/message-versions";
+import { isOutboundGuardBlockedError, type OutboundGuardBlocked } from "@/lib/outbound-guard-scope";
 import { isProactiveSendHeldError } from "@/lib/proactive-send-guard";
 
 const log = getLogger("jobs.whatsapp.meta-outbound");
@@ -115,6 +117,8 @@ async function afterSuccessfulSend(
 async function failOutbound(
   payload: MetaOutboundPayload,
   error: string,
+  /** Trava de última milha: retenção registrada; sem erro na conversa e sem retry. */
+  blocked?: OutboundGuardBlocked,
 ): Promise<never> {
   await prisma.message
     .updateMany({
@@ -123,7 +127,7 @@ async function failOutbound(
     })
     .catch(() => {});
   void noteMessageChange(payload.organizationId, payload.conversationId, "upd", payload.messageId);
-  await markConversationError(payload.conversationId, true);
+  if (!blocked) await markConversationError(payload.conversationId, true);
   publishStatus(
     payload.organizationId,
     payload.conversationId,
@@ -131,7 +135,7 @@ async function failOutbound(
     "failed",
     error,
   );
-  throw new Error(error);
+  throw blocked ?? new Error(error);
 }
 
 async function processMetaOutboundTemplate(
@@ -152,7 +156,12 @@ async function processMetaOutboundTemplate(
     (channel?.config as Record<string, unknown> | null | undefined) ?? null,
   );
   if (!client.configured) {
-    return failOutbound(payload, "Meta WhatsApp API não configurada.");
+    await recordNoOrgChannel({
+      organizationId: payload.organizationId,
+      source: "meta_outbound_template",
+      entityId: payload.messageId,
+    });
+    return failOutbound(payload, "no_org_channel: Meta WhatsApp API não configurada para a organização.");
   }
 
   const waTarget = await getContactWhatsAppTargets(payload.contactId);
@@ -212,6 +221,7 @@ async function processMetaOutboundTemplate(
   } catch (err) {
     // Kill switch (E0.1): retenção, não falha — o consumidor reagenda o job.
     if (isProactiveSendHeldError(err)) throw err;
+    if (isOutboundGuardBlockedError(err)) return failOutbound(payload, err.message, err);
     return failOutbound(payload, formatMetaSendError(err));
   }
 }
@@ -242,6 +252,12 @@ export async function processMetaOutbound(
     waJid: payload.waJid,
   });
 
+  if (result.failed && result.guardBlocked) {
+    // Trava de última milha: a bolha já ficou `failed` com o motivo; o erro
+    // é `UnrecoverableError` (nada de nova tentativa) e não marca a conversa.
+    publishStatus(payload.organizationId, payload.conversationId, payload.messageId, "failed", result.error);
+    throw result.guardBlocked;
+  }
   if (result.failed) {
     await markConversationError(payload.conversationId, true);
     publishStatus(

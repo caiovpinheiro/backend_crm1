@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { callV2LLM, buildV2ToolSet, knowledgePrefetchQuery, schedulingConfirmationSentences } from "../llm";
+import { callV2LLM, buildV2ToolSet, knowledgePrefetchQuery, schedulingConfirmationSentences, mentionsCompletedCourse, isAdvancedLevelConversation, isAdvancedLevelProduct } from "../llm";
 import { generateWithTools } from "@/services/ai/provider";
+import { runWithV2Trace, takeV2Facts } from "../trace";
 import { buildV2ProductCard } from "../product-card";
 import { getAgentApiKey } from "@/services/ai/agent-key";
 import {
@@ -448,6 +449,70 @@ describe("callV2LLM — reformulação da busca", () => {
 
     expect(searchV2Knowledge).toHaveBeenCalledTimes(1);
     expect(result.output.reply).toBe("ok");
+  });
+
+  async function runWithFacts(config: V2AgentConfig) {
+    return runWithV2Trace(async () => {
+      const result = await run(config);
+      return { result, facts: takeV2Facts() };
+    });
+  }
+
+  it("estouro do prazo na reformulação: responde com a pergunta original e registra rewrite_timeout", async () => {
+    (generateWithTools as ReturnType<typeof vi.fn>).mockImplementation(async (args: { tools?: unknown }) =>
+      args.tools === undefined
+        ? new Promise(() => undefined) // a reformulação nunca responde
+        : makeLLMResponse(JSON.stringify({ reply: "ok", actions: [] })),
+    );
+    (searchV2Knowledge as ReturnType<typeof vi.fn>).mockResolvedValue({ query: "x", chunks: [chunkB] });
+    const config = baseConfig({ allowedKnowledgeDocIds: ["doc-b"], queryRewriteTimeoutMs: 500 } as Partial<V2AgentConfig>);
+
+    const { result, facts } = await runWithFacts(config);
+
+    expect(result.output.reply).toBe("ok");
+    expect(searchV2Knowledge).toHaveBeenCalledTimes(1);
+    expect((searchV2Knowledge as ReturnType<typeof vi.fn>).mock.calls[0][0].query).toBe("minha empresa está pedindo uma comprovação de que sou cliente");
+    expect(facts?.auxDegraded).toEqual([{ step: "query_rewrite", code: "rewrite_timeout", timeoutMs: 500 }]);
+    expect(facts?.turnDegraded).toBe("rewrite_timeout");
+    expect(facts?.turnErrorTerminal).toBeUndefined();
+  });
+
+  it("erro (não prazo) na reformulação registra rewrite_error e segue", async () => {
+    (generateWithTools as ReturnType<typeof vi.fn>).mockImplementation(async (args: { tools?: unknown }) => {
+      if (args.tools === undefined) throw new Error("boom");
+      return makeLLMResponse(JSON.stringify({ reply: "ok", actions: [] }));
+    });
+    (searchV2Knowledge as ReturnType<typeof vi.fn>).mockResolvedValue({ query: "x", chunks: [chunkB] });
+    const config = baseConfig({ allowedKnowledgeDocIds: ["doc-b"] } as Partial<V2AgentConfig>);
+
+    const { result, facts } = await runWithFacts(config);
+
+    expect(result.output.reply).toBe("ok");
+    expect(facts?.auxDegraded).toEqual([{ step: "query_rewrite", code: "rewrite_error", timeoutMs: 3500 }]);
+  });
+
+  it("sucesso na reformulação: igual a antes, sem registro de degradação", async () => {
+    mockModel('{"queries": ["como emitir comprovante"]}');
+    (searchV2Knowledge as ReturnType<typeof vi.fn>).mockImplementation(async ({ query }: { query: string }) =>
+      query === "como emitir comprovante" ? { query, chunks: [chunkA] } : { query, chunks: [chunkB] },
+    );
+    const config = baseConfig({ allowedKnowledgeDocIds: ["doc-a", "doc-b"] } as Partial<V2AgentConfig>);
+
+    const { facts } = await runWithFacts(config);
+
+    expect((searchV2Knowledge as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0].query)).toContain("como emitir comprovante");
+    expect(facts?.auxDegraded).toBeUndefined();
+  });
+
+  it("erro definitivo do modelo principal continua propagando (comportamento atual)", async () => {
+    (generateWithTools as ReturnType<typeof vi.fn>).mockImplementation(async (args: { tools?: unknown }) => {
+      if (args.tools === undefined) return makeLLMResponse('{"queries": []}');
+      throw new Error("modelo fora do ar");
+    });
+    (searchV2Knowledge as ReturnType<typeof vi.fn>).mockResolvedValue({ query: "x", chunks: [chunkB] });
+    const config = baseConfig({ allowedKnowledgeDocIds: ["doc-b"] } as Partial<V2AgentConfig>);
+
+    await expect(run(config)).rejects.toThrow("modelo fora do ar");
   });
 
   it("AI_V2_QUERY_REWRITE=0 desliga a reformulação", async () => {
@@ -1323,6 +1388,29 @@ describe("escopo e repetição", () => {
     expect(r.output.handoff).toBe(false);
   });
 
+  it("reescrita pelo modelo deixa fragmento: o passo final com a oração marcada não volta nem duplica", async () => {
+    const original = "Boa pergunta! No boleto a compensação é imediata, mas o cartão leva dois dias; isso te ajuda?";
+    let checks = 0;
+    (generateWithTools as ReturnType<typeof vi.fn>).mockImplementation(async (a: { system?: string; tools?: unknown }) => {
+      if (String(a.system).includes("sustentada pelas fontes")) {
+        checks += 1;
+        return makeLLMResponse(checks <= 2 ? '{"unsupported": ["a compensação é imediata"]}' : '{"unsupported": []}');
+      }
+      if (!String(a.system).includes("# REVISÃO")) return makeLLMResponse(JSON.stringify({ reply: original, actions: [] }));
+      if (String(a.system).includes("# REVISÃO")) return makeLLMResponse(JSON.stringify({ reply: "Boa pergunta! Não tenho o prazo do boleto aqui, mas; isso te ajuda.", actions: [] }));
+      return makeLLMResponse('{"unsupported": []}');
+    });
+    const r = await runWithV2Trace(() => callV2LLM({
+      agentId: "agent-1", config: baseConfig({ groundingCheck: "model" } as Partial<V2AgentConfig>),
+      context: { contact: null, deals: [], selectedDeal: null, fields: baseConfig().contextFields },
+      userMessage: "e o boleto, compensa na hora?", stage: "active",
+    }));
+    expect(r.output.reply).not.toContain("compensação é imediata");
+    expect(r.output.reply.match(/isso te ajuda/gi)?.length ?? 0).toBeLessThanOrEqual(1);
+    expect(r.output.reply).not.toMatch(/mas;/);
+    expect(r.output.reply).toBe("Boa pergunta! Não tenho o prazo do boleto aqui; isso te ajuda.");
+  });
+
   it("link citado fora dos trechos lidos: achado num material liberado ou em domínio liberado, não é barrado", async () => {
     (knowledgeChunksContaining as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
       { docId: "d1", docTitle: "Acesso ao painel", content: "Para entrar, use o endereço https://painel.exemplo.com/entrar com o seu e-mail cadastrado." },
@@ -1564,6 +1652,17 @@ describe("ordem e forma do prompt", () => {
     for (const noise of ["${", "(opcional)", '"campo"', "tabulationId", "sentiment", "# Etapa atual", "NUNCA", "APENAS"]) {
       expect(system).not.toContain(noise);
     }
+  });
+
+  it("privacidade: com contato, o prompt manda usar no máximo o primeiro nome e nunca repetir e-mail, telefone ou CPF", async () => {
+    const withContact = { contact: { Nome: "Ana" }, citableContact: { Nome: "Ana" }, selectedDeal: null };
+    const on = await systemFor(baseConfig(), withContact);
+    expect(on).toContain("nunca escreva e-mail, telefone nem CPF do cadastro do contato");
+    expect(on).toContain("no máximo o primeiro nome");
+    const off = await systemFor(baseConfig({ privacy: { greetingFirstNameOnly: false } } as never), withContact);
+    expect(off).toContain("nunca escreva e-mail, telefone nem CPF do cadastro do contato");
+    expect(off).not.toContain("no máximo o primeiro nome");
+    expect(await systemFor(baseConfig(), { contact: null, selectedDeal: null })).not.toContain("nunca escreva e-mail");
   });
 
   it("regra de citação só quando há campo que não pode ser citado", async () => {
@@ -2189,7 +2288,7 @@ describe("conferência: frase mista e resposta de reserva sem linha crua do cart
       groundingCheck: "model",
       globalRules: [RULE],
       productPolicy: { enabled: true, sendCard: true },
-      vocabulary: { productIgnoreWords: [], productCategories: [], priceTerms: ["parcela"], conditionTerms: [], verifiableTerms: [], cardEquivalents: [], processSteps: [] },
+      vocabulary: { productIgnoreWords: [], productCategories: [], priceTerms: ["parcela"], conditionTerms: [], verifiableTerms: [], cardEquivalents: [], processSteps: [], offerTerms: [], offerNameIgnore: [], advancedLevelTerms: [], completedMarkers: [] },
       ...o,
     } as Partial<V2AgentConfig>);
   const ctx = (c: V2AgentConfig) => ({ contact: null, deals: [], selectedDeal: null, fields: c.contextFields });
@@ -2224,6 +2323,59 @@ describe("conferência: frase mista e resposta de reserva sem linha crua do cart
     // Nenhuma nova geração "de preço": só a resposta e as duas leituras do checador.
     const systems = (generateWithTools as ReturnType<typeof vi.fn>).mock.calls.map((call) => String(call[0].system ?? ""));
     expect(systems.some((sys) => sys.includes("A pessoa perguntou o valor"))).toBe(false);
+  });
+
+  it("a reescrita da conferência deixou só um fragmento: sai a reserva da conferência, nunca o fragmento", async () => {
+    const reply = "Seu cadastro já foi aprovado e o boleto compensa na hora.";
+    (generateWithTools as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply, reason: "Respondeu", actions: [] })))
+      .mockResolvedValueOnce(makeLLMResponse('{"unsupported": ["Seu cadastro já foi aprovado e o boleto compensa na hora"]}'))
+      .mockResolvedValueOnce(makeLLMResponse('{"unsupported": ["Seu cadastro já foi aprovado e o boleto compensa na hora"]}'))
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply: "Seu cadastro está aprov…", reason: "Reescreveu", actions: [] })))
+      .mockResolvedValue(makeLLMResponse('{"unsupported": []}'));
+    const c = cfg({ fallback: { noSource: { message: "Isso eu te confirmo, tá?" } } } as Partial<V2AgentConfig>);
+    const r = await runWithV2Trace(() => callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: question, stage: "active", previousMessages: history }));
+    expect(r.output.reply).toBe("Isso eu te confirmo, tá?");
+    expect(r.output.handoff).toBeFalsy();
+  });
+
+  it("a reescrita deixou só o rótulo \"Por escrito:\" (o arrumo troca o ':' por '.'): sai a reserva", async () => {
+    const reply = "A mensalidade fica R$ 250,00 no boleto.\nPor escrito: R$ 250,00";
+    (generateWithTools as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply, reason: "Respondeu", actions: [] })))
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply: "Por escrito:", reason: "Reescreveu", actions: [] })))
+      .mockResolvedValue(makeLLMResponse('{"unsupported": []}'));
+    const c = cfg({ fallback: { noSource: { message: "Isso eu te confirmo, tá?" } } } as Partial<V2AgentConfig>);
+    const r = await runWithV2Trace(() => callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: question, stage: "active", previousMessages: history }));
+    expect(r.output.reply).not.toMatch(/^Por escrito\.?$/);
+    expect(r.output.reply).toBe("Isso eu te confirmo, tá?");
+    expect(r.output.handoff).toBeFalsy();
+  });
+
+  it("a reescrita tirou o valor mas deixou o rótulo \"Por escrito:\": o rótulo vazio não vai ao cliente", async () => {
+    const reply = "O frete para sua cidade fica R$ 35,00.\nPor escrito: R$ 35,00";
+    (generateWithTools as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply, reason: "Respondeu", actions: [] })))
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply: "Não tenho o valor do frete aqui.\nPor escrito:", reason: "Reescreveu", actions: [] })))
+      .mockResolvedValue(makeLLMResponse('{"unsupported": []}'));
+    const c = cfg({ fallback: { noSource: { message: "Isso eu te confirmo, tá?" } } } as Partial<V2AgentConfig>);
+    const r = await runWithV2Trace(() => callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "Quanto tempo leva a entrega?", stage: "active", previousMessages: history }));
+    expect(r.output.reply).toBe("Não tenho o valor do frete aqui.");
+    expect(r.output.handoff).toBeFalsy();
+  });
+
+  it("a resposta original fechava com pergunta: o fragmento também não sai, com o passo final colado", async () => {
+    const reply = "Seu cadastro já foi aprovado e o boleto compensa na hora. Quer seguir assim?";
+    (generateWithTools as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply, reason: "Respondeu", actions: [] })))
+      .mockResolvedValueOnce(makeLLMResponse('{"unsupported": ["Seu cadastro já foi aprovado e o boleto compensa na hora"]}'))
+      .mockResolvedValueOnce(makeLLMResponse('{"unsupported": ["Seu cadastro já foi aprovado e o boleto compensa na hora"]}'))
+      .mockResolvedValueOnce(makeLLMResponse(JSON.stringify({ reply: "Seu cadastro está aprov…", reason: "Reescreveu", actions: [] })))
+      .mockResolvedValue(makeLLMResponse('{"unsupported": []}'));
+    const c = cfg({ fallback: { noSource: { message: "Isso eu te confirmo, tá?" } } } as Partial<V2AgentConfig>);
+    const r = await runWithV2Trace(() => callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: question, stage: "active", previousMessages: history }));
+    expect(r.output.reply).toBe("Isso eu te confirmo, tá?");
+    expect(r.output.handoff).toBeFalsy();
   });
 
   it("a conferência cortou tudo e transferiu: a reserva não cola a linha crua do cartão", async () => {
@@ -2265,6 +2417,8 @@ const CRUZEIRO_VOCAB: NonNullable<V2AgentConfig["vocabulary"]> = {
   verifiableTerms: [],
   cardEquivalents: [],
   processSteps: [],
+  offerTerms: [],
+  offerNameIgnore: [], advancedLevelTerms: [], completedMarkers: [],
 };
 
 describe("cartão de categoria diferente da pedida (vocabulário do agente)", () => {
@@ -2425,5 +2579,178 @@ describe("produto da conversa com histórico que cita produtos demais (rodada 3,
     expect(r.systemPrompt).toContain("# Produtos já citados nesta conversa");
     expect(r.output.handoff).toBe(false);
     expect(r.output.reply).toContain("R$ 173,50");
+  });
+});
+
+
+describe("código de erro do turno (ferramenta e base)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  const ctxEmpty = { contact: null, deals: [], selectedDeal: null, fields: { contact: [], deal: [] } };
+
+  async function noted<T>(fn: () => Promise<T>): Promise<string | undefined> {
+    const { runWithV2Trace } = await import("../trace");
+    const { peekTurnError } = await import("../turn-error");
+    return runWithV2Trace(async () => {
+      await fn().catch(() => undefined);
+      return peekTurnError();
+    });
+  }
+
+  it("ferramenta que falha: tool_error:<nome>, sem a mensagem da exceção", async () => {
+    (searchV2Products as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("falha com o cliente 529.982.247-25"));
+    const { tools } = buildV2ToolSet({ config: baseConfig(), context: ctxEmpty, agentId: "agent-1", apiKey: "key" });
+    let result: unknown;
+    const code = await noted(async () => {
+      result = await (tools.search_products!.execute as any)({ query: "a" }, {} as any);
+    });
+    expect(code).toBe("tool_error:search_products");
+    // O resultado devolvido ao modelo não muda.
+    expect(result).toMatchObject({ ok: false });
+  });
+
+  it("falha da ferramenta de base de conhecimento: kb_error", async () => {
+    (searchV2Knowledge as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("pgvector fora"));
+    const { tools } = buildV2ToolSet({ config: baseConfig({ allowedKnowledgeDocIds: ["doc-1"] } as Partial<V2AgentConfig>), context: ctxEmpty, agentId: "agent-1", apiKey: "key" });
+    const code = await noted(async () => {
+      await (tools.knowledge_search!.execute as any)({ query: "como emitir" }, {} as any);
+    });
+    expect(code).toBe("kb_error");
+  });
+
+  it("falha da pré-busca na base: o turno segue e a coluna de erro fica vazia (recuperada)", async () => {
+    (searchV2Knowledge as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("pgvector fora"));
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Oi", handoff: false, concluded: false, reason: "x", actions: [], collected: {} })));
+    const config = baseConfig({ allowedKnowledgeDocIds: ["doc-1"] } as Partial<V2AgentConfig>);
+    let reply: string | undefined;
+    const code = await noted(async () => {
+      const r = await callV2LLM({ agentId: "agent-1", config, context: { ...ctxEmpty, fields: config.contextFields }, userMessage: "minha empresa pediu um comprovante de vínculo", stage: "active" });
+      reply = r.output.reply;
+    });
+    expect(code).toBeUndefined();
+    expect(reply).toBe("Oi");
+  });
+
+  it("chamada final sem ferramentas que falha (recuperada): sem erro do turno", async () => {
+    (searchV2Products as ReturnType<typeof vi.fn>).mockResolvedValue({ total: 0, products: [] });
+    (generateWithTools as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce({ ...makeLLMResponse("", [{ toolName: "search_products", args: { query: "a" }, result: { total: 0, products: [] } }]), finishReason: "tool-calls" })
+      .mockRejectedValueOnce(Object.assign(new Error("x"), { name: "TimeoutError" }))
+      .mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Oi", handoff: false, concluded: false, reason: "x", actions: [], collected: {} })));
+    const code = await noted(() => callV2LLM({ agentId: "agent-1", config: baseConfig(), context: { ...ctxEmpty, fields: baseConfig().contextFields }, userMessage: "quero ver planos", stage: "active" }));
+    expect(code).toBeUndefined();
+  });
+
+  it("pré-busca falha e depois o modelo falha: vale o código do modelo", async () => {
+    const { runWithV2Trace } = await import("../trace");
+    const { noteTurnDegraded, noteTurnError, resolveTurnErrorCode, peekTurnError } = await import("../turn-error");
+    const out = runWithV2Trace(async () => {
+      noteTurnDegraded("kb_error");
+      noteTurnError("tool_error:search_products");
+      noteTurnError("llm_timeout", { terminal: true });
+      return peekTurnError();
+    });
+    expect(await out).toBe("llm_timeout");
+    expect(resolveTurnErrorCode({ facts: { turnError: "kb_error", turnErrorTerminal: "llm_timeout" } })).toBe("llm_timeout");
+    expect(resolveTurnErrorCode({ facts: { turnDegraded: "kb_error" } })).toBeNull();
+  });
+});
+
+describe("curso já concluído e conversa de pós: cartão e preço não vão do produto errado", () => {
+  const ADM = { id: "adm", name: "Administração", sku: null, type: "SERVICE", unit: "mês", price: 156.15, priceFormatted: "R$ 156,15", listPrice: 173.5, listPriceFormatted: "R$ 173,50", course: { level: "Graduação", degree: "Bacharelado" }, description: null, customFields: [] };
+  const ENG = { ...ADM, id: "eng", name: "Engenharia Civil" };
+  const POS = { ...ADM, id: "fin", name: "Finanças", course: { level: "Pós-Graduação", degree: "Pós" } };
+  const ADV = ["pós*", "pós-graduação", "mba", "especialização"];
+  const cfg = () => baseConfig({ productPolicy: { enabled: true, sendCard: true }, vocabulary: { advancedLevelTerms: ADV, completedMarkers: ["minha graduação é em", "tenho graduação em"] } } as unknown as Partial<V2AgentConfig>);
+  const ctx = (c: V2AgentConfig) => ({ contact: null, deals: [], selectedDeal: null, fields: c.contextFields });
+  const named = (list: Array<typeof ADM>) => async (a: { message: string }) => list.filter((p) => new RegExp(p.name.split(" ")[0].slice(0, 7), "i").test(a.message));
+  const sends = (r: Awaited<ReturnType<typeof callV2LLM>>) => r.output.actions.filter((a) => a.type === "send_product");
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (findV2ProductsNamedIn as ReturnType<typeof vi.fn>).mockImplementation(named([ADM, ENG]));
+    (buildV2ProductCard as ReturnType<typeof vi.fn>).mockImplementation(async () => ({ productId: "adm", name: "Administração", text: "🎓 Administração\n💰 R$ 156,15", image: null }));
+  });
+
+  it("funções puras: marcadores de curso concluído, conversa de pós e nível", () => {
+    const mk = ["minha graduação é em", "tenho graduação em"];
+    expect(mentionsCompletedCourse("quero pós em finanças, sou formada em administração", "Administração")).toBe(true);
+    expect(mentionsCompletedCourse("Sou formado em engenharia civil, pode?", "Engenharia Civil")).toBe(true);
+    expect(mentionsCompletedCourse("me formei em Administração em 2019", "Administração")).toBe(true);
+    expect(mentionsCompletedCourse("já fiz a administração", "Administração")).toBe(true);
+    expect(mentionsCompletedCourse("concluí administração", "Administração")).toBe(true);
+    expect(mentionsCompletedCourse("minha graduação é em administração", "Administração", mk)).toBe(true);
+    expect(mentionsCompletedCourse("minha graduação é em administração", "Administração")).toBe(false);
+    expect(mentionsCompletedCourse("quero administração", "Administração", mk)).toBe(false);
+    expect(mentionsCompletedCourse("quanto é administração?", "Administração", mk)).toBe(false);
+    expect(isAdvancedLevelConversation(ADV, "quero pós em finanças")).toBe(true);
+    expect(isAdvancedLevelConversation(ADV, "quero um MBA")).toBe(true);
+    expect(isAdvancedLevelConversation(ADV, "quero administração")).toBe(false);
+    expect(isAdvancedLevelConversation([], "quero pós em finanças")).toBe(false);
+    expect(isAdvancedLevelProduct(POS, ADV)).toBe(true);
+    expect(isAdvancedLevelProduct(ADM, ADV)).toBe(false);
+    expect(isAdvancedLevelProduct({ name: "Direito" }, ADV)).toBeNull();
+  });
+
+  it("\"quero pós em finanças, sou formada em administração\": sem cartão da graduação", async () => {
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Que legal! Qual pós você prefere?", actions: [] })));
+    const c = cfg();
+    const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "quero pós em finanças, sou formada em administração", stage: "active" });
+    expect(sends(r)).toHaveLength(0);
+  });
+
+  it("\"sou formada em engenharia civil, pode?\": sem cartão de Engenharia Civil", async () => {
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Pode sim! Qual área te interessa?", actions: [] })));
+    const c = cfg();
+    const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "sou formada em engenharia civil, pode?", stage: "active" });
+    expect(sends(r)).toHaveLength(0);
+  });
+
+  it("\"quero administração\" continua anexando o cartão", async () => {
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Ótima escolha! Te mandei o curso aqui embaixo.", actions: [] })));
+    const c = cfg();
+    const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "quero administração", stage: "active" });
+    expect(sends(r)).toEqual([expect.objectContaining({ productId: "adm" })]);
+  });
+
+  it("depois da graduação já feita: \"quanto custa e quanto dura\" não vira a linha de preço da graduação", async () => {
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Me diz qual das pós você prefere pra eu te passar o valor.", actions: [] })));
+    const c = cfg();
+    const history = [{ role: "user" as const, content: "quero pós em finanças, sou formada em administração" }, { role: "assistant" as const, content: "Que legal! Qual pós você prefere?" }];
+    const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "quanto custa e quanto dura", stage: "active", previousMessages: history });
+    expect(r.output.reply).toBe("Me diz qual das pós você prefere pra eu te passar o valor.");
+    expect(r.output.reply).not.toContain("R$");
+    expect((generateWithTools as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(1);
+  });
+
+  it("conversa de pós com produto que não é pós: não troca a resposta pelo preço dele", async () => {
+    const EE = { ...ADM, id: "ee", name: "Educação Especial", priceFormatted: "R$ 99,00" };
+    (findV2ProductsNamedIn as ReturnType<typeof vi.fn>).mockImplementation(async (a: { message: string }) => (/educa/i.test(a.message) ? [EE] : []));
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Te passo o valor assim que confirmar a pós.", actions: [] })));
+    const c = cfg();
+    const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "oi, tenho interesse em pós em educação especial, qto fica", stage: "active" });
+    expect(r.output.reply).toBe("Te passo o valor assim que confirmar a pós.");
+    expect(sends(r)).toHaveLength(0);
+  });
+
+  it("\"quanto é administração?\" com o cartão de Administração enviado continua respondendo o preço", async () => {
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Não tenho o valor aqui.", handoff: true, actions: [] })));
+    const c = cfg();
+    const history = [{ role: "user" as const, content: "quero administração" }, { role: "assistant" as const, content: "Te mandei o curso de Administração 😊" }];
+    const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "quanto é administração?", stage: "active", previousMessages: history });
+    expect(r.output.handoff).toBe(false);
+    expect(r.output.reply).toBe("Administração: de R$ 173,50 por R$ 156,15.");
+  });
+
+  it("conversa de pós com produto de pós continua normal (cartão e preço)", async () => {
+    (findV2ProductsNamedIn as ReturnType<typeof vi.fn>).mockImplementation(async (a: { message: string }) => (/finan/i.test(a.message) ? [POS] : []));
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Ótima escolha! Te mandei o curso aqui embaixo.", actions: [] })));
+    const c = cfg();
+    const r = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "quero a pós em finanças", stage: "active" });
+    expect(sends(r)).toEqual([expect.objectContaining({ productId: "fin" })]);
+    (generateWithTools as ReturnType<typeof vi.fn>).mockResolvedValue(makeLLMResponse(JSON.stringify({ reply: "Não tenho o valor aqui.", handoff: true, actions: [] })));
+    const history = [{ role: "user" as const, content: "quero a pós em finanças" }, { role: "assistant" as const, content: "Te mandei o curso de Finanças 😊" }];
+    const r2 = await callV2LLM({ agentId: "agent-1", config: c, context: ctx(c), userMessage: "qto fica por mês?", stage: "active", previousMessages: history });
+    expect(r2.output.reply).toBe("Finanças: de R$ 173,50 por R$ 156,15.");
   });
 });

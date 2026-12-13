@@ -22,6 +22,9 @@ import { getLogger } from "@/lib/logger";
 import { getOrgSettingFor, getOrgSettingOrDefault } from "@/lib/org-settings";
 import { prisma } from "@/lib/prisma";
 import { prismaBase } from "@/lib/prisma-base";
+import { getOrgIdOrNull } from "@/lib/request-context";
+import { captureCsatReply } from "@/services/csat/answer";
+import { orgHasHumanRoute } from "@/services/distribution/return-route";
 
 const log = getLogger("post-close-return");
 
@@ -39,8 +42,14 @@ export type RecentResolvedConversation = {
 };
 
 export type PostCloseInbound =
+  // Nota 1 a 5 da pesquisa de satisfação (CSAT): fica na conversa encerrada, como a cortesia.
+  | { kind: "survey_answer"; conversation: RecentResolvedConversation; score: number }
   | { kind: "courtesy"; conversation: RecentResolvedConversation; windowMinutes: number }
-  | { kind: "return_to_human"; conversation: RecentResolvedConversation; windowMinutes: number };
+  | { kind: "return_to_human"; conversation: RecentResolvedConversation; windowMinutes: number }
+  // Voltou de atendimento de pessoa, mas a org não tem rota humana (distribuição
+  // desligada, Por Leads ou sem widget): a IA atende como antes. Quem cria o
+  // ticket registra `post_close_return_unrouted`.
+  | { kind: "return_to_human_unrouted"; conversation: RecentResolvedConversation; windowMinutes: number };
 
 /** Minutos de uma configuração da org; inválido cai no padrão, negativo vira 0. */
 export async function postCloseWindowMinutes(key: string, fallback: number): Promise<number> {
@@ -48,6 +57,10 @@ export async function postCloseWindowMinutes(key: string, fallback: number): Pro
   const n = Number.parseInt(String(raw).trim(), 10);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(0, n);
+}
+
+function isMediaMessage(messageType: string | null | undefined): boolean {
+  return messageHasMedia({ direction: "in", content: "", messageType: messageType ?? "" });
 }
 
 /** Só texto curto de cortesia: sem mídia, sem pergunta, sem pedido. */
@@ -95,6 +108,26 @@ export async function resolvePostCloseInbound(args: {
   now?: Date;
 }): Promise<PostCloseInbound | null> {
   try {
+    // Resposta da pesquisa de satisfação (CSAT): antes da cortesia. Só com a
+    // pesquisa ligada na org e só se a mensagem pode ser nota ou opt-out; com
+    // a chave ausente nada além da leitura da config (em cache) acontece.
+    const csat = await captureCsatReply({
+      organizationId: getOrgIdOrNull(),
+      contactId: args.contactId,
+      channelId: args.channelId,
+      text: isMediaMessage(args.messageType) ? null : args.text,
+      now: args.now,
+    });
+    if (csat?.kind === "answered") {
+      const closed = await prisma.conversation.findUnique({
+        where: { id: csat.conversationId },
+        select: { id: true, organizationId: true, channelId: true, closedAt: true, hasHumanReply: true },
+      });
+      if (closed) {
+        log.info({ contactId: args.contactId, conversationId: closed.id }, "[pós-encerramento] resposta da pesquisa fica na conversa encerrada; sem ticket novo, sem IA");
+        return { kind: "survey_answer", conversation: closed, score: csat.score };
+      }
+    }
     const courtesyMinutes = await postCloseWindowMinutes(POST_CLOSE_COURTESY_MINUTES_KEY, POST_CLOSE_COURTESY_MINUTES_DEFAULT);
     if (courtesyMinutes > 0 && isCourtesyOnlyInbound(args.text, args.messageType)) {
       const recent = await findRecentResolvedConversation({
@@ -121,6 +154,13 @@ export async function resolvePostCloseInbound(args: {
         withinMs: returnMinutes * 60_000,
         now: args.now,
       });
+      if (recent?.hasHumanReply && !(await orgHasHumanRoute(recent.organizationId))) {
+        log.warn(
+          { contactId: args.contactId, conversationId: recent.id },
+          "[pós-encerramento] retorno após atendimento de pessoa, mas a org não tem rota humana; a IA atende",
+        );
+        return { kind: "return_to_human_unrouted", conversation: recent, windowMinutes: returnMinutes };
+      }
       if (recent?.hasHumanReply) {
         log.info(
           { contactId: args.contactId, conversationId: recent.id, windowMinutes: returnMinutes },
@@ -183,7 +223,11 @@ export async function isReturnToHumanTicket(conversationId: string): Promise<boo
       select: { closedAt: true, hasHumanReply: true },
     });
     if (!prev?.closedAt || !prev.hasHumanReply) return false;
-    return conv.createdAt.getTime() - prev.closedAt.getTime() <= minutes * 60_000;
+    if (conv.createdAt.getTime() - prev.closedAt.getTime() > minutes * 60_000) return false;
+    // Com pessoa como dona o ticket é dela. Sem dono e sem rota humana ninguém
+    // atenderia: a IA volta a atender.
+    if (conv.assignedTo?.type === "HUMAN") return true;
+    return orgHasHumanRoute(conv.organizationId);
   } catch (err) {
     log.warn({ err: err instanceof Error ? err.message : String(err) }, "[pós-encerramento] estado de retorno ao humano falhou; caminho normal");
     return false;

@@ -92,8 +92,8 @@ describe("MetaWhatsAppClient — kill switch de envio proativo", () => {
     const err = await inOrg(() => withProactiveSendScope("automation", () => client.sendText("5511999999999", "oi"))).catch((e) => e);
     expect(err).toMatchObject({ code: "PROACTIVE_SENDS_STOPPED" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    // 1ª tentativa liberada; antes da 2ª, chave acionada (+1 leitura da validade).
-    expect(mocks.reads).toBe(3);
+    // 1ª tentativa liberada; antes da 2ª, chave acionada (+2 leituras: validade em horas e teto de atraso opcional).
+    expect(mocks.reads).toBe(4);
   });
 });
 

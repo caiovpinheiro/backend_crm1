@@ -19,12 +19,18 @@ import { maybeDistributeNewInboundTicket } from "@/services/distribution";
 import { inheritContactAssigneeForNewTicket } from "@/services/ai/attendance-gate";
 import { aiTurnSkipReason, resolveReturnToHuman } from "@/services/ai/inbound-turn-gate";
 import { onInboundMessageForAi } from "@/services/ai/turn-manager";
+import {
+  AUTOMATION_PRECEDENCE_SKIP_REASON,
+  fireMessageReceivedWithPrecedence,
+} from "@/services/ai/automation-precedence";
 import { resolvePostCloseInbound } from "@/services/post-close-return";
+import { recordPostCloseReturnUnrouted } from "@/services/distribution/return-route";
 import { ensureInboundAiAttendance } from "@/services/ai-v2/first-attendance";
 import { processIncomingMessage as processSalesbotMessage } from "@/services/automation-context";
 import { notifyInboundMessage } from "@/lib/web-push";
 import { cancelPendingForConversation } from "@/services/scheduled-messages";
 import { touchInbound, warnTouchInboundFailed } from "@/lib/conversation-inbound";
+import { noteInboundFromContact } from "@/lib/outbound-guard";
 import { getLogger } from "@/lib/logger";
 import { maskPhone } from "@/lib/pii-mask";
 import { safeFetchBytes } from "@/lib/safe-fetch";
@@ -364,7 +370,7 @@ async function findOrCreateConversation(
     text: opening?.content,
     messageType: opening?.messageType,
   });
-  if (postClose?.kind === "courtesy") {
+  if (postClose?.kind === "courtesy" || postClose?.kind === "survey_answer") {
     const closed = await prisma.conversation.findUnique({ where: { id: postClose.conversation.id }, select: CONV_SELECT });
     if (closed) return { ...closed, postCloseCourtesy: true as const };
   }
@@ -386,12 +392,23 @@ async function findOrCreateConversation(
         select: CONV_SELECT,
       }),
     );
+    if (postClose?.kind === "return_to_human_unrouted") {
+      recordPostCloseReturnUnrouted({
+        organizationId: postClose.conversation.organizationId,
+        conversationId: created.id,
+        contactId,
+        outcome: "released_to_ai",
+        cause: "no_human_route",
+        previousConversationId: postClose.conversation.id,
+      });
+    }
     await maybeDistributeNewInboundTicket({
       conversationId: created.id,
       contactId,
       assignedToId: inheritAssignee,
       // Voltou de atendimento de pessoa: a fila humana, não a IA.
       skipAiFirstAttendance: returnToHuman,
+      returnToHuman,
     });
     emitConversationCreated({
       contactId,
@@ -904,6 +921,11 @@ export async function handleBaileysMessage(
         channel: "whatsapp",
       }),
     );
+    // Contato falou: zera a trava de duplicata da conversa (época).
+    await noteInboundFromContact({
+      organizationId: channelOwner.organizationId,
+      recipients: [rawJid, jid].map((j) => String(j).replace(/@.*$/, "").replace(/:\d+$/, "")),
+    });
 
     // Cliente respondeu: cancela qualquer mensagem agendada pendente.
     cancelPendingForConversation(conversation.id, "client_reply").catch(
@@ -989,25 +1011,36 @@ export async function handleBaileysMessage(
       log.error("Falha no salesbot:", err);
     }
 
+    const baseAiSkipReason = aiTurnSkipReason({
+      hasText: Boolean(parsed.text),
+      returnToHuman,
+    });
+    let aiYieldsToAutomation = false;
     try {
-      await fireTrigger("message_received", {
+      const precedence = await fireMessageReceivedWithPrecedence({
+        organizationId: contact.organizationId,
+        conversationId: conversation.id,
         contactId: contact.id,
-        data: buildMessageTriggerData({
-          channel: "WhatsApp",
-          channelId,
-          conversationId: conversation.id,
-          content: parsed.text,
-          extra: { waMessageId: parsed.externalId },
+        userMessage: parsed.text,
+        aiCandidate: !baseAiSkipReason,
+        fire: (sendingPolicy) => fireTrigger("message_received", {
+          contactId: contact.id,
+          ...(sendingPolicy ? { sendingPolicy } : {}),
+          data: buildMessageTriggerData({
+            channel: "WhatsApp",
+            channelId,
+            conversationId: conversation.id,
+            content: parsed.text,
+            extra: { waMessageId: parsed.externalId },
+          }),
         }),
       });
+      aiYieldsToAutomation = precedence.aiBlocked;
     } catch (err) {
       log.error("Falha ao disparar gatilho message_received:", err);
     }
 
-    const aiSkipReason = aiTurnSkipReason({
-      hasText: Boolean(parsed.text),
-      returnToHuman,
-    });
+    const aiSkipReason = baseAiSkipReason ?? (aiYieldsToAutomation ? AUTOMATION_PRECEDENCE_SKIP_REASON : null);
     if (!aiSkipReason) {
       void onInboundMessageForAi({
         organizationId: contact.organizationId,

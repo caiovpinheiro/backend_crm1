@@ -75,6 +75,14 @@ describe("generateWithTools", () => {
     expect(passed.abortSignal).toBeInstanceOf(AbortSignal);
   });
 
+  it("maxAttempts: 1 → erro transitório não retenta (uma chamada só)", async () => {
+    generateTextMock.mockRejectedValue(apiError(429, "rate limited"));
+
+    await expect(generateWithTools({ ...ARGS, maxAttempts: 1 })).rejects.toBeTruthy();
+
+    expect(generateTextMock).toHaveBeenCalledTimes(1);
+  });
+
   it("erro transitório (429) → retenta e devolve o texto", async () => {
     generateTextMock
       .mockRejectedValueOnce(apiError(429, "rate limited"))

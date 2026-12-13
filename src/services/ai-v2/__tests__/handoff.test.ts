@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   isAgentAvailable: vi.fn(async (_userId: string) => true),
   requeueTurn: vi.fn(async (_turnId: string) => undefined),
   traceStep: vi.fn((_step: string, _detail: string) => undefined),
+  enqueue: vi.fn(async (_a: Record<string, unknown>): Promise<void> => undefined),
+  logEvent: vi.fn(async (_a: Record<string, unknown>): Promise<void> => undefined),
   dealFindUnique: vi.fn(async (_args: unknown): Promise<{ stageId: string; contactId: string | null } | null> => null),
   updateDeal: vi.fn(async (_id: string, _data: unknown) => ({})),
   notifyStage: vi.fn(
@@ -47,6 +49,8 @@ vi.mock("@/services/automation-triggers", () => ({
     extra: { contactId?: string | null; depth: number },
   ) => mocks.notifyStage(dealId, fromStageId, toStageId, extra),
 }));
+vi.mock("@/services/distribution/pending-shared", () => ({ ensureConversationInWaitingQueue: mocks.enqueue }));
+vi.mock("@/services/activity-log", () => ({ logEvent: mocks.logEvent }));
 vi.mock("@/services/distribution", () => ({ executeDistribution: mocks.executeDistribution }));
 vi.mock("@/services/lead-distribution", () => ({ isAgentAvailable: mocks.isAgentAvailable }));
 vi.mock("@/services/ai/turn-manager", () => ({ requeueTurnForAssignee: mocks.requeueTurn }));
@@ -62,19 +66,53 @@ describe("transferência resiliente", () => {
     vi.clearAllMocks();
     mocks.isAgentAvailable.mockResolvedValue(true);
     mocks.executeDistribution.mockResolvedValue(undefined);
+    mocks.enqueue.mockResolvedValue(undefined);
   });
 
-  it("distribuição fora do ar: não derruba o turno e devolve a conversa à fila da equipe", async () => {
+  it("distribuição fora do ar: fila da equipe pela rota padrão, falha registrada, sem ok falso", async () => {
     mocks.executeDistribution.mockRejectedValue(new Error("distribuição indisponível"));
-    await expect(simpleHandoff({ conversationId: "conv-1", destination: { type: "department", id: "dep-1" } })).resolves.toBeUndefined();
+    const out = await simpleHandoff({ conversationId: "conv-1", contactId: "ct-1", destination: { type: "department", id: "dep-1" } });
+    expect(out).toEqual({ ok: false, error: "handoff_failed", queued: true, keptWithAi: false });
+    expect(mocks.enqueue).toHaveBeenCalledWith({ conversationId: "conv-1", contactId: "ct-1", triggerSource: "AI_AGENT" });
     expect(mocks.conversationUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: "conv-1" }), data: { assignedToId: null } }));
     expect(mocks.traceStep).toHaveBeenCalledWith("transferência", expect.stringContaining("falhou"));
+    // Evento auditável handoff_failed.
+    expect(mocks.logEvent).toHaveBeenCalledWith(expect.objectContaining({
+      type: "AI_AGENT_HANDOFF_FAILED",
+      conversationId: "conv-1",
+      meta: expect.objectContaining({ code: "handoff_failed", queued: true, keptWithAi: false, destinationType: "department" }),
+    }));
   });
 
   it("destino sem id (usuário apagado da configuração): mesma saída, sem exceção", async () => {
-    await expect(simpleHandoff({ conversationId: "conv-1", destination: { type: "user" } })).resolves.toBeUndefined();
+    const out = await simpleHandoff({ conversationId: "conv-1", contactId: "ct-1", destination: { type: "user" } });
+    expect(out).toMatchObject({ ok: false, queued: true });
     expect(mocks.conversationUpdateMany).toHaveBeenCalledTimes(1);
     expect(mocks.executeDistribution).not.toHaveBeenCalled();
+  });
+
+  it("sem rota humana (sem contato): a IA segue com a conversa, não solta nem enfileira, e a falha fica registrada", async () => {
+    mocks.executeDistribution.mockRejectedValue(new Error("fora do ar"));
+    const out = await simpleHandoff({ conversationId: "conv-1", destination: { type: "department", id: "dep-1" } });
+    expect(out).toEqual({ ok: false, error: "handoff_failed", queued: false, keptWithAi: true });
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+    expect(released()).toBe(false);
+    expect(mocks.logEvent).toHaveBeenCalledWith(expect.objectContaining({ type: "AI_AGENT_HANDOFF_FAILED", meta: expect.objectContaining({ keptWithAi: true, queued: false }) }));
+  });
+
+  it("fila indisponível também: a IA segue (soltar deixaria a conversa órfã)", async () => {
+    mocks.executeDistribution.mockRejectedValue(new Error("fora do ar"));
+    mocks.enqueue.mockRejectedValue(new Error("fila fora"));
+    const out = await simpleHandoff({ conversationId: "conv-1", contactId: "ct-1", destination: { type: "department", id: "dep-1" } });
+    expect(out).toMatchObject({ ok: false, queued: false, keptWithAi: true });
+    expect(released()).toBe(false);
+  });
+
+  it("transferência que deu certo: ok, sem fila e sem evento de falha", async () => {
+    const out = await simpleHandoff({ conversationId: "conv-1", contactId: "ct-1", destination: { type: "department", id: "dep-1" } });
+    expect(out).toEqual({ ok: true });
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+    expect(mocks.logEvent).not.toHaveBeenCalled();
   });
 
   it("caminho normal: distribui e libera a conversa da IA", async () => {
@@ -159,7 +197,7 @@ describe("rota por tipo de destino", () => {
     expect(mocks.requeueTurn).not.toHaveBeenCalled();
 
     mocks.requeueTurn.mockRejectedValueOnce(new Error("fila indisponível"));
-    await expect(simpleHandoff({ conversationId: "conv-1", destination: { type: "ai_agent", id: "agent-2" }, turnId: "turn-1" })).resolves.toBeUndefined();
+    await expect(simpleHandoff({ conversationId: "conv-1", destination: { type: "ai_agent", id: "agent-2" }, turnId: "turn-1" })).resolves.toEqual({ ok: true });
     expect(mocks.conversationUpdate).toHaveBeenCalledTimes(2);
   });
 
@@ -174,7 +212,7 @@ describe("rota por tipo de destino", () => {
 
   it("agente de IA apagado: conversa vai para a fila da equipe, sem exceção", async () => {
     mocks.agentFindUnique.mockResolvedValue(null);
-    await expect(simpleHandoff({ conversationId: "conv-1", destination: { type: "ai_agent", id: "agent-x" } })).resolves.toBeUndefined();
+    await expect(simpleHandoff({ conversationId: "conv-1", contactId: "ct-1", destination: { type: "ai_agent", id: "agent-x" } })).resolves.toMatchObject({ ok: false, queued: true });
     expect(mocks.conversationUpdate).not.toHaveBeenCalled();
     expect(released()).toBe(true);
     expect(mocks.traceStep).toHaveBeenCalledWith("transferência", expect.stringContaining("não encontrado"));
@@ -237,7 +275,7 @@ describe("rota por tipo de destino", () => {
   });
 
   it("regra de distribuição sem id: fila da equipe sem exceção", async () => {
-    await expect(simpleHandoff({ conversationId: "conv-1", destination: { type: "distribution_rule" } })).resolves.toBeUndefined();
+    await expect(simpleHandoff({ conversationId: "conv-1", contactId: "ct-1", destination: { type: "distribution_rule" } })).resolves.toMatchObject({ ok: false, queued: true });
     expect(mocks.ruleFindUnique).not.toHaveBeenCalled();
     expect(released()).toBe(true);
   });

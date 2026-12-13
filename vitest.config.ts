@@ -10,6 +10,11 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // A trava de última milha (`lib/outbound-guard`) vem LIGADA em produção.
+    // Nos testes dos outros módulos ela fica desligada para que envios
+    // repetidos de propósito não se bloqueiem entre si; `outbound-guard*.test.ts`
+    // religa com `vi.stubEnv`.
+    env: { OUTBOUND_GUARD_DISABLED: "1" },
     include: ["src/**/*.test.ts"],
     // Mocka `@/lib/prisma-base` por padrão (banco vazio) — elimina os
     // "Unhandled Rejection" do query engine em testes que importam serviços

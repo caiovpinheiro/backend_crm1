@@ -166,6 +166,21 @@ export async function mergeContacts(
         data: { contactId: keepId },
       });
 
+      // Desfecho do negócio na conversa: o negócio segue no contato que fica,
+      // então o registro acompanha (a FK em cascata o apagaria no delete).
+      await tx.dealConversationOutcome.updateMany({
+        where: { contactId: removeId },
+        data: { contactId: keepId },
+      });
+
+      // Pesquisa de satisfação: histórico (notas, opt-out, envio) segue o
+      // contato que fica; a FK em cascata o apagaria no delete e quem pediu
+      // para não receber voltaria a receber. Unique é por conversa, sem colisão.
+      await tx.conversationCsat.updateMany({
+        where: { contactId: removeId },
+        data: { contactId: keepId },
+      });
+
       const activitiesRes = await tx.activity.updateMany({
         where: { contactId: removeId },
         data: { contactId: keepId },

@@ -205,6 +205,10 @@ export async function fixLidContact(lid: string, phone: string): Promise<number>
         where: { contactId: c.id },
         data: { contactId: existing.contactId },
       });
+      // O desfecho do negócio segue o negócio: a FK em cascata o apagaria no delete.
+      await prisma.dealConversationOutcome
+        .updateMany({ where: { contactId: c.id }, data: { contactId: existing.contactId } })
+        .catch(() => {});
       await prisma.contact.delete({ where: { id: c.id } }).catch(() => {});
     } else {
       await prisma.contact.update({

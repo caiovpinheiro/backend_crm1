@@ -7,7 +7,7 @@
  * os outros jobs.
  */
 export async function runWithConcurrency(
-  tasks: (() => Promise<void>)[],
+  tasks: (() => Promise<unknown>)[],
   limit: number,
 ): Promise<void> {
   if (tasks.length === 0) return;

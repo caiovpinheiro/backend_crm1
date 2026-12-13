@@ -5,6 +5,7 @@
  * em seu próprio try/catch: falha de uma não impede as seguintes.
  */
 
+import { recordNoOrgChannel } from "@/lib/outbound-no-channel";
 import { getOrgIdOrNull, getRequestContext } from "@/lib/request-context";
 import { botOutboundReplyMark } from "@/lib/conversation-reply-marking";
 import { userIdForFk } from "@/services/activity-log";
@@ -95,7 +96,10 @@ async function persistBotOutbound(args: {
 
 async function metaTarget(conv: ConvLite) {
   const client = metaClientFromConfig(conv.channelRef?.config as Record<string, unknown> | null | undefined);
-  if (!client.configured) throw new Error("canal Meta não configurado");
+  if (!client.configured) {
+    await recordNoOrgChannel({ organizationId: conv.organizationId, source: "product_button_click", entityId: conv.id });
+    throw new Error("no_org_channel: canal Meta não configurado");
+  }
   const target = await getContactWhatsAppTargets(conv.contactId ?? "");
   if (!target) throw new Error("contato sem telefone nem BSUID WhatsApp");
   return { client, target };

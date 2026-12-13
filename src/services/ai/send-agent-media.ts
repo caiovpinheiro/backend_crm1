@@ -3,6 +3,7 @@
  * Reusa o mesmo pipeline do inbox humano (pending + meta-attach / Baileys).
  */
 
+import { recordNoOrgChannel } from "@/lib/outbound-no-channel";
 import { WHATSAPP_VIDEO_MAX_BYTES } from "@/lib/audio-convert";
 import { enqueueMetaAttach, type MetaAttachPayload } from "@/lib/queue";
 import { getOrgIdOrThrow } from "@/lib/request-context";
@@ -247,10 +248,11 @@ export async function sendAgentFollowUpMedia(args: {
     const channelConfig = conv.channelRef?.config as Record<string, unknown> | null;
     const metaClient = metaClientFromConfig(channelConfig);
     if (!metaClient.configured) {
+      const noChannelMsg = await recordNoOrgChannel({ source: "ai_send_media", entityId: msgRow.id });
       await prisma.message
         .updateMany({
           where: { id: msgRow.id, sendStatus: "pending" },
-          data: { sendStatus: "failed", sendError: "Canal Meta não configurado." },
+          data: { sendStatus: "failed", sendError: noChannelMsg },
         })
         .catch(() => {});
       void noteMessageRowChange(msgRow, "upd");

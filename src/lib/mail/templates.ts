@@ -96,3 +96,21 @@ export function verifyEmailTemplate(input: {
   );
   return { subject, text, html };
 }
+
+export function outboundGuardTrippedEmail(input: {
+  organizationName: string;
+  blocks: number;
+  conversations: number;
+  windowMinutes: number;
+}): { subject: string; text: string; html: string } {
+  const org = input.organizationName;
+  const subject = `Envios proativos parados automaticamente — ${org}`;
+  const text = `O disjuntor automático de envio parou os envios proativos de ${org}: ${input.blocks} mensagens foram retidas em ${input.windowMinutes} min (${input.conversations} conversas). Nenhuma mensagem foi enviada em rajada. Resposta de atendente e do agente seguem normais.\n\nPara retomar (ação humana): Configurações > Envios proativos, ou PUT /api/settings/proactive-sends com { "stopped": false }. Os itens retidos vencem em 1 hora.`;
+  const html = wrap(
+    "Envios proativos parados automaticamente",
+    `<p style="margin:0 0 12px;font-size:15px;line-height:1.5;">O disjuntor automático parou os envios proativos de <strong>${escapeHtml(org)}</strong>: ${input.blocks} mensagens foram retidas em ${input.windowMinutes} min (${input.conversations} conversas).</p>
+     <p style="margin:0 0 12px;font-size:15px;line-height:1.5;">Nenhuma mensagem saiu em rajada. Resposta de atendente e do agente seguem normais.</p>
+     <p style="margin:0;font-size:14px;line-height:1.5;color:#52525b;">Retomar é uma ação humana (permissão de envios proativos). Os itens retidos vencem em 1 hora.</p>`,
+  );
+  return { subject, text, html };
+}

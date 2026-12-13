@@ -11,6 +11,7 @@ import type { V2AgentConfig } from "@/lib/ai-v2/types";
 import { v2AuxModel } from "@/lib/ai-v2/models";
 import { getAgentApiKey } from "@/services/ai/agent-key";
 import { generateWithTools } from "@/services/ai/provider";
+import { noteAuxFailure } from "./turn-error";
 
 const URL_RE = /https?:\/\/[^\s<>()]+/gi;
 const FIGURE_RE = /\d(?:[\d.,:/h-]*\d)?/g;
@@ -82,6 +83,7 @@ export async function adaptMessageModelText(args: {
     if (!check.ok) return { text: original, adapted: false, reason: check.reason };
     return { text: adapted, adapted: true };
   } catch (err) {
+    noteAuxFailure("message_adapt", err);
     return { text: original, adapted: false, reason: err instanceof Error ? err.message : String(err) };
   }
 }

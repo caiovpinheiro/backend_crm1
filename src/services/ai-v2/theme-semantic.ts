@@ -19,6 +19,7 @@ import { embedTexts } from "@/services/ai/provider";
 import { matchV2Theme, selectV2Theme } from "./themes";
 import { themeThresholdsFor, type ThemeThresholds } from "./similarity-presets";
 import { getLogger } from "@/lib/logger";
+import { noteAuxFailure } from "./turn-error";
 
 const log = getLogger("ai-v2.theme-semantic");
 
@@ -203,6 +204,7 @@ export async function selectV2ThemeSemantic(args: {
         return { theme: best, method: "semantic", similarity: bestSim };
       }
     } catch (err) {
+      noteAuxFailure("theme_select", err);
       log.warn(
         { err: err instanceof Error ? err.message : err },
         "[ai-v2] conferência semântica do gatilho falhou",
@@ -248,6 +250,7 @@ export async function selectV2ThemeSemantic(args: {
     }
     return fallback(bestSim);
   } catch (err) {
+    noteAuxFailure("theme_select", err);
     log.warn(
       { err: err instanceof Error ? err.message : err },
       "[ai-v2] seleção semântica de assunto falhou",

@@ -4,6 +4,7 @@
  * registro da mensagem e eventos da conversa. Usado pelo motor v2.
  */
 
+import { recordNoOrgChannel } from "@/lib/outbound-no-channel";
 import type { AIAgentAutonomy } from "@prisma/client";
 
 import { computeTypingDelayMs, typingDelayWithinBudget } from "@/lib/typing-delay";
@@ -37,6 +38,7 @@ import { rewriteMismatchedDaypartWish } from "@/lib/daypart-wish";
 import { cache } from "@/lib/cache";
 import { getLogger } from "@/lib/logger";
 import { isProactiveSendHeldError } from "@/lib/proactive-send-guard";
+import { isOutboundGuardBlockedError } from "@/lib/outbound-guard-scope";
 
 /**
  * Confirma que a conversa ainda está com um agente IA ativo e que
@@ -124,7 +126,7 @@ function sleep(ms: number): Promise<void> {
 
 export type SendAgentMessageResult =
   | { status: "sent"; messageId: string }
-  | { status: "draft"; messageId: string }
+  | { status: "draft"; messageId: string; reason?: string }
   | { status: "skipped"; reason: string };
 
 /**
@@ -360,13 +362,17 @@ export async function sendAgentMessage(args: {
     | undefined;
   const metaClient = metaClientFromConfig(channelConfig);
 
+  if (args.autonomyMode === "AUTONOMOUS" && isMeta && !metaClient.configured) {
+    // Sem canal da org: não envia pelo número do ambiente (vira rascunho).
+    await recordNoOrgChannel({ source: "ai_send_message", entityId: args.conversationId });
+  }
   if (args.autonomyMode === "AUTONOMOUS" && isMeta && metaClient.configured) {
     const contact = await prisma.contact.findUnique({
       where: { id: args.contactId },
       select: { phone: true },
     });
     if (!contact?.phone) {
-      return saveDraft(args.conversationId, args.agentUserId, text);
+      return saveDraft(args.conversationId, args.agentUserId, text, "no_target");
     }
 
     // ── Comportamento humano: typing + read ANTES de enviar ─────
@@ -440,6 +446,8 @@ export async function sendAgentMessage(args: {
       } catch (err) {
         // Kill switch (E0.1): retido não vira texto nem rascunho.
         if (isProactiveSendHeldError(err)) throw err;
+        // Trava de última milha: retida, sem texto de reserva nem rascunho.
+        if (isOutboundGuardBlockedError(err)) return { status: "skipped", reason: "outbound_guard" };
         // Recusado (janela, formato): as opções seguem numeradas no texto.
         log.warn(
           { conv: args.conversationId, err },
@@ -460,11 +468,13 @@ export async function sendAgentMessage(args: {
       } catch (err) {
         // Kill switch (E0.1): retido não vira rascunho; a origem retém.
         if (isProactiveSendHeldError(err)) throw err;
+        // Trava de última milha: retida, sem rascunho (rascunho seria reenvio com um clique).
+        if (isOutboundGuardBlockedError(err)) return { status: "skipped", reason: "outbound_guard" };
         log.error(
           { conv: args.conversationId, err },
           "[ai-send] envio autônomo falhou. Gravando rascunho.",
         );
-        return saveDraft(args.conversationId, args.agentUserId, text);
+        return saveDraft(args.conversationId, args.agentUserId, text, "provider_failed");
       }
     }
     const savedContent = sentInteractive && iv ? iv.displayContent : text;
@@ -519,7 +529,7 @@ export async function sendAgentMessage(args: {
       const channelId = conv?.channelId ?? conv?.channelRef?.id ?? null;
       const target = conv?.waJid || contact?.phone || null;
       if (!channelId || !target) {
-        return saveDraft(args.conversationId, args.agentUserId, text);
+        return saveDraft(args.conversationId, args.agentUserId, text, "no_target");
       }
 
       if (!args.bypassAssigneeCheck) {
@@ -584,7 +594,7 @@ export async function sendAgentMessage(args: {
         { conv: args.conversationId, err: err instanceof Error ? err.message : err },
         "[ai-send] Baileys send falhou",
       );
-      return saveDraft(args.conversationId, args.agentUserId, text);
+      return saveDraft(args.conversationId, args.agentUserId, text, "provider_failed");
     }
   }
 
@@ -595,6 +605,7 @@ async function saveDraft(
   conversationId: string,
   agentUserId: string,
   text: string,
+  reason?: string,
 ): Promise<SendAgentMessageResult> {
   const saved = await prisma.message.create({
     data: withOrgFromCtx({
@@ -627,7 +638,8 @@ async function saveDraft(
     dedupeStartsWith: ["Agente IA sugeriu"],
     dedupeWindowMs: 60_000,
   });
-  return { status: "draft", messageId: saved.id };
+  // reason só nas falhas reais de envio (provedor/destino); modo sugestão e replay ficam sem.
+  return { status: "draft", messageId: saved.id, ...(reason ? { reason } : {}) };
 }
 
 /**

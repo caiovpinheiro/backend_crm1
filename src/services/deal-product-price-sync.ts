@@ -1,7 +1,11 @@
 import { Prisma } from "@prisma/client";
 
+import { getLogger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
+import { withOrgFromCtx } from "@/lib/prisma-helpers";
 import { createDealEventsMany } from "@/services/deals";
+
+const log = getLogger("deal-product-price-sync");
 
 /**
  * Preço do produto ↔ itens dos negócios (`DealProduct`).
@@ -189,4 +193,161 @@ export async function syncOpenDealPrices(args: {
   await recalcDealValues([...dealIds]);
   await createDealEventsMany(events);
   return { items, deals: dealIds.size };
+}
+
+const dec = (n: number) => new Prisma.Decimal(n.toFixed(2));
+
+/**
+ * Guarda as mudanças de um salvamento do produto (mesmo `createdAt` para
+ * todas), para a reabertura de um negócio reaplicar o que perdeu fechado.
+ */
+export async function recordPriceChanges(args: {
+  productId: string;
+  changes: PriceChange[];
+}): Promise<void> {
+  if (args.changes.length === 0) return;
+  const createdAt = new Date();
+  await prisma.productPriceChange.createMany({
+    data: args.changes.map((c) =>
+      withOrgFromCtx({
+        productId: args.productId,
+        fromPrice: dec(c.from.price),
+        fromDiscount: c.from.discount === null ? null : dec(c.from.discount),
+        toPrice: dec(c.to.price),
+        toDiscount: c.to.discount === null ? null : dec(c.to.discount),
+        createdAt,
+      }),
+    ),
+  });
+}
+
+/** Mudanças de um mesmo salvamento, em ordem cronológica. */
+export type PriceChangeBatch = PriceChange[];
+
+/**
+ * Valor que o item teria se o negócio tivesse ficado aberto: cada salvamento
+ * aplica no máximo uma mudança (a que casa com o valor do item naquele
+ * momento), como `syncOpenDealPrices` faz. `null` = nada muda.
+ */
+export function replayPriceChanges(
+  item: { price: number; discount: number },
+  batches: PriceChangeBatch[],
+): { price: number; discount: number } | null {
+  let cur = { ...item };
+  for (const batch of batches) {
+    const hit = batch.find(
+      (c) =>
+        same(c.from.price, cur.price) &&
+        (c.from.discount === null || same(c.from.discount, cur.discount)),
+    );
+    if (hit) cur = { price: hit.to.price, discount: hit.to.discount ?? cur.discount };
+  }
+  return samePair(cur, item) ? null : cur;
+}
+
+/** Negócio reaberto e quando tinha sido fechado (`null` = sem data). */
+export type ReopenedDeal = { dealId: string; closedAt: Date | null };
+
+/**
+ * Negócio que volta de Perdido/Ganho para aberto: reaplica nos itens as
+ * mudanças de valor do produto feitas enquanto ele estava fechado (a
+ * propagação ao salvar o produto só alcança negócios abertos). Item ajustado
+ * à mão para um valor que nenhuma mudança cita fica como está.
+ */
+export async function repriceReopenedDeals(
+  reopened: ReopenedDeal[],
+  userId: string | null = null,
+): Promise<{ items: number; deals: number }> {
+  if (reopened.length === 0) return { items: 0, deals: 0 };
+  const closedAtByDeal = new Map(reopened.map((r) => [r.dealId, r.closedAt]));
+  const items = await prisma.dealProduct.findMany({
+    where: { dealId: { in: [...closedAtByDeal.keys()] }, deal: { status: "OPEN" } },
+    select: {
+      id: true,
+      dealId: true,
+      productId: true,
+      unitPrice: true,
+      discount: true,
+      createdAt: true,
+      product: { select: { name: true } },
+    },
+  });
+  if (items.length === 0) return { items: 0, deals: 0 };
+
+  // Mudanças só depois do fechamento (ou da entrada do item, se mais nova).
+  const sinceOf = (it: (typeof items)[number]) => {
+    const closedAt = closedAtByDeal.get(it.dealId) ?? null;
+    return closedAt && closedAt > it.createdAt ? closedAt : it.createdAt;
+  };
+  const minSince = new Date(Math.min(...items.map((it) => sinceOf(it).getTime())));
+  const rows = await prisma.productPriceChange.findMany({
+    where: { productId: { in: [...new Set(items.map((i) => i.productId))] }, createdAt: { gt: minSince } },
+    orderBy: { createdAt: "asc" },
+    select: {
+      productId: true,
+      fromPrice: true,
+      fromDiscount: true,
+      toPrice: true,
+      toDiscount: true,
+      createdAt: true,
+    },
+  });
+  if (rows.length === 0) return { items: 0, deals: 0 };
+
+  const dealIds = new Set<string>();
+  const events: Parameters<typeof createDealEventsMany>[0] = [];
+  for (const it of items) {
+    const since = sinceOf(it).getTime();
+    const batches: PriceChangeBatch[] = [];
+    let lastAt = -1;
+    for (const r of rows) {
+      if (r.productId !== it.productId || r.createdAt.getTime() <= since) continue;
+      if (r.createdAt.getTime() !== lastAt) {
+        batches.push([]);
+        lastAt = r.createdAt.getTime();
+      }
+      batches[batches.length - 1].push({
+        from: { price: Number(r.fromPrice), discount: r.fromDiscount === null ? null : Number(r.fromDiscount) },
+        to: { price: Number(r.toPrice), discount: r.toDiscount === null ? null : Number(r.toDiscount) },
+      });
+    }
+    const from = { price: Number(it.unitPrice), discount: Number(it.discount) };
+    const next = replayPriceChanges(from, batches);
+    if (!next) continue;
+    // Só grava se o item ainda está como lido (consultor pode ter mexido).
+    const { count } = await prisma.dealProduct.updateMany({
+      where: { id: it.id, unitPrice: dec(from.price), discount: dec(from.discount) },
+      data: { unitPrice: next.price, discount: next.discount },
+    });
+    if (count === 0) continue;
+    dealIds.add(it.dealId);
+    events.push({
+      dealId: it.dealId,
+      userId,
+      type: "PRODUCT_UPDATED",
+      meta: {
+        productName: it.product.name,
+        reason: "price_sync_reopen",
+        fromUnitPrice: from.price,
+        unitPrice: next.price,
+        fromDiscount: from.discount,
+        discount: next.discount,
+      },
+    });
+  }
+
+  await recalcDealValues([...dealIds]);
+  await createDealEventsMany(events);
+  return { items: events.length, deals: dealIds.size };
+}
+
+/** Pós-commit, sem derrubar a reabertura se falhar. */
+export function repriceReopenedDealsInBackground(reopened: ReopenedDeal[]): void {
+  if (reopened.length === 0) return;
+  void repriceReopenedDeals(reopened).catch((err) => {
+    log.error(
+      { err, dealIds: reopened.map((r) => r.dealId) },
+      "falha ao reaplicar preço do produto no negócio reaberto",
+    );
+  });
 }

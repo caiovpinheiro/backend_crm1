@@ -618,3 +618,38 @@ describe("releaseConversationForHandoff — só grava quando muda", () => {
     expect(h.counts.conversationWrites).toBe(1);
   });
 });
+
+describe("varredura stuck-inbound — retorno após atendimento de pessoa sem dono", () => {
+  // Ticket devolvido à equipe, sem dono e sem fila (distribuição automática
+  // do inbound desligada): a rede de segurança é o que o encontra.
+  it("sem dono e sem fila: a varredura enfileira com origem aceita pela fila e, havendo consultor, distribui", async () => {
+    addConv({ id: "retorno" });
+
+    const r1 = await round();
+    expect(r1.result.queued).toBe(1);
+    const queued = h.pendings.filter((p) => p.status === "PENDING");
+    expect(queued).toHaveLength(1);
+    expect(queued[0].triggerSource).toContain("AI_AGENT");
+
+    addConv({ id: "retorno2" });
+    h.pendings.length = 0;
+    h.responsibles = [consultor];
+    vi.advanceTimersByTime(MIN);
+    const r2 = await round();
+    expect(r2.result.distributed).toBe(1);
+    expect(h.convs.get("retorno2")!.assignedToId).toBe("humano1");
+  });
+
+  it("cross-org: org sem rota humana não é tocada; a org com rota é atendida", async () => {
+    h.orgs.set("orgSemRota", { widget: true, enabled: false });
+    addConv({ id: "semRota", organizationId: "orgSemRota" });
+    addConv({ id: "comRota", organizationId: "org1" });
+    h.responsibles = [consultor];
+
+    const r = await round();
+    expect(r.result.distributed).toBe(1);
+    expect(h.convs.get("comRota")!.assignedToId).toBe("humano1");
+    expect(h.convs.get("semRota")!.assignedToId).toBeNull();
+    expect(r.result.items.map((i) => i.conversationNumber)).toHaveLength(1);
+  });
+});

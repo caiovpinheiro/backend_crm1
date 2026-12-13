@@ -5,6 +5,7 @@
 
 import { isDeferralText } from "@/lib/ai-agents/tabulation-classify-policy";
 import type { V2Action, V2AgentConfig, V2CloseReason, V2PostCloseCaseBehavior, V2Stage } from "@/lib/ai-v2/types";
+import { isOptOut } from "./agenda";
 import { hasSearchableQuestion } from "./ground-reply";
 
 export type V2PostCloseCase = "courtesy" | "new_demand" | "ambiguous";
@@ -113,7 +114,12 @@ export function keepOpenOnNewRequest(
   output: { concluded: boolean; actions: V2Action[] },
 ): boolean {
   const closing = output.concluded || output.actions.some((a) => a.type === "close_conversation");
-  if (!closing || !isNewRequest(config, message)) return false;
+  if (!closing) return false;
+  // Pedido para parar ("não quero mais", "para de mandar") não é pedido novo:
+  // o encerramento vale, senão a conversa fica aberta e o lembrete de
+  // inatividade insiste depois do pedido. Mesmos termos da agenda.
+  if (isOptOut(message, config.autoSend?.optOutTerms)) return false;
+  if (!isNewRequest(config, message)) return false;
   output.concluded = false;
   output.actions = output.actions.filter((a) => a.type !== "close_conversation");
   return true;

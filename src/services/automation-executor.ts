@@ -49,6 +49,7 @@ import {
   resolveStepDistributionScope,
   triggerTypeLabel,
   automationOptedIntoAiAttendance,
+  START_FLOWS_WHILE_AI_ATTENDS_KEY,
   automationTalksToClient,
 } from "@/lib/automation-workflow";
 import { defaultDealTitleForContact } from "@/lib/display-name";
@@ -61,9 +62,11 @@ import {
   resolveCompanyGroupTargets,
   sendToCompanyGroups,
 } from "@/services/company-group-send";
+import { logAudit } from "@/lib/audit/log";
 import {
   metaWhatsApp,
   metaClientFromConfig,
+  envFallbackAllowedForOrg,
   formatMetaSendError,
   isMetaGraphError,
   MetaWhatsAppClient,
@@ -108,10 +111,12 @@ import {
   markDealLost,
   markDealWon,
   propagateOwnerToContactAndChat,
+  repriceOnReopen,
   syncBoardsAfterDealChanges,
   type ActiveDealMovedRow,
   type DealBoardChange,
 } from "@/services/deals";
+import { noteDealStatusForOutcome } from "@/services/deal-outcome/record";
 import {
   fireTrigger,
   hasActiveAutomations,
@@ -165,6 +170,7 @@ import {
   type ProactiveOrigin,
   type ProactiveSendDecision,
 } from "@/lib/proactive-send-guard";
+import { holdRequeueDelayMs, readHoldBackoffMaxMs } from "@/lib/proactive-release";
 import { automationStepProactiveOrigin } from "@/lib/proactive-send-classify";
 import { getPublishedFlowForSend } from "@/services/whatsapp-flow-definitions";
 import {
@@ -173,6 +179,7 @@ import {
 } from "@/services/whatsapp-conversation";
 import { activeConversationOnAccountWhere } from "@/services/conversations";
 import { noteMessageChange, noteMessageRowChange } from "@/lib/cache/message-versions";
+import { isOutboundGuardBlockedError, withOutboundGuardScope } from "@/lib/outbound-guard-scope";
 import { isWebchatChannelRef, isWebchatConversation } from "@/lib/webchat/outbound-guard";
 import { webhookHeaderEntries } from "@/lib/webhook-headers";
 
@@ -214,6 +221,9 @@ function isMetaSendFailureError(err: unknown): err is MetaSendFailureError {
 
 /** Converte rejeição Graph / enrich / timeout / canal em falha classificada. */
 function toMetaSendFailure(err: unknown): MetaSendFailureError {
+  // Retenção da trava de última milha não é falha de envio: sobe intacta
+  // (com o code) para o tratamento de retenção do executor.
+  if (isOutboundGuardBlockedError(err)) throw err;
   if (isMetaSendFailureError(err)) return err;
   return new MetaSendFailureError(formatMetaSendError(err), err);
 }
@@ -238,6 +248,7 @@ function formatOutboundChannelLabel(
 }
 
 function classifyMetaSendFailure(err: unknown): MetaSendFailureError | null {
+  if (isOutboundGuardBlockedError(err)) throw err;
   if (isMetaSendFailureError(err)) return err;
   if (err instanceof TemplateHeaderMediaError) return toMetaSendFailure(err);
   if (isMetaGraphError(err) || isMetaFlowEnrichError(err)) return toMetaSendFailure(err);
@@ -1037,10 +1048,66 @@ async function resolveAutomationMetaClient(opts: {
     }
   }
 
+  // Falha fechada: sem canal da PRÓPRIA org não há número para enviar. Antes
+  // caía no singleton do .env e a mensagem saía pelo número de outra org.
+  // Exceção parametrizada por org: `META_ENV_FALLBACK_ORG_IDS`.
+  if (resolvedOrgId && envFallbackAllowedForOrg(resolvedOrgId)) {
+    log.warn(
+      `Nenhum canal META_CLOUD_API da org (automation=${opts.automationId ?? "—"}, conv=${opts.conversationId ?? "—"}, org=${resolvedOrgId}) — fallback de ambiente liberado para esta org (META_ENV_FALLBACK_ORG_IDS).`,
+    );
+    return metaWhatsApp;
+  }
   log.warn(
-    `Nenhum canal META_CLOUD_API encontrado (automation=${opts.automationId ?? "—"}, conv=${opts.conversationId ?? "—"}, org=${resolvedOrgId ?? "—"}) — caindo para singleton (env vars). MULTI-TENANCY EM RISCO!`,
+    `Nenhum canal META_CLOUD_API da org (automation=${opts.automationId ?? "—"}, conv=${opts.conversationId ?? "—"}, org=${resolvedOrgId ?? "—"}) — envio bloqueado (no_org_channel).`,
   );
-  return metaWhatsApp;
+  const blocked = new MetaWhatsAppClient("", "", "");
+  noOrgChannelClients.set(blocked, {
+    organizationId: resolvedOrgId,
+    automationId: opts.automationId ?? null,
+    conversationId: opts.conversationId ?? null,
+  });
+  return blocked;
+}
+
+/** Clientes vazios devolvidos por falta de canal da org (e não por webchat). */
+const noOrgChannelClients = new WeakMap<
+  MetaWhatsAppClient,
+  {
+    organizationId: string | null;
+    automationId: string | null;
+    conversationId: string | null;
+  }
+>();
+
+/**
+ * Erro do passo de envio quando o cliente não está configurado. Se o motivo é
+ * falta de canal da org, grava auditoria `no_org_channel` e prefixa a mensagem
+ * (o passo fica com status de erro claro; nada é enviado).
+ */
+async function metaNotConfiguredError(
+  client: MetaWhatsAppClient,
+  stepType: string,
+): Promise<MetaSendFailureError> {
+  const ctx = noOrgChannelClients.get(client);
+  if (!ctx) {
+    return new MetaSendFailureError(
+      `${stepType}: nenhum canal META_CLOUD_API configurado para esta organização.`,
+    );
+  }
+  await logAudit({
+    entity: "outbound",
+    action: "no_org_channel",
+    organizationId: ctx.organizationId ?? undefined,
+    metadata: {
+      stepType,
+      automationId: ctx.automationId,
+      conversationId: ctx.conversationId,
+      reason: "org sem canal META_CLOUD_API conectado; fallback de ambiente bloqueado",
+    },
+  });
+  return new MetaSendFailureError(
+    `no_org_channel: ${stepType}: a organização não tem canal META_CLOUD_API conectado; envio bloqueado (não usa o número de outra org).`,
+  );
 }
 
 /**
@@ -2670,7 +2737,11 @@ export async function runStepWithProactiveGuard(args: {
   const gate = await checkProactiveSend({ organizationId, origin });
   if (!gate.allowed) return holdAutomationStep(args, gate, origin, organizationId);
   try {
-    return await withProactiveSendScope(origin, args.run, organizationId);
+    // Execução disparada por campanha: duplicata conta como "campaign" na trava.
+    const run = () => withProactiveSendScope(origin, args.run, organizationId);
+    return await (args.event === "campaign_trigger" || args.rt.event === "campaign_trigger"
+      ? withOutboundGuardScope({ campaignTrigger: true }, run)
+      : run());
   } catch (err) {
     if (!isProactiveSendHeldError(err)) throw err;
     // O provedor recusou: retém. Se a chave já foi retirada nesse meio, a
@@ -2727,10 +2798,18 @@ async function holdAutomationStep(
       skipRemaining: true,
       proactiveHeld: true,
       proactiveExpired: true,
-      note: "não enviado: retido pelo kill switch além da validade; fluxo encerrado",
+      note: "não enviado: retido pelo kill switch além da validade (expired_on_hold); fluxo encerrado",
     };
   }
-  await persistPausedContext(rt, step.id, AUTOMATION_PROACTIVE_HOLD_MS, {
+  // Backoff opcional por org (`proactive.hold.backoffMaxMinutes`): a nova
+  // leitura dobra de 5 min até o teto. Sem a chave, 5 min fixos (como antes).
+  const holdDelayMs = holdRequeueDelayMs({
+    sinceMs: prior ? prior.getTime() : null,
+    nowMs: Date.now(),
+    capMs: await readHoldBackoffMaxMs(organizationId),
+    deadlineMs: since.getTime() + decision.maxHoldMs,
+  });
+  await persistPausedContext(rt, step.id, holdDelayMs, {
     ...flowVariables,
     [PROACTIVE_HOLD_VAR]: step.id,
     [PROACTIVE_HOLD_SINCE_VAR]: since.toISOString(),
@@ -2905,6 +2984,7 @@ export async function executeStep(
         where: { id: dealId },
         select: {
           status: true,
+          closedAt: true,
           stageId: true,
           contactId: true,
           stage: { select: { name: true, pipelineId: true, isWon: true, isLost: true } },
@@ -2927,6 +3007,11 @@ export async function executeStep(
         data: { stageId, ...statusPatch },
         select: activeDealMovedSelect,
       });
+      // Etapa Ganho/Perdido muda o status sem STATUS_CHANGED: desfecho aqui (depois do commit).
+      noteDealStatusForOutcome(dealId, currentDeal?.status, updated.status, "automation_move_stage");
+      if (currentDeal && "status" in statusPatch && statusPatch.status === "OPEN") {
+        repriceOnReopen([{ dealId, closedAt: currentDeal.closedAt }]);
+      }
       // Só sincroniza Deal.status. NÃO encerrar conversa: fila ≠ funil.
       // Loga STAGE_CHANGED na timeline do negócio (paridade com o move
       // manual/kanban/bulk). Antes o move por automação não registrava o
@@ -3656,6 +3741,9 @@ export async function executeStep(
           let prevStageId: string | null = null;
           let moveContactId: string | null = null;
           let fromPipelineId: string | null = null;
+          let statusBeforeUpdate: string | null = null;
+          // `undefined` = não reabriu; senão o `closedAt` antes da reabertura.
+          let reopenClosedAt: Date | null | undefined;
           if (isStageMove) {
             const cur = await prisma.deal.findUnique({
               where: { id: targetDealId },
@@ -3663,10 +3751,12 @@ export async function executeStep(
                 stageId: true,
                 contactId: true,
                 status: true,
+                closedAt: true,
                 stage: { select: { pipelineId: true, isWon: true, isLost: true } },
               },
             });
             prevStageId = cur?.stageId ?? null;
+            statusBeforeUpdate = cur?.status ?? null;
             moveContactId = cur?.contactId ?? null;
             fromPipelineId = cur?.stage?.pipelineId ?? null;
             // Etapa Ganho/Perdido sincroniza Deal.status — mesma regra do
@@ -3678,7 +3768,9 @@ export async function executeStep(
                 select: { isWon: true, isLost: true },
               });
               if (targetFlags) {
-                Object.assign(data, buildStatusSyncPatch(cur.status, targetFlags));
+                const sync = buildStatusSyncPatch(cur.status, targetFlags);
+                Object.assign(data, sync);
+                if (sync.status === "OPEN") reopenClosedAt = cur.closedAt;
               }
             }
           }
@@ -3689,6 +3781,17 @@ export async function executeStep(
                 select: activeDealMovedSelect,
               })
             : await prisma.deal.update({ where: { id: targetDealId }, data });
+          if (isStageMove) {
+            noteDealStatusForOutcome(
+              targetDealId,
+              statusBeforeUpdate,
+              updated.status,
+              "automation_update_field",
+            );
+          }
+          if (isStageMove && reopenClosedAt !== undefined) {
+            repriceOnReopen([{ dealId: targetDealId, closedAt: reopenClosedAt }]);
+          }
           if (isStageMove && prevStageId && prevStageId !== value) {
             void notifyDealStageChanged(targetDealId, prevStageId, value as string, {
               contactId: rt.contactId ?? moveContactId ?? undefined,
@@ -3891,21 +3994,23 @@ export async function executeStep(
       });
       rt.activeChannelId = resolvedChannelId;
       if (!metaClient.configured) {
-        throw new MetaSendFailureError(
-          "send_whatsapp_message: nenhum canal META_CLOUD_API configurado para esta organização."
-        );
+        throw await metaNotConfiguredError(metaClient, "send_whatsapp_message");
       }
 
       let externalId: string | null = null;
       let sentContent = content;
       let msgType = "text";
       let outFlowToken: string | null = null;
+      // Id do modelo do fallback: sem ele a mensagem de template ficava sem
+      // `template_config_id` e o agente não achava o texto do disparo.
+      let outTemplateConfigId: string | null = null;
 
       let hardFailure: Error | null = null;
       try {
         const result = await metaClient.sendText(to, content, recipient);
         externalId = result.messages?.[0]?.id ?? null;
       } catch (sendErr) {
+        if (isOutboundGuardBlockedError(sendErr)) throw sendErr;
         const errMsg = sendErr instanceof Error ? sendErr.message : String(sendErr);
         const isSessionError = /131047|re-engage|session|window/i.test(errMsg);
         const fallbackTemplate = readString(cfg, "fallbackTemplateName");
@@ -3918,9 +4023,10 @@ export async function executeStep(
             try {
               const r = await prisma.whatsAppTemplateConfig.findFirst({
                 where: { metaTemplateName: fallbackTemplate },
-                select: { metaTemplateId: true },
+                select: { id: true, metaTemplateId: true },
               });
               fbGid = r?.metaTemplateId?.trim() || null;
+              outTemplateConfigId = r?.id ?? null;
             } catch {
               /* ignore */
             }
@@ -3942,6 +4048,7 @@ export async function executeStep(
             sentContent = `[Template fallback: ${fallbackTemplate}]`;
             msgType = "template";
           } catch (tplErr) {
+            if (isOutboundGuardBlockedError(tplErr)) throw tplErr;
             hardFailure = tplErr instanceof Error ? tplErr : new Error(String(tplErr));
           }
         } else {
@@ -3989,6 +4096,7 @@ export async function executeStep(
             ...(typeof outFlowToken === "string" && outFlowToken.trim()
               ? { flowToken: outFlowToken.trim() }
               : {}),
+            ...(msgType === "template" && outTemplateConfigId ? { templateConfigId: outTemplateConfigId } : {}),
             ...(resolvedChannelId ? { channelId: resolvedChannelId } : {}),
           }),
         });
@@ -4161,9 +4269,7 @@ export async function executeStep(
       });
       rt.activeChannelId = tplChannelId;
       if (!tplMetaClient.configured) {
-        throw new MetaSendFailureError(
-          "send_whatsapp_template: nenhum canal META_CLOUD_API configurado para esta organização."
-        );
+        throw await metaNotConfiguredError(tplMetaClient, "send_whatsapp_template");
       }
 
       const tplChannelRow = tplChannelId
@@ -4449,9 +4555,7 @@ export async function executeStep(
       });
       rt.activeChannelId = mediaChannelId;
       if (!mediaMetaClient.configured) {
-        throw new MetaSendFailureError(
-          "send_whatsapp_media: nenhum canal META_CLOUD_API configurado para esta organização."
-        );
+        throw await metaNotConfiguredError(mediaMetaClient, "send_whatsapp_media");
       }
 
       let sendResult: { messages: Array<{ id: string }> };
@@ -4640,9 +4744,7 @@ export async function executeStep(
       });
       rt.activeChannelId = interactiveChannelId;
       if (!interactiveMetaClient.configured) {
-        throw new MetaSendFailureError(
-          "send_whatsapp_interactive: nenhum canal META_CLOUD_API configurado para esta organização."
-        );
+        throw await metaNotConfiguredError(interactiveMetaClient, "send_whatsapp_interactive");
       }
 
       let externalId: string | null = null;
@@ -4821,9 +4923,7 @@ export async function executeStep(
       });
       rt.activeChannelId = listChannelId;
       if (!listMetaClient.configured) {
-        throw new MetaSendFailureError(
-          "send_whatsapp_list: nenhum canal META_CLOUD_API configurado para esta organização.",
-        );
+        throw await metaNotConfiguredError(listMetaClient, "send_whatsapp_list");
       }
 
       const sections = [
@@ -4958,9 +5058,7 @@ export async function executeStep(
       });
       rt.activeChannelId = flowChannelId;
       if (!flowMetaClient.configured) {
-        throw new MetaSendFailureError(
-          "send_whatsapp_flow: nenhum canal META_CLOUD_API configurado para esta organização.",
-        );
+        throw await metaNotConfiguredError(flowMetaClient, "send_whatsapp_flow");
       }
 
       let flowToken: string = randomUUID();
@@ -4969,6 +5067,7 @@ export async function executeStep(
       let outboundType: "interactive" | "template" = "interactive";
       let awaitingMetaFlowId = flow?.metaFlowId ?? "";
       let awaitingFlowName = flow?.name ?? "";
+      let flowTemplateConfigId: string | null = null;
 
       if (templateName) {
         const langCode = readString(cfg, "languageCode")?.trim() || "pt_BR";
@@ -4984,6 +5083,7 @@ export async function executeStep(
             label: true,
           },
         });
+        flowTemplateConfigId = tplRow?.id ?? null;
         awaitingMetaFlowId = tplRow?.flowId?.trim() || "";
         awaitingFlowName = tplRow?.label?.trim() || templateName;
         displayContent = buildOutboundTemplateMessageContent(
@@ -5118,6 +5218,7 @@ export async function executeStep(
             externalId,
             sendStatus: "sent",
             flowToken,
+            ...(outboundType === "template" && flowTemplateConfigId ? { templateConfigId: flowTemplateConfigId } : {}),
             ...(flowChannelId ? { channelId: flowChannelId } : {}),
           }),
         });
@@ -5592,9 +5693,7 @@ export async function executeStep(
         });
         rt.activeChannelId = questionChannelId;
         if (!questionMetaClient.configured) {
-          throw new MetaSendFailureError(
-            "question: nenhum canal META_CLOUD_API configurado para esta organização."
-          );
+          throw await metaNotConfiguredError(questionMetaClient, "question");
         }
         let externalId: string | null = null;
         try {
@@ -6271,7 +6370,6 @@ async function humanizeBeforeStep(
 }
 
 /** Chave da org: fluxos que falam com o cliente começam mesmo com agente de IA atendendo? Padrão: não. */
-export const START_FLOWS_WHILE_AI_ATTENDS_KEY = "automations.startWhileAiAttends";
 
 /** Campanha e execução manual: o operador escolheu disparar; retomada já estava rodando. */
 const AI_GATE_EXEMPT_EVENTS = new Set(["campaign_trigger", "manual", "continue"]);
@@ -6642,6 +6740,22 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       log.error(`[${traceId}] Falha no step "${step.type}":`, msg);
+
+      if (isOutboundGuardBlockedError(err)) {
+        // Trava de última milha: retenção, não falha de envio. Sem ramo de
+        // falha e sem contar erro; o fluxo termina e libera o contato.
+        await logStep({
+          automationId,
+          contactId: rt.contactId,
+          dealId: rt.dealId,
+          stepId: step.id,
+          stepType: step.type,
+          status: "SKIPPED",
+          message: `${stepLabel} — ${msg}`,
+          payload: cleanConfig,
+        });
+        break;
+      }
 
       const sendFail =
         META_SEND_FAILURE_STEP_TYPES.has(step.type) ? classifyMetaSendFailure(err) : null;
@@ -7096,6 +7210,18 @@ export async function continueFromStep(
       // falhar, então conta como "falou" (legado: a mensagem não é devolvida).
       if (!SILENT_STEP_TYPES.has(step.type)) contTalked = true;
       const msg = err instanceof Error ? err.message : String(err);
+      if (isOutboundGuardBlockedError(err)) {
+        await logStep({
+          automationId,
+          contactId,
+          dealId: deal?.id,
+          stepId: step.id,
+          stepType: step.type,
+          status: "SKIPPED",
+          message: `${stepLabel} — ${msg}`,
+        });
+        break;
+      }
       const baseCfgForFail = step.config as Record<string, unknown>;
       const sendFail =
         META_SEND_FAILURE_STEP_TYPES.has(step.type) ? classifyMetaSendFailure(err) : null;

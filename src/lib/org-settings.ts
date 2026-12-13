@@ -162,7 +162,7 @@ export async function getOrgSettingOrDefault<T extends string>(
  * Atalho boolean — armazenado como string `"true"`/`"false"`. Qualquer
  * outro valor (incluindo null) cai pro default.
  */
-function coerceOrgBool(value: unknown, defaultValue: boolean): boolean {
+export function coerceOrgBool(value: unknown, defaultValue: boolean): boolean {
   if (value === true || value === "true") return true;
   if (value === false || value === "false") return false;
   if (typeof value === "string") {

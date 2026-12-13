@@ -1,6 +1,7 @@
 import { getLogger } from "@/lib/logger";
 import type { DistributionStuckInboundPayload } from "@/lib/distribution-execute-queue";
 import { distributeStuckInbound } from "@/services/ai/stuck-inbound-distribution";
+import { releaseSilentAiConversations } from "@/services/ai/silence-safety-net";
 
 const log = getLogger("jobs.distribution.stuck-inbound");
 
@@ -23,6 +24,16 @@ export async function processDistributionStuckInboundJob(
     limit: payload.limit,
     organizationId: payload.organizationId ?? null,
   });
+  // Rede do silêncio: só age em agente que ligou a opção (padrão desligada).
+  try {
+    const net = await releaseSilentAiConversations({
+      apply: payload.apply ?? true,
+      organizationId: payload.organizationId ?? null,
+    });
+    if (net.released > 0 || net.failed > 0) ctx.info(net, "silence-net done");
+  } catch (err) {
+    ctx.warn({ err: err instanceof Error ? err.message : err }, "silence-net falhou");
+  }
   ctx.info(
     {
       candidates: result.candidates,

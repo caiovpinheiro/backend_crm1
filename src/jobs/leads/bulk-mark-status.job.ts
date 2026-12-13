@@ -70,7 +70,7 @@ export async function processBulkMarkStatus(
     const chunkErrors: BulkOperationErrorEntry[] = [];
     let chunkSucceeded = 0;
     const events: DealEventInput[] = [];
-    const triggers: (() => Promise<void>)[] = [];
+    const triggers: (() => Promise<unknown>)[] = [];
 
     const deals = await prisma.deal.findMany({
       where: { id: { in: chunkIds } },
@@ -101,6 +101,7 @@ export async function processBulkMarkStatus(
           dealId: deal.id,
           userId: initiatedByUserId,
           type: "STATUS_CHANGED",
+          outcomeSource: "bulk",
           meta:
             status === "LOST"
               ? { from: deal.status, to: "LOST", lostReason: lostReason ?? "" }

@@ -29,6 +29,7 @@ import {
   isValidDealStatus,
   markDealLost,
   markDealWon,
+  repriceOnReopen,
   resolveBoardDealIds,
   syncBoardsAfterDealChanges,
   type ActiveDealMovedRow,
@@ -367,6 +368,7 @@ export async function POST(request: Request) {
             id: true,
             stageId: true,
             status: true,
+            closedAt: true,
             contactId: true,
             stage: {
               select: {
@@ -402,6 +404,7 @@ export async function POST(request: Request) {
         // loop o board é avisado (cache + deal_moved por card, até o teto).
         const boardChanges: DealBoardChange[] = [];
         const boardRows = new Map<string, ActiveDealMovedRow>();
+        const reopened: Array<{ dealId: string; closedAt: Date | null }> = [];
         for (const deal of deals) {
           if (deal.stageId !== stageId) {
             const pipelineChanged =
@@ -425,6 +428,9 @@ export async function POST(request: Request) {
               data: { stageId, ...statusPatch },
               select: activeDealMovedSelect,
             });
+            if ("status" in statusPatch && statusPatch.status === "OPEN") {
+              reopened.push({ dealId: deal.id, closedAt: deal.closedAt });
+            }
             boardChanges.push({
               dealId: deal.id,
               fromStageId: deal.stageId,
@@ -456,7 +462,7 @@ export async function POST(request: Request) {
               },
             }).catch(() => {});
             if ("status" in statusPatch && statusPatch.status && statusPatch.status !== deal.status) {
-              createDealEvent(deal.id, uid, "STATUS_CHANGED", { from: deal.status, to: statusPatch.status }).catch(() => {});
+              createDealEvent(deal.id, uid, "STATUS_CHANGED", { from: deal.status, to: statusPatch.status }, undefined, "bulk").catch(() => {});
               if (statusPatch.status === "WON") {
                 fireTrigger("deal_won", { dealId: deal.id, data: { fromStatus: deal.status } }).catch(() => {});
               } else if (statusPatch.status === "LOST") {
@@ -466,6 +472,7 @@ export async function POST(request: Request) {
             affected++;
           }
         }
+        repriceOnReopen(reopened);
         // Mesmo purge do `moveDeal` (origem e destino) + um `deal_moved` por
         // card quando o lote é pequeno.
         if (affected > 0) {
@@ -536,7 +543,7 @@ export async function POST(request: Request) {
         });
         for (const deal of deals) {
           const updated = await markDealWon(deal.id);
-          createDealEvent(deal.id, uid, "STATUS_CHANGED", { from: deal.status, to: "WON" }).catch(() => {});
+          createDealEvent(deal.id, uid, "STATUS_CHANGED", { from: deal.status, to: "WON" }, undefined, "bulk").catch(() => {});
           fireTrigger("deal_won", { dealId: deal.id, data: { fromStatus: deal.status } }).catch(() => {});
           // markDealWon move pro estágio terminal Ganho — dispara também
           // "mudança de fase" pra automações "quando entra na fase X".
@@ -607,7 +614,7 @@ export async function POST(request: Request) {
         }
         for (const deal of deals) {
           const updated = await markDealLost(deal.id, lostReason);
-          createDealEvent(deal.id, uid, "STATUS_CHANGED", { from: deal.status, to: "LOST", lostReason }).catch(() => {});
+          createDealEvent(deal.id, uid, "STATUS_CHANGED", { from: deal.status, to: "LOST", lostReason }, undefined, "bulk").catch(() => {});
           fireTrigger("deal_lost", { dealId: deal.id, data: { fromStatus: deal.status, lostReason } }).catch(() => {});
           // markDealLost move pro estágio terminal Perdido — dispara também
           // "mudança de fase" pra automações "quando entra na fase X".

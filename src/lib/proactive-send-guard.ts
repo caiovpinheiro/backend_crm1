@@ -34,6 +34,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import { getLogger } from "@/lib/logger";
+import { readHoldMaxDelayMs } from "@/lib/proactive-release";
 import { prismaBase } from "@/lib/prisma-base";
 import { getActorContext, getOrgIdOrNull } from "@/lib/request-context";
 
@@ -57,6 +58,7 @@ export type ProactiveOrigin =
   | "group_send" // G1a
   | "campaign" // C1
   | "scheduled_message" // D1
+  | "csat" // pesquisa de satisfação no encerramento (desligada por padrão)
   | "missed_call_offer" // D2
   | "api_external" // F3
   | "email_rule_forward" // regra de caixa de e-mail que encaminha a terceiro (fora das 21)
@@ -165,6 +167,17 @@ export async function readProactiveHoldMaxMs(organizationId: string | null | und
   }
 }
 
+/**
+ * Teto efetivo de um item retido: o menor entre a validade em horas e o teto
+ * de atraso opcional `proactive.hold.maxDelayMinutes`. Sem o teto opcional,
+ * é exatamente `readProactiveHoldMaxMs`.
+ */
+export async function readProactiveHoldLimitMs(organizationId: string | null | undefined): Promise<number> {
+  const hours = await readProactiveHoldMaxMs(organizationId);
+  const cap = await readHoldMaxDelayMs(organizationId);
+  return cap === null ? hours : Math.min(hours, cap);
+}
+
 /** Decide um envio proativo da `organizationId`. Nunca lança. */
 export async function checkProactiveSend(args: {
   organizationId: string | null | undefined;
@@ -188,7 +201,7 @@ export async function checkProactiveSend(args: {
   }
   if (state.stopped) {
     noteHeld(args.origin, "stopped", orgId);
-    return { allowed: false, reason: "stopped", stoppedAt: state.stoppedAt, maxHoldMs: await readProactiveHoldMaxMs(orgId) };
+    return { allowed: false, reason: "stopped", stoppedAt: state.stoppedAt, maxHoldMs: await readProactiveHoldLimitMs(orgId) };
   }
   return { allowed: true };
 }
@@ -280,6 +293,15 @@ export async function resolveConversationOrganizationId(conversationId: string |
   } catch {
     return null;
   }
+}
+
+/**
+ * Roda `fn` FORA de qualquer escopo proativo. Para trabalho interno (aviso
+ * aos administradores) que nasce dentro de um envio proativo retido mas não é
+ * envio proativo: sem isto o próprio aviso seria retido pelo kill switch.
+ */
+export function runOutsideProactiveSendScope<T>(fn: () => T): T {
+  return scopeStorage.exit(fn);
 }
 
 export function currentProactiveSendScope(): ProactiveSendScope | undefined {

@@ -25,6 +25,7 @@ vi.mock("bullmq", () => ({
 vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 
 import { enqueueBaileysOutbound, enqueueMetaAttach, enqueueMetaOutbound } from "./queue";
+import { withOutboundGuardScope } from "./outbound-guard-scope";
 import { withProactiveSendScope } from "./proactive-send-guard";
 import { runWithContext } from "./request-context";
 
@@ -62,5 +63,28 @@ describe("carimbo proativo no enfileiramento", () => {
     for (const a of h.added) {
       expect(a.data.proactive).toEqual({ origin: "automation", organizationId: "org-1" });
     }
+  });
+
+  it("carimba outboundOrigin e outboundSender de ponta a ponta (enqueue -> payload)", async () => {
+    await inOrg(() =>
+      withOutboundGuardScope({ sender: "nonhuman", origin: "ai" }, async () => {
+        await enqueueBaileysOutbound(baileys);
+        await enqueueMetaOutbound(outbound);
+        await enqueueMetaAttach(attach);
+      }),
+    );
+    for (const a of h.added) {
+      expect(a.data.outboundOrigin).toBe("ai");
+      expect(a.data.outboundSender).toBe("nonhuman");
+    }
+  });
+
+  it("escopo proativo interno vence a origem declarada herdada no carimbo", async () => {
+    await inOrg(() =>
+      withOutboundGuardScope({ sender: "nonhuman", origin: "campaign" }, () =>
+        withProactiveSendScope("inactivity", () => enqueueBaileysOutbound(baileys)),
+      ),
+    );
+    expect(h.added[0].data.outboundOrigin).toBe("inactivity");
   });
 });

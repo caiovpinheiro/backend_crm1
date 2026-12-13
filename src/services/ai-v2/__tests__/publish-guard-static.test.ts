@@ -42,6 +42,7 @@ const ID_FIELDS: Record<string, string | { notDb: string }> = {
   fallbackId: "tabulations",
   transferFallbackId: "tabulations",
   tabulationId: "tabulations",
+  laterTabulationId: "tabulations",
   knowledgeDocId: "ai_agent_knowledge_docs",
   allowedKnowledgeDocId: "ai_agent_knowledge_docs",
   messageModelId: "message_templates",

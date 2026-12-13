@@ -246,14 +246,20 @@ export async function ensureConversationInWaitingQueue(args: {
         { contactId: args.contactId },
       ],
     },
-    select: { id: true },
+    select: { id: true, triggerSource: true },
   });
   if (existing) {
+    // Pendência SYSTEM não aparece na fila nem na drenagem: pedido de verdade
+    // (AUTOMATION, IA, manual) a promove.
+    const promote =
+      requestedDistributionSource(args.triggerSource) !== null &&
+      requestedDistributionSource(existing.triggerSource) === null;
     await prisma.distributionPending.update({
       where: { id: existing.id },
       data: {
         conversationId: args.conversationId,
         lastAttemptAt: new Date(),
+        ...(promote ? { triggerSource: args.triggerSource } : {}),
       },
     });
     return;

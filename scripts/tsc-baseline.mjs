@@ -45,6 +45,19 @@ function normalize(msg) {
     .trim();
 }
 
+/**
+ * A ordem dos membros de uma união de literais na mensagem do TS depende da
+ * ordem de criação dos tipos no programa: mexer em outro arquivo a embaralha
+ * (`"a" | "b"` vira `"b" | "a"`) e o mesmo erro parece NOVO + CORRIGIDO.
+ * Ordena os membros para a chave ser estável. Vale para a chave atual e para
+ * as do baseline versionado (relidas com a mesma regra).
+ */
+function sortUnions(text) {
+  return text.replace(/(?:\\?"[\w./-]+\\?"(?: \| )){1,}\\?"[\w./-]+\\?"/g, (run) =>
+    run.split(" | ").sort().join(" | "),
+  );
+}
+
 function collect() {
   const run = spawnSync("npx", ["tsc", "--noEmit"], {
     encoding: "utf8",
@@ -57,7 +70,7 @@ function collect() {
     const m = LINE_RE.exec(line);
     if (!m) continue; // linhas de continuação da mensagem não entram
     const [, file, , , code, message] = m;
-    const key = `${file.replaceAll("\\", "/")}|${code}|${normalize(message)}`;
+    const key = sortUnions(`${file.replaceAll("\\", "/")}|${code}|${normalize(message)}`);
     counts[key] = (counts[key] ?? 0) + 1;
   }
   return counts;
@@ -82,7 +95,11 @@ if (!existsSync(BASELINE)) {
   process.exit(1);
 }
 
-const baseline = JSON.parse(readFileSync(BASELINE, "utf8"));
+const baseline = {};
+for (const [k, v] of Object.entries(JSON.parse(readFileSync(BASELINE, "utf8")))) {
+  const canon = sortUnions(k);
+  baseline[canon] = (baseline[canon] ?? 0) + v;
+}
 const baseTotal = Object.values(baseline).reduce((a, b) => a + b, 0);
 
 const novos = [];

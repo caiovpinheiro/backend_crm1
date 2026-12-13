@@ -153,6 +153,8 @@ export type GenerateArgs = {
   jsonMode?: boolean;
   /// Limite por tentativa (ms). Padrão: AI_LLM_TIMEOUT_MS (60 s).
   timeoutMs?: number;
+  /// Tentativas (incluindo a primeira). Padrão: AI_LLM_MAX_ATTEMPTS.
+  maxAttempts?: number;
   /// Consultado antes de cada passo: true = o passo seguinte sai sem
   /// ferramentas (toolChoice "none") e o modelo responde com o que tem.
   stopToolsWhen?: () => boolean;
@@ -222,7 +224,11 @@ export async function generateWithTools(
           : {}),
       });
     },
-    { label: `generateText ${args.model}`, ...(args.timeoutMs ? { timeoutMs: args.timeoutMs } : {}) },
+    {
+      label: `generateText ${args.model}`,
+      ...(args.timeoutMs ? { timeoutMs: args.timeoutMs } : {}),
+      ...(args.maxAttempts ? { maxAttempts: args.maxAttempts } : {}),
+    },
   );
 
   const toolCalls: GenerateResult["toolCalls"] = [];

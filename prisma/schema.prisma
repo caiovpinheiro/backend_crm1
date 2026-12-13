@@ -148,6 +148,8 @@ model Organization {
   courseClasses            CourseClass[]
   jobOpenings              JobOpening[]
   productStakeholders      ProductStakeholder[]
+  productCoupons           ProductCoupon[]
+  productPriceChanges      ProductPriceChange[]
   // Catálogo por capacidades (aditivo).
   catalogs                 Catalog[]
   catalogCapabilities      CatalogCapability[]
@@ -209,6 +211,8 @@ model Organization {
   aiSimpleConversationStates AISimpleConversationState[]
   aiSimpleTurnLogs         AISimpleTurnLog[]
   coverageEpisodes         ConversationCoverageEpisode[]
+  dealConversationOutcomes DealConversationOutcome[]
+  conversationCsats        ConversationCsat[]
 
   @@index([status])
   @@map("organizations")
@@ -1313,6 +1317,9 @@ model Contact {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  dealConversationOutcomes DealConversationOutcome[]
+  conversationCsats        ConversationCsat[]
+
   @@unique([organizationId, number])
   @@unique([organizationId, externalId])
   @@unique([organizationId, whatsappBsuid])
@@ -1735,6 +1742,8 @@ model Deal {
   quotas         DealQuota[]
   /// Empresas vinculadas ao negócio (uma pode ser a principal).
   companies      DealCompany[]
+  /// Atribuição do desfecho (ganho/perda) à conversa. Só ids/códigos/horários.
+  conversationOutcomes DealConversationOutcome[]
 
   /// Unidade (filial) associada ao deal — resolve `ProductOffer` e escopo
   /// de matching de cotas de desconto (RN-01). Aditivo: null = deals legados.
@@ -1852,6 +1861,8 @@ model Product {
   courseConfig       CourseConfig?
   jobOpenings        JobOpening[]
   stakeholders       ProductStakeholder[]
+  coupons            ProductCoupon[]
+  priceChanges       ProductPriceChange[]
   // Catálogo por capacidades (aditivo).
   capabilities       ProductCapability[]
   capacitySlots      CapacitySlot[]
@@ -2278,6 +2289,59 @@ model ProductStakeholder {
   @@index([jobOpeningId])
   @@index([contactId])
   @@map("product_stakeholders")
+}
+
+enum ProductCouponMode {
+  UNLIMITED
+  LIMITED
+}
+
+/// Cupom do produto (modal do produto). Separado das Cotas de desconto
+/// (`DiscountQuota`). O mesmo código pode existir em vários produtos, cada um
+/// com o seu saldo; no mesmo produto o código é único. `LIMITED`: `quantity` =
+/// saldo restante, decrementado a cada envio do produto
+/// (`services/product-coupons.ts`), nunca abaixo de 0. `UNLIMITED`: `quantity`
+/// nulo. `discountPct` é opcional e só informativo (não altera preço).
+model ProductCoupon {
+  id             String            @id @default(cuid())
+  organizationId String
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  productId      String
+  product        Product           @relation(fields: [productId], references: [id], onDelete: Cascade)
+  code           String
+  mode           ProductCouponMode @default(UNLIMITED)
+  quantity       Int?
+  discountPct    Decimal?          @db.Decimal(5, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([productId, code])
+  @@index([organizationId])
+  @@index([organizationId, code])
+  @@map("product_coupons")
+}
+
+/// Histórico das mudanças de valor das cotas do produto (preço, desconto).
+/// Negócio reaberto (Perdido/Ganho → aberto) reaplica nos itens as mudanças
+/// feitas enquanto estava fechado. Ver `deal-product-price-sync.ts`.
+/// `fromDiscount`/`toDiscount` nulos = produto sem cotas (desconto do item livre).
+/// Linhas de um mesmo salvamento têm o mesmo `createdAt`.
+model ProductPriceChange {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  productId      String
+  product        Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  fromPrice      Decimal      @db.Decimal(12, 2)
+  fromDiscount   Decimal?     @db.Decimal(5, 2)
+  toPrice        Decimal      @db.Decimal(12, 2)
+  toDiscount     Decimal?     @db.Decimal(5, 2)
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId])
+  @@index([productId, createdAt])
+  @@map("product_price_changes")
 }
 
 // ──────────────────────────────────────────────────────────────────
@@ -3277,6 +3341,8 @@ model Conversation {
   activityEvents         ActivityEvent[]
   webchatRefs            WebchatConversationRef[]
   coverageEpisodes       ConversationCoverageEpisode[]
+  dealOutcomes           DealConversationOutcome[]
+  csats                  ConversationCsat[]
 
   whatsappCallConsentStatus    WhatsappCallConsentStatus @default(NONE)
   whatsappCallConsentUpdatedAt DateTime?
@@ -5852,6 +5918,13 @@ model AISimpleConversationState {
   /// Variáveis coletadas pelo agente (`collected`, `set_variable`) e estado
   /// do onboarding. Persistem entre turnos da mesma conversa.
   collectedVariables       Json          @default("{}")
+  /// Alerta de prazo da transferência (opcional, `handoff.slaAlert`). Só ids e
+  /// horários. `handoffAt`: quando a conversa foi para a equipe. `handoffSlaDueAt`:
+  /// vencimento; null = nada armado. `handoffSlaAlertedAt`: reserva atômica do
+  /// aviso (uma vez por conversa; nunca volta a null depois de enviado).
+  handoffAt                DateTime?
+  handoffSlaDueAt          DateTime?
+  handoffSlaAlertedAt      DateTime?
   createdAt                DateTime      @default(now())
   updatedAt                DateTime      @updatedAt
 
@@ -7629,4 +7702,116 @@ model ConversationCoverageEpisode {
   @@index([organizationId, createdAt])
   @@index([createdAt])
   @@map("conversation_coverage_episodes")
+}
+
+/// Pesquisa de satisfação (CSAT) igual para IA e pessoa: uma linha por conversa
+/// encerrada e sorteada (o pedido e seu desfecho). SÓ ids, códigos, nota 1 a 5 e
+/// horários; nenhum texto de cliente. Chave de org `csat.config` ausente = desligado.
+model ConversationCsat {
+  id              String       @id @default(cuid())
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  conversationId  String
+  conversation    Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  contactId       String
+  contact         Contact      @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  channelId       String?
+  departmentId    String?
+  tabulationId    String?
+  themeId         String?
+  closedAt        DateTime
+  /// user | ai | idle | automation | unknown.
+  closedBySource  String?
+  /// ia | ia_pessoa | pessoa_ia | pessoa.
+  attendedBy      String
+  aiAgentId       String?
+  humanUserId     String?
+  hadHandoff      Boolean      @default(false)
+  sampleBucket    Int          @db.SmallInt
+  sampleRate      Float        @db.Real
+  questionVersion Int
+  /// sent | answered | expired | failed | opted_out | skipped_optout | skipped_frequency |
+  /// skipped_window | skipped_proactive_stop | cancelled_reopened.
+  status          String
+  /// Mensagem da pesquisa (para tirar dos placares de saída).
+  messageId       String?
+  sentAt          DateTime?
+  score           Int?         @db.SmallInt
+  answeredAt      DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@unique([conversationId], map: "conversation_csat_conversation_uq")
+  @@index([organizationId, contactId, sentAt], map: "conversation_csat_contact_sent_idx")
+  @@index([contactId, status, sentAt], map: "conversation_csat_pending_idx")
+  @@index([organizationId, closedAt], map: "conversation_csat_org_closed_idx")
+  @@index([createdAt], map: "conversation_csat_createdAt_idx")
+  @@map("conversation_csat")
+}
+
+/// Desfecho do negócio ligado à conversa (atribuição, telemetria). Uma linha por
+/// transição para GANHO/PERDIDO: org, negócio, contato, a conversa mais recente
+/// (aberta ou encerrada nos últimos N dias) e quem atendeu primeiro e por último
+/// (IA = id do agente; pessoa = id do usuário; robô). SÓ ids, códigos, contadores
+/// e horários — nenhum texto de mensagem, nome, telefone ou e-mail. Gravação
+/// best-effort (nunca derruba o fluxo do negócio); liga por padrão e desliga com
+/// DEAL_OUTCOME_ATTRIBUTION=0. Retenção: DB_RETENTION_DEAL_OUTCOMES_DAYS (730).
+/// Relatório: scripts/reports/desfecho-por-atendimento.sql.
+model DealConversationOutcome {
+  id                    String        @id @default(cuid())
+  organizationId        String
+  organization          Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  dealId                String
+  deal                  Deal          @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  contactId             String?
+  contact               Contact?      @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  conversationId        String?
+  conversation          Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  pipelineId            String?
+  stageId               String?
+  dealRole              String?
+  /// WON | LOST.
+  outcome               String
+  /// Instante do desfecho (Deal.closedAt; sem closedAt não grava linha). Chave de idempotência.
+  outcomeAt             DateTime
+  /// Código do ponto de escrita: status_changed (decisão individual), bulk (lote/job),
+  /// automation (mark_deal_won/lost), update_deal, created_closed, automation_move_stage...
+  source                String        @default("status_changed")
+  dealOwnerId           String?
+  /// Janela (dias) usada para achar a conversa encerrada.
+  lookbackDays          Int
+  /// open | closed_in_window | none.
+  linkReason            String
+  conversationChannel   String?
+  channelId             String?
+  departmentId          String?
+  conversationStatus    String?
+  conversationAssignedToId String?
+  conversationCreatedAt DateTime?
+  conversationClosedAt  DateTime?
+  firstInboundAt        DateTime?
+  /// ai | human | bot | none.
+  firstAttendantKind    String        @default("none")
+  /// Agente de IA (User.id do tipo AI) ou usuário (pessoa); null para robô/ninguém.
+  firstAttendantId      String?
+  /// De onde veio o id humano: event | assignee | null (sem vínculo confiável).
+  firstAttendantIdSource String?
+  firstAttendantAt      DateTime?
+  lastAttendantKind     String        @default("none")
+  lastAttendantId       String?
+  lastAttendantIdSource String?
+  lastAttendantAt       DateTime?
+  aiOutCount            Int           @default(0)
+  humanOutCount         Int           @default(0)
+  botOutCount           Int           @default(0)
+  /// none | ai_only | human_only | bot_only | ai_then_human | human_then_ai | mixed.
+  attendanceKind        String        @default("none")
+  createdAt             DateTime      @default(now())
+
+  @@unique([dealId, outcome, outcomeAt], map: "deal_conversation_outcomes_deal_outcome_at_key")
+  @@index([organizationId, outcomeAt])
+  @@index([createdAt])
+  @@index([contactId])
+  @@index([conversationId])
+  @@map("deal_conversation_outcomes")
 }

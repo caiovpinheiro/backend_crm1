@@ -95,6 +95,7 @@ export const DECISION_HANDOFF_CAUSES = [
   "error",
   "cost_cap",
   "tried_and_failed",
+  "no_reply_release",
   "other",
 ] as const;
 export type DecisionHandoffCause = (typeof DECISION_HANDOFF_CAUSES)[number];

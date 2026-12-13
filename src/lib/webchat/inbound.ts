@@ -18,6 +18,7 @@
 import { Prisma } from "@prisma/client";
 
 import { touchInbound, warnTouchInboundFailed } from "@/lib/conversation-inbound";
+import { noteInboundFromContact } from "@/lib/outbound-guard";
 import { noteMessageRowChange } from "@/lib/cache/message-versions";
 import { getLogger } from "@/lib/logger";
 import { createMessageDedup } from "@/lib/message-dedup";
@@ -43,7 +44,12 @@ import {
   withConversationNumberRetry,
 } from "@/services/conversations";
 import { maybeDistributeNewInboundTicket } from "@/services/distribution";
+import { recordAiInboundSkip } from "@/services/ai-v2/inbound-skip";
 import { onInboundMessageForAi } from "@/services/ai/turn-manager";
+import {
+  AUTOMATION_PRECEDENCE_SKIP_REASON,
+  fireMessageReceivedWithPrecedence,
+} from "@/services/ai/automation-precedence";
 
 const log = getLogger("webchat-inbound");
 
@@ -373,6 +379,8 @@ export async function processWebchatInbound(args: {
   await touchInbound({ conversationId: conversation.id, at: timestamp }).catch((err) =>
     warnTouchInboundFailed(err, { conversationId: conversation.id, channel: WEBCHAT_CONVERSATION_CHANNEL }),
   );
+  // Contato falou: zera a trava de duplicata da conversa (época).
+  await noteInboundFromContact({ organizationId, recipients: [conversation.id] });
 
   try {
     publishNewMessage({
@@ -397,16 +405,26 @@ export async function processWebchatInbound(args: {
     channel: "Webchat",
   }).catch((err) => log.debug({ err }, "push falhou (não-fatal)"));
 
+  let aiYieldsToAutomation = false;
   try {
-    await fireTrigger("message_received", {
+    const precedence = await fireMessageReceivedWithPrecedence({
+      organizationId,
+      conversationId: conversation.id,
       contactId: contact.id,
-      data: buildMessageTriggerData({
-        channel: WEBCHAT_CONVERSATION_CHANNEL,
-        channelId,
-        conversationId: conversation.id,
-        content,
+      userMessage: content,
+      aiCandidate: true,
+      fire: (sendingPolicy) => fireTrigger("message_received", {
+        contactId: contact.id,
+        ...(sendingPolicy ? { sendingPolicy } : {}),
+        data: buildMessageTriggerData({
+          channel: WEBCHAT_CONVERSATION_CHANNEL,
+          channelId,
+          conversationId: conversation.id,
+          content,
+        }),
       }),
     });
+    aiYieldsToAutomation = precedence.aiBlocked;
   } catch (err) {
     log.error({ err }, "Falha ao disparar gatilho message_received");
   }
@@ -428,7 +446,15 @@ export async function processWebchatInbound(args: {
   // IA: o turno abre como nos outros canais. A resposta sai pelo próprio
   // widget (`sendAgentMessage` grava a `out` como o composer); anexos e
   // envios da Meta seguem recusados para conversa webchat (outbound-guard).
-  void onInboundMessageForAi({
+  if (aiYieldsToAutomation) {
+    recordAiInboundSkip({
+      organizationId,
+      conversationId: conversation.id,
+      contactId: contact.id,
+      messageId: msgCreated.id,
+      reason: AUTOMATION_PRECEDENCE_SKIP_REASON,
+    });
+  } else void onInboundMessageForAi({
     organizationId: organizationId,
     conversationId: conversation.id,
     contactId: contact.id,

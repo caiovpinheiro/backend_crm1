@@ -83,8 +83,9 @@ describe("checkProactiveSend", () => {
     expect((await checkProactiveSend({ organizationId: "org-1", origin: "campaign" })).allowed).toBe(false);
     mocks.value = "false";
     expect((await checkProactiveSend({ organizationId: "org-1", origin: "campaign" })).allowed).toBe(true);
-    // 3 decisões; a acionada lê também a validade (2ª consulta). Nenhum cache.
-    expect(mocks.findFirst).toHaveBeenCalledTimes(4);
+    // 3 decisões; a acionada lê também a validade em horas e o teto de atraso
+    // opcional (2ª e 3ª consultas). Nenhum cache.
+    expect(mocks.findFirst).toHaveBeenCalledTimes(5);
   });
 
   it("assertProactiveSendAllowed lança ProactiveSendHeldError com origem e motivo", async () => {
@@ -249,7 +250,11 @@ describe("validade (E0.1, ajuste do dono)", () => {
     const at = new Date(NOWT - 5 * HOUR);
     mocks.findFirst.mockReset();
     mocks.findFirst.mockImplementation(async (a: { where: { key: string } }) =>
-      a.where.key === "proactive.sendsStopped" ? { value: "true", updatedAt: at } : { value: "6" },
+      a.where.key === "proactive.sendsStopped"
+        ? { value: "true", updatedAt: at }
+        : a.where.key === "proactive.holdMaxHours"
+          ? { value: "6" }
+          : null,
     );
     expect(await checkProactiveSend({ organizationId: "org-1", origin: "agenda" })).toEqual({ allowed: false, reason: "stopped", stoppedAt: at, maxHoldMs: 6 * HOUR });
   });

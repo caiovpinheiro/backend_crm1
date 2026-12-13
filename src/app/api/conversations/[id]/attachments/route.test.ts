@@ -46,6 +46,8 @@ const h = vi.hoisted(() => {
     graph: vi.fn(),
     queueAdd: vi.fn(),
     mark: vi.fn(),
+    metaConfigured: true,
+    audit: vi.fn(async () => undefined),
   };
 });
 
@@ -143,11 +145,12 @@ vi.mock("@/lib/storage/upstream-fallback", () => ({
   readUpstreamFallbackBytes: vi.fn(async () => null),
 }));
 vi.mock("@/lib/queue", () => ({ enqueueMetaAttach: h.enqueue }));
+vi.mock("@/lib/audit/log", () => ({ logAudit: h.audit }));
 vi.mock("@/lib/meta-whatsapp/client", () => ({
   // Qualquer método da Graph chamado na rota quebra o teste.
   metaClientFromConfig: () =>
     new Proxy(
-      { configured: true },
+      { configured: h.metaConfigured },
       {
         get: (target, prop) =>
           prop in target ? target[prop as "configured"] : (...args: unknown[]) => h.graph(prop, args),
@@ -200,6 +203,8 @@ beforeEach(() => {
   h.publish.mockReset();
   h.graph.mockReset();
   h.mark.mockReset();
+  h.audit.mockClear();
+  h.metaConfigured = true;
 });
 
 describe("POST /attachments (canal Meta)", () => {
@@ -352,5 +357,25 @@ describe("POST /attachments — marca de produto", () => {
   it("sem productId o helper recebe indefinido (no-op)", async () => {
     await POST(uploadRequest(), ctx);
     expect(h.mark.mock.calls.every(([a]) => a.productId === undefined)).toBe(true);
+  });
+});
+
+describe("POST /attachments — org sem canal com credencial", () => {
+  it("produção: 503 no_org_channel, sem mensagem gravada como enviada, sem fila e com auditoria", async () => {
+    h.metaConfigured = false;
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      const res = await POST(uploadRequest(), ctx);
+      expect(res.status).toBe(503);
+      expect((await res.json()).code).toBe("no_org_channel");
+      expect(h.calls).not.toContain("message.create");
+      expect(h.enqueue).not.toHaveBeenCalled();
+      expect(h.graph).not.toHaveBeenCalled();
+      expect(h.audit).toHaveBeenCalledWith(
+        expect.objectContaining({ entity: "outbound", action: "no_org_channel", entityId: "conv_1" }),
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

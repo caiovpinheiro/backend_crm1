@@ -33,7 +33,7 @@ const mocks = vi.hoisted(() => ({
   createActivity: vi.fn(async (_a: Record<string, unknown>) => ({ id: "act-1" })),
   convUpdateMany: vi.fn(async (_a: Record<string, unknown>) => ({ count: 1 })),
   upsertState: vi.fn(async (_a: Record<string, unknown>) => ({})),
-  handoff: vi.fn(async (_a: Record<string, unknown>) => undefined),
+  handoff: vi.fn(async (_a: Record<string, unknown>): Promise<unknown> => ({ ok: true })),
 }));
 
 function queryRaw(sql: string): unknown[] {
@@ -373,6 +373,38 @@ describe("worker da agenda", () => {
     await processAgendaV2(NOW);
     expect(mocks.sendText).not.toHaveBeenCalled();
     expect(lastFinish()).toMatchObject({ status: "CANCELLED", outcome: "stage_changed" });
+  });
+});
+
+describe("worker da agenda — nome do contato nas mensagens automáticas (privacidade)", () => {
+  const seqConfig = (privacy?: Record<string, unknown>) => ({
+    name: "Agente",
+    tone: "Objetivo",
+    autonomyMode: "auto",
+    ...(privacy ? { privacy } : {}),
+    followUpSequences: [{ id: "seq-1", name: "Inscrição", dealStages: ["st-1"], steps: [{ after: 60, message: "Oi @firstName, conseguiu?" }] }],
+  });
+  const conv = (name: string) => ({ status: "OPEN", assigned_to_id: "ai-1", last_inbound_at: ago(21 * HOUR), channel: "whatsapp", provider: "META_CLOUD_API", contact_name: name, contact_phone: "5511999990000" });
+  const run = async (name: string, privacy?: Record<string, unknown>) => {
+    vi.clearAllMocks();
+    mocks.claims.clear();
+    setDb({ config: seqConfig(privacy), conv: conv(name), due: [dueRow({ kind: "followup", sequenceId: "seq-1", stepIndex: 0, anchorMessageId: "m-1" })] });
+    await processAgendaV2(NOW);
+    return mocks.sendText.mock.calls[0]?.[0]?.text as string | undefined;
+  };
+
+  it("e-mail no campo de nome não vira 'Oi maria@x.com'; caixa alta é normalizada", async () => {
+    expect(await run("maria@x.com Silva")).not.toContain("maria@x.com");
+    expect(await run("MARIA SILVA")).toBe("Oi Maria, conseguiu?");
+  });
+
+  it("rótulo de cadastro configurado pela org não é chamado de nome; sem a lista, mantém o comportamento atual", async () => {
+    expect(await run("Indicação", { contactPlaceholderNames: ["Indicação"] })).not.toContain("Indicação");
+    expect(await run("Indicação")).toBe("Oi Indicação, conseguiu?");
+  });
+
+  it("greetingFirstNameOnly=false: primeira palavra crua, como antes", async () => {
+    expect(await run("MARIA SILVA", { greetingFirstNameOnly: false })).toBe("Oi MARIA, conseguiu?");
   });
 });
 

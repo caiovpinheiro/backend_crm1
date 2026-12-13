@@ -19,6 +19,7 @@ const h = vi.hoisted(() => ({
   executeDistribution: vi.fn(async (_a: Record<string, unknown>): Promise<Record<string, unknown>> => ({ success: true, selectedUserId: "h-2", selectedUserName: "Pessoa B" })),
   leadsExecute: vi.fn(async (_a: Record<string, unknown>) => ({ success: true, selectedUserId: "h-2", selectedUserName: "Pessoa B" })),
   trace: vi.fn(),
+  enqueue: vi.fn(async (_a: Record<string, unknown>) => undefined),
 }));
 
 vi.mock("@/lib/prisma", () => ({ get prisma() { return h.db; }, allocateOrgNumber: vi.fn() }));
@@ -30,6 +31,7 @@ vi.mock("@/services/activity-log", async (orig) => ({
 vi.mock("@/services/deals", async (orig) => ({ ...(await orig<object>()), invalidateBoardsForPipelines: vi.fn(async () => undefined) }));
 vi.mock("@/lib/realtime-events", async (orig) => ({ ...(await orig<object>()), publishConversationTimelineUpdated: vi.fn() }));
 vi.mock("@/services/distribution", () => ({ executeDistribution: h.executeDistribution }));
+vi.mock("@/services/distribution/pending-shared", () => ({ ensureConversationInWaitingQueue: h.enqueue }));
 vi.mock("@/services/distribution/leads/engine", () => ({ executeLeadsDistribution: h.leadsExecute }));
 vi.mock("../leads-handoff", () => ({ eligibleUserIdsForScope: vi.fn(async () => ["h-2"]) }));
 vi.mock("@/services/conversation-department-event", () => ({ logConversationDepartmentChange: vi.fn(async () => undefined) }));

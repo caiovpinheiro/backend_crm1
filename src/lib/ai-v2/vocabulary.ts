@@ -16,6 +16,10 @@ const EMPTY: V2Vocabulary = {
   verifiableTerms: [],
   cardEquivalents: [],
   processSteps: [],
+  offerTerms: [],
+  offerNameIgnore: [],
+  advancedLevelTerms: [],
+  completedMarkers: [],
 };
 
 const list = (v: unknown): string[] =>
@@ -36,6 +40,10 @@ export function vocabularyOf(config: Pick<V2AgentConfig, "vocabulary"> | null | 
     verifiableTerms: list(v.verifiableTerms),
     cardEquivalents: (Array.isArray(v.cardEquivalents) ? v.cardEquivalents : []).map(list).filter((g) => g.length >= 2),
     processSteps: list(v.processSteps),
+    offerTerms: list(v.offerTerms),
+    offerNameIgnore: list(v.offerNameIgnore),
+    advancedLevelTerms: list(v.advancedLevelTerms),
+    completedMarkers: list(v.completedMarkers),
   };
 }
 

@@ -5,6 +5,7 @@ const h = vi.hoisted(() => ({
   dealFindFirst: vi.fn(),
   messageUpdate: vi.fn(),
   fireTrigger: vi.fn(),
+  couponUpdateMany: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -12,6 +13,7 @@ vi.mock("@/lib/prisma", () => ({
     product: { findFirst: h.productFindFirst },
     deal: { findFirst: h.dealFindFirst },
     message: { update: h.messageUpdate },
+    productCoupon: { updateMany: h.couponUpdateMany },
   },
 }));
 vi.mock("@/services/automation-triggers", () => ({
@@ -34,6 +36,26 @@ describe("markMessageProductSent", () => {
     h.dealFindFirst.mockResolvedValue({ id: "d1" });
     h.messageUpdate.mockResolvedValue({});
     h.fireTrigger.mockResolvedValue(undefined);
+    h.couponUpdateMany.mockResolvedValue({ count: 0 });
+  });
+
+  it("envio do produto consome 1 unidade dos cupons LIMITED com saldo", async () => {
+    await markMessageProductSent(base);
+    expect(h.couponUpdateMany).toHaveBeenCalledWith({
+      where: { productId: "p1", mode: "LIMITED", quantity: { gt: 0 } },
+      data: { quantity: { decrement: 1 } },
+    });
+  });
+
+  it("falha nos cupons não impede o product_sent", async () => {
+    h.couponUpdateMany.mockRejectedValue(new Error("db"));
+    await markMessageProductSent(base);
+    expect(h.fireTrigger).toHaveBeenCalledWith("product_sent", expect.anything());
+  });
+
+  it("envio que falhou não consome cupom", async () => {
+    await markMessageProductSent({ ...base, failed: true });
+    expect(h.couponUpdateMany).not.toHaveBeenCalled();
   });
 
   it("sem productId não faz nada", async () => {

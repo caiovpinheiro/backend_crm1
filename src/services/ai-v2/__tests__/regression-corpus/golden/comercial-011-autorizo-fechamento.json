@@ -1,7 +1,7 @@
 [
   {
     "outcome": "handoff",
-    "sentMessages": 2,
+    "sentMessages": 1,
     "handoff": {
       "cause": "model",
       "destination": {
@@ -40,7 +40,6 @@
       "base",
       "llm",
       "ações",
-      "resposta",
       "transferência"
     ],
     "stage": "active",

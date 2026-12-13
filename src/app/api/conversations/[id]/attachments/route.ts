@@ -1,3 +1,4 @@
+import { recordNoOrgChannel } from "@/lib/outbound-no-channel";
 import { NextResponse } from "next/server";
 
 import { withOrgContext } from "@/lib/auth-helpers";
@@ -757,6 +758,24 @@ export async function POST(request: Request, context: RouteContext) {
       // qual número da org enviar (caso `outboundChannelId != conv.channelId`).
       const channelConfig = outboundChannelRef?.config as Record<string, unknown> | null | undefined;
       const metaClient = metaClientFromConfig(channelConfig);
+
+      // Produção: org sem canal com credencial não grava a mídia como
+      // "enviada" (nada sairia) nem usa o número do ambiente: falha fechado
+      // com erro claro e auditoria (mesmo guarda da rota de mensagens).
+      if (!metaClient.configured && process.env.NODE_ENV === "production") {
+        const noChannelMsg = await recordNoOrgChannel({
+          source: "conversation_attachment",
+          entityId: conv.id,
+        });
+        return NextResponse.json(
+          {
+            message: noChannelMsg,
+            code: "no_org_channel",
+            ...(reopenedConversationId ? { reopenedConversationId } : {}),
+          },
+          { status: 503 },
+        );
+      }
 
       // Meta: persiste original + mensagem pending e devolve 201.
       // Upload Graph + sendMediaById (e remux de áudio) rodam no worker-whatsapp.

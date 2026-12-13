@@ -8,23 +8,23 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 528 | 95 |
-| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 252 | 26 |
+| `src/` inteiro | 532 | 96 |
+| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 256 | 27 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
-| org_no_texto | 284 | 113 |
-| sem_org_no_texto | 125 | 76 |
+| org_no_texto | 285 | 114 |
+| sem_org_no_texto | 128 | 79 |
 | catalogo_ou_ddl | 119 | 63 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 528 |
+| cru | 532 |
 
 | Método | Chamadas |
 |---|---|
-| $queryRaw | 173 |
-| $executeRawUnsafe | 162 |
+| $queryRaw | 174 |
+| $executeRawUnsafe | 165 |
 | $queryRawUnsafe | 153 |
 | $executeRaw | 40 |
 
@@ -35,9 +35,9 @@ Uma consulta pode ter mais de uma fonte, então a soma passa do total. `outro` =
 | Fonte (heurística) | `src/` | Motor |
 |---|---|---|
 | parametro | 68 | 49 |
-| outro | 64 | 35 |
-| constante | 24 | 14 |
-| derivado_de_consulta | 15 | 11 |
+| outro | 66 | 37 |
+| constante | 27 | 17 |
+| derivado_de_consulta | 18 | 14 |
 | contexto | 14 | 11 |
 | gerado | 9 | 9 |
 | nenhum | 3 | 0 |
@@ -79,8 +79,12 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai-v2/agents.ts` | `loadV2AgentPublishSnapshot` | cru | `ai_agent_configs` | filtra a linha do agente por id e "organizationId" (parâmetros $1 e $2). |
 | `src/services/ai-v2/agents.ts` | `publishV2AgentVersion` | cru | `ai_agent_configs` | trava a linha do agente filtrando por id e "organizationId" (parâmetros $1 e $2). |
 | `src/services/ai-v2/decision-report.ts` | `getDecisionReport` | cru | `ai_simple_turn_logs` | chaves de decisão e de versão do log de turno de um agente, organização como parâmetro ligado ($1), sem texto |
+| `src/services/ai-v2/inactivity.ts` | `markTextSent` | cru | `ai_simple_conversation_states` | marca textSent em counters.idleFollowUp por conversationId (id único da conversa), só se a reserva ainda for esta; params ligados. |
+| `src/services/ai-v2/inactivity.ts` | `releaseIdleReservation` | cru | `ai_simple_conversation_states` | devolve counters.idleFollowUp por conversationId (id único da conversa), só se a reserva ainda for esta; params ligados. |
+| `src/services/ai-v2/inactivity.ts` | `reserveIdleSend` | cru | `ai_simple_conversation_states` | UPDATE por conversationId (id único da conversa, vem do retrato da própria passada) só em counters.idleFollowUp; params ligados. |
 | `src/services/ai-v2/lineage-report.ts` | `getLineageReport` | cru | `agentId`, `ai_simple_turn_logs` | agregado por dia sobre chaves de linhagem do log de turno, organização como parâmetro ligado ($1), sem texto |
 | `src/services/ai-v2/publish-guard.ts` | `crossOrgReferenceFindings` | cru | — | a consulta é feita justamente para achar linha de OUTRA organização ("organizationId" IS DISTINCT FROM $2); só devolve id e tabela. |
+| `src/services/ai/silence-safety-net.ts` | `listCandidates` | cru | `conversations`, `distribution_pending`, `messages` | filtra por organizationId e assignedToId do agente (par vindo do próprio agente); compara colunas entre tabelas, o que o ORM não faz. |
 | `src/services/coverage/shadow/shadow-sql.ts` | `bumpEndedEpisodeSeen` | cru | `?` | UPDATE só da tabela de episódios, por conversa+âncora do próprio lote da org do laço. |
 | `src/services/coverage/shadow/shadow-sql.ts` | `countEpisodesTodayByConversation` | cru | `?` | conta episódios por conversa do lote já filtrado por org; só leitura da tabela de episódios. |
 | `src/services/coverage/shadow/shadow-sql.ts` | `countEpisodesTodayForOrg` | cru | `?` | conta episódios da org do laço ($1 = organizationId); só leitura da tabela de episódios. |
@@ -147,7 +151,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai-v2/decision-report.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/ai-v2/ensure-schema.ts` | 18 | 0 | 0 | 18 | sim |
 | `src/services/ai-v2/feedback.ts` | 23 | 11 | 6 | 6 | sim |
-| `src/services/ai-v2/inactivity.ts` | 5 | 1 | 4 | 0 | sim |
+| `src/services/ai-v2/inactivity.ts` | 8 | 1 | 7 | 0 | sim |
 | `src/services/ai-v2/learn.ts` | 15 | 7 | 6 | 2 | sim |
 | `src/services/ai-v2/lineage-report.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/ai-v2/listen.ts` | 46 | 18 | 18 | 10 | sim |
@@ -163,6 +167,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai-v2/voice.ts` | 7 | 3 | 2 | 2 | sim |
 | `src/services/ai/embeddings.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/ai/retrieval.ts` | 2 | 2 | 0 | 0 | sim |
+| `src/services/ai/silence-safety-net.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/ai/stuck-inbound-distribution.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/analytics.ts` | 14 | 13 | 1 | 0 |  |
 | `src/services/automation-executor.ts` | 3 | 1 | 1 | 1 |  |
@@ -223,6 +228,9 @@ Motor primeiro (G1 e G2), depois o resto. A linha atual está em `raw-sql-except
 | `src/services/ai-v2/audit.ts` | `getEngineAudit` | SELECT | `conversations` | sim | derivado_de_consulta, outro, parametro |
 | `src/services/ai-v2/audit.ts` | `getEngineAudit` | SELECT | `contacts`, `conversations` | sim | derivado_de_consulta |
 | `src/services/ai-v2/inactivity.ts` | `followUpSequenceCovers` | SELECT | `deals`, `pipelines`, `stages` | sim | parametro |
+| `src/services/ai-v2/inactivity.ts` | `markTextSent` | UPDATE | `ai_simple_conversation_states` | sim | constante, derivado_de_consulta |
+| `src/services/ai-v2/inactivity.ts` | `releaseIdleReservation` | UPDATE | `ai_simple_conversation_states` | sim | constante, derivado_de_consulta, outro |
+| `src/services/ai-v2/inactivity.ts` | `reserveIdleSend` | UPDATE | `ai_simple_conversation_states` | sim | constante, derivado_de_consulta, outro |
 | `src/services/ai-v2/inactivity.ts` | `saveProgress` | UPDATE | `ai_simple_conversation_states` | sim | constante, derivado_de_consulta |
 | `src/services/ai-v2/inactivity.ts` | `saveProgress` | SELECT | `messages` | sim | derivado_de_consulta |
 | `src/services/ai-v2/inactivity.ts` | `writeFollowUp` | SELECT | `messages` | sim | parametro |

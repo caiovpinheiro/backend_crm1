@@ -21,15 +21,17 @@ import { isShortAckText } from "@/lib/ai-agents/tabulation-classify-policy";
 import { applyBoldPolicy, toWhatsAppText } from "./reply-format";
 import { isConfusionMessage, rephraseAfterConfusion } from "./confusion";
 import { gateHandoffDestination, noDestinationNotice, readNoDestinationPolicy } from "./handoff-readiness";
-import { applyNoSourceGuard, conditionalHandoff, explanationClosesTurn, handoffExplanation, promisesReturn, noSourceReplyMessage, type V2PrefetchFact } from "./no-source";
+import { applyNoSourceGuard, conditionalHandoff, explanationClosesTurn, handoffExplanation, hasHandoffDestination, promisesReturn, promisesTeam, noSourceReplyMessage, safeNoSourceMessage, type V2PrefetchFact } from "./no-source";
 import { applyReplyEnding, effectiveReplyEnding, replyEndingButtons } from "./reply-ending";
 import { buildV2Interactive, matchPendingOption, optionsFromAgentMessage } from "./interactive";
+import { buildWaitEstimateFact, buildWaitMessage, decideWaitOffer, gateWaitEstimate, readWaitEstimatePolicy } from "./wait-estimate";
 import { detectV2Sentiment, shouldActOnSentiment } from "./sentiment";
 import { callV2LLMTest } from "./llm";
 import { guardV2Output } from "./output-guard";
 import { knowledgeChunkTexts } from "./ground-reply";
 import { systemMessage } from "@/lib/ai-v2/system-messages";
 import { messageModelFilesOnly, messageModelModeFor } from "@/lib/ai-v2/message-model-mode";
+import { contactPiiOf } from "./pii-echo";
 import { loadV2Context, buildAskDealMessage, describeV2ContextForTrace, type V2LoadedContext } from "./context";
 import { tryGetAgentApiKey } from "@/services/ai/agent-key";
 import { applyConfirmationIdentity, confirmationIdentityValues, renderMessage, defaultFormatter, buildVariableMap } from "@/lib/ai-v2/message-render";
@@ -85,6 +87,11 @@ export type V2TestTurnResult = {
    * com as de antes.
    */
   replyAfterMaterial?: string;
+  /**
+   * Previsão de espera calculada (só com a opção ligada e uma transferência):
+   * números e códigos para a gaveta "Testar agora". Sem conversa real: a fila é a do destino.
+   */
+  waitEstimate?: ReturnType<typeof buildWaitEstimateFact>;
   /** Texto que seria falado: a resposta iria por áudio e `reply` é a linha escrita que acompanha. */
   voiceText?: string;
 };
@@ -160,6 +167,7 @@ function renderConfirmationText(config: V2AgentConfig, context: V2CRMContext, va
     fieldLabels: [...config.contextFields.contact, ...config.contextFields.deal],
     sources: [context.contactRaw, context.selectedDealRaw, context.contact, context.selectedDeal],
     masks: fieldMasks(config),
+    privacy: config.privacy,
   }));
 }
 
@@ -609,11 +617,13 @@ export async function simulateV2Turn(
       : "Nada nos materiais cobre a mensagem e a resposta afirmava fatos → mensagem \"sem material\"");
   } else if (!output.handoff && !output.concluded && noClientData && governorBlind) {
     const noSourceMessage = noSourceReplyMessage(config);
-    output = noSourceMessage
-      ? { ...output, handoff: false, reply: noSourceMessage }
+    // Frase de "sem fonte" que promete a equipe: com destino, transfere de verdade.
+    const promised = !!noSourceMessage && promisesTeam(noSourceMessage) && hasHandoffDestination(config);
+    output = noSourceMessage && !promised
+      ? { ...output, handoff: false, reply: safeNoSourceMessage(config) }
       : { ...output, handoff: true, reply: config.handoff.message };
-    noSourceApplied = !!noSourceMessage;
-    if (!noSourceMessage) noteV2Fact("handoffCause", "no_source", { keepFirst: true });
+    noSourceApplied = !!noSourceMessage && !promised;
+    if (!noSourceMessage || promised) noteV2Fact("handoffCause", "no_source", { keepFirst: true });
   }
 
   // Guarda de saída, como em produção.
@@ -623,6 +633,8 @@ export async function simulateV2Turn(
     selectedDeal: context.selectedDeal,
     citableDeal: context.citableDeal ?? null,
     publicTexts: [userMessage],
+    contactPii: contactPiiOf(context.contactRaw),
+    customerTexts: [userMessage],
     ownerTexts: [
       ...knowledgeChunkTexts(llmResult.toolCalls),
       ...(await chosenModelTexts(output.actions ?? [], organizationId, /https?:\/\//i.test(output.reply) ? allowedMessageModelIdsFor(config, getV2ThemeById(config, themeId ?? undefined)) : [])),
@@ -824,6 +836,8 @@ export async function simulateV2Turn(
       : "Conversa já passada para a equipe nesta conversa → não transfere de novo; só o aviso de fila");
   }
   let handoffDestinationOverride: V2Destination | null = null;
+  let noDestinationQueueNotice = false;
+  let waitEstimateView: V2TestTurnResult["waitEstimate"];
   if (handoff) {
     // Mesma mensagem que a produção manda: "sem material" quando citava algo
     // sem fonte, senão a do destino do assunto, senão a padrão.
@@ -864,9 +878,45 @@ export async function simulateV2Turn(
         } else if (gate.decision.kind === "queue_notice") {
           traceStep("transferência", `Destino sem quem atenda (${gate.fact?.reason}) → fila com aviso neutro (uma vez)`);
           reply = hoursNote ? `${gate.decision.notice}\n\n${hoursNote}` : gate.decision.notice;
+          noDestinationQueueNotice = true;
         }
       } catch {
         // Falha na conferência nunca muda a transferência.
+      }
+    }
+    // Previsão de espera (opcional), como na produção: sobre o destino final, no lugar do
+    // aviso de transferência. Sem conversa (sem conversationId); sem a opção nada é consultado.
+    if (handoff && !noDestinationQueueNotice && organizationId && readWaitEstimatePolicy(config)) {
+      try {
+        const reqDest = (output.actions.find((a) => a.type === "handoff") as { destination?: V2Destination } | undefined)?.destination;
+        const planned: V2Destination = handoffDestinationOverride
+          ?? (reqDest && typeof reqDest === "object" && typeof reqDest.type === "string" ? reqDest : activeTheme?.handoffDestination ?? config.handoff.defaultDestination ?? { type: "department" });
+        const gated = await gateWaitEstimate({ config, destination: planned, organizationId });
+        if (!gated) {
+          traceStep("previsão", "Sem previsão (destino sem cálculo ou consulta falhou) → aviso de transferência de sempre");
+        } else {
+          const offered = history.some((h) => h.role === "assistant" && gated.policy.labels.every((l) => h.content.includes(l)));
+          const decision = decideWaitOffer(gated.policy, gated.result, offered);
+          waitEstimateView = buildWaitEstimateFact(gated.policy, gated.result, decision.kind);
+          noteV2Fact("waitEstimate", waitEstimateView);
+          traceStep("previsão", `fila à frente ${gated.result.ahead}, disponíveis ${gated.result.agents}, atendimentos simultâneos ${gated.result.concurrent}, respostas na janela ${gated.result.samples}/${gated.result.windowMinutes} min` +
+            (gated.result.method ? `, método ${gated.result.method}, bruto ${gated.result.raw} min, limitado ${gated.result.minutes} min, faixa "${gated.result.range}"` : `, estado ${gated.result.state}`) +
+            `, origem ${gated.result.origin}${decision.kind === "none" ? ` → sem aviso (${decision.reason})` : ""}`);
+          if (decision.kind !== "none") {
+            const msg = buildWaitMessage(gated.policy, decision, gated.result, config);
+            if (msg.labels) {
+              const built = buildV2Interactive(msg.text, msg.labels, { prompt: systemMessage(config, "optionsPrompt"), button: systemMessage(config, "optionsButton") });
+              interactive = built.payload
+                ? { kind: built.payload.kind, body: msg.text.trim(), labels: built.labels, displayContent: built.payload.displayContent }
+                : null;
+              reply = built.fallbackText;
+            } else {
+              reply = msg.text;
+            }
+          }
+        }
+      } catch {
+        // Falha na previsão nunca muda a transferência.
       }
     }
   } else if (closed && config.closure.goodbyeMessage) {
@@ -1007,6 +1057,7 @@ export async function simulateV2Turn(
     scrubbedFields: guard.scrubbedFields,
     stage: nextStage,
     interactive: nextStage === "identifying" ? null : interactive,
+    ...(waitEstimateView ? { waitEstimate: waitEstimateView } : {}),
     chosenOption,
     handoffDestination,
     ...(materialText ? { materialText } : {}),

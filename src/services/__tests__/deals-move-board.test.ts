@@ -58,6 +58,7 @@ const h = vi.hoisted(() => {
     ),
     ssePublish: vi.fn(),
     onCandidateStageMove: vi.fn().mockResolvedValue(undefined),
+    repriceReopened: vi.fn(),
     onDealWon: vi.fn().mockResolvedValue(undefined),
     onDealReverted: vi.fn().mockResolvedValue(undefined),
   };
@@ -107,6 +108,11 @@ vi.mock("@/services/product-fulfillment", () => ({
   onDealWon: h.onDealWon,
   onDealReverted: h.onDealReverted,
   onCandidateStageMove: h.onCandidateStageMove,
+}));
+// Reabertura reaplica preço via import dinâmico: mockado para não carregar o
+// módulo real depois do fim do arquivo de teste.
+vi.mock("@/services/deal-product-price-sync", () => ({
+  repriceReopenedDealsInBackground: h.repriceReopened,
 }));
 vi.mock("@/services/fulfillment", () => ({
   onCommercialDealWon: vi.fn().mockResolvedValue(undefined),
@@ -331,6 +337,9 @@ describe("moveDeal", () => {
     await withOrg(ORG, () => moveDeal("deal-1", "stage-b", 0));
     const data = h.tx.deal.update.mock.calls[0]![0].data as Record<string, unknown>;
     expect(data).toMatchObject({ stageId: "stage-b", status: "OPEN", closedAt: null, lostReason: null });
+    await vi.waitFor(() =>
+      expect(h.repriceReopened).toHaveBeenCalledWith([{ dealId: "deal-1", closedAt: undefined }]),
+    );
   });
 
   it("recusa entrada em etapa com campo obrigatório vazio (StageFieldsRequiredError) sem abrir transação", async () => {

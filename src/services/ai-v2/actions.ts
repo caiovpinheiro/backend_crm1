@@ -3,6 +3,7 @@
  * Nenhum domínio de cliente.
  */
 
+import { recordNoOrgChannel } from "@/lib/outbound-no-channel";
 import { sendFlowWithWabaFallback } from "@/lib/meta-whatsapp/resolve-flow-for-waba";
 import { toWhatsAppText } from "./reply-format";
 import { touchConversationLastMessageAt } from "@/lib/conversation-last-message";
@@ -34,6 +35,7 @@ import { simpleHandoff } from "./handoff";
 import { destinationFromModel, handoffRoutingOptions } from "./handoff-options";
 import type { V2LoadedContext } from "./context";
 import { traceStep } from "./trace";
+import { isSendFailureReason, noteTurnError } from "./turn-error";
 import { noteMessageChange } from "@/lib/cache/message-versions";
 import {
   checkProactiveSend,
@@ -72,13 +74,28 @@ export interface V2ActionContext {
   turnId?: string;
 }
 
+/**
+ * Executor que lançou: só o código vai ao log do turno; a mensagem fica no
+ * resultado (rastro). Envio retido de propósito não é falha.
+ */
+function noteActionFailure(type: string, err: unknown): void {
+  if (isProactiveSendHeldError(err)) return;
+  if (type.startsWith("send_")) noteTurnError("send_failed", { terminal: true });
+  else noteTurnError(`tool_error:${type}`);
+}
+
+function thrownFailure(action: V2Action, err: unknown): V2ActionResult {
+  noteActionFailure(action.type, err);
+  return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
+}
+
 async function executeHandoff(action: V2Action, ctx: V2ActionContext): Promise<V2ActionResult> {
   // `ownership` vindo da saída do modelo é descartado; vale o do destino igual na configuração.
   const destination = (action.destination
     ? destinationFromModel(ctx.config, action.destination as V2Destination)
     : ctx.config.handoff.defaultDestination) as V2Destination;
   try {
-    await simpleHandoff({
+    const outcome = await simpleHandoff({
       conversationId: ctx.conversationId,
       contactId: ctx.contactId,
       dealId: ctx.dealId,
@@ -86,9 +103,10 @@ async function executeHandoff(action: V2Action, ctx: V2ActionContext): Promise<V
       ...handoffRoutingOptions(ctx.config, destination),
       moveToStageId: ctx.config.handoff?.moveToStageId,
     });
-    return { action, ok: true };
+    // Rota que falhou não vira "ok" no registro.
+    return outcome.ok ? { action, ok: true } : { action, ok: false, error: outcome.error };
   } catch (err) {
-    return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(action, err);
   }
 }
 
@@ -104,7 +122,7 @@ async function executeAddTag(action: V2Action, ctx: V2ActionContext): Promise<V2
     });
     return { action, ok: applied, applied };
   } catch (err) {
-    return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(action, err);
   }
 }
 
@@ -219,7 +237,7 @@ async function executeUpdateField(action: V2Action, ctx: V2ActionContext): Promi
     }
     return { action, ok: true };
   } catch (err) {
-    return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(action, err);
   }
 }
 
@@ -236,7 +254,7 @@ async function executeCreateDeal(action: V2Action, ctx: V2ActionContext): Promis
     } as any);
     return { action, ok: true, dealId: (deal as { id: string }).id };
   } catch (err) {
-    return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(action, err);
   }
 }
 
@@ -271,7 +289,7 @@ async function executeMoveStage(action: V2Action, ctx: V2ActionContext): Promise
     }
     return { action, ok: true, ...(lostReason ? { lostReason } : {}) };
   } catch (err) {
-    return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(action, err);
   }
 }
 
@@ -291,7 +309,7 @@ async function executeCreateActivity(action: V2Action, ctx: V2ActionContext): Pr
     });
     return { action, ok: true, activityId: act.id, ...(act.deduped ? { deduped: true } : {}) };
   } catch (err) {
-    return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(action, err);
   }
 }
 
@@ -316,7 +334,7 @@ async function executeCloseConversation(action: V2Action, ctx: V2ActionContext):
     }
     return { action, ok: true, reason };
   } catch (err) {
-    return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(action, err);
   }
 }
 
@@ -334,7 +352,7 @@ async function executeTabulate(action: V2Action, ctx: V2ActionContext): Promise<
     });
     return { action, ok: true, tabulationId };
   } catch (err) {
-    return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(action, err);
   }
 }
 
@@ -358,7 +376,7 @@ async function executeRecordKnowledgeGap(action: V2Action, ctx: V2ActionContext)
     });
     return { action, ok: true };
   } catch (err) {
-    return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(action, err);
   }
 }
 
@@ -382,7 +400,7 @@ async function executeStartSurvey(action: V2Action, ctx: V2ActionContext): Promi
       ctx.setSurveyPending?.(true);
       return { action, ok: true };
     } catch (err) {
-      return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
+      return thrownFailure(action, err);
     }
   }
   const reason = typeof action.reason === "string" ? action.reason : undefined;
@@ -398,7 +416,7 @@ async function executeStartSurvey(action: V2Action, ctx: V2ActionContext): Promi
     ctx.setSurveyPending?.(false);
     return { action, ok: true };
   } catch (err) {
-    return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(action, err);
   }
 }
 
@@ -420,7 +438,7 @@ async function executeSendMessage(action: V2Action, ctx: V2ActionContext): Promi
     });
     return { action, ok: true };
   } catch (err) {
-    return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(action, err);
   }
 }
 
@@ -451,7 +469,7 @@ async function executeAddNote(action: V2Action, ctx: V2ActionContext): Promise<V
     });
     return { action, ok: true };
   } catch (err) {
-    return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(action, err);
   }
 }
 
@@ -540,7 +558,7 @@ async function executeSendMessageModel(action: V2Action, ctx: V2ActionContext): 
     if (mediaOnly && mediaSent === 0) return { action, ok: false, modelId, error: "anexo não pôde ser reenviado" };
     return { action, ok: true, modelId, text: skipText ? "" : text, mediaSent };
   } catch (err) {
-    return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(action, err);
   }
 }
 
@@ -615,7 +633,7 @@ async function executeSendMaterialAttachment(action: V2Action, ctx: V2ActionCont
       : mediaNotSentTrace("Anexos do material", { otherOrg: reports.flatMap((r) => r.otherOrg), alreadySent: reports.flatMap((r) => r.alreadySent) }));
     return { action, ok: true, mediaSent, text };
   } catch (err) {
-    return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(action, err);
   }
 }
 
@@ -669,7 +687,10 @@ async function executeSendWhatsappFlowScoped(action: V2Action, ctx: V2ActionCont
 
     const channelConfig = (conv.channelRef?.config as Record<string, unknown> | null) ?? {};
     const metaClient = metaClientFromConfig(channelConfig);
-    if (!metaClient.configured) return { action, ok: false, error: "Meta channel not configured" };
+    if (!metaClient.configured) {
+      await recordNoOrgChannel({ organizationId: ctx.organizationId, source: "ai_v2_flow" });
+      return { action, ok: false, error: "no_org_channel: Meta channel not configured" };
+    }
 
     const target = await getContactWhatsAppTargets(ctx.contactId);
     if (!target) return { action, ok: false, error: "Contact without phone" };
@@ -725,6 +746,7 @@ async function executeSendWhatsappFlowScoped(action: V2Action, ctx: V2ActionCont
     } catch (err) {
       await prisma.message.update({ where: { id: saved.id }, data: { sendStatus: "failed" } }).catch(() => {});
       void noteMessageChange(saved.organizationId, saved.conversationId, "upd", saved.id);
+      noteActionFailure(action.type, err);
       const error = isProactiveSendHeldError(err) ? PROACTIVE_SENDS_STOPPED_CODE : err instanceof Error ? err.message : String(err);
       return { action, ok: false, error, flowId };
     }
@@ -752,7 +774,7 @@ async function executeSendWhatsappFlowScoped(action: V2Action, ctx: V2ActionCont
     });
     return { action, ok: true, flowId, externalId };
   } catch (err) {
-    return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(action, err);
   }
 }
 
@@ -830,7 +852,7 @@ async function executeSendProduct(action: V2Action, ctx: V2ActionContext): Promi
     }
     return { action, ok: true, productId, text, imageSent };
   } catch (err) {
-    return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(action, err);
   }
 }
 
@@ -901,7 +923,10 @@ async function sendV2WhatsappTemplateScoped(
     if (!conv) return { ok: false, error: "Conversation not found" };
     const channelConfig = (conv.channelRef?.config as Record<string, unknown> | null) ?? {};
     const metaClient = metaClientFromConfig(channelConfig);
-    if (!metaClient.configured) return { ok: false, error: "Meta channel not configured" };
+    if (!metaClient.configured) {
+      await recordNoOrgChannel({ source: "ai_v2_template" });
+      return { ok: false, error: "no_org_channel: Meta channel not configured" };
+    }
 
     const contact = await prisma.contact.findUnique({ where: { id: ctx.contactId }, select: { phone: true } });
     if (!contact?.phone) return { ok: false, error: "Contact without phone" };
@@ -964,6 +989,7 @@ async function sendV2WhatsappTemplateScoped(
   } catch (err) {
     // Acionado entre a leitura e o Graph: retido, não enviado.
     if (isProactiveSendHeldError(err)) return { ok: false, error: PROACTIVE_SENDS_STOPPED_CODE };
+    noteActionFailure("send_whatsapp_template", err);
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
@@ -1007,7 +1033,7 @@ async function executeScheduleMessage(action: V2Action, ctx: V2ActionContext): P
     traceStep("agenda", `Retomada agendada para ${whenText}${norm.adjusted ? " (hora ajustada ao horário permitido)" : ""}${reason ? ` — ${reason}` : ""}`);
     return { action, ok: true, scheduledId: created.id, dueAt: norm.dueAt.toISOString(), adjusted: norm.adjusted, whenText };
   } catch (err) {
-    return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(action, err);
   }
 }
 
@@ -1019,7 +1045,7 @@ async function executeCancelScheduled(action: V2Action, ctx: V2ActionContext): P
     if (n > 0) traceStep("agenda", "Retomada agendada cancelada a pedido do cliente");
     return { action, ok: true, cancelled: n };
   } catch (err) {
-    return { action, ok: false, error: err instanceof Error ? err.message : String(err) };
+    return thrownFailure(action, err);
   }
 }
 
@@ -1089,7 +1115,7 @@ export async function executeV2Actions(
       try {
         result = await executor(action, ctx);
       } catch (err) {
-        result = { action, ok: false, error: err instanceof Error ? err.message : String(err) };
+        result = thrownFailure(action, err);
       }
     }
     results.push(result);
@@ -1175,6 +1201,10 @@ export async function sendV2TextMessage(args: {
     ...(interactive ? { interactive } : {}),
     ...(args.bypassDuplicateGuard ? { bypassDuplicateGuard: true } : {}),
     ...(args.dedupeIgnore && args.dedupeIgnore.length > 0 ? { dedupeIgnore: args.dedupeIgnore } : {}),
+  }).catch((err: unknown) => {
+    // Envio que explodiu (envio retido de propósito não é falha). A falha segue igual.
+    if (!isProactiveSendHeldError(err)) noteTurnError("send_failed", { terminal: true });
+    throw err;
   })) as { status?: string; reason?: string } | undefined;
   const preview = text.length > 90 ? `${text.slice(0, 90)}…` : text;
   if (result?.status === "skipped" && result.reason === "superseded") {
@@ -1184,9 +1214,17 @@ export async function sendV2TextMessage(args: {
   if (result?.status === "skipped") {
     // Antes o motor não sabia que o envio foi barrado — o turno parecia ter
     // respondido e o cliente não recebia nada.
-    traceStep("resposta", `NÃO enviada (${result.reason ?? "motivo desconhecido"}): "${preview}"`);
+    traceStep(
+      "resposta",
+      result.reason === "outbound_guard"
+        ? `Retida pela trava de envio (mensagem repetida ou excesso na conversa), não enviada: "${preview}"`
+        : `NÃO enviada (${result.reason ?? "motivo desconhecido"}): "${preview}"`,
+    );
+    if (isSendFailureReason(result.reason)) noteTurnError("send_failed", { terminal: true });
     return { sent: false, reason: result.reason };
   }
+  // Rascunho de fallback: o provedor falhou ou faltou destino; o cliente não recebe nada.
+  if (result?.status === "draft" && isSendFailureReason(result.reason)) noteTurnError("send_failed", { terminal: true });
   traceStep("resposta", `${result?.status === "draft" ? "Salva como rascunho (modo sugestão)" : "Enviada"}: "${preview}"`);
   return { sent: true };
 }

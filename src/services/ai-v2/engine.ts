@@ -13,6 +13,7 @@ import { applyConfirmationIdentity, buildVariableMap, confirmationIdentityValues
 import { fieldMasks } from "@/lib/ai-v2/field-mask";
 import { createDeal } from "@/services/deals";
 import { resolveV2AgentForConversation } from "./agent-resolver";
+import { contactPiiOf } from "./pii-echo";
 import { loadV2Context, buildAskDealMessage, describeV2ContextForTrace, tryParseDealChoice, type V2LoadedContext } from "./context";
 import { detectV2Sentiment, shouldActOnSentiment } from "./sentiment";
 import { evaluateV2Rules, isCommandRule, isWithinV2BusinessHours, messageIsRuleCommand, outsideHoursNote } from "./rules";
@@ -25,7 +26,7 @@ import { CLIENT_AUDIO_MARK } from "./media-understanding";
 import { startOfPeriod } from "./cost-guard";
 import { applyVoiceConsent, decideVoice, deliverVoiceReply, speechMatchesReply, stripAudioTags, traceVoiceSkipped, tryGetAgentVoiceKey, spokenVersion, voiceCharsSince, voiceCompanionLine, voiceConfigured, voicePromptSection } from "./voice";
 import { isMediaPlaceholderText } from "@/lib/ai-agents/media-placeholder";
-import { clientWordsOnly, getMediaTexts, isBareFileName, mediaTextLine, understoodKindOf } from "./media-understanding";
+import { clientWordsOnly, getMediaTexts, isBareFileName, mediaTextLine, neutralizeMediaMarks, understoodKindOf } from "./media-understanding";
 import { callV2LLM } from "./llm";
 import { themePromptText } from "./theme-prompt";
 import { actionValueAllowed, allowedActionTypes, allowedFlowIdsFor, allowedMessageModelIdsFor, humanRequestSubject, mentionsHumanRequest, normalizeAskOptions, productAllowedByPolicy } from "./action-policy";
@@ -42,11 +43,12 @@ import { isCourtesyOnly, scheduleReplyNote } from "./agenda";
 import { logV2Turn } from "./log";
 import { resolveLoadedVersion, turnSourceOf } from "./version-lineage";
 import { noteDecisionDiscard, noteDecisionEligible, noteDecisionMoment, noteDecisionObservation, noteDecisionOperation } from "./decision-record";
+import { classifyLlmError, noteTurnError } from "./turn-error";
 import { noteV2Fact, peekV2Fact, runWithV2Trace, traceStep, v2TraceWasLogged } from "./trace";
 import { evaluateV2StopLimits, parseV2Counters, shouldStopStalled, type V2Counters } from "./limits";
 import { answerToPostCloseQuestion, classifyPostCloseMessage, getPostCloseBehavior, isGreetingOnlyMessage, keepOpenOnNewRequest, postCloseHandoffMessage, postCloseQuestion, postCloseShortReply, isExplicitResolution } from "./closure";
 import { isConfusionMessage, rephraseAfterConfusion } from "./confusion";
-import { announcesTransfer, answersBeforeHandoff, applyNoSourceGuard, conditionalHandoff, explanationClosesTurn, handoffExplanation, promisesReturn, hasContentBeyondQuestion, noSourceReplyMessage, withoutTrailingQuestion, type V2PrefetchFact } from "./no-source";
+import { announcesTransfer, answersBeforeHandoff, applyNoSourceGuard, conditionalHandoff, explanationClosesTurn, handoffExplanation, promisesReturn, hasContentBeyondQuestion, hasHandoffDestination, noSourceReplyMessage, promisesTeam, safeNoSourceMessage, withoutTrailingQuestion, type V2PrefetchFact } from "./no-source";
 import { NONSENSE_LIMIT_REASON } from "./limits";
 import { applyV2Tabulation } from "./tabulation";
 import { withoutChoiceQuestionAfterSteps, applyReplyEnding, asksClient, classifyReply, effectiveReplyEnding, isGreetingOnlyReply, replyEndingButtons, replyEndingPhrases, withoutReplyEndings } from "./reply-ending";
@@ -61,10 +63,17 @@ import { MESSAGE_MODEL_MIN_COVERAGE, MESSAGE_MODEL_REPEATED, announcesSending, i
 import { attachmentsBlockedByResend } from "./material-attachments";
 import { buildV2Interactive, matchPendingOption, type V2InteractivePayload } from "./interactive";
 import { simpleHandoff } from "./handoff";
+import { noReplyReleaseDestination } from "./no-reply-release";
+import { handoffTurnRecord, HANDOFF_FAILED, handoffSlaMinutes, type HandoffOutcome } from "./handoff-outcome";
 import { gateHandoffDestination } from "./handoff-readiness";
+import {
+  buildWaitEstimateFact, buildWaitMessage, decideWaitOffer, gateWaitEstimate, readWaitEstimatePolicy, runLaterEffects,
+  waitChoiceOf, waitChoiceReply, waitOfferFresh, waitOfferNote, writeWaitNote,
+} from "./wait-estimate";
 import { destinationFromModel, handoffRoutingOptions, handoffSummaryReason } from "./handoff-options";
 import { loadWebchatAiContextBlock } from "@/lib/webchat/ai-context";
 import { formatCampaignDispatchBlock, hydrateOutboundTemplateContent, loadLastCampaignDispatchContext } from "@/services/ai/campaign-context";
+import { dispatchTrackingEnabled, resolveTurnDispatch } from "./dispatch";
 import { pickQueueNotice, queuedMessageFor } from "./queue-notice";
 import {
   currentV2OnboardingStep,
@@ -331,6 +340,21 @@ function mergeCollectedVariables(
   collected: Record<string, string>,
 ): Record<string, unknown> {
   return { ...existing, ...collected };
+}
+
+/** O agente (bot) já mandou alguma mensagem ao cliente nesta conversa. */
+async function agentAlreadySpoke(conversationId: string): Promise<boolean> {
+  try {
+    const row = await (prisma as unknown as {
+      message: { findFirst: (args: unknown) => Promise<{ id: string } | null> };
+    }).message.findFirst({
+      where: { conversationId, direction: "out", isPrivate: false, authorType: "bot", messageType: { notIn: ["note", SUMMARY_MESSAGE_TYPE] } },
+      select: { id: true },
+    });
+    return !!row;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -984,7 +1008,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
         postCloseWindowEndAt: inherited.postCloseWindowEndAt ?? null,
         closeReason: inherited.closeReason ?? null,
         selectedDealId: inherited.selectedDealId ?? null,
-        counters: parseV2Counters(inherited.counters),
+        counters: { ...parseV2Counters(inherited.counters), waitOffer: undefined },
         collectedVariables: (inherited.collectedVariables as Record<string, unknown> | null) ?? {},
         versionId: inherited.versionId ?? agent.versionId ?? null,
       });
@@ -1071,6 +1095,13 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // Pedido de atendente repassado só vale na cópia da transferência: mensagem
   // nova do cliente o descarta.
   if (!handedByAnotherAgent && counters.humanRequestForwarded) counters.humanRequestForwarded = undefined;
+  // Volta da fila para este mesmo agente (a atribuição zera o estado para
+  // "idle"): com `entry.onQueueReturn = "continue"` não refaz boas-vindas nem
+  // confirmação de cadastro. Padrão "present": como antes.
+  if (!handedByAnotherAgent && !!stateRow && stage === "idle" && config.entry.onQueueReturn === "continue" && (await agentAlreadySpoke(input.conversationId))) {
+    traceStep("entrada", "Conversa voltou da fila para este agente: sem boas-vindas nem confirmação de cadastro — responde direto ao pedido");
+    stage = "active";
+  }
   // Mensagem nova do cliente (não a cópia de uma transferência): o contador
   // de transferências entre IAs volta a zero. Ele barra LOOP — agentes se
   // passando a conversa no mesmo turno —, não a cadeia legítima de um
@@ -1116,6 +1147,9 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     traceStep("fila", "Conversa não está mais na fila esperando a equipe → nada a fazer");
     return { handoff: false, closed: false };
   }
+  // A oferta de espera vale por ciclo de transferência: sem fila (a IA retomou,
+  // a conversa encerrou ou é um ticket novo) ou velha demais, ela é zerada.
+  if (counters.waitOffer && (!waitingInQueue || !waitOfferFresh(counters.waitOffer))) counters.waitOffer = undefined;
   if (waitingInQueue) traceStep("fila", resolved?.queueOnly
     ? `Cliente escreveu com a conversa na fila, sem responsável → "${queueMode === "notify" ? "só avisar" : "responder enquanto espera"}"`
     : `Conversa transferida voltou ao agente com o cliente na fila → "${queueMode === "notify" ? "só avisar" : "responder"}"`);
@@ -1232,6 +1266,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       fieldLabels: [...config.contextFields.contact, ...config.contextFields.deal],
       sources: [loadedContext.contactRaw, loadedContext.selectedDealRaw, loadedContext.contact, loadedContext.selectedDeal],
       masks: fieldMasks(config),
+      privacy: config.privacy,
     }));
   }
 
@@ -1303,6 +1338,49 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   const bridge = await loadV2AutomationBridge(contactId);
   const automationVariables = mapAutomationVariables(bridge, config);
   for (const [k, v] of Object.entries(automationVariables)) vars[k] = v;
+
+  // Resposta à previsão de espera ("aguardar" / "chamar depois"): confirma na
+  // sessão aberta (nunca proativo). A transferência já aconteceu: quem não
+  // responde segue na fila. Sem oferta pendente nada muda.
+  const queuedOffer = counters.waitOffer;
+  const waitChoice = waitingInQueue && queuedOffer && !queuedOffer.answered ? waitChoiceOf(queuedOffer.labels, matchPendingOption(queuedOffer.labels, input.userMessage)) : null;
+  if (waitChoice && queuedOffer) {
+    const wePolicy = readWaitEstimatePolicy(config);
+    const action = waitChoice === "later" ? (wePolicy?.laterAction ?? "keep_queue") : "keep_queue";
+    traceStep("previsão", `Cliente respondeu à previsão: ${waitChoice === "wait" ? "aguardar" : `chamar depois (${action})`}`);
+    noteV2Fact("waitEstimateChoice", { choice: waitChoice, action: waitChoice === "later" ? action : null, state: queuedOffer.state });
+    const offerDestination = (queuedOffer.planned as V2Destination | undefined) ?? config.handoff.defaultDestination;
+    const effects = waitChoice === "later" && action !== "keep_queue"
+      ? await runLaterEffects({
+          action, organizationId: orgId, conversationId: input.conversationId, contactId, agentUserId: resolved!.userId,
+          destination: offerDestination, tabulationId: wePolicy?.laterTabulationId,
+        })
+      : {};
+    // Encerrar só com tudo certo (tabulação aplicada incluída); senão mantém na fila.
+    const closing = action === "close" && waitChoice === "later" && !effects.error && effects.tabulated === true;
+    const effective = action === "close" && !closing ? "keep_queue" : action;
+    const reply = waitChoiceReply(waitChoice, effective);
+    const res = await sendV2TextMessage({
+      conversationId: input.conversationId, contactId, agentUserId: resolved!.userId, text: reply, channel: input.channel,
+      autonomyMode: mapV2AutonomyToPrisma(config.autonomyMode), humanBehavior, bypassDuplicateGuard: true,
+      queueNotice: resolved?.queueOnly === true,
+    });
+    counters.waitOffer = { ...queuedOffer, answered: waitChoice };
+    await writeWaitNote({ organizationId: orgId, conversationId: input.conversationId, content: `Cliente respondeu à previsão de espera. Escolha: ${waitChoice === "wait" ? "aguardar" : `chamar depois (${effective === "close" ? "atendimento encerrado" : effective === "callback_task" ? "tarefa de retorno criada" : "segue na fila"})`}.` });
+    if (closing) {
+      await closeState(orgId, input.conversationId, resolved!.agentConfigId, loadedContext.dealId, config, versionId, "resolved", contactId, (stateRow?.collectedVariables as Record<string, unknown> | null) ?? {}, null);
+    } else {
+      await releaseToQueue(input.conversationId);
+      await upsertV2ConversationState({ organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId, owner: "pessoa", counters: counters as V2Counters, versionId });
+    }
+    await logV2Turn({
+      organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId, turnId: input.turnId,
+      inboundText: input.userMessage, crmContext: context, prompt: "wait_offer_choice", ...(res.sent ? { reply } : {}),
+      executedActions: [], discardedActions: [], handoff: false, closed: closing,
+      latencyMs: Date.now() - startedAt, inputTokens: 0, outputTokens: 0, owner, stage, versionId,
+    });
+    return { handoff: false, closed: closing, ...(res.sent ? { sentReply: reply } : {}) };
+  }
 
   // Na fila, modo "avisar": responde só o aviso e devolve a conversa à fila.
   if (owner === "pessoa" && waitingInQueue) {
@@ -1596,6 +1674,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // O turno junta as bolhas seguidas; só o tipo da última decidia. Texto +
   // áudio com "pedir texto" respondia "não consigo ouvir" ignorando o texto,
   // e áudio + texto nem transcrevia o áudio.
+  // A marca de leitura de mídia é só do motor: digitada pelo cliente, sai.
+  input = { ...input, userMessage: neutralizeMediaMarks(input.userMessage) };
   const turnLines = input.userMessage.split(/\r?\n/).filter((l) => l.trim());
   const turnHasText = turnLines.some(isClientText);
   // Imagem com legenda chega só com a legenda no texto (sem "[Imagem]").
@@ -1657,7 +1737,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       rememberChainAgent(counters, resolved!.agentConfigId);
     }
     await summarizeBeforeHandoff(mediaDestination);
-    await simpleHandoff({
+    const mediaOutcome = await simpleHandoff({
       conversationId: input.conversationId,
       contactId,
       dealId: loadedContext.dealId,
@@ -1666,21 +1746,26 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       ...handoffRoutingOptions(config, mediaDestination),
       moveToStageId: config.handoff?.moveToStageId,
     });
+    const mediaRec = handoffTurnRecord(mediaOutcome);
+    const mediaSla = handoffSlaMinutes(config, mediaDestination, mediaOutcome);
     await upsertV2ConversationState({
       organizationId: orgId,
       conversationId: input.conversationId,
       agentId: resolved!.agentConfigId,
-      owner: "pessoa",
+      owner: mediaRec.owner,
       counters: counters as V2Counters,
       versionId: versionId,
+      ...(mediaSla ? { handoffSla: { minutes: mediaSla } } : {}),
     });
     await logV2Turn({
       organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId, turnId: input.turnId,
       inboundText: input.userMessage, crmContext: context, prompt: "media handoff", reply: handoffMessage,
-      executedActions: [{ action: { type: "handoff" }, ok: true }], discardedActions: [], handoff: true, latencyMs: Date.now() - startedAt,
-      inputTokens: 0, outputTokens: 0, owner: "pessoa", stage, versionId,
+      executedActions: [mediaRec.ok ? { action: { type: "handoff" }, ok: true } : { action: { type: "handoff" }, ok: false, error: HANDOFF_FAILED }],
+      discardedActions: [], handoff: mediaRec.handoff, latencyMs: Date.now() - startedAt,
+      inputTokens: 0, outputTokens: 0, owner: mediaRec.owner, stage, versionId,
+      ...(mediaRec.error ? { error: mediaRec.error } : {}),
     });
-    return { handoff: true, closed: false, sentReply: handoffMessage };
+    return { handoff: mediaRec.handoff, closed: false, sentReply: handoffMessage };
   }
 
   // Regras determinísticas
@@ -1695,6 +1780,10 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   };
   // Palavra-chave de atalho vale só para o que o cliente escreveu ou falou,
   // não para o texto lido de imagem ou documento.
+  // Disparo a que o cliente responde: só resolve com a opção ligada (texto do
+  // disparo, `dispatch` ou regra `reply_to_template`); sem elas, nada muda.
+  const turnDispatch = dispatchTrackingEnabled(config) ? await resolveTurnDispatch(config, input, contactId) : null;
+  if (turnDispatch) noteV2Fact("dispatch", turnDispatch.fact);
   let rule = evaluateV2Rules(config, {
     userMessage: clientWordsOnly(input.userMessage),
     messageType: input.messageType,
@@ -1706,6 +1795,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     withinBusinessHours,
     mediaKinds: media ? [media.kind] : [],
     surveyReceived: counters.surveyPending,
+    ...(turnDispatch ? { replyToTemplate: turnDispatch.replyToTemplate } : {}),
   }, ruleContext);
 
   // Atalho com mensagem fixa responde uma vez por conversa. Casando de novo
@@ -1821,6 +1911,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   let anyHandoff = false;
   // Transferência sem destino: a IA manteve a conversa em vez de transferir (quem chama não marca "pessoa").
   let handoffKeptWithAi = false;
+  // Resultado da última transferência do turno (rota que falhou não pode virar "ok" no registro).
+  let handoffResult: { outcome: HandoffOutcome; destination: V2Destination } | null = null;
   let anyClose = false;
   // Memória da conversa: o que já foi coletado em turnos anteriores +
   // variáveis da automação de origem (estas têm precedência).
@@ -1970,13 +2062,51 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     Object.assign(collectedVariables, variablesFromActions(res.results));
 
     let ruleReply: string | undefined;
+    let ruleKeptWithAi = false;
     if (ruleHandoff) {
       // Atalho que casa as palavras de "pedir atendente" é pedido de pessoa.
       noteV2Fact("handoffCause", mentionsHumanRequest(config, input.userMessage) ? "human_request" : "rule", { keepFirst: true });
       const ruleAlreadyReplied = otherRuleActions.some((a) => replyActionTypes.has(a.type));
       ruleReply = await performHandoff(ruleHandoff.destination as V2Destination | undefined, { skipMessage: ruleAlreadyReplied });
-      executedActions.push({ action: ruleHandoff, ok: true });
-      anyHandoff = true;
+      const ruleFailed = failedHandoffRecord();
+      executedActions.push(ruleFailed ? { action: ruleHandoff, ok: false, error: HANDOFF_FAILED } : { action: ruleHandoff, ok: true });
+      // Falhou e a IA segue com a conversa: não houve transferência, o turno continua com o agente.
+      ruleKeptWithAi = !!ruleFailed && ruleFailed.owner === "agente";
+      anyHandoff = !ruleKeptWithAi;
+    }
+
+    // Silêncio de regra que solta a conversa (opcional, `releaseTo`): sai da IA
+    // e entra na fila humana pela rota da transferência, sem mensagem ao cliente.
+    // Sem a opção nada disto roda. A conversa deixa de ser da IA, então o
+    // silêncio não se repete no próximo turno. Conversa já na fila (inclusive a
+    // que o agente pegou só durante o turno em "responder enquanto espera") não
+    // é solta de novo: vai para a fila uma vez.
+    if (!ruleHandoff && !anyClose && !resolved?.queueOnly && !peekV2Fact("answerWhileQueued")) {
+      const releaseTo = noReplyReleaseDestination(otherRuleActions, config);
+      if (releaseTo) {
+        try {
+          noteV2Fact("handoffCause", "no_reply_release", { keepFirst: true });
+          await performHandoff(releaseTo, { skipMessage: true, silent: true });
+          if (!humanTookOver && !handoffKeptWithAi) {
+            executedActions.push({ action: { type: "handoff", destination: releaseTo, source: "no_reply_release" }, ok: true });
+            anyHandoff = true;
+            traceStep("regra", `Silêncio da regra com soltura → conversa foi para a fila humana (${releaseTo.type}${releaseTo.id ? ` ${releaseTo.id}` : ""}), sem mensagem ao cliente`);
+            const { createConversationEvent } = await import("@/services/conversation-events");
+            await createConversationEvent({
+              conversationId: input.conversationId,
+              action: "transferencia",
+              text: "IA em silêncio por regra: conversa enviada para a fila da equipe",
+              actor: "Agente IA",
+              authorType: "bot",
+              dedupeStartsWith: ["IA em silêncio por regra"],
+              dedupeWindowMs: 2 * 60 * 1000,
+            }).catch(() => null);
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          traceStep("regra", `Soltar a conversa depois do silêncio falhou (${msg}) → segue como silêncio`);
+        }
+      }
     }
 
     const terminalTypes = new Set(["handoff", "close_conversation", "no_reply", "send_message", "send_message_model", "send_whatsapp_template"]);
@@ -1999,16 +2129,27 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     await logV2Turn({
       organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId, turnId: input.turnId,
       inboundText: input.userMessage, crmContext: context, prompt: "rule", reply: ruleReply,
-      executedActions, discardedActions: [], handoff: anyHandoff, closed: anyClose, latencyMs: Date.now() - startedAt,
+      executedActions, discardedActions: [], handoff: anyHandoff && !failedHandoffRecord(), closed: anyClose, latencyMs: Date.now() - startedAt,
       inputTokens: 0, outputTokens: 0, owner, stage, appliedRuleId, versionId,
+      ...(failedHandoffRecord() ? { error: HANDOFF_FAILED } : {}),
     });
 
     if (anyHandoff) {
       await upsertV2ConversationState({
         organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId,
-        owner: "pessoa", counters: counters as V2Counters, versionId: versionId, collectedVariables,
+        owner: "pessoa", counters: counters as V2Counters, versionId: versionId, collectedVariables, ...slaArm(),
       });
       return { handoff: true, closed: false, sentReply: ruleReply };
+    }
+    // Transferência do atalho falhou e a IA segue com a conversa: o aviso já
+    // saiu, então não vai ao modelo (evita resposta dupla). A IA responde no
+    // próximo turno.
+    if (ruleKeptWithAi && !anyClose) {
+      await upsertV2ConversationState({
+        organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId,
+        counters: counters as V2Counters, versionId: versionId, collectedVariables,
+      });
+      return { handoff: false, closed: false, sentReply: ruleReply };
     }
     if (anyClose) {
       return { handoff: false, closed: true };
@@ -2164,7 +2305,9 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     } else if (stage === "idle") {
       stage = "active";
       const dispatchReply = config.useDispatchText
-        ? await loadLastCampaignDispatchContext(input.conversationId, contactId, { chatOnly: true })
+        ? turnDispatch
+          ? turnDispatch.context
+          : await loadLastCampaignDispatchContext(input.conversationId, contactId, { chatOnly: true })
         : null;
       // Boas-vindas sem confirmação: antes só saíam junto da confirmação ou
       // da identificação — com "Confirmar" desligado, nunca, e o modelo
@@ -2272,14 +2415,17 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
         if (shouldHandoffOnboardingStep(step, nextState)) {
           noteV2Fact("handoffCause", "onboarding", { keepFirst: true });
           const sent = await performHandoff(step.handoffOnStuck);
-          await upsertV2ConversationState({ organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId, owner: "pessoa", counters: counters as V2Counters, versionId: versionId, collectedVariables });
+          const stuckFailed = failedHandoffRecord();
+          const stuckOwner = stuckFailed?.owner ?? "pessoa";
+          await upsertV2ConversationState({ organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId, owner: stuckOwner, counters: counters as V2Counters, versionId: versionId, collectedVariables, ...slaArm() });
           await logV2Turn({
             organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId, turnId: input.turnId,
             inboundText: input.userMessage, crmContext: context, prompt, llmOutput, reply: sent,
-            executedActions: [{ action: { type: "handoff" }, ok: true }], discardedActions: [], handoff: true,
-            latencyMs, inputTokens, outputTokens, owner: "pessoa", stage, themeId, appliedRuleId, versionId, toolCalls, governorStats,
+            executedActions: [stuckFailed ? { action: { type: "handoff" }, ok: false, error: HANDOFF_FAILED } : { action: { type: "handoff" }, ok: true }], discardedActions: [], handoff: !stuckFailed,
+            latencyMs, inputTokens, outputTokens, owner: stuckOwner, stage, themeId, appliedRuleId, versionId, toolCalls, governorStats,
+            ...(stuckFailed ? { error: HANDOFF_FAILED } : {}),
           });
-          return { handoff: true, closed: false, sentReply: sent };
+          return { handoff: !stuckFailed, closed: false, sentReply: sent };
         }
       }
     }
@@ -2446,17 +2592,20 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     !context.contact &&
     !context.selectedDeal
   ) {
+    // Frase de "sem fonte" que promete a equipe: com destino, transfere de verdade.
     const noSourceMessage = noSourceReplyMessage(config);
-    if (noSourceMessage) {
+    const promised = !!noSourceMessage && promisesTeam(noSourceMessage) && hasHandoffDestination(config);
+    if (noSourceMessage && !promised) {
       noSourceApplied = true;
       llmOutput.handoff = false;
-      llmOutput.reply = noSourceMessage;
+      llmOutput.reply = safeNoSourceMessage(config);
       llmOutput.reason = "Limite de chamadas de ferramenta atingido sem resultados — saída 'sem material de consulta' configurada";
     } else {
       llmOutput.handoff = true;
       llmOutput.reply = config.handoff.message;
       llmOutput.reason = "Limite de chamadas de ferramenta atingido sem resultados";
       noteV2Fact("handoffCause", "no_source", { keepFirst: true });
+      noteTurnError("limit_tools");
     }
   }
 
@@ -2657,6 +2806,9 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       ...Object.values(collectedVariables ?? {}).filter((v): v is string => typeof v === "string"),
     ],
     ownerTexts: [...knowledgeChunkTexts(toolCalls), ...chosenModelTexts],
+    // Privacidade (sempre): dado pessoal do próprio contato que o cliente não escreveu não sai.
+    contactPii: contactPiiOf(context.contactRaw),
+    customerTexts: [input.userMessage, ...clientHistory],
   };
   const guard = guardV2Output(llmOutput.reply, config.allowedDomains, guardContext, systemMessage(config, "returnPromiseHandoff"));
   // Negrito conforme "Quem é o agente › Destaques em negrito".
@@ -2684,6 +2836,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     }
   }
   if (guard.warnings.length > 0) traceStep("guarda", guard.warnings.join("; "));
+  // Só contagem, nunca o conteúdo.
+  if (guard.piiEchoBlocked) noteV2Fact("pii_echo_blocked", guard.piiEchoBlocked);
   if (guard.forceHandoff) {
     if (!wantsHandoff) noteDecisionDiscard({ kind: "strategy", type: "reply", reason: "guard_handoff", layer: "guard" });
     wantsHandoff = true;
@@ -3002,8 +3156,12 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // Terminar em "?" não basta: resposta que informa (valor, explicação) e
   // fecha com pergunta avança a conversa — a regra de venda manda fechar
   // quase toda resposta assim, e o limite transferia conversa de venda.
+  // A reserva da conferência (resposta cortada que não ficou de pé) não é
+  // troca sem avanço: não conta para o limite nem transfere por ele.
+  const conferenceFact = peekV2Fact("verification") as { fragmentDiscarded?: boolean; onlyFallback?: boolean } | undefined;
+  const conferenceReserve = conferenceFact?.fragmentDiscarded === true || conferenceFact?.onlyFallback === true;
   const probingOnly =
-    !anyHandoff && !anyClose && !stopLimits.blocksReply && replyText.trim().length > 0 &&
+    !anyHandoff && !anyClose && !stopLimits.blocksReply && replyText.trim().length > 0 && !conferenceReserve &&
     (askOptions.length > 0 || coreReply.trimEnd().endsWith("?")) &&
     !hasContentBeyondQuestion(coreReply) &&
     classifyReply(coreReply) !== "procedure" &&
@@ -3036,7 +3194,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     } else {
       stallPending = true;
     }
-  } else if (!probingOnly) {
+  } else if (!probingOnly && !conferenceReserve) {
     counters.stalledExchanges = 0;
   }
   const asksSomething = !anyHandoff && !anyClose && !stopLimits.blocksReply && isTriageQuestion;
@@ -3451,7 +3609,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     );
     if (sent) sentReply = sentReply ? `${sentReply}\n${sent}`.trim() : sent;
     if (handoffKeptWithAi) {
-      // Sem quem atenda e com o plano "keep_ai": a conversa continua com a IA.
+      // Sem quem atenda (plano "keep_ai") ou sem rota humana após falha: a conversa continua com a IA.
       owner = "agente";
       anyHandoff = false;
       llmOutput.handoff = false;
@@ -3497,9 +3655,11 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       counters: counters as V2Counters,
       versionId: versionId,
       collectedVariables,
+      ...(anyHandoff ? slaArm() : {}),
     });
   }
 
+  const mainHandoffFailed = failedHandoffRecord();
   await logV2Turn({
     organizationId: orgId,
     conversationId: input.conversationId,
@@ -3512,7 +3672,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     executedActions,
     discardedActions,
     reply: sentReply,
-    handoff: anyHandoff,
+    handoff: anyHandoff && !mainHandoffFailed,
+    ...(mainHandoffFailed ? { error: HANDOFF_FAILED } : {}),
     closed: anyClose,
     latencyMs,
     inputTokens,
@@ -3531,6 +3692,14 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // --- helpers internos ---
 
   /**
+   * Previsão de espera para o destino final. null = sem previsão (opção desligada,
+   * destino sem cálculo, abaixo do limite, oferta já feita ou erro: falha aberta).
+   */
+  async function planWaitOffer(planned: V2Destination) {
+    return planWaitOfferFor({ config, input, orgId, counters }, planned);
+  }
+
+  /**
    * Único caminho de handoff do turno: avisa o cliente, depois transfere
    * (uma vez só). A ordem importa: `sendV2TextMessage` exige que a IA ainda
    * seja a responsável, então transferir antes descartava o aviso. Antes o
@@ -3540,7 +3709,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
    */
   async function performHandoff(
     requested: V2Destination | undefined,
-    opts: { skipMessage?: boolean; message?: string; allowKeepAi?: boolean } = {},
+    opts: { skipMessage?: boolean; message?: string; allowKeepAi?: boolean; silent?: boolean } = {},
   ): Promise<string | undefined> {
     let sent: string | undefined;
     handoffKeptWithAi = false;
@@ -3603,18 +3772,34 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
         traceStep("transferência", "Destino trocado: a mensagem do assunto não vale — sai a mensagem padrão de transferência");
       }
       const destinationMessage = !redirected && typeof requested?.message === "string" ? requested.message.trim() : "";
-      const handoffMsg = withTeamHours(renderMessage(opts.message || destinationMessage || config.handoff.message, vars, defaultFormatter()), config, planned.type);
+      // Previsão de espera (opcional, desligada por padrão): depois do plano "sem
+      // destino" e sobre o destino final. Com aviso de fila (queue_notice) ela não
+      // sai; sem a opção ligada nada é consultado e a mensagem é a de sempre.
+      const waitOffer = queueNoticeText ? null : await planWaitOffer(planned);
+      const handoffMsg = waitOffer ? waitOffer.message.text : withTeamHours(renderMessage(opts.message || destinationMessage || config.handoff.message, vars, defaultFormatter()), config, planned.type);
       // O aviso de transferência nunca passa pelo guarda de repetição: o
       // agente anterior (ou este, minutos antes) pode ter mandado o mesmo
       // texto ao transferir, e o cliente ficava sem saber que mudou de mão.
       if (handoffMsg.trim()) {
-        const res = await sendReply(handoffMsg, null, { bypassDuplicateGuard: true });
+        const built = waitOffer?.message.labels ? buildV2Interactive(handoffMsg, waitOffer.message.labels, optionTexts) : null;
+        const res = await sendReply(built ? built.fallbackText : handoffMsg, built?.payload ?? null, { bypassDuplicateGuard: true });
         if (res.sent) {
-          sent = handoffMsg;
+          sent = built ? built.fallbackText : handoffMsg;
           if (queueNoticeText && handoffMsg.includes(queueNoticeText)) counters.noDestinationNoticeSent = true;
+          if (waitOffer) {
+            counters.waitOffer = {
+              at: new Date().toISOString(),
+              labels: built ? built.labels : [],
+              ...(waitOffer.result.minutes !== undefined ? { minutes: waitOffer.result.minutes } : {}),
+              state: waitOffer.result.state,
+              planned: { type: planned.type, ...(planned.id ? { id: planned.id } : {}) },
+            };
+            traceStep("previsão", `Previsão enviada (${waitOffer.result.state}${waitOffer.result.range ? `: ${waitOffer.result.range}` : ""}) no lugar do aviso de transferência`);
+            await writeWaitNote({ organizationId: orgId, conversationId: input.conversationId, content: waitOfferNote(waitOffer.result) });
+          }
         } else traceStep("transferência", `Aviso de transferência não saiu (${res.reason ?? "motivo desconhecido"})`);
       }
-    } else if (planned.type !== "ai_agent") {
+    } else if (planned.type !== "ai_agent" && !opts.silent) {
       // Sem aviso de transferência (o anterior ou o atalho já falou), mas o
       // cliente vai para pessoas fora do horário: o horário sai sozinho.
       const note = outsideHoursNote(config);
@@ -3642,7 +3827,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     }
     const tabulation = await applyV2Tabulation({ config, theme: getV2ThemeById(config, themeId), moment: "transfer", organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved!.agentConfigId, destinationType: destination.type });
     await summarizeBeforeHandoff(destination, tabulation);
-    await simpleHandoff({
+    const outcome = await simpleHandoff({
       conversationId: input.conversationId,
       contactId,
       dealId: loadedContext.dealId,
@@ -3651,8 +3836,26 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       ...handoffRoutingOptions(config, destination),
       moveToStageId: config.handoff?.moveToStageId,
     });
+    handoffResult = { outcome, destination };
+    if (!outcome.ok) {
+      // Sem rota humana a IA segue com a conversa (mesmo caminho do plano "keep_ai"); com fila, vai para a equipe.
+      handoffKeptWithAi = outcome.keptWithAi;
+      return sent;
+    }
     traceStep("transferência", `Transferido para ${destination.type}${destination.id ? ` (${destination.id})` : ""}`);
     return sent;
+  }
+
+  /** Alerta de prazo da transferência: só quando a opção está ligada e a conversa chegou à equipe. */
+  function slaArm(): { handoffSla?: { minutes: number } } {
+    const minutes = handoffResult ? handoffSlaMinutes(config, handoffResult.destination, handoffResult.outcome) : undefined;
+    return minutes ? { handoffSla: { minutes } } : {};
+  }
+
+  /** Falhou a transferência do turno: o registro não diz que transferiu. */
+  function failedHandoffRecord(): ReturnType<typeof handoffTurnRecord> | null {
+    if (!handoffResult || handoffResult.outcome.ok) return null;
+    return handoffTurnRecord(handoffResult.outcome);
   }
 
   async function sendReply(
@@ -3723,7 +3926,9 @@ async function callLLMWithTheme(
     ? themePromptText(theme)
     : undefined;
   if (config.useDispatchText) {
-    const dispatch = await loadLastCampaignDispatchContext(input.conversationId, null, { chatOnly: true }).catch(() => null);
+    const dispatch = dispatchTrackingEnabled(config)
+      ? (await resolveTurnDispatch(config, input).catch(() => null))?.context ?? null
+      : await loadLastCampaignDispatchContext(input.conversationId, null, { chatOnly: true }).catch(() => null);
     const block = formatCampaignDispatchBlock(dispatch);
     if (block) themeInstructions = [themeInstructions, block].filter(Boolean).join("\n");
   }
@@ -3757,7 +3962,7 @@ async function callLLMWithTheme(
       if (role === "assistant" && commandReplies.size > 0 && commandReplies.has((m.content ?? "").trim())) continue;
       const kind = understoodKindOf(m.messageType);
       const understood = kind ? mediaTexts.get(m.id) : undefined;
-      let content = understood && kind ? mediaTextLine(kind, understood, m.content) : m.content ?? "";
+      let content = understood && kind ? mediaTextLine(kind, understood, m.content) : role === "user" ? neutralizeMediaMarks(m.content ?? "") : m.content ?? "";
       if (config.useDispatchText && role === "assistant") {
         content = await hydrateOutboundTemplateContent({
           content,
@@ -3810,12 +4015,37 @@ async function callLLMWithTheme(
       conversationTexts: previousMessages.map((m) => m.content),
     };
   } catch (err) {
+    noteTurnError(classifyLlmError(err), { terminal: true });
     return {
       prompt: err instanceof Error ? err.message : String(err),
       inputTokens: 0,
       outputTokens: 0,
       latencyMs: 0,
     };
+  }
+}
+
+async function planWaitOfferFor(
+  ctx: { config: V2AgentConfig; input: V2TurnInput; orgId: string; counters: V2Counters },
+  planned: V2Destination,
+) {
+  const { config, input, orgId, counters } = ctx;
+  if (!readWaitEstimatePolicy(config)) return null;
+  try {
+    const gated = await gateWaitEstimate({ config, destination: planned, conversationId: input.conversationId, organizationId: orgId });
+    if (!gated) {
+      traceStep("previsão", "Sem previsão (destino sem cálculo ou consulta falhou) → aviso de transferência de sempre");
+      return null;
+    }
+    const decision = decideWaitOffer(gated.policy, gated.result, !!counters.waitOffer);
+    noteV2Fact("waitEstimate", buildWaitEstimateFact(gated.policy, gated.result, decision.kind));
+    traceStep("previsão", `fila à frente ${gated.result.ahead}, disponíveis ${gated.result.agents}, atendimentos simultâneos ${gated.result.concurrent}, respostas na janela ${gated.result.samples}/${gated.result.windowMinutes} min` +
+      (gated.result.method ? `, método ${gated.result.method}, bruto ${gated.result.raw} min, limitado ${gated.result.minutes} min, faixa "${gated.result.range}"` : `, estado ${gated.result.state}`) +
+      `, origem ${gated.result.origin}${decision.kind === "none" ? ` → sem aviso (${decision.reason})` : ""}`);
+    if (decision.kind === "none") return null;
+    return { result: gated.result, message: buildWaitMessage(gated.policy, decision, gated.result, config) };
+  } catch {
+    return null;
   }
 }
 
@@ -3868,10 +4098,17 @@ async function handoffAndReply(
   // o horário sai sozinho.
   const hoursOnly = skipNotice && fallbackDestination.type !== "ai_agent" ? outsideHoursNote(config) : "";
   if (hoursOnly) traceStep("transferência", "Fora do horário da equipe: sem aviso de transferência, mas o horário vai ao cliente");
-  const notice = skipNotice ? hoursOnly : withTeamHours(message, config, fallbackDestination.type);
+  // Previsão de espera (opcional, desligada por padrão): mesma regra do
+  // performHandoff, sobre o destino final; com aviso de fila ou sem aviso ela não sai.
+  const waitOffer = queueNoticeText || skipNotice ? null : await planWaitOfferFor({ config, input, orgId, counters }, fallbackDestination);
+  const waitBuilt = waitOffer?.message.labels
+    ? buildV2Interactive(waitOffer.message.text, waitOffer.message.labels, { prompt: systemMessage(config, "optionsPrompt"), button: systemMessage(config, "optionsButton") })
+    : null;
+  const notice = waitOffer ? (waitBuilt ? waitBuilt.fallbackText : waitOffer.message.text) : skipNotice ? hoursOnly : withTeamHours(message, config, fallbackDestination.type);
   const res = !notice
     ? { sent: false as const, reason: undefined as string | undefined }
     : await sendV2TextMessage({
+        ...(waitBuilt ? { interactive: waitBuilt.payload } : {}),
         conversationId: input.conversationId,
         contactId,
         agentUserId: resolved!.userId,
@@ -3883,6 +4120,17 @@ async function handoffAndReply(
         bypassDuplicateGuard: true,
       });
   if (res.sent && queueNoticeText && notice.includes(queueNoticeText)) counters.noDestinationNoticeSent = true;
+  if (res.sent && waitOffer) {
+    counters.waitOffer = {
+      at: new Date().toISOString(),
+      labels: waitBuilt ? waitBuilt.labels : [],
+      ...(waitOffer.result.minutes !== undefined ? { minutes: waitOffer.result.minutes } : {}),
+      state: waitOffer.result.state,
+      planned: { type: fallbackDestination.type, ...(fallbackDestination.id ? { id: fallbackDestination.id } : {}) },
+    };
+    traceStep("previsão", `Previsão enviada (${waitOffer.result.state}${waitOffer.result.range ? `: ${waitOffer.result.range}` : ""}) no lugar do aviso de transferência`);
+    await writeWaitNote({ organizationId: orgId, conversationId: input.conversationId, content: waitOfferNote(waitOffer.result) });
+  }
   // Uma pessoa assumiu a conversa enquanto isso: sem transferência.
   if ((!res.sent && res.reason && HUMAN_TOOK_OVER.has(res.reason)) || !(await assignedToAgent(input.conversationId, resolved.userId))) {
     traceStep("transferência", "Uma pessoa assumiu a conversa durante o turno → sem transferência");
@@ -3902,10 +4150,9 @@ async function handoffAndReply(
     // Pedido explícito de atendente indo para outra IA: ela repassa à equipe.
     if (peekV2Fact("handoffCause") === "human_request") counters.humanRequestForwarded = true;
   }
-  traceStep("transferência", `Transferido para ${fallbackDestination.type}${fallbackDestination.id ? ` (${fallbackDestination.id})` : ""}`);
   const tabulation = await applyV2Tabulation({ config, theme: getV2ThemeById(config, themeId), moment: "transfer", organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved!.agentConfigId, destinationType: fallbackDestination.type });
   await writeV2Summary({ organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved.agentConfigId, config, moment: "transfer", reason: handoffSummaryReason(fallbackDestination, config), tabulation });
-  await simpleHandoff({
+  const fallbackOutcome = await simpleHandoff({
     conversationId: input.conversationId,
     contactId,
     dealId: loadedContext.dealId,
@@ -3914,14 +4161,18 @@ async function handoffAndReply(
     ...handoffRoutingOptions(config, fallbackDestination),
     moveToStageId: config.handoff?.moveToStageId,
   });
+  const fallbackRec = handoffTurnRecord(fallbackOutcome);
+  if (fallbackRec.ok) traceStep("transferência", `Transferido para ${fallbackDestination.type}${fallbackDestination.id ? ` (${fallbackDestination.id})` : ""}`);
+  const fallbackSla = handoffSlaMinutes(config, fallbackDestination, fallbackOutcome);
   await upsertV2ConversationState({
     organizationId: orgId,
     conversationId: input.conversationId,
     agentId: resolved!.agentConfigId,
-    owner: "pessoa",
+    owner: fallbackRec.owner,
     counters: counters as V2Counters,
     versionId,
     ...(themeId ? { themeId } : {}),
+    ...(fallbackSla ? { handoffSla: { minutes: fallbackSla } } : {}),
   });
   await logV2Turn({
     organizationId: orgId,
@@ -3940,15 +4191,16 @@ async function handoffAndReply(
     themeId,
     prompt: "handoff",
     ...(notice ? { reply: notice } : {}),
-    executedActions: [{ action: { type: "handoff" }, ok: true }],
+    executedActions: [fallbackRec.ok ? { action: { type: "handoff" }, ok: true } : { action: { type: "handoff" }, ok: false, error: HANDOFF_FAILED }],
     discardedActions: [],
-    handoff: true,
+    handoff: fallbackRec.handoff,
     latencyMs: 0,
     inputTokens: 0,
     outputTokens: 0,
-    owner: "pessoa",
+    owner: fallbackRec.owner,
     stage: (stateRow?.stage as V2Stage) ?? "idle",
     versionId,
+    ...(fallbackRec.error ? { error: fallbackRec.error } : {}),
   });
 }
 

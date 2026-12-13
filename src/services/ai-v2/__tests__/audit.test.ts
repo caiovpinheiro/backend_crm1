@@ -114,4 +114,19 @@ describe("auditoria do motor — defeitos objetivos por conversa", () => {
     // Sem o sinal (turno que de fato não respondeu) o achado continua.
     expect(mk(null).byFlag.resposta_descartada).toBe(1);
   });
+
+  it("código de erro do turno: falha conta como erro; limite e turno ignorado, não", () => {
+    const out = auditFromData({
+      agentId: "agent-1",
+      turns: [
+        turn({ conversationId: "c1", createdAt: at("17:01"), error: "llm_timeout", handoff: true }),
+        turn({ conversationId: "c2", createdAt: at("17:02"), error: "limit_tokens", handoff: true }),
+        turn({ conversationId: "c3", createdAt: at("17:03"), error: "engine_agent_inactive" }),
+        turn({ conversationId: "c4", createdAt: at("17:04"), error: "tool_error:search_products", reply: "Posso ajudar com mais algo?", trace: [{ step: "resposta", detail: 'Enviada: "Posso ajudar…"' }] }),
+      ],
+      messages: [],
+      conversations: [conv("c1"), conv("c2", { number: 2 }), conv("c3", { number: 3 }), conv("c4", { number: 4 })],
+    });
+    expect(out.byFlag.erro_no_turno).toBe(2);
+  });
 });

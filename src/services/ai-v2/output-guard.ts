@@ -3,6 +3,7 @@
  * Nenhum domínio de cliente.
  */
 
+import { maskContactEcho, type ContactPii, type PiiEchoCounts } from "./pii-echo";
 import { CARD_REMOVED, maskOutgoing, SECRET_REMOVED } from "./sensitive";
 
 // O endereço inteiro, com ?parâmetros; a pontuação final da frase fica fora
@@ -87,6 +88,13 @@ type ScrubContext = {
   publicTexts?: string[];
   /** Conteúdo da empresa lido no turno (materiais, mensagem pronta): links dele saem. */
   ownerTexts?: string[];
+  /**
+   * E-mail, telefone e CPF do cadastro do contato. Se a resposta os traz e o
+   * cliente não os escreveu (`customerTexts`), saem mascarados. Sempre ligado.
+   */
+  contactPii?: ContactPii;
+  /** O que o cliente escreveu (turno e histórico dele): pode ser repetido. */
+  customerTexts?: string[];
 };
 
 const SCRUB_MARKER = "[informação interna não compartilhada]";
@@ -214,11 +222,21 @@ export function guardV2Output(
   allowedDomains: string[],
   ctx?: ScrubContext,
   returnPromiseText = "Preciso passar isso para um atendente da equipe que vai te ajudar agora.",
-): { text: string; warnings: string[]; scrubbedFields?: string[]; forceHandoff?: boolean } {
+): { text: string; warnings: string[]; scrubbedFields?: string[]; forceHandoff?: boolean; piiEchoBlocked?: PiiEchoCounts } {
   const warnings: string[] = [];
   let forceHandoff = false;
   let replyText = text;
   let scrubbedFields: string[] | undefined;
+  let piiEchoBlocked: PiiEchoCounts | undefined;
+  if (ctx?.contactPii) {
+    // Antes do mascaramento geral: o eco do cadastro é contado à parte.
+    const echo = maskContactEcho(replyText, ctx.contactPii, ctx.customerTexts ?? []);
+    if (echo.counts.total > 0) {
+      replyText = echo.text;
+      piiEchoBlocked = echo.counts;
+      warnings.push(`Dado pessoal do contato repetido na resposta foi mascarado (${echo.counts.total}).`);
+    }
+  }
   if (ctx) {
     const scrub = scrubNonCitableFields(replyText, ctx);
     replyText = scrub.text;
@@ -256,5 +274,5 @@ export function guardV2Output(
     urlResult.text = returnPromiseText;
     forceHandoff = true;
   }
-  return { text: urlResult.text, warnings, scrubbedFields, forceHandoff };
+  return { text: urlResult.text, warnings, scrubbedFields, forceHandoff, ...(piiEchoBlocked ? { piiEchoBlocked } : {}) };
 }

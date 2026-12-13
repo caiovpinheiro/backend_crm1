@@ -10,6 +10,7 @@ const h = vi.hoisted(() => {
   process.env.CRM_SKIP_BACKGROUND_SERVERS = "1";
   return {
     killSwitch: null as string | null,
+    backoffMax: null as string | null,
     readFails: false,
     getActiveContext: vi.fn(async (): Promise<unknown> => null),
     createContext: vi.fn(async () => ({ id: "ctx-new" })),
@@ -20,8 +21,10 @@ const h = vi.hoisted(() => {
 vi.mock("@/lib/prisma-base", () => ({
   prismaBase: {
     organizationSetting: {
-      findFirst: vi.fn(async () => {
+      findFirst: vi.fn(async (a?: { where?: { key?: string } }) => {
         if (h.readFails) throw new Error("db down");
+        if (a?.where?.key === "proactive.hold.backoffMaxMinutes") return h.backoffMax === null ? null : { value: h.backoffMax };
+        if (a?.where?.key === "proactive.hold.maxDelayMinutes") return null;
         return h.killSwitch === null ? null : { value: h.killSwitch };
       }),
     },
@@ -81,6 +84,7 @@ function guard(event: string, stepType: string, run: () => Promise<Record<string
 beforeEach(() => {
   vi.clearAllMocks();
   h.killSwitch = null;
+  h.backoffMax = null;
   h.readFails = false;
   h.getActiveContext.mockResolvedValue(null);
 });
@@ -231,5 +235,42 @@ describe("automação — validade da retenção (E0.1, ajuste do dono)", () => 
     });
     const r = await guard("stage_changed", "send_whatsapp_message");
     expect(r.proactiveExpired).toBeUndefined();
+  });
+});
+
+describe("automação — backoff da nova leitura do retido (opcional por org)", () => {
+  const MIN = 60_000;
+  const heldFor = (ms: number) => ({
+    id: "ctx-1",
+    currentStepId: "step-1",
+    variables: { __proactiveHoldStepId: "step-1", __proactiveHoldSince: new Date(Date.now() - ms).toISOString() },
+  });
+  const lastTimer = () => (h.advanceContext.mock.calls.at(-1) as unknown as unknown[])[3];
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date("2026-12-11T12:00:00Z"), toFake: ["Date"] });
+    return () => vi.useRealTimers();
+  });
+
+  it("padrão sem config: 5 min fixos, por mais tempo que fique retido", async () => {
+    h.killSwitch = "true";
+    for (const ms of [0, 10 * MIN, 5 * 3_600_000]) {
+      h.getActiveContext.mockResolvedValue(ms === 0 ? null : heldFor(ms));
+      await guard("stage_changed", "send_whatsapp_message");
+    }
+    expect((h.createContext.mock.calls[0] as unknown as unknown[])[3]).toBe(AUTOMATION_PROACTIVE_HOLD_MS);
+    expect(h.advanceContext.mock.calls.map((c) => (c as unknown as unknown[])[3])).toEqual([AUTOMATION_PROACTIVE_HOLD_MS, AUTOMATION_PROACTIVE_HOLD_MS]);
+  });
+
+  it("com teto de 60 min: 1ª retenção 5 min; depois dobra até 60 min", async () => {
+    h.killSwitch = "true";
+    h.backoffMax = "60";
+    await guard("stage_changed", "send_whatsapp_message");
+    expect((h.createContext.mock.calls[0] as unknown as unknown[])[3]).toBe(5 * MIN);
+    h.getActiveContext.mockResolvedValue(heldFor(20 * MIN));
+    await guard("stage_changed", "send_whatsapp_message");
+    expect(lastTimer()).toBe(20 * MIN);
+    h.getActiveContext.mockResolvedValue(heldFor(10 * 3_600_000));
+    await guard("stage_changed", "send_whatsapp_message");
+    expect(lastTimer()).toBe(60 * MIN);
   });
 });

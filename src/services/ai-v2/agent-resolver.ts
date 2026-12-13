@@ -99,6 +99,7 @@ export function pickAgentForConversation<T extends { aiAgentConfig?: { simpleCon
 
 export async function resolveV2AgentForConversation(
   conversationId: string,
+  opts?: { dryRun?: boolean },
 ): Promise<ResolvedV2Agent | null> {
   const conv = await (prismaBase as unknown as {
     conversation: {
@@ -128,14 +129,18 @@ export async function resolveV2AgentForConversation(
   // Responsável é um agente de IA desligado (herdado do contato/negócio, por
   // exemplo): ninguém respondia e o cliente ficava sem retorno. A conversa é
   // solta e segue como sem responsável — agente ativo ou fila da equipe.
-  if (assignedAi && assignedAi.active === false && conv.assignedToId) {
+  if (assignedAi && assignedAi.active === false && conv.assignedToId && opts?.dryRun) {
+    // Consulta sem efeito: só trata a conversa como solta, sem gravar.
+    conv.assignedToId = null;
+    conv.assignedTo = null;
+  } else if (assignedAi && assignedAi.active === false && conv.assignedToId) {
     const released = await (prismaBase as unknown as {
       conversation: { updateMany: (args: unknown) => Promise<{ count: number }> };
     }).conversation.updateMany({
       where: { id: conversationId, assignedToId: conv.assignedToId },
       data: { assignedToId: null },
     });
-    if (released.count === 0) return resolveV2AgentForConversation(conversationId);
+    if (released.count === 0) return resolveV2AgentForConversation(conversationId, opts);
     conv.assignedToId = null;
     conv.assignedTo = null;
   } else if (assignedAi?.engine === "simple" && conv.assignedTo) {
@@ -187,6 +192,11 @@ export async function resolveV2AgentForConversation(
   // vez de ficar presa num agente que nunca vai responder.
   if (!agent?.aiAgentConfig) return null;
 
+  // Consulta sem efeito (precedência IA x automação): quem assumiria, sem atribuir.
+  if (opts?.dryRun) {
+    return { userId: agent.id, agentConfigId: agent.aiAgentConfig.id, wasAssigned: false };
+  }
+
   const updated = await (prismaBase as unknown as {
     conversation: {
       updateMany: (args: unknown) => Promise<{ count: number }>;
@@ -197,7 +207,7 @@ export async function resolveV2AgentForConversation(
   });
 
   if (updated.count === 0) {
-    return resolveV2AgentForConversation(conversationId);
+    return resolveV2AgentForConversation(conversationId, opts);
   }
 
   return {

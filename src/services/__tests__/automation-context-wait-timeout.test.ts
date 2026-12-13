@@ -139,7 +139,8 @@ function ctxRow(over: Record<string, unknown> = {}, steps: Step[] = STEPS) {
     contactId: "contact-1",
     currentStepId: "step-wait",
     status: "RUNNING",
-    timeoutAt: new Date(NOW.getTime() + 3_600_000),
+    // Vencido por padrão: `processTimeout` só age em contexto vencido.
+    timeoutAt: new Date(NOW.getTime() - 1_000),
     variables: { conversationId: "conv-1" },
     createdAt: PAUSED_AT,
     updatedAt: PAUSED_AT,
@@ -1350,5 +1351,190 @@ describe("kill switch (E0.1) — validade do passo retido na retomada", () => {
     );
     await withOrg(ORG, () => processTimeout("ctx-1"));
     expect(h.continueFromStep).toHaveBeenCalledWith("auto-1", "contact-1", "step-send", { conversationId: "conv-1", __proactiveHoldSince: since });
+  });
+});
+
+// Acúmulo do sweeper (11/12): passadas sobrepostas processavam o mesmo
+// contexto duas vezes e a 2ª tratava um template recém-enviado (timeoutAt
+// no futuro) como "Sem resposta". Reserva atômica em `processTimeout`.
+describe("processTimeout — reserva atômica do timeout vencido", () => {
+  const TEMPLATE_STEPS: Step[] = [
+    {
+      id: "tpl",
+      type: "send_whatsapp_template",
+      position: 0,
+      config: { timeoutMs: 7_200_000, timeoutAction: "goto", timeoutGotoStepId: "proximo" },
+    },
+    { id: "proximo", type: "send_whatsapp_message", position: 1, config: {} },
+  ];
+
+  /** Linha em memória com compare-and-set no `updateMany`, como o banco. */
+  function installStore(initial: Record<string, unknown>, steps: Step[]) {
+    const row = { ...ctxRow({}, steps), ...initial } as Record<string, unknown> & {
+      timeoutAt: Date | null;
+      currentStepId: string | null;
+      status: string;
+    };
+    h.ctx.findUnique.mockImplementation(async () => ({
+      ...ctxRow({}, steps),
+      ...row,
+    }));
+    h.ctx.updateMany.mockImplementation(
+      async (args: {
+        where: { currentStepId: string; timeoutAt: { lte: Date } };
+        data: { timeoutAt: Date | null };
+      }) => {
+        const ok =
+          row.status === "RUNNING" &&
+          row.currentStepId === args.where.currentStepId &&
+          row.timeoutAt !== null &&
+          row.timeoutAt.getTime() <= args.where.timeoutAt.lte.getTime();
+        if (!ok) return { count: 0 };
+        row.timeoutAt = args.data.timeoutAt;
+        return { count: 1 };
+      },
+    );
+    h.ctx.update.mockImplementation(
+      async (args: { data: Record<string, unknown> }) => {
+        Object.assign(row, args.data);
+        return { ...ctxRow({}, steps), ...row };
+      },
+    );
+    return row;
+  }
+
+  it("2 chamadas em paralelo sobre o mesmo vencido: 1 despacho e 1 ROUTED", async () => {
+    installStore(
+      { currentStepId: "tpl", variables: { conversationId: "conv-1" } },
+      TEMPLATE_STEPS,
+    );
+    await Promise.all([
+      withOrg(ORG, () => processTimeout("ctx-1")),
+      withOrg(ORG, () => processTimeout("ctx-1")),
+    ]);
+    expect(h.continueFromStep).toHaveBeenCalledTimes(1);
+    expect(h.continueFromStep).toHaveBeenCalledWith("auto-1", "contact-1", "proximo", expect.anything());
+    expect(routedLogs()).toHaveLength(1);
+  });
+
+  it("a reserva usa lease (não null) e só olha vencido do passo lido", async () => {
+    installStore({ currentStepId: "tpl", variables: {} }, TEMPLATE_STEPS);
+    await withOrg(ORG, () => processTimeout("ctx-1"));
+    expect(h.ctx.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "ctx-1",
+        status: "RUNNING",
+        currentStepId: "tpl",
+        timeoutAt: { lte: NOW },
+      },
+      data: { timeoutAt: new Date(NOW.getTime() + 10 * 60_000) },
+    });
+  });
+
+  it("contexto não vencido (timeoutAt no futuro) não faz nada", async () => {
+    installStore(
+      { currentStepId: "tpl", timeoutAt: new Date(NOW.getTime() + 7_200_000) },
+      TEMPLATE_STEPS,
+    );
+    await withOrg(ORG, () => processTimeout("ctx-1"));
+    expect(h.ctx.updateMany).not.toHaveBeenCalled();
+    expect(h.ctx.update).not.toHaveBeenCalled();
+    expect(h.continueFromStep).not.toHaveBeenCalled();
+    expect(routedLogs()).toEqual([]);
+  });
+
+  it("perdeu a reserva (count 0): retorna sem efeito", async () => {
+    h.ctx.findUnique.mockResolvedValue(ctxRow({ currentStepId: "tpl" }, TEMPLATE_STEPS));
+    h.ctx.updateMany.mockResolvedValueOnce({ count: 0 });
+    await withOrg(ORG, () => processTimeout("ctx-1"));
+    expect(h.ctx.update).not.toHaveBeenCalled();
+    expect(h.continueFromStep).not.toHaveBeenCalled();
+    expect(routedLogs()).toEqual([]);
+  });
+
+  it("retido liberado executa uma vez e o 'Sem resposta' só vence depois do timeoutMs", async () => {
+    const steps: Step[] = [
+      { ...TEMPLATE_STEPS[0]!, id: "tpl" },
+      TEMPLATE_STEPS[1]!,
+    ];
+    const row = installStore(
+      {
+        currentStepId: "tpl",
+        variables: { conversationId: "conv-1", __proactiveHoldStepId: "tpl" },
+      },
+      steps,
+    );
+    await Promise.all([
+      withOrg(ORG, () => processTimeout("ctx-1")),
+      withOrg(ORG, () => processTimeout("ctx-1")),
+    ]);
+    // reexecutou o MESMO passo, uma vez
+    expect(h.continueFromStep).toHaveBeenCalledTimes(1);
+    expect(h.continueFromStep).toHaveBeenCalledWith("auto-1", "contact-1", "tpl", expect.anything());
+    // timer novo = agora + timeoutMs; nada de ROUTED ainda
+    expect(row.timeoutAt).toEqual(new Date(NOW.getTime() + 7_200_000));
+    expect(routedLogs()).toEqual([]);
+
+    // outra passada logo depois (+1 min): ainda não venceu
+    vi.setSystemTime(new Date(NOW.getTime() + 60_000));
+    await withOrg(ORG, () => processTimeout("ctx-1"));
+    expect(h.continueFromStep).toHaveBeenCalledTimes(1);
+    expect(routedLogs()).toEqual([]);
+
+    // passado o timeoutMs, aí sim "Sem resposta"
+    vi.setSystemTime(new Date(NOW.getTime() + 7_200_001));
+    await withOrg(ORG, () => processTimeout("ctx-1"));
+    expect(h.continueFromStep).toHaveBeenCalledTimes(2);
+    expect(h.continueFromStep).toHaveBeenLastCalledWith("auto-1", "contact-1", "proximo", expect.anything());
+    expect(routedLogs()).toHaveLength(1);
+  });
+
+  it("delay persistido com 2 chamadas avança uma vez", async () => {
+    installStore(
+      { currentStepId: "step-delay", variables: { conversationId: "conv-1" } },
+      withSteps({ "step-delay": { config: { nextStepId: "step-timeout" } } }),
+    );
+    await Promise.all([
+      withOrg(ORG, () => processTimeout("ctx-1")),
+      withOrg(ORG, () => processTimeout("ctx-1")),
+    ]);
+    expect(h.continueFromStep).toHaveBeenCalledTimes(1);
+    expect(h.continueFromStep).toHaveBeenCalledWith("auto-1", "contact-1", "step-timeout", expect.anything());
+  });
+
+  it("erro na retomada mantém o rearme (substitui o lease por agora + 1 min)", async () => {
+    const row = installStore(
+      { currentStepId: "tpl", variables: { conversationId: "conv-1" } },
+      TEMPLATE_STEPS,
+    );
+    h.continueFromStep.mockRejectedValueOnce(new Error("meta lenta"));
+    await withOrg(ORG, () => processTimeout("ctx-1"));
+    expect(row.currentStepId).toBe("tpl");
+    expect(row.status).toBe("RUNNING");
+    expect(row.timeoutAt).toEqual(new Date(NOW.getTime() + 60_000));
+    expect(row.variables).toMatchObject({
+      __timeoutResumeRetries: { stepId: "tpl", n: 1 },
+    });
+  });
+
+  it("tick do sweeper é pulado enquanto a passada anterior roda", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    // 1ª passada trava na consulta de vencidos
+    h.baseCtxFindMany.mockImplementationOnce(async () => {
+      await gate;
+      return [];
+    });
+    startTimeoutSweeper(1_000);
+    await vi.advanceTimersByTimeAsync(3_500); // 3 ticks com a passada presa
+    expect(h.baseCtxFindMany).toHaveBeenCalledTimes(1);
+
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    // passada terminou (2ª consulta = vazados); próximo tick roda de novo
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.baseCtxFindMany.mock.calls.length).toBeGreaterThanOrEqual(3);
   });
 });

@@ -4,6 +4,11 @@ import * as socks from "socks";
 import type { EmailEncryption } from "@prisma/client";
 
 import { getLogger } from "@/lib/logger";
+import {
+  fingerprintEmail,
+  isOutboundGuardBlockedError,
+  reserveOutbound,
+} from "@/lib/outbound-guard";
 import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
 import { runtimeEnv } from "@/lib/runtime-env";
 import {
@@ -320,9 +325,30 @@ export async function sendSmtpMail(
   input: SmtpConnectInput,
   mail: SmtpMailInput,
 ): Promise<{ ok: true; messageId: string } | EmailFieldError> {
+  // Trava de última milha: e-mail ao contato não humano (auto-resposta por
+  // regra, passo send_email) passa por duplicata e teto. Retido = ok:false.
+  let reservation: Awaited<ReturnType<typeof reserveOutbound>>;
+  try {
+    await assertProactiveScopeAllowed("email");
+    reservation = await reserveOutbound({
+      point: "email",
+      channelKey: `email:${input.email.trim().toLowerCase()}`,
+      fingerprint: fingerprintEmail(mail),
+    });
+  } catch (err) {
+    if (isOutboundGuardBlockedError(err)) return { ok: false, field: "outbound_guard", message: err.message };
+    throw err;
+  }
+  const result = await sendSmtpMailUnguarded(input, mail);
+  if (!result.ok) await reservation.release();
+  return result;
+}
+
+async function sendSmtpMailUnguarded(
+  input: SmtpConnectInput,
+  mail: SmtpMailInput,
+): Promise<{ ok: true; messageId: string } | EmailFieldError> {
   // From com nome, Content-Language e <html lang> — ver email-smtp-payload.ts.
-  // Kill switch de envio proativo (E0.1): e-mail de automação para aqui.
-  await assertProactiveScopeAllowed("email");
   const payload = buildSmtpMailPayload({ email: input.email, fromName: input.fromName }, mail);
   const transport = createTransport(input);
   try {

@@ -12,12 +12,14 @@
  * em `Message.sendError`.
  */
 import {
+  isDefinitiveMetaRejection,
   MetaGraphError,
   type MetaGraphErrorPayload,
 } from "@/lib/meta-whatsapp/client";
 import { decryptSecret, isEncryptedSecret } from "@/lib/crypto/secrets";
 import { getLogger } from "@/lib/logger";
 import { assertProactiveScopeAllowed } from "@/lib/proactive-send-guard";
+import { fingerprintMessagingBody, guardedOutboundSend } from "@/lib/outbound-guard";
 
 const log = getLogger("meta-messaging.client");
 
@@ -67,6 +69,15 @@ export class MetaMessagingClient {
   private async graphPost<T>(path: string, body: unknown): Promise<T> {
     // Kill switch de envio proativo (E0.1). Fora de escopo proativo: nada.
     await assertProactiveScopeAllowed("messenger");
+    // Trava de última milha (duplicata/teto), só para envio não humano.
+    return guardedOutboundSend(
+      { point: "messenger", channelKey: this.senderId, fingerprint: fingerprintMessagingBody(body) },
+      () => this.graphPostOnce<T>(path, body),
+      { isDefinitive: isDefinitiveMetaRejection },
+    );
+  }
+
+  private async graphPostOnce<T>(path: string, body: unknown): Promise<T> {
     const url = `${this.baseUrl()}/${path.startsWith("/") ? path.slice(1) : path}`;
     let res: Response;
     try {

@@ -4,8 +4,8 @@
  *
  * O handler pula o 1º atendimento da IA (`skipAiFirstAttendance`) e agora
  * também não abre o turno do agente. Aqui:
- *  - o inbound do sistema não sorteia nem enfileira (regra do motor): o ticket
- *    fica SEM dono na Entrada, com ou sem pessoa disponível, e a IA não é atribuída;
+ *  - o inbound do sistema não sorteia: o ticket fica SEM dono, a IA não é atribuída e o
+ *    retorno entra na fila humana com origem AUTOMATION;
  *  - pedida a distribuição (automação/pessoa): sem ninguém disponível a pendência
  *    da fila real é criada; com pessoa disponível ela recebe o ticket;
  *  - controle negativo: o mesmo ticket sem dono, entregue ao resolvedor do
@@ -132,7 +132,7 @@ describe.skipIf(!ENABLED)("ticket devolvido à equipe no motor de distribuição
   const distribute = async (t: { convId: string; contactId: string }) => {
     const { maybeDistributeNewInboundTicket } = await import("../pending-inbound");
     await asOrg(() =>
-      maybeDistributeNewInboundTicket({ conversationId: t.convId, contactId: t.contactId, assignedToId: null, skipAiFirstAttendance: true }),
+      maybeDistributeNewInboundTicket({ conversationId: t.convId, contactId: t.contactId, assignedToId: null, skipAiFirstAttendance: true, returnToHuman: true }),
     );
   };
 
@@ -148,9 +148,12 @@ describe.skipIf(!ENABLED)("ticket devolvido à equipe no motor de distribuição
     const t = await newTicket();
     await distribute(t);
 
-    // O inbound do sistema não sorteia nem enfileira: o ticket fica na Entrada, sem dono.
+    // Ninguém elegível: o retorno não fica sem dono nem sem fila. Entra na fila humana
+    // com origem AUTOMATION (a fila mostra e a drenagem atende; SYSTEM não).
     expect(await owner(t.convId)).toBeNull();
-    expect(await pending(t.convId)).toHaveLength(0);
+    const queued = await db.distributionPending.findMany({ where: { conversationId: t.convId, status: "PENDING" }, select: { triggerSource: true } });
+    expect(queued).toHaveLength(1);
+    expect(queued[0]!.triggerSource).toContain("AUTOMATION");
     // O handler decide pelo mesmo gate: o motivo é o do pós-encerramento e só ele.
     expect(aiTurnSkipReason({ hasText: true, returnToHuman: true, automationReplied: false })).toBe("post_close_return_to_human");
 
@@ -161,12 +164,12 @@ describe.skipIf(!ENABLED)("ticket devolvido à equipe no motor de distribuição
     expect(await pending(t.convId)).toHaveLength(1);
   });
 
-  it("com pessoa disponível: o inbound continua igual (sem dono, sem fila); pedida a distribuição, a pessoa recebe", async () => {
+  it("com pessoa disponível: o inbound não atribui, mas o retorno entra na fila humana; a distribuição entrega à pessoa", async () => {
     await setHuman("ONLINE");
     const t = await newTicket();
     await distribute(t);
     expect(await owner(t.convId)).toBeNull();
-    expect(await pending(t.convId)).toHaveLength(0);
+    expect(await pending(t.convId)).toHaveLength(1);
 
     const r = await requestQueue(t);
     expect(r.success).toBe(true);
@@ -206,7 +209,10 @@ describe.skipIf(!ENABLED)("ticket devolvido à equipe no motor de distribuição
     await distributeExisting(t);
     await distributeExisting(t); // 3ª mensagem
     expect(await owner(t.convId)).toBeNull();
-    expect(await pending(t.convId)).toHaveLength(0);
+    // Fila humana com origem AUTOMATION (uma só pendência, sem SYSTEM escondida).
+    const queued = await db.distributionPending.findMany({ where: { conversationId: t.convId, status: "PENDING" }, select: { triggerSource: true } });
+    expect(queued).toHaveLength(1);
+    expect(queued[0]!.triggerSource).toContain("AUTOMATION");
     const contact = await db.contact.findUnique({ where: { id: t.contactId }, select: { assignedToId: true } });
     expect(contact?.assignedToId ?? null).toBeNull();
     expect(await asOrg(() => isReturnToHumanTicket(t.convId))).toBe(true);

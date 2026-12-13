@@ -15,6 +15,7 @@
  * service testável fora do runtime de rota.
  */
 
+import { recordNoOrgChannel } from "@/lib/outbound-no-channel";
 import { sendFlowWithWabaFallback } from "@/lib/meta-whatsapp/resolve-flow-for-waba";
 import { randomUUID } from "node:crypto";
 import type { NextResponse } from "next/server";
@@ -341,6 +342,10 @@ export async function sendTextToConversation(args: {
   const channelConfig = outboundChannelRef?.config as Record<string, unknown> | null | undefined;
   // Sem canal Meta configurado: persiste localmente (dev/mock) em vez de 500.
   const localOnly = !useBaileys && !metaClientFromConfig(channelConfig).configured;
+  if (localOnly && process.env.NODE_ENV === "production") {
+    const message = await recordNoOrgChannel({ source: "outbound_messaging_text", entityId: conv.id });
+    return { ok: false, status: 503, message };
+  }
 
   if (!useBaileys && !localOnly) {
     const target = await getContactWhatsAppTargets(conv.contactId ?? "");
@@ -552,11 +557,12 @@ export async function sendInteractiveButtonsToConversation(args: {
   const channelConfig = outboundChannelRef?.config as Record<string, unknown> | null | undefined;
   const metaClient = metaClientFromConfig(channelConfig);
   if (!metaClient.configured) {
+    await recordNoOrgChannel({ source: "outbound_messaging", entityId: conv.id });
     return {
       ok: false,
       status: 503,
       message:
-        "Canal WhatsApp da conversa sem credenciais Meta (accessToken/phoneNumberId). Configure em Canais ou defina META_WHATSAPP_* no env.",
+        "no_org_channel: Canal WhatsApp da conversa sem credenciais Meta (accessToken/phoneNumberId). Configure em Canais (o número do ambiente não é usado como reserva).",
     };
   }
 
@@ -893,11 +899,12 @@ export async function sendInteractiveListToConversation(args: {
   const channelConfig = outboundChannelRef?.config as Record<string, unknown> | null | undefined;
   const metaClient = metaClientFromConfig(channelConfig);
   if (!metaClient.configured) {
+    await recordNoOrgChannel({ source: "outbound_messaging", entityId: conv.id });
     return {
       ok: false,
       status: 503,
       message:
-        "Canal WhatsApp da conversa sem credenciais Meta (accessToken/phoneNumberId). Configure em Canais ou defina META_WHATSAPP_* no env.",
+        "no_org_channel: Canal WhatsApp da conversa sem credenciais Meta (accessToken/phoneNumberId). Configure em Canais (o número do ambiente não é usado como reserva).",
     };
   }
 
@@ -1120,11 +1127,12 @@ export async function sendFlowToConversation(args: {
   const channelConfig = outboundChannelRef?.config as Record<string, unknown> | null | undefined;
   const metaClient = metaClientFromConfig(channelConfig);
   if (!metaClient.configured) {
+    await recordNoOrgChannel({ source: "outbound_messaging", entityId: conv.id });
     return {
       ok: false,
       status: 503,
       message:
-        "Canal WhatsApp da conversa sem credenciais Meta (accessToken/phoneNumberId). Configure em Canais ou defina META_WHATSAPP_* no env.",
+        "no_org_channel: Canal WhatsApp da conversa sem credenciais Meta (accessToken/phoneNumberId). Configure em Canais (o número do ambiente não é usado como reserva).",
     };
   }
 
@@ -1395,11 +1403,12 @@ export async function sendTemplateToConversation(
   const channelConfig = outboundChannelRef?.config as Record<string, unknown> | null | undefined;
   const metaClient = metaClientFromConfig(channelConfig);
   if (!metaClient.configured) {
+    await recordNoOrgChannel({ source: "outbound_messaging", entityId: conv.id });
     return {
       ok: false,
       status: 503,
       message:
-        "Canal WhatsApp escolhido sem credenciais Meta (accessToken/phoneNumberId). Configure em Canais ou defina META_WHATSAPP_* no env.",
+        "no_org_channel: Canal WhatsApp escolhido sem credenciais Meta (accessToken/phoneNumberId). Configure em Canais (o número do ambiente não é usado como reserva).",
     };
   }
 

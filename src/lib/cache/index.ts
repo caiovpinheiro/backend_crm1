@@ -802,4 +802,53 @@ export async function tryClaim(
   }
 }
 
+/**
+ * Solta o claim SÓ se o valor ainda é o token (compare-and-delete): quem
+ * perdeu a chave por TTL não apaga a de outro dono. Retorna true se apagou.
+ */
+export async function releaseClaim(key: CacheKey, token: string): Promise<boolean> {
+  const fullKey = KEY_PREFIX + key;
+  const client = getClient();
+  if (client) {
+    try {
+      const n = await client.eval(RELEASE_LOCK_SCRIPT, 1, fullKey, token);
+      noteSuccess();
+      return Number(n) === 1;
+    } catch (err) {
+      noteFailure(err, key, "releaseClaim");
+    }
+  }
+  if (memoryGet(fullKey) === token) {
+    memoryDel(fullKey);
+    return true;
+  }
+  return false;
+}
+
+const RENEW_LOCK_SCRIPT = `if redis.call("get", KEYS[1]) == ARGV[1] then
+  return redis.call("expire", KEYS[1], ARGV[2])
+else
+  return 0
+end`;
+
+/** Renova o TTL do claim SÓ se o valor ainda é o token. Retorna true se renovou. */
+export async function renewClaim(key: CacheKey, token: string, ttlSec: number): Promise<boolean> {
+  const fullKey = KEY_PREFIX + key;
+  const client = getClient();
+  if (client) {
+    try {
+      const n = await client.eval(RENEW_LOCK_SCRIPT, 1, fullKey, token, String(ttlSec));
+      noteSuccess();
+      return Number(n) === 1;
+    } catch (err) {
+      noteFailure(err, key, "renewClaim");
+    }
+  }
+  if (memoryGet(fullKey) === token) {
+    memorySet(fullKey, token, ttlSec);
+    return true;
+  }
+  return false;
+}
+
 export type { CacheOptions as Options };

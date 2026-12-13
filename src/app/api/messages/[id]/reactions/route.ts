@@ -1,3 +1,4 @@
+import { recordNoOrgChannel } from "@/lib/outbound-no-channel";
 import { NextResponse } from "next/server";
 
 import { withOrgContext } from "@/lib/auth-helpers";
@@ -131,6 +132,9 @@ export async function POST(request: Request, ctx: Ctx) {
           | null
           | undefined;
         const metaClient = metaClientFromConfig(channelConfig);
+        if (!metaClient.configured) {
+          await recordNoOrgChannel({ source: "message_reaction", entityId: message.id });
+        }
         if (metaClient.configured) {
           const targets = await getContactWhatsAppTargets(
             message.conversation.contactId,

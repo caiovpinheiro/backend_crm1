@@ -6,11 +6,12 @@
 
 import { z } from "zod";
 import { tool, type ToolSet } from "ai";
+import { greetingFirstNameOnly } from "@/lib/ai-v2/contact-privacy";
 import { generateWithTools } from "@/services/ai/provider";
 import { stripSystemCacheBreak, SYSTEM_CACHE_BREAK } from "@/services/ai/prompt-cache";
 import { getAgentApiKey, getAgentChatKey } from "@/services/ai/agent-key";
 import { v2AuxModel, v2FastAuxModel } from "@/lib/ai-v2/models";
-import { answersBeforeHandoff, groundingAnswersWithoutHandoff, noSourceReplyMessage, statesProcedure } from "./no-source";
+import { GROUNDING_FALLBACK_DEFAULT, answersBeforeHandoff, groundingAnswersWithoutHandoff, hasHandoffDestination, noSourceReplyMessage, promisesTeam, agentPromisesHandoff, statesProcedure } from "./no-source";
 import { businessHoursText } from "./rules";
 import { getOrgIdOrNull, getRequestContext, runWithContext } from "@/lib/request-context";
 import { behaviorToTemperature } from "@/lib/ai-v2/response-behavior";
@@ -24,7 +25,7 @@ import {
   denialPayload,
   type ToolCallLimits,
 } from "@/services/ai/tool-governor";
-import { vocabularyOf, foldTerm, termsRegex, displayTerms, categoryOf, categoriesIn } from "@/lib/ai-v2/vocabulary";
+import { vocabularyOf, foldTerm, termsRegex, textHasTerm, displayTerms, categoryOf, categoriesIn } from "@/lib/ai-v2/vocabulary";
 import type { V2Vocabulary } from "@/lib/ai-v2/types";
 import type {
   V2Action,
@@ -34,6 +35,7 @@ import type {
 } from "@/lib/ai-v2/types";
 import {
   findV2ProductsNamedIn,
+  listV2ProductNames,
   searchV2Products,
   searchV2CrmRecords,
   searchV2Knowledge,
@@ -43,12 +45,14 @@ import {
 import { knowledgeDocTitleMapByIds } from "@/services/ai/knowledge-docs";
 import { describeV2MessageModels, type V2MessageModelSummary } from "./tools";
 import { knowledgeDocIdsFor } from "./themes";
-import { asksBackOwnData, echoesClientText, clientNamesBoundToFacts, hasSearchableQuestion, admittedMissingInstructions, isNearDuplicateReply, repeatFallback, knowledgeChunkTexts, lookupResultTexts, moneyDerivations, percentDerivations, unsupportedFacts, unsupportedFigures, unsupportedHedges, unsupportedMenuPaths, unsupportedQuotedTerms } from "./ground-reply";
+import { unsupportedOfferNames } from "./offer-name-check";
+import { asksBackOwnData, canonSource, echoesClientText, clientNamesBoundToFacts, hasSearchableQuestion, admittedMissingInstructions, isNearDuplicateReply, repeatFallback, knowledgeChunkTexts, lookupResultTexts, moneyDerivations, percentDerivations, unsupportedFacts, unsupportedFigures, unsupportedHedges, unsupportedMenuPaths, unsupportedQuotedTerms } from "./ground-reply";
 import { noteV2Fact, peekV2Fact, sliceWholeChars, traceStep } from "./trace";
+import { classifyLlmError, noteAuxDegraded, noteTurnDegraded, noteTurnError, toolErrorCode } from "./turn-error";
 import { SensitiveVault } from "./sensitive";
 import { boldInstruction, breakInlineSteps } from "./reply-format";
 import { markPastDates, tenseMismatches } from "./dates";
-import { calendarPromptSection } from "./calendar";
+import { calendarPromptSection, calendarSourceText } from "./calendar";
 import { QUERY_TOOL_NAMES, themePromptText } from "./theme-prompt";
 import { REPLY_ENDING_PROMPT, effectiveReplyEnding, hasReplyEnding } from "./reply-ending";
 import { CONFUSION_PROMPT } from "./confusion";
@@ -56,7 +60,7 @@ import { MAIN_SOURCE_SIMILARITY, WEAK_MATCH_SIMILARITY, knowledgeMinSimilarity }
 import { checkClaimsWithModel, clientDocumentTexts, sameClaim, worthClaimCheck } from "./claim-check";
 import { activeNotices, noticesForTurn, noticesPromptSection } from "./notices";
 import { brHolidayName, isBrazilTimezone, nextBrBusinessDay } from "@/lib/br-holidays";
-import { contentStems, isMutilated, onlyKeptSentences, prescribedReplyMatching, trimDroppedAPart, trimDroppedTheAnswer, trimUnsupportedSentences } from "./reply-trim";
+import { contentStems, isMutilated, isUsableReply, onlyKeptSentences, prescribedReplyMatching, trimDroppedAPart, trimDroppedTheAnswer, tidyTrimmedReply, trimUnsupportedSentences } from "./reply-trim";
 import { MATERIAL_ATTACHMENT_LIMITS, attachmentsForDocs, attachmentsPromptSection } from "./material-attachments";
 import { humanRequestTerms } from "@/lib/ai-v2/config";
 import { defaultV2Counters } from "./limits";
@@ -67,9 +71,8 @@ import { askedQuestionsSection, bubblesPromptLine, memoryPromptSection, profileA
 
 const log = getLogger("ai-v2.llm");
 
-/** Frase padrão quando a conferência tira o ponto pedido e o agente responde sem transferir. */
-/** Sem promessa de ação ("já deixei anotado"): o agente não anotou nada. */
-export const GROUNDING_FALLBACK_DEFAULT = "Esse ponto eu prefiro confirmar antes de te passar, tá?";
+// Frase padrão da conferência (vive em no-source.ts, que também a usa).
+export { GROUNDING_FALLBACK_DEFAULT };
 
 const RETURN_PROMISE = /(?<![\p{L}\p{N}])(?:te\s+(?:chamo|chamar|mando|mandar|escrevo|escrever|ligo|procuro|retorno)|volto\s+a\s+(?:falar|te\s+chamar|te\s+escrever)|retomo|retomamos|falo\s+com\s+voc[eê]|falamos|entro\s+em\s+contato)(?![\p{L}\p{N}])/iu;
 const WHEN_WORDS = /(?<![\p{L}\p{N}])(?:\d{1,2}\s?h(?:\d{2})?|\d{1,2}:\d{2}|amanh[ãa]|hoje|manh[ãa]|tarde|noite|segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo|\d{1,2}\/\d{1,2}|daqui\s+a)(?![\p{L}\p{N}])/iu;
@@ -186,6 +189,51 @@ export function catalogPriceSentence(product: { name: string; priceFormatted?: s
   return `${name}: ${list && list !== price ? `de ${list} por ${price}` : price}.`;
 }
 
+/**
+ * A pessoa diz que JÁ concluiu o produto de nome `productName` ("sou formada
+ * em X", "me formei em X", "já fiz X"): o nome casou com o que ela fez, não com
+ * o que quer. Marcadores neutros no código; os do negócio vêm de
+ * `vocabulary.completedMarkers`.
+ */
+export function mentionsCompletedCourse(text: string, productName: string, extraMarkers: string[] = []): boolean {
+  const name = foldName(productName);
+  if (!name || !text) return false;
+  const extra = extraMarkers.map((m) => foldName(m).replace(/ /g, "\\s+")).filter(Boolean);
+  const marker = `(?:formad[ao]\\s+em|sou\\s+formad[ao]|me\\s+formei|conclu\\w*|ja\\s+fiz|graduad[ao]\\s+em${extra.map((m) => `|${m}`).join("")})`;
+  const filler = "(?:(?:em|a|o|na|no|de|do|da)\\s+)*";
+  const re = new RegExp(`(?:^|\\s)${marker}\\s+${filler}${name}(?:\\s|$)`);
+  return re.test(` ${foldName(text)} `);
+}
+
+/** A conversa pede o nível avançado: a mensagem ou o histórico recente citam um termo de `vocabulary.advancedLevelTerms`. */
+export function isAdvancedLevelConversation(advancedTerms: string[], ...texts: Array<string | null | undefined>): boolean {
+  return texts.some((t) => textHasTerm(t, advancedTerms));
+}
+
+/**
+ * O produto é do nível avançado (nível/grau do cadastro ou nome citam um termo
+ * de `advancedLevelTerms`). Sem nível no cadastro e sem pista no nome: null.
+ */
+export function isAdvancedLevelProduct(
+  product: { name: string; course?: { level?: string; degree?: string } | null },
+  advancedTerms: string[],
+): boolean | null {
+  if (textHasTerm(product.name, advancedTerms)) return true;
+  const level = `${product.course?.level ?? ""} ${product.course?.degree ?? ""}`.trim();
+  return level ? textHasTerm(level, advancedTerms) : null;
+}
+
+/** Produto que a pessoa já concluiu, ou fora do nível que a conversa pede: o nome casou por engano. */
+export function productMismatchesIntent(
+  product: { name: string; course?: { level?: string; degree?: string } | null },
+  texts: Array<string | null | undefined>,
+  vocab: Pick<V2Vocabulary, "advancedLevelTerms" | "completedMarkers">,
+): "concluido" | "nivel" | null {
+  if (texts.some((t) => t && mentionsCompletedCourse(t, product.name, vocab.completedMarkers))) return "concluido";
+  if (isAdvancedLevelConversation(vocab.advancedLevelTerms, ...texts) && isAdvancedLevelProduct(product, vocab.advancedLevelTerms) === false) return "nivel";
+  return null;
+}
+
 /** Resposta que foge do valor: o padrão neutro mais os termos de preço do vocabulário. */
 function isPriceDodge(text: string, vocab: V2Vocabulary): boolean {
   if (PRICE_DODGE.test(text)) return true;
@@ -264,6 +312,8 @@ export async function rewriteKnowledgeQueries(args: {
   userMessage: string;
   previousMessages?: Array<{ role: "user" | "assistant"; content: string }>;
   materialTitles?: string[];
+  /** Corta a chamada ao modelo junto com o prazo da reformulação (sem cobrança até 60 s). */
+  timeoutMs?: number;
 }): Promise<string[]> {
   const recent = (args.previousMessages ?? []).slice(-4)
     .map((m) => `${m.role === "user" ? "Cliente" : "Atendente"}: ${m.content.slice(0, 300)}`)
@@ -287,6 +337,9 @@ export async function rewriteKnowledgeQueries(args: {
     temperature: 0,
     maxOutputTokens: 200,
     maxSteps: 1,
+    // Com prazo curto, uma tentativa só: retentar em segundo plano depois do
+    // corte do chamador geraria mais requisições pagas e gastaria a cota da chave.
+    ...(args.timeoutMs ? { timeoutMs: args.timeoutMs, maxAttempts: 1 } : {}),
   });
   const text = result.text.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
   let parsed: unknown;
@@ -335,7 +388,13 @@ export function mergeChunks(lists: PrefetchedChunk[][], limit: number): Prefetch
  * Prazo da reformulação da busca: numa sessão real ela levou 31 s. Passado o
  * prazo, busca só com a frase original (que já está buscando em paralelo).
  */
-const REWRITE_TIMEOUT_MS = 3500;
+export const REWRITE_TIMEOUT_MS = 3500;
+
+/** Prazo da reformulação: o da configuração do agente (500 a 30000 ms) ou o padrão. */
+export function rewriteTimeoutMs(config: Pick<V2AgentConfig, "queryRewriteTimeoutMs">): number {
+  const v = config.queryRewriteTimeoutMs;
+  return typeof v === "number" && Number.isFinite(v) && v >= 500 && v <= 30000 ? Math.round(v) : REWRITE_TIMEOUT_MS;
+}
 /** Trecho tão parecido com a pergunta que a reformulação não acrescenta. */
 const DIRECT_SEARCH_ENOUGH = 0.65;
 
@@ -415,18 +474,23 @@ async function prefetchKnowledge(args: {
       allowedDocIds: docIds,
       limit: PREFETCH_LIMIT,
       minSimilarity: knowledgeMinSimilarity(args.config),
-    }).catch(() => undefined);
+    }).catch(() => {
+      noteTurnDegraded("kb_error");
+      return undefined;
+    });
   // A frase original já busca enquanto a reformulação roda (antes esperava).
   const original = search(query);
   let rewrites: string[] = [];
   if (queryRewriteEnabled()) {
-    const rewriting = withTimeout(REWRITE_TIMEOUT_MS, rewriteKnowledgeQueries({
+    const rewriteMs = rewriteTimeoutMs(args.config);
+    const rewriting = withTimeout(rewriteMs, rewriteKnowledgeQueries({
       // Tarefa auxiliar: na OpenAI, com a chave de busca do agente.
       model: v2FastAuxModel(args.config.model),
       apiKey: args.apiKey,
       userMessage: args.userMessage,
       previousMessages: args.previousMessages,
       materialTitles: args.materialTitles,
+      timeoutMs: rewriteMs,
     }));
     rewriting.catch(() => undefined);
     // A frase original já achou um trecho forte: não espera a reformulação.
@@ -445,6 +509,9 @@ async function prefetchKnowledge(args: {
           ? `Busca reformulada: ${rewrites.map((q) => `"${q}"`).join(", ")}`
           : "Reformulação não gerou consultas — busca só com a mensagem");
       } catch (err) {
+        // Degradação graciosa: segue com a pergunta original e deixa o rastro.
+        const code = classifyLlmError(err) === "llm_timeout" ? "rewrite_timeout" : "rewrite_error";
+        noteAuxDegraded("query_rewrite", code, { timeoutMs: rewriteMs });
         traceStep("base", `Reformulação da busca falhou (${err instanceof Error ? err.message : String(err)}) — busca só com a mensagem`);
       }
     }
@@ -459,7 +526,10 @@ async function prefetchKnowledge(args: {
     const priority = priorityDocIds({ theme, allowedDocIds: docIds, titles: args.docTitles ?? new Map(), queries });
     const priorityQuery = queries.find((q) => [...(args.docTitles ?? new Map<string, string>()).entries()].some(([id, t]) => priority.includes(id) && foldTitle(q) === foldTitle(t))) ?? query;
     const prioritySearch = priority.length > 0
-      ? searchV2Knowledge({ agentId: args.agentId, apiKey: args.apiKey, query: priorityQuery, allowedDocIds: priority, limit: PRIORITY_LIMIT, minSimilarity: 0 }).catch(() => undefined)
+      ? searchV2Knowledge({ agentId: args.agentId, apiKey: args.apiKey, query: priorityQuery, allowedDocIds: priority, limit: PRIORITY_LIMIT, minSimilarity: 0 }).catch(() => {
+          noteTurnDegraded("kb_error");
+          return undefined;
+        })
       : Promise.resolve(undefined);
     const [priorityResult, ...results] = await Promise.all([prioritySearch, original, ...extra.map(search)]);
     const priorityChunks: PrefetchedChunk[] = (priorityResult?.chunks ?? []).slice(0, PRIORITY_LIMIT).map((c) => ({ ...c, priority: true }));
@@ -490,6 +560,7 @@ async function prefetchKnowledge(args: {
       best: chunks.length > 0 ? Math.max(...chunks.map((c) => 1 - c.distance)) : null,
     };
   } catch (err) {
+    noteTurnDegraded("kb_error");
     traceStep("base", `Falha ao buscar na base: ${err instanceof Error ? err.message : String(err)}`);
     noteV2Fact("prefetch", { searchable: true, searched: false, reason: "error", docCount: docIds.length, queries: [query], found: 0 });
     log.warn({ err: err instanceof Error ? err.message : err }, "[ai-v2] pré-busca na base falhou");
@@ -648,6 +719,7 @@ export function buildV2ToolSet(args: {
             },
             "[ai-v2] ferramenta falhou",
           );
+          noteTurnError(toolErrorCode(toolName));
           const failure = { ok: false as const, error: msg };
           governor.record(toolName, input, failure);
           return failure;
@@ -1403,6 +1475,12 @@ function buildV2SystemPrompt(
     lines.push("Regra de citação: só escreva/repita para o cliente os campos listados em 'Dados que você pode citar na resposta'. Os demais servem apenas para você entender a situação.");
   }
 
+  // Privacidade (vale sempre): o cadastro do cliente não é repetido para ele, em
+  // saudação nem em resposta. O nome completo depende de `privacy`.
+  if (hasReadableContact) {
+    lines.push(`Privacidade: nunca escreva e-mail, telefone nem CPF do cadastro do contato (a pessoa), a menos que ela mesma os tenha escrito nesta conversa. Isso não vale para os campos do negócio listados em 'Dados que você pode citar na resposta'.${greetingFirstNameOnly(config) ? " Para chamar o cliente pelo nome (saudação, retomada, volta da fila), use no máximo o primeiro nome." : ""}`);
+  }
+
   // Webchat v2: contexto vivo + eventos recentes mandados pelo site (dado do contato).
   if (context.siteContext) lines.push(`# ${context.siteContext}`);
 
@@ -1762,6 +1840,69 @@ export async function callV2LLM(args: {
   }
   /** Saídas montadas pela conferência com a frase de "sem fonte" (não passam pela reescrita anti-repetição). */
   const fallbackOutputs = new WeakSet<object>();
+  /** Saídas que a conferência reescreveu pelo modelo (reescrita só com o material, nova tentativa). */
+  const rewrittenOutputs = new WeakSet<object>();
+  const splitSentences = (t: string): string[] => t.split(/(?<=[.!?])\s+|\n+/).map((x) => x.trim()).filter(Boolean);
+  /**
+   * A conferência trocou a resposta e o texto novo promete a equipe ("vou
+   * chamar a equipe", "vou verificar com a equipe e te retorno") sem
+   * transferir: a conversa ficaria órfã (o cliente espera alguém que ninguém
+   * chamou). Com destino, a transferência acontece de verdade (handoff=true,
+   * o caminho normal do motor, com a falha visível); sem destino, não se
+   * promete equipe: no lugar vai a primeira frase segura configurada.
+   * Na saída montada com a frase de reserva só essa frase (string conhecida)
+   * é conferida e tirada: o fato já conferido que fala em "transferência" ou
+   * "encaminhe o comprovante" fica. Na saída reescrita pelo modelo, as frases
+   * que prometem a equipe. Vale por padrão (correção de corretude).
+   */
+  const settleFallbackPromise = (r: { output: V2LLMOutput }): void => {
+    const out = r.output;
+    const isFallback = fallbackOutputs.has(out);
+    if ((!isFallback && !rewrittenOutputs.has(out)) || out.handoff) return;
+    const configured = [args.config.unsupportedClaimFallbackMessage?.trim(), noSourceReplyMessage(args.config), GROUNDING_FALLBACK_DEFAULT]
+      .filter((m): m is string => !!m);
+    // Frase de reserva: a frase inteira (pode ter \n no meio) sai de uma vez.
+    const splitWhole = (t: string): string[] => t.split(/(?<=[.!?])\s+/).map((x) => x.trim()).filter(Boolean);
+    const known = new Set(configured.flatMap(splitWhole).filter((x) => promisesTeam(x)));
+    const sentences = isFallback ? splitWhole(out.reply) : splitSentences(out.reply);
+    // Reescrita: só a frase em que o agente se compromete (1ª pessoa); frase
+    // descritiva fica. Promessa vinda de regra ou modelo de mensagem também
+    // sai: copiada na reescrita, seria promessa sem chamada (conversa órfã).
+    const isPromise = (x: string) => (isFallback ? known.has(x) : agentPromisesHandoff(x));
+    if (!sentences.some(isPromise)) return;
+    const v = (peekV2Fact("verification") as Record<string, unknown> | undefined) ?? {};
+    if (hasHandoffDestination(args.config)) {
+      traceStep("verificação", isFallback
+        ? "A frase de reserva da conferência promete chamar a equipe → transfere de verdade, para a conversa não ficar sem dono"
+        : "A resposta reescrita pela conferência promete a equipe → transfere de verdade, para a conversa não ficar sem dono");
+      noteV2Fact("verification", { ...v, forcedHandoff: true, fallbackPromisedTeam: true });
+      noteV2Fact("handoffCause", "verification", { keepFirst: true });
+      // Fica a parte já conferida; sai só a frase que promete a equipe (o
+      // motor manda a orientação antes do aviso de transferência).
+      const kept = sentences.filter((x) => !isPromise(x)).join(" ");
+      r.output = {
+        ...out,
+        reply: kept,
+        speech: undefined,
+        attachments: kept ? out.attachments : [],
+        handoff: true,
+        actions: [...out.actions.filter((a) => a.type !== "handoff"), { type: "handoff" }],
+        reason: [out.reason, "A conferência trocou a resposta por um aviso de chamar a equipe; a transferência foi feita."].filter(Boolean).join(" · "),
+      };
+      return;
+    }
+    const safe = configured.find((m) => !promisesTeam(m)) ?? GROUNDING_FALLBACK_DEFAULT;
+    traceStep("verificação", "A resposta promete a equipe, mas o agente não tem destino de transferência → sai a frase segura, sem prometer equipe");
+    noteV2Fact("verification", { ...v, fallbackPromisedTeam: true, fallbackTeamDropped: true });
+    let placed = false;
+    const reply = sentences.flatMap((x) => (isPromise(x) ? (placed ? [] : ((placed = true), [safe])) : [x])).join(" ");
+    r.output = { ...out, reply, speech: undefined };
+    fallbackOutputs.add(r.output);
+  };
+  /** Novas tentativas da política `regenerate_once` neste turno (teto: 1). */
+  let policyRegenerations = 0;
+  /** Textos que a conferência marcou como sem fonte (não o rótulo): o passo final colado de volta não pode trazê-los. */
+  const conferenceFlagged: string[] = [];
   const prefetchCalls: Array<{ toolName: string; args: unknown; result: unknown }> = prefetch.chunks.length > 0
     ? [{ toolName: "knowledge_search", args: { query: prefetch.query, prefetch: true }, result: { query: prefetch.query, chunks: prefetch.chunks } }]
     : [];
@@ -1992,6 +2133,7 @@ export async function callV2LLM(args: {
         // Tokens da chamada final entram em `finalized`; os da primeira ficam.
         result = { ...fin, inputTokens: result.inputTokens, outputTokens: result.outputTokens, toolCalls: result.toolCalls, steps: result.steps + fin.steps };
       } catch (err) {
+        noteTurnDegraded(classifyLlmError(err));
         log.warn({ err: err instanceof Error ? err.message : String(err) }, "[ai-v2] resposta final sem ferramentas falhou");
       }
     }
@@ -2183,6 +2325,9 @@ export async function callV2LLM(args: {
       args.config.tone ?? "",
       ...args.config.variables.map((v) => `${v.key}: ${v.value}`),
       ...(args.config.calendar?.events ?? []).map((e) => e.title),
+      // Calendário publicado inteiro: o do prompt tem janela e limite de linhas.
+      calendarSourceText(args.config.calendar?.events),
+      args.config.businessHours?.offHoursMessage ?? "",
       ...messageModels.map((m) => m.name),
       // Modo "combinar": o texto da mensagem pronta mostrado ao modelo é fonte.
       ...messageModels.map((m) => m.content ?? "").filter((t) => t.trim()),
@@ -2193,10 +2338,16 @@ export async function callV2LLM(args: {
       currentDateLine(args.config.businessHours?.timezone),
       // O que um aviso temporário em vigor afirma é fonte.
       noticesPromptSection(activeNotices(args.config), args.config),
-    ];
+    ].map(canonSource);
     // Fontes de fato: sem as mensagens da conversa (o que o cliente diz não
-    // prova que a coisa existe).
+    // prova que a coisa existe). O texto lido de imagem ou documento enviado
+    // neste turno vale como fonte sobre o caso dele.
+    // Fica fora das fontes da empresa (e do checador): um print editado com
+    // "matrícula grátis" não pode valer como política. Só as checagens fixas
+    // (termo entre aspas, caminho de menu, nome ligado a fato) o leem.
+    const turnReadings = clientDocumentTexts([userMessage]).map(canonSource);
     const factSources = sources.slice(1 + previousMessages.length);
+    const readingSources = [...factSources, ...turnReadings];
     const clientTexts = [userMessage, ...previousMessages.filter((m) => m.role === "user").map((m) => m.content)];
     // Valores que o cliente informou sobre a própria situação ("a cobrança
     // veio R$ 480") contam como fonte nas regras: explicar a cobrança dele com
@@ -2229,6 +2380,12 @@ export async function callV2LLM(args: {
       if (kept.length < list.length) traceStep("verificação", `Confirmação do retorno combinado não passa pela conferência: ${confirmations.map((c) => `"${c}"`).join(", ")}`);
       return kept;
     };
+    // Nome de oferta inventado (`offerNameCheck`): "off" (padrão) não lê nada.
+    // Sem `offerTerms` a checagem é inerte e nem busca o catálogo.
+    const offerCheckOn = args.config.offerNameCheck === "flag" && vocab.offerTerms.length > 0;
+    const offerCatalogNames = offerCheckOn
+      ? await listV2ProductNames({ allowedIds: args.config.productPolicy?.enabled ? args.config.productPolicy.allowedProductIds : undefined }).catch(() => [] as string[])
+      : [];
     const unsupportedOf = (reply: string, reason?: string): Unsupported[] => withoutSchedulingConfirmations(reply, rawUnsupportedOf(reply, reason));
     const rawUnsupportedOf = (reply: string, reason?: string): Unsupported[] => [
       // Tempo verbal que a data desmente e que não se conserta só no verbo
@@ -2238,12 +2395,16 @@ export async function callV2LLM(args: {
       // não está especificada" + "acesse o portal e confira a opção de X"):
       // sai só essa frase; o reconhecimento e o resto da resposta ficam.
       ...admittedMissingInstructions(reply, reason).map((s) => ({ label: `"${s}" (instrução sobre o que a própria decisão admite não estar no material)`, text: s })),
-      ...clientNamesBoundToFacts(reply, clientTexts, factSources).map((n) => ({ label: `"${n}" (nome citado pelo cliente que não está nas fontes, ligado a data ou valor)`, text: n })),
-      ...unsupportedQuotedTerms(reply, sources, factSources).map((t) => ({ label: `"${t}"`, text: t })),
-      ...unsupportedMenuPaths(reply, sources, factSources).map((t) => ({ label: `"${t}"`, text: t })),
+      ...clientNamesBoundToFacts(reply, clientTexts, readingSources).map((n) => ({ label: `"${n}" (nome citado pelo cliente que não está nas fontes, ligado a data ou valor)`, text: n })),
+      ...unsupportedQuotedTerms(reply, sources, readingSources).map((t) => ({ label: `"${t}"`, text: t })),
+      ...unsupportedMenuPaths(reply, sources, readingSources).map((t) => ({ label: `"${t}"`, text: t })),
       ...unsupportedFigures(reply, sources, clientTexts).map((t) => ({ label: t, text: t })),
       ...unsupportedFacts(reply, sources, clientTexts).map((t) => ({ label: t, text: t })),
       ...unsupportedHedges(reply, sources).map((h) => ({ label: `"${h}" (palpite sem fonte)`, text: h })),
+      ...(offerCheckOn
+        ? unsupportedOfferNames({ reply, offerTerms: vocab.offerTerms, catalogNames: offerCatalogNames, sources: factSources, clientTexts, ignore: vocab.offerNameIgnore })
+            .map((n) => ({ label: `"${n}" (nome de oferta que não está no catálogo nem nas fontes)`, text: n }))
+        : []),
     ];
     // Checagem por modelo: o que as regras não pegam (política sem número,
     // conhecimento geral, recurso ou material que não existe). Só roda
@@ -2261,6 +2422,7 @@ export async function callV2LLM(args: {
       ...[...cardTexts.values()],
       ...turnCardTexts,
       calendarPromptSection(args.config.calendar?.events, new Date(), args.config.businessHours?.timezone || "America/Sao_Paulo"),
+      calendarSourceText(args.config.calendar?.events),
       businessHoursText(args.config),
       currentDateLine(args.config.businessHours?.timezone),
       noticesPromptSection(activeNotices(args.config), args.config),
@@ -2274,8 +2436,14 @@ export async function callV2LLM(args: {
       ...messageModels.filter((m) => m.content?.trim()).map((m) => `${m.name}\n${m.content}`),
       ...lookupTexts,
       ...catalogSourceTexts.filter((t) => ![...cardTexts.values()].includes(t)),
-    ].filter((s) => s && s.trim());
+    ].filter((s) => s && s.trim()).map(canonSource);
     const claimSources = [...fixedFirst, ...factSources.filter((s) => !fixedFirst.includes(s))];
+    // Evidência do turno: com o total acima do limite do checador, ela tem fatia reservada.
+    const claimEvidence = [
+      ...cardTexts.values(), ...turnCardTexts, contextJson, allowedDomainsLine,
+      ...linkedChunks.map((c) => `${c.docTitle}\n${c.content}`), ...lookupTexts, ...catalogSourceTexts,
+      ...factSources.filter((s) => !fixedFirst.includes(s)),
+    ].filter((s) => s && s.trim()).map(canonSource);
     const agentHistory = previousMessages.filter((m) => m.role === "assistant").map((m) => m.content);
     // O que o agente pode dizer do cadastro (inclui informações montadas):
     // valor literal nos dados é sustentado sem depender do modelo.
@@ -2307,7 +2475,7 @@ export async function callV2LLM(args: {
       const clientDocuments = clientDocumentTexts(clientTexts);
       const derivedAmounts = [...moneyDerivations(output.reply, sources), ...percentDerivations(output.reply, sources)].map((d) => `${d.token} = ${d.expr}`);
       if (derivedAmounts.length > 0) traceStep("verificação", `Conta conferida: ${derivedAmounts.join("; ")}`);
-      const checkArgs = { model: v2FastAuxModel(args.config.model), apiKey, reply: output.reply, sources: claimSources, clientTexts, agentHistory, citableValues, clientDocuments, derivedAmounts, productCards: [...cardTexts.values(), ...turnCardTexts, ...searchCardTexts(r.toolCalls)], verifiableTerms: vocab.verifiableTerms, cardEquivalents: vocab.cardEquivalents };
+      const checkArgs = { model: v2FastAuxModel(args.config.model), apiKey, reply: output.reply, sources: claimSources, clientTexts, agentHistory, citableValues, clientDocuments, derivedAmounts, productCards: [...cardTexts.values(), ...turnCardTexts, ...searchCardTexts(r.toolCalls)], verifiableTerms: vocab.verifiableTerms, cardEquivalents: vocab.cardEquivalents, evidenceSources: claimEvidence, evidenceShare: args.config.groundingEvidenceShare, allowedDomains: args.config.allowedDomains ?? [], ...(args.config.offerNameCheck === "flag" ? { offerTerms: vocab.offerTerms } : {}) };
       // As duas leituras saem juntas (em paralelo): a segunda serve de nova
       // tentativa quando a primeira falha e de confirmação quando ela marca
       // algo. Em série, cada uma somava até 8 s à espera do cliente.
@@ -2461,6 +2629,7 @@ export async function callV2LLM(args: {
       traceStep("verificação", `Tempo verbal corrigido: ${t.why}`);
     }
     let output = r.output;
+    conferenceFlagged.length = 0;
     let flags = unsupportedOf(output.reply, output.reason);
     // A checagem por modelo já leu as frases que sobram? Depois dela, o
     // corte não precisa de nova checagem (só das regras fixas).
@@ -2470,9 +2639,97 @@ export async function callV2LLM(args: {
       modelChecked = true;
     }
     if (flags.length === 0) return;
+    conferenceFlagged.push(...textsOf(flags));
     const firstLabels = labelsOf(flags);
     const firstList = firstLabels.join(", ");
     noteV2Fact("verification", { unsupported: firstLabels, rewritten: false, forcedHandoff: false });
+
+    // Política do agente para afirmação sem base (`unsupportedClaimPolicy`).
+    // "log" (padrão) é o fluxo de sempre, sem nenhuma chamada nem fato novo.
+    const claimPolicy = args.config.unsupportedClaimPolicy ?? "log";
+    const noteVerification = (v: Record<string, unknown>) => {
+      if (claimPolicy === "log") return noteV2Fact("verification", v);
+      const outcome = typeof v.policyOutcome === "string"
+        ? v.policyOutcome
+        : v.forcedHandoff === true ? "handoff"
+          : v.answeredWithConfirmed === true ? "answered_confirmed"
+            : v.replyCleared === true ? "reply_cleared"
+              : Array.isArray(v.trimmed) && v.trimmed.length > 0 ? "trimmed"
+                : "rewritten";
+      noteV2Fact("verification", { ...v, policy: claimPolicy, regenerations: policyRegenerations, policyOutcome: outcome });
+    };
+    if (claimPolicy === "safe_fallback" && !output.handoff) {
+      // Resposta neutra (ou transferência), sem nova chamada ao modelo.
+      if (args.config.unsupportedClaimFallbackAction === "handoff") {
+        traceStep("verificação", `Resposta cita ${firstList}, que não está no material nem na conversa → política "resposta segura": transfere`);
+        noteVerification({ unsupported: firstLabels, rewritten: false, forcedHandoff: true, policyOutcome: "safe_handoff" });
+        noteV2Fact("handoffCause", "verification", { keepFirst: true });
+        r.output = {
+          ...output,
+          reply: "",
+          speech: undefined,
+          attachments: [],
+          handoff: true,
+          actions: [...output.actions.filter((a) => a.type !== "handoff"), { type: "handoff" }],
+          reason: `Citava ${firstList}, que não está no material.`,
+        };
+        return;
+      }
+      const neutral = args.config.unsupportedClaimFallbackMessage?.trim() || noSourceReplyMessage(args.config) || GROUNDING_FALLBACK_DEFAULT;
+      traceStep("verificação", `Resposta cita ${firstList}, que não está no material nem na conversa → política "resposta segura": sai a frase neutra`);
+      noteVerification({ unsupported: firstLabels, rewritten: false, forcedHandoff: false, onlyFallback: true, policyOutcome: "safe_fallback" });
+      r.output = { ...output, reply: neutral, speech: undefined, attachments: [] };
+      fallbackOutputs.add(r.output);
+      return;
+    }
+    if (claimPolicy === "regenerate_once" && !output.handoff && policyRegenerations < 1) {
+      // Uma nova tentativa só com o que está na base. No máximo uma por turno:
+      // se ainda sobrar afirmação sem base, vale o corte das frases e, sem
+      // nova chamada ao modelo, a saída configurada de sempre.
+      policyRegenerations += 1;
+      const regenList = firstLabels.join(", ");
+      traceStep("verificação", `Resposta cita ${regenList}, que não está no material nem na conversa → política "refazer uma vez"`);
+      try {
+        const regen = await generateWithTools({
+          model: args.config.model,
+          apiKey: chatKey,
+          system: [
+            system,
+            "# REVISÃO",
+            `Sua resposta anterior cita ${regenList}, que não aparece nos trechos da base, nas instruções nem na conversa. Escreva a resposta de novo afirmando SOMENTE o que está nos trechos da base, nas instruções e nos dados do cliente. O que a base não cobre: diga com naturalidade que vai confirmar essa informação; não invente, não estime e não generalize. Mantenha o acolhimento, a resposta ao que tem fonte e o próximo passo. Devolva o JSON completo no formato exigido.`,
+          ].join("\n\n"),
+          messages: [...messages, { role: "assistant", content: JSON.stringify(output) }] as any,
+          temperature: 0,
+          maxOutputTokens: responseLengthToMaxTokens(args.config.responseLength),
+          maxSteps: 1,
+          jsonMode,
+        });
+        r.inputTokens += regen.inputTokens;
+        r.outputTokens += regen.outputTokens;
+        const regenRaw = regen.text.trim().replace(/^```json\s*/i, "").replace(/```\s*$/i, "").trim();
+        const regenJson = extractFirstJSONObject(regenRaw);
+        const regenParsed = regenJson ? v2LLMOutputSchema.safeParse(JSON.parse(regenJson)) : undefined;
+        if (regenParsed?.success) {
+          const fresh = regenParsed.data as V2LLMOutput;
+          fresh.reply = renderMessage(fresh.reply, renderVars) ?? fresh.reply;
+          fresh.speech = undefined;
+          if (output.voice === true) fresh.voice = true;
+          let freshFlags = unsupportedOf(fresh.reply, fresh.reason);
+          if (freshFlags.length === 0) freshFlags = await modelClaims(fresh);
+          if (freshFlags.length === 0) {
+            traceStep("verificação", "Nova resposta só com o que está na base → sai essa");
+            noteVerification({ unsupported: firstLabels, rewritten: true, forcedHandoff: false, policyOutcome: "regenerated" });
+            r.output = fresh;
+            rewrittenOutputs.add(fresh);
+            return;
+          }
+          traceStep("verificação", `A nova resposta ainda cita ${labelsOf(freshFlags).join(", ")} → segue o corte e a saída de sempre, sem nova chamada ao modelo`);
+        }
+      } catch (err) {
+        log.warn({ err: err instanceof Error ? err.message : err }, "[ai-v2] nova tentativa da conferência falhou");
+      }
+    }
+
 
     // 1) Corte: tira só as frases marcadas, sem nova chamada ao modelo. A
     // reescrita pelo modelo parafraseava a mesma afirmação e o cliente era
@@ -2499,9 +2756,10 @@ export async function callV2LLM(args: {
       removedTexts.push(...trimmed.removed);
       output = candidate;
       flags = still;
+      conferenceFlagged.push(...textsOf(still));
     }
     if (flags.length === 0) {
-      noteV2Fact("verification", { unsupported: firstLabels, rewritten: true, trimmed: removedTexts, forcedHandoff: false });
+      noteVerification({ unsupported: firstLabels, rewritten: true, trimmed: removedTexts, forcedHandoff: false });
       r.output = output;
       return;
     }
@@ -2516,7 +2774,8 @@ export async function callV2LLM(args: {
       "# REVISÃO",
       `Sua resposta anterior cita ${list}, que não aparece nos trechos da base, nas instruções nem na conversa. Tire essas afirmações da resposta e mantenha o resto como está: não as substitua por outra afirmação parecida, por uma generalidade ("pode variar", "depende do caso") nem por algo que também não esteja nas fontes. Use só nomes, passos e caminhos que estão nos trechos. Nome que o cliente citou e que não está nas fontes: não confirme que existe nem atribua a ele data, valor ou regra própria — dê a regra geral e diga que não consegue confirmar esse item. Não monte um passo a passo geral a partir do procedimento de outro serviço nem do que aparece numa imagem. Mantenha a resposta a cada pergunta da mensagem do cliente que tem fonte, o acolhimento e o próximo passo (a pergunta ou o pedido do fim); tirar uma frase não é motivo para deixar outra pergunta sem resposta; pergunta cuja resposta saiu ganha meia frase dizendo que não tem essa informação aqui, nunca fica em silêncio. Mantenha também o acolhimento, as frases do próprio atendimento ("anotei", "já está com a equipe", "te respondo por aqui"), o que as Regras globais escrevem literalmente (telefones, horários, frases entre aspas) e a pergunta ou o passo do fim. Se, sem essas afirmações, não sobra resposta ao que o cliente pediu, diga com naturalidade que não tem essa informação e diga o que as fontes mostram sobre o assunto (o cartão do produto, por exemplo). Transferir segue as instruções do agente: se elas mandam oferecer a equipe antes (perguntar se a pessoa quer que alguém continue), ofereça e não marque handoff; marque handoff=true só se as instruções mandam transferir, se a pessoa já pediu ou aceitou, ou se não há instrução sobre isso e ela precisa da informação para seguir. Nunca transfira por causa de preço de produto que está no cartão. Devolva o JSON completo no formato exigido.`,
     ].join("\n\n");
-    try {
+    // Com a nova tentativa da política já usada, a reescrita não roda (teto de custo).
+    if (policyRegenerations === 0) try {
       const res = await generateWithTools({
         model: args.config.model,
         apiKey: chatKey,
@@ -2576,22 +2835,24 @@ export async function callV2LLM(args: {
             );
             if (prescribed) {
               traceStep("verificação", `A reescrita apagou a resposta; sai a frase da configuração: "${prescribed}"`);
-              noteV2Fact("verification", { unsupported: labelsOf(flags), rewritten: true, forcedHandoff: false, prescribed: true });
+              noteVerification({ unsupported: labelsOf(flags), rewritten: true, forcedHandoff: false, prescribed: true });
               r.output = { ...output, reply: prescribed };
               return;
             }
             traceStep("verificação", "A reescrita apagou a resposta inteira — não pergunta de novo o que o cliente precisa");
-            noteV2Fact("verification", { unsupported: labelsOf(flags), rewritten: true, forcedHandoff: false, replyCleared: true });
+            noteVerification({ unsupported: labelsOf(flags), rewritten: true, forcedHandoff: false, replyCleared: true });
             r.output = { ...output, reply: "" };
             return;
           }
           traceStep("verificação", "Reescrita só com o material");
-          noteV2Fact("verification", { unsupported: labelsOf(flags), rewritten: true, forcedHandoff: false });
+          noteVerification({ unsupported: labelsOf(flags), rewritten: true, forcedHandoff: false });
           r.output = fixed;
+          rewrittenOutputs.add(fixed);
           return;
         }
       }
     } catch (err) {
+      noteTurnDegraded(classifyLlmError(err));
       log.warn(
         { err: err instanceof Error ? err.message : err },
         "[ai-v2] revisão de termos falhou",
@@ -2609,7 +2870,7 @@ export async function callV2LLM(args: {
       const droppedAnswer = !kept || trimDroppedTheAnswer(userMessage, output.reply, kept);
       const reply = kept ? (droppedAnswer ? `${kept} ${unconfirmed}` : kept) : unconfirmed;
       traceStep("verificação", `A reescrita ainda cita ${list} — responde só com o que foi conferido${droppedAnswer ? " e diz que vai confirmar" : ""}, sem transferir`);
-      noteV2Fact("verification", { unsupported: labelsOf(flags), rewritten: true, trimmed: kept ? [] : undefined, forcedHandoff: false, answeredWithConfirmed: true, ...(kept ? {} : { onlyFallback: true }) });
+      noteVerification({ unsupported: labelsOf(flags), rewritten: true, trimmed: kept ? [] : undefined, forcedHandoff: false, answeredWithConfirmed: true, ...(kept ? {} : { onlyFallback: true }) });
       // Só a frase de "sem fonte": os anexos do material que a resposta
       // apresentava não acompanham (o motor também não põe o fecho).
       r.output = { ...output, reply, speech: undefined, ...(kept ? {} : { attachments: [] }) };
@@ -2624,7 +2885,7 @@ export async function callV2LLM(args: {
     traceStep("verificação", keptForHandoff
       ? "A reescrita ainda cita o que não está no material — sai só o que foi conferido e transfere"
       : "A reescrita ainda cita o que não está no material — transferindo só com o aviso");
-    noteV2Fact("verification", { unsupported: labelsOf(flags), rewritten: false, forcedHandoff: true });
+    noteVerification({ unsupported: labelsOf(flags), rewritten: false, forcedHandoff: true });
     noteV2Fact("handoffCause", "verification", { keepFirst: true });
     r.output = {
       ...output,
@@ -2678,6 +2939,7 @@ export async function callV2LLM(args: {
         return;
       }
     } catch (err) {
+      noteTurnDegraded(classifyLlmError(err));
       log.warn(
         { err: err instanceof Error ? err.message : err },
         "[ai-v2] reescrita de repetição falhou",
@@ -2701,6 +2963,11 @@ export async function callV2LLM(args: {
     const exact = catalogMatches.filter((p) => phrase.includes(` ${foldName(p.name)} `));
     const product = catalogMatches.length === 1 ? catalogMatches[0] : exact.length === 1 ? exact[0] : null;
     if (!product) return;
+    const mismatch = productMismatchesIntent(product, [userMessage, recentHistory], vocab);
+    if (mismatch) {
+      traceStep("catálogo", `Cartão de "${product.name}" não vai: ${mismatch === "concluido" ? "a pessoa disse que já concluiu esse produto" : "a conversa pede outro nível e o produto não é desse nível"}`);
+      return;
+    }
     const o = r.output;
     if (o.handoff || o.concluded || o.outOfScope || o.messageModel?.id) return;
     if ((o.actions ?? []).some((a) => a.type === "send_product")) return;
@@ -2724,6 +2991,11 @@ export async function callV2LLM(args: {
     const pool = catalogMatches?.length ? catalogMatches : historyCatalog ?? [];
     const product = pool.length === 1 && pool[0].priceFormatted ? pool[0] : null;
     if (!product) return;
+    const mismatch = productMismatchesIntent(product, [userMessage, recentHistory], vocab);
+    if (mismatch) {
+      traceStep("verificação", `Preço de "${product.name}" não entra: ${mismatch === "concluido" ? "a pessoa disse que já concluiu esse produto" : "a conversa pede outro nível e o produto não é desse nível"}`);
+      return;
+    }
     const o = r.output;
     // Pergunta que só cita o termo de preço: transferência ou resposta sem
     // valor não são por preço; só o "não tenho o valor" escrito conta.
@@ -2759,6 +3031,7 @@ export async function callV2LLM(args: {
         return;
       }
     } catch (err) {
+      noteTurnDegraded(classifyLlmError(err));
       log.warn({ err: err instanceof Error ? err.message : err }, "[ai-v2] nova geração para pergunta de preço falhou");
     }
     r.output = { ...o, reply: catalogPriceSentence(product), handoff: false, actions: (o.actions ?? []).filter((a) => a.type !== "handoff") };
@@ -2834,6 +3107,7 @@ export async function callV2LLM(args: {
       const replyBefore = r.output.reply;
       const voiceBefore = r.output.voice;
       await checkQuotedTerms(r);
+      settleFallbackPromise(r);
       await avoidRepeat(r);
       ensureNamedProductCard(r);
       dropMismatchedCategoryCards(r);
@@ -2845,15 +3119,56 @@ export async function callV2LLM(args: {
           r.output.voice = true;
           traceStep("verificação", "A conferência mudou a resposta: continua por áudio (o roteiro falado é refeito)");
         }
+        const v = peekV2Fact("verification") as { unsupported?: string[]; trimmed?: string[]; rewritten?: boolean; onlyFallback?: boolean; replyCleared?: boolean } | undefined;
+        // Depois do corte a resposta precisa ficar de pé: pontuação e conector
+        // órfãos saem, frase repetida também; se o que sobra não é resposta
+        // (vazio, só a linha "Por escrito:", fragmento), vale a reserva da
+        // conferência — nunca o fragmento, e sem transferir só por isso.
+        // Só quando a conferência cortou ou reescreveu: preço, repetição,
+        // pedido de dado e tempo verbal não passam por aqui.
+        const conferenceCut = v?.rewritten === true || (v?.trimmed?.length ?? 0) > 0;
+        if (conferenceCut && !fallbackOutputs.has(r.output) && !v?.replyCleared && !(v as { prescribed?: boolean } | undefined)?.prescribed) {
+          const tidy = tidyTrimmedReply(r.output.reply);
+          if (isUsableReply(tidy, replyBefore)) {
+            if (tidy !== r.output.reply) {
+              traceStep("verificação", "Depois do corte, pontuação e conector órfãos arrumados");
+              r.output.reply = tidy;
+            }
+          } else {
+            const reserve = noSourceReplyMessage(args.config) || GROUNDING_FALLBACK_DEFAULT;
+            traceStep("verificação", "O que sobrou do corte não é uma resposta (vazio ou fragmento) → sai a reserva da conferência, sem transferir");
+            noteV2Fact("verification", { ...(v ?? {}), onlyFallback: true, fragmentDiscarded: true });
+            r.output = { ...r.output, reply: reserve, speech: undefined, attachments: [] };
+            fallbackOutputs.add(r.output);
+            settleFallbackPromise(r);
+          }
+        }
         // O passo final da resposta (pergunta ou "me avisa por aqui") não some
-        // por causa de um corte em outra frase (PRE2-02, PRE4-04, GER-08).
+        // por causa de um corte em outra frase (PRE2-02, PRE4-04, GER-08). Só
+        // volta depois da validação do corpo: colado antes, o fim da frase
+        // escondia o fragmento.
         const closing = closingStepOf(replyBefore);
-        const v = peekV2Fact("verification") as { unsupported?: string[]; trimmed?: string[]; onlyFallback?: boolean; replyCleared?: boolean } | undefined;
-        const flagged = [...(v?.trimmed ?? []), ...(v?.unsupported ?? [])].map((t) => t.replace(/^"|"$/g, "").replace(/\s*\(.*\)\s*$/, "").trim()).filter(Boolean);
-        const closingFlagged = closing && flagged.some((f) => closing.includes(f) || f.includes(closing));
-        if (closing && !closingFlagged && r.output.reply.trim() && !v?.onlyFallback && !v?.replyCleared && !endsWithStep(r.output.reply)) {
-          r.output.reply = `${r.output.reply.trim()} ${closing}`.trim();
-          traceStep("verificação", `A conferência tinha tirado o passo final — volta: "${closing}"`);
+        const vNow = peekV2Fact("verification") as { unsupported?: string[]; trimmed?: string[]; onlyFallback?: boolean; replyCleared?: boolean } | undefined;
+        // Rótulo '"X" (afirmação…)': o parêntese sai antes das aspas.
+        const flagged = [
+          ...conferenceFlagged,
+          ...[...(vNow?.trimmed ?? []), ...(vNow?.unsupported ?? [])].map((t) => t.replace(/\s*\([^()]*\)\s*$/, "").trim().replace(/^"+|"+$/g, "").trim()),
+        ].filter(Boolean);
+        const foldStep = (t: string) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{N}$%]+/gu, " ").trim();
+        const closingFold = closing ? foldStep(closing) : "";
+        const closingFlagged = !!closing && flagged.some((f) => {
+          const ff = foldStep(f);
+          return !!ff && (closingFold.includes(ff) || ff.includes(closingFold));
+        });
+        const closingCovered = !!closing && closingFold.length > 0 && foldStep(r.output.reply).includes(closingFold);
+        if (closing && !closingFlagged && !closingCovered && r.output.reply.trim() && !vNow?.onlyFallback && !vNow?.replyCleared && !endsWithStep(r.output.reply)) {
+          // Depois da recolagem, repetição e fragmento são checados de novo.
+          let joined = `${r.output.reply.trim()} ${closing}`.trim();
+          if (conferenceCut) joined = tidyTrimmedReply(joined);
+          if (isUsableReply(joined, replyBefore)) {
+            r.output.reply = joined;
+            traceStep("verificação", `A conferência tinha tirado o passo final — volta: "${closing}"`);
+          }
         }
       }
       // "Por que respondeu isso?" descrevia a resposta do modelo antes da

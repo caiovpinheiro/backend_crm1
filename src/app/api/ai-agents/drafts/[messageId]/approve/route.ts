@@ -1,3 +1,4 @@
+import { recordNoOrgChannel } from "@/lib/outbound-no-channel";
 import { NextResponse } from "next/server";
 
 import { withOrgContext } from "@/lib/auth-helpers";
@@ -89,8 +90,12 @@ export async function POST(
       const metaClient = metaClientFromConfig(channelConfig);
 
       if (!metaClient.configured) {
+        await recordNoOrgChannel({
+          source: "ai_draft_approve",
+          entityId: draft.conversation.id,
+        });
         return NextResponse.json(
-          { message: "Canal WhatsApp da conversa sem credenciais Meta." },
+          { message: "Canal WhatsApp da conversa sem credenciais Meta.", code: "no_org_channel" },
           { status: 500 },
         );
       }

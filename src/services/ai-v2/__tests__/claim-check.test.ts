@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/services/ai/provider", () => ({ generateWithTools: vi.fn() }));
 
-import { buildClaimCheckInput, claimBackedByProductCard, claimEchoesClient, claimFoundInSources, claimParaphrasesClient, notAFactClaim, parseClaimCheck, worthClaimCheck } from "../claim-check";
+import { buildClaimCheckInput, claimBackedByAllowedDomain, claimBackedByProductCard, claimEchoesClient, claimFoundInSources, claimParaphrasesClient, notAFactClaim, parseClaimCheck, worthClaimCheck } from "../claim-check";
 
 // Vocabulário da Cruzeiro, passado por parâmetro (o motor não tem termo de ramo).
 const VERIFIABLE = ["ead", "semipresencia*", "semestre*", "reconhecid*", "mec", "certificad*", "diploma", "bolsa*", "emprego*", "salario*"];
@@ -211,5 +211,81 @@ describe("frase mista: fica marcada só a oração sem fonte", () => {
     expect(out.unsupported).toEqual(["Seu cadastro já foi aprovado"]);
     const system = String((generateWithTools as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0].system ?? "");
     expect(system).toContain("liste só a parte sem fonte");
+  });
+});
+
+describe("claimFoundInSources: URL inteira colada a marcação", () => {
+  const url = "https://portal.exemplo.test/area-do-aluno/financeiro/login";
+  const src = [`Para pagar a fatura, acesse ${url} e entre com seu acesso.`];
+  const lead = "Para pagar a fatura, acesse";
+  it.each([
+    ["negrito", `*${url}*.`],
+    ["itálico", `_${url}_.`],
+    ["tachado", `~${url}~.`],
+    ["código", `\`${url}\`.`],
+    ["colchete", `[${url}].`],
+  ])("URL inteira em %s vale", (_n, wrapped) => {
+    expect(claimFoundInSources(`${lead} ${wrapped}`, src)).toBe(true);
+  });
+  it("prefixo de URL em negrito continua barrado", () => {
+    const s = ["Acesse https://portal.exemplo.test/area-do-aluno/financeiro/login para pagar."];
+    expect(claimFoundInSources("Acesse *https://portal.exemplo.test/area*", s)).toBe(false);
+    expect(claimFoundInSources("Acesse *https://portal.exemplo.test/area-do-aluno*.", s)).toBe(false);
+  });
+});
+
+describe("claimBackedByAllowedDomain: URL colada a marcação", () => {
+  const dom = ["portal.exemplo.test"];
+  const full = "https://portal.exemplo.test/area-do-aluno/financeiro/login";
+  const src = [`Para pagar a fatura, acesse ${full} e entre.`];
+  const root = "https://portal.exemplo.test";
+  it.each([
+    ["negrito", `*${root}*`],
+    ["negrito com ponto", `*${root}*.`],
+    ["itálico", `_${root}_`],
+    ["código", `\`${root}\``],
+    ["negrito com frase", `Para pagar a fatura, acesse *${root}*.`],
+    ["caminho completo em negrito", `*${full}*`],
+  ])("raiz/caminho liberado em %s vale", (_n, claim) => {
+    expect(claimBackedByAllowedDomain(claim, dom, src)).toBe(true);
+  });
+  it("caminho inventado em negrito não vale", () => {
+    expect(claimBackedByAllowedDomain(`*${root}/inventado*`, dom, src)).toBe(false);
+  });
+  it("subdomínio fora das fontes não vale, com ou sem marcação", () => {
+    expect(claimBackedByAllowedDomain("*https://sub.portal.exemplo.test*", dom, src)).toBe(false);
+    expect(claimBackedByAllowedDomain("https://sub.portal.exemplo.test", dom, src)).toBe(false);
+  });
+});
+
+describe("conferência: cortesia e adiamento não viram afirmação sem fonte", () => {
+  it.each([
+    "Claro",
+    "vale olhar com calma",
+    "Claro, vale conferir se a empresa paga!",
+    "Sem pressa, fica à vontade.",
+  ])("notAFactClaim aceita %s", (c) => {
+    expect(notAFactClaim(c)).toBe(true);
+  });
+
+  it("afirmação de fato sem fonte continua marcada", () => {
+    expect(notAFactClaim("O curso tem desconto de 20% para quem paga à vista")).toBe(false);
+    expect(notAFactClaim("A matrícula é gratuita")).toBe(false);
+    expect(notAFactClaim("Vale a pena: a taxa é de R$ 30")).toBe(false);
+    expect(notAFactClaim("Vale conferir: não oferecemos esse plano")).toBe(false);
+    expect(notAFactClaim("Claro, o prazo de entrega é de 5 dias")).toBe(false);
+  });
+
+  it("checkClaimsWithModel: despedida marcada pelo modelo é descartada; fato sem fonte permanece", async () => {
+    const { generateWithTools } = await import("@/services/ai/provider");
+    const { checkClaimsWithModel } = await import("../claim-check");
+    const mock = generateWithTools as ReturnType<typeof vi.fn>;
+    const reply = "Claro, vale olhar com calma. A matrícula tem 30% de desconto até sexta.";
+    mock.mockResolvedValue({ text: '{"unsupported": ["Claro", "vale olhar com calma", "A matrícula tem 30% de desconto até sexta"]}', inputTokens: 1, outputTokens: 1 });
+    const out = await checkClaimsWithModel({ model: "m", apiKey: "k", reply, sources: ["Matrícula: R$ 100"], clientTexts: ["ok, vou verificar com calma"] });
+    expect(out.unsupported).toEqual(["A matrícula tem 30% de desconto até sexta"]);
+    mock.mockResolvedValue({ text: '{"unsupported": ["Claro", "vale olhar com calma"]}', inputTokens: 1, outputTokens: 1 });
+    const only = await checkClaimsWithModel({ model: "m", apiKey: "k", reply: "Claro, vale olhar com calma.", sources: [], clientTexts: ["ok, vou verificar com calma"] });
+    expect(only.unsupported).toEqual([]);
   });
 });

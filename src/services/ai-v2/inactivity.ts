@@ -7,11 +7,13 @@
  * Nenhum domínio de cliente.
  */
 
+import { firstNameOf, greetingFirstNameOnly, isPlaceholderContactName } from "@/lib/ai-v2/contact-privacy";
 import { prismaBase } from "@/lib/prisma-base";
 import { normalizeV2Config } from "@/lib/ai-v2/config";
 import { buildVariableMap, defaultFormatter, renderMessage } from "@/lib/ai-v2/message-render";
 import type { V2AgentConfig, V2FollowUpStep, V2InactivityConfig, V2Theme } from "@/lib/ai-v2/types";
 import { getLogger } from "@/lib/logger";
+import { isOptOut } from "./agenda";
 import { asksClient, classifyReply, replyEndingPhrases, withoutReplyEndings } from "./reply-ending";
 
 const log = getLogger("ai-v2.inactivity");
@@ -178,6 +180,8 @@ export function acceptableGeneratedFollowUp(text: string | null | undefined): st
   const t = (text ?? "").trim().replace(/^["“]|["”]$/g, "").trim();
   if (!t || t.length > 280) return null;
   if (/\d|https?:\/\/|www\./i.test(t)) return null;
+  // "@" = e-mail do histórico (privacidade): cai no texto fixo, que usa só o primeiro nome.
+  if (t.includes("@")) return null;
   return t;
 }
 
@@ -202,7 +206,9 @@ type IdleRow = {
   last_out_content: string | null;
   last_out_at: Date;
   last_inbound_at: Date | null;
-  idle_follow_up?: { anchorAt?: string; sent?: number; lastAt?: string; kind?: V2IdleKind; text?: string } | null;
+  /** Texto da última mensagem do cliente (não privada): pedido para parar não recebe lembrete. */
+  last_in_content?: string | null;
+  idle_follow_up?: { anchorAt?: string; sent?: number; lastAt?: string; kind?: V2IdleKind; text?: string; claim?: IdleClaim } | null;
   /**
    * Primeira mensagem do agente depois da última do cliente. Se o agente está
    * falando sozinho há mais que o prazo do primeiro lembrete, a última
@@ -217,6 +223,32 @@ type IdleRow = {
   /** Agenda do v2: a última mensagem saiu da agenda (pelo id gravado). */
   last_out_is_agenda?: boolean;
 };
+
+/**
+ * Reserva da conversa gravada ANTES de enviar (incidente 10/12): quem não
+ * consegue gravá-la não envia. Fica dentro de `idleFollowUp`, sem mexer nos
+ * campos que `idleProgress` lê; `saveProgress` a apaga quando o envio dá certo.
+ */
+type IdleClaim = {
+  at: string;
+  token: string;
+  step: string;
+  /** Quantas vezes esta etapa foi reservada (1 = envio original; 2 = a única nova tentativa). */
+  attempts?: number;
+  /** O texto desta etapa já saiu: a nova tentativa só conclui (encerra/transfere), sem reenviar. */
+  textSent?: boolean;
+};
+
+/** Envio original + no máximo uma nova tentativa. */
+const MAX_SEND_ATTEMPTS = 2;
+
+/** Reserva sem desfecho (envio falhou ou ainda em andamento): só reabre depois disto. */
+const CLAIM_RETRY_MS = 5 * MINUTE;
+// Sem estado no banco não há contador de tentativas: a reserva dura o dia todo (sem nova tentativa).
+const NO_STATE_CLAIM_TTL_SEC = 24 * 60 * 60;
+
+/** Conversas com envio em andamento neste processo (cobre conversa sem estado gravado). */
+const inFlightConversations = new Set<string>();
 
 const db = prismaBase as unknown as {
   $queryRawUnsafe: <T = unknown>(q: string, ...v: unknown[]) => Promise<T>;
@@ -250,6 +282,10 @@ async function listIdleV2(now: Date, withAgenda = false): Promise<IdleRow[]> {
             )) AS deal_id,
             last_out."content" AS last_out_content, last_out."createdAt" AS last_out_at,
             c."lastInboundAt" AS last_inbound_at,
+            (SELECT m3."content" FROM "messages" m3
+              WHERE m3."conversationId" = c."id" AND m3."direction" = 'in'
+                AND COALESCE(m3."isPrivate", false) = false
+              ORDER BY m3."createdAt" DESC LIMIT 1) AS last_in_content,
             (SELECT MIN(m2."createdAt") FROM "messages" m2
               WHERE m2."conversationId" = c."id" AND m2."direction" = 'out'
                 AND COALESCE(m2."isPrivate", false) = false AND m2."messageType" <> 'note'
@@ -463,7 +499,7 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
   const { logV2Turn } = await import("./log");
   const { runWithV2Trace, traceStep } = await import("./trace");
   const { getV2ThemeById } = await import("./themes");
-  const { checkProactiveSend, isProactiveSendHeldError, noteProactiveHoldExpired, readProactiveHoldMaxMs, withProactiveSendScope } =
+  const { checkProactiveSend, isProactiveSendHeldError, noteProactiveHoldExpired, readProactiveHoldLimitMs, withProactiveSendScope } =
     await import("@/lib/proactive-send-guard");
 
   for (const row of rows) {
@@ -483,16 +519,28 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
       && (row.agenda_open === true || row.last_out_is_agenda === true || (await followUpSequenceCovers(config, row.deal_id)));
     const inactivity = agendaHold && baseInactivity ? { ...baseInactivity, followUps: [], nudgeAfter: 0 } : baseInactivity;
     const idleConfig: V2AgentConfig = inactivity === config.inactivity ? config : { ...config, inactivity };
+    // Cliente pediu para parar ("não quero mais", "para de mandar"): não manda
+    // lembrete nem mensagem de encerramento (seria insistir depois do pedido).
+    // Segue o mesmo caminho da pergunta pós-encerramento: no prazo de
+    // encerramento, fecha em silêncio — assim a conversa não fica aberta e
+    // repetida a cada passada (o LIMIT da listagem ordena pelas mais antigas).
+    const optedOut = isOptOut(row.last_in_content, config.autoSend?.optOutTerms);
     // Pergunta pós-encerramento sem resposta: o atendimento anterior já foi
     // encerrado (com despedida); no prazo de encerramento, só fecha o ticket
     // novo — sem lembrete, sem mensagem, sem mexer no negócio.
-    if (row.post_close_asked) {
+    if (row.post_close_asked || optedOut) {
+      if (optedOut) log.debug({ conv: row.conversation_id }, "[ai-v2 inatividade] cliente pediu para parar: sem lembrete nem mensagem de encerramento");
       const closeAfter = inactivity?.closeAfter ?? 0;
       if (!closeAfter || now.getTime() - new Date(row.last_out_at).getTime() < closeAfter * MINUTE) continue;
       try {
         await withSystemContext(row.organization_id, () =>
           runWithV2Trace(async () => {
-            traceStep("inatividade", `Pergunta pós-encerramento sem resposta há ${closeAfter} min → fecha o ticket sem mensagem`);
+            traceStep(
+              "inatividade",
+              optedOut
+                ? `Cliente pediu para parar; sem resposta há ${closeAfter} min → fecha sem lembrete nem mensagem`
+                : `Pergunta pós-encerramento sem resposta há ${closeAfter} min → fecha o ticket sem mensagem`,
+            );
             await closeState(
               row.organization_id, row.conversation_id, row.agent_config_id, row.deal_id ?? undefined, config, undefined,
               "inactivity", row.contact_id, {}, getV2ThemeById(config, row.theme_id ?? undefined),
@@ -522,7 +570,10 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
       }
       continue;
     }
-    const vars = buildVariableMap(config.variables, null, null, { id: row.contact_id, name: row.contact_name ?? "" });
+    // Rótulo de cadastro da org não é pessoa; primeiro nome pela regra da saudação.
+    const idleName = isPlaceholderContactName(row.contact_name, config.privacy?.contactPlaceholderNames ?? []) ? "" : (row.contact_name ?? "");
+    const idleFirst = greetingFirstNameOnly(config) ? firstNameOf(idleName) : (idleName.trim().split(/\s+/)[0] ?? "");
+    const vars = buildVariableMap(config.variables, null, null, { id: row.contact_id, name: idleName, firstName: idleFirst }, undefined, undefined, config.privacy);
     const progress = idleProgress(row, idleConfig);
     const decision = decideV2Idle({
       inactivity,
@@ -543,7 +594,7 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
     if (decision.action === "followup") {
       const step = followUpSteps(inactivity)[decision.index];
       const dueAt = progress.anchorAt.getTime() + (step?.after ?? 0) * MINUTE;
-      if (now.getTime() - dueAt > (await readProactiveHoldMaxMs(row.organization_id))) {
+      if (now.getTime() - dueAt > (await readProactiveHoldLimitMs(row.organization_id))) {
         const key = `${row.conversation_id}:${progress.anchorAt.toISOString()}:${decision.index}`;
         if (!expiredIdleNoted.has(key)) {
           expiredIdleNoted.add(key);
@@ -552,6 +603,27 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
         }
         continue;
       }
+    }
+    // Reserva sem desfecho recente (envio em andamento em outra passada, ou que
+    // falhou): não repete em rajada; no máximo UMA nova tentativa, depois de
+    // 5 min. O envio pode ter lançado erro depois de entregue, então o limite
+    // vale mesmo sem saber se saiu; o texto já enviado (textSent) não se repete.
+    // O teto e a espera valem POR ETAPA: lembrete que falhou não bloqueia o
+    // encerramento/transferência (outra etapa) no prazo dele.
+    const stepKey = decision.action === "followup" ? `followup:${decision.index}` : decision.action;
+    const pendingClaim = row.idle_follow_up?.claim;
+    const sameStepClaim = pendingClaim?.step === stepKey ? pendingClaim : undefined;
+    if (sameStepClaim?.at && Date.now() - new Date(sameStepClaim.at).getTime() < CLAIM_RETRY_MS) continue;
+    if (sameStepClaim && (sameStepClaim.attempts ?? 1) >= MAX_SEND_ATTEMPTS) continue;
+    // Uma conversa por vez neste processo e reserva atômica no banco ANTES de
+    // enviar: só quem ganhou envia (lembrete, transferência e encerramento).
+    if (inFlightConversations.has(row.conversation_id)) continue;
+    inFlightConversations.add(row.conversation_id);
+    const reservation = await reserveIdleSend(row, stepKey, now)
+      .catch(() => ({ ok: false, prev: null as unknown, claimed: null as unknown, textSent: false }));
+    if (!reservation.ok) {
+      inFlightConversations.delete(row.conversation_id);
+      continue;
     }
     try {
       await withSystemContext(row.organization_id, () =>
@@ -592,8 +664,8 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
           } else if (theme?.idle?.onTimeout === "handoff") {
             // Fim do prazo neste assunto: transfere para o destino dele (ou o
             // padrão do agente), com a mensagem configurada, tabulação e resumo.
-            const [{ applyV2Tabulation }, { writeV2Summary }, { simpleHandoff }, { handoffRoutingOptions }, { upsertV2ConversationState }, { outsideHoursNote }] = await Promise.all([
-              import("./tabulation"), import("./summary"), import("./handoff"), import("./handoff-options"), import("./state"), import("./rules"),
+            const [{ applyV2Tabulation }, { writeV2Summary }, { simpleHandoff }, { handoffRoutingOptions }, { upsertV2ConversationState }, { outsideHoursNote }, { handoffTurnRecord, handoffSlaMinutes, HANDOFF_FAILED }] = await Promise.all([
+              import("./tabulation"), import("./summary"), import("./handoff"), import("./handoff-options"), import("./state"), import("./rules"), import("./handoff-outcome"),
             ]);
             const destination = theme.handoffDestination?.type ? theme.handoffDestination : config.handoff.defaultDestination;
             traceStep("inatividade", `Cliente sem responder há ${inactivity?.closeAfter} min no assunto "${theme.name}" → transfere (${destination.type}${destination.id ? ` ${destination.id}` : ""})`);
@@ -604,7 +676,10 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
               if (note && !text.includes(note)) text = `${text.trim()}\n\n${note}`;
             }
             const canText = !!row.last_inbound_at && now.getTime() - new Date(row.last_inbound_at).getTime() < WINDOW_24H;
-            if (text && canText && (await send(text)).sent) reply = text;
+            if (text && canText && !reservation.textSent && (await send(text)).sent) {
+              reply = text;
+              await markTextSent(row, reservation);
+            }
             const tabulation = await applyV2Tabulation({
               config, theme, moment: "transfer", organizationId: row.organization_id,
               conversationId: row.conversation_id, contactId: row.contact_id, agentId: row.agent_config_id,
@@ -614,13 +689,16 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
               organizationId: row.organization_id, conversationId: row.conversation_id, contactId: row.contact_id,
               agentId: row.agent_config_id, config, moment: "transfer", reason: "inactivity", tabulation,
             });
-            await simpleHandoff({
+            const outcome = await simpleHandoff({
               conversationId: row.conversation_id, contactId: row.contact_id, dealId: row.deal_id ?? undefined,
               destination, ...handoffRoutingOptions(config, destination), moveToStageId: config.handoff?.moveToStageId,
             });
+            const rec = handoffTurnRecord(outcome);
+            const slaMinutes = handoffSlaMinutes(config, destination, outcome);
             await upsertV2ConversationState({
               organizationId: row.organization_id, conversationId: row.conversation_id, agentId: row.agent_config_id,
-              owner: "pessoa", ...(row.theme_id ? { themeId: row.theme_id } : {}),
+              owner: rec.owner, ...(row.theme_id ? { themeId: row.theme_id } : {}),
+              ...(slaMinutes ? { handoffSla: { minutes: slaMinutes } } : {}),
             });
             transferred++;
             await logV2Turn({
@@ -631,13 +709,14 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
               crmContext: { contact: null, deals: [], selectedDeal: null, fields: { contact: [], deal: [] } },
               prompt: "inactivity",
               ...(reply ? { reply } : {}),
-              executedActions: [{ action: { type: "handoff", destination }, ok: true }],
+              executedActions: [rec.ok ? { action: { type: "handoff", destination }, ok: true } : { action: { type: "handoff", destination }, ok: false, error: HANDOFF_FAILED }],
               discardedActions: [],
-              handoff: true,
+              handoff: rec.handoff,
+              ...(rec.error ? { error: rec.error } : {}),
               latencyMs: 0,
               inputTokens: 0,
               outputTokens: 0,
-              owner: "pessoa",
+              owner: rec.owner,
               stage: "active",
             });
             return;
@@ -645,7 +724,10 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
             traceStep("inatividade", `Cliente sem responder há ${inactivity?.closeAfter} min → encerramento${agendaHold ? " sem mensagem (envio automático agendado ou régua de follow-up da etapa)" : ""}`);
             const closeText = !agendaHold && inactivity?.closeMessage?.trim() ? renderMessage(inactivity.closeMessage, vars, defaultFormatter()) : "";
             const canText = !!row.last_inbound_at && now.getTime() - new Date(row.last_inbound_at).getTime() < WINDOW_24H;
-            if (closeText && canText && (await send(closeText)).sent) reply = closeText;
+            if (closeText && canText && !reservation.textSent && (await send(closeText)).sent) {
+              reply = closeText;
+              await markTextSent(row, reservation);
+            }
             lostMove = agendaHold ? null : await loseIdleDeal(config, row.deal_id, row.contact_id);
             if (lostMove) {
               traceStep("inatividade", `Negócio movido para perdido${lostMove.lostReason ? ` · motivo ${lostMove.lostReason}` : ""}`);
@@ -681,15 +763,107 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
       );
     } catch (err) {
       // Acionado durante o envio: nada sai; a próxima passada relê a chave.
-      if (isProactiveSendHeldError(err)) continue;
+      if (isProactiveSendHeldError(err)) {
+        await releaseIdleReservation(row, reservation);
+        continue;
+      }
       log.warn(
         { conv: row.conversation_id, err: err instanceof Error ? err.message : err },
         "[ai-v2 inatividade] falhou",
       );
+    } finally {
+      inFlightConversations.delete(row.conversation_id);
     }
   }
   if (nudged + closed + transferred > 0) log.info({ lembretes: nudged, encerradas: closed, transferidas: transferred }, "[ai-v2 inatividade] resumo");
   return { nudged, closed };
+}
+
+/**
+ * Reserva atômica (compare-and-set): grava a reserva só se `idleFollowUp`
+ * ainda é o que a passada leu. Retorna true só para quem ganhou (1 linha).
+ * Conversa sem estado gravado reserva no cache compartilhado (SET NX) por
+ * conversa + última mensagem de saída + etapa.
+ */
+type IdleReservation = { ok: boolean; prev: unknown; claimed: unknown; textSent: boolean };
+
+async function reserveIdleSend(row: IdleRow, step: string, now: Date): Promise<IdleReservation> {
+  const prev = row.idle_follow_up ?? null;
+  if (!row.has_state) {
+    // Sem estado gravado não há onde reservar no banco: reserva por conversa e
+    // pela última mensagem de saída no cache compartilhado (SET NX), valendo
+    // entre processos/réplicas. Sem Redis cai na memória do processo.
+    const { tryClaim } = await import("@/lib/cache");
+    const key = `ai-v2:idle-send:${row.conversation_id}:${new Date(row.last_out_at).toISOString()}:${step}`;
+    return { ok: await tryClaim(key, NO_STATE_CLAIM_TTL_SEC, "1"), prev, claimed: null, textSent: false };
+  }
+  if (!db.$executeRawUnsafe) return { ok: false, prev, claimed: null, textSent: false };
+  const old = (prev as { claim?: IdleClaim } | null)?.claim;
+  const sameStep = old?.step === step;
+  const attempts = (sameStep ? (old?.attempts ?? 1) : 0) + 1;
+  if (attempts > MAX_SEND_ATTEMPTS) return { ok: false, prev, claimed: null, textSent: false };
+  const textSent = sameStep && old?.textSent === true;
+  const claimed = {
+    ...(prev ?? {}),
+    claim: { at: new Date().toISOString(), token: `${now.getTime()}-${Math.random().toString(36).slice(2)}`, step, attempts, ...(textSent ? { textSent } : {}) },
+  };
+  try {
+    // raw-sql-revisado: UPDATE por conversationId (id único da conversa, vem do retrato da própria passada) só em counters.idleFollowUp; params ligados.
+    const n = await db.$executeRawUnsafe(
+      `UPDATE "ai_simple_conversation_states"
+          SET "counters" = jsonb_set(COALESCE("counters", '{}'::jsonb), '{idleFollowUp}', $3::jsonb, true)
+        WHERE "conversationId" = $1
+          AND NULLIF("counters"->'idleFollowUp', 'null'::jsonb) IS NOT DISTINCT FROM $2::jsonb`,
+      row.conversation_id,
+      prev === null ? null : JSON.stringify(prev),
+      JSON.stringify(claimed),
+    );
+    return { ok: n === 1, prev, claimed, textSent };
+  } catch (err) {
+    log.warn({ conv: row.conversation_id, err: err instanceof Error ? err.message : err }, "[ai-v2 inatividade] não reservou");
+    return { ok: false, prev, claimed, textSent: false };
+  }
+}
+
+/** Marca na reserva (só se ainda for esta) que o texto da etapa já saiu. */
+async function markTextSent(row: IdleRow, r: IdleReservation): Promise<void> {
+  const cur = r.claimed as { claim?: IdleClaim } | null;
+  if (!row.has_state || !db.$executeRawUnsafe || !cur?.claim) return;
+  const next = { ...cur, claim: { ...cur.claim, textSent: true } };
+  try {
+    // raw-sql-revisado: marca textSent em counters.idleFollowUp por conversationId (id único da conversa), só se a reserva ainda for esta; params ligados.
+    const n = await db.$executeRawUnsafe(
+      `UPDATE "ai_simple_conversation_states"
+          SET "counters" = jsonb_set(COALESCE("counters", '{}'::jsonb), '{idleFollowUp}', $3::jsonb, true)
+        WHERE "conversationId" = $1
+          AND NULLIF("counters"->'idleFollowUp', 'null'::jsonb) IS NOT DISTINCT FROM $2::jsonb`,
+      row.conversation_id,
+      JSON.stringify(cur),
+      JSON.stringify(next),
+    );
+    if (n === 1) r.claimed = next;
+  } catch (err) {
+    log.warn({ conv: row.conversation_id, err: err instanceof Error ? err.message : err }, "[ai-v2 inatividade] não marcou o texto enviado");
+  }
+}
+
+/** Devolve a conversa ao estado lido, só se a reserva ainda for esta (envio retido pelo kill switch). */
+async function releaseIdleReservation(row: IdleRow, r: IdleReservation): Promise<void> {
+  if (!row.has_state || !db.$executeRawUnsafe || !r.claimed) return;
+  try {
+    // raw-sql-revisado: devolve counters.idleFollowUp por conversationId (id único da conversa), só se a reserva ainda for esta; params ligados.
+    await db.$executeRawUnsafe(
+      `UPDATE "ai_simple_conversation_states"
+          SET "counters" = CASE WHEN $3::jsonb IS NULL THEN COALESCE("counters", '{}'::jsonb) - 'idleFollowUp'
+                                ELSE jsonb_set(COALESCE("counters", '{}'::jsonb), '{idleFollowUp}', $3::jsonb, true) END
+        WHERE "conversationId" = $1 AND NULLIF("counters"->'idleFollowUp', 'null'::jsonb) IS NOT DISTINCT FROM $2::jsonb`,
+      row.conversation_id,
+      JSON.stringify(r.claimed),
+      r.prev === null ? null : JSON.stringify(r.prev),
+    );
+  } catch (err) {
+    log.warn({ conv: row.conversation_id, err: err instanceof Error ? err.message : err }, "[ai-v2 inatividade] não devolveu a reserva");
+  }
 }
 
 /**
