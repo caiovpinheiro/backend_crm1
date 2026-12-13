@@ -61,7 +61,9 @@ export function channelsSpec(user: StartupCacheUser): CachedResponseSpec | null 
   const orgId = orgOf(user);
   if (!orgId) return null;
   return {
-    name: "channels",
+    // `_v2` (Etapa 1.1): a resposta deixou de trazer `twoStepPin`. Chave
+    // nova = o que ficou em cache antes do deploy nunca mais é servido.
+    name: "channels_v2",
     orgId,
     families: [RESPONSE_FAMILIES.channels],
     load: async () => ({ channels: await getChannels() }),

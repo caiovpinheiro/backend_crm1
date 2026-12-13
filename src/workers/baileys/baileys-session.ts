@@ -520,12 +520,42 @@ export class BaileysSession {
         "CONNECTED",
       );
       log.info({ channelId: this.channelId, phone: maskPhone(phone) }, "[baileys] conectado");
+      void this.warnIfNumberLinkedElsewhere(phone);
       const { enqueueBaileysControl } = await import("@/lib/queue");
       void enqueueBaileysControl({ channelId: this.channelId, action: "sync-groups" });
     }
 
     if (connection === "close") {
       await this.handleClose(lastDisconnect?.error);
+    }
+  }
+
+  /**
+   * Etapa 1.1: o mesmo número conectado por QR em outra org é só registrado
+   * (não bloqueia). No Baileys o número não roteia nada entre orgs: cada
+   * sessão é a sua conexão e parear exige o celular em mãos. Bloquear
+   * quebraria operações legítimas (mesmo aparelho em duas orgs).
+   */
+  private async warnIfNumberLinkedElsewhere(phone: string | null): Promise<void> {
+    if (!phone || !this.organizationId) return;
+    try {
+      const other = await prismaBase.channel.findFirst({
+        where: {
+          provider: "BAILEYS_MD",
+          phoneNumber: phone,
+          organizationId: { not: this.organizationId },
+          status: "CONNECTED",
+        },
+        select: { id: true, organizationId: true },
+      });
+      if (other) {
+        log.warn(
+          { channelId: this.channelId, otherChannelId: other.id, phone: maskPhone(phone) },
+          "[baileys] número conectado também em canal de outra org",
+        );
+      }
+    } catch {
+      /* só diagnóstico */
     }
   }
 

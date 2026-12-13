@@ -11,6 +11,8 @@ import {
 } from "@/lib/queue";
 import { parseStoragePath, readStoredFile } from "@/lib/storage/local";
 import { resolveLegacyUploadPath } from "@/lib/meta-whatsapp/template-example-media";
+import { MEDIA_PROCESS_MAX_BYTES } from "@/lib/media-byte-limits";
+import { safeFetchBytes, SafeFetchError } from "@/lib/safe-fetch";
 import { logMessageFailed } from "@/services/activity-log";
 import { publishMessageStatus } from "@/lib/realtime-events";
 import { withSystemContext } from "@/lib/webhook-context";
@@ -219,9 +221,19 @@ async function processBaileysOutbound(
       }
     }
 
-    const mediaPayload = buffer
-      ? buffer
-      : { url: mediaUrl };
+    // Etapa 1.1: URL externa é baixada aqui pelo safeFetch (só IP público,
+    // redirects revalidados, teto de bytes e de tempo). Antes ia como
+    // `{ url }` para o Baileys, que baixa qualquer host (rede interna) e,
+    // sem `http`, ABRE O CAMINHO COMO ARQUIVO LOCAL do servidor.
+    if (!buffer && /^https?:\/\//i.test(mediaUrl)) {
+      buffer = await downloadOutboundMedia(mediaUrl);
+    }
+    if (!buffer) {
+      const reason = "Mídia não encontrada ou endereço não permitido.";
+      if (messageId) await markFailed(messageId, reason);
+      throw new Error(reason);
+    }
+    const mediaPayload = buffer;
 
     const ext = mediaUrl.split(".").pop()?.toLowerCase() ?? "";
     const mimeFromExt: Record<string, string> = {
@@ -408,6 +420,28 @@ async function processBaileysOutbound(
         status: "sent",
       });
     });
+  }
+}
+
+/** Baixa mídia de URL externa com as travas de SSRF; `undefined` se não der. */
+async function downloadOutboundMedia(url: string): Promise<Buffer | undefined> {
+  try {
+    const { response, buffer } = await safeFetchBytes(
+      url,
+      { cache: "no-store" },
+      { maxBytes: MEDIA_PROCESS_MAX_BYTES, timeoutMs: 20_000, maxRedirects: 3 },
+    );
+    if (!response.ok) {
+      log.warn({ status: response.status }, "[baileys-outbound] download de mídia falhou");
+      return undefined;
+    }
+    return buffer;
+  } catch (err) {
+    log.warn(
+      { code: err instanceof SafeFetchError ? err.code : undefined },
+      "[baileys-outbound] mídia recusada pelo safe-fetch",
+    );
+    return undefined;
   }
 }
 

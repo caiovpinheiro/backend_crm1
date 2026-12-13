@@ -242,6 +242,13 @@ const SCOPED_MODELS = new Set<Prisma.ModelName>([
   "TeamChatWorkItem",
   "TeamChatWorkItemEntry",
   "TeamChatWorkItemEntryRevision",
+  // Etapa 1.1: histórico e estatística da distribuição de leads listavam as
+  // atribuições de TODAS as orgs (where só por data/usuário). Todos os
+  // chamadores já rodam com org no contexto (rotas e engine).
+  "DistributionLeadsParticipant",
+  "DistributionLeadsSlot",
+  "DistributionLeadsAssignment",
+  "DistributionLeadsExecution",
 ]);
 
 type AnyArgs = Record<string, unknown>;

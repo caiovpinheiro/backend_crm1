@@ -1,6 +1,7 @@
 import { touchContactLastMessage } from "@/lib/conversation-last-message";
 import { getLogger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
+import { getOrgIdOrNull } from "@/lib/request-context";
 
 const log = getLogger("conversation-inbound");
 
@@ -39,6 +40,7 @@ export async function touchInbound(args: {
       "firstInboundAt" = COALESCE("firstInboundAt", ${args.at}),
       "lastMessageAt" = GREATEST("lastMessageAt", ${args.at})
     WHERE id = ${args.conversationId}
+      AND (${getOrgIdOrNull()}::text IS NULL OR "organizationId" = ${getOrgIdOrNull()})
   `;
   await touchContactLastMessage({
     conversationId: args.conversationId,

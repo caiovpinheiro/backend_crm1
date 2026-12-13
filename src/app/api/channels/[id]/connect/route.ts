@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+import { requireCanAny } from "@/lib/auth-helpers";
+
 import { auth } from "@/lib/auth";
 import { requireChannelScope } from "@/lib/authz/resource-policy";
 import { MetaWhatsAppClient } from "@/lib/meta-whatsapp/client";
@@ -22,6 +24,9 @@ function str(cfg: Record<string, unknown>, key: string): string | undefined {
 }
 
 export async function POST(_request: Request, context: RouteContext) {
+  // Etapa 1.1: permissão de canal (presets: Admin e Gestor mantêm o acesso).
+  const channelGate = await requireCanAny(["channel:edit", "settings:channels"]);
+  if (!channelGate.ok) return channelGate.response;
   try {
     const session = await auth();
     if (!session?.user) {

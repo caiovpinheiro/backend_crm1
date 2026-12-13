@@ -13,8 +13,8 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Classe | `src/` | Motor |
 |---|---|---|
-| org_no_texto | 287 | 114 |
-| sem_org_no_texto | 126 | 79 |
+| org_no_texto | 299 | 120 |
+| sem_org_no_texto | 114 | 73 |
 | catalogo_ou_ddl | 119 | 63 |
 
 | Via | Chamadas |
@@ -34,11 +34,11 @@ Uma consulta pode ter mais de uma fonte, então a soma passa do total. `outro` =
 
 | Fonte (heurística) | `src/` | Motor |
 |---|---|---|
-| parametro | 68 | 49 |
-| outro | 65 | 37 |
+| parametro | 60 | 45 |
+| outro | 59 | 33 |
 | constante | 27 | 17 |
-| derivado_de_consulta | 17 | 14 |
 | contexto | 14 | 11 |
+| derivado_de_consulta | 14 | 11 |
 | gerado | 9 | 9 |
 | nenhum | 3 | 0 |
 
@@ -123,8 +123,8 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/app/api/webhooks/stripe/route.ts` | 1 | 0 | 0 | 1 |  |
 | `src/lib/auth/session-activity.ts` | 1 | 1 | 0 | 0 |  |
 | `src/lib/board-invalidation.ts` | 1 | 1 | 0 | 0 |  |
-| `src/lib/conversation-inbound.ts` | 1 | 0 | 1 | 0 |  |
-| `src/lib/conversation-last-message.ts` | 3 | 0 | 3 | 0 |  |
+| `src/lib/conversation-inbound.ts` | 1 | 1 | 0 | 0 |  |
+| `src/lib/conversation-last-message.ts` | 3 | 3 | 0 | 0 |  |
 | `src/lib/deal-import-core.ts` | 2 | 2 | 0 | 0 |  |
 | `src/lib/health-check.ts` | 1 | 0 | 0 | 1 |  |
 | `src/lib/import-helpers.ts` | 2 | 2 | 0 | 0 |  |
@@ -133,7 +133,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/lib/perf/report.ts` | 1 | 0 | 0 | 1 |  |
 | `src/lib/prisma.ts` | 1 | 1 | 0 | 0 |  |
 | `src/lib/rls.ts` | 4 | 0 | 0 | 4 |  |
-| `src/lib/status-write-buffer.ts` | 2 | 0 | 2 | 0 |  |
+| `src/lib/status-write-buffer.ts` | 2 | 1 | 1 | 0 |  |
 | `src/lib/storage-object-access.ts` | 1 | 1 | 0 | 0 |  |
 | `src/scripts/activity-events-partitions.ts` | 3 | 0 | 0 | 3 |  |
 | `src/scripts/backfill-conversation-first-inbound-at.ts` | 8 | 2 | 4 | 2 |  |
@@ -146,7 +146,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai-v2/agenda-worker.ts` | 22 | 9 | 12 | 1 | sim |
 | `src/services/ai-v2/agent-task.ts` | 1 | 0 | 0 | 1 | sim |
 | `src/services/ai-v2/agents.ts` | 4 | 3 | 1 | 0 | sim |
-| `src/services/ai-v2/audit.ts` | 5 | 2 | 3 | 0 | sim |
+| `src/services/ai-v2/audit.ts` | 5 | 5 | 0 | 0 | sim |
 | `src/services/ai-v2/config-review.ts` | 14 | 8 | 4 | 2 | sim |
 | `src/services/ai-v2/decision-report.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/ai-v2/ensure-schema.ts` | 18 | 0 | 0 | 18 | sim |
@@ -162,7 +162,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai-v2/replay.ts` | 23 | 10 | 6 | 7 | sim |
 | `src/services/ai-v2/reply-quality.ts` | 18 | 8 | 7 | 3 | sim |
 | `src/services/ai-v2/rules-export-names.ts` | 1 | 1 | 0 | 0 | sim |
-| `src/services/ai-v2/sent-materials.ts` | 3 | 0 | 3 | 0 | sim |
+| `src/services/ai-v2/sent-materials.ts` | 3 | 3 | 0 | 0 | sim |
 | `src/services/ai-v2/tools.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/ai-v2/voice.ts` | 7 | 3 | 2 | 2 | sim |
 | `src/services/ai/embeddings.ts` | 1 | 1 | 0 | 0 | sim |
@@ -181,7 +181,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/dashboard.ts` | 3 | 2 | 1 | 0 |  |
 | `src/services/db-retention.ts` | 3 | 0 | 2 | 1 |  |
 | `src/services/deal-duplicates.ts` | 6 | 2 | 1 | 3 |  |
-| `src/services/deal-product-price-sync.ts` | 1 | 0 | 1 | 0 |  |
+| `src/services/deal-product-price-sync.ts` | 1 | 1 | 0 | 0 |  |
 | `src/services/deals.ts` | 12 | 10 | 1 | 1 |  |
 | `src/services/demands.ts` | 4 | 0 | 1 | 3 |  |
 | `src/services/distribution/leads/engine.ts` | 4 | 3 | 0 | 1 |  |
@@ -224,9 +224,6 @@ Motor primeiro (G1 e G2), depois o resto. A linha atual está em `raw-sql-except
 | `src/services/ai-v2/agenda-worker.ts` | `loadSnapshotData` | SELECT | `ai_simple_conversation_states` | sim | derivado_de_consulta |
 | `src/services/ai-v2/agenda-worker.ts` | `reschedule` | UPDATE | `ai_v2_scheduled_sends` | sim | parametro |
 | `src/services/ai-v2/agenda-worker.ts` | `writeAgendaMessage` | SELECT | `messages` | sim | parametro |
-| `src/services/ai-v2/audit.ts` | `getEngineAudit` | SELECT | `messages` | sim | derivado_de_consulta, outro |
-| `src/services/ai-v2/audit.ts` | `getEngineAudit` | SELECT | `conversations` | sim | derivado_de_consulta, outro, parametro |
-| `src/services/ai-v2/audit.ts` | `getEngineAudit` | SELECT | `contacts`, `conversations` | sim | derivado_de_consulta |
 | `src/services/ai-v2/inactivity.ts` | `followUpSequenceCovers` | SELECT | `deals`, `pipelines`, `stages` | sim | parametro |
 | `src/services/ai-v2/inactivity.ts` | `markTextSent` | UPDATE | `ai_simple_conversation_states` | sim | constante, derivado_de_consulta |
 | `src/services/ai-v2/inactivity.ts` | `releaseIdleReservation` | UPDATE | `ai_simple_conversation_states` | sim | constante, derivado_de_consulta, outro |
@@ -240,9 +237,6 @@ Motor primeiro (G1 e G2), depois o resto. A linha atual está em `raw-sql-except
 | `src/services/ai-v2/reply-quality.ts` | `cached` | SELECT | `ai_v2_reply_quality` | sim | parametro |
 | `src/services/ai-v2/reply-quality.ts` | `handling` | SELECT | `contacts`, `conversations` | sim | parametro |
 | `src/services/ai-v2/reply-quality.ts` | `handling` | SELECT | `messages` | sim | parametro |
-| `src/services/ai-v2/sent-materials.ts` | `lastV2ResetAt` | SELECT | `ai_simple_turn_logs` | sim | parametro |
-| `src/services/ai-v2/sent-materials.ts` | `recentlyAppliedRuleIds` | SELECT | `ai_simple_turn_logs` | sim | outro, parametro |
-| `src/services/ai-v2/sent-materials.ts` | `recentlySentMessageModels` | SELECT | `ai_simple_turn_logs` | sim | outro, parametro |
 | `src/services/ai-v2/agents.ts` | `currentDraftVersion` | SELECT | `ai_agent_configs` |  | parametro |
 | `src/services/ai-v2/config-review.ts` | `applyReviewSuggestions` | UPDATE | `ai_v2_config_reviews` |  | constante, parametro |
 | `src/services/ai-v2/config-review.ts` | `executeReview` | UPDATE | `ai_v2_config_reviews` |  | constante, contexto, parametro |
@@ -291,12 +285,7 @@ Motor primeiro (G1 e G2), depois o resto. A linha atual está em `raw-sql-except
 | `src/services/ai-v2/reply-quality.ts` | `startQualityRun` | UPDATE | `ai_v2_quality_runs` |  | gerado, outro |
 | `src/services/ai-v2/voice.ts` | `tryGetAgentVoiceKey` | SELECT | `ai_agent_configs` |  | parametro |
 | `src/services/ai-v2/voice.ts` | `voiceCharsSince` | SELECT | `ai_simple_voice_usage` |  | parametro |
-| `src/lib/conversation-inbound.ts` | `touchInbound` | UPDATE | `conversations` | sim | parametro |
-| `src/lib/conversation-last-message.ts` | `carryContactLastMessage` | UPDATE | `contacts` | sim | parametro |
-| `src/lib/conversation-last-message.ts` | `run` | UPDATE | `contacts`, `conversations` | sim | parametro |
-| `src/lib/conversation-last-message.ts` | `touchConversationLastMessageAt` | UPDATE | `conversations` | sim | parametro |
 | `src/lib/mcp/tools-tracking.ts` | `grouped` | SELECT | `contacts`, `deals`, `pipelines`, `stages` | sim | outro, parametro |
-| `src/lib/status-write-buffer.ts` | `flushMessages` | UPDATE | `messages` | sim | outro |
 | `src/scripts/backfill-conversation-first-inbound-at.ts` | `main` | UPDATE | `conversations`, `messages` | sim | outro |
 | `src/scripts/backfill-conversation-first-inbound-at.ts` | `main` | SELECT | `conversations`, `messages` | sim | constante, outro |
 | `src/scripts/backfill-conversation-first-inbound-at.ts` | `main` | SELECT | `messages` | sim | outro |
@@ -308,7 +297,6 @@ Motor primeiro (G1 e G2), depois o resto. A linha atual está em `raw-sql-except
 | `src/services/conversations.ts` | `tryComputeHistTabCountsOneSql` | SELECT | `conversations` | sim | outro |
 | `src/services/coverage/shadow/shadow-sql.ts` | `loadPendingInbound` | SELECT | `messages` | sim | constante, parametro |
 | `src/services/dashboard.ts` | `getDashboard` | SELECT | `deals`, `stages` | sim | outro |
-| `src/services/deal-product-price-sync.ts` | `recalcDealValues` | UPDATE | `deal_products`, `deals` | sim | outro |
 | `src/services/deals.ts` | `moveDeal` | SELECT | `deals` | sim | parametro |
 | `src/app/api/monitor/agents/route.ts` | `GET` | SELECT | `agent_statuses`, `users` |  | — |
 | `src/app/api/products/route.ts` | `searchProductIds` | SELECT | `products` |  | outro |

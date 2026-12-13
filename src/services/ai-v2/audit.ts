@@ -273,25 +273,25 @@ export async function getEngineAudit(args: { organizationId: string; agentId: st
     ),
     db.$queryRawUnsafe<AuditConversation[]>(
       `SELECT c."id", c."number", c."contactId", ct."name" AS "contactName", c."channelId", c."createdAt", c."closedAt", c."hasHumanReply"
-         FROM "conversations" c LEFT JOIN "contacts" ct ON ct."id" = c."contactId"
-        WHERE c."id" = ANY($1::text[])`,
-      convIds,
+         FROM "conversations" c LEFT JOIN "contacts" ct ON ct."id" = c."contactId" AND ct."organizationId" = c."organizationId"
+        WHERE c."organizationId"=$2 AND c."id" = ANY($1::text[])`,
+      convIds, args.organizationId,
     ),
     db.$queryRawUnsafe<AuditMessage[]>(
       `SELECT m."id", m."conversationId", m."direction", m."authorType"::text AS "authorType", m."senderName", m."messageType", left(m."content", 300) AS "content",
               m."channelId", m."aiAgentUserId", m."isPrivate", m."createdAt"
          FROM "messages" m
-        WHERE m."conversationId" = ANY($1::text[]) AND m."createdAt" >= $2 AND m."createdAt" < $3
+        WHERE m."organizationId"=$4 AND m."conversationId" = ANY($1::text[]) AND m."createdAt" >= $2 AND m."createdAt" < $3
         ORDER BY m."createdAt" ASC LIMIT ${MAX_TURNS * 4}`,
-      convIds, new Date(args.from.getTime() - 60 * 60_000), new Date(args.to.getTime() + 60 * 60_000),
+      convIds, new Date(args.from.getTime() - 60 * 60_000), new Date(args.to.getTime() + 60 * 60_000), args.organizationId,
     ),
   ]);
   const contactIds = [...new Set(conversations.map((c) => c.contactId).filter((x): x is string => !!x))];
   const priorHuman = contactIds.length === 0 ? [] : await db.$queryRawUnsafe<AuditPriorHuman[]>(
     `SELECT c."contactId", c."closedAt", c."id" AS "conversationId"
        FROM "conversations" c
-      WHERE c."contactId" = ANY($1::text[]) AND c."status" = 'RESOLVED' AND c."hasHumanReply" = true AND c."closedAt" >= $2 AND c."closedAt" < $3`,
-    contactIds, new Date(args.from.getTime() - 2 * 60 * 60_000), args.to,
+      WHERE c."organizationId"=$4 AND c."contactId" = ANY($1::text[]) AND c."status" = 'RESOLVED' AND c."hasHumanReply" = true AND c."closedAt" >= $2 AND c."closedAt" < $3`,
+    contactIds, new Date(args.from.getTime() - 2 * 60 * 60_000), args.to, args.organizationId,
   );
   const summary = auditFromData({ agentId: args.agentId, turns: own, allTurns, messages, conversations, priorHuman });
   return { ...summary, items: summary.items.slice(0, 300), from: args.from, to: args.to, turns: own.length, truncated };

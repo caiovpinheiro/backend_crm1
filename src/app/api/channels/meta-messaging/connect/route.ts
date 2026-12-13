@@ -11,7 +11,9 @@
  */
 import { NextResponse } from "next/server";
 
-import { withOrgContext } from "@/lib/auth-helpers";
+import { ChannelIdentityConflictError } from "@/services/channels";
+
+import { withOrgContext, requireCanAny } from "@/lib/auth-helpers";
 import {
   MessagingProvisionError,
   listPagesFromCode,
@@ -28,6 +30,9 @@ function parsePlatform(value: unknown): MessagingPlatform | null {
 }
 
 export async function POST(request: Request) {
+  // Etapa 1.1: permissão de canal (presets: Admin e Gestor mantêm o acesso).
+  const channelGate = await requireCanAny(["channel:create", "channel:edit", "settings:channels"]);
+  if (!channelGate.ok) return channelGate.response;
   return withOrgContext(async () => {
     let body: Record<string, unknown>;
     try {
@@ -87,6 +92,9 @@ export async function POST(request: Request) {
         { status: result.created ? 201 : 200 },
       );
     } catch (e: unknown) {
+      if (e instanceof ChannelIdentityConflictError) {
+        return NextResponse.json({ message: e.message }, { status: e.status });
+      }
       if (e instanceof MessagingProvisionError) {
         return NextResponse.json({ message: e.message }, { status: e.status });
       }

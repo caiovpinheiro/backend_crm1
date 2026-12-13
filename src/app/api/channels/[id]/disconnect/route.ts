@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+import { requireCanAny } from "@/lib/auth-helpers";
+
 import { auth } from "@/lib/auth";
 import { requireChannelScope } from "@/lib/authz/resource-policy";
 import { enqueueBaileysControl } from "@/lib/queue";
@@ -11,6 +13,9 @@ const log = getLogger("api/channels/[id]/disconnect");
 type RouteContext = { params: Promise<{ id: string }> };
 
 export async function POST(_request: Request, context: RouteContext) {
+  // Etapa 1.1: permissão de canal (presets: Admin e Gestor mantêm o acesso).
+  const channelGate = await requireCanAny(["channel:delete", "settings:channels"]);
+  if (!channelGate.ok) return channelGate.response;
   try {
     const session = await auth();
     if (!session?.user) {

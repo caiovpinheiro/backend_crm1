@@ -1,6 +1,8 @@
 import type { ChannelProvider, ChannelType } from "@prisma/client";
 import { NextResponse } from "next/server";
 
+import { requireCanAny } from "@/lib/auth-helpers";
+
 import { auth } from "@/lib/auth";
 import { requireChannelScope } from "@/lib/authz/resource-policy";
 import { enqueueBaileysControl } from "@/lib/queue";
@@ -41,6 +43,9 @@ function isChannelProvider(v: unknown): v is ChannelProvider {
 }
 
 export async function GET(_request: Request, context: RouteContext) {
+  // Etapa 1.1: permissão de canal (presets: Admin e Gestor mantêm o acesso).
+  const channelGate = await requireCanAny(["channel:view", "channel:edit", "settings:channels"]);
+  if (!channelGate.ok) return channelGate.response;
   try {
     const session = await auth();
     if (!session?.user) {
@@ -62,6 +67,9 @@ export async function GET(_request: Request, context: RouteContext) {
 }
 
 export async function PUT(request: Request, context: RouteContext) {
+  // Etapa 1.1: permissão de canal (presets: Admin e Gestor mantêm o acesso).
+  const channelGate = await requireCanAny(["channel:edit", "settings:channels"]);
+  if (!channelGate.ok) return channelGate.response;
   try {
     const session = await auth();
     if (!session?.user) {
@@ -173,6 +181,9 @@ export async function PUT(request: Request, context: RouteContext) {
 export const PATCH = PUT;
 
 export async function DELETE(_request: Request, context: RouteContext) {
+  // Etapa 1.1: permissão de canal (presets: Admin e Gestor mantêm o acesso).
+  const channelGate = await requireCanAny(["channel:delete", "settings:channels"]);
+  if (!channelGate.ok) return channelGate.response;
   try {
     const session = await auth();
     if (!session?.user) {

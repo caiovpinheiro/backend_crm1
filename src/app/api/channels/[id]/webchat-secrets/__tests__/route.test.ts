@@ -14,6 +14,13 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/auth", () => ({ auth: async () => h.session }));
+// Portão de permissão (Etapa 1.1) tem teste próprio (routes-authz-matrix).
+vi.mock("@/lib/auth-helpers", () => ({
+  requireCanAny: async () =>
+    h.session
+      ? { ok: true }
+      : { ok: false, response: NextResponse.json({ message: "Não autorizado." }, { status: 401 }) },
+}));
 vi.mock("@/lib/authz/resource-policy", () => ({
   requireChannelScope: vi.fn(async (_u: unknown, action: string) => {
     h.actions.push(action);

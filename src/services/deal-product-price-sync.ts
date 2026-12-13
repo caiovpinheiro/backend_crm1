@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 
 import { getLogger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
+import { getOrgIdOrNull } from "@/lib/request-context";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
 import { createDealEventsMany } from "@/services/deals";
 
@@ -115,6 +116,7 @@ export function planStaleFix(
 /** Recalcula `deals.value` (soma dos itens) dos negócios informados, numa query só. */
 export async function recalcDealValues(dealIds: string[]): Promise<void> {
   if (dealIds.length === 0) return;
+  const org = getOrgIdOrNull();
   for (let i = 0; i < dealIds.length; i += 500) {
     const chunk = dealIds.slice(i, i + 500);
     await prisma.$executeRaw`
@@ -122,10 +124,11 @@ export async function recalcDealValues(dealIds: string[]): Promise<void> {
       SET "value" = COALESCE((
         SELECT SUM(dp."quantity" * dp."unitPrice" * (100 - dp."discount") / 100)
         FROM "deal_products" dp
-        WHERE dp."dealId" = d."id"
+        WHERE dp."dealId" = d."id" AND dp."organizationId" = d."organizationId"
       ), 0)::numeric(12, 2),
       "updatedAt" = NOW()
       WHERE d."id" IN (${Prisma.join(chunk)})
+        AND (${org}::text IS NULL OR d."organizationId" = ${org})
     `;
   }
 }

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { withOrgContext } from "@/lib/auth-helpers";
+import { withOrgContext, requireCanAny } from "@/lib/auth-helpers";
 import { CRM_META_APP_SECRET } from "@/lib/meta-constants";
 import {
   MetaProvisionError,
@@ -16,6 +16,9 @@ const log = getLogger("api/channels/embedded-signup");
 // de `withOrgContext` para popular o RequestContext — `createChannel` usa
 // `withOrgFromCtx` internamente para injetar organizationId no payload.
 export async function POST(request: Request) {
+  // Etapa 1.1: permissão de canal (presets: Admin e Gestor mantêm o acesso).
+  const channelGate = await requireCanAny(["channel:create", "channel:edit", "settings:channels"]);
+  if (!channelGate.ok) return channelGate.response;
   return withOrgContext(async () => {
     try {
       let body: unknown;
@@ -36,10 +39,13 @@ export async function POST(request: Request) {
         typeof b.channelId === "string" && b.channelId.trim()
           ? b.channelId.trim()
           : undefined;
-      const reqAppSecret =
-        typeof b.appSecret === "string" && b.appSecret.trim()
-          ? b.appSecret.trim()
-          : undefined;
+      // Etapa 1.1: `appSecret` do corpo é ignorado. O código é trocado só com
+      // o App Meta do CRM (o painel atual nem chama esta rota legada; usa
+      // /api/meta/connect/*). Aceitar o segredo do cliente permitia trocar
+      // códigos de qualquer app e gravar o token como canal desta org.
+      if (typeof b.appSecret === "string" && b.appSecret.trim()) {
+        log.warn("embedded-signup legado: appSecret do corpo ignorado");
+      }
 
       if (!code) {
         return NextResponse.json(
@@ -54,7 +60,7 @@ export async function POST(request: Request) {
         );
       }
 
-      const appSecret = reqAppSecret || CRM_META_APP_SECRET;
+      const appSecret = CRM_META_APP_SECRET;
       const accessToken = await exchangeEmbeddedSignupCode({ code, appSecret });
 
       // Passos 2-5: subscribed_apps + register + fetch phone + persist.

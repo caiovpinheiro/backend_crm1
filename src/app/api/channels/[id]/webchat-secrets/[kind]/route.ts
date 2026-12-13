@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+import { requireCanAny } from "@/lib/auth-helpers";
+
 import { auth } from "@/lib/auth";
 import { requireChannelScope } from "@/lib/authz/resource-policy";
 import { getLogger } from "@/lib/logger";
@@ -18,6 +20,9 @@ type RouteContext = { params: Promise<{ id: string; kind: string }> };
  * docs/decisoes/webchat-widget.md §9.5.
  */
 export async function POST(_request: Request, context: RouteContext) {
+  // Etapa 1.1: permissão de canal (presets: Admin e Gestor mantêm o acesso).
+  const channelGate = await requireCanAny(["channel:edit", "settings:channels"]);
+  if (!channelGate.ok) return channelGate.response;
   try {
     const session = await auth();
     if (!session?.user) {

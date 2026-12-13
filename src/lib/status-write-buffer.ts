@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prismaBase } from "@/lib/prisma-base";
+import { getOrgIdOrNull } from "@/lib/request-context";
 import { getLogger } from "@/lib/logger";
 import { metrics } from "@/lib/metrics";
 import { noteMessageChanges } from "@/lib/cache/message-versions";
@@ -102,6 +103,8 @@ type RecipientWrite = {
 
 type MessageWrite = {
   id: string;
+  /** Preenchido por bufferMessageStatus; restringe o UPDATE a essa org. */
+  orgId?: string | null;
   sendStatus: string;
   // undefined = não tocar no campo; null = limpar; string = gravar.
   sendError?: string | null;
@@ -163,6 +166,9 @@ export function bufferRecipientStatus(write: RecipientWrite): void {
 }
 
 export function bufferMessageStatus(write: MessageWrite): void {
+  // Org da escrita: a da mudança (caminho de produção) ou a do contexto do
+  // caller, capturada AGORA (o flush roda fora do contexto, num timer).
+  write = { ...write, orgId: write.change?.organizationId ?? getOrgIdOrNull() ?? null };
   const buf = buffer();
   const existing = buf.messages.get(write.id);
   if (!existing || shouldMessageReplace(write.sendStatus, existing.sendStatus)) {
@@ -291,7 +297,7 @@ async function flushMessages(writes: MessageWrite[]): Promise<void> {
   // timestamp em flushRecipients: inferência de tipo do VALUES via 1ª linha.
   const values = writes.map(
     (w) =>
-      Prisma.sql`(${w.id}, ${w.sendStatus}, ${w.sendError === undefined ? null : w.sendError}, ${w.sendError !== undefined})`,
+      Prisma.sql`(${w.id}, ${w.sendStatus}, ${w.sendError === undefined ? null : w.sendError}, ${w.sendError !== undefined}, ${w.orgId ?? null})`,
   );
 
   await prismaBase.$executeRaw`
@@ -300,8 +306,12 @@ async function flushMessages(writes: MessageWrite[]): Promise<void> {
       "sendStatus" = v.novo,
       "sendError" = CASE WHEN v."touchError"::boolean THEN v."sendError" ELSE t."sendError" END
     FROM (VALUES ${Prisma.join(values)})
-      AS v(id, novo, "sendError", "touchError")
+      AS v(id, novo, "sendError", "touchError", "orgId")
     WHERE t.id = v.id
+      -- Defesa em profundidade: com a org conhecida no write, só atualiza a
+      -- mensagem daquela org. Sem org (write antigo/sem change), comportamento
+      -- anterior.
+      AND (v."orgId"::text IS NULL OR t."organizationId" = v."orgId"::text)
       AND (v.novo = 'failed' OR ${Prisma.raw(prioCur)} < ${Prisma.raw(prio)})
   `;
 }

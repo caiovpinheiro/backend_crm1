@@ -177,10 +177,12 @@ describe.skipIf(!ENABLED)("E2.2b teste cruzado entre organizações (Postgres de
     expect(leaked).toBe(false);
   });
 
-  it.fails("G1 audit.ts:270/276/286 getEngineAudit: id de conversa de B dentro do log de A (transitivo)", async () => {
+  it("G1 audit.ts:270/276/286 getEngineAudit: id de conversa de B dentro do log de A (transitivo)", async () => {
     const { getEngineAudit } = await import("@/services/ai-v2/audit");
     const { rows } = await captureRawRows(() => getEngineAudit({ organizationId: ids.orgA, agentId: ids.aiA, from: FROM, to: TO }));
-    const readConv = rows.includes(ids.convB);
+    // O id de B aparece no próprio log de A (dado de A, a referência corrompida);
+    // vazamento é ler a LINHA da conversa de B (`"id":convB`), mensagens ou nome do contato de B.
+    const readConv = rows.includes(`"id":"${ids.convB}"`);
     const readMsg = rows.includes(`Mensagem ${SENT_B}`) || rows.includes(`Resposta ${SENT_B}`);
     const readName = rows.includes(`Contato ${SENT_B}`);
     const leaked = readConv || readMsg || readName;
@@ -189,7 +191,7 @@ describe.skipIf(!ENABLED)("E2.2b teste cruzado entre organizações (Postgres de
     expect(leaked).toBe(false);
   });
 
-  it.fails("G1 sent-materials.ts:144 lastV2ResetAt(conversa de B)", async () => {
+  it("G1 sent-materials.ts:144 lastV2ResetAt(conversa de B)", async () => {
     const { lastV2ResetAt } = await import("@/services/ai-v2/sent-materials");
     expect(await lastV2ResetAt(ids.convA)).not.toBeNull(); // controle
     const r = await asA(() => lastV2ResetAt(ids.convB));
@@ -198,7 +200,7 @@ describe.skipIf(!ENABLED)("E2.2b teste cruzado entre organizações (Postgres de
     expect(leaked).toBe(false);
   });
 
-  it.fails("G1 sent-materials.ts:195 recentlyAppliedRuleIds(conversa de B)", async () => {
+  it("G1 sent-materials.ts:195 recentlyAppliedRuleIds(conversa de B)", async () => {
     const { recentlyAppliedRuleIds } = await import("@/services/ai-v2/sent-materials");
     expect((await recentlyAppliedRuleIds(ids.convA)).size).toBeGreaterThan(0); // controle
     const r = await asA(() => recentlyAppliedRuleIds(ids.convB));
@@ -207,7 +209,7 @@ describe.skipIf(!ENABLED)("E2.2b teste cruzado entre organizações (Postgres de
     expect(leaked).toBe(false);
   });
 
-  it.fails("G1 sent-materials.ts:206 recentlySentMessageModels(conversa de B)", async () => {
+  it("G1 sent-materials.ts:206 recentlySentMessageModels(conversa de B)", async () => {
     const { recentlySentMessageModels } = await import("@/services/ai-v2/sent-materials");
     const since = new Date("2026-11-10T12:03:00Z").getTime() - 1000;
     vi.spyOn(Date, "now").mockReturnValue(since + 10 * 60_000); // janela de 30 min cobre o log sintético
@@ -224,7 +226,7 @@ describe.skipIf(!ENABLED)("E2.2b teste cruzado entre organizações (Postgres de
 
   // ── G3: fora do motor (leem ou gravam dado pessoal por id) ─────────────
 
-  it.fails("G3 conversation-inbound.ts:35 touchInbound(conversa de B)", async () => {
+  it("G3 conversation-inbound.ts:35 touchInbound(conversa de B)", async () => {
     const { prismaBase: db } = await import("@/lib/prisma-base");
     const { touchInbound } = await import("@/lib/conversation-inbound");
     const at = new Date("2026-11-20T10:00:00Z");
@@ -236,7 +238,7 @@ describe.skipIf(!ENABLED)("E2.2b teste cruzado entre organizações (Postgres de
     expect(leaked).toBe(false);
   });
 
-  it.fails("G3 conversation-last-message.ts:108 touchConversationLastMessageAt(conversa de B)", async () => {
+  it("G3 conversation-last-message.ts:108 touchConversationLastMessageAt(conversa de B)", async () => {
     const { prismaBase: db } = await import("@/lib/prisma-base");
     const { touchConversationLastMessageAt } = await import("@/lib/conversation-last-message");
     const at = new Date("2026-11-21T10:00:00Z");
@@ -247,7 +249,7 @@ describe.skipIf(!ENABLED)("E2.2b teste cruzado entre organizações (Postgres de
     expect(leaked).toBe(false);
   });
 
-  it.fails("G3 conversation-last-message.ts:145 touchContactLastMessage(conversa de B)", async () => {
+  it("G3 conversation-last-message.ts:145 touchContactLastMessage(conversa de B)", async () => {
     const { prismaBase: db } = await import("@/lib/prisma-base");
     const { touchContactLastMessage } = await import("@/lib/conversation-last-message");
     const at = new Date("2026-11-22T10:00:00Z");
@@ -258,7 +260,7 @@ describe.skipIf(!ENABLED)("E2.2b teste cruzado entre organizações (Postgres de
     expect(leaked).toBe(false);
   });
 
-  it.fails("G3 conversation-last-message.ts:180 carryContactLastMessage(de A para B e de B para A)", async () => {
+  it("G3 conversation-last-message.ts:180 carryContactLastMessage(de A para B e de B para A)", async () => {
     const { prismaBase: db } = await import("@/lib/prisma-base");
     const { carryContactLastMessage } = await import("@/lib/conversation-last-message");
     const t1 = new Date("2026-11-23T10:00:00Z");
@@ -277,7 +279,7 @@ describe.skipIf(!ENABLED)("E2.2b teste cruzado entre organizações (Postgres de
     expect(leaked).toBe(false);
   });
 
-  it.fails("G3 deal-product-price-sync.ts:116 recalcDealValues([negócio de B])", async () => {
+  it("G3 deal-product-price-sync.ts:116 recalcDealValues([negócio de B])", async () => {
     const { prismaBase: db } = await import("@/lib/prisma-base");
     const { recalcDealValues } = await import("@/services/deal-product-price-sync");
     const before = await db.deal.findUnique({ where: { id: ids.dealB }, select: { value: true } });
@@ -288,7 +290,7 @@ describe.skipIf(!ENABLED)("E2.2b teste cruzado entre organizações (Postgres de
     expect(leaked).toBe(false);
   });
 
-  it.fails("G3 status-write-buffer.ts:297 flushMessages (mensagem de B)", async () => {
+  it("G3 status-write-buffer.ts:297 flushMessages (mensagem de B)", async () => {
     const { prismaBase: db } = await import("@/lib/prisma-base");
     const { bufferMessageStatus, flushStatusWrites } = await import("@/lib/status-write-buffer");
     await asA(async () => {

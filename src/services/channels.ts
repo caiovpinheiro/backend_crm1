@@ -13,6 +13,7 @@ import {
 import { applySessionResetOnIdentityChange } from "@/lib/channel-session";
 import { prisma } from "@/lib/prisma";
 import { prismaBase } from "@/lib/prisma-base";
+import { configMetaIds } from "@/lib/meta-webhook/messaging-payload";
 import { getOrgIdOrThrow } from "@/lib/request-context";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
 import { logAudit } from "@/lib/audit/log";
@@ -476,6 +477,34 @@ export async function assertMetaPhoneNumberIdAvailable(phoneNumberId: string): P
   if (other) throw new ChannelIdentityConflictError();
 }
 
+/**
+ * Etapa 1.1 — ids da Meta que roteiam o webhook de Instagram/Messenger
+ * (`entry.id` = `instagramUserId` / `instagramAccountId` / `pageId`). Igual ao
+ * `phoneNumberId`: o mesmo id em duas orgs faria a DM de uma cair na outra.
+ * Recusa id já usado por canal Instagram/Facebook de OUTRA org.
+ */
+export async function assertMessagingIdsAvailable(ids: Iterable<string>): Promise<void> {
+  const list = [...new Set([...ids].map((i) => i.trim()).filter(Boolean))];
+  if (list.length === 0) return;
+  const orgId = getOrgIdOrThrow();
+  const other = await prismaBase.channel.findFirst({
+    where: {
+      organizationId: { not: orgId },
+      type: { in: ["INSTAGRAM", "FACEBOOK"] },
+      OR: list.flatMap((id) =>
+        (["instagramUserId", "instagramAccountId", "pageId"] as const).map((k) => ({
+          config: { path: [k], equals: id },
+        })),
+      ),
+    },
+    select: { id: true },
+  });
+  if (other) throw new ChannelIdentityConflictError(MESSAGING_IDENTITY_CONFLICT_MESSAGE);
+}
+
+const MESSAGING_IDENTITY_CONFLICT_MESSAGE =
+  "Esta conta do Instagram ou Página do Facebook já está conectada em outra empresa. Desconecte lá antes de conectar aqui.";
+
 export async function createChannel(data: CreateChannelData): Promise<Channel> {
   // PR-1.2: encripta campos sensiveis (accessToken, appSecret, verifyToken)
   // antes de gravar. encryptChannelConfig e idempotente — se ja vier encriptado
@@ -483,6 +512,7 @@ export async function createChannel(data: CreateChannelData): Promise<Channel> {
   const plainConfig = (data.config ?? {}) as Record<string, unknown>;
   if (data.provider !== "WEBCHAT") {
     await assertMetaPhoneNumberIdAvailable(metaPhoneNumberIdOf(plainConfig));
+    await assertMessagingIdsAvailable(configMetaIds(plainConfig));
   }
   const encryptedConfig = encryptChannelConfig(data.provider, plainConfig);
 
@@ -563,6 +593,11 @@ export async function updateChannel(id: string, data: UpdateChannelData): Promis
     if (nextPhoneNumberId && nextPhoneNumberId !== metaPhoneNumberIdOf(previousPlain)) {
       await assertMetaPhoneNumberIdAvailable(nextPhoneNumberId);
     }
+    // Ids de Instagram/Página: só os NOVOS (canal legado segue editável).
+    const previousMetaIds = configMetaIds(previousPlain);
+    await assertMessagingIdsAvailable(
+      [...configMetaIds(incomingPlain)].filter((id) => !previousMetaIds.has(id)),
+    );
     const stamped = applySessionResetOnIdentityChange(previousPlain, incomingPlain);
     if (data.resetSessionWindow) {
       stamped.sessionResetAt = new Date().toISOString();

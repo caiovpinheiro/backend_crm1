@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+import { requireCanAny } from "@/lib/auth-helpers";
+
 import { auth } from "@/lib/auth";
 import { metaClientFromConfig } from "@/lib/meta-whatsapp/client";
 import { CRM_META_APP_ID } from "@/lib/meta-constants";
@@ -18,6 +20,9 @@ type RouteContext = { params: Promise<{ id: string }> };
  * Nao persiste nada; e apenas diagnostico sob demanda pela UI.
  */
 export async function GET(_request: Request, context: RouteContext) {
+  // Etapa 1.1: permissão de canal (presets: Admin e Gestor mantêm o acesso).
+  const channelGate = await requireCanAny(["channel:view", "channel:edit", "settings:channels"]);
+  if (!channelGate.ok) return channelGate.response;
   try {
     const session = await auth();
     if (!session?.user) {

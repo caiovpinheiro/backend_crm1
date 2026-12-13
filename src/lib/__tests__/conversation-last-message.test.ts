@@ -86,7 +86,7 @@ describe("escritas cruas", () => {
     expect(values).toContain("conv-1");
     const contact = sqlOf(h.executeRaw.mock.calls[1]!);
     expect(contact.text).toMatch(/UPDATE contacts ct/);
-    expect(contact.values).toEqual([at, "in", "conv-1", at]);
+    expect(contact.values).toEqual([at, "in", "conv-1", null, null, at]);
   });
 
   it("touchConversationLastMessageAt só avança (GREATEST na linha)", async () => {
@@ -96,7 +96,7 @@ describe("escritas cruas", () => {
     expect(text).toMatch(/SET "lastMessageAt" = GREATEST\("lastMessageAt", \?\)/);
     expect(text).not.toMatch(/SET "lastMessageAt" = \?/);
     expect(text).not.toMatch(/updatedAt/);
-    expect(values).toEqual([at, "conv-2"]);
+    expect(values).toEqual([at, "conv-2", null, null]);
   });
 
   it("mensagem nova sobe, atrasada não desce, e dois horários concorrentes ficam no maior", () => {
@@ -130,7 +130,7 @@ describe("escritas cruas", () => {
     });
     // conversa + contato
     expect(h.executeRaw).toHaveBeenCalledTimes(2);
-    expect(sqlOf(h.executeRaw.mock.calls[1]!).values).toEqual([createdAt, "in", "conv-3", createdAt]);
+    expect(sqlOf(h.executeRaw.mock.calls[1]!).values).toEqual([createdAt, "in", "conv-3", null, null, createdAt]);
   });
 });
 
@@ -146,7 +146,7 @@ describe("última mensagem do contato (Kanban)", () => {
     // Mensagem atrasada não escreve nada: nem horário nem direção regridem.
     expect(text).toMatch(/AND \(ct\."lastMessageAt" IS NULL OR ct\."lastMessageAt" <= \?\)/);
     expect(text).not.toMatch(/updatedAt/);
-    expect(values).toEqual([at, "out", "conv-9", at]);
+    expect(values).toEqual([at, "out", "conv-9", null, null, at]);
   });
 
   it("guarda monotônica: mais nova sobe com a direção dela; atrasada não muda nada; empate vale a última gravação", () => {
@@ -163,16 +163,16 @@ describe("última mensagem do contato (Kanban)", () => {
 
   it("envio sem direção informada conta como nosso (out); mensagem de chat usa a direção dela", async () => {
     await touchConversationLastMessageAt({ conversationId: "conv-4", at });
-    expect(sqlOf(h.executeRaw.mock.calls[1]!).values).toEqual([at, "out", "conv-4", at]);
+    expect(sqlOf(h.executeRaw.mock.calls[1]!).values).toEqual([at, "out", "conv-4", null, null, at]);
     h.executeRaw.mockClear();
     await touchConversationLastMessageAt({ conversationId: "conv-4", at, direction: "in" });
-    expect(sqlOf(h.executeRaw.mock.calls[1]!).values).toEqual([at, "in", "conv-4", at]);
+    expect(sqlOf(h.executeRaw.mock.calls[1]!).values).toEqual([at, "in", "conv-4", null, null, at]);
     h.executeRaw.mockClear();
     await touchChatLastMessageAt({
       conversationId: "conv-4",
       message: { direction: "out", messageType: "template", createdAt: at },
     });
-    expect(sqlOf(h.executeRaw.mock.calls[1]!).values).toEqual([at, "out", "conv-4", at]);
+    expect(sqlOf(h.executeRaw.mock.calls[1]!).values).toEqual([at, "out", "conv-4", null, null, at]);
   });
 
   it("falha na gravação do contato não derruba o envio fora de transação", async () => {
@@ -200,6 +200,6 @@ describe("fusão de contatos", () => {
     expect(text).toMatch(/UPDATE contacts k/);
     expect(text).toMatch(/src\."lastMessageAt" IS NOT NULL/);
     expect(text).toMatch(/k\."lastMessageAt" IS NULL OR k\."lastMessageAt" < src\."lastMessageAt"/);
-    expect(values).toEqual(["c-keep", "c-old"]);
+    expect(values).toEqual(["c-keep", "c-old", null, null]);
   });
 });

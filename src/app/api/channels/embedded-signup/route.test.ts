@@ -24,6 +24,8 @@ vi.mock("@/lib/logger", () => ({
 
 vi.mock("@/lib/auth-helpers", () => ({
   withOrgContext: (fn: () => unknown) => fn(),
+  // Portão de permissão (Etapa 1.1) tem teste próprio (routes-authz-matrix).
+  requireCanAny: async () => ({ ok: true }),
 }));
 
 vi.mock("@/lib/meta-constants", () => ({

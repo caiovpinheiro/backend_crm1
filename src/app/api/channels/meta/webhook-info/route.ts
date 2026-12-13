@@ -23,7 +23,7 @@
  */
 import { NextResponse } from "next/server";
 
-import { withOrgContext } from "@/lib/auth-helpers";
+import { withOrgContext, requireCanAny } from "@/lib/auth-helpers";
 import { createChannel } from "@/services/channels";
 import { getLogger } from "@/lib/logger";
 
@@ -101,6 +101,9 @@ function buildResponse(request: Request, opts: {
 }
 
 export async function POST(request: Request) {
+  // Etapa 1.1: permissão de canal (presets: Admin e Gestor mantêm o acesso).
+  const channelGate = await requireCanAny(["channel:create", "settings:channels"]);
+  if (!channelGate.ok) return channelGate.response;
   return withOrgContext(async (session) => {
     const orgId = session.user.organizationId;
     if (!orgId) {
@@ -169,6 +172,9 @@ export async function POST(request: Request) {
 // GET (legacy / preview): nao cria canal, so devolve ids. Uso: ferramentas
 // de dev, ou UI que so quer preview antes de comprometer com criacao.
 export async function GET(request: Request) {
+  // Etapa 1.1: permissão de canal (presets: Admin e Gestor mantêm o acesso).
+  const channelGate = await requireCanAny(["channel:create", "channel:edit", "settings:channels"]);
+  if (!channelGate.ok) return channelGate.response;
   return withOrgContext(async (session) => {
     const orgId = session.user.organizationId;
     if (!orgId) {

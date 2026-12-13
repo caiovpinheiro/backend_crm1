@@ -320,7 +320,8 @@ export async function getLeadsStats(opts: {
   ]);
 
   const names = await prisma.user.findMany({
-    where: { id: { in: grouped.map((g) => g.userId) } },
+    // `User` não é escopado: filtra a org explicitamente (Etapa 1.1).
+    where: { id: { in: grouped.map((g) => g.userId) }, organizationId: getOrgIdOrThrow() },
     select: { id: true, name: true },
   });
   const nameByUser = new Map(names.map((u) => [u.id, u.name]));
@@ -422,7 +423,7 @@ export async function getLeadsHistory(opts: {
   ];
   const [users, contacts] = await Promise.all([
     prisma.user.findMany({
-      where: { id: { in: userIds } },
+      where: { id: { in: userIds }, organizationId: getOrgIdOrThrow() },
       select: { id: true, name: true },
     }),
     contactIds.length

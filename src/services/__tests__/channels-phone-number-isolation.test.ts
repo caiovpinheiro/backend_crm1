@@ -178,3 +178,64 @@ describe("PIN de 2 etapas (twoStepPin) — Etapa 1", () => {
     expect(data.config.twoStepPin).toBe("654321");
   });
 });
+
+describe("Instagram/Página — ids da Meta únicos entre orgs (Etapa 1.1)", () => {
+  it("criar canal com pageId de outra org é recusado", async () => {
+    h.otherOrgChannel = { id: "ch-a" };
+    await expect(
+      createChannel({
+        name: "IG",
+        type: "INSTAGRAM",
+        provider: "META_CLOUD_API",
+        config: { pageId: "page-a", instagramAccountId: "ig-a", accessToken: "x" },
+      }),
+    ).rejects.toBeInstanceOf(ChannelIdentityConflictError);
+    expect(h.create).not.toHaveBeenCalled();
+    const where = h.baseFindFirst.mock.calls[0][0].where;
+    expect(where.organizationId).toEqual({ not: "org-b" });
+    expect(where.type).toEqual({ in: ["INSTAGRAM", "FACEBOOK"] });
+    expect(where.OR).toContainEqual({ config: { path: ["pageId"], equals: "page-a" } });
+    expect(where.OR).toContainEqual({ config: { path: ["instagramUserId"], equals: "ig-a" } });
+  });
+
+  it("ids livres: cria normalmente", async () => {
+    const ch = await createChannel({
+      name: "IG",
+      type: "INSTAGRAM",
+      provider: "META_INSTAGRAM_LOGIN",
+      config: { instagramUserId: "ig-b", accessToken: "x" },
+    });
+    expect(ch.id).toBe("ch-new");
+  });
+
+  it("editar sem trocar os ids não consulta (duplicata legada segue editável)", async () => {
+    h.before = {
+      id: "ch-b",
+      organizationId: "org-b",
+      provider: "META_CLOUD_API",
+      type: "INSTAGRAM",
+      status: "CONNECTED",
+      config: { pageId: "page-dup" },
+    };
+    h.otherOrgChannel = { id: "ch-legado" };
+    await updateChannel("ch-b", { config: { pageId: "page-dup", accessToken: "novo" } });
+    expect(h.baseFindFirst).not.toHaveBeenCalled();
+    expect(h.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("editar para um id de outra org é recusado", async () => {
+    h.before = {
+      id: "ch-b",
+      organizationId: "org-b",
+      provider: "META_CLOUD_API",
+      type: "INSTAGRAM",
+      status: "CONNECTED",
+      config: { pageId: "page-b" },
+    };
+    h.otherOrgChannel = { id: "ch-a" };
+    await expect(updateChannel("ch-b", { config: { pageId: "page-a" } })).rejects.toBeInstanceOf(
+      ChannelIdentityConflictError,
+    );
+    expect(h.update).not.toHaveBeenCalled();
+  });
+});

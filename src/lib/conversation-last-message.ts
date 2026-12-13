@@ -27,6 +27,7 @@ import { Prisma } from "@prisma/client";
 
 import { getLogger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
+import { getOrgIdOrNull } from "@/lib/request-context";
 
 const log = getLogger("conversation-last-message");
 
@@ -90,6 +91,9 @@ type RawWriter = { $executeRaw: typeof prisma.$executeRaw };
  * Para os pontos que criam mensagem de chat SEM atualizar a conversa
  * depois. Nunca anda para trás (mensagem atrasada não rebaixa a conversa).
  */
+// Etapa 1.1: os UPDATEs crus deste arquivo e de `conversation-inbound.ts`
+// filtram a org do contexto quando há (sem contexto, a consulta é a de
+// sempre) e exigem contato e conversa da MESMA org (consistência pura).
 export async function touchConversationLastMessageAt(args: {
   conversationId: string;
   at: Date;
@@ -109,6 +113,7 @@ export async function touchConversationLastMessageAt(args: {
     UPDATE conversations
     SET "lastMessageAt" = GREATEST("lastMessageAt", ${args.at})
     WHERE id = ${args.conversationId}
+      AND (${getOrgIdOrNull()}::text IS NULL OR "organizationId" = ${getOrgIdOrNull()})
   `;
   await touchContactLastMessage({
     conversationId: args.conversationId,
@@ -149,6 +154,8 @@ export async function touchContactLastMessage(args: {
     FROM conversations cv
     WHERE cv.id = ${args.conversationId}
       AND ct.id = cv."contactId"
+      AND ct."organizationId" = cv."organizationId"
+      AND (${getOrgIdOrNull()}::text IS NULL OR cv."organizationId" = ${getOrgIdOrNull()})
       AND (ct."lastMessageAt" IS NULL OR ct."lastMessageAt" <= ${args.at})
   `;
   if (args.tx) {
@@ -184,6 +191,8 @@ export async function carryContactLastMessage(args: {
     FROM contacts src
     WHERE k.id = ${args.toContactId}
       AND src.id = ${args.fromContactId}
+      AND k."organizationId" = src."organizationId"
+      AND (${getOrgIdOrNull()}::text IS NULL OR k."organizationId" = ${getOrgIdOrNull()})
       AND src."lastMessageAt" IS NOT NULL
       AND (k."lastMessageAt" IS NULL OR k."lastMessageAt" < src."lastMessageAt")
   `;

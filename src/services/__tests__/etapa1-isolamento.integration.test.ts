@@ -209,4 +209,32 @@ describe.skipIf(!enabled())("Etapa 1 — isolamento entre organizações (Postgr
       as("A", () => assertDealRefsInOrg({ ownerId: ids.humanA, contactId: ids.contactA })),
     ).resolves.toBeUndefined();
   });
+
+  it("1.1: histórico e indicadores da Distribuição por Leads só enxergam a própria org", async () => {
+    const { prismaBase: db } = await import("@/lib/prisma-base");
+    const { getLeadsHistory, getLeadsStats } = await import("@/services/distribution/leads/participants");
+    for (const k of ["A", "B"] as const) {
+      const o = ids[`org${k}`];
+      const p = await db.distributionLeadsParticipant.create({
+        data: { organizationId: o, userId: ids[`human${k}`], weight: 1 },
+        select: { id: true },
+      });
+      await db.distributionLeadsAssignment.create({
+        data: {
+          organizationId: o, participantId: p.id, userId: ids[`human${k}`], slotIndex: 0,
+          targetKey: `contact:${ids[`contact${k}`]}`, contactId: ids[`contact${k}`],
+        },
+      });
+    }
+    try {
+      const hist = await as("A", () => getLeadsHistory({}));
+      expect(hist.total).toBe(1);
+      expect(hist.items.map((i) => i.userId)).toEqual([ids.humanA]);
+      const stats = await as("A", () => getLeadsStats({}));
+      expect(JSON.stringify(stats)).not.toContain(ids.humanB);
+      expect(JSON.stringify(stats)).toContain(ids.humanA);
+    } finally {
+      await db.distributionLeadsParticipant.deleteMany({ where: { organizationId: { in: [ids.orgA, ids.orgB] } } });
+    }
+  });
 });

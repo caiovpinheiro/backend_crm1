@@ -8,10 +8,10 @@
  * de o model nascer sem filtro de tenant (foi assim que `TeamChatWorkItem`
  * ficou lendo itens de outra org — bloqueador B5).
  *
- * As exceções marcadas "revisar" são dívida conhecida (relatório de
- * auditoria, Etapa 1): acesso hoje protegido por checagem manual (sala,
- * conversa, papel) ou só usado por worker/admin com `prismaBase`. Entrar no
- * set exige revisar os callsites (worker sem contexto passaria a lançar).
+ * Cada exceção foi revisada na Etapa 1.1 (call sites conferidos): acesso
+ * protegido por org explícita, checagem manual (sala, conversa, papel) ou
+ * só por worker/admin com `prismaBase`. Entrar no set exige rever os call
+ * sites (chamada sem contexto passaria a lançar).
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -40,31 +40,28 @@ const EXEMPT: Record<string, string> = {
   McpToken: "OAuth MCP, binding próprio por token",
   McpAuditLog: "auditoria MCP",
   AiInboundSkip: "telemetria do motor IA, org explícita",
-  // Revisar (dívida de defesa em profundidade — ver docs/lancamento-saas).
-  FieldLayoutConfig: "revisar",
-  RoleStageGrant: "revisar (RBAC; acesso via role da org)",
-  RolePipelineGrant: "revisar (RBAC; acesso via role da org)",
-  RoleFieldGrant: "revisar (RBAC; acesso via role da org)",
-  PinnedMessage: "revisar (gate por requireConversationAccess)",
-  QuickReplyGroup: "revisar",
-  DistributionLeadsParticipant: "revisar (worker de distribuição)",
-  DistributionLeadsSlot: "revisar (worker de distribuição)",
-  DistributionLeadsAssignment: "revisar (worker de distribuição)",
-  DistributionLeadsExecution: "revisar (worker de distribuição)",
-  AIAgentConfigVersion: "revisar",
-  AgentTemplate: "revisar",
-  AISimpleConversationState: "revisar (motor IA, org explícita)",
-  AISimpleTurnLog: "revisar (motor IA, org explícita)",
-  AIV2PendingInteractive: "revisar (motor IA, org explícita)",
-  AIV2KnowledgeGap: "revisar",
-  AIAgentSurveyResponse: "revisar",
-  StudentAcademicRecord: "revisar (módulo acadêmico)",
-  AcademicImportHistory: "revisar (módulo acadêmico)",
-  TeamChatMessageAnchor: "revisar (gate por membro da sala)",
-  TeamChatMessageForward: "revisar (gate por membro da sala)",
-  ConversationCoverageEpisode: "revisar",
-  ConversationCsat: "revisar",
-  DealConversationOutcome: "revisar",
+  // Revisados na Etapa 1.1 (sem exposição; candidatos a escopo como defesa
+  // em profundidade — ver docs/lancamento-saas/plano-etapas.md).
+  FieldLayoutConfig: "todo where já leva organizationId (Etapa 1.1)",
+  RoleStageGrant: "só create aninhado sob Role escopado; já grava organizationId (Etapa 1.1)",
+  RolePipelineGrant: "só create aninhado sob Role escopado; já grava organizationId (Etapa 1.1)",
+  RoleFieldGrant: "só create aninhado sob Role escopado; já grava organizationId (Etapa 1.1)",
+  PinnedMessage: "rotas com requireConversationAccess; chave composta por conversa (Etapa 1.1)",
+  QuickReplyGroup: "todo where já leva organizationId ou id de busca escopada (Etapa 1.1)",
+  AIAgentConfigVersion: "lido após getV2Agent(org) ou com organizationId explícito (Etapa 1.1)",
+  AgentTemplate: "sem chamada direta via prisma (Etapa 1.1)",
+  AISimpleConversationState: "motor IA em withSystemContext; ids de conversa escopada (Etapa 1.1)",
+  AISimpleTurnLog: "motor IA em withSystemContext; gravado com org da conversa (Etapa 1.1)",
+  AIV2PendingInteractive: "sem chamada direta via prisma (Etapa 1.1)",
+  AIV2KnowledgeGap: "org explícita (onboarding do motor) (Etapa 1.1)",
+  AIAgentSurveyResponse: "org explícita (survey do motor) (Etapa 1.1)",
+  StudentAcademicRecord: "toda consulta passa organizationId; ETL em withSystemContext (Etapa 1.1)",
+  AcademicImportHistory: "toda consulta passa organizationId (Etapa 1.1)",
+  TeamChatMessageAnchor: "ids de mensagens/salas escopadas; gate por membro (Etapa 1.1)",
+  TeamChatMessageForward: "ids de mensagens escopadas; respondForward exige membro e dá 404 fora da org (Etapa 1.1)",
+  ConversationCoverageEpisode: "só SQL cru com org (coverage/shadow) (Etapa 1.1)",
+  ConversationCsat: "prismaBase com org explícita; chamadas escopadas usam ids escopados (Etapa 1.1)",
+  DealConversationOutcome: "prismaBase com org explícita (Etapa 1.1)",
 };
 
 function modelsWithOrganizationId(): string[] {

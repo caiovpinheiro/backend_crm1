@@ -6,13 +6,18 @@
  */
 import { NextResponse } from "next/server";
 
-import { withOrgContext } from "@/lib/auth-helpers";
+import { ChannelIdentityConflictError } from "@/services/channels";
+
+import { withOrgContext, requireCanAny } from "@/lib/auth-helpers";
 import {
   IgManualProvisionError,
   provisionInstagramManualChannel,
 } from "@/services/channels-instagram-manual";
 
 export async function POST(request: Request) {
+  // Etapa 1.1: permissão de canal (presets: Admin e Gestor mantêm o acesso).
+  const channelGate = await requireCanAny(["channel:create", "channel:edit", "settings:channels"]);
+  if (!channelGate.ok) return channelGate.response;
   return withOrgContext(async () => {
     try {
       let body: unknown;
@@ -76,6 +81,9 @@ export async function POST(request: Request) {
         status: result.channel.status,
       });
     } catch (e: unknown) {
+      if (e instanceof ChannelIdentityConflictError) {
+        return NextResponse.json({ message: e.message }, { status: e.status });
+      }
       if (e instanceof IgManualProvisionError) {
         return NextResponse.json({ message: e.message }, { status: e.status });
       }

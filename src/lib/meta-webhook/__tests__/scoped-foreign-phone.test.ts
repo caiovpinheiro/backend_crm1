@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => {
     stamp: { value: "1" },
     enqueue: vi.fn(async () => "job-1"),
     processMessaging: vi.fn(async () => {}),
+    verify: vi.fn((..._a: unknown[]) => true),
     withSystemContext: vi.fn(async (_org: string, fn: () => unknown) => fn()),
     prismaBase: {
       channel: { findMany: vi.fn(), findFirst: vi.fn() },
@@ -45,7 +46,9 @@ vi.mock("@/services/contacts", mocks.empty);
 vi.mock("@/services/conversations", mocks.empty);
 vi.mock("@/services/distribution", mocks.empty);
 vi.mock("@/services/ai/attendance-gate", mocks.empty);
-vi.mock("@/lib/meta-webhook-signature", () => ({ verifyMetaWebhookSignature: () => true }));
+vi.mock("@/lib/meta-webhook-signature", () => ({
+  verifyMetaWebhookSignature: (...a: unknown[]) => mocks.verify(...a),
+}));
 vi.mock("@/lib/crypto/secrets", () => ({ decryptSecret: (s: string) => s, isEncryptedSecret: () => false }));
 vi.mock("@/lib/storage/local", mocks.empty);
 vi.mock("@/lib/queue", () => ({ enqueueMetaWebhookEvent: mocks.enqueue }));
@@ -141,7 +144,18 @@ beforeEach(() => {
   mocks.stamp.value = "1";
   mocks.prismaBase.metaWebhookEvent.create.mockResolvedValue({ id: "evt-new" });
   mocks.prismaBase.channel.findFirst.mockResolvedValue(null);
+  mocks.verify.mockImplementation(() => true);
 });
+
+/** findFirst do roteamento sem slug: org dona por phone_number_id. */
+function routeOwners(map: Record<string, string>) {
+  mocks.prismaBase.channel.findFirst.mockImplementation(
+    async (args: { where: { config?: { equals?: string } } }) => {
+      const org = map[args.where.config?.equals ?? ""];
+      return org ? { id: `ch-${org}`, organizationId: org, organization: { slug: org.slice(4) } } : null;
+    },
+  );
+}
 
 describe("handleMetaWebhookPost com escopo — numero de outra org", () => {
   it("numero da org B na URL da org A: 200 ignored_foreign_phone, sem linha nem job", async () => {
@@ -204,21 +218,70 @@ describe("handleMetaWebhookPost com escopo — numero de outra org", () => {
     expect(phoneOwnerQueries()).toBe(0);
   });
 
-  it("sem slug, lote misto A+B: corpo gravado mantem as duas entries", async () => {
-    mocks.prismaBase.channel.findFirst.mockResolvedValue({
-      organizationId: "org-a",
-      organization: { slug: "a" },
-    });
+  it("sem slug, lote misto A+B: cada org grava e enfileira só a sua parte (Etapa 1.1)", async () => {
+    routeOwners({ "pn-a": "org-a", "pn-b": "org-b" });
     owners({ "pn-a": ["org-a"], "pn-b": ["org-b"] });
-    await handleMetaWebhookPost(
+    const res = await handleMetaWebhookPost(
       post([
         { id: "w1", changes: [change("pn-a")] },
-        { id: "w2", changes: [change("pn-b")] },
+        { id: "w2", changes: [change("pn-b"), change("pn-a")] },
       ], "http://x/api/webhooks/meta"),
     );
-    const data = (mocks.prismaBase.metaWebhookEvent.create.mock.calls[0] as unknown as [{ data: { rawBody: { entry: unknown[] } } }])[0].data;
-    expect(data.rawBody.entry).toHaveLength(2);
-    expect(phoneOwnerQueries()).toBe(0);
+    expect(res).toEqual({ status: "accepted" });
+    const bodies = mocks.prismaBase.metaWebhookEvent.create.mock.calls.map(
+      (c) => JSON.stringify((c as unknown as [{ data: { rawBody: unknown } }])[0].data.rawBody),
+    );
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).toContain("pn-a");
+    expect(bodies[0]).not.toContain("pn-b");
+    expect(bodies[1]).toContain("pn-b");
+    expect(bodies[1]).not.toContain("pn-a");
+    expect(mocks.enqueue.mock.calls.map((c) => (c as unknown as [{ organizationId: string }])[0].organizationId)).toEqual([
+      "org-a",
+      "org-b",
+    ]);
+    // Cada parte roda no contexto da sua org.
+    expect(mocks.withSystemContext.mock.calls.map((c) => c[0])).toEqual(["org-a", "org-b"]);
+  });
+
+  it("sem slug, lote misto: assinatura conferida sobre o corpo ORIGINAL; parte sem assinatura válida é recusada", async () => {
+    routeOwners({ "pn-a": "org-a", "pn-b": "org-b" });
+    owners({ "pn-a": ["org-a"], "pn-b": ["org-b"] });
+    const original = JSON.stringify({
+      object: "whatsapp_business_account",
+      entry: [{ id: "w1", changes: [change("pn-a"), change("pn-b")] }],
+    });
+    mocks.verify.mockImplementation((...a: unknown[]) => a[0] === original);
+    const res = await handleMetaWebhookPost(
+      new Request("http://x/api/webhooks/meta", {
+        method: "POST",
+        headers: { "x-hub-signature-256": "sha256=ok" },
+        body: original,
+      }),
+    );
+    expect(res).toEqual({ status: "accepted" });
+    expect(mocks.enqueue).toHaveBeenCalledTimes(2);
+    // Assinatura não casa com o original: nada é gravado nem enfileirado.
+    vi.clearAllMocks();
+    mocks.verify.mockImplementation(() => false);
+    await handleMetaWebhookPost(
+      new Request("http://x/api/webhooks/meta", {
+        method: "POST",
+        headers: { "x-hub-signature-256": "sha256=bad" },
+        body: original,
+      }),
+    );
+    expect(mocks.prismaBase.metaWebhookEvent.create).not.toHaveBeenCalled();
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("sem slug, lote com dois números da MESMA org: caminho de sempre (um evento)", async () => {
+    routeOwners({ "pn-a": "org-a", "pn-a2": "org-a" });
+    await handleMetaWebhookPost(
+      post([{ id: "w1", changes: [change("pn-a"), change("pn-a2")] }], "http://x/api/webhooks/meta"),
+    );
+    expect(mocks.prismaBase.metaWebhookEvent.create).toHaveBeenCalledTimes(1);
+    expect(mocks.enqueue).toHaveBeenCalledTimes(1);
   });
 
   it("numero que trocou de org (B -> A): carimbo mudou, nao usa dono antigo do cache", async () => {

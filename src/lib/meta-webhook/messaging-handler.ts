@@ -418,6 +418,9 @@ async function findChannelByEntryId(
   for (const path of paths) {
     const channel = await prismaBase.channel.findFirst({
       where: { type, config: { path: [path], equals: entryId } },
+      // Determinístico se houver duplicata legada (Etapa 1.1): CONNECTED
+      // primeiro, depois o editado por último.
+      orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
       select: CHANNEL_SELECT,
     });
     if (channel) return toChannelHit(channel);

@@ -7,6 +7,7 @@
 
 import { prismaBase } from "@/lib/prisma-base";
 import { SYSTEM_MESSAGE_DEFAULTS, systemMessage, type SystemMessages } from "@/lib/ai-v2/system-messages";
+import { getOrgIdOrNull } from "@/lib/request-context";
 
 const db = prismaBase as unknown as {
   $queryRawUnsafe: <T = unknown>(q: string, ...v: unknown[]) => Promise<T>;
@@ -139,11 +140,17 @@ export function pickPromisedModelId(
 /** Erro do executor quando o texto da mensagem pronta foi barrado por repetir uma recente. */
 export const MESSAGE_MODEL_REPEATED = "não reenviada: igual a uma mensagem recente";
 
-/** Último #reset da conversa (sessão de teste), ou null. */
+/**
+ * Último #reset da conversa (sessão de teste), ou null.
+ *
+ * Etapa 1.1 — as três leituras de `ai_simple_turn_logs` deste arquivo filtram
+ * a org do contexto quando há (o motor roda em `withSystemContext`); sem
+ * contexto, a consulta é a de sempre.
+ */
 export async function lastV2ResetAt(conversationId: string): Promise<Date | null> {
   const rows = await db.$queryRawUnsafe<Array<{ at: Date | null }>>(
-    `SELECT MAX("createdAt") AS "at" FROM "ai_simple_turn_logs" WHERE "conversationId"=$1 AND "prompt"='reset'`,
-    conversationId,
+    `SELECT MAX("createdAt") AS "at" FROM "ai_simple_turn_logs" WHERE "conversationId"=$1 AND "prompt"='reset' AND ($2::text IS NULL OR "organizationId"=$2)`,
+    conversationId, getOrgIdOrNull(),
   );
   return rows[0]?.at ? new Date(rows[0].at) : null;
 }
@@ -193,8 +200,8 @@ export function appliedRuleIdsFromRows(rows: Array<{ ruleId: string | null; exec
 export async function recentlyAppliedRuleIds(conversationId: string): Promise<Set<string>> {
   const since = (await lastV2ResetAt(conversationId)) ?? new Date(0);
   const rows = await db.$queryRawUnsafe<Array<{ ruleId: string | null; executedActions: unknown }>>(
-    `SELECT "contextSnapshot"->>'appliedRuleId' AS "ruleId", "executedActions" FROM "ai_simple_turn_logs" WHERE "conversationId"=$1 AND "createdAt" >= $2 AND "contextSnapshot"->>'appliedRuleId' IS NOT NULL ORDER BY "createdAt" DESC LIMIT 50`,
-    conversationId, since,
+    `SELECT "contextSnapshot"->>'appliedRuleId' AS "ruleId", "executedActions" FROM "ai_simple_turn_logs" WHERE "conversationId"=$1 AND "createdAt" >= $2 AND "contextSnapshot"->>'appliedRuleId' IS NOT NULL AND ($3::text IS NULL OR "organizationId"=$3) ORDER BY "createdAt" DESC LIMIT 50`,
+    conversationId, since, getOrgIdOrNull(),
   );
   return appliedRuleIdsFromRows(rows);
 }
@@ -204,8 +211,8 @@ export async function recentlySentMessageModels(conversationId: string, modelIds
   if (modelIds.length === 0) return new Set();
   const since = resendWindowStart(Date.now(), await lastV2ResetAt(conversationId));
   const rows = await db.$queryRawUnsafe<Array<{ executedActions: unknown }>>(
-    `SELECT "executedActions" FROM "ai_simple_turn_logs" WHERE "conversationId"=$1 AND "createdAt" >= $2 ORDER BY "createdAt" DESC LIMIT 50`,
-    conversationId, since,
+    `SELECT "executedActions" FROM "ai_simple_turn_logs" WHERE "conversationId"=$1 AND "createdAt" >= $2 AND ($3::text IS NULL OR "organizationId"=$3) ORDER BY "createdAt" DESC LIMIT 50`,
+    conversationId, since, getOrgIdOrNull(),
   );
   const sent = sentMessageModelIds(rows);
   return new Set(modelIds.filter((id) => sent.has(id)));

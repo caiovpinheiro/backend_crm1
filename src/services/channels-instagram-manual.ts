@@ -162,7 +162,9 @@ async function resolveViaInstagramLogin(
   const meId = (me.data.user_id || me.data.id || "").trim();
   const username = (me.data.username || "").trim();
   const displayName = (me.data.name || username).trim();
-  const instagramUserId = (requestedIgId || meId).trim();
+  // Etapa 1.1: o id vem SEMPRE do token (`/me`). Antes, sem `me.id`, o id
+  // colado no corpo era aceito sem conferência.
+  const instagramUserId = meId;
   if (!instagramUserId) {
     return {
       ok: false,

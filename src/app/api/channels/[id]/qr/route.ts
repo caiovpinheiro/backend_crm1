@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+
+import { requireCanAny } from "@/lib/auth-helpers";
 import QRCode from "qrcode";
 
 import { auth } from "@/lib/auth";
@@ -70,6 +72,9 @@ function firstMetaQrdl(payload: unknown): MetaQrdlItem | null {
 }
 
 export async function GET(request: Request, context: RouteContext) {
+  // Etapa 1.1: permissão de canal (presets: Admin e Gestor mantêm o acesso).
+  const channelGate = await requireCanAny(["channel:edit", "settings:channels"]);
+  if (!channelGate.ok) return channelGate.response;
   try {
     const session = await auth();
     if (!session?.user) {

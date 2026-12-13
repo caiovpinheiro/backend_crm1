@@ -2667,31 +2667,15 @@ export async function handleMetaWebhookPost(
       // findFirst rodava 1× por POST (somado ao findMany de appSecrets,
       // eram 2 lookups de channel por webhook — stress sa221601).
       // Invalidado na edição de canal (versão `channel:<org>`).
-      const channel = await wrapChannelLookup(
-        metaWebhookPhoneKey(phoneNumberId),
-        META_WH_CACHE_TTL_SEC,
-        async () => {
-          const ch = await prismaBase.channel.findFirst({
-            where: {
-              type: "WHATSAPP",
-              provider: "META_CLOUD_API",
-              config: { path: ["phoneNumberId"], equals: phoneNumberId },
-            },
-            // Determinístico se houver duplicata legada (mesmo número em mais
-            // de um canal): CONNECTED primeiro (ordem do enum no Postgres),
-            // depois o editado por último. Canal novo com número de outra org
-            // é recusado na criação (assertMetaPhoneNumberIdAvailable).
-            orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
-            select: { organizationId: true, organization: { select: { slug: true } } },
-          });
-          return ch
-            ? {
-                organizationId: ch.organizationId,
-                organizationSlug: ch.organization?.slug ?? "",
-              }
-            : null;
-        },
-      );
+      const groups = await splitWhatsappBatchByOrg(parsed, phoneNumberId);
+      if (groups) {
+        // Lote com números de mais de uma org (Etapa 1.1): cada org processa
+        // só as suas changes, no próprio contexto. Antes o lote inteiro ia
+        // para a org do 1º número e as changes das outras eram descartadas
+        // como "unknown_phone" (evento perdido).
+        return executeSplitWhatsappBatch(request, bodyText, groups);
+      }
+      const channel = await resolveMetaPhoneScope(phoneNumberId);
       if (channel) {
         inferredScope = {
           organizationId: channel.organizationId,
@@ -2794,6 +2778,7 @@ async function findMessagingChannelForEntryId(
         OR: [{ type: "INSTAGRAM" }, { type: "FACEBOOK" }],
         config: { path: [path], equals: entryId },
       },
+      orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
       select: {
         organizationId: true,
         organization: { select: { slug: true } },
@@ -2821,6 +2806,113 @@ async function findMessagingChannelForEntryId(
     organizationId: matched[0].organizationId,
     organizationSlug: matched[0].organization?.slug ?? "",
   };
+}
+
+/**
+ * Org dona do `phone_number_id` (canal Meta Cloud), com o mesmo critério e
+ * cache do roteamento do webhook sem slug. Determinístico se houver
+ * duplicata legada: CONNECTED primeiro (ordem do enum no Postgres), depois o
+ * editado por último. Canal novo com número de outra org é recusado na
+ * criação (`assertMetaPhoneNumberIdAvailable`).
+ */
+async function resolveMetaPhoneScope(phoneNumberId: string): Promise<WebhookScope | null> {
+  return wrapChannelLookup(
+    metaWebhookPhoneKey(phoneNumberId),
+    META_WH_CACHE_TTL_SEC,
+    async () => {
+      const ch = await prismaBase.channel.findFirst({
+        where: {
+          type: "WHATSAPP",
+          provider: "META_CLOUD_API",
+          config: { path: ["phoneNumberId"], equals: phoneNumberId },
+        },
+        orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
+        select: { organizationId: true, organization: { select: { slug: true } } },
+      });
+      return ch
+        ? { organizationId: ch.organizationId, organizationSlug: ch.organization?.slug ?? "" }
+        : null;
+    },
+  );
+}
+
+type WhatsappBatchGroup = { scope: WebhookScope; body: Record<string, unknown> };
+
+/**
+ * Divide um lote WhatsApp (sem slug) por org dona de cada `phone_number_id`.
+ * Devolve `null` quando o lote é de uma org só (ou não dá para dividir): aí
+ * segue o caminho de sempre. Change sem dono conhecido fica com a org do
+ * 1º número, como antes.
+ */
+async function splitWhatsappBatchByOrg(
+  body: Record<string, unknown>,
+  firstPhoneNumberId: string,
+): Promise<WhatsappBatchGroup[] | null> {
+  if (str(body.object) !== "whatsapp_business_account") return null;
+  const entries = Array.isArray(body.entry) ? body.entry : [];
+  const pids = new Set<string>();
+  for (const entry of entries) {
+    const changes = (entry as { changes?: unknown } | null)?.changes;
+    if (!Array.isArray(changes)) continue;
+    for (const c of changes) {
+      const pid = changePhoneId(c);
+      if (pid) pids.add(pid);
+    }
+  }
+  if (pids.size < 2) return null;
+  const scopes = new Map<string, WebhookScope | null>();
+  for (const pid of pids) scopes.set(pid, await resolveMetaPhoneScope(pid));
+  const orgs = new Set([...scopes.values()].filter(Boolean).map((sc) => sc!.organizationId));
+  if (orgs.size < 2) return null;
+
+  const primary = scopes.get(firstPhoneNumberId) ?? null;
+  const byOrg = new Map<string, { scope: WebhookScope; entries: unknown[] }>();
+  for (const entry of entries) {
+    const e = entry as { changes?: unknown } | null;
+    if (!e || !Array.isArray(e.changes)) continue;
+    const perOrg = new Map<string, unknown[]>();
+    for (const c of e.changes) {
+      const sc = scopes.get(changePhoneId(c)) ?? primary;
+      if (!sc) continue; // sem dono e sem org primária: ignorado, como antes
+      if (!byOrg.has(sc.organizationId)) byOrg.set(sc.organizationId, { scope: sc, entries: [] });
+      if (!perOrg.has(sc.organizationId)) perOrg.set(sc.organizationId, []);
+      perOrg.get(sc.organizationId)!.push(c);
+    }
+    for (const [orgId, changes] of perOrg) {
+      byOrg.get(orgId)!.entries.push({ ...e, changes });
+    }
+  }
+  return [...byOrg.values()].map((g) => ({ scope: g.scope, body: { ...body, entry: g.entries } }));
+}
+
+/**
+ * Processa cada parte do lote no contexto da sua org. A assinatura é
+ * conferida sobre o corpo ORIGINAL contra os segredos de CADA org: um App
+ * Secret próprio de uma org não autentica changes de número de outra.
+ */
+async function executeSplitWhatsappBatch(
+  request: Request,
+  signedRawBody: string,
+  groups: WhatsappBatchGroup[],
+): Promise<Response> {
+  log.info(
+    `Lote WhatsApp com ${groups.length} orgs — processando separado (${groups
+      .map((g) => g.scope.organizationSlug || g.scope.organizationId)
+      .join(", ")})`,
+  );
+  let worst: Response | null = null;
+  for (const g of groups) {
+    const sub = new Request(request.url, {
+      method: "POST",
+      headers: request.headers,
+      body: JSON.stringify(g.body),
+    });
+    const res = await withSystemContext(g.scope.organizationId, () =>
+      executePostBody(sub, g.scope, false, { signedRawBody }),
+    );
+    if (!worst || res.status > worst.status) worst = res;
+  }
+  return worst ?? NextResponse.json({ status: "ignored" });
 }
 
 // URL com escopo de org (/api/webhooks/meta/<slug>): a Meta entrega o mesmo
@@ -2952,8 +3044,11 @@ async function executePostBody(
   // true so quando o escopo veio da URL (/<slug>). No caminho sem slug o escopo
   // eh inferido do proprio payload e o filtro de numero de outra org nao roda.
   scopeFromUrl = false,
+  // Parte de um lote dividido por org: a assinatura é do corpo original.
+  opts: { signedRawBody?: string } = {},
 ): Promise<Response> {
   const rawBody = await request.text();
+  const signedBody = opts.signedRawBody ?? rawBody;
   const signature = request.headers.get("x-hub-signature-256");
 
   log.debug(`POST recebido (${rawBody.length} bytes, assinatura=${signature ? "sim" : "não"}, scope=${scope?.organizationSlug ?? "(legacy)"})`);
@@ -2962,7 +3057,7 @@ async function executePostBody(
   let signatureValid = false;
   if (secrets.length > 0) {
     signatureValid = secrets.some((s) =>
-      verifyMetaWebhookSignature(rawBody, signature, s),
+      verifyMetaWebhookSignature(signedBody, signature, s),
     );
     if (!signatureValid) {
       log.warn(
@@ -3096,6 +3191,24 @@ function webhookPayloadHasCallsField(body: Record<string, unknown>): boolean {
   return false;
 }
 
+/**
+ * Defesa em profundidade (Etapa 1.1): change cujo número tem dono conhecido
+ * e o dono NÃO é a org do contexto não é processada aqui (o lote sem slug já
+ * é dividido por org; isto cobre o env legado `META_WHATSAPP_PHONE_NUMBER_ID`
+ * e eventos gravados antes da divisão). Falha na consulta = segue (as
+ * buscas abaixo já são escopadas).
+ */
+async function isForeignPhoneForContext(phoneNumberId: string): Promise<boolean> {
+  const orgId = getOrgIdOrNull();
+  if (!orgId) return false;
+  try {
+    const owners = (await loadPhoneOwners([phoneNumberId])).get(phoneNumberId) ?? [];
+    return owners.length > 0 && !owners.includes(orgId);
+  } catch {
+    return false;
+  }
+}
+
 export async function processMetaWebhookPayload(
   body: Record<string, unknown>,
   opts: { metaWebhookEventId: string | null },
@@ -3124,6 +3237,11 @@ export async function processMetaWebhookPayload(
           log.warn(
             `inbound ignorado — número aposentado/ignorado phone=${phoneNumberId}`,
           );
+          continue;
+        }
+        if (await isForeignPhoneForContext(phoneNumberId)) {
+          skipReason = `foreign_phone ${phoneNumberId}`;
+          log.warn(`change de número de outra org ignorada phone=${phoneNumberId}`);
           continue;
         }
         const inboundChannel = await findChannelByPhoneNumberId(phoneNumberId);
