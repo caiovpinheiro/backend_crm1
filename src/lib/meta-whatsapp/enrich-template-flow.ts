@@ -609,3 +609,31 @@ export async function resolveTemplateHeaderMediaFormat(
     ? analysis.headerFormat
     : null;
 }
+
+/**
+ * Definição completa do template na Graph (cabeçalho, corpo, rodapé, botões,
+ * `parameter_format`, categoria), para montar o texto gravado no chat.
+ * Tenta o ID Graph e, se não houver ou falhar, a listagem por nome + idioma
+ * (template criado direto na Meta e nunca cadastrado em Configurações não
+ * tem ID salvo). Nunca lança: devolve `null` quando não acha.
+ */
+export async function fetchTemplateDefinitionForChat(
+  client: MetaWhatsAppClient,
+  args: { templateName: string; languageCode: string; templateGraphId?: string | null },
+): Promise<Record<string, unknown> | null> {
+  const gid = args.templateGraphId?.trim();
+  if (gid) {
+    try {
+      const o = asRecord(await client.getMessageTemplateByGraphId(gid));
+      if (o && Array.isArray(o.components)) return o;
+    } catch {
+      /* cai na listagem */
+    }
+  }
+  try {
+    const found = await findTemplateByListing(client, args.templateName, args.languageCode);
+    return found.row ? (found.row as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
