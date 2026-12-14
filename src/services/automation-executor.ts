@@ -158,6 +158,9 @@ import {
   PROACTIVE_HOLD_VAR,
   PROACTIVE_HOLD_SINCE_VAR,
   parseHoldSince,
+  GUARD_CAP_HOLD_VAR,
+  GUARD_CAP_TRIES_VAR,
+  GUARD_CAP_MAX_TRIES,
 } from "@/services/automation-context";
 import {
   checkProactiveSend,
@@ -179,7 +182,11 @@ import {
 } from "@/services/whatsapp-conversation";
 import { activeConversationOnAccountWhere } from "@/services/conversations";
 import { noteMessageChange, noteMessageRowChange } from "@/lib/cache/message-versions";
-import { isOutboundGuardBlockedError, withOutboundGuardScope } from "@/lib/outbound-guard-scope";
+import {
+  isOutboundGuardBlockedError,
+  withOutboundGuardScope,
+  type OutboundGuardBlocked,
+} from "@/lib/outbound-guard-scope";
 import { isWebchatChannelRef, isWebchatConversation } from "@/lib/webchat/outbound-guard";
 import { webhookHeaderEntries } from "@/lib/webhook-headers";
 
@@ -2829,6 +2836,42 @@ async function holdAutomationStep(
     proactiveHeld: true,
     note: "retido: envios proativos parados (kill switch); nova tentativa automática",
   };
+}
+
+/**
+ * Passo barrado pelo teto por conversa da trava de envio (muitas mensagens
+ * automáticas em 1 min): em vez de encerrar o fluxo, deixa o contexto parado
+ * NESTE passo e o executa de novo quando a janela esvazia (sweeper), de onde
+ * parou. Devolve a nota do log, ou null quando não retém (outro motivo da
+ * trava, sem contato ou tentativas esgotadas) e o fluxo encerra como antes.
+ */
+async function holdStepForGuardCap(
+  rt: RuntimeContext,
+  step: { id: string },
+  err: OutboundGuardBlocked,
+  flowVariables: Record<string, unknown>,
+): Promise<string | null> {
+  if (err.reason !== "conversation_cap" || !rt.contactId) return null;
+  try {
+    const existing = await getActiveContext(rt.automationId, rt.contactId);
+    const vars = (existing?.variables as Record<string, unknown> | null) ?? {};
+    const prior = existing?.currentStepId === step.id ? Number(vars[GUARD_CAP_TRIES_VAR]) : 0;
+    const tries = (Number.isFinite(prior) && prior > 0 ? prior : 0) + 1;
+    if (tries > GUARD_CAP_MAX_TRIES) return null;
+    const waitMs = Math.max(
+      5_000,
+      typeof err.retryAfterMs === "number" && err.retryAfterMs > 0 ? err.retryAfterMs : 60_000,
+    );
+    await persistPausedContext(rt, step.id, waitMs, {
+      ...flowVariables,
+      [GUARD_CAP_HOLD_VAR]: step.id,
+      [GUARD_CAP_TRIES_VAR]: tries,
+    });
+    return `nova tentativa automática em ${Math.round(waitMs / 1000)} s (${tries}/${GUARD_CAP_MAX_TRIES})`;
+  } catch (holdErr) {
+    log.warn("Falha ao reter passo para nova tentativa (trava de envio):", holdErr);
+    return null;
+  }
 }
 
 /**
@@ -6753,7 +6796,10 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
 
       if (isOutboundGuardBlockedError(err)) {
         // Trava de última milha: retenção, não falha de envio. Sem ramo de
-        // falha e sem contar erro; o fluxo termina e libera o contato.
+        // falha e sem contar erro. Teto por conversa: o passo fica retido e
+        // sai de novo quando a janela esvazia; demais motivos encerram o fluxo.
+        const retry = await holdStepForGuardCap(rt, step, err, flowVariables);
+        if (retry) pausedAtEnd = true;
         await logStep({
           automationId,
           contactId: rt.contactId,
@@ -6761,7 +6807,7 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
           stepId: step.id,
           stepType: step.type,
           status: "SKIPPED",
-          message: `${stepLabel} — ${msg}`,
+          message: `${stepLabel} — ${msg}${retry ? ` — ${retry}` : ""}`,
           payload: cleanConfig,
         });
         break;
@@ -7221,6 +7267,8 @@ export async function continueFromStep(
       if (!SILENT_STEP_TYPES.has(step.type)) contTalked = true;
       const msg = err instanceof Error ? err.message : String(err);
       if (isOutboundGuardBlockedError(err)) {
+        // Teto por conversa: retém o passo para nova tentativa (ver acima).
+        const retry = await holdStepForGuardCap(rt, step, err, flowVariables);
         await logStep({
           automationId,
           contactId,
@@ -7228,7 +7276,7 @@ export async function continueFromStep(
           stepId: step.id,
           stepType: step.type,
           status: "SKIPPED",
-          message: `${stepLabel} — ${msg}`,
+          message: `${stepLabel} — ${msg}${retry ? ` — ${retry}` : ""}`,
         });
         break;
       }

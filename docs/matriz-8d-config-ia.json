@@ -895,6 +895,7 @@
     "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-context-silent-release.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
+    "src/services/__tests__/automation-continue-from-step-result.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-proactive-kill-switch.test.ts",
     "src/services/__tests__/automation-soltura-ritmo.test.ts",
@@ -1033,6 +1034,7 @@
    "testes": [
     "src/lib/meta-webhook/__tests__/stale-paused-wait-inbound.test.ts",
     "src/lib/meta-whatsapp/__tests__/template-chat-content.test.ts",
+    "src/services/__tests__/automation-continue-from-step-result.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-proactive-kill-switch.test.ts",
     "src/services/__tests__/automation-soltura-ritmo.test.ts",

@@ -14,6 +14,8 @@ export type OutboundGuardBlocked = Error & {
   code: typeof OUTBOUND_GUARD_BLOCKED_CODE;
   reason: string;
   origin: string;
+  /** Teto por conversa: em quanto tempo a janela esvazia. */
+  retryAfterMs?: number;
 };
 
 export function isOutboundGuardBlockedError(err: unknown): err is OutboundGuardBlocked {
