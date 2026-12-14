@@ -1287,12 +1287,12 @@ export function resolveOutboundChannelId(
   if (customer) {
     if (allowed && !allowed.includes(customer)) {
       throw new MetaSendFailureError(
-        "O número em que o lead mandou a última mensagem não está entre os canais selecionados neste passo.",
+        "O número em que o cliente mandou a última mensagem não está entre os canais selecionados neste passo.",
       );
     }
     if (cfgChannelId && cfgChannelId !== customer) {
       log.info(
-        `Envio no número da última mensagem do lead ${customer} (passo pedia ${cfgChannelId}; event=${rt.event})`,
+        `Envio no número da última mensagem do cliente ${customer} (passo pedia ${cfgChannelId}; event=${rt.event})`,
       );
     }
     return customer;
