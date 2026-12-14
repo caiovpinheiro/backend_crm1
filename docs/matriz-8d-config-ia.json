@@ -417,6 +417,7 @@
     "src/test-setup/integration-summary.test.ts",
     "src/test-setup/io-probe.ts",
     "src/workers/__tests__/campaign-proactive-kill-switch.test.ts",
+    "src/workers/__tests__/campaign-template-chat-content.test.ts",
     "src/workers/__tests__/send-queues-proactive-retry.test.ts",
     "src/workers/baileys/__tests__/group-media.test.ts",
     "src/workers/baileys/__tests__/return-to-human-routing.test.ts",
