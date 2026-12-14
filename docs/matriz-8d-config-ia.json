@@ -509,6 +509,7 @@
     "src/lib/__tests__/automation-first-message-channel.test.ts",
     "src/lib/__tests__/automation-send-email-account.test.ts",
     "src/lib/csat/config.test.ts",
+    "src/services/__tests__/automation-product-sent-channel.test.ts",
     "src/services/__tests__/automation-stage-trigger.test.ts",
     "src/services/ai-v2/__tests__/agent-resolver.test.ts",
     "src/services/ai-v2/__tests__/agents-list.test.ts",

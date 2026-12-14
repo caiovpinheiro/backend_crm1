@@ -1231,12 +1231,9 @@ async function loadCustomerLastInboundChannelId(
       orderBy: { createdAt: "desc" },
       select: { channelId: true },
     });
-    if (!last?.channelId) return null;
-    const connected = await prisma.channel.findFirst({
-      where: { id: last.channelId, status: "CONNECTED" },
-      select: { id: true },
-    });
-    return connected?.id ?? null;
+    // Sem filtro de status: regra do CRM é responder sempre pelo número em
+    // que o lead falou por último — nunca cair para outro número.
+    return last?.channelId ?? null;
   } catch (err) {
     log.warn({ err }, "[automation] último canal do cliente indisponível");
     return null;
@@ -1244,10 +1241,9 @@ async function loadCustomerLastInboundChannelId(
 }
 
 /**
- * `resolveOutboundChannelId` para envios de sessão (texto, mídia, botões,
- * lista, pergunta): com o número em aberto no passo, sai pelo número da
- * última mensagem do cliente. Template e Flow não passam por aqui — dependem
- * do que foi aprovado em cada número.
+ * `resolveOutboundChannelId` para todo envio da automação (texto, mídia,
+ * botões, lista, pergunta, template e Flow): sai pelo número da última
+ * mensagem do cliente (`loadCustomerLastInboundChannelId`).
  */
 async function resolveSessionOutboundChannelId(
   cfg: Record<string, unknown>,
@@ -1269,9 +1265,11 @@ async function resolveSessionOutboundChannelId(
  * obrigatório e gerava envio no número errado (sessão 24h fechada).
  * Campanha / stage_changed / demais: passo explícito, depois o canal
  * herdado do payload (`rt.activeChannelId` / conversa).
- * `preferCustomerChannel` (envio de sessão): passo com "Selecionar tudo",
- * vários números ou nenhum número sai pelo número da última mensagem do
- * cliente (`rt.customerChannelId`) quando ele é permitido no passo.
+ * `preferCustomerChannel`: regra do CRM — o envio sai SEMPRE pelo número da
+ * última mensagem do cliente (`rt.customerChannelId`), em qualquer gatilho
+ * menos campanha, ganhando do número fixo do passo e do ticket da tela
+ * (deal 76748: lead no Comercial 2, disparo manual de Flow saiu pelo
+ * Comercial, fora da janela). Se o passo não permite esse número, não envia.
  */
 export function resolveOutboundChannelId(
   cfg: Record<string, unknown>,
@@ -1281,6 +1279,24 @@ export function resolveOutboundChannelId(
   const cfgChannelId = readString(cfg, "channelId")?.trim() || null;
   const bound = resolveBoundChannelId(rt);
   const allowed = readStepAllowedChannelIds(cfg);
+  // Campanha escolhe o número no wizard; o resto responde pelo do cliente.
+  const customer =
+    opts?.preferCustomerChannel && rt.event !== "campaign_trigger"
+      ? rt.customerChannelId?.trim() || null
+      : null;
+  if (customer) {
+    if (allowed && !allowed.includes(customer)) {
+      throw new MetaSendFailureError(
+        "O número em que o lead mandou a última mensagem não está entre os canais selecionados neste passo.",
+      );
+    }
+    if (cfgChannelId && cfgChannelId !== customer) {
+      log.info(
+        `Envio no número da última mensagem do lead ${customer} (passo pedia ${cfgChannelId}; event=${rt.event})`,
+      );
+    }
+    return customer;
+  }
   // Disparo que nasceu de um canal (payload com `channelId`: contato criado,
   // conversa criada…) também sai por ele — não pelo canal fixo do passo.
   const payloadBound = Boolean(readString(rt.data ?? {}, "channelId")?.trim());
@@ -1297,17 +1313,11 @@ export function resolveOutboundChannelId(
     }
     return bound;
   }
-  const customer = opts?.preferCustomerChannel
-    ? rt.customerChannelId?.trim() || null
-    : null;
   if (allowed?.length === 1) return allowed[0] ?? null;
   if (allowed && allowed.length > 1) {
-    if (customer && allowed.includes(customer)) return customer;
     if (bound && allowed.includes(bound)) return bound;
     return allowed[0] ?? null;
   }
-  // "Selecionar tudo" ou passo sem número: onde o cliente falou por último.
-  if (customer && (cfg.channelScope === "all" || !cfgChannelId)) return customer;
   return cfgChannelId || bound || null;
 }
 
@@ -4248,7 +4258,7 @@ export async function executeStep(
         );
       }
 
-      const tplChannelId = resolveOutboundChannelId(cfg, rt);
+      const tplChannelId = await resolveSessionOutboundChannelId(cfg, rt);
       let tplConversationId: string | undefined;
       if (rt.contactId) {
         const conv = await resolveAutomationSendConv(
@@ -5040,7 +5050,7 @@ export async function executeStep(
       const flowVars = (cfg as Record<string, unknown>)["__variables"] as
         | Record<string, unknown>
         | undefined;
-      const flowChannelId = resolveOutboundChannelId(cfg, rt);
+      const flowChannelId = await resolveSessionOutboundChannelId(cfg, rt);
       let conversationId: string | undefined;
       if (rt.contactId) {
         const conv = await resolveAutomationSendConv(
