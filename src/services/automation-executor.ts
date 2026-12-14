@@ -1024,6 +1024,7 @@ const INBOUND_BOUND_EVENTS = new Set([
 
 type ChannelBindSource = {
   event?: string | null;
+  lastInboundChannelId?: string | null;
   data?: Record<string, unknown>;
   conversation?: { id?: string; channelId?: string | null } | null;
   activeChannelId?: string | null;
@@ -1106,6 +1107,71 @@ function sendConvOptsFromRt(
   };
 }
 
+/** Campanha escolhe o número no wizard; o resto responde pelo do lead. */
+function lastInboundChannelForSend(rt: ChannelBindSource): string | null {
+  if (rt.event === "campaign_trigger") return null;
+  return rt.lastInboundChannelId?.trim() || null;
+}
+
+/**
+ * Última mensagem que o lead mandou por WhatsApp, em qualquer ticket do
+ * contato: número (canal) e ticket. `null` se ele nunca escreveu.
+ */
+export async function loadLastInboundWhatsApp(
+  contactId: string,
+): Promise<{ channelId: string; conversationId: string } | null> {
+  const convs = await prisma.conversation.findMany({
+    where: { contactId, channel: "whatsapp" },
+    select: { id: true },
+  });
+  if (convs.length === 0) return null;
+  const last = await prisma.message.findFirst({
+    where: {
+      conversationId: { in: convs.map((c) => c.id) },
+      direction: "in",
+      channelId: { not: null },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { channelId: true, conversationId: true },
+  });
+  return last?.channelId ? { channelId: last.channelId, conversationId: last.conversationId } : null;
+}
+
+/**
+ * Snapshot da conversa preso ao ticket da última mensagem do lead (fora de
+ * campanha e de gatilho de outro canal, como webchat/Instagram). Assim o
+ * envio e o registro no inbox saem no mesmo ticket/número em que ele falou.
+ */
+async function loadConversationForLastInbound(
+  contactId: string,
+  data: Record<string, unknown>,
+  event: string,
+): Promise<{
+  conversation: ConversationSnapshot | null;
+  lastInboundChannelId: string | null;
+}> {
+  const conversation = await loadConversationSnapshot(contactId, data);
+  if (event === "campaign_trigger") return { conversation, lastInboundChannelId: null };
+  if (conversation && conversation.channel && conversation.channel !== "whatsapp") {
+    return { conversation, lastInboundChannelId: null };
+  }
+  let last: Awaited<ReturnType<typeof loadLastInboundWhatsApp>> = null;
+  try {
+    last = await loadLastInboundWhatsApp(contactId);
+  } catch (err) {
+    log.warn({ err, contactId }, "[automation] última mensagem do lead indisponível — segue o canal do ticket");
+  }
+  if (!last) return { conversation, lastInboundChannelId: null };
+  if (conversation?.id === last.conversationId) {
+    return { conversation, lastInboundChannelId: last.channelId };
+  }
+  const pinned = await loadConversationSnapshot(contactId, {
+    ...data,
+    conversationId: last.conversationId,
+  });
+  return { conversation: pinned ?? conversation, lastInboundChannelId: last.channelId };
+}
+
 /**
  * Resolve o canal usado num passo de envio.
  *
@@ -1120,8 +1186,25 @@ export function resolveOutboundChannelId(
   rt: RuntimeContext,
 ): string | null {
   const cfgChannelId = readString(cfg, "channelId")?.trim() || null;
-  const bound = resolveBoundChannelId(rt);
   const allowed = readStepAllowedChannelIds(cfg);
+  // Regra do CRM: responde sempre pelo número em que o lead mandou a última
+  // mensagem — ganha do número fixo do passo e do ticket que veio da tela
+  // (deal 76748: lead no Comercial 2, disparo manual saiu pelo Comercial).
+  const lastInbound = lastInboundChannelForSend(rt);
+  if (lastInbound) {
+    if (allowed && !allowed.includes(lastInbound)) {
+      throw new MetaSendFailureError(
+        "O número em que o lead mandou a última mensagem não está entre os canais selecionados neste passo.",
+      );
+    }
+    if (cfgChannelId && cfgChannelId !== lastInbound) {
+      log.info(
+        `Envio no número da última mensagem do lead ${lastInbound} (passo pedia ${cfgChannelId}; event=${rt.event})`,
+      );
+    }
+    return lastInbound;
+  }
+  const bound = resolveBoundChannelId(rt);
   // Disparo que nasceu de um canal (payload com `channelId`: contato criado,
   // conversa criada…) também sai por ele — não pelo canal fixo do passo.
   const payloadBound = Boolean(readString(rt.data ?? {}, "channelId")?.trim());
@@ -1948,6 +2031,13 @@ type RuntimeContext = {
    */
   activeChannelId?: string | null;
   /**
+   * Número (canal WhatsApp) da ÚLTIMA mensagem que o lead mandou, em
+   * qualquer ticket. Regra do CRM: a automação responde sempre por ele —
+   * nunca por outro número, mesmo com ticket aberto em outro canal. Só
+   * campanha (`campaign_trigger`) escolhe o número pelo wizard.
+   */
+  lastInboundChannelId?: string | null;
+  /**
    * Tipo do passo apontado por `nextStepId` do step atual. Usado para
    * não pausar o envio quando o próximo já é `wait_for_reply`.
    */
@@ -2328,7 +2418,9 @@ async function resolveRuntimeContext(
     }
   }
 
-  const conversation = contactId ? await loadConversationSnapshot(contactId, data) : null;
+  const { conversation, lastInboundChannelId } = contactId
+    ? await loadConversationForLastInbound(contactId, data, ctx.event)
+    : { conversation: null, lastInboundChannelId: null };
 
   const customFieldsSnapshot = await loadAutomationCustomFieldsSnapshot(
     contactId,
@@ -2369,6 +2461,7 @@ async function resolveRuntimeContext(
       typeof data.channelId === "string" && data.channelId.trim()
         ? data.channelId.trim()
         : conversation?.channelId ?? null,
+    lastInboundChannelId,
   };
 }
 
@@ -6581,7 +6674,11 @@ export async function continueFromStep(
       })()
     : null;
 
-  const conversation = await loadConversationSnapshot(contactId, variables);
+  const { conversation, lastInboundChannelId } = await loadConversationForLastInbound(
+    contactId,
+    variables,
+    "continue",
+  );
 
   // 27/mai/26 — Carrega tags do contato e do deal pra que as conditions
   // com `has_tag`/`not_has_tag` enxerguem o estado atual. Antes,
@@ -6613,6 +6710,7 @@ export async function continueFromStep(
     // Continuação após wait/question: mantém profundidade base (0). O
     // encadeamento relevante ocorre no fluxo principal (executeStep).
     depth: 0,
+    lastInboundChannelId,
     // Canal do ticket/inbound que retomou o fluxo — não o último outbound
     // (podia ser outra conexão). Ver `loadLastAutomationChannelId`.
     activeChannelId: await loadLastAutomationChannelId(contactId, {

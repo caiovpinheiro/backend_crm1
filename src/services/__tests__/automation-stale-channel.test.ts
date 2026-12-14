@@ -177,3 +177,56 @@ describe("product_sent: follow-up sai pelo número da conversa", () => {
     expect(resolveOutboundChannelId({ channelId: "ch-wa-1" }, rt)).toBe("ch-wa-1");
   });
 });
+
+// Regra do CRM: a automação responde sempre pelo número em que o lead mandou
+// a última mensagem (deal 76748: lead no Comercial 2, disparo manual a partir
+// do ticket do Comercial saiu pelo Comercial e falhou fora da janela).
+describe("número da última mensagem do lead", () => {
+  const base = { ...rt, event: "manual", conversation: { id: "conv-comercial", channelId: "ch-comercial" } };
+
+  it("disparo manual sai pelo número da última mensagem, não pelo ticket da tela", () => {
+    const out = resolveOutboundChannelId(
+      { channelScope: "all", channelIds: [], channelId: "" },
+      { ...base, lastInboundChannelId: "ch-comercial2" } as never,
+    );
+    expect(out).toBe("ch-comercial2");
+  });
+
+  it("ganha também do número fixo do passo (mudança de etapa)", () => {
+    const out = resolveOutboundChannelId(
+      { channelScope: "selected", channelIds: ["ch-comercial", "ch-comercial2"], channelId: "ch-comercial" },
+      { ...base, event: "stage_changed", lastInboundChannelId: "ch-comercial2" } as never,
+    );
+    expect(out).toBe("ch-comercial2");
+  });
+
+  it("se o passo não permite esse número, não envia por outro", () => {
+    expect(() =>
+      resolveOutboundChannelId(
+        { channelScope: "selected", channelIds: ["ch-comercial"], channelId: "ch-comercial" },
+        { ...base, lastInboundChannelId: "ch-comercial2" } as never,
+      ),
+    ).toThrow(/última mensagem/);
+  });
+
+  it("campanha continua usando o número escolhido no wizard", () => {
+    const out = resolveOutboundChannelId(
+      { channelScope: "all", channelIds: [], channelId: "" },
+      {
+        ...base,
+        event: "campaign_trigger",
+        data: { channelId: "ch-comercial" },
+        lastInboundChannelId: "ch-comercial2",
+      } as never,
+    );
+    expect(out).toBe("ch-comercial");
+  });
+
+  it("lead que nunca escreveu mantém a regra antiga (ticket / passo)", () => {
+    const out = resolveOutboundChannelId(
+      { channelScope: "all", channelIds: [], channelId: "" },
+      { ...base, lastInboundChannelId: null } as never,
+    );
+    expect(out).toBe("ch-comercial");
+  });
+});
