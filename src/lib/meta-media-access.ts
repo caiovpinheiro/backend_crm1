@@ -2,6 +2,7 @@ import type { ChannelProvider } from "@prisma/client";
 
 import { getDecryptedChannelConfig } from "@/lib/channels/config";
 import { isAllowedMetaMediaUrl } from "@/lib/meta-media-url";
+import { platformFallbackAllowed } from "@/lib/platform/platform-resources";
 import { prismaBase } from "@/lib/prisma-base";
 
 export type MetaMediaChannel = {
@@ -16,6 +17,8 @@ export type MetaMediaLookup = {
   ) => Promise<MetaMediaChannel | null>;
   findContactAvatar: (orgId: string, mediaUrl: string) => Promise<boolean>;
   findOrgMetaChannel: (orgId: string) => Promise<MetaMediaChannel | null>;
+  /** Pode cair no token Meta da plataforma? (piloto "só próprias": não). */
+  envFallbackAllowed?: (orgId: string) => Promise<boolean>;
 };
 
 export function tokenFromChannel(channel: MetaMediaChannel | null): string {
@@ -64,7 +67,8 @@ export const defaultMetaMediaLookup: MetaMediaLookup = {
 
 /**
  * A URL Meta só é servida se pertencer à org (mensagem ou avatar).
- * Token: canal da conversa; fallback env da plataforma.
+ * Token: canal da conversa; fallback env da plataforma (nunca para empresa
+ * "só credenciais próprias").
  */
 export async function resolveMetaMediaAccess(
   orgId: string,
@@ -83,7 +87,10 @@ export async function resolveMetaMediaAccess(
   if (!token) {
     token = tokenFromChannel(await lookup.findOrgMetaChannel(orgId));
   }
-  if (!token) token = envToken?.trim() ?? "";
+  if (!token) {
+    const allowed = await (lookup.envFallbackAllowed ?? platformFallbackAllowed)(orgId);
+    if (allowed) token = envToken?.trim() ?? "";
+  }
   if (!token) return null;
   return { token };
 }

@@ -15,6 +15,7 @@ import { prisma } from "@/lib/prisma";
 import { prismaBase } from "@/lib/prisma-base";
 import { configMetaIds } from "@/lib/meta-webhook/messaging-payload";
 import { getOrgIdOrThrow } from "@/lib/request-context";
+import { BAILEYS_NOT_AVAILABLE_MESSAGE, isOwnCredentialsOnly } from "@/lib/platform/platform-resources";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
 import { logAudit } from "@/lib/audit/log";
 import { pickFields } from "@/lib/audit/redact";
@@ -526,8 +527,20 @@ function channelCap(name: string, fallback: number): number {
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
 }
 
+/**
+ * Piloto externo: empresa "só credenciais próprias" não usa o WhatsApp por QR
+ * (Baileys roda na infraestrutura da plataforma). Vale para criar e para
+ * trocar o provider de um canal existente.
+ */
+export async function assertBaileysAllowed(orgId: string): Promise<void> {
+  if (await isOwnCredentialsOnly(orgId)) {
+    throw new ChannelQuotaError(BAILEYS_NOT_AVAILABLE_MESSAGE);
+  }
+}
+
 export async function assertChannelQuota(provider: CreateChannelData["provider"]): Promise<void> {
   const orgId = getOrgIdOrThrow();
+  if (provider === "BAILEYS_MD") await assertBaileysAllowed(orgId);
   const maxAll = channelCap("MAX_CHANNELS_PER_ORG", 100);
   if (maxAll > 0) {
     const total = await prismaBase.channel.count({ where: { organizationId: orgId } });
@@ -597,6 +610,9 @@ export async function updateChannel(id: string, data: UpdateChannelData): Promis
   if (data.name !== undefined) patch.name = data.name.trim();
   if (data.type !== undefined) patch.type = data.type;
   if (data.provider !== undefined) patch.provider = data.provider;
+  if (data.provider === "BAILEYS_MD" && before?.provider !== "BAILEYS_MD") {
+    await assertBaileysAllowed(getOrgIdOrThrow());
+  }
   if (before?.provider === "WEBCHAT") {
     // Webchat: config é patch parcial validado sobre o gravado; a chave
     // pública não muda por aqui. Sem janela de 24h. `v2` é mesclado sobre o

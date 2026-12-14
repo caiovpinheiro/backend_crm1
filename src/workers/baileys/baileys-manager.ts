@@ -1,6 +1,7 @@
 // prismaBase sem org-scope: worker precisa listar canais cross-tenant no
 // bootstrap. Cada canal depois executa sob seu proprio withSystemContext.
 import { isOrgBlocked } from "@/lib/platform/org-status";
+import { isOwnCredentialsOnly } from "@/lib/platform/platform-resources";
 import { prismaBase } from "@/lib/prisma-base";
 import { withSystemContext } from "@/lib/webhook-context";
 import { credsAreRegistered } from "./auth-state-postgres";
@@ -83,6 +84,11 @@ export class BaileysManager {
         log.warn({ channelId: ch.id }, "[baileys-manager] empresa suspensa — canal não reaberto no boot");
         continue;
       }
+      // Empresa "só credenciais próprias" (piloto) não usa o QR da plataforma.
+      if (await isOwnCredentialsOnly(ch.organizationId)) {
+        log.warn({ channelId: ch.id }, "[baileys-manager] empresa sem Baileys — canal não reaberto no boot");
+        continue;
+      }
       toStart.push(ch);
     }
 
@@ -129,6 +135,10 @@ export class BaileysManager {
     }
     if (await isOrgBlocked(ch.organizationId)) {
       log.warn({ channelId }, "[baileys-manager] empresa suspensa — conexão recusada");
+      return;
+    }
+    if (await isOwnCredentialsOnly(ch.organizationId)) {
+      log.warn({ channelId }, "[baileys-manager] empresa sem Baileys (só credenciais próprias) — conexão recusada");
       return;
     }
     this.channelOrg.set(channelId, ch.organizationId);

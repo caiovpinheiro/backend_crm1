@@ -86,6 +86,9 @@ export async function POST(request: Request) {
 
     // Chave da plataforma (Groq): ritmo e teto diário por empresa (Etapa 2.1).
     const reserve = await reservePlatformAi(orgId, "transcribe");
+    if (!reserve.ok && reserve.reason === "policy") {
+      return NextResponse.json({ error: reserve.message, code: "OWN_CREDENTIALS_REQUIRED" }, { status: 403 });
+    }
     if (!reserve.ok) {
       return NextResponse.json(
         { error: reserve.message, code: reserve.reason === "rate" ? "AI_RATE_LIMITED" : "AI_DAILY_BUDGET" },

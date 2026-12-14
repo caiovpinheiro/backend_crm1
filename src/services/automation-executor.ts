@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isOwnCredentialsOnly } from "@/lib/platform/platform-resources";
 import { sendFlowWithWabaFallback } from "@/lib/meta-whatsapp/resolve-flow-for-waba";
 import {
   Prisma,
@@ -1051,7 +1052,12 @@ async function resolveAutomationMetaClient(opts: {
   // Falha fechada: sem canal da PRÓPRIA org não há número para enviar. Antes
   // caía no singleton do .env e a mensagem saía pelo número de outra org.
   // Exceção parametrizada por org: `META_ENV_FALLBACK_ORG_IDS`.
-  if (resolvedOrgId && envFallbackAllowedForOrg(resolvedOrgId)) {
+  if (
+    resolvedOrgId &&
+    envFallbackAllowedForOrg(resolvedOrgId) &&
+    // Piloto "só credenciais próprias": nunca o token Meta do ambiente.
+    !(await isOwnCredentialsOnly(resolvedOrgId))
+  ) {
     log.warn(
       `Nenhum canal META_CLOUD_API da org (automation=${opts.automationId ?? "—"}, conv=${opts.conversationId ?? "—"}, org=${resolvedOrgId}) — fallback de ambiente liberado para esta org (META_ENV_FALLBACK_ORG_IDS).`,
     );

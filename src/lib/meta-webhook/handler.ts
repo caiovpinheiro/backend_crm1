@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isOwnCredentialsOnly } from "@/lib/platform/platform-resources";
 import { recordAiInboundSkip } from "@/services/ai-v2/inbound-skip";
 import { Prisma } from "@prisma/client";
 
@@ -649,6 +650,7 @@ async function findChannelByPhoneNumberId(phoneNumberId?: string) {
       status: true,
       phoneNumber: true,
       config: true,
+      organizationId: true,
     },
   });
   if (channels.length === 0) return null;
@@ -1843,6 +1845,9 @@ async function resolveAccessToken(phoneNumberId?: string): Promise<string | null
           );
         }
       }
+      // Canal de empresa "só credenciais próprias" (piloto) sem token
+      // utilizável: nunca o token Meta da plataforma.
+      if (await isOwnCredentialsOnly(ch.organizationId)) return null;
     }
   }
   return process.env.META_WHATSAPP_ACCESS_TOKEN?.trim() ?? null;

@@ -4,6 +4,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// Empresas destes testes não são "só credenciais próprias" (piloto).
+vi.mock("@/lib/platform/platform-resources", async (orig) => ({
+  ...(await orig<typeof import("@/lib/platform/platform-resources")>()),
+  isOwnCredentialsOnly: vi.fn(async () => false),
+  platformFallbackAllowed: vi.fn(async () => true),
+}));
+
 const h = vi.hoisted(() => ({
   channels: [] as Array<{ id: string; organizationId: string; status: string; sessionData: unknown; provider?: string }>,
   creds: [] as Array<{ channelId: string; value: unknown }>,

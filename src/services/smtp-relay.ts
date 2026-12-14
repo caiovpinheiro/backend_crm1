@@ -1,4 +1,5 @@
 import { cache } from "@/lib/cache";
+import { isOwnCredentialsOnly } from "@/lib/platform/platform-resources";
 import { decryptSecret, encryptSecret } from "@/lib/crypto/secrets";
 import { getLogger } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
@@ -198,6 +199,9 @@ export async function globalRelayAllowedForOrg(orgId: string): Promise<boolean> 
   const modeRaw = ((await readSystemSetting(GLOBAL_RELAY_MODE_KEY)) ?? "legacy").trim().toLowerCase();
   const mode: GlobalRelayMode = modeRaw === "allowlist" || modeRaw === "off" ? modeRaw : "legacy";
   if (mode === "off") return false;
+  // Empresa "só credenciais próprias" (piloto) nunca usa o relay da
+  // plataforma, nem se estiver na lista do relay.
+  if (await isOwnCredentialsOnly(orgId)) return false;
   const list = ((await readSystemSetting(GLOBAL_RELAY_ORG_IDS_KEY)) ?? "")
     .split(/[\s,;]+/)
     .map((x) => x.trim())

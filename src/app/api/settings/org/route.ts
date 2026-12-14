@@ -28,6 +28,10 @@ import { getLogger } from "@/lib/logger";
 import { ServerTiming } from "@/lib/server-timing";
 import { timedJson } from "@/lib/server-timing-response";
 import { orgSettingSpec } from "@/services/startup-cache";
+import {
+  isPlatformProtectedOrgKey,
+  PLATFORM_PROTECTED_ORG_KEY_MESSAGE,
+} from "@/lib/platform/protected-org-settings";
 import { PROACTIVE_RELEASE_GUARDED_KEYS } from "@/lib/proactive-release";
 import { PROACTIVE_HOLD_MAX_HOURS_KEY, PROACTIVE_SENDS_STOPPED_KEY } from "@/lib/proactive-send-guard";
 
@@ -54,6 +58,15 @@ const MEMBER_READABLE_PREFIXES = ["conversation."] as const;
  * Escrita genérica aqui retiraria o acionamento sem autor nem motivo.
  */
 function guardedKeyResponse(key: string): NextResponse | null {
+  if (isPlatformProtectedOrgKey(key)) {
+    return NextResponse.json(
+      {
+        message: PLATFORM_PROTECTED_ORG_KEY_MESSAGE,
+        code: "PLATFORM_SETTING",
+      },
+      { status: 403 },
+    );
+  }
   if (
     key !== PROACTIVE_SENDS_STOPPED_KEY &&
     key !== PROACTIVE_HOLD_MAX_HOURS_KEY &&

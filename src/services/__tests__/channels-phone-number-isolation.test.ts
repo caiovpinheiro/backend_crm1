@@ -7,6 +7,13 @@
 import type { Channel } from "@prisma/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// Empresas destes testes não são "só credenciais próprias" (piloto).
+vi.mock("@/lib/platform/platform-resources", async (orig) => ({
+  ...(await orig<typeof import("@/lib/platform/platform-resources")>()),
+  isOwnCredentialsOnly: vi.fn(async () => false),
+  platformFallbackAllowed: vi.fn(async () => true),
+}));
+
 const h = vi.hoisted(() => ({
   orgId: "org-b",
   otherOrgChannel: null as null | { id: string },
@@ -273,6 +280,25 @@ describe("Etapa 2.1 — teto técnico de canais por empresa", () => {
     process.env.MAX_BAILEYS_CHANNELS_PER_ORG = "0";
     await createChannel(baileys);
     expect(h.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("piloto (só credenciais próprias): Baileys recusado ao criar e ao trocar o provider", async () => {
+    const { isOwnCredentialsOnly } = await import("@/lib/platform/platform-resources");
+    vi.mocked(isOwnCredentialsOnly).mockResolvedValue(true);
+    try {
+      await expect(
+        createChannel({ name: "Q", type: "WHATSAPP", provider: "BAILEYS_MD", config: {} } as never),
+      ).rejects.toThrow(/QR não está disponível/);
+      h.before = { id: "ch-b", organizationId: "org-b", provider: "META_CLOUD_API", type: "WHATSAPP", status: "CONNECTED", config: {} };
+      await expect(updateChannel("ch-b", { provider: "BAILEYS_MD" })).rejects.toBeInstanceOf(ChannelQuotaError);
+      expect(h.create).not.toHaveBeenCalled();
+      expect(h.update).not.toHaveBeenCalled();
+      // Cloud API segue liberada para o piloto.
+      await createChannel({ name: "W", type: "WHATSAPP", provider: "META_CLOUD_API", config: {} } as never);
+      expect(h.create).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.mocked(isOwnCredentialsOnly).mockResolvedValue(false);
+    }
   });
 
   it("erro de teto é tratado pelas rotas como os de identidade (status 409)", () => {

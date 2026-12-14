@@ -4,6 +4,13 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+// Empresas destes testes não são "só credenciais próprias" (piloto).
+vi.mock("@/lib/platform/platform-resources", async (orig) => ({
+  ...(await orig<typeof import("@/lib/platform/platform-resources")>()),
+  isOwnCredentialsOnly: vi.fn(async () => false),
+  platformFallbackAllowed: vi.fn(async () => true),
+}));
+
 vi.mock("@/lib/rate-limit-reject-log", () => ({ logRateLimitReject: () => undefined }));
 
 async function load(env: Record<string, string>) {

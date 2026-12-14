@@ -6,6 +6,9 @@
  * e o fallback do agente sem chave). Agente com a chave do próprio cliente
  * não passa por aqui.
  *
+ * Empresa "só credenciais próprias" (piloto externo) é recusada sempre
+ * (`reason: "policy"`), antes de qualquer consumo.
+ *
  * Tetos técnicos por env (ver `RATE_LIMIT_PROFILES`), não planos: ritmo por
  * minuto e orçamento diário por empresa. Redis fora do ar = libera
  * (fail-open, como o resto da API autenticada).
@@ -14,6 +17,7 @@ import { createHash } from "node:crypto";
 
 import { get as cacheGet, set as cacheSet } from "@/lib/cache";
 import { getLogger } from "@/lib/logger";
+import { isOwnCredentialsOnly, OWN_CREDENTIALS_REQUIRED_MESSAGE } from "@/lib/platform/platform-resources";
 import { consumeRateLimit } from "@/lib/rate-limit";
 
 const log = getLogger("platform-ai-budget");
@@ -22,7 +26,7 @@ export type PlatformAiKind = "copilot" | "transcribe";
 
 export type PlatformAiDecision =
   | { ok: true }
-  | { ok: false; reason: "rate" | "budget"; retryAfterSec: number; message: string };
+  | { ok: false; reason: "rate" | "budget" | "policy"; retryAfterSec: number; message: string };
 
 const MESSAGES: Record<PlatformAiKind, { rate: string; budget: string }> = {
   copilot: {
@@ -43,6 +47,10 @@ export async function reservePlatformAi(
   organizationId: string,
   kind: PlatformAiKind,
 ): Promise<PlatformAiDecision> {
+  // Piloto "só credenciais próprias": a chave da plataforma nunca é usada.
+  if (await isOwnCredentialsOnly(organizationId)) {
+    return { ok: false, reason: "policy", retryAfterSec: 0, message: OWN_CREDENTIALS_REQUIRED_MESSAGE };
+  }
   const [rateProfile, budgetProfile] =
     kind === "copilot"
       ? (["ai.copilot.rpm", "ai.copilot.tokens"] as const)

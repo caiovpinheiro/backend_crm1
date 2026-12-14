@@ -8,22 +8,29 @@ Documento de continuidade entre sessões. Pagamentos estão fora do escopo.
 
 ## Situação
 
+**Cenário atual (decisão do dono, 14/12/2026): piloto com UMA empresa externa, implantação assistida pela nossa equipe.** O lançamento aberto (cadastro público, onboarding automático, painel do Super Admin) fica para depois do piloto. O que a equipe faz à mão não é bloqueador. Roteiro operacional: [`checklist-piloto.md`](checklist-piloto.md).
+
 | Etapa | Tema | Situação |
 |---|---|---|
-| 0 | Fora do código (Meta, e-mail, DNS, env, jurídico) | Pendente. Responsável: operação |
-| 1 | Segurança e isolamento entre empresas | Implementada e aprovada |
-| 1.1 | Pendências de segurança da Etapa 1 | Implementada e aprovada (sem deploy). Pendências de isolamento **obrigatórias antes do lançamento** (ver Etapa 2.1) |
-| 2 | Custo e abuso | Reformulada: sem planos nem preços por enquanto. Virou a 2.1 |
-| 2.1 | Proteção operacional contra abuso | **Implementada, aguardando aprovação** |
-| 3 | Jornada sem intervenção | Não iniciada |
-| 4 | Neutralizar a operação interna | Não iniciada |
-| 5 | Ensaio de lançamento | Não iniciada |
+| 0 | Fora do código (Meta, e-mail, DNS, env, jurídico) | Pendente. Responsável: operação. Para o piloto, só o que está no checklist |
+| 1 | Segurança e isolamento entre empresas | Implementada e aprovada (sem deploy) |
+| 1.1 | Pendências de segurança da Etapa 1 | Implementada e aprovada (sem deploy) |
+| 2.1 | Proteção operacional contra abuso | Implementada e aprovada (sem deploy) |
+| 2.2 | Painel do Super Admin | **Suspensa** (auditoria feita; nada implementado) |
+| P | Piloto assistido: correções indispensáveis | **Implementada, aguardando aprovação** |
+| 3, 4, 5 | Jornada sem intervenção, neutralizar operação interna, ensaio de lançamento | Adiadas para depois do piloto (o ensaio mínimo está no checklist) |
 
-### Decisões pendentes do dono
+### Decisões do dono para o piloto (definitivas)
 
-1. O WhatsApp por QR (Baileys) faz parte da oferta comercial ou fica desligado por padrão? (Na 2.1 ganhou só teto técnico por empresa.)
-2. Planos e limites comerciais (usuários, canais, contatos, armazenamento, minutos de transcrição): adiados por decisão do dono.
-3. O cadastro abre totalmente, ou fica fechado durante o beta? A 2.1 deu o controle ao super-admin (`platform.signups.mode`); falta decidir o valor no lançamento.
+1. Só WhatsApp Cloud API oficial da Meta. Nada de Baileys para o cliente.
+2. O cliente é ADMIN da própria empresa. A equipe tem acesso temporário só durante o setup, revogado na entrega.
+3. O cliente usa só as próprias chaves de IA, transcrição e demais serviços de consumo. Nenhum fallback para as nossas.
+4. Cadastro público fechado; empresa criada manualmente.
+5. Expansão do Super Admin suspensa.
+
+### Decisões ainda abertas (não bloqueiam o piloto)
+
+- Baileys na oferta comercial; planos e limites comerciais; cadastro aberto no lançamento.
 
 ---
 
@@ -235,7 +242,7 @@ Nenhuma migration nova. A migration da Etapa 1 (`20261214120000_user_email_owner
 
 Decisão do dono (aprovação da Etapa 1.1): **sem planos, produtos, preços, assinaturas ou limites comerciais por enquanto**. A Etapa 2 virou a 2.1: proteção técnica contra abuso. Todos os limites são técnicos, configuráveis por env ou pelo super-admin, e independentes de plano. Os padrões são folgados para não afetar as empresas que já operam. Os temas comerciais (assinatura "free", tetos por plano, `recordUsage` com chamadores, override de limites por plano) ficam para quando o dono decidir.
 
-## Etapa 2.1 — Proteção operacional contra abuso (implementada, aguardando aprovação)
+## Etapa 2.1 — Proteção operacional contra abuso (implementada e aprovada, sem deploy)
 
 ### Correções
 
@@ -327,9 +334,9 @@ Nenhuma. Os ajustes usam a tabela `system_settings`, que já existe.
 - **Teto de canais** não cobre armazenamento nem número de contatos: sem limite técnico por empresa ainda (seriam limites de plano).
 - **`recordUsage`** segue sem chamadores (era item comercial).
 
-### Pendências de isolamento da Etapa 1.1 — OBRIGATÓRIAS antes do lançamento
+### Pendências de isolamento da Etapa 1.1 — OBRIGATÓRIAS antes de abrir para mais empresas
 
-Continuam abertas e **bloqueiam o lançamento** (Etapa 5) mesmo sem fazer parte da 2.1:
+Continuam abertas e **bloqueiam o lançamento aberto**. Para o piloto único, com implantação assistida, foram reavaliadas: o item 1 (só o diagnóstico, só leitura) é obrigatório antes do deploy (ver checklist); os demais não expõem dados do piloto porque a equipe controla o número, os usuários e a configuração (motivo de cada um em "Etapa P"). Lista:
 
 1. Rodar as verificações do operador da Etapa 1.1 e o diagnóstico do B1 em produção (só leitura) e resolver duplicidades.
 2. Depois do diagnóstico, criar índice único no banco para `phoneNumberId` da Meta, Instagram e Página (hoje a regra fica só na aplicação).
@@ -338,6 +345,70 @@ Continuam abertas e **bloqueiam o lançamento** (Etapa 5) mesmo sem fazer parte 
 5. Revisar os modelos fora do `SCOPED_MODELS` por defesa em profundidade e o `connect` de FK sem validação de empresa.
 6. Conferir `stageId`/`pipelineId` dos grants de papel contra a empresa (`roles.ts`).
 7. Gravar a empresa no buffer de status de campanha (`flushRecipients`).
+
+---
+
+## Etapa P — Piloto assistido: correções indispensáveis (implementada, aguardando aprovação)
+
+Escopo fechado pelas decisões acima. Nada de onboarding, painel ou estrutura nova de administração.
+
+### Correções
+
+| Tema | Correção |
+|---|---|
+| Antispam pelo ADMIN | `PUT/DELETE /api/settings/org` recusa (403 `PLATFORM_SETTING`) a chave `outbound.guard` e qualquer `platform.*` (`src/lib/platform/protected-org-settings.ts`). O ADMIN da empresa não desliga nem afrouxa a trava de envio. Nenhuma tela usava essa chave. Ajuste da trava só pela equipe, no banco. |
+| Empresa "só credenciais próprias" | `src/lib/platform/platform-resources.ts` (`isOwnCredentialsOnly`). Vale para a empresa listada em `platform.ownCredentialsOnly.orgIds` (o script de criação grava) **ou** criada em/depois de `PLATFORM_FALLBACK_CUTOFF` (sem ela, `SMTP_RELAY_GLOBAL_CUTOFF`; padrão 2026-12-15). Exceção à regra da data: `platform.platformCredentials.allowOrgIds`. Falha ao ler o banco = nega (fail-closed). Empresas existentes seguem como hoje. |
+| Pontos de consumo bloqueados para essa empresa | Copiloto de automação (Anthropic da plataforma) e transcrição pelo Groq da plataforma (botão do inbox e fallback do agente sem chave): `reservePlatformAi` devolve `reason: "policy"` → 403 `OWN_CREDENTIALS_REQUIRED`. Relay SMTP global: negado mesmo se a empresa estiver na lista do relay. Token Meta do ambiente: negado no download de mídia (`resolveMetaMediaAccess`, webhook `resolveAccessToken`) e no fallback da automação (`META_ENV_FALLBACK_ORG_IDS`). Baileys: criar, trocar provider para QR, conectar e reabrir no boot recusados. |
+| Agentes de IA | Já usavam só a chave do próprio agente (OpenAI, Anthropic, voz). Não havia fallback para chave da plataforma (confirmado no código). |
+| Transcrição pelo frontend | O botão "Transcrever" chamava a rota `/api/transcribe` **do frontend**, que usava o Groq direto com a chave do servidor do frontend, por fora das travas da 2.1 e de qualquer política. Agora ela só encaminha ao backend (cookie da sessão), que aplica cache, limites e a política. **Pré-requisito de deploy:** `GROQ_API_KEY` no ambiente do backend (ver checklist). |
+| Criação manual da empresa | `scripts/pilot-create-organization.ts` (`createPilotOrganization`): cria a empresa sem usuário, com os papéis padrão e a marca "só credenciais próprias". Sem e-mail. Usuários entram por convite do super-admin (`POST /api/admin/organizations/:id/invite`), que comprova a posse do e-mail. Sem `createdById`, nunca vira candidata da limpeza de cadastros. Slug reservado ou em uso é recusado. |
+| Verificação de credenciais e acessos | `GET /api/admin/organizations/:id/pilot-check?phase=setup|delivery&teamDomains=...` (super-admin, só leitura, auditado). Roda no processo da API e confere: empresa ativa; política ligada e explícita; fora de `META_ENV_FALLBACK_ORG_IDS`; relay SMTP negado; nenhum Baileys; canais Cloud API com token próprio (diferente do da plataforma) e número exclusivo (nem em outra empresa, nem no `.env`); trava antispam ligada (empresa e env); agentes de IA com chave própria; nenhum super admin na empresa; usuários da equipe; ADMIN do cliente; e-mail presente em outra empresa; convites pendentes; tokens de API e MCP. Em `delivery`, qualquer acesso remanescente da equipe é falha. |
+
+### Por que as pendências da 1.1 não bloqueiam o piloto
+
+| Pendência | Motivo |
+|---|---|
+| Índice único de número/Instagram/Página | A aplicação já recusa duplicado; o diagnóstico e o `pilot-check` confirmam o número do piloto exclusivo. |
+| Número Baileys em duas empresas | O piloto não tem Baileys (bloqueado no código). |
+| `TENANT_LOOKUP_STRICT` | Só revela o slug da empresa de um e-mail, com limite de tentativas; não expõe dados. |
+| Modelos fora do `SCOPED_MODELS`, `connect` de FK | Revisados; acesso passa pelo pai escopado. Nenhuma rota nova foi criada para o piloto. |
+| Grants de etapa/funil em papéis | Só gravação; não lê dados de outra empresa. |
+| Buffer de status de campanha | Ids vêm de busca escopada por `wamid`. |
+
+### Limitações conhecidas do piloto (decorrem da decisão 3)
+
+- **Copiloto de automação indisponível:** não existe opção de chave própria para ele (sempre foi a chave da plataforma). Resposta: 403 com mensagem neutra.
+- **Botão "Transcrever" do inbox indisponível:** a transcrição manual não tem chave por empresa. A transcrição feita pelo **agente de IA** funciona com a chave OpenAI do próprio agente.
+- **Sem agente de IA com chave:** o agente não responde (comportamento que já existia).
+
+### Configuração nova
+
+| Onde | Chave | Uso |
+|---|---|---|
+| env backend | `PLATFORM_FALLBACK_CUTOFF` (opcional) | Data a partir da qual empresa nova é "só credenciais próprias". Recomendado: data/hora do deploy. |
+| `system_settings` | `platform.ownCredentialsOnly.orgIds` | Lista explícita (o script grava o piloto). |
+| `system_settings` | `platform.platformCredentials.allowOrgIds` | Exceção à regra da data (empresa nova interna que pode usar as nossas). |
+
+### Migrations
+
+Nenhuma.
+
+### Testes
+
+- **Unitários novos:**
+  - `src/lib/platform/__tests__/pilot-own-credentials.test.ts` (política, IA, mídia Meta, relay SMTP);
+  - `src/app/api/settings/org/route.platform-guard.test.ts`;
+  - `channels-phone-number-isolation.test.ts` (Baileys recusado ao criar e ao trocar provider; Cloud API liberada);
+  - frontend `src/app/api/transcribe/__tests__/route.test.ts`.
+- **Integração (Postgres real):** `src/services/__tests__/pilot-org.integration.test.ts` (criação sem usuário e com papéis; slug repetido/reservado; política só pela lista; verificação: relay, Baileys, token, número de outra empresa, trava antispam por env e por empresa; entrega com equipe e e-mail em outra empresa = falha, depois da revogação = ok; isolamento contra empresa existente).
+- Suítes que dependem da política ganharam mock explícito "empresa não é piloto".
+
+### Riscos residuais do piloto
+
+- Envio de e-mail **sem contexto de empresa** ainda pode usar o relay global (caminho de sistema; o e-mail das contas do piloto roda com contexto).
+- Indicador de "digitando" de canal Baileys usa o token da plataforma (o piloto não tem Baileys).
+- Revogar convite pendente não tem rota: usar SQL do checklist ou deixar expirar.
+- A trava antispam do piloto só é ajustável pelo banco.
 
 ---
 

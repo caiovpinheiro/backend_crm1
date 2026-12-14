@@ -139,6 +139,9 @@ export async function POST(request: Request) {
       // Chave da plataforma: ritmo e orçamento diário por empresa (Etapa 2.1).
       const orgId = session.user.organizationId ?? "";
       const reserve = await reservePlatformAi(orgId, "copilot");
+      if (!reserve.ok && reserve.reason === "policy") {
+        return NextResponse.json({ message: reserve.message, code: "OWN_CREDENTIALS_REQUIRED" }, { status: 403 });
+      }
       if (!reserve.ok) {
         return NextResponse.json(
           { message: reserve.message, code: reserve.reason === "rate" ? "AI_RATE_LIMITED" : "AI_DAILY_BUDGET" },

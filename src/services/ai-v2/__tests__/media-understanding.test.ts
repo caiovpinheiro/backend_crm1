@@ -1,5 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// Empresas destes testes não são "só credenciais próprias" (piloto).
+vi.mock("@/lib/platform/platform-resources", async (orig) => ({
+  ...(await orig<typeof import("@/lib/platform/platform-resources")>()),
+  isOwnCredentialsOnly: vi.fn(async () => false),
+  platformFallbackAllowed: vi.fn(async () => true),
+}));
+
 vi.mock("@/lib/prisma-base", () => ({ prismaBase: {} }));
 vi.mock("@/lib/fetch-authorized-audio", () => ({
   fetchAuthorizedAudioBuffer: vi.fn(async () => ({ buffer: Buffer.from("ogg"), contentType: "audio/ogg" })),
