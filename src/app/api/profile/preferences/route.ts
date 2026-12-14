@@ -1,8 +1,9 @@
 /**
  * GET /api/profile/preferences
  * Preferencias pessoais: `sidebar` (papel + overlay), `dashboard`,
- * `appearance`. Tambem devolve `roleSidebar` (teto do papel) e
- * `availableKeys` (permission + widgets ativos).
+ * `appearance`, `asides` (null se nunca salvou). Tambem devolve
+ * `roleSidebar` (teto do papel) e `availableKeys` (permission + widgets
+ * ativos).
  */
 
 import { NextResponse } from "next/server";
@@ -13,6 +14,7 @@ import { getActiveWidgetSlugs } from "@/services/organization-widgets";
 import {
   computeAvailableKeys,
   getAppearancePreferences,
+  getAsidesPreferences,
   getDashboardPreferences,
   getSidebarPreferenceBundle,
 } from "@/services/user-preferences";
@@ -34,16 +36,18 @@ export async function GET() {
         (slug) => activeSlugs.has(slug),
       );
 
-      const [sidebarBundle, dashboard, appearance] = await Promise.all([
+      const [sidebarBundle, dashboard, appearance, asides] = await Promise.all([
         getSidebarPreferenceBundle(session.user.id, availableKeys),
         getDashboardPreferences(session.user.id),
         getAppearancePreferences(session.user.id),
+        getAsidesPreferences(session.user.id),
       ]);
       return NextResponse.json({
         sidebar: sidebarBundle.sidebar,
         roleSidebar: sidebarBundle.roleSidebar,
         dashboard,
         appearance,
+        asides,
         availableKeys: [...availableKeys],
       });
     } catch (e) {
