@@ -24,7 +24,16 @@ import {
 } from "@/lib/queue";
 import { analyzeTemplateComponents } from "@/lib/meta-whatsapp/analyze-template-components";
 import { metaClientFromConfig, formatMetaSendError } from "@/lib/meta-whatsapp/client";
-import { enrichTemplateComponentsForFlowSend } from "@/lib/meta-whatsapp/enrich-template-flow";
+import {
+  enrichTemplateComponentsForFlowSend,
+  fetchTemplateDefinitionForChat,
+} from "@/lib/meta-whatsapp/enrich-template-flow";
+import { templateChatContentFromGraph } from "@/lib/meta-whatsapp/template-chat-content";
+import {
+  renderTemplatePreview,
+  templateVariablesFromSendComponents,
+  templateVariablesOfComponent,
+} from "@/lib/meta-whatsapp/build-template-components";
 import { getDecryptedChannelConfig } from "@/lib/channels/config";
 import { buildContactWhere, type SegmentFilters } from "@/services/segments";
 import { metrics, safeLabel } from "@/lib/metrics";
@@ -207,6 +216,11 @@ type PreparedTemplate = {
   category: string | null;
   buttonLabels: string[];
   /**
+   * Definição do template na Graph (por ID ou listagem por nome), usada para
+   * gravar no chat o texto que o lead recebeu. `null` se a Graph não achou.
+   */
+  templateDefinition: Record<string, unknown> | null;
+  /**
    * Componentes base SEM o botão flow (undefined = sem componentes).
    * Quando o payload é dinâmico (`{{tokens}}`), fica undefined e o envio
    * monta por destinatário a partir de `templatePayload`.
@@ -256,6 +270,7 @@ function stripFlowButton(components: unknown[]): {
 async function prepareTemplateForCampaign(
   campaign: {
     id: string;
+    organizationId: string;
     templateName: string | null;
     templateLanguage: string | null;
     templateComponents: unknown;
@@ -280,7 +295,8 @@ async function prepareTemplateForCampaign(
   let buttonLabels: string[] = [];
   try {
     const row = await prisma.whatsAppTemplateConfig.findFirst({
-      where: { metaTemplateName: campaign.templateName },
+      // Escopo da org: sem ele vinha o config de outra org com o mesmo nome.
+      where: { metaTemplateName: campaign.templateName, organizationId: campaign.organizationId },
       select: { id: true, metaTemplateId: true, bodyPreview: true, category: true },
     });
     templateGraphId = row?.metaTemplateId?.trim() || null;
@@ -291,20 +307,29 @@ async function prepareTemplateForCampaign(
     /* ignore */
   }
 
-  if ((!bodyPreview || buttonLabels.length === 0) && templateGraphId) {
-    try {
-      const raw = await client.getMessageTemplateByGraphId(templateGraphId);
-      const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
-      const comps = Array.isArray(o?.components) ? (o.components as unknown[]) : [];
-      const analysis = analyzeTemplateComponents(comps, {
-        parameterFormat: typeof o?.parameter_format === "string" ? o.parameter_format : null,
-      });
-      if (!bodyPreview) bodyPreview = analysis.bodyText?.trim() || null;
-      if (!category && typeof o?.category === "string") category = o.category;
-      buttonLabels = analysis.buttons.map((b) => b.text).filter(Boolean);
-    } catch {
-      /* ignore */
+  // Sem config local (template criado direto na Meta) não há ID Graph: busca
+  // por nome na listagem. Antes isso ficava sem corpo e o chat gravava só
+  // "Modelo de mensagem enviado… Nome: x" no lugar do texto da campanha.
+  const templateDefinition = await fetchTemplateDefinitionForChat(client, {
+    templateName: campaign.templateName,
+    languageCode: campaign.templateLanguage ?? "pt_BR",
+    templateGraphId,
+  });
+  if (templateDefinition) {
+    const comps = Array.isArray(templateDefinition.components)
+      ? (templateDefinition.components as unknown[])
+      : [];
+    const analysis = analyzeTemplateComponents(comps, {
+      parameterFormat:
+        typeof templateDefinition.parameter_format === "string"
+          ? templateDefinition.parameter_format
+          : null,
+    });
+    if (!bodyPreview) bodyPreview = analysis.bodyText?.trim() || null;
+    if (!category && typeof templateDefinition.category === "string") {
+      category = templateDefinition.category;
     }
+    buttonLabels = analysis.buttons.map((b) => b.text).filter(Boolean);
   }
 
   const probe = await enrichTemplateComponentsForFlowSend(client, {
@@ -328,6 +353,7 @@ async function prepareTemplateForCampaign(
       bodyPreview,
       category,
       buttonLabels,
+      templateDefinition,
       baseComponents: dynamic ? undefined : base.length ? base : undefined,
       flowIndex,
       templatePayload,
@@ -340,6 +366,7 @@ async function prepareTemplateForCampaign(
       bodyPreview,
       category,
       buttonLabels,
+      templateDefinition,
       baseComponents: dynamic ? undefined : probe.components,
       flowIndex: null,
       templatePayload,
@@ -348,6 +375,35 @@ async function prepareTemplateForCampaign(
   }
   cache.set(campaign.id, { prepared, at: Date.now() });
   return prepared;
+}
+
+/**
+ * Texto da campanha gravado no chat: cabeçalho, corpo e rodapé do template
+ * com as variáveis deste destinatário preenchidas, mais os botões. Só cai no
+ * rótulo "Modelo de mensagem enviado…" se nem a Graph nem o config local
+ * tiverem o corpo.
+ */
+export function campaignTemplateChatContent(
+  prepared: Pick<PreparedTemplate, "templateDefinition" | "category" | "bodyPreview" | "buttonLabels">,
+  templateName: string,
+  sendComponents: unknown[] | undefined,
+): string {
+  const variables = templateVariablesFromSendComponents(sendComponents);
+  if (prepared.templateDefinition) {
+    const full = templateChatContentFromGraph(prepared.templateDefinition, {
+      templateName,
+      category: prepared.category,
+      variables,
+    });
+    if (full) return full;
+  }
+  const body = prepared.bodyPreview
+    ? renderTemplatePreview(prepared.bodyPreview, templateVariablesOfComponent(variables, "body")).trim()
+    : null;
+  return buildOutboundTemplateMessageContent(templateName, "generic", prepared.category, body, {
+    bodyText: body,
+    buttons: prepared.buttonLabels,
+  });
 }
 
 /** Monta os componentes finais do envio, com flow_token fresco por destinatário. */
@@ -991,16 +1047,7 @@ async function sendViaMetaCloudApi(
       throw sendErr;
     }
     messageType = "template";
-    content = buildOutboundTemplateMessageContent(
-      campaign.templateName!,
-      "generic",
-      prepared.category,
-      prepared.bodyPreview,
-      {
-        bodyText: prepared.bodyPreview,
-        buttons: prepared.buttonLabels,
-      },
-    );
+    content = campaignTemplateChatContent(prepared, campaign.templateName!, built.components);
   } else if (campaign.type === "TEXT") {
     if (!campaign.textContent) throw new Error("Conteúdo de texto não definido na campanha.");
     const withinWindow = await isWithinMetaWindow(
