@@ -417,6 +417,7 @@
     "src/test-setup/integration-summary.test.ts",
     "src/test-setup/io-probe.ts",
     "src/workers/__tests__/campaign-proactive-kill-switch.test.ts",
+    "src/workers/__tests__/campaign-template-chat-content.test.ts",
     "src/workers/__tests__/send-queues-proactive-retry.test.ts",
     "src/workers/baileys/__tests__/group-media.test.ts",
     "src/workers/baileys/__tests__/return-to-human-routing.test.ts",
@@ -508,6 +509,7 @@
     "src/lib/__tests__/automation-first-message-channel.test.ts",
     "src/lib/__tests__/automation-send-email-account.test.ts",
     "src/lib/csat/config.test.ts",
+    "src/services/__tests__/automation-product-sent-channel.test.ts",
     "src/services/__tests__/automation-stage-trigger.test.ts",
     "src/services/ai-v2/__tests__/agent-resolver.test.ts",
     "src/services/ai-v2/__tests__/agents-list.test.ts",
@@ -893,6 +895,7 @@
     "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-context-silent-release.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
+    "src/services/__tests__/automation-continue-from-step-result.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-proactive-kill-switch.test.ts",
     "src/services/__tests__/automation-soltura-ritmo.test.ts",
@@ -1031,6 +1034,7 @@
    "testes": [
     "src/lib/meta-webhook/__tests__/stale-paused-wait-inbound.test.ts",
     "src/lib/meta-whatsapp/__tests__/template-chat-content.test.ts",
+    "src/services/__tests__/automation-continue-from-step-result.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-proactive-kill-switch.test.ts",
     "src/services/__tests__/automation-soltura-ritmo.test.ts",
@@ -18773,7 +18777,6 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
-    "src/app/api/profile/preferences/appearance/route.ts",
     "src/services/ai-v2/engine.ts",
     "src/services/ai-v2/test-turn.ts"
    ],
@@ -18782,6 +18785,7 @@
    ],
    "testes": [
     "src/app/api/me/bootstrap/v2.test.ts",
+    "src/app/api/profile/preferences/appearance/route.test.ts",
     "src/app/api/profile/preferences/route.test.ts",
     "src/app/api/public/webchat/__tests__/routes.test.ts",
     "src/lib/webchat/__tests__/config.test.ts",
@@ -18799,7 +18803,8 @@
     "src/services/ai-v2/__tests__/tabulation.test.ts",
     "src/services/ai-v2/__tests__/theme-semantic.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts",
-    "src/services/me-bootstrap.test.ts"
+    "src/services/me-bootstrap.test.ts",
+    "src/services/user-preferences.appearance.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -18807,11 +18812,11 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/me/bootstrap/v2.test.ts, src/app/api/profile/preferences/route.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/me/bootstrap/v2.test.ts, src/app/api/profile/preferences/appearance/route.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/profile/preferences/appearance/route.ts, src/services/ai-v2/engine.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/engine.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
    }
   },
   {

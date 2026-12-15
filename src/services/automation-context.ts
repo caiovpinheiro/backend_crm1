@@ -274,6 +274,28 @@ export const PROACTIVE_HOLD_SINCE_VAR = "__proactiveHoldSince";
  */
 export const PROACTIVE_RELEASE_SLOT_VAR = "__proactiveReleaseSlot";
 
+/**
+ * Passo retido pelo teto por conversa da trava de envio (rajada de mensagens
+ * automáticas em 1 min): o contexto fica parado NESTE passo até a janela
+ * esvaziar e o `processTimeout` executa o mesmo passo de novo, de onde parou.
+ * Mensagem do cliente nesse meio zera o teto e antecipa a nova tentativa.
+ */
+export const GUARD_CAP_HOLD_VAR = "__guardCapHoldStepId";
+
+/** Quantas vezes o passo já foi retido pelo teto (limita as novas tentativas). */
+export const GUARD_CAP_TRIES_VAR = "__guardCapHoldTries";
+
+/** Teto de novas tentativas do mesmo passo retido; depois o fluxo encerra como antes. */
+export const GUARD_CAP_MAX_TRIES = 5;
+
+export function guardCapHeldStepId(
+  variables: Record<string, unknown> | null | undefined,
+  currentStepId: string | null | undefined,
+): string | null {
+  const held = variables?.[GUARD_CAP_HOLD_VAR];
+  return typeof held === "string" && held && held === currentStepId ? held : null;
+}
+
 export function parseHoldSince(value: unknown): Date | null {
   if (typeof value !== "string" || !value) return null;
   const d = new Date(value);
@@ -1751,6 +1773,20 @@ export async function processIncomingMessage(
       await advanceContext(ctx.id, null, (ctx.variables as Record<string, unknown>) ?? {});
       continue;
     }
+    if (guardCapHeldStepId(ctx.variables as Record<string, unknown> | null, ctx.currentStepId)) {
+      // Passo retido pelo teto da trava de envio: o envio não saiu, então isto
+      // não é resposta a ele. A mensagem do cliente zera o teto, então a nova
+      // tentativa é antecipada para a próxima passada do sweeper.
+      sawInFlightPlainSend = true;
+      await prisma.automationContext
+        .updateMany({
+          where: { id: ctx.id, status: "RUNNING", currentStepId: ctx.currentStepId },
+          data: { timeoutAt: new Date() },
+        })
+        .catch(() => undefined);
+      log.info(`processIncomingMessage skip — passo retido pela trava de envio, nova tentativa antecipada ctx=${ctx.id} auto=${ctx.automation.name}`);
+      continue;
+    }
     if (proactiveHeldStepId(ctx.variables as Record<string, unknown> | null, ctx.currentStepId)) {
       // Passo retido pelo kill switch (E0.1): o envio não saiu, então isto
       // não é resposta a ele. O contexto continua retido no passo.
@@ -2809,6 +2845,26 @@ export async function processTimeout(contextId: string) {
   }
 
   const step = ctx.automation.steps.find((s) => s.id === ctx.currentStepId);
+
+  // Passo retido pelo teto por conversa da trava de envio: a janela já
+  // esvaziou (ou o cliente escreveu), então executa o mesmo passo de novo.
+  const capHeldStepId = guardCapHeldStepId(
+    ctx.variables as Record<string, unknown> | null,
+    ctx.currentStepId,
+  );
+  if (capHeldStepId && step) {
+    const resumeVars = { ...((ctx.variables as Record<string, unknown>) ?? {}) };
+    delete resumeVars[GUARD_CAP_HOLD_VAR];
+    delete resumeVars[PAUSED_TTL_VAR];
+    log.info(`passo retido pela trava de envio — nova tentativa auto=${ctx.automation.name} step=${step.id} (${step.type})`);
+    await dispatchToNextStep(
+      { id: ctx.id, automationId: ctx.automationId, contactId: ctx.contactId, automation: ctx.automation },
+      capHeldStepId,
+      resumeVars,
+      "retomada após trava de envio",
+    );
+    return;
+  }
 
   // Passo retido pelo kill switch de envio proativo (E0.1): executa o mesmo
   // passo de novo. Ele relê a chave; se ainda acionada, volta a reter.

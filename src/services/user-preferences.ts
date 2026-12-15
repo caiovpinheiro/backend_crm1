@@ -427,30 +427,39 @@ export async function saveDashboardPreferences(
   return normalized;
 }
 
-// ── Appearance (tema UI) ───────────────────────────────────────────────
-// Escopo por usuario. Shape persistido: { theme: "light" | "dark" | null }.
-// Upsert parcial — nao apaga sidebar/dashboard.
+// ── Appearance (tema UI + interface) ──────────────────────────────────
+// Escopo por usuario. Shape persistido:
+//   { theme: "light" | "dark" | null, ui: "classic" | "d4" | null }.
+// `ui` e a chave da interface D4 (null = interface atual). Cada chave e
+// salva sem apagar a outra. Upsert parcial — nao apaga sidebar/dashboard.
 
 export type AppearanceTheme = "light" | "dark";
+export type AppearanceUi = "classic" | "d4";
 
 export interface AppearancePreferences {
   theme: AppearanceTheme | null;
+  ui: AppearanceUi | null;
 }
 
-const DEFAULT_APPEARANCE: AppearancePreferences = { theme: null };
+export type AppearancePatch = Partial<{
+  theme: AppearanceTheme;
+  ui: AppearanceUi;
+}>;
 
-function parseAppearance(raw: unknown): AppearancePreferences {
+const DEFAULT_APPEARANCE: AppearancePreferences = { theme: null, ui: null };
+
+export function parseAppearance(raw: unknown): AppearancePreferences {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { ...DEFAULT_APPEARANCE };
   }
-  const theme = (raw as { theme?: unknown }).theme;
-  if (theme === "light" || theme === "dark") {
-    return { theme };
-  }
-  return { ...DEFAULT_APPEARANCE };
+  const { theme, ui } = raw as { theme?: unknown; ui?: unknown };
+  return {
+    theme: theme === "light" || theme === "dark" ? theme : null,
+    ui: ui === "classic" || ui === "d4" ? ui : null,
+  };
 }
 
-/** Preferencia de tema do usuario. Default `{ theme: null }` se nunca salvou. */
+/** Preferencia de aparencia do usuario. Default `{ theme: null, ui: null }`. */
 export async function getAppearancePreferences(
   userId: string,
 ): Promise<AppearancePreferences> {
@@ -462,14 +471,22 @@ export async function getAppearancePreferences(
 }
 
 /**
- * Salva (upsert) o tema. Atualiza apenas `appearance` — preserva
- * sidebar/dashboard existentes.
+ * Salva (upsert) a aparencia. Mescla `patch` com o valor gravado: so as
+ * chaves enviadas mudam (trocar o tema nao apaga `ui` e vice-versa).
+ * Atualiza apenas `appearance` — preserva sidebar/dashboard existentes.
  */
 export async function saveAppearancePreferences(
   userId: string,
-  theme: AppearanceTheme,
+  patch: AppearancePatch,
 ): Promise<AppearancePreferences> {
-  const appearance: AppearancePreferences = { theme };
+  const pref = await prisma.userPreference.findUnique({
+    where: { userId },
+    select: { appearance: true },
+  });
+  const appearance: AppearancePreferences = {
+    ...parseAppearance(pref?.appearance),
+    ...patch,
+  };
   const appearanceJson = appearance as unknown as Prisma.InputJsonValue;
 
   await prisma.userPreference.upsert({

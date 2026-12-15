@@ -39,3 +39,49 @@ describe("product_sent: follow-up sai pelo número da conversa", () => {
     expect(resolveOutboundChannelId({ channelId: "ch-wa-1" }, rt)).toBe("ch-wa-1");
   });
 });
+
+// Regra do CRM: a automação responde sempre pelo número da última mensagem
+// do lead (deal 76748: escreveu no Comercial 2, disparo manual de Flow a
+// partir do ticket do Comercial saiu pelo Comercial e falhou fora da janela).
+describe("envio sai pelo número da última mensagem do lead", () => {
+  type Rt = Parameters<typeof resolveOutboundChannelId>[1];
+  const prefer = { preferCustomerChannel: true };
+  const base = {
+    event: "manual",
+    data: { conversationId: "conv-comercial" },
+    conversation: { id: "conv-comercial", channelId: "ch-comercial" },
+    customerChannelId: "ch-comercial2",
+  };
+
+  it("disparo manual com 'Selecionar tudo' sai pelo número do lead, não pelo ticket da tela", () => {
+    const rt = base as unknown as Rt;
+    expect(resolveOutboundChannelId({ channelScope: "all", channelIds: [] }, rt, prefer)).toBe("ch-comercial2");
+  });
+
+  it("ganha do número fixo do passo", () => {
+    const rt = { ...base, event: "stage_changed" } as unknown as Rt;
+    expect(resolveOutboundChannelId({ channelId: "ch-comercial" }, rt, prefer)).toBe("ch-comercial2");
+  });
+
+  it("ganha também do channelId do payload (gatilho de outro canal)", () => {
+    const rt = { ...base, event: "product_sent", data: { channelId: "ch-comercial" } } as unknown as Rt;
+    expect(resolveOutboundChannelId({}, rt, prefer)).toBe("ch-comercial2");
+  });
+
+  it("passo que só permite outro número não envia por ele", () => {
+    const rt = base as unknown as Rt;
+    expect(() =>
+      resolveOutboundChannelId({ channelScope: "selected", channelIds: ["ch-comercial"] }, rt, prefer),
+    ).toThrow(/última mensagem/);
+  });
+
+  it("campanha segue com o número do wizard", () => {
+    const rt = { ...base, event: "campaign_trigger", data: { channelId: "ch-comercial" } } as unknown as Rt;
+    expect(resolveOutboundChannelId({}, rt, prefer)).toBe("ch-comercial");
+  });
+
+  it("lead que nunca escreveu mantém a regra antiga", () => {
+    const rt = { ...base, customerChannelId: null } as unknown as Rt;
+    expect(resolveOutboundChannelId({ channelScope: "all", channelIds: [] }, rt, prefer)).toBe("ch-comercial");
+  });
+});
