@@ -97,7 +97,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `contextFields.contact[].label` | vivo | Sim | Sim | Sim | field-mask.ts, message-render.ts +8 (decisao/log/prompt) |
 | config | `contextFields.contact[].permissions` | vivo | Sim | Sim | Sim | action-policy.ts, actions.ts +5 (decisao/log/prompt) |
 | config | `contextFields.contact[].mask` | vivo | Sim | Sim | Sim | field-mask.ts, context.ts +1 (decisao/prompt) |
-| config | `contextFields.deal[].key` | vivo | Sim | Sim | Sim | field-mask.ts, message-render.ts +7 (decisao/log/prompt) |
+| config | `contextFields.deal[].key` | vivo | Sim | Sim | Sim | field-mask.ts, message-render.ts +8 (decisao/log/prompt) |
 | config | `contextFields.deal[].label` | vivo | Sim | Sim | Sim | route.ts, field-mask.ts +9 (decisao/log/prompt) |
 | config | `contextFields.deal[].permissions` | vivo | Sim | Sim | Sim | action-policy.ts, actions.ts +5 (decisao/log/prompt) |
 | config | `contextFields.deal[].mask` | vivo | Sim | Sim | Sim | field-mask.ts, context.ts +1 (decisao/prompt) |

@@ -352,9 +352,78 @@ export type GetDealsParams = {
 };
 
 /**
+ * Última NOTA do negócio (`notes`): a do próprio deal ou a do contato dele.
+ * Toda nota grava `notes` (chat, painel do negócio, contato, integração).
+ * Entra só na "Última interação" (ordem da lista/board e coluna), junto da
+ * última mensagem de chat — GREATEST ignora NULL. NÃO grava em
+ * `contacts.lastMessageAt` de propósito: negócio parado, minutos sem mensagem
+ * e direção da última mensagem continuam só com chat.
+ *
+ * `dealIdCol`/`contactIdCol`: colunas do deal na consulta de quem chama
+ * (ex.: `d.id`, `d."contactId"`). Devolve um JOIN com `nt.last_at`.
+ */
+function lastNoteLateralSql(orgId: string, dealIdCol: Prisma.Sql, contactIdCol: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`
+      LEFT JOIN LATERAL (
+        SELECT GREATEST(
+          (SELECT MAX(n."createdAt") FROM notes n
+            WHERE n."organizationId" = ${orgId} AND n."dealId" = ${dealIdCol}),
+          (SELECT MAX(n."createdAt") FROM notes n
+            WHERE ${contactIdCol} IS NOT NULL
+              AND n."organizationId" = ${orgId}
+              AND n."contactId" = ${contactIdCol})
+        ) AS last_at
+      ) nt ON TRUE`;
+}
+
+/**
+ * Mesma regra de `lastNoteLateralSql` para quem ordena/mostra em memória:
+ * última nota por deal (a dele ou a do contato), em ms.
+ */
+async function loadLastNoteAtByDeal(
+  orgId: string,
+  deals: ReadonlyArray<{ id: string; contactId: string | null }>,
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  if (deals.length === 0) return out;
+  const dealIds = [...new Set(deals.map((d) => d.id))];
+  const contactIds = [
+    ...new Set(deals.map((d) => d.contactId).filter((id): id is string => Boolean(id))),
+  ];
+  const rows = await prisma.$queryRaw<{ kind: string; key: string | null; last_at: Date | null }[]>`
+    SELECT 'd' AS kind, n."dealId" AS key, MAX(n."createdAt") AS last_at
+    FROM notes n
+    WHERE n."organizationId" = ${orgId} AND n."dealId" = ANY(${dealIds}::text[])
+    GROUP BY n."dealId"
+    UNION ALL
+    SELECT 'c' AS kind, n."contactId" AS key, MAX(n."createdAt") AS last_at
+    FROM notes n
+    WHERE n."organizationId" = ${orgId} AND n."contactId" = ANY(${contactIds}::text[])
+    GROUP BY n."contactId"
+  `;
+  const byDeal = new Map<string, number>();
+  const byContact = new Map<string, number>();
+  for (const row of rows ?? []) {
+    if (!row.key || !row.last_at) continue;
+    const at = new Date(row.last_at).getTime();
+    if (!Number.isFinite(at)) continue;
+    (row.kind === "d" ? byDeal : byContact).set(row.key, at);
+  }
+  for (const d of deals) {
+    const a = byDeal.get(d.id);
+    const b = d.contactId ? byContact.get(d.contactId) : undefined;
+    const at = a != null && b != null ? Math.max(a, b) : (a ?? b);
+    if (at != null) out.set(d.id, at);
+  }
+  return out;
+}
+
+/**
  * Página de ids já na ordem da coluna "Última interação": última mensagem
  * de chat do contato (`contacts.lastMessageAt` e, só se estiver NULL, o
- * fallback de `conversations`). Sem mensagem, cai no `updatedAt` do deal.
+ * fallback de `conversations`) ou a última nota do negócio/contato
+ * (`lastNoteLateralSql`), a mais nova das duas. Sem nenhuma, cai no
+ * `updatedAt` do deal.
  * O `updatedAt` não entra quando já existe mensagem: etapa, campo ou dono
  * mexidos ontem não podem esconder a conversa mais antiga. O `ORDER BY`
  * roda antes do LIMIT, então a página 1 no sentido antigo é o mais
@@ -373,13 +442,13 @@ async function pageIdsByLastInteraction(
   const dir = direction === "asc" ? Prisma.raw("ASC") : Prisma.raw("DESC");
   const orderByMessage = Prisma.sql`
     ORDER BY COALESCE(
-      ct."lastMessageAt",
-      fb.last_at,
+      GREATEST(COALESCE(ct."lastMessageAt", fb.last_at), nt.last_at),
       d."updatedAt"
     ) ${dir}, d.id ASC
     OFFSET ${skip}
     LIMIT ${take}
   `;
+  const noteJoin = lastNoteLateralSql(orgId, Prisma.raw("d.id"), Prisma.raw(`d."contactId"`));
   try {
     const ranked = await prisma.$queryRaw<{ id: string }[]>`
       SELECT d.id
@@ -393,6 +462,7 @@ async function pageIdsByLastInteraction(
           AND cv."organizationId" = ${orgId}
           AND cv."contactId" = d."contactId"
       ) fb ON TRUE
+      ${noteJoin}
       WHERE d."organizationId" = ${orgId}
         AND d.id = ANY(${ids})
       ${orderByMessage}
@@ -698,6 +768,7 @@ async function loadConversationLastAtFallback(
  */
 async function attachLastInteractionAt<
   T extends {
+    id: string;
     contactId: string | null;
     updatedAt: Date;
     contact?: { lastMessageAt?: Date | null } | null;
@@ -724,10 +795,23 @@ async function attachLastInteractionAt<
     }
   }
 
+  // Nota do negócio/contato também é interação (mesma regra do sort).
+  let lastNoteByDeal = new Map<string, number>();
+  if (items.length > 0) {
+    try {
+      lastNoteByDeal = await loadLastNoteAtByDeal(getOrgIdOrThrow(), items);
+    } catch (error) {
+      log.warn({ err: error }, "[deals] última nota não carregou — coluna segue só com mensagem.");
+    }
+  }
+
   return items.map((deal) => {
     const dealAt = deal.updatedAt.getTime();
     const convAt = deal.contactId ? lastByContact.get(deal.contactId) : undefined;
-    const last = convAt != null ? convAt : dealAt;
+    const noteAt = lastNoteByDeal.get(deal.id);
+    const interactionAt =
+      convAt != null && noteAt != null ? Math.max(convAt, noteAt) : (convAt ?? noteAt);
+    const last = interactionAt != null ? interactionAt : dealAt;
     return { ...deal, lastInteractionAt: new Date(last).toISOString() };
   });
 }
@@ -3725,7 +3809,8 @@ function stagesAllowedByFilter<T extends { id: string }>(
  * `contacts.lastMessageAt` pela PK e, SÓ quando a coluna está NULL, o
  * fallback em `conversations` — o `ct."lastMessageAt" IS NULL` dentro do
  * LATERAL vira filtro de uma vez por linha, então contato já preenchido não
- * toca em `conversations`. Devolve os JOINs e a expressão.
+ * toca em `conversations`. A última nota do negócio/contato
+ * (`lastNoteLateralSql`) entra no GREATEST. Devolve os JOINs e a expressão.
  */
 function boardLastInteractionSql(orgId: string): { joins: Prisma.Sql; lastAt: Prisma.Sql } {
   return {
@@ -3739,8 +3824,9 @@ function boardLastInteractionSql(orgId: string): { joins: Prisma.Sql; lastAt: Pr
           AND ct."lastMessageAt" IS NULL
           AND cv."organizationId" = ${orgId}
           AND cv."contactId" = c."contactId"
-      ) fb ON TRUE`,
-    lastAt: Prisma.sql`COALESCE(ct."lastMessageAt", fb.last_at)`,
+      ) fb ON TRUE
+      ${lastNoteLateralSql(orgId, Prisma.raw("c.id"), Prisma.raw(`c."contactId"`))}`,
+    lastAt: Prisma.sql`GREATEST(COALESCE(ct."lastMessageAt", fb.last_at), nt.last_at)`,
   };
 }
 
@@ -4134,6 +4220,19 @@ async function loadLastInteractionIdsPerStage(
     }
   }
 
+  // 2b) Última nota do negócio/contato (mesma regra do caminho em SQL).
+  let lastNoteByDeal = new Map<string, number>();
+  try {
+    lastNoteByDeal = await loadLastNoteAtByDeal(orgId, candidatesByStage.flat());
+  } catch (error) {
+    log.warn({ err: error }, "[deals] última nota não carregou — board segue só com mensagem.");
+  }
+  const lastAtOf = (d: { id: string; contactId: string | null }): number | undefined => {
+    const msg = d.contactId ? lastByContact.get(d.contactId) : undefined;
+    const note = lastNoteByDeal.get(d.id);
+    return msg != null && note != null ? Math.max(msg, note) : (msg ?? note);
+  };
+
   // 3) Ordena/pagina cada etapa em memória: last_at (dir, NULLS LAST) e
   //    desempate estável por position.
   const dirMul = direction === "desc" ? -1 : 1;
@@ -4141,8 +4240,8 @@ async function loadLastInteractionIdsPerStage(
   stagesRaw.forEach((stage, i) => {
     const limit = limitByStage.get(stage.id) ?? 0;
     const sorted = [...(candidatesByStage[i] ?? [])].sort((a, b) => {
-      const la = a.contactId ? lastByContact.get(a.contactId) : undefined;
-      const lb = b.contactId ? lastByContact.get(b.contactId) : undefined;
+      const la = lastAtOf(a);
+      const lb = lastAtOf(b);
       if (la != null && lb != null && la !== lb) return (la - lb) * dirMul;
       if (la != null && lb == null) return -1; // NULLS LAST
       if (la == null && lb != null) return 1;

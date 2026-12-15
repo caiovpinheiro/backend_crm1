@@ -1235,6 +1235,7 @@
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-proactive-kill-switch.test.ts",
     "src/services/__tests__/automation-template-url-button.test.ts",
+    "src/services/__tests__/deals-list.test.ts",
     "src/services/__tests__/post-close-return.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
@@ -1541,7 +1542,8 @@
     "src/services/ai-v2/diagnose.ts",
     "src/services/ai-v2/engine.ts",
     "src/services/ai-v2/llm.ts",
-    "src/services/ai-v2/reset.ts"
+    "src/services/ai-v2/reset.ts",
+    "src/services/deals.ts"
    ],
    "papeis": [
     "decisao",
@@ -1565,6 +1567,7 @@
     "src/services/__tests__/activity-alerts.test.ts",
     "src/services/__tests__/automation-proactive-kill-switch.test.ts",
     "src/services/__tests__/automation-template-url-button.test.ts",
+    "src/services/__tests__/deals-list.test.ts",
     "src/services/__tests__/painel-funnel-flows.test.ts",
     "src/services/__tests__/painel-funnel-lost-stage.test.ts",
     "src/services/__tests__/painel-funnel-novos.test.ts",
@@ -17136,6 +17139,7 @@
    ],
    "testes": [
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
+    "src/services/__tests__/deals-list.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
@@ -17149,7 +17153,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/__tests__/field-mask.test.ts, src/services/__tests__/outbound-messaging-send.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/__tests__/field-mask.test.ts, src/services/__tests__/deals-list.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -17203,6 +17207,7 @@
    "testes": [
     "src/app/api/webhooks/stripe/__tests__/stripe-test-kit.ts",
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
+    "src/services/__tests__/deals-list.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
