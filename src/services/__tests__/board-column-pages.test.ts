@@ -320,6 +320,8 @@ function emulateRaw(call: unknown[]): unknown[] {
 
   if (text.includes("FROM deal_products")) return [];
   if (text.includes("per_contact AS")) return [];
+  // Última nota por deal/contato (`loadLastNoteAtByDeal`): cenários sem nota.
+  if (text.includes("FROM notes n") && text.includes("UNION ALL")) return [];
   throw new Error(`SQL cru não emulado: ${text.slice(0, 120)}`);
 }
 
@@ -865,10 +867,11 @@ describe("coluna por cursor — lastInteraction", () => {
     );
     expect(text).toMatch(/ORDER BY r\.last_at DESC NULLS LAST, r\."position" ASC, r\.id ASC\s+LIMIT \?/);
     // Última interação: coluna do contato; `conversations` só com a coluna NULL.
-    expect(text).toContain('COALESCE(ct."lastMessageAt", fb.last_at) AS last_at');
+    expect(text).toContain('GREATEST(COALESCE(ct."lastMessageAt", fb.last_at), nt.last_at) AS last_at');
+    expect(text).toContain("FROM notes n");
     expect(text).toMatch(/WHERE ct\.id IS NOT NULL\s+AND ct\."lastMessageAt" IS NULL/);
     expect(text).not.toContain('MAX(cv."updatedAt")');
-    expect(withLast.values).toEqual([ORG, "s1", "OPEN", 2500, ORG, ORG, at(7), at(7), 2, "d-x", 11]);
+    expect(withLast.values).toEqual([ORG, "s1", "OPEN", 2500, ORG, ORG, ORG, ORG, at(7), at(7), 2, "d-x", 11]);
     expect(text).not.toContain("d-x");
 
     const asc = buildLastInteractionColumnPageSql({
@@ -887,7 +890,7 @@ describe("coluna por cursor — lastInteraction", () => {
     expect(nullCursor.strings.join("?")).toMatch(
       /WHERE \(r\.last_at IS NULL AND \(r\."position", r\.id\) > \(\?::double precision, \?\)\)/,
     );
-    expect(nullCursor.values).toEqual([ORG, "s1", "OPEN", 2500, ORG, ORG, 3, "d-y", 11]);
+    expect(nullCursor.values).toEqual([ORG, "s1", "OPEN", 2500, ORG, ORG, ORG, ORG, 3, "d-y", 11]);
   });
 
   it("where que o SQL não traduz: board sai sem cursor (cliente usa offsetByStage) e a rota de página recusa", async () => {

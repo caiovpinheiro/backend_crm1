@@ -148,7 +148,9 @@ describe("lista de negócios — lastInteractionAt em coluna pronta (K1)", () =>
       row("d3", 30, null, null), // sem contato → o deal
     ];
     const res = await withOrg(() => getDeals({}));
-    expect(h.queryRaw).not.toHaveBeenCalled();
+    // Só a consulta da última nota (`notes`); `conversations` não.
+    const texts = h.queryRaw.mock.calls.map((c) => sqlOf(c).text);
+    expect(texts.some((t) => t.includes("conversations"))).toBe(false);
     expect(res.items.map((d) => d.lastInteractionAt)).toEqual([
       at(50).toISOString(),
       at(20).toISOString(),
@@ -165,7 +167,8 @@ describe("lista de negócios — lastInteractionAt em coluna pronta (K1)", () =>
     ];
     h.queryRaw.mockResolvedValueOnce([{ contactId: "c2", last_at: at(70) }]);
     const res = await withOrg(() => getDeals({}));
-    expect(h.queryRaw).toHaveBeenCalledTimes(1);
+    // Fallback das conversas + última nota.
+    expect(h.queryRaw).toHaveBeenCalledTimes(2);
     const { text, values } = sqlOf(h.queryRaw.mock.calls[0]!);
     expect(text).toContain('MAX(COALESCE("lastMessageAt", "updatedAt")) AS last_at');
     expect(text).toContain('"organizationId" = ?');
@@ -282,8 +285,10 @@ describe("lista de negócios — sort lastInteraction no recorte inteiro", () =>
       getDeals({ sort: "lastInteraction", direction: "asc", perPage: 20 }),
     );
     const { text, values } = sqlOf(h.queryRaw.mock.calls[0]!);
-    expect(text).toContain('COALESCE(\n      ct."lastMessageAt",\n      fb.last_at,\n      d."updatedAt"\n    ) ASC');
-    expect(text).not.toContain("GREATEST");
+    expect(text).toContain(
+      'COALESCE(\n      GREATEST(COALESCE(ct."lastMessageAt", fb.last_at), nt.last_at),\n      d."updatedAt"\n    ) ASC',
+    );
+    expect(text).toContain("FROM notes n");
     expect(text).toContain("OFFSET ?");
     expect(text).toContain("LIMIT ?");
     expect(values).toContain(0);
@@ -302,6 +307,22 @@ describe("lista de negócios — sort lastInteraction no recorte inteiro", () =>
     await withOrg(() => getDeals({ sort: "lastInteraction", direction: "desc" }));
     const { text } = sqlOf(h.queryRaw.mock.calls[0]!);
     expect(text).toContain(") DESC");
-    expect(text).not.toContain("GREATEST");
+    expect(text).toContain('GREATEST(COALESCE(ct."lastMessageAt", fb.last_at), nt.last_at)');
+  });
+
+  it("nota mais nova que a mensagem vira a última interação (nota do deal ou do contato)", async () => {
+    rows = [row("d1", 10, "c1", 50), row("d2", 10, "c2", 50), row("d3", 10, null, null)];
+    h.queryRaw.mockResolvedValueOnce([{ id: "d1" }, { id: "d2" }, { id: "d3" }]);
+    h.queryRaw.mockResolvedValueOnce([
+      { kind: "d", key: "d1", last_at: at(80) },
+      { kind: "c", key: "c2", last_at: at(30) },
+      { kind: "d", key: "d3", last_at: at(60) },
+    ]);
+    const res = await withOrg(() => getDeals({ sort: "lastInteraction", direction: "desc" }));
+    expect(res.items.map((d) => d.lastInteractionAt)).toEqual([
+      at(80).toISOString(), // nota do deal depois da mensagem
+      at(50).toISOString(), // nota do contato antes da mensagem: vale a mensagem
+      at(60).toISOString(), // sem contato: nota no lugar do updatedAt
+    ]);
   });
 });

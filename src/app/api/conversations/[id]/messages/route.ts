@@ -32,6 +32,7 @@ import {
   sendMessengerOrInstagramText,
 } from "@/lib/send-meta-messaging";
 import { publishNewMessage } from "@/lib/realtime-events";
+import { scheduleBoardInvalidationForMessage } from "@/lib/board-invalidation";
 import { logEvent } from "@/services/activity-log";
 import { getConversationLite, reopenResolvedAsNewTicket } from "@/services/conversations";
 import { fireTrigger, buildMessageTriggerData } from "@/services/automation-triggers";
@@ -1641,6 +1642,12 @@ export async function POST(request: Request, context: RouteContext) {
               }),
             })
             .catch(() => null);
+          // Nota conta como "última interação" no board: sobe a versão de
+          // atividade (coalescida 1/min por funil), como uma mensagem.
+          void scheduleBoardInvalidationForMessage(saved.organizationId, {
+            contactId: conv.contactId,
+            conversationId: conv.id,
+          }).catch(() => null);
         }
 
         await logEvent({

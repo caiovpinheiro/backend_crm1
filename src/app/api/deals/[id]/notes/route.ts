@@ -31,6 +31,7 @@ import { authenticateApiRequest, runWithApiUserContext } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
 import { publishNewMessage } from "@/lib/realtime-events";
+import { scheduleBoardInvalidationForMessage } from "@/lib/board-invalidation";
 import { logEvent } from "@/services/activity-log";
 import { createDealEvent } from "@/services/deals";
 import { noteMessageChange } from "@/lib/cache/message-versions";
@@ -159,6 +160,14 @@ export async function POST(request: Request, ctx: Ctx) {
             // best-effort: nunca derruba a criação da nota por falha de SSE.
           }
         }
+      }
+
+      // Nota conta como "última interação" no board (versão de atividade,
+      // coalescida 1/min por funil) — também sem conversa espelhada.
+      if (deal.contactId) {
+        void scheduleBoardInvalidationForMessage(deal.organizationId, {
+          contactId: deal.contactId,
+        }).catch(() => null);
       }
 
       // Preserva o comportamento antigo: cria deal event pra timeline
