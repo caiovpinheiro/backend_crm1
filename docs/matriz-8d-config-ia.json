@@ -18768,7 +18768,6 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
-    "src/app/api/profile/preferences/appearance/route.ts",
     "src/services/ai-v2/engine.ts",
     "src/services/ai-v2/test-turn.ts"
    ],
@@ -18777,6 +18776,7 @@
    ],
    "testes": [
     "src/app/api/me/bootstrap/v2.test.ts",
+    "src/app/api/profile/preferences/appearance/route.test.ts",
     "src/app/api/public/webchat/__tests__/routes.test.ts",
     "src/lib/webchat/__tests__/config.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -18793,7 +18793,8 @@
     "src/services/ai-v2/__tests__/tabulation.test.ts",
     "src/services/ai-v2/__tests__/theme-semantic.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts",
-    "src/services/me-bootstrap.test.ts"
+    "src/services/me-bootstrap.test.ts",
+    "src/services/user-preferences.appearance.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -18801,11 +18802,11 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/me/bootstrap/v2.test.ts, src/app/api/public/webchat/__tests__/routes.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/me/bootstrap/v2.test.ts, src/app/api/profile/preferences/appearance/route.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/profile/preferences/appearance/route.ts, src/services/ai-v2/engine.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/engine.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
    }
   },
   {

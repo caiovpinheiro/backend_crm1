@@ -518,7 +518,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `businessHours.closures[].startsAt` | vivo | Sim | Sim | Sim | rules.ts (decisao) |
 | config | `businessHours.closures[].endsAt` | vivo | Sim | Sim | Sim | rules.ts (decisao) |
 | llm | `reply` | vivo | Sim | Sim | Sim | engine.ts, llm.ts +3 (decisao/prompt) |
-| llm | `theme` | vivo | Sim | Sim | Sim | route.ts, engine.ts +1 (decisao) |
+| llm | `theme` | vivo | Sim | Sim | Sim | engine.ts, test-turn.ts (decisao) |
 | llm | `messageModel` | vivo | Sim | Sim | Parcial | llm.ts (prompt) |
 | llm | `flow` | vivo | Sim | Sim | Parcial | llm.ts (prompt) |
 | llm | `attachments` | vivo | Sim | Sim | Parcial | llm.ts (prompt) |
