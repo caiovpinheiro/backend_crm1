@@ -61,6 +61,7 @@ import {
 } from "@/services/kanban-filters";
 import { NON_CHAT_MESSAGE_TYPES } from "@/lib/conversation-last-message";
 import { getLogger } from "@/lib/logger";
+import { queryRawForOrg } from "@/lib/raw-sql/org-scoped";
 import { noteDealEventForOutcome, noteDealStatusForOutcome } from "@/services/deal-outcome/record";
 
 const log = getLogger("deals");
@@ -390,7 +391,11 @@ async function loadLastNoteAtByDeal(
   const contactIds = [
     ...new Set(deals.map((d) => d.contactId).filter((id): id is string => Boolean(id))),
   ];
-  const rows = await prisma.$queryRaw<{ kind: string; key: string | null; last_at: Date | null }[]>`
+  // raw-sql-revisado: só MAX(createdAt) de notes por deal/contato, org como filtro em cada ramo; não lê o conteúdo.
+  const rows = await queryRawForOrg<{ kind: string; key: string | null; last_at: Date | null }[]>(
+    prisma,
+    orgId,
+    Prisma.sql`
     SELECT 'd' AS kind, n."dealId" AS key, MAX(n."createdAt") AS last_at
     FROM notes n
     WHERE n."organizationId" = ${orgId} AND n."dealId" = ANY(${dealIds}::text[])
@@ -400,7 +405,8 @@ async function loadLastNoteAtByDeal(
     FROM notes n
     WHERE n."organizationId" = ${orgId} AND n."contactId" = ANY(${contactIds}::text[])
     GROUP BY n."contactId"
-  `;
+  `,
+  );
   const byDeal = new Map<string, number>();
   const byContact = new Map<string, number>();
   for (const row of rows ?? []) {
