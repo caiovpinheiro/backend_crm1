@@ -51,3 +51,21 @@ describe("consumidor Baileys restaura a origem carimbada", () => {
     expect(s.origin).toBe("unknown");
   });
 });
+
+describe("consumidor Baileys entrega a conversa do job à decisão de bloqueio (N-A)", () => {
+  async function sendOptsOf(data: Record<string, unknown>) {
+    const calls: unknown[][] = [];
+    const manager = { getSession: () => ({ socket: {}, sendMessage: async (...a: unknown[]) => void calls.push(a) }) };
+    const job = { id: "j2", data: { channelId: "ch-2", to: "123@lid", content: "Olá", messageType: "text", ...data } };
+    await baileysOutboundProcessor(manager as never)(job as never);
+    return calls[0]![2];
+  }
+
+  it("texto com conversationId: o envio leva a conversa (identifica o contato do LID)", async () => {
+    expect(await sendOptsOf({ conversationId: "cv-9" })).toMatchObject({ conversationId: "cv-9" });
+  });
+
+  it("sem conversationId no job: null (a decisão cai no mapeamento por organização)", async () => {
+    expect(await sendOptsOf({})).toMatchObject({ conversationId: null });
+  });
+});

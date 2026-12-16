@@ -175,6 +175,16 @@ export const CONTACT_DATA_REGISTRY: readonly RegistryEntry[] = [
     note: "Pesquisa de satisfação (CSAT): só ids, códigos, nota 1 a 5 e horários; nunca texto de cliente. Retenção padrão de 400 dias, configurável por DB_RETENTION_CSAT_DAYS.",
   },
   {
+    table: "contact_proactive_optouts",
+    origin: "prisma",
+    category: "com_fk",
+    keys: { contactId: "cascade" },
+    dataClass: "operacional",
+    deletion: "cascata",
+    retention: null,
+    note: "Pedido de não receber mensagens proativas: só ids, códigos e datas; nunca texto de cliente. Registro legal, sem retenção automática. A fusão de contatos leva o registro para o contato que fica.",
+  },
+  {
     table: "automation_session_expiry_claims",
     origin: "prisma",
     category: "com_fk",

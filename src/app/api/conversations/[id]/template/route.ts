@@ -77,7 +77,7 @@ export async function POST(request: Request, context: RouteContext) {
       });
 
       if (!result.ok) {
-        return NextResponse.json({ message: result.message }, { status: result.status });
+        return NextResponse.json({ message: result.message, ...(result.code ? { code: result.code } : {}) }, { status: result.status });
       }
 
       // Paridade com POST texto: pending + id interno até o worker gravar

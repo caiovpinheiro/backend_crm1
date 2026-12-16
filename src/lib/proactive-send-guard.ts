@@ -23,20 +23,26 @@
  * Dois pontos de leitura:
  * 1. Na origem (`checkProactiveSend`): a origem retém a pendência (reagenda,
  *    deixa PENDING, pausa o fluxo) antes de gastar LLM ou gravar bolha.
- * 2. No último passo antes do provedor (`assertProactiveScopeAllowed`): a
- *    origem abre um escopo (`withProactiveSendScope`) e cada ponto de
- *    estrangulamento (Graph `/messages`, enfileiramento e consumo das filas
- *    Meta/Baileys, transporte de e-mail, webchat, Messenger/Instagram) relê
- *    a chave. Cobre o acionamento entre a admissão e o despacho, a
+ * 2. No último passo antes do provedor (`assertOutboundAllowed`, em
+ *    `outbound-decision`): a origem abre um escopo (`withProactiveSendScope`) e
+ *    cada ponto de estrangulamento (Graph `/messages`, enfileiramento e consumo
+ *    das filas Meta/Baileys, transporte de e-mail, webchat, Messenger/Instagram)
+ *    relê a chave e decide o bloqueio por contato pelo DESTINO real, para todo
+ *    envio, com ou sem escopo. Cobre o acionamento entre a admissão e o despacho, a
  *    retentativa e o que já estava na fila (o enfileiramento carimba a
  *    origem no payload e o consumidor relê).
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 
+import {
+  CONTACT_OPTED_OUT_MESSAGE,
+  CONTACT_OPTOUT_ORIGINS,
+  readContactOptOut,
+} from "@/lib/contact-optout-config";
 import { getLogger } from "@/lib/logger";
 import { readHoldMaxDelayMs } from "@/lib/proactive-release";
 import { prismaBase } from "@/lib/prisma-base";
-import { getActorContext, getOrgIdOrNull } from "@/lib/request-context";
+import { getOrgIdOrNull } from "@/lib/request-context";
 
 const log = getLogger("proactive-send-guard");
 
@@ -62,7 +68,8 @@ export type ProactiveOrigin =
   | "missed_call_offer" // D2
   | "api_external" // F3
   | "email_rule_forward" // regra de caixa de e-mail que encaminha a terceiro (fora das 21)
-  | "legacy_queue_job"; // job de fila sem carimbo (anterior ao deploy): origem desconhecida
+  | "legacy_queue_job" // job de fila sem carimbo (anterior ao deploy): origem desconhecida
+  | "unscoped_send"; // envio sem escopo (pessoa no inbox, IA no turno): só rótulo de erro e métrica
 
 export type ProactiveHoldReason = "stopped" | "read_failed" | "no_org";
 
@@ -178,6 +185,53 @@ export async function readProactiveHoldLimitMs(organizationId: string | null | u
   return cap === null ? hours : Math.min(hours, cap);
 }
 
+export type ContactOptOutDecision =
+  | { allowed: true; /** Bloqueio ativo, mas a origem deixa a decisão para a última etapa (pode ser operacional). */ deferred?: boolean }
+  | { allowed: false; reason: "contact_opted_out"; optedOutAt: Date | null; source: string | null }
+  | { allowed: false; reason: "read_failed" };
+
+/**
+ * Filtro DA ORIGEM sobre o bloqueio do contato (a decisão que vale é a da
+ * última etapa, `assertOutboundAllowed`, por destino). Passa direto, sem ler
+ * nada, se a origem está fora da matriz ou se não há contato ou organização.
+ * Nenhuma chave desliga a consulta. Erro de leitura (inclusive tabela ausente) =
+ * `read_failed` (quem chama RETÉM o envio). Nunca lança.
+ *
+ * `deferToLastStep`: a origem pode enviar conteúdo operacional (modelo UTILITY
+ * com vínculo verificado). Com bloqueio ativo ela segue (`deferred`) e a última
+ * etapa classifica. Campanha (envio em massa) nunca adia: é sempre comercial.
+ */
+export async function checkContactProactiveOptOut(args: {
+  organizationId: string | null | undefined;
+  contactId: string | null | undefined;
+  origin: ProactiveOrigin;
+  deferToLastStep?: boolean;
+}): Promise<ContactOptOutDecision> {
+  const orgId = args.organizationId?.trim();
+  const contactId = args.contactId?.trim();
+  if (!orgId || !contactId || !CONTACT_OPTOUT_ORIGINS.has(args.origin)) return { allowed: true };
+  try {
+    const state = await readContactOptOut(orgId, contactId);
+    if (!state.optedOut) return { allowed: true };
+    if (args.deferToLastStep && args.origin !== "campaign") return { allowed: true, deferred: true };
+    countMetric("proactive.contact_optout_block", args.origin);
+    return { allowed: false, reason: "contact_opted_out", optedOutAt: state.optedOutAt, source: state.source };
+  } catch (err) {
+    log.warn(
+      { org: orgId, origin: args.origin, err: err instanceof Error ? err.message : err },
+      "[proactive-guard] leitura do opt-out do contato falhou: envio retido",
+    );
+    countMetric("proactive.contact_optout_held", args.origin);
+    return { allowed: false, reason: "read_failed" };
+  }
+}
+
+/** Mensagem curta, só códigos, do bloqueio por opt-out do contato. */
+export function contactOptOutBlockMessage(d: Extract<ContactOptOutDecision, { reason: "contact_opted_out" }>, origin: ProactiveOrigin): string {
+  const since = d.optedOutAt ? ` desde ${d.optedOutAt.toISOString().slice(0, 10)}` : "";
+  return `${CONTACT_OPTED_OUT_MESSAGE} Origem do envio: ${origin}; origem do pedido: ${d.source ?? "?"}${since}.`;
+}
+
 /** Decide um envio proativo da `organizationId`. Nunca lança. */
 export async function checkProactiveSend(args: {
   organizationId: string | null | undefined;
@@ -248,11 +302,68 @@ function noteHeld(origin: ProactiveOrigin, reason: ProactiveHoldReason, orgId: s
 
 // ───────────────────────── escopo da origem ─────────────────────────
 
+/** Restrição mínima herdada da cadeia de escopos: o escopo interno nunca afrouxa o externo. */
+export type ScopeFloor = "proativa" | "massa";
+
 export type ProactiveSendScope = {
   origin: ProactiveOrigin;
   /** Org canônica (consumidor de fila sem contexto de requisição). */
   organizationId?: string;
+  /** Contato destinatário conhecido pela origem. É só mais um sinal: a última etapa resolve pelo destino real. */
+  contactId?: string;
+  /** Envio em massa (campanha, automação disparada por campanha): sempre comercial. */
+  massa?: boolean;
+  /** Pedido do próprio cliente que originou o envio (agenda "scheduled"): a última etapa o confere no banco. */
+  requestRef?: { kind: "agenda_scheduled"; id: string };
+  /** Restrição herdada dos escopos externos (campanha = massa; inatividade, agenda sem pedido, automação = proativa). */
+  floor?: ScopeFloor;
+  /**
+   * API individual: a rota (código do sistema) declarou que este envio responde à conversa X.
+   * Só vale para `api_external`, e a última etapa confere no banco (mesma organização, contato
+   * bloqueado, conversa ativa, mesmo canal, mensagem do cliente na janela). Ausente = proativa.
+   */
+  apiReply?: { conversationId: string };
 };
+
+export type ProactiveScopeExtra = Pick<ProactiveSendScope, "massa" | "requestRef" | "floor" | "apiReply">;
+
+/**
+ * Origens cujo destinatário NÃO é o contato do cliente (aviso a gestor, grupo, encaminhamento de
+ * e-mail). O contato do negócio, que só motivou o envio, não vai no escopo: o destino real do
+ * payload é que decide.
+ */
+export const NON_CONTACT_ORIGINS: ReadonlySet<ProactiveOrigin> = new Set<ProactiveOrigin>([
+  "stakeholder_notify",
+  "group_send",
+  "email_rule_forward",
+]);
+
+const FLOOR_RANK: Record<"none" | ScopeFloor, number> = { none: 0, proativa: 1, massa: 2 };
+const maxFloor = (a: "none" | ScopeFloor, b: "none" | ScopeFloor): "none" | ScopeFloor => (FLOOR_RANK[a] >= FLOOR_RANK[b] ? a : b);
+
+/** Restrição PRÓPRIA do escopo (pela origem, aberta por código do sistema). */
+function ownFloor(scope: ProactiveSendScope): "none" | ScopeFloor {
+  if (scope.massa || scope.origin === "campaign") return "massa";
+  switch (scope.origin) {
+    case "agent_template":
+    case "agent_flow":
+    case "missed_call_offer":
+      return "none";
+    // Agenda "scheduled": só vira resposta possível depois de verificado o pedido (L2, na última etapa).
+    case "agenda":
+      return scope.requestRef ? "none" : "proativa";
+    // API: proativa, salvo a rota ter declarado resposta individual a uma conversa.
+    case "api_external":
+      return scope.apiReply ? "none" : "proativa";
+    default:
+      return "proativa";
+  }
+}
+
+/** Restrição EFETIVA: a mais restritiva da cadeia (herdada + própria). */
+export function effectiveScopeFloor(scope: ProactiveSendScope): "none" | ScopeFloor {
+  return maxFloor(scope.floor ?? "none", ownFloor(scope));
+}
 
 const globalForScope = globalThis as unknown as {
   __proactiveSendScope?: AsyncLocalStorage<ProactiveSendScope>;
@@ -262,13 +373,34 @@ const scopeStorage: AsyncLocalStorage<ProactiveSendScope> =
   globalForScope.__proactiveSendScope ?? new AsyncLocalStorage<ProactiveSendScope>();
 globalForScope.__proactiveSendScope = scopeStorage;
 
-/** Roda `fn` como envio proativo da `origin`. Escopo interno vence o externo. */
+/**
+ * Roda `fn` como envio proativo da `origin`. Escopo da MESMA origem herda o que o externo
+ * carrega (massa, pedido, API). Escopo de OUTRA origem aberto dentro de um escopo NUNCA
+ * afrouxa o externo: a restrição mais forte da cadeia (massa > proativa) fica até o fim.
+ */
 export function withProactiveSendScope<T>(
   origin: ProactiveOrigin,
   fn: () => T | Promise<T>,
   organizationId?: string | null,
+  contactId?: string | null,
+  extra?: ProactiveScopeExtra,
 ): Promise<T> {
   const scope: ProactiveSendScope = organizationId ? { origin, organizationId } : { origin };
+  if (contactId && !NON_CONTACT_ORIGINS.has(origin)) scope.contactId = contactId;
+  const outer = scopeStorage.getStore();
+  const sameOrigin = outer?.origin === origin;
+  // Restrição herdada: de outra origem, a efetiva do externo; da mesma, a herdada que ele já carrega
+  // (a própria dele é refeita pela mesma origem, que pode declarar o pedido ou a resposta de API).
+  let floor: "none" | ScopeFloor = extra?.floor ?? "none";
+  if (outer) floor = maxFloor(floor, sameOrigin ? outer.floor ?? "none" : effectiveScopeFloor(outer));
+  if (floor !== "none") scope.floor = floor;
+  if (extra?.massa || (sameOrigin && outer?.massa)) scope.massa = true;
+  // O pedido do cliente (agenda "scheduled") acompanha toda a cadeia: a última etapa o confere
+  // seja qual for a origem interna, e sem ele provado a cadeia é proativa.
+  const ref = extra?.requestRef ?? outer?.requestRef;
+  if (ref) scope.requestRef = ref;
+  const reply = extra?.apiReply ?? (sameOrigin ? outer?.apiReply : undefined);
+  if (reply && origin === "api_external") scope.apiReply = reply;
   return scopeStorage.run(scope, async () => fn());
 }
 
@@ -276,6 +408,18 @@ export function withProactiveSendScope<T>(
 export function enterProactiveSendScope(origin: ProactiveOrigin, organizationId?: string | null): void {
   if (scopeStorage.getStore()) return;
   scopeStorage.enterWith(organizationId ? { origin, organizationId } : { origin });
+}
+
+/**
+ * Rota de API INDIVIDUAL: este envio responde à conversa `conversationId`. Só marca o escopo
+ * `api_external` corrente (nenhum outro) e nunca afrouxa restrição herdada. Quem decide é a
+ * última etapa, no banco; a marca sozinha não libera nada. Rota que abre conversa, cria nota,
+ * envia em lote ou dispara automação NÃO chama isto: fica proativa.
+ */
+export function declareApiIndividualReply(conversationId: string): void {
+  const scope = scopeStorage.getStore();
+  if (!scope || scope.origin !== "api_external" || !conversationId) return;
+  scope.apiReply = { conversationId };
 }
 
 /**
@@ -308,39 +452,8 @@ export function currentProactiveSendScope(): ProactiveSendScope | undefined {
   return scopeStorage.getStore();
 }
 
-/** Ponto de estrangulamento atingido; só para log. */
+/** Ponto de estrangulamento atingido; só para log e métrica. */
 export type ProactiveChokePoint = "meta" | "baileys" | "meta_queue" | "email" | "webchat" | "messenger";
-
-/**
- * Último passo antes do provedor. Sem escopo (reativo, humano): passa sem
- * ler nada. Com escopo: relê a chave da org do contexto e lança se retido.
- */
-export async function assertProactiveScopeAllowed(point: ProactiveChokePoint): Promise<void> {
-  const scope = scopeStorage.getStore();
-  if (!scope) {
-    // Sem leitura de banco: só conta, por tipo de ator, o envio que chegou
-    // ao provedor sem escopo. Ator AUTOMATION/SYSTEM aqui é o sinal de uma
-    // origem proativa que esqueceu o escopo (bypass dinâmico).
-    let actor = "none";
-    try {
-      actor = getActorContext()?.type ?? "none";
-    } catch {
-      /* métrica nunca derruba um envio */
-    }
-    countMetric("proactive.unscoped_send", `${point}:${actor}`);
-    return;
-  }
-  // Org do escopo (consumidor de fila) vence a do contexto; sem nenhuma, retém.
-  const organizationId = scope.organizationId ?? getOrgIdOrNull();
-  const d = await checkProactiveSend({ organizationId, origin: scope.origin });
-  if (!d.allowed) {
-    log.info({ origin: scope.origin, point, reason: d.reason }, "[proactive-guard] bloqueado no ponto de estrangulamento");
-    throw new ProactiveSendHeldError(scope.origin, d.reason);
-  }
-  // Envio proativo que passou: base da métrica de efetividade (deve ser
-  // zero depois do acionamento, por origem).
-  countMetric("proactive.provider_call", `${point}:${scope.origin}`);
-}
 
 function countMetric(scope: string, kind: string): void {
   void import("@/lib/metrics")
@@ -352,11 +465,30 @@ function countMetric(scope: string, kind: string): void {
 export const PROACTIVE_GUARD_VERSION = 1;
 
 /** Marca de payload de fila: o consumidor relê a chave antes do provedor. */
-export type ProactivePayloadMark = { origin: ProactiveOrigin; organizationId: string | null };
+export type ProactivePayloadMark = {
+  origin: ProactiveOrigin;
+  organizationId: string | null;
+  contactId?: string | null;
+  massa?: boolean;
+  requestRef?: ProactiveSendScope["requestRef"];
+  floor?: ScopeFloor;
+  apiReply?: ProactiveSendScope["apiReply"];
+};
 
 /** Carimbo do escopo atual para o payload da fila (ausente = não proativo). */
 export function proactivePayloadMark(organizationId?: string | null): ProactivePayloadMark | undefined {
   const scope = scopeStorage.getStore();
   if (!scope) return undefined;
-  return { origin: scope.origin, organizationId: organizationId ?? scope.organizationId ?? getOrgIdOrNull() };
+  const mark: ProactivePayloadMark = {
+    origin: scope.origin,
+    organizationId: organizationId ?? scope.organizationId ?? getOrgIdOrNull(),
+  };
+  if (scope.contactId) mark.contactId = scope.contactId;
+  if (scope.massa) mark.massa = true;
+  if (scope.requestRef) mark.requestRef = scope.requestRef;
+  // A restrição HERDADA da cadeia segue na fila (a própria o consumidor refaz pela origem):
+  // ele não pode ver só a origem interna.
+  if (scope.floor) mark.floor = scope.floor;
+  if (scope.apiReply) mark.apiReply = scope.apiReply;
+  return mark;
 }

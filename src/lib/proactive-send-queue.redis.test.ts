@@ -27,7 +27,8 @@ vi.mock("@/lib/prisma-base", () => ({
 }));
 vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 
-import { assertProactiveScopeAllowed, type ProactivePayloadMark } from "./proactive-send-guard";
+import { assertOutboundAllowed } from "./outbound-decision";
+import type { ProactivePayloadMark } from "./proactive-send-guard";
 import { runProactiveAwareJob } from "./proactive-send-queue";
 
 type Data = {
@@ -70,7 +71,7 @@ describe.skipIf(!REDIS_URL)("fila real (Redis + BullMQ, 2 workers × concorrênc
       async () => {
         if (job.data.flipBeforeSend) h.stopped.add(job.data.org);
         await sleep(5);
-        await assertProactiveScopeAllowed("baileys"); // último passo antes do provedor
+        await assertOutboundAllowed({ point: "baileys", destination: {}, content: { kind: "livre" } }); // último passo antes do provedor
         if (job.data.providerError) throw new Error("provedor fora");
         providerCalls.push(job.data.id);
       },

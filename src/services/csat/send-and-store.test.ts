@@ -15,7 +15,7 @@ const m = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/prisma-base", () => ({
-  prismaBase: {
+  prismaBase: { contactProactiveOptOut: { findFirst: async () => null },
     conversation: { findMany: m.convFindMany },
     conversationCsat: { createMany: m.csatCreateMany, findFirst: m.csatFindFirst, updateMany: m.csatUpdateMany },
     organizationSetting: { findMany: m.settingFindMany },

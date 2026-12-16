@@ -64,6 +64,12 @@ export const PERMISSION_CATALOG: ResourceDef[] = [
       { action: "import", label: "Importar contatos" },
       { action: "merge", label: "Mesclar contatos duplicados" },
       { action: "bulk_edit", label: "Editar em lote" },
+      {
+        action: "optout_revoke",
+        label: "Liberar contato que pediu para não receber mensagens proativas",
+        description: "Reverte o pedido de não receber campanhas, automações e lembretes da IA.",
+        destructive: true,
+      },
     ],
   },
   {

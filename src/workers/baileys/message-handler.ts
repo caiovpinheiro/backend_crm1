@@ -1,3 +1,4 @@
+import { noteInboundForOptOut } from "@/lib/contact-optout";
 import type { WAMessage, WASocket } from "@whiskeysockets/baileys";
 import { recordAiInboundSkip } from "@/services/ai-v2/inbound-skip";
 import { downloadMediaMessage, getContentType } from "@whiskeysockets/baileys";
@@ -926,6 +927,8 @@ export async function handleBaileysMessage(
       organizationId: channelOwner.organizationId,
       recipients: [rawJid, jid].map((j) => String(j).replace(/@.*$/, "").replace(/:\d+$/, "")),
     });
+    // Volta explícita do cliente ("quero voltar a receber") revoga o opt-out; nunca bloqueia nem lança.
+    void noteInboundForOptOut({ organizationId: channelOwner.organizationId, contactId: contact.id, text: parsed.text, at: msgCreated.createdAt, conversationId: conversation.id });
 
     // Cliente respondeu: cancela qualquer mensagem agendada pendente.
     cancelPendingForConversation(conversation.id, "client_reply").catch(

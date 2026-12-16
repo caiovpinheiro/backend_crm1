@@ -13,6 +13,7 @@
 import { NextResponse } from "next/server";
 
 import { authenticateApiRequest, runWithApiUserContext } from "@/lib/api-auth";
+import { outboundPrecheckResponse } from "@/lib/outbound-precheck-response";
 import { getContactChannelSession, getConversationSession } from "@/lib/channel-session";
 import { pickDealSendConversation } from "@/lib/deal-send-conversation";
 import { prisma } from "@/lib/prisma";
@@ -147,6 +148,17 @@ export async function POST(request: Request, ctx: Ctx) {
 
     if (!rendered?.text || buttons.length === 0) {
       return NextResponse.json({ sent: false, reason: "NO_BUTTONS", ...fallback });
+    }
+
+    // Bloqueio por contato (decisão central, a mesma da última etapa): pessoa na
+    // tela e token. 409 CONTACT_OPTED_OUT; consulta que falha = 423. Antes de
+    // abrir conversa, para não deixar ticket vazio.
+    if (deal.contactId) {
+      const gate = await outboundPrecheckResponse({
+        destination: { contactId: deal.contactId },
+        organizationId: authResult.user.organizationId,
+      });
+      if (gate) return gate;
     }
 
     // Texto revisado pelo consultor. Os botões NUNCA vêm do corpo da requisição:

@@ -38,7 +38,7 @@ vi.mock("@/lib/cache", async (importOriginal) => ({
 }));
 vi.mock("@/services/ai/agent-key", () => ({ tryGetAgentApiKey: async () => "k" }));
 vi.mock("@/services/ai/provider", () => ({ generateWithTools: async () => ({ text: "" }) }));
-vi.mock("@/lib/prisma-base", () => ({ prismaBase: { $queryRawUnsafe: mocks.queryRaw, $executeRawUnsafe: (sql: string, ...p: unknown[]) => mocks.executeRaw(sql, ...p), organizationSetting: { findFirst: async () => null } } }));
+vi.mock("@/lib/prisma-base", async () => ({ prismaBase: { contactProactiveOptOut: (await import("@/test-setup/contact-optout-fake")).installOptOutFake(), $queryRawUnsafe: mocks.queryRaw, $executeRawUnsafe: (sql: string, ...p: unknown[]) => mocks.executeRaw(sql, ...p), organizationSetting: { findFirst: async () => null } } }));
 vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("@/lib/webhook-context", () => ({ withSystemContext: async (_o: string, fn: () => Promise<unknown>) => fn() }));
 vi.mock("../actions", () => ({ sendV2TextMessage: mocks.send, v2HumanBehavior: () => ({ simulateTyping: false }) }));

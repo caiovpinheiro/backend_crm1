@@ -32,7 +32,7 @@ vi.mock("@/lib/cache", async (importOriginal) => ({
 vi.mock("@/services/ai/agent-key", () => ({ tryGetAgentApiKey: mocks.apiKey }));
 vi.mock("@/services/ai/provider", () => ({ generateWithTools: mocks.generate }));
 
-vi.mock("@/lib/prisma-base", () => ({ prismaBase: { $queryRawUnsafe: mocks.queryRaw, $executeRawUnsafe: mocks.executeRaw, organizationSetting: { findFirst: (a: Record<string, unknown>) => mocks.settingFindFirst(a).then((r) => r ?? (mocks.killSwitch === null ? null : { value: mocks.killSwitch })) } } }));
+vi.mock("@/lib/prisma-base", async () => ({ prismaBase: { contactProactiveOptOut: (await import("@/test-setup/contact-optout-fake")).installOptOutFake(), $queryRawUnsafe: mocks.queryRaw, $executeRawUnsafe: mocks.executeRaw, organizationSetting: { findFirst: (a: Record<string, unknown>) => mocks.settingFindFirst(a).then((r) => r ?? (mocks.killSwitch === null ? null : { value: mocks.killSwitch })) } } }));
 vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("@/lib/webhook-context", () => ({ withSystemContext: async (_org: string, fn: () => Promise<unknown>) => fn() }));
 vi.mock("../actions", () => ({
@@ -597,7 +597,7 @@ describe("passada de inatividade — kill switch de envio proativo (E0.1)", () =
     });
     mocks.queryRaw.mockResolvedValue([row()]);
     expect(await processIdleV2(NOW)).toEqual({ nudged: 1, closed: 0 });
-    expect(seen).toEqual({ origin: "inactivity", organizationId: "org-1" });
+    expect(seen).toMatchObject({ origin: "inactivity", organizationId: "org-1" });
   });
 });
 

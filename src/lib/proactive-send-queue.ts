@@ -19,7 +19,9 @@ import { DelayedError, type Job } from "bullmq";
 
 import { getLogger } from "@/lib/logger";
 import { gateReleasedItem, holdRequeueDelayMs, readHoldBackoffMaxMs } from "@/lib/proactive-release";
+import { CONTACT_OPTED_OUT_MESSAGE } from "@/lib/contact-optout-config";
 import {
+  checkContactProactiveOptOut,
   checkProactiveSend,
   isProactiveSendHeldError,
   noteProactiveHoldExpired,
@@ -71,6 +73,11 @@ export type QueueGuardInput = {
    * mensagem como não enviada). O job conclui sem chamar o provedor.
    */
   onExpired?: (info: { origin: ProactiveOrigin; reason: ProactiveHoldReason }) => Promise<void>;
+  /**
+   * O contato pediu para não receber proativas depois do enfileiramento: o job
+   * é descartado sem nova tentativa e o consumidor marca a mensagem com o motivo.
+   */
+  onOptedOut?: (info: { origin: ProactiveOrigin; message: string }) => Promise<void>;
 };
 
 /** Resultado da guarda: segue (com ou sem escopo) ou foi descartado por validade. */
@@ -239,9 +246,38 @@ export async function guardQueueJob(
       );
       return expireOrHold(job, token, input, mark.origin, organizationId, d, now);
     }
+    // Opt-out do contato (carimbado no enfileiramento): relê o registro agora,
+    // pega o que entrou na fila antes do pedido. Falha de leitura retém.
+    // Envio em massa é descartado aqui; o resto segue e a última etapa (o
+    // consumidor passa de novo por `assertOutboundAllowed`) classifica por destino.
+    if (mark.contactId) {
+      const c = await checkContactProactiveOptOut({
+        organizationId,
+        contactId: mark.contactId,
+        origin: mark.massa ? "campaign" : mark.origin,
+        deferToLastStep: !mark.massa,
+      });
+      if (!c.allowed && c.reason === "read_failed") return hold(job, token, now);
+      if (!c.allowed) {
+        log.info({ jobId: job.id, queue: input.queue, origin: mark.origin }, "[proactive-guard] contato pediu para não receber proativas: job descartado");
+        await input.onOptedOut?.({ origin: mark.origin, message: CONTACT_OPTED_OUT_MESSAGE }).catch(() => undefined);
+        return { action: "discard" };
+      }
+    }
     if (await expiredAfterRelease(job, input, mark.origin, organizationId, now)) return { action: "discard" };
     if (await paceReleasedJob(job, token, input, mark.origin, organizationId, now)) return { action: "discard" };
-    return { action: "proceed", mark: { origin: mark.origin, organizationId } };
+    return {
+      action: "proceed",
+      mark: {
+        origin: mark.origin,
+        organizationId,
+        ...(mark.contactId ? { contactId: mark.contactId } : {}),
+        ...(mark.massa ? { massa: true } : {}),
+        ...(mark.requestRef ? { requestRef: mark.requestRef } : {}),
+        ...(mark.floor ? { floor: mark.floor } : {}),
+        ...(mark.apiReply ? { apiReply: mark.apiReply } : {}),
+      },
+    };
   }
 
   if (isLegacyUnstampedJob(payload)) {
@@ -286,7 +322,12 @@ export async function runProactiveAwareJob<T>(
   const mark = g.mark;
   if (!mark) return fn();
   try {
-    return await withProactiveSendScope(mark.origin, fn, mark.organizationId);
+    return await withProactiveSendScope(mark.origin, fn, mark.organizationId, mark.contactId, {
+      ...(mark.massa ? { massa: true } : {}),
+      ...(mark.requestRef ? { requestRef: mark.requestRef } : {}),
+      ...(mark.floor ? { floor: mark.floor } : {}),
+      ...(mark.apiReply ? { apiReply: mark.apiReply } : {}),
+    });
   } catch (err) {
     if (!isProactiveSendHeldError(err)) throw err;
     log.info({ jobId: job.id, origin: mark.origin }, "[proactive-guard] acionado durante o envio: job retido");

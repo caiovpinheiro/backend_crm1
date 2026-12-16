@@ -139,6 +139,9 @@ export function baileysOutboundProcessor(manager: BaileysManager) {
         onExpired: async () => {
           if (job.data.messageId) await markFailed(job.data.messageId, PROACTIVE_HOLD_EXPIRED_MESSAGE);
         },
+        onOptedOut: async ({ message }) => {
+          if (job.data.messageId) await markFailed(job.data.messageId, message);
+        },
       },
       () =>
         withOutboundGuardScope(
@@ -323,14 +326,17 @@ async function processBaileysOutbound(
 
   // Grupo: o `quoted` vai como 3º argumento com a mensagem original
   // (sem `message` o WhatsApp não desenha o quadro da citação).
-  const sendOpts = quoted
-    ? {
-        quoted: {
-          key: waKeyFor(jid, quoted),
-          message: { conversation: quoted.text || " " },
-        } as WAMessage,
-      }
-    : undefined;
+  const sendOpts = {
+    conversationId: job.data.conversationId ?? null,
+    ...(quoted
+      ? {
+          quoted: {
+            key: waKeyFor(jid, quoted),
+            message: { conversation: quoted.text || " " },
+          } as WAMessage,
+        }
+      : {}),
+  };
 
   let sent: Awaited<ReturnType<typeof session.sendMessage>>;
   try {

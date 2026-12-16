@@ -46,6 +46,24 @@ export type MergeContactsError =
   | { kind: "keep_not_found" }
   | { kind: "remove_not_found" };
 
+/**
+ * `contact_proactive_optouts` pode não existir ainda (migração não aplicada, ou
+ * rollback): sem a tabela não há pedido a levar. Conferido ANTES da transação,
+ * porque um erro de tabela ausente dentro dela aborta a transação inteira no
+ * Postgres (a fusão falharia). Outro erro de leitura sobe: a fusão não segue
+ * às cegas e apagaria o registro legal pela FK em cascata.
+ */
+async function optOutTableReady(): Promise<boolean> {
+  try {
+    await prisma.contactProactiveOptOut.findFirst({ select: { id: true } });
+    return true;
+  } catch (err) {
+    const code = (err as { code?: unknown } | null)?.code;
+    if (code === "P2021" || code === "P2022") return false;
+    throw err;
+  }
+}
+
 export async function mergeContacts(
   keepId: string,
   removeId: string,
@@ -67,6 +85,8 @@ export async function mergeContacts(
 
   if (!keep) return { ok: false, error: { kind: "keep_not_found" } };
   if (!remove) return { ok: false, error: { kind: "remove_not_found" } };
+
+  const withOptOut = await optOutTableReady();
 
   const result = await prisma.$transaction(
     async (tx: ScopedTx) => {
@@ -180,6 +200,24 @@ export async function mergeContacts(
         where: { contactId: removeId },
         data: { contactId: keepId },
       });
+
+      // Opt-out de mensagens proativas: o pedido é registro legal e a FK em
+      // cascata o apagaria. Se qualquer um dos dois estiver bloqueado, o que
+      // fica fica bloqueado, com a data mais antiga. A unique é (org, contato).
+      // Tabela ausente (migração ainda não aplicada): nada a levar, a fusão segue.
+      const rmOptOut = withOptOut ? await tx.contactProactiveOptOut.findFirst({ where: { contactId: removeId } }) : null;
+      if (rmOptOut) {
+        const keepOptOut = await tx.contactProactiveOptOut.findFirst({ where: { contactId: keepId } });
+        if (!keepOptOut) {
+          await tx.contactProactiveOptOut.update({ where: { id: rmOptOut.id }, data: { contactId: keepId } });
+        } else if (rmOptOut.active && !keepOptOut.active) {
+          const { id: _id, contactId: _cid, createdAt: _c, updatedAt: _u, ...carried } = rmOptOut;
+          void _id; void _cid; void _c; void _u;
+          await tx.contactProactiveOptOut.update({ where: { id: keepOptOut.id }, data: carried });
+        } else if (rmOptOut.active && keepOptOut.active && rmOptOut.optedOutAt < keepOptOut.optedOutAt) {
+          await tx.contactProactiveOptOut.update({ where: { id: keepOptOut.id }, data: { optedOutAt: rmOptOut.optedOutAt } });
+        }
+      }
 
       const activitiesRes = await tx.activity.updateMany({
         where: { contactId: removeId },

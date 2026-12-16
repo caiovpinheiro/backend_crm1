@@ -96,7 +96,7 @@ const CALL_RE =
   /\.(sendText|sendTemplate|sendImage|sendDocument|sendVideo|sendAudio|sendMediaById|sendInteractive[A-Za-z]*|sendCatalog[A-Za-z]*|sendReaction|sendAttachment|sendMessage)\(|\b(enqueueMetaOutbound|enqueueMetaAttach|enqueueBaileysOutbound|sendWhatsAppText|sendWhatsAppMedia|sendSmtpMail|sendMail|deliverAgentWebchatMessage|sendMessengerOrInstagramText|sendAgentMessage|sendV2TextMessage|sendV2WhatsappTemplate|sendAgentFollowUpMedia|sendEmail|sendTextToConversation|sendInteractiveButtonsToConversation|sendInteractiveListToConversation|sendFlowToConversation|sendTemplateToConversation|sendProductsToConversation|sendToCompanyGroups|evaluateStakeholderRules|maybeSendMissedCallScheduleTemplate)\(/g;
 
 const GUARD_MARKERS = ["checkProactiveSend(", "withProactiveSendScope(", "runStepWithProactiveGuard(", "enterProactiveSendScope("];
-const POINT_MARKERS = ["assertProactiveScopeAllowed(", "guardQueueJob(", "runProactiveAwareJob(", "isProactiveSendHeldError("];
+const POINT_MARKERS = ["assertOutboundAllowed(", "guardQueueJob(", "runProactiveAwareJob(", "isProactiveSendHeldError("];
 
 const ROOT = join(__dirname, "..", "..");
 

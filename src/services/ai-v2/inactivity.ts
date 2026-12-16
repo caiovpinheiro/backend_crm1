@@ -489,7 +489,7 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
   const { logV2Turn } = await import("./log");
   const { runWithV2Trace, traceStep } = await import("./trace");
   const { getV2ThemeById } = await import("./themes");
-  const { checkProactiveSend, isProactiveSendHeldError, noteProactiveHoldExpired, readProactiveHoldLimitMs, withProactiveSendScope } =
+  const { checkContactProactiveOptOut, checkProactiveSend, isProactiveSendHeldError, noteProactiveHoldExpired, readProactiveHoldLimitMs, withProactiveSendScope } =
     await import("@/lib/proactive-send-guard");
 
   for (const row of rows) {
@@ -514,7 +514,12 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
     // Segue o mesmo caminho da pergunta pós-encerramento: no prazo de
     // encerramento, fecha em silêncio — assim a conversa não fica aberta e
     // repetida a cada passada (o LIMIT da listagem ordena pelas mais antigas).
-    const optedOut = isOptOut(row.last_in_content, config.autoSend?.optOutTerms);
+    // Também vale o pedido gravado no contato (contact_proactive_optouts), que
+    // não depende do texto da última mensagem. Falha de leitura: nada muda nesta
+    // passada (a próxima relê), nem lembrete nem fechamento.
+    const recorded = await checkContactProactiveOptOut({ organizationId: row.organization_id, contactId: row.contact_id, origin: "inactivity" });
+    if (!recorded.allowed && recorded.reason === "read_failed") continue;
+    const optedOut = isOptOut(row.last_in_content, config.autoSend?.optOutTerms) || !recorded.allowed;
     // Pergunta pós-encerramento sem resposta: o atendimento anterior já foi
     // encerrado (com despedida); no prazo de encerramento, só fecha o ticket
     // novo — sem lembrete, sem mensagem, sem mexer no negócio.
@@ -749,7 +754,7 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
             owner: "agente",
             stage: decision.action === "close" ? "closed" : "active",
           });
-        }), row.organization_id),
+        }), row.organization_id, row.contact_id),
       );
     } catch (err) {
       // Acionado durante o envio: nada sai; a próxima passada relê a chave.

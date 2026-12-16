@@ -28,6 +28,7 @@ import {
   type TemplateVariableInput,
 } from "@/lib/meta-whatsapp/build-template-components";
 import { metaClientFromConfig } from "@/lib/meta-whatsapp/client";
+import { precheckOutbound } from "@/lib/outbound-decision";
 import { enqueueMetaOutbound } from "@/lib/queue";
 import { touchChatLastMessageAt } from "@/lib/conversation-last-message";
 import { HUMAN_OUTBOUND_REPLY_MARK } from "@/lib/conversation-reply-marking";
@@ -76,7 +77,7 @@ export type OutboundMessageDto = {
   externalId?: string | null;
 };
 
-export type OutboundFailure = { ok: false; status: number; message: string };
+export type OutboundFailure = { ok: false; status: number; message: string; /** Código estável (ex.: CONTACT_OPTED_OUT, PROACTIVE_SENDS_STOPPED). */ code?: string };
 
 export type OutboundSuccess = {
   ok: true;
@@ -1454,6 +1455,25 @@ export async function sendTemplateToConversation(
 
   const bodyPreview = args.bodyPreview?.trim() || null;
   const languageCode = args.languageCode?.trim() || configLanguage || "pt_BR";
+
+  // Bloqueio por contato: a MESMA decisão central da última etapa, antes de gravar a bolha ou
+  // enfileirar, para a tela receber 409 CONTACT_OPTED_OUT (423 se a consulta falhar) em vez de erro
+  // genérico. A categoria vem da Graph (nunca do que o emissor declara) e só é lida com bloqueio ativo.
+  if (conv.contactId && conv.organizationId) {
+    const gate = await precheckOutbound({
+      point: "manual",
+      destination: {
+        contactId: conv.contactId,
+        phones: [conv.contact?.phone ?? null],
+        bsuid: conv.contact?.whatsappBsuid ?? null,
+        conversationId: conv.id,
+      },
+      content: { kind: "modelo", category: () => metaClient.lookupTemplateCategory(templateName, languageCode) },
+      organizationId: conv.organizationId,
+      channelId: outboundChannelId ?? conv.channelId ?? null,
+    });
+    if (!gate.ok) return { ok: false, status: gate.status, message: gate.message, code: gate.code };
+  }
 
   let content = buildOutboundTemplateMessageContent(
     templateName,
