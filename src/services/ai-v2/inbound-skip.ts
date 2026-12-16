@@ -8,6 +8,7 @@
  */
 import { getLogger } from "@/lib/logger";
 import { prismaBase } from "@/lib/prisma-base";
+import { isSilentReleaseEnabled } from "@/services/automation-silent-release-config";
 
 const log = getLogger("ai-v2.inbound-skip");
 
@@ -21,6 +22,13 @@ export interface AiInboundSkipInput {
   reason: string;
   /** Só códigos, ids e tipo de passo. Valores não primitivos são descartados. */
   detail?: Record<string, string | number | boolean | null | undefined>;
+  /**
+   * Grava em org sem agente de IA ativo SOMENTE se a soltura de conversa órfã
+   * está ligada nela (`automation.silentReleaseMinutes` > 0): é quem consome o
+   * registro. Com a chave no padrão (desligada) nada muda em relação ao principal.
+   * Conversa de pessoa continua sem linha.
+   */
+  alwaysRecord?: boolean;
 }
 
 function cleanDetail(detail: AiInboundSkipInput["detail"]): Record<string, string | number | boolean | null> | undefined {
@@ -87,7 +95,9 @@ export async function persistAiInboundSkip(input: AiInboundSkipInput): Promise<v
     if (conv?.assignedTo?.type === "HUMAN") return;
     const organizationId = input.organizationId ?? conv?.organizationId ?? null;
     if (!organizationId) return;
-    if (!(await orgHasActiveAiAgent(organizationId))) return;
+    if (!(await orgHasActiveAiAgent(organizationId))) {
+      if (!input.alwaysRecord || !(await isSilentReleaseEnabled(organizationId))) return;
+    }
     if (input.messageId) {
       if (!claimMessage(input.conversationId, input.messageId)) return;
       const existing = await prismaBase.aiInboundSkip.findFirst({

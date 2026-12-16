@@ -1,5 +1,5 @@
 /**
- * GET  /api/cron/distribute-stuck-inbound          dry-run (só lista)
+ * GET  /api/cron/distribute-stuck-inbound          dry-run (só lista; inclui `silentAutomation`)
  * POST /api/cron/distribute-stuck-inbound?apply=1  enfileira no worker
  *
  * Destrava cliente preso na IA: conversa OPEN, responsável do tipo AI, sem
@@ -29,6 +29,7 @@ import {
   distributeStuckInbound,
   type StuckInboundOptions,
 } from "@/services/ai/stuck-inbound-distribution";
+import { releaseSilentAutomationConversations } from "@/services/automation-silent-release";
 import { getLogger } from "@/lib/logger";
 
 const log = getLogger("api/cron/distribute-stuck-inbound");
@@ -98,14 +99,23 @@ async function enqueueApply(opts: StuckInboundOptions) {
   );
 }
 
+/** Dry-run: candidatos do stuck-inbound e da soltura de conversa órfã (só contagem). */
+async function dryRun(opts: StuckInboundOptions) {
+  const result = await distributeStuckInbound(opts);
+  const silentAutomation = await releaseSilentAutomationConversations({
+    apply: false,
+    organizationId: opts.organizationId ?? null,
+  });
+  return { ok: true, ...result, silentAutomation };
+}
+
 export async function GET(request: Request) {
   const denied = authorize(request);
   if (denied) return denied;
   try {
     const opts = parseOpts(request, false);
     if (opts.apply) return enqueueApply(opts);
-    const result = await distributeStuckInbound(opts);
-    return NextResponse.json({ ok: true, ...result });
+    return NextResponse.json(await dryRun(opts));
   } catch (e) {
     log.error({ err: e }, "[cron/distribute-stuck-inbound] falhou");
     return NextResponse.json(
@@ -123,10 +133,7 @@ export async function POST(request: Request) {
   if (denied) return denied;
   try {
     const opts = parseOpts(request, true);
-    if (!opts.apply) {
-      const result = await distributeStuckInbound(opts);
-      return NextResponse.json({ ok: true, ...result });
-    }
+    if (!opts.apply) return NextResponse.json(await dryRun(opts));
     return enqueueApply(opts);
   } catch (e) {
     log.error({ err: e }, "[cron/distribute-stuck-inbound] falhou");

@@ -4037,6 +4037,9 @@ export async function processMetaWebhookPayload(
             let salesbotReplied = false;
             let salesbotKeptSilent = false;
             let salesbotHandled = false;
+            // Automação e contexto que consumiram a mensagem: a soltura só espera o prazo desse contexto.
+            let salesbotAutomationId: string | undefined;
+            let salesbotContextId: string | undefined;
             // Mensagem devolvida pela espera (consumiu sem falar): o gatilho
             // "mensagem recebida" não dispara a automação de origem de novo.
             let releasedFromAutomationId: string | undefined;
@@ -4068,6 +4071,8 @@ export async function processMetaWebhookPayload(
               salesbotReplied = Boolean(salesbotResult?.replied);
               salesbotKeptSilent = Boolean(salesbotResult?.keptSilent);
               salesbotHandled = Boolean(salesbotResult?.handled);
+              salesbotAutomationId = salesbotResult?.automationId;
+              salesbotContextId = salesbotResult?.contextId;
               // Só a espera silenciosa pula a automação de origem; na espera
               // velha ela deve poder disparar na conversa nova.
               if (salesbotResult?.outcome === "released_silent") {
@@ -4223,7 +4228,14 @@ export async function processMetaWebhookPayload(
                 contactId: contact.id,
                 messageId: msgCreated.id,
                 reason: aiSkipReason,
-                detail: { messageType: inboundMsgType },
+                detail: {
+                  messageType: inboundMsgType,
+                  ...(aiSkipReason === "automation_consumed_silent"
+                    ? { automationId: salesbotAutomationId, contextId: salesbotContextId }
+                    : {}),
+                },
+                // Alimenta a soltura da conversa órfã; sem agente de IA só grava se a soltura estiver ligada na org.
+                ...(aiSkipReason === "automation_consumed_silent" ? { alwaysRecord: true } : {}),
               });
             }
 
