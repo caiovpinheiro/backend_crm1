@@ -462,8 +462,13 @@ describe("lista (GET /api/deals?search=): mesma busca, estreitada, sem COUNT com
       .map((c) => parseRawCall(c))
       .filter((r) => r.text.includes("SELECT d.id FROM deals d"));
     expect(idQueries).toHaveLength(1);
-    expect(h.queryRaw.mock.calls.filter((c) => !parseRawCall(c).text.includes("conversations")))
-      .toHaveLength(1); // nenhuma das 5 pré-consultas antigas
+    // Fora `conversations` e a última nota (`notes`, coluna "Última interação").
+    expect(
+      h.queryRaw.mock.calls.filter((c) => {
+        const t = parseRawCall(c).text;
+        return !t.includes("conversations") && !t.includes("FROM notes n");
+      }),
+    ).toHaveLength(1); // nenhuma das 5 pré-consultas antigas
     const { text, values } = idQueries[0]!;
     expect(text).toContain('d."status" = ?::"DealStatus"');
     expect(text).toContain('d."stageId" IN (SELECT st.id FROM stages st WHERE st."pipelineId" = ?)');
