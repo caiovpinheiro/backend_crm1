@@ -2914,10 +2914,17 @@ export async function publishConversationAssignmentUpdate(args: {
 
 /**
  * Lotes até este tamanho reatribuem na API (mesmo `assignConversationAssignedTo`
- * do kebab). Acima disso a rota enfileira o leads-worker — o toast de sucesso
- * só deve sair depois do persist, nunca no 202.
+ * do kebab). Acima disso a rota enfileira o leads-worker e devolve 202 +
+ * `operationId`; a tela mostra "Reatribuindo N…" e só dá o sucesso quando a
+ * `BulkOperation` termina — nunca no 202.
+ *
+ * 100: cada conversa custa ~15–20 consultas + 2 eventos SSE com card, em
+ * série. Em 16/12/2026 (comercialcruzeiro) ~2.000 conversas levaram ~5 min
+ * dentro de um pedido (~150 ms cada) e derrubaram o inbound de todas as orgs.
+ * 100 fica em ~15 s nesse ritmo ruim (segundos no normal) e ainda cobre a
+ * seleção manual de 1–2 páginas do inbox (50 por página) com resposta na hora.
  */
-export const BULK_ASSIGN_SYNC_LIMIT = 2000;
+export const BULK_ASSIGN_SYNC_LIMIT = 100;
 
 /**
  * Reatribui / remove responsável conversa a conversa, com o mesmo RBAC e
