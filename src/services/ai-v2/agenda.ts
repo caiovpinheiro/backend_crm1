@@ -82,7 +82,20 @@ export type AgendaOutcome =
   | "late"
   | "interrupted"
   | "send_failed"
-  | "model_cancelled";
+  | "model_cancelled"
+  /** Objetivo da missão cumprido (fato lido do CRM): o passo não sai. */
+  | "objective_met"
+  /** Fato do objetivo desconhecido (`unknownPolicy: cancel`) ou segurado além do prazo. */
+  | "objective_unknown"
+  | "objective_unknown_expired"
+  | "objective_window_closed"
+  | "objective_cap"
+  /** Objetivo com `sendEnabled` desligado: decide e registra, não envia (modo sombra). */
+  | "objective_send_disabled"
+  /** O objetivo, uma mensagem ou um opt-out mudou entre a decisão e o envio. */
+  | "objective_presend_changed"
+  /** Automação ou campanha falou com o cliente há pouco e o passo esperou além do prazo. */
+  | "automation_recent";
 
 export function agendaTimezone(config: Pick<V2AgentConfig, "businessHours">): string {
   return config.businessHours?.timezone || "America/Sao_Paulo";

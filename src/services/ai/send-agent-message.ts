@@ -207,6 +207,12 @@ export async function sendAgentMessage(args: {
    * de propósito em várias respostas).
    */
   dedupeIgnore?: readonly string[];
+  /**
+   * Mensagens que a trava anti-repetição não compara. A linha do áudio guarda
+   * o próprio texto da resposta: sem isto, o texto de contingência de um áudio
+   * que falhou era barrado como repetido e o cliente ficava sem resposta.
+   */
+  dedupeExcludeMessageIds?: readonly string[];
   interactive?: AgentInteractiveMessage;
 }): Promise<SendAgentMessageResult> {
   const text = rewriteMismatchedDaypartWish(args.text.trim());
@@ -255,12 +261,13 @@ export async function sendAgentMessage(args: {
           createdAt: { gte: new Date(Date.now() - 5 * 60 * 1000) },
         },
         orderBy: { createdAt: "desc" },
-        take: 6,
-        select: { content: true },
+        take: 6 + (args.dedupeExcludeMessageIds?.length ?? 0),
+        select: { id: true, content: true },
       });
+      const excluded = new Set(args.dedupeExcludeMessageIds ?? []);
       if (
         recentBot.some(
-          (m) => m.content && sameAs(m.content),
+          (m) => m.content && !excluded.has(m.id) && sameAs(m.content),
         )
       ) {
         return { status: "skipped", reason: "near_duplicate" };

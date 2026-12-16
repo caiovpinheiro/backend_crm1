@@ -437,8 +437,8 @@ describe.skipIf(!ENABLED)("(b) catálogo PostgreSQL, (c) teste sintético e (e) 
 
   it.todo("(d) dry-run da exclusão proposta: E0.5b, em ambiente de teste, com relatório assinado pelo controlador e pelo dono");
 
-  it("(c) as listas explícitas têm 14 tabelas sem FK e 14 com dado sem chave", () => {
-    expect(SEM_FK).toHaveLength(14);
+  it("(c) as listas explícitas têm 15 tabelas sem FK e 14 com dado sem chave", () => {
+    expect(SEM_FK).toHaveLength(15);
     expect(PII_SEM_CHAVE).toHaveLength(14);
   });
 

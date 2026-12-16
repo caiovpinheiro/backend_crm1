@@ -1,0 +1,55 @@
+{
+  "_comentario": "Exemplo sintético (Retenção): proposta aguardando resposta. Qualquer decisão do cliente (inclusive 'cancelar') conclui o objetivo: não há insistência depois da decisão. Proposta vencida fecha a janela (deadline). Teto de 1 lembrete. Campos, etapa e ids são fictícios. A decisão vence a proposta enviada (onConflict=completion), porque o campo da proposta continua preenchido depois da resposta.",
+  "objectives": [
+    {
+      "id": "retencao_proposta",
+      "description": "Cliente responde à proposta de permanência",
+      "completionFact": {
+        "ref": {
+          "source": "deal_field",
+          "key": "cf_decisao_retencao_SINTETICO"
+        },
+        "operator": "in",
+        "value": [
+          "aceitou",
+          "recusou",
+          "cancelar"
+        ]
+      },
+      "pendingFact": {
+        "ref": {
+          "source": "deal_field",
+          "key": "cf_proposta_enviada_em_SINTETICO"
+        },
+        "operator": "filled"
+      },
+      "followupCondition": {
+        "deadline": {
+          "source": "deal_field",
+          "key": "cf_validade_proposta_SINTETICO"
+        },
+        "maxFollowups": 1
+      },
+      "unknownPolicy": "cancel",
+      "sendEnabled": true,
+      "onConflict": "completion"
+    }
+  ],
+  "followUpSequences": [
+    {
+      "id": "seq-retencao",
+      "name": "Lembrete da proposta",
+      "objectiveId": "retencao_proposta",
+      "dealStages": [
+        "st_proposta_enviada_SINTETICO"
+      ],
+      "steps": [
+        {
+          "after": 1440,
+          "mode": "generated",
+          "message": "Oi! Conseguiu ver a proposta que te enviei? Posso tirar qualquer dúvida."
+        }
+      ]
+    }
+  ]
+}

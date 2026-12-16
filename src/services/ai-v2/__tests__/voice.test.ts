@@ -259,4 +259,54 @@ describe("provedor de voz e entrega", () => {
     mocks.queryRaw.mockResolvedValue([{ enc: null }]);
     expect(await deliver()).toEqual({ sent: false, reason: "sem chave do provedor de voz" });
   });
+
+  const deliverGuarded = (preSendCheck: () => Promise<{ ok: true } | { ok: false; reason: "superseded" | "opt_out" | "objective_met" | "human" }>) =>
+    deliverVoiceReply({
+      organizationId: "org-1", agentId: "ag-1", agentUserId: "u-1", conversationId: "conv-1", contactId: "c-1", config: config(),
+      spoken: LONG, plain: LONG, record: "Resposta escrita.", preSendCheck, supersedeAfter: new Date("2026-12-11T15:00:00Z"), uncertainOnTimeout: true,
+    });
+
+  it("padrão: sem conferência nem prazo de cancelamento no envio, e espera esgotada continua contando como enviada", async () => {
+    fetchMock.mockResolvedValue(audioResponse());
+    await deliver();
+    const media = mocks.sendMedia.mock.calls[0][0] as Record<string, unknown>;
+    expect(media.uncertainOnTimeout).toBeUndefined();
+    expect(media.supersedeAfter).toBeUndefined();
+  });
+
+  it("mensagem nova durante a síntese: nem áudio nem texto (superado), custo da síntese gravado", async () => {
+    fetchMock.mockResolvedValue(audioResponse());
+    await expect(deliverGuarded(async () => ({ ok: false, reason: "superseded" }))).resolves.toMatchObject({ sent: false, superseded: true, supersedeReason: "superseded" });
+    expect(mocks.sendMedia).not.toHaveBeenCalled();
+    expect(mocks.executeRaw.mock.calls.some((c) => String(c[0]).includes("ai_simple_voice_usage"))).toBe(true);
+  });
+
+  it("pedido de parar durante a síntese: nada sai", async () => {
+    fetchMock.mockResolvedValue(audioResponse());
+    await expect(deliverGuarded(async () => ({ ok: false, reason: "opt_out" }))).resolves.toMatchObject({ superseded: true, supersedeReason: "opt_out" });
+    expect(mocks.sendMedia).not.toHaveBeenCalled();
+  });
+
+  it("job cancelou o áudio (cancelled:superseded): vira superado, não falha; sem texto de contingência", async () => {
+    fetchMock.mockResolvedValue(audioResponse());
+    mocks.sendMedia.mockImplementationOnce(async (a: Record<string, unknown>) => {
+      (a.report as (r: unknown) => void)({ otherOrg: [], alreadySent: [], cancelled: ["audio-1"] });
+      return 0;
+    });
+    const r = await deliverGuarded(async () => ({ ok: true }));
+    expect(r).toMatchObject({ sent: false, superseded: true });
+    expect(r.failedMessageId).toBeUndefined();
+    const media = mocks.sendMedia.mock.calls[0][0] as Record<string, unknown>;
+    expect(media.uncertainOnTimeout).toBe(true);
+    expect(media.supersedeAfter).toBeInstanceOf(Date);
+  });
+
+  it("áudio ainda pendente depois da espera: incerto, com o id da linha", async () => {
+    fetchMock.mockResolvedValue(audioResponse());
+    mocks.sendMedia.mockImplementationOnce(async (a: Record<string, unknown>) => {
+      (a.report as (r: unknown) => void)({ otherOrg: [], alreadySent: [], uncertain: ["audio-1"] });
+      return 0;
+    });
+    await expect(deliverGuarded(async () => ({ ok: true }))).resolves.toMatchObject({ sent: false, uncertain: true, messageId: "audio-1" });
+  });
 });

@@ -67,7 +67,7 @@ import { defaultV2Counters } from "./limits";
 import { voicePromptSection } from "./voice";
 import { actionsGuide, allowedActionTypes, allowedFlowIdsFor, allowedMessageModelIdsFor, queryToolRestriction, repairMessageModelId, schedulingGuideOptions, themeToolRestriction, writableFieldsForGuide } from "./action-policy";
 import { getLogger } from "@/lib/logger";
-import { askedQuestionsSection, bubblesPromptLine, memoryPromptSection, profileAllowsOpinion, profilePromptSection } from "./conversation-profile";
+import { askedQuestionsSection, bubblesPromptLine, craftPromptSection, memoryPromptSection, profileAllowsOpinion, profilePromptSection } from "./conversation-profile";
 
 const log = getLogger("ai-v2.llm");
 
@@ -1370,7 +1370,7 @@ const PROCEDURE_GUIDE =
  * de saída por último. Antes as regras de fonte vinham depois do exemplo
  * de JSON e o modelo as lia como nota de rodapé.
  */
-function buildV2SystemPrompt(
+export function buildV2SystemPrompt(
   config: V2AgentConfig,
   context: V2CRMContext,
   stage: string,
@@ -1414,6 +1414,8 @@ function buildV2SystemPrompt(
   lines.push(`# Como escrever\n${WRITING_GUIDE}`);
   const profileSection = profilePromptSection(config);
   if (profileSection) lines.push(profileSection);
+  const craftSection = craftPromptSection(config);
+  if (craftSection) lines.push(craftSection);
   // Fecho configurado: quem põe é o motor; o modelo não cria o próprio.
   if (hasReplyEnding(effectiveReplyEnding(config, activeTheme(config, themeId)))) lines.push(REPLY_ENDING_PROMPT);
   if ((config.fallback?.confusion?.action ?? "rephrase") === "rephrase") lines.push(CONFUSION_PROMPT);

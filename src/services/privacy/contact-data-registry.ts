@@ -353,6 +353,16 @@ export const CONTACT_DATA_REGISTRY: readonly RegistryEntry[] = [
     note: "Envio pendente de contato apagado continua na agenda.",
   },
   {
+    table: "ai_v2_objective_decisions",
+    origin: "migracao",
+    category: "sem_fk",
+    keys: { conversationId: "sem_fk" },
+    dataClass: "operacional",
+    deletion: "nao_alcanca",
+    retention: prov("createdAt"),
+    note: "Só ids, códigos e números (sem texto nem dado pessoal); sem model no schema.prisma, criada por 20261211180000_ai_v2_objective_decisions.",
+  },
+  {
     table: "automation_logs",
     origin: "prisma",
     category: "sem_fk",

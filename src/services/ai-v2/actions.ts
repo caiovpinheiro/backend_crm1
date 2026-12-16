@@ -1176,6 +1176,8 @@ export async function sendV2TextMessage(args: {
    * última mensagem enviada foi de uma pessoa.
    */
   bypassAssignee?: boolean;
+  /** Mensagens que a trava anti-repetição não compara (a linha do áudio que falhou). */
+  dedupeExcludeMessageIds?: readonly string[];
 }): Promise<{ sent: boolean; reason?: string }> {
   if (!args.text.trim()) return { sent: false, reason: "empty" };
   const text = toWhatsAppText(args.text);
@@ -1201,6 +1203,7 @@ export async function sendV2TextMessage(args: {
     ...(interactive ? { interactive } : {}),
     ...(args.bypassDuplicateGuard ? { bypassDuplicateGuard: true } : {}),
     ...(args.dedupeIgnore && args.dedupeIgnore.length > 0 ? { dedupeIgnore: args.dedupeIgnore } : {}),
+    ...(args.dedupeExcludeMessageIds && args.dedupeExcludeMessageIds.length > 0 ? { dedupeExcludeMessageIds: args.dedupeExcludeMessageIds } : {}),
   }).catch((err: unknown) => {
     // Envio que explodiu (envio retido de propósito não é falha). A falha segue igual.
     if (!isProactiveSendHeldError(err)) noteTurnError("send_failed", { terminal: true });
