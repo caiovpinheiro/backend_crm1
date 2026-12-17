@@ -2914,10 +2914,17 @@ export async function publishConversationAssignmentUpdate(args: {
 
 /**
  * Lotes até este tamanho reatribuem na API (mesmo `assignConversationAssignedTo`
- * do kebab). Acima disso a rota enfileira o leads-worker — o toast de sucesso
- * só deve sair depois do persist, nunca no 202.
+ * do kebab). Acima disso a rota enfileira o leads-worker e devolve 202 +
+ * `operationId`; a tela mostra "Reatribuindo N…" e só dá o sucesso quando a
+ * `BulkOperation` termina — nunca no 202.
+ *
+ * 100: cada conversa custa ~15–20 consultas + 2 eventos SSE com card, em
+ * série. Em 16/12/2026 (comercialcruzeiro) ~2.000 conversas levaram ~5 min
+ * dentro de um pedido (~150 ms cada) e derrubaram o inbound de todas as orgs.
+ * 100 fica em ~15 s nesse ritmo ruim (segundos no normal) e ainda cobre a
+ * seleção manual de 1–2 páginas do inbox (50 por página) com resposta na hora.
  */
-export const BULK_ASSIGN_SYNC_LIMIT = 2000;
+export const BULK_ASSIGN_SYNC_LIMIT = 100;
 
 /**
  * Reatribui / remove responsável conversa a conversa, com o mesmo RBAC e
@@ -3483,11 +3490,19 @@ export async function withConversationNumberRetry<T>(
 }
 
 /**
- * Lotes até este tamanho fecham na API com updateMany — não dependem do
- * leads-worker. O teto antigo (100) mandava 107 "Respondidas" pra fila:
- * o toast saía 202 e as conversas ficavam OPEN se o worker não consumisse.
+ * Lotes até este tamanho fecham na API com updateMany. Acima disso a rota
+ * enfileira o leads-worker e devolve 202 + `operationId`; a tela mostra
+ * "Encerrando N…" e só dá o sucesso quando a `BulkOperation` termina.
+ *
+ * 200 (e não os 100 do assign): a gravação é por bloco de 50 (updateMany),
+ * então o pedido fica curto. O que cresce com o lote são os efeitos sem
+ * `await` por conversa (logs, gatilho com busca de negócio, 2 eventos SSE com
+ * card) — com 2.000 eram ~10 mil consultas de uma vez no pool da API; 200
+ * limita isso a ~1/10 e ainda fecha na hora a aba "Respondidas" típica (o teto
+ * antigo de 100 mandava 107 para a fila quando a tela ainda não acompanhava
+ * o 202).
  */
-export const BULK_RESOLVE_SYNC_LIMIT = 2000;
+export const BULK_RESOLVE_SYNC_LIMIT = 200;
 const BULK_RESOLVE_CHUNK = 50;
 
 export type BulkResolveTabulation = {

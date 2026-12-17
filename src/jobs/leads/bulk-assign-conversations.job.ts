@@ -7,6 +7,7 @@ import { assignConversationsInline } from "@/services/conversations";
 
 import {
   incrementOperationProgress,
+  isOperationCancelled,
   markOperationFailed,
   markOperationFinished,
   markOperationStarted,
@@ -14,12 +15,22 @@ import {
 
 const log = getLogger("jobs.leads.bulk-assign-conversations");
 
+/** Conversas por bloco (mesmo tamanho dos outros jobs da fila). */
+export const BULK_ASSIGN_CHUNK_SIZE = 50;
+/**
+ * Pausa entre blocos. Cada conversa gera 2 eventos SSE entregues a todas as
+ * conexões da org; sem pausa o lote roda no mesmo ritmo que derrubou o
+ * inbound em 16/12/2026, só que noutro processo.
+ */
+export const BULK_ASSIGN_CHUNK_PAUSE_MS = 1_000;
+
 /**
  * Handler do job `bulk-assign-conversations` da fila `leads-bulk`.
  *
  * A rota produtora (`POST /api/conversations/bulk`) já aplicou visibilidade
  * e RBAC de rota. O assign em si é o mesmo `assignConversationsInline` da API
- * — um só caminho de persistência.
+ * — um só caminho de persistência. Anda em blocos, com pausa entre eles e
+ * progresso gravado a cada bloco (a tela acompanha pela `BulkOperation`).
  */
 export async function processBulkAssignConversations(
   payload: BulkAssignConversationsPayload,
@@ -50,27 +61,45 @@ export async function processBulkAssignConversations(
 
   await markOperationStarted(operationId, organizationId);
 
-  const { updated, skipped } = await assignConversationsInline({
-    ids: conversationIds,
-    assignedToId,
-    actor: {
-      id: initiatedByUserId ?? "system",
-      role: actorRole,
-      canReassignOthers,
-      canTransfer,
-    },
-    organizationId,
-    source: "bulk-async",
-    keepDealOwner:
-      typeof payload.keepDealOwner === "boolean" ? payload.keepDealOwner : null,
-  });
+  let updatedTotal = 0;
+  let skippedTotal = 0;
+  for (let i = 0; i < conversationIds.length; i += BULK_ASSIGN_CHUNK_SIZE) {
+    if (i > 0) {
+      await new Promise((resolve) => setTimeout(resolve, BULK_ASSIGN_CHUNK_PAUSE_MS));
+    }
+    if (await isOperationCancelled(operationId, organizationId)) {
+      ctx.info("Operação cancelada — interrompendo blocos restantes");
+      await invalidateInboxTabCounts(organizationId);
+      return;
+    }
+    const chunkIds = conversationIds.slice(i, i + BULK_ASSIGN_CHUNK_SIZE);
+    const { updated, skipped } = await assignConversationsInline({
+      ids: chunkIds,
+      assignedToId,
+      actor: {
+        id: initiatedByUserId ?? "system",
+        role: actorRole,
+        canReassignOthers,
+        canTransfer,
+      },
+      organizationId,
+      source: "bulk-async",
+      keepDealOwner:
+        typeof payload.keepDealOwner === "boolean" ? payload.keepDealOwner : null,
+    });
+    updatedTotal += updated;
+    skippedTotal += skipped.length;
+    await incrementOperationProgress(operationId, organizationId, {
+      processed: chunkIds.length,
+      succeeded: updated,
+      failed: skipped.length,
+    });
+  }
 
-  await incrementOperationProgress(operationId, organizationId, {
-    processed: conversationIds.length,
-    succeeded: updated,
-    failed: skipped.length,
-  });
   await invalidateInboxTabCounts(organizationId);
   await markOperationFinished(operationId, organizationId);
-  ctx.info({ updated, skipped: skipped.length }, "bulk-assign-conversations finalizado");
+  ctx.info(
+    { updated: updatedTotal, skipped: skippedTotal },
+    "bulk-assign-conversations finalizado",
+  );
 }

@@ -138,6 +138,7 @@
     "src/jobs/import/__tests__/company-import-row.test.ts",
     "src/jobs/import/__tests__/company-import-template.integration.test.ts",
     "src/jobs/leads/bulk-move-stage.job.test.ts",
+    "src/jobs/leads/bulk-resolve-conversations.job.test.ts",
     "src/jobs/whatsapp/meta-outbound.job.test.ts",
     "src/lib/__tests__/analytics-replica-fallback.test.ts",
     "src/lib/__tests__/auth-helpers.test.ts",
@@ -16562,6 +16563,7 @@
    ],
    "testes": [
     "src/app/api/painel/server-timing.test.ts",
+    "src/jobs/leads/bulk-resolve-conversations.job.test.ts",
     "src/lib/ai-agents/__tests__/deferral-direction.test.ts",
     "src/lib/ai-agents/tabulation-classify-policy.test.ts",
     "src/lib/mcp/mcp-conversations.integration.test.ts",
@@ -16594,7 +16596,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/painel/server-timing.test.ts, src/lib/ai-agents/__tests__/deferral-direction.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/painel/server-timing.test.ts, src/jobs/leads/bulk-resolve-conversations.job.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -19329,6 +19331,7 @@
    "papeis": [],
    "testes": [
     "src/app/api/conversations/[id]/actions/route.assign-events.test.ts",
+    "src/jobs/leads/bulk-resolve-conversations.job.test.ts",
     "src/lib/__tests__/new-message-query-budget.test.ts",
     "src/lib/ai-v2/liveness/liveness.test.ts",
     "src/lib/mcp/mcp-conversations.integration.test.ts",
