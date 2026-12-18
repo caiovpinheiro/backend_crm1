@@ -169,7 +169,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `rules[].conditions[].expected` | vivo | Sim | Parcial | Sim | rules.ts (decisao) |
 | config | `rules[].conditions[].negate` | vivo | Sim | Sim | Sim | rules.ts (decisao) |
 | config | `rules[].actions[].type` | vivo | Sim | Sim | Sim | scan.ts, actions.ts +19 (decisao/log/prompt) |
-| config | `rules[].actions[].message` | vivo | Sim | Sim | Sim | actions.ts, diagnose.ts +7 (decisao/log/prompt) |
+| config | `rules[].actions[].message` | vivo | Sim | Sim | Sim | actions.ts, diagnose.ts +8 (decisao/log/prompt) |
 | config | `rules[].actions[].themeId` | vivo | Sim | Sim | Sim | actions.ts, engine.ts +3 (decisao/prompt) |
 | config | `rules[].actions[].destination` | vivo | Sim | Sim | Sim | actions.ts, engine.ts +3 (decisao) |
 | config | `rules[].actions[].tag` | vivo | Sim | Sim | Sim | actions.ts (decisao) |
@@ -336,7 +336,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `voice.companionLine` | vivo | Sim | Sim | Sim | voice.ts (decisao) |
 | config | `voice.speechFrom` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
 | config | `voice.maxChars` | vivo | Sim | Sim | Sim | voice.ts (decisao) |
-| config | `voice.maxPerConversation` | vivo | Sim | Parcial | Sim | voice.ts (decisao) |
+| config | `voice.maxPerConversation` | vivo | Sim | Sim | Sim | voice.ts (decisao) |
 | config | `voice.dailyCharCap` | vivo | Sim | Sim | Sim | engine.ts, voice.ts (decisao) |
 | config | `responseLength` | vivo | Sim | Sim | Sim | diagnose.ts, llm.ts +1 (decisao/log/prompt) |
 | config | `privacy.greetingFirstNameOnly` | vivo | Sim | Sim | Sim | contact-privacy.ts (decisao) |
@@ -443,7 +443,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `followUpSequences[].dealStages` | vivo | Sim | Sim | Sim | agenda.ts (decisao) |
 | config | `followUpSequences[].steps[].after` | vivo | Sim | Sim | Sim | agenda.ts, inactivity.ts (decisao) |
 | config | `followUpSequences[].steps[].mode` | vivo | Sim | Sim | Sim | agenda-worker.ts, inactivity.ts (decisao) |
-| config | `followUpSequences[].steps[].message` | vivo | Sim | Sim | Sim | agenda-worker.ts, inactivity.ts (decisao) |
+| config | `followUpSequences[].steps[].message` | vivo | Sim | Sim | Sim | agenda-worker.ts, handoff-options.ts +1 (decisao) |
 | config | `followUpSequences[].steps[].templates[].name` | vivo | Sim | Sim | Sim | route.ts, repair-template-media.ts +4 (decisao) |
 | config | `followUpSequences[].steps[].templates[].language` | vivo | Sim | Sim | Sim | route.ts, agenda.ts (decisao) |
 | config | `followUpSequences[].steps[].templates[].variables` | vivo | Sim | Sim | Sim | agenda.ts (decisao) |

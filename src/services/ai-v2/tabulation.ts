@@ -175,6 +175,8 @@ export async function applyV2Tabulation(args: {
   agentId?: string;
   /** Tipo do destino da transferência (do handoff). */
   destinationType?: string;
+  /** Posse conferida entre a escolha da folha (chamada ao modelo) e a gravação. Falso: não grava. */
+  stillOwned?: () => Promise<boolean>;
 }): Promise<string | null> {
   if (!tabulationAppliesAt(args.config, args.moment)) return null;
   // Passar para outro agente não encerra o atendimento: tabular aqui travaria
@@ -207,6 +209,11 @@ export async function applyV2Tabulation(args: {
     }
     if (!tabulationId) {
       traceStep("tabulação", "Tabulação ligada, mas sem folha para este atendimento");
+      return null;
+    }
+    // A escolha pelo agente é chamada ao modelo (segundos): se a pessoa assumiu nesse meio tempo, não grava.
+    if (args.stillOwned && !(await args.stillOwned())) {
+      traceStep("tabulação", "A posse mudou durante a escolha da folha → não tabula");
       return null;
     }
     const { applyConversationTabulation } = await import("@/services/ai/tabulation-classify");
