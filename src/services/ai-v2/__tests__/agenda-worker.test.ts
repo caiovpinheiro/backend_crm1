@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * Worker da agenda (`processAgendaV2`): o que sai, por onde, e o que para.
@@ -19,7 +19,11 @@ type Db = {
   templates: Array<Record<string, unknown>>;
   due: Array<Record<string, unknown>>;
   /** Agentes ativos com régua configurada (pré-filtro do planejamento). */
-  followUpAgents?: Array<{ userId: string; organizationId: string }>;
+  followUpAgents?: Array<{ userId: string; organizationId: string; sequences?: string }>;
+  /** Conversas alteradas há pouco (passada leve do planejamento). */
+  recentIds?: string[];
+  /** Candidatas devolvidas pela consulta do planejamento. */
+  candidates?: () => unknown[];
 };
 
 const mocks = vi.hoisted(() => ({
@@ -41,8 +45,9 @@ const mocks = vi.hoisted(() => ({
 function queryRaw(sql: string): unknown[] {
   const d = mocks.db;
   if (sql.includes("to_regclass")) return [{ ok: d.tableOk }];
-  if (sql.includes(`SELECT "userId", "organizationId" FROM "ai_agent_configs"`)) return d.followUpAgents ?? [];
-  if (sql.includes("jsonb_typeof")) return [];
+  if (sql.includes(`SELECT "userId", "organizationId", md5(`)) return d.followUpAgents ?? [];
+  if (sql.includes(`SELECT m."conversationId" AS id FROM "messages" m`)) return (d.recentIds ?? []).map((id) => ({ id }));
+  if (sql.includes("jsonb_typeof")) return d.candidates?.() ?? [];
   if (sql.includes(`WHERE "status" = 'PENDING' AND "dueAt" <= $1`)) return d.due;
   if (sql.includes(`SELECT "active", "simpleConfig", "userId"`)) return [{ active: true, simpleConfig: d.config, userId: "ai-1" }];
   if (sql.includes(`SELECT "simpleConfig" FROM "ai_agent_configs"`)) return [{ simpleConfig: d.config }];
@@ -92,7 +97,7 @@ vi.mock("../log", () => ({ logV2Turn: mocks.logTurn }));
 vi.mock("../state", () => ({ upsertV2ConversationState: mocks.upsertState }));
 vi.mock("../handoff", () => ({ simpleHandoff: mocks.handoff, leadsHandoffOption: () => undefined }));
 
-import { failStaleSending, processAgendaV2, resetAgendaTableCheckForTest } from "../agenda-worker";
+import { failStaleSending, processAgendaV2, resetAgendaPlanStateForTest, resetAgendaTableCheckForTest } from "../agenda-worker";
 
 const NOW = new Date("2026-11-25T18:00:00.000Z");
 const HOUR = 3_600_000;
@@ -154,6 +159,7 @@ describe("worker da agenda", () => {
     mocks.exec.length = 0;
     mocks.claims.clear();
     resetAgendaTableCheckForTest();
+    resetAgendaPlanStateForTest();
     setDb();
   });
 
@@ -306,7 +312,7 @@ describe("worker da agenda", () => {
     await processAgendaV2(NOW);
     const { prismaBase } = await import("@/lib/prisma-base");
     const sqls = (prismaBase.$queryRawUnsafe as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]));
-    expect(sqls.some((q) => q.includes(`SELECT "userId", "organizationId" FROM "ai_agent_configs"`))).toBe(true);
+    expect(sqls.some((q) => q.includes(`SELECT "userId", "organizationId", md5(`))).toBe(true);
     expect(sqls.some((q) => q.includes(`FROM "conversations" c`))).toBe(false);
   });
 
@@ -393,6 +399,96 @@ describe("worker da agenda", () => {
   });
 });
 
+describe("planejamento da régua — passada leve a cada minuto, completa por hora", () => {
+  const MIN = 60_000;
+  const at = (ms: number) => new Date(NOW.getTime() + ms);
+  const agent = (sequences = "h1", userId = "ai-1") => ({ userId, organizationId: "org-1", sequences });
+
+  /** Roda uma passada e diz como o planejamento consultou: completa, leve (com os ids) ou nada. */
+  async function pass(ms: number): Promise<{ kind: "completa" | "leve" | "nenhuma"; ids?: unknown; since?: Date }> {
+    const { prismaBase } = await import("@/lib/prisma-base");
+    const mock = (prismaBase.$queryRawUnsafe as unknown as { mock: { calls: unknown[][] } }).mock;
+    const from = mock.calls.length;
+    await processAgendaV2(at(ms));
+    const calls = mock.calls.slice(from);
+    const recent = calls.find((c) => String(c[0]).includes(`SELECT m."conversationId" AS id FROM "messages" m`));
+    const plan = calls.find((c) => String(c[0]).includes(`FROM "conversations" c\n       LEFT JOIN "ai_simple_conversation_states" s`));
+    const since = recent?.[1] as Date | undefined;
+    if (!plan) return { kind: "nenhuma", since };
+    const light = String(plan[0]).includes(`c."id" = ANY($5::text[])`);
+    return light ? { kind: "leve", ids: plan[5], since } : { kind: "completa" };
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.exec.length = 0;
+    mocks.claims.clear();
+    resetAgendaTableCheckForTest();
+    resetAgendaPlanStateForTest();
+    setDb({ due: [], followUpAgents: [agent()], recentIds: ["conv-9"] });
+  });
+  afterEach(() => {
+    delete process.env.AI_V2_AGENDA_FULL_PASS_MS;
+  });
+
+  it("começa pela completa; depois só a leve, com as conversas alteradas; completa de novo em 1 h", async () => {
+    expect(await pass(0)).toEqual({ kind: "completa" });
+    expect(await pass(1 * MIN)).toMatchObject({ kind: "leve", ids: ["conv-9"] });
+    expect((await pass(59 * MIN)).kind).toBe("leve");
+    expect((await pass(60 * MIN)).kind).toBe("completa");
+    expect((await pass(61 * MIN)).kind).toBe("leve");
+  });
+
+  it("nada mudou: não consulta as candidatas", async () => {
+    await pass(0);
+    setDb({ due: [], followUpAgents: [agent()], recentIds: [] });
+    expect((await pass(MIN)).kind).toBe("nenhuma");
+  });
+
+  it("a leve olha desde a última passada que deu certo, com 15 min de sobra — passada que falhou não deixa buraco", async () => {
+    await pass(0);
+    expect((await pass(1 * MIN)).since).toEqual(at(0 - 15 * MIN));
+    setDb({ due: [], followUpAgents: [agent()], recentIds: ["conv-9"], candidates: () => { throw new Error("banco fora"); } });
+    await pass(2 * MIN);
+    await pass(20 * MIN);
+    setDb({ due: [], followUpAgents: [agent()], recentIds: ["conv-9"] });
+    expect((await pass(40 * MIN)).since).toEqual(at(1 * MIN - 15 * MIN));
+  });
+
+  it("régua ligada em outro agente ou alterada: completa na hora; agente desligado não", async () => {
+    await pass(0);
+    setDb({ due: [], followUpAgents: [agent("h2")], recentIds: ["conv-9"] });
+    expect((await pass(1 * MIN)).kind).toBe("completa");
+    setDb({ due: [], followUpAgents: [agent("h2"), agent("h1", "ai-2")], recentIds: ["conv-9"] });
+    expect((await pass(2 * MIN)).kind).toBe("completa");
+    setDb({ due: [], followUpAgents: [agent("h2")], recentIds: ["conv-9"] });
+    expect((await pass(3 * MIN)).kind).toBe("leve");
+  });
+
+  it("completa que falha: a leve segue e a completa tenta de novo em 5 min", async () => {
+    setDb({ due: [], followUpAgents: [agent()], recentIds: ["conv-9"], candidates: () => { throw new Error("tempo esgotado"); } });
+    expect((await pass(0)).kind).toBe("completa");
+    setDb({ due: [], followUpAgents: [agent()], recentIds: ["conv-9"] });
+    expect((await pass(1 * MIN)).kind).toBe("leve");
+    expect((await pass(5 * MIN)).kind).toBe("completa");
+    expect((await pass(6 * MIN)).kind).toBe("leve");
+  });
+
+  it("bateu no teto de 300: a próxima passada é completa", async () => {
+    setDb({ due: [], followUpAgents: [agent()], recentIds: ["conv-9"], candidates: () => Array.from({ length: 300 }, () => ({ simple_config: {} })) });
+    expect((await pass(0)).kind).toBe("completa");
+    expect((await pass(1 * MIN)).kind).toBe("completa");
+    setDb({ due: [], followUpAgents: [agent()], recentIds: ["conv-9"] });
+    expect((await pass(2 * MIN)).kind).toBe("completa");
+    expect((await pass(3 * MIN)).kind).toBe("leve");
+  });
+
+  it("AI_V2_AGENDA_FULL_PASS_MS=0 volta ao comportamento antigo: toda passada é completa", async () => {
+    process.env.AI_V2_AGENDA_FULL_PASS_MS = "0";
+    for (const m of [0, 1, 2]) expect((await pass(m * MIN)).kind).toBe("completa");
+  });
+});
+
 describe("worker da agenda — nome do contato nas mensagens automáticas (privacidade)", () => {
   const seqConfig = (privacy?: Record<string, unknown>) => ({
     name: "Agente",
@@ -435,6 +531,7 @@ describe("worker da agenda — kill switch de envio proativo (E0.1)", () => {
     mocks.claims.clear();
     mocks.killSwitch = null;
     resetAgendaTableCheckForTest();
+    resetAgendaPlanStateForTest();
     setDb();
   });
 
@@ -516,6 +613,7 @@ describe("worker da agenda — validade da retenção (E0.1, ajuste do dono)", (
     mocks.claims.clear();
     mocks.killSwitch = null;
     resetAgendaTableCheckForTest();
+    resetAgendaPlanStateForTest();
     setDb();
   });
 
