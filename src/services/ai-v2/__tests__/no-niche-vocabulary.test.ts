@@ -14,7 +14,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 const ROOT = join(__dirname, "..", "..", "..", "..");
-const DIRS = ["src/services/ai-v2", "src/lib/ai-v2", "src/services/ai"];
+const DIRS = ["src/services/ai-v2", "src/lib/ai-v2", "src/services/ai", "src/services/ai-gateway"];
 
 /**
  * Termos de nicho (já sem acento). Palavra inteira; hífen conta como parte da

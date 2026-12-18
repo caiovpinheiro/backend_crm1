@@ -20,6 +20,7 @@ import { buildVariableMap, defaultFormatter, renderMessage } from "@/lib/ai-v2/m
 import type { V2AgentConfig, V2FollowUpSequence } from "@/lib/ai-v2/types";
 import { getLogger } from "@/lib/logger";
 import { prismaBase } from "@/lib/prisma-base";
+import { contactStopped } from "@/services/ai-gateway/switch";
 import {
   AGENDA_SENDING_LEASE_MS,
   AGENT_CLOSE_REASONS,
@@ -629,7 +630,7 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     dealStageIdAtCreate: row.dealStageIdAtCreate,
     stopOnStageChange: row.kind === "followup" ? seq?.stopOnStageChange !== false : config?.scheduling?.stopOnStageChange === true,
     phoneAllowed: config ? await agentPhoneAllowed(config, data.conv?.contact_phone ?? null) : false,
-    optedOut: data.inbound.some((m) => isOptOut(m.content, config?.autoSend?.optOutTerms)),
+    optedOut: data.inbound.some((m) => isOptOut(m.content, config?.autoSend?.optOutTerms)) || (await contactStopped(row.organizationId, row.agentId, row.contactId)),
     // O "no fim" não conta no teto de envios.
     sentLast24h: isEnd ? 0 : data.sentLast24h,
     automationSentLast24h: isEnd ? 0 : data.automationLast24h,

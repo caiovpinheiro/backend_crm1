@@ -14,6 +14,8 @@ import { fieldMasks } from "@/lib/ai-v2/field-mask";
 import { createDeal } from "@/services/deals";
 import { resolveV2AgentForConversation } from "./agent-resolver";
 import { contactPiiOf } from "./pii-echo";
+import { gatewayFor } from "@/services/ai-gateway/switch";
+import { runGatewayFallback, runGatewayTurn } from "@/services/ai-gateway/turn";
 import { loadV2Context, buildAskDealMessage, describeV2ContextForTrace, tryParseDealChoice, type V2LoadedContext } from "./context";
 import { detectV2Sentiment, shouldActOnSentiment } from "./sentiment";
 import { evaluateV2Rules, isCommandRule, isWithinV2BusinessHours, messageIsRuleCommand, outsideHoursNote } from "./rules";
@@ -1250,6 +1252,20 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       inputTokens: 0, outputTokens: 0, owner, stage, versionId,
     });
     return { handoff: false, closed: false };
+  }
+
+  // Gateway temporário: assume este turno quando ligado para o agente e o telefone; null = segue o motor atual.
+  const gateway = owner === "agente" && stage !== "closed" ? await gatewayFor(orgId, resolved.agentConfigId, phone) : null;
+  if (gateway) {
+    const isText = !input.messageType || ["text", "interactive"].includes(input.messageType);
+    const gwArgs = {
+      orgId, conversationId: input.conversationId, contactId, turnId: input.turnId, channel: input.channel, userMessage: input.userMessage,
+      agent: { userId: resolved.userId, configId: resolved.agentConfigId }, config, context, model: gateway.model, stopTag: gateway.stopTag, queued: waitingInQueue, versionId, ownsTurn,
+      actionCtx: buildActionCtx(resolved.userId, resolved.agentConfigId, orgId, config, loadedContext, input, contactId, mapV2AutonomyToPrisma(config.autonomyMode)),
+    };
+    // Mídia: por padrão o modelo do motor atual NÃO responde (nota para a equipe + mensagem reserva). `mediaMode: "legacy"` na chave devolve ao motor atual.
+    const out = isText ? await runGatewayTurn(gwArgs) : gateway.mediaMode === "legacy" ? null : await runGatewayFallback(gwArgs, "media_not_supported");
+    if (out) return out;
   }
 
   function renderConfirmationText(): string {

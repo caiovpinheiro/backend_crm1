@@ -278,6 +278,7 @@
     "src/services/__tests__/whatsapp-flow-response-media.test.ts",
     "src/services/__tests__/whatsapp-groups-media.test.ts",
     "src/services/__tests__/whatsapp-session-expiry-sweeper.test.ts",
+    "src/services/ai-gateway/__tests__/correcoes.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
@@ -338,6 +339,7 @@
     "src/services/ai-v2/__tests__/output-guard.test.ts",
     "src/services/ai-v2/__tests__/owner-survey-bridge.test.ts",
     "src/services/ai-v2/__tests__/privacy-greeting.test.ts",
+    "src/services/ai-v2/__tests__/products-by-price.test.ts",
     "src/services/ai-v2/__tests__/publish-guard-static.test.ts",
     "src/services/ai-v2/__tests__/publish-guard.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/corpus-support.test.ts",
@@ -545,6 +547,7 @@
    "leitores": [
     "src/app/api/ai-agents-v2/[id]/calendar/import/route.ts",
     "src/app/api/ai-agents-v2/[id]/validate-key/route.ts",
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/agenda-worker.ts",
     "src/services/ai-v2/agents.ts",
     "src/services/ai-v2/cost-guard.ts",
@@ -656,7 +659,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/ai-agents-v2/[id]/calendar/import/route.ts, src/app/api/ai-agents-v2/[id]/validate-key/route.ts, src/services/ai-v2/agenda-worker.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/ai-agents-v2/[id]/calendar/import/route.ts, src/app/api/ai-agents-v2/[id]/validate-key/route.ts, src/services/ai-gateway/turn.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -712,6 +715,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/agenda-worker.ts",
     "src/services/ai-v2/agents.ts",
     "src/services/ai-v2/diagnose.ts",
@@ -808,7 +812,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/agents.ts, src/services/ai-v2/inactivity.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/agents.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -817,6 +821,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/agents.ts",
     "src/services/ai-v2/diagnose.ts",
     "src/services/ai-v2/listen-extract.ts",
@@ -866,7 +871,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/agents.ts, src/services/ai-v2/no-source.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/agents.ts, src/services/ai-v2/no-source.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -2354,6 +2359,7 @@
    "situacao": "vivo",
    "leitores": [
     "src/lib/ai-v2/message-model-mode.ts",
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/actions-report.ts",
     "src/services/ai-v2/diagnose.ts",
     "src/services/ai-v2/engine.ts",
@@ -2431,7 +2437,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/lib/ai-v2/message-model-mode.ts, src/services/ai-v2/engine.ts, src/services/ai-v2/handoff-options.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/lib/ai-v2/message-model-mode.ts, src/services/ai-gateway/turn.ts, src/services/ai-v2/engine.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -2442,6 +2448,7 @@
    "leitores": [
     "src/app/api/ai-agents-v2/[id]/test-theme/route.ts",
     "src/lib/ai-v2/message-model-mode.ts",
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/actions-report.ts",
     "src/services/ai-v2/agents.ts",
@@ -2520,7 +2527,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/ai-agents-v2/[id]/test-theme/route.ts, src/lib/ai-v2/message-model-mode.ts, src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/ai-agents-v2/[id]/test-theme/route.ts, src/lib/ai-v2/message-model-mode.ts, src/services/ai-gateway/turn.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -2530,6 +2537,7 @@
    "situacao": "vivo",
    "leitores": [
     "src/app/api/ai-agents-v2/[id]/test-theme/route.ts",
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/actions-report.ts",
     "src/services/ai-v2/agents.ts",
@@ -2605,7 +2613,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/ai-agents-v2/[id]/test-theme/route.ts, src/services/ai-v2/action-policy.ts, src/services/ai-v2/agents.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/ai-agents-v2/[id]/test-theme/route.ts, src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -2713,6 +2721,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/diagnose.ts",
     "src/services/ai-v2/feedback.ts",
     "src/services/ai-v2/listen-extract.ts",
@@ -2760,7 +2769,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/no-source.ts, src/services/ai-v2/theme-semantic.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/no-source.ts, src/services/ai-v2/theme-semantic.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -2937,6 +2946,7 @@
    "tipo": "agregado",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/llm.ts",
     "src/services/ai-v2/test-turn.ts"
@@ -2965,7 +2975,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -2974,6 +2984,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/llm.ts"
    ],
@@ -3002,7 +3013,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -3165,6 +3176,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/actions.ts",
     "src/services/ai-v2/llm.ts"
@@ -3190,7 +3202,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts, src/services/ai-v2/actions.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts, src/services/ai-v2/actions.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -3199,6 +3211,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/actions-report.ts",
     "src/services/ai-v2/actions.ts",
@@ -3242,7 +3255,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts, src/services/ai-v2/actions.ts, src/services/ai-v2/agents.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts, src/services/ai-v2/actions.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -3290,6 +3303,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts"
    ],
    "papeis": [
@@ -3312,7 +3326,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -3321,6 +3335,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/actions.ts",
     "src/services/ai-v2/llm.ts",
     "src/services/ai-v2/test-turn.ts"
@@ -3340,7 +3355,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/actions.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/actions.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -4187,6 +4202,7 @@
     "src/lib/webchat/s2s/__tests__/ingress.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/email-rules-proactive-kill-switch.test.ts",
+    "src/services/ai-gateway/__tests__/universal.test.ts",
     "src/services/ai-v2/__tests__/claim-check-budget.test.ts",
     "src/services/ai-v2/__tests__/claim-check.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
@@ -4267,6 +4283,7 @@
     "src/lib/automation-condition.ts",
     "src/lib/automation-workflow.ts",
     "src/lib/webchat/s2s/ingress.ts",
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/actions-report.ts",
     "src/services/ai-v2/agenda.ts",
     "src/services/ai-v2/diagnose.ts",
@@ -4382,6 +4399,7 @@
     "src/lib/automation-auditor.ts",
     "src/lib/automation-workflow.ts",
     "src/lib/webchat/v2-config.ts",
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/actions-report.ts",
     "src/services/ai-v2/agenda.ts",
     "src/services/ai-v2/diagnose.ts",
@@ -4515,6 +4533,7 @@
    "leitores": [
     "src/app/api/distribution/leads/department-rules/route.ts",
     "src/app/api/distribution/leads/settings/route.ts",
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/agenda.ts",
     "src/services/ai-v2/dispatch.ts",
     "src/services/ai-v2/engine.ts",
@@ -4580,7 +4599,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/distribution/leads/department-rules/route.ts, src/app/api/distribution/leads/settings/route.ts, src/services/ai-v2/agenda.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/distribution/leads/department-rules/route.ts, src/app/api/distribution/leads/settings/route.ts, src/services/ai-gateway/turn.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -4865,6 +4884,7 @@
    "situacao": "vivo",
    "leitores": [
     "src/lib/ai-v2/liveness/scan.ts",
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/actions.ts",
     "src/services/ai-v2/agenda.ts",
     "src/services/ai-v2/audit.ts",
@@ -4951,7 +4971,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/lib/ai-v2/liveness/scan.ts, src/services/ai-v2/actions.ts, src/services/ai-v2/agenda.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/lib/ai-v2/liveness/scan.ts, src/services/ai-gateway/turn.ts, src/services/ai-v2/actions.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -4960,6 +4980,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/actions.ts",
     "src/services/ai-v2/diagnose.ts",
     "src/services/ai-v2/engine.ts",
@@ -5023,7 +5044,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/actions.ts, src/services/ai-v2/engine.ts, src/services/ai-v2/inactivity.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/actions.ts, src/services/ai-v2/engine.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -5116,6 +5137,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/actions.ts"
    ],
    "papeis": [
@@ -5144,7 +5166,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/actions.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/actions.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -5283,6 +5305,7 @@
    "tipo": "agregado",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/actions.ts",
     "src/services/ai-v2/agenda-worker.ts",
     "src/services/ai-v2/closure.ts",
@@ -5400,7 +5423,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/actions.ts, src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/closure.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/actions.ts, src/services/ai-v2/agenda-worker.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -5409,6 +5432,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/actions.ts",
     "src/services/ai-v2/agenda-worker.ts",
     "src/services/ai-v2/diagnose.ts",
@@ -5481,7 +5505,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/actions.ts, src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/engine.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/actions.ts, src/services/ai-v2/agenda-worker.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -8645,6 +8669,7 @@
    "tipo": "agregado",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/actions.ts",
     "src/services/ai-v2/llm.ts",
@@ -8675,7 +8700,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts, src/services/ai-v2/actions.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts, src/services/ai-v2/actions.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -8684,6 +8709,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/llm.ts"
    ],
@@ -8712,7 +8738,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -8875,6 +8901,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/actions.ts",
     "src/services/ai-v2/llm.ts"
@@ -8900,7 +8927,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts, src/services/ai-v2/actions.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts, src/services/ai-v2/actions.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -8909,6 +8936,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/actions.ts",
     "src/services/ai-v2/llm.ts",
@@ -8933,7 +8961,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts, src/services/ai-v2/actions.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts, src/services/ai-v2/actions.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -8976,6 +9004,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts"
    ],
    "papeis": [
@@ -8998,7 +9027,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -9007,6 +9036,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/actions.ts",
     "src/services/ai-v2/llm.ts",
     "src/services/ai-v2/test-turn.ts"
@@ -9026,7 +9056,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/actions.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/actions.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -11510,9 +11540,11 @@
    "tipo": "valor",
    "situacao": "parcial",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/llm.ts"
    ],
    "papeis": [
+    "decisao",
     "prompt"
    ],
    "testes": [
@@ -12186,6 +12218,7 @@
    "tipo": "agregado",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/engine.ts",
     "src/services/ai-v2/llm.ts",
     "src/services/ai-v2/no-source.ts",
@@ -12282,7 +12315,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/engine.ts, src/services/ai-v2/no-source.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/engine.ts, src/services/ai-v2/no-source.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -12842,6 +12875,7 @@
     "src/lib/rate-limit.ts",
     "src/lib/secrets/infisical-provider.ts",
     "src/services/activity-outbox.ts",
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/agenda-worker.ts",
     "src/services/ai-v2/decision-record.ts",
     "src/services/ai-v2/engine.ts",
@@ -12929,6 +12963,7 @@
     "src/lib/meta-whatsapp/ensure-hidden-at.ts",
     "src/services/activity-alert-push-sweeper.ts",
     "src/services/activity-schedule-sweeper.ts",
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/engine.ts",
     "src/services/ai-v2/llm.ts",
     "src/services/ai-v2/replay.ts",
@@ -15262,6 +15297,7 @@
    "tipo": "agregado",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/agenda-worker.ts",
     "src/services/ai-v2/agenda.ts",
@@ -15290,7 +15326,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts, src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/agenda.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts, src/services/ai-v2/agenda-worker.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -15649,6 +15685,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/agenda-worker.ts",
     "src/services/ai-v2/closure.ts",
     "src/services/ai-v2/inactivity.ts"
@@ -15670,7 +15707,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/closure.ts, src/services/ai-v2/inactivity.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/closure.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -18695,6 +18732,7 @@
     "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/product-message-buttons.test.ts",
+    "src/services/ai-gateway/__tests__/universal.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/audit.test.ts",

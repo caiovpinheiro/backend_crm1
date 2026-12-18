@@ -147,6 +147,8 @@ export type GenerateArgs = {
   maxOutputTokens?: number;
   /// Limite de passos (tool loop). Default 8.
   maxSteps?: number;
+  /// Contar o consumo de todos os passos do tool loop (padrão: só o último passo, como sempre foi).
+  sumSteps?: boolean;
   toolChoice?: "auto" | "required" | "none" | { type: "tool"; toolName: string };
   /// Modo JSON da API: a resposta final é sempre um objeto JSON válido
   /// (o formato dos campos continua validado por quem chama).
@@ -253,8 +255,9 @@ export async function generateWithTools(
 
   return {
     text: result.text ?? "",
-    inputTokens: result.usage?.inputTokens ?? 0,
-    outputTokens: result.usage?.outputTokens ?? 0,
+    // `usage` é só do último passo. Quem pede `sumSteps` recebe a soma de todos os passos; sem o pedido, o valor é o de sempre.
+    inputTokens: (args.sumSteps ? (result.totalUsage ?? result.usage) : result.usage)?.inputTokens ?? 0,
+    outputTokens: (args.sumSteps ? (result.totalUsage ?? result.usage) : result.usage)?.outputTokens ?? 0,
     ...(result.totalUsage?.inputTokenDetails?.cacheReadTokens ? { cacheReadTokens: result.totalUsage.inputTokenDetails.cacheReadTokens } : {}),
     finishReason: result.finishReason,
     toolCalls,

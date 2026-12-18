@@ -5,6 +5,8 @@
  * configuração do agente; sem ela, a opção principal do produto. Nenhum domínio de cliente.
  */
 
+import { resolveGatewayPrice } from "@/services/ai-gateway/price";
+import { moneyFormat, orgMoney } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
 
 /** Limite da legenda de imagem no WhatsApp. Acima disso o texto vai em mensagem própria. */
@@ -36,6 +38,16 @@ export function pickPolicyPrice(
   pricingOptions: unknown,
   priceChannel: string | null | undefined,
 ): { unitPrice: number; discount: number } {
+  const { unitPrice, discount } = pickPolicyPriceFull(basePrice, pricingOptions, priceChannel);
+  return { unitPrice, discount };
+}
+
+/** Mesma escolha de `pickPolicyPrice`, devolvendo também o número de parcelas da opção (usado só pelo gateway). */
+export function pickPolicyPriceFull(
+  basePrice: number,
+  pricingOptions: unknown,
+  priceChannel: string | null | undefined,
+): { unitPrice: number; discount: number; installments?: number } {
   const options = Array.isArray(pricingOptions)
     ? pricingOptions.map((item) => (item && typeof item === "object" ? (item as Record<string, unknown>) : {}))
     : [];
@@ -45,6 +57,7 @@ export function pickPolicyPrice(
     return {
       unitPrice: Number.isFinite(price) && price > 0 ? price : basePrice,
       discount: Number.isFinite(discount) ? Math.min(100, Math.max(0, discount)) : 0,
+      ...(Number(o.installments) > 1 ? { installments: Math.trunc(Number(o.installments)) } : {}),
     };
   };
   const wanted = fold(priceChannel ?? "");
@@ -57,6 +70,28 @@ export function pickPolicyPrice(
 }
 
 /**
+ * Escolha ESTRITA da opção de preço (só o gateway usa): canal configurado existe -> essa; canal configurado ausente no produto -> null;
+ * sem canal e mais de uma opção -> null; uma opção só -> ela; sem opções -> tabela. Nunca a primeira opção.
+ */
+export function pickStrictPrice(
+  basePrice: number,
+  pricingOptions: unknown,
+  priceChannel: string | null | undefined,
+): { unitPrice: number; discount: number; installments?: number; source: "channel" | "table" } | null {
+  const options = Array.isArray(pricingOptions) ? pricingOptions.map((o) => (o && typeof o === "object" ? (o as Record<string, unknown>) : {})) : [];
+  if (options.length === 0) return basePrice > 0 ? { unitPrice: basePrice, discount: 0, source: "table" } : null;
+  const wanted = fold(priceChannel ?? "");
+  const hits = options.length === 1 && !wanted ? [options[0]] : wanted ? options.filter((o) => typeof o.channel === "string" && fold(o.channel) === wanted) : [];
+  if (hits.length === 0) return null;
+  // Nome de opção repetido (mesmo com acento ou caixa diferente): só vale se todas dão o mesmo valor final.
+  const finals = new Set(hits.map((h) => { const p = pickPolicyPrice(basePrice, [h], null); return policyFinalPrice(p.unitPrice, p.discount); }));
+  if (finals.size > 1) return null;
+  const hit = hits[0];
+  const { unitPrice, discount, installments } = pickPolicyPriceFull(basePrice, [hit], null);
+  return { unitPrice, discount, ...(installments ? { installments } : {}), source: "channel" };
+}
+
+/**
  * Valor final com desconto, arredondado como o cartão do produto
  * (`toFixed(2)` em product-messages): 189,50 com 35% dá R$ 123,17 nos dois.
  * `Math.round` dava 123,18 no texto do modelo e 123,17 no cartão.
@@ -64,8 +99,6 @@ export function pickPolicyPrice(
 export function policyFinalPrice(unitPrice: number, discount: number): number {
   return Number((unitPrice * (1 - discount / 100)).toFixed(2));
 }
-
-const fmtBRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 
 /** Monta o cartão de um produto ativo da organização. `null` quando o produto não existe. */
 export async function buildV2ProductCard(args: {
@@ -90,7 +123,10 @@ export async function buildV2ProductCard(args: {
   if (!product) return null;
 
   const base = Number(product.price) || 0;
-  const { unitPrice, discount } = pickPolicyPrice(base, product.courseConfig?.pricingOptions, args.priceChannel);
+  // Gateway: preço aplicável ao cliente (sem preço = sem cartão). Fora do gateway segue o caminho de sempre.
+  const gw = resolveGatewayPrice(product.id, product.name, base, product.courseConfig?.pricingOptions, args.priceChannel);
+  if (gw === null) return null;
+  const { unitPrice, discount } = gw ?? pickPolicyPrice(base, product.courseConfig?.pricingOptions, args.priceChannel);
 
   // Texto do modelo de mensagem de produto da organização, quando existe.
   let text: string | null = null;
@@ -106,7 +142,7 @@ export async function buildV2ProductCard(args: {
       .filter((v) => v.value && v.value.trim())
       .map((v) => `${v.customField.label ?? v.customField.name}: ${v.value}`)
       .join("\n");
-    text = [product.name, finalPrice > 0 ? fmtBRL.format(finalPrice) : "", product.description ?? "", cfText].filter(Boolean).join("\n");
+    text = [product.name, finalPrice > 0 ? moneyFormat(await orgMoney(args.organizationId)).format(finalPrice) : "", product.description ?? "", cfText].filter(Boolean).join("\n");
   }
 
   const imageUrl = product.imageUrl?.trim() || "";
