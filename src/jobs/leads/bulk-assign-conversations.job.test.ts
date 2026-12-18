@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BulkAssignConversationsPayload } from "@/lib/queue";
 
 const mocks = vi.hoisted(() => ({
-  assignConversationsInline: vi.fn(),
+  assignConversationsBatch: vi.fn(),
   invalidateInboxTabCounts: vi.fn(),
   incrementOperationProgress: vi.fn(),
   isOperationCancelled: vi.fn(),
@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/services/conversations", () => ({
-  assignConversationsInline: mocks.assignConversationsInline,
+  assignConversationsBatch: mocks.assignConversationsBatch,
 }));
 vi.mock("@/lib/cache/keys", () => ({
   invalidateInboxTabCounts: mocks.invalidateInboxTabCounts,
@@ -57,7 +57,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.useFakeTimers();
   mocks.isOperationCancelled.mockResolvedValue(false);
-  mocks.assignConversationsInline.mockImplementation(
+  mocks.assignConversationsBatch.mockImplementation(
     async ({ ids: chunk }: { ids: string[] }) => ({
       updated: chunk.length - (chunk.includes("c3") ? 1 : 0),
       skipped: chunk.includes("c3") ? ["c3"] : [],
@@ -76,20 +76,20 @@ describe("processBulkAssignConversations", () => {
 
     // Primeiro bloco sai sem pausa; o segundo espera a pausa.
     await vi.advanceTimersByTimeAsync(0);
-    expect(mocks.assignConversationsInline).toHaveBeenCalledTimes(1);
+    expect(mocks.assignConversationsBatch).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(BULK_ASSIGN_CHUNK_PAUSE_MS - 1);
-    expect(mocks.assignConversationsInline).toHaveBeenCalledTimes(1);
+    expect(mocks.assignConversationsBatch).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
-    expect(mocks.assignConversationsInline).toHaveBeenCalledTimes(2);
+    expect(mocks.assignConversationsBatch).toHaveBeenCalledTimes(2);
 
     await vi.runAllTimersAsync();
     await done;
 
-    const chunks = mocks.assignConversationsInline.mock.calls.map(
+    const chunks = mocks.assignConversationsBatch.mock.calls.map(
       ([arg]) => (arg as { ids: string[] }).ids.length,
     );
     expect(chunks).toEqual([BULK_ASSIGN_CHUNK_SIZE, BULK_ASSIGN_CHUNK_SIZE, 7]);
-    expect(mocks.assignConversationsInline.mock.calls[0][0]).toMatchObject({
+    expect(mocks.assignConversationsBatch.mock.calls[0][0]).toMatchObject({
       assignedToId: "u2",
       organizationId: "org1",
       source: "bulk-async",
@@ -114,7 +114,7 @@ describe("processBulkAssignConversations", () => {
     await vi.runAllTimersAsync();
     await done;
 
-    expect(mocks.assignConversationsInline).toHaveBeenCalledTimes(1);
+    expect(mocks.assignConversationsBatch).toHaveBeenCalledTimes(1);
     expect(mocks.incrementOperationProgress).toHaveBeenCalledTimes(1);
     expect(mocks.markOperationFinished).not.toHaveBeenCalled();
   });
@@ -126,6 +126,6 @@ describe("processBulkAssignConversations", () => {
       "org1",
       "conversationIds vazio",
     );
-    expect(mocks.assignConversationsInline).not.toHaveBeenCalled();
+    expect(mocks.assignConversationsBatch).not.toHaveBeenCalled();
   });
 });

@@ -29,6 +29,7 @@ import {
 import { preferConversationWithLastMessage } from "@/services/deal-panel-conversation";
 import {
   logEvent,
+  logEventsMany,
   userIdForFk,
   withAutomationOriginMeta,
 } from "@/services/activity-log";
@@ -163,8 +164,8 @@ export type DealEventInput = {
  * Diferenças em relação a chamar `createDealEvent` N vezes:
  *   - o log legado `deal_events` vira um único `createMany` (N inserts em
  *     1 round-trip);
- *   - as gravações em `activity_events` deixam de ser N promises soltas e
- *     passam por um limite de 3 em voo, para não estourar o pool do worker.
+ *   - as gravações em `activity_events` também viram um `createMany`
+ *     (`logEventsMany`; falhou, cai no um por um).
  *
  * Continua best-effort: erros são logados e nunca sobem para o chamador.
  */
@@ -220,27 +221,18 @@ export async function createDealEventsMany(
   // Desfecho (ganho/perda) ligado à conversa: telemetria best-effort, fila própria.
   for (const r of rows) noteDealEventForOutcome(r.input.dealId, r.input.type, r.meta, r.input.outcomeSource, getRequestContext()?.actor?.type);
 
-  const LOG_EVENT_CONCURRENCY = 3;
-  let cursor = 0;
-  const workers = Array.from(
-    { length: Math.min(LOG_EVENT_CONCURRENCY, rows.length) },
-    async () => {
-      while (cursor < rows.length) {
-        const r = rows[cursor++];
-        await logEvent({
-          type: r.input.type,
-          entityType: "DEAL",
-          entityId: r.input.dealId,
-          dealId: r.input.dealId,
-          field: r.columns.field,
-          oldValue: r.columns.oldValue,
-          newValue: r.columns.newValue,
-          meta: r.meta,
-        });
-      }
-    },
+  await logEventsMany(
+    rows.map((r) => ({
+      type: r.input.type,
+      entityType: "DEAL" as const,
+      entityId: r.input.dealId,
+      dealId: r.input.dealId,
+      field: r.columns.field,
+      oldValue: r.columns.oldValue,
+      newValue: r.columns.newValue,
+      meta: r.meta,
+    })),
   );
-  await Promise.all(workers);
 }
 
 export function createDealEvent(
@@ -1549,6 +1541,47 @@ export async function logConversationAssigneeChanges(
 }
 
 /**
+ * Versão em lote de `logConversationAssigneeChanges` (lotes de troca de
+ * responsável): os mesmos `ASSIGNEE_CHANGED` e o mesmo texto no chat,
+ * gravados com `logEventsMany`; o `conversation_timeline_updated` de cada
+ * conversa sai depois que o lote gravou.
+ */
+export async function logConversationAssigneeChangesMany(
+  changes: ConversationAssigneeChange[],
+) {
+  if (changes.length === 0) return;
+  const organizationId = getOrgIdOrNull();
+  await logEventsMany(
+    changes.map((c) => ({
+      type: "ASSIGNEE_CHANGED",
+      entityType: "CONVERSATION" as const,
+      entityId: c.conversationId,
+      entityLabel: c.entityLabel,
+      conversationId: c.conversationId,
+      contactId: c.contactId,
+      field: "assignedTo",
+      oldValue: c.fromName,
+      newValue: c.toName,
+      meta: {
+        fromUserId: c.fromUserId,
+        toUserId: c.toUserId,
+      },
+    })),
+  );
+  for (const c of changes) {
+    try {
+      publishConversationTimelineUpdated({
+        organizationId,
+        conversationId: c.conversationId,
+        type: "ASSIGNEE_CHANGED",
+      });
+    } catch {
+      /* best-effort */
+    }
+  }
+}
+
+/**
  * Propaga o `ownerId` do deal para o contato e as conversas desse
  * contato — regra de herança do "responsável único": quando um deal
  * é distribuído/transferido, o contato vinculado e todas as
@@ -1857,6 +1890,182 @@ export async function assignDealOwner(
 
   const { chatAssigneeChanges: _logged, ...assigned } = deal;
   return assigned;
+}
+
+/** Resultado de `assignDealOwnersBatch` — o que o chamador precisa depois do commit. */
+export type DealOwnersBatchResult = {
+  /** Ids pedidos que não existem mais (ou saíram da org). */
+  missingDealIds: string[];
+  /** Funis tocados (negócios pedidos + irmãos OPEN). */
+  pipelineIds: string[];
+  /** Conversas que trocaram de responsável (para o log/chat). */
+  conversationChanges: ConversationAssigneeChange[];
+  /**
+   * Negócios que disparam `agent_changed`, na ordem pedida — os mesmos que
+   * `assignDealOwner` dispararia chamado um a um nessa ordem.
+   */
+  agentChanged: { dealId: string; contactId: string | null; fromOwnerId: string | null }[];
+};
+
+/**
+ * Versão em lote de `assignDealOwner` para o job de troca de responsável
+ * em massa. As mesmas regras, gravadas com um número fixo de comandos por
+ * lote em vez de uma transação por negócio:
+ *   - negócios pedidos + irmãos OPEN dos mesmos contatos: um `updateMany`
+ *     de `ownerId` (`assignedVia` do negócio não muda, como no singular
+ *     sem `via`);
+ *   - contatos: um `updateMany` de `assignedToId`;
+ *   - conversas desses contatos: o mesmo `where` de
+ *     `propagateOwnerToContactAndChat` (inclui `assignedToId` NULL) e um
+ *     `updateMany` com `assignedVia: null`, `routeMode: null` quando há
+ *     dono, `aiGreetedAt: null` só quando o novo dono é IA.
+ *
+ * Tudo numa transação: falhou, nada mudou e o chamador pode refazer um a
+ * um. Log, board e gatilhos ficam para o chamador, depois do commit.
+ *
+ * `agent_changed`: chamado um a um, o segundo negócio do mesmo contato já
+ * chega com o dono novo (o primeiro propagou para os irmãos OPEN) e não
+ * dispara. A conta abaixo repete isso sobre o estado lido no começo.
+ */
+export async function assignDealOwnersBatch(
+  dealIds: string[],
+  ownerId: string | null,
+  opts?: { owner?: { type: string | null; name: string | null } | null },
+): Promise<DealOwnersBatchResult> {
+  const ids = [...new Set(dealIds)];
+  if (ids.length === 0) {
+    return { missingDealIds: [], pipelineIds: [], conversationChanges: [], agentChanged: [] };
+  }
+
+  const result = await prisma.$transaction(
+    async (tx) => {
+      const targets = await tx.deal.findMany({
+        where: { id: { in: ids } },
+        select: {
+          id: true,
+          ownerId: true,
+          contactId: true,
+          status: true,
+          stage: { select: { pipelineId: true } },
+        },
+      });
+      const contactIds = [
+        ...new Set(targets.map((t) => t.contactId).filter((id): id is string => !!id)),
+      ];
+      const siblings =
+        contactIds.length > 0
+          ? await tx.deal.findMany({
+              where: { contactId: { in: contactIds }, status: "OPEN", id: { notIn: ids } },
+              select: { id: true, contactId: true, stage: { select: { pipelineId: true } } },
+            })
+          : [];
+
+      await tx.deal.updateMany({
+        where: { id: { in: [...targets.map((t) => t.id), ...siblings.map((s) => s.id)] } },
+        data: { ownerId },
+      });
+
+      let conversationChanges: ConversationAssigneeChange[] = [];
+      if (contactIds.length > 0) {
+        await tx.contact.updateMany({
+          where: { id: { in: contactIds } },
+          data: { assignedToId: ownerId },
+        });
+
+        // Mesmo `where` de `propagateOwnerToContactAndChat` (ver o
+        // comentário do bug de NULL lá), para todos os contatos do lote.
+        const changedWhere: Prisma.ConversationWhereInput =
+          ownerId === null
+            ? { contactId: { in: contactIds }, assignedToId: { not: null } }
+            : {
+                contactId: { in: contactIds },
+                OR: [{ assignedToId: null }, { assignedToId: { not: ownerId } }],
+              };
+        const toChange = await tx.conversation.findMany({
+          where: changedWhere,
+          select: {
+            id: true,
+            contactId: true,
+            externalId: true,
+            assignedToId: true,
+            assignedTo: { select: { id: true, name: true } },
+          },
+        });
+
+        if (toChange.length > 0) {
+          let owner = opts?.owner ?? null;
+          if (ownerId && opts?.owner === undefined) {
+            owner = await tx.user.findUnique({
+              where: { id: ownerId },
+              select: { type: true, name: true },
+            });
+          }
+          const newOwnerIsAi = ownerId !== null && owner?.type === "AI";
+          const toName = ownerId ? owner?.name ?? null : null;
+
+          await tx.conversation.updateMany({
+            where: { id: { in: toChange.map((c) => c.id) } },
+            data: {
+              assignedToId: ownerId,
+              assignedVia: null,
+              ...(ownerId !== null ? { routeMode: null } : {}),
+              ...(newOwnerIsAi ? { aiGreetedAt: null } : {}),
+            },
+          });
+
+          conversationChanges = toChange.map((c) => ({
+            conversationId: c.id,
+            contactId: c.contactId,
+            entityLabel: c.externalId ?? null,
+            fromUserId: c.assignedToId,
+            fromName: c.assignedTo?.name ?? null,
+            toUserId: ownerId,
+            toName,
+          }));
+        }
+      }
+
+      return { targets, siblings, conversationChanges };
+    },
+    { timeout: 15_000 },
+  );
+
+  const byId = new Map(result.targets.map((t) => [t.id, t]));
+  const openByContact = new Map<string, string[]>();
+  for (const d of [...result.targets.filter((t) => t.status === "OPEN"), ...result.siblings]) {
+    if (!d.contactId) continue;
+    const list = openByContact.get(d.contactId) ?? [];
+    list.push(d.id);
+    openByContact.set(d.contactId, list);
+  }
+
+  const alreadyOwned = new Set<string>();
+  const agentChanged: DealOwnersBatchResult["agentChanged"] = [];
+  for (const id of ids) {
+    const deal = byId.get(id);
+    if (!deal) continue;
+    const fromOwnerId = alreadyOwned.has(id) ? ownerId : deal.ownerId;
+    if (fromOwnerId !== ownerId) {
+      agentChanged.push({ dealId: id, contactId: deal.contactId, fromOwnerId });
+    }
+    alreadyOwned.add(id);
+    if (deal.contactId) {
+      for (const openId of openByContact.get(deal.contactId) ?? []) alreadyOwned.add(openId);
+    }
+  }
+
+  return {
+    missingDealIds: ids.filter((id) => !byId.has(id)),
+    pipelineIds: [
+      ...new Set(
+        [...result.targets, ...result.siblings]
+          .map((d) => d.stage?.pipelineId)
+          .filter((id): id is string => !!id),
+      ),
+    ],
+    conversationChanges: result.conversationChanges,
+    agentChanged,
+  };
 }
 
 /**

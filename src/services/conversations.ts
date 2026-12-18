@@ -53,7 +53,7 @@ import {
   publishConversationTimelineUpdated,
   publishConversationUpdated,
 } from "@/lib/realtime-events";
-import { logEvent, userIdForFk } from "@/services/activity-log";
+import { logEvent, logEventsMany, userIdForFk } from "@/services/activity-log";
 import { enrichContactsWithUserAvatarFallback } from "@/lib/contact-avatar-fallback";
 import { parseSessionResetAt } from "@/lib/channel-session";
 import { metaSessionWindowWhere } from "@/lib/meta-session-window";
@@ -3046,6 +3046,287 @@ export async function assignConversationsInline(params: {
     scheduleTabCountsInvalidation(params.organizationId);
   }
 
+  return { updated, skipped };
+}
+
+/**
+ * Versão em lote de `assignConversationsInline` para o job de reatribuição
+ * (bloco de 50 conversas), com número fixo de comandos por bloco em vez de
+ * ~15–20 por conversa. Mesmas regras de `assignConversationAssignedTo`:
+ *   - conversa: `assignedToId`, `assignedVia: null`, `routeMode: null` e
+ *     `aiGreetedAt: null` só onde o responsável muda;
+ *   - "manter dono do negócio": escolha do lote (`keepDealOwner`) ou, sem
+ *     ela, `Department.keepDealOwner` + negócio OPEN com dono humano;
+ *   - sem manter: contato e negócios OPEN do contato com o novo dono
+ *     (`assignedVia: null`), board avisado (`deal_moved` em grupos de até
+ *     `DEAL_MOVED_BATCH_LIMIT`, como no singular).
+ * Depois do commit, só para as conversas que trocaram de responsável: IA
+ * deixa de responder, ASSIGNEE_CHANGED nos negócios OPEN do contato e na
+ * conversa (com o texto no chat) e os mesmos dois avisos SSE de hoje.
+ *
+ * Só ADMIN com reatribuição liberada: nos demais o RBAC é por conversa
+ * (acesso, autoatribuição, transferência) e segue `assignConversationsInline`.
+ * Falha na transação também cai nele.
+ */
+export async function assignConversationsBatch(
+  params: Parameters<typeof assignConversationsInline>[0],
+): Promise<{ updated: number; skipped: string[] }> {
+  const { actor } = params;
+  const isAdmin = actor.role === "ADMIN";
+  if (!isAdmin || (actor.canReassignOthers ?? true) === false || params.ids.length === 0) {
+    return assignConversationsInline(params);
+  }
+
+  const newAssigneeId = params.assignedToId;
+  const source = params.source ?? "bulk-sync";
+  const ids = [...new Set(params.ids)];
+
+  let assignee: { id: string; name: string | null; type: string } | null = null;
+  if (newAssigneeId !== null) {
+    assignee = await prisma.user.findUnique({
+      where: { id: newAssigneeId },
+      select: { id: true, name: true, type: true },
+    });
+    if (!assignee) return { updated: 0, skipped: [...params.ids] };
+  }
+
+  const prev = await prisma.conversation.findMany({
+    where: { id: { in: ids } },
+    select: {
+      id: true,
+      assignedToId: true,
+      contactId: true,
+      departmentId: true,
+      externalId: true,
+      assignedTo: { select: { id: true, name: true } },
+    },
+  });
+  const prevById = new Map(prev.map((c) => [c.id, c]));
+
+  // "Manter dono do negócio" por conversa, com a regra de
+  // `resolveKeepDealOwner`, lida de uma vez para o bloco.
+  const keepByConversation = new Map<string, boolean>();
+  if (typeof params.keepDealOwner === "boolean") {
+    for (const c of prev) keepByConversation.set(c.id, params.keepDealOwner);
+  } else {
+    const deptIds = [
+      ...new Set(prev.map((c) => c.departmentId).filter((id): id is string => !!id)),
+    ];
+    const keepDepts = new Set(
+      deptIds.length > 0
+        ? (
+            await prisma.department.findMany({
+              where: { id: { in: deptIds }, keepDealOwner: true },
+              select: { id: true },
+            })
+          ).map((d) => d.id)
+        : [],
+    );
+    const askContacts = [
+      ...new Set(
+        prev
+          .filter((c) => c.departmentId && keepDepts.has(c.departmentId) && c.contactId)
+          .map((c) => c.contactId as string),
+      ),
+    ];
+    const humanOwned = new Set(
+      askContacts.length > 0
+        ? (
+            await prisma.deal.findMany({
+              where: {
+                contactId: { in: askContacts },
+                status: "OPEN",
+                ownerId: { not: null },
+                owner: { type: "HUMAN" },
+              },
+              select: { contactId: true },
+              distinct: ["contactId"],
+            })
+          ).map((d) => d.contactId)
+        : [],
+    );
+    for (const c of prev) {
+      keepByConversation.set(
+        c.id,
+        !!c.departmentId &&
+          keepDepts.has(c.departmentId) &&
+          !!c.contactId &&
+          humanOwned.has(c.contactId),
+      );
+    }
+  }
+
+  const changed = prev.filter((c) => (c.assignedToId ?? null) !== (newAssigneeId ?? null));
+  const unchanged = prev.filter((c) => (c.assignedToId ?? null) === (newAssigneeId ?? null));
+  const syncContactIds = [
+    ...new Set(
+      prev
+        .filter((c) => c.contactId && !keepByConversation.get(c.id))
+        .map((c) => c.contactId as string),
+    ),
+  ];
+
+  let reassignedDeals: { id: string; pipelineId: string | null }[] = [];
+  try {
+    reassignedDeals = await prisma.$transaction(
+      async (tx) => {
+        if (changed.length > 0) {
+          await tx.conversation.updateMany({
+            where: { id: { in: changed.map((c) => c.id) } },
+            data: { assignedToId: newAssigneeId, assignedVia: null, routeMode: null, aiGreetedAt: null },
+          });
+        }
+        if (unchanged.length > 0) {
+          await tx.conversation.updateMany({
+            where: { id: { in: unchanged.map((c) => c.id) } },
+            data: { assignedToId: newAssigneeId, assignedVia: null, routeMode: null },
+          });
+        }
+        if (syncContactIds.length === 0) return [];
+        await tx.contact.updateMany({
+          where: { id: { in: syncContactIds } },
+          data: { assignedToId: newAssigneeId },
+        });
+        const openDeals = await tx.deal.findMany({
+          where: { contactId: { in: syncContactIds }, status: "OPEN" },
+          select: { id: true, ownerId: true, stage: { select: { pipelineId: true } } },
+        });
+        await tx.deal.updateMany({
+          where: { contactId: { in: syncContactIds }, status: "OPEN" },
+          data: { ownerId: newAssigneeId, assignedVia: null },
+        });
+        return openDeals
+          .filter((d) => (d.ownerId ?? null) !== (newAssigneeId ?? null))
+          .map((d) => ({ id: d.id, pipelineId: d.stage?.pipelineId ?? null }));
+      },
+      { timeout: 15_000 },
+    );
+  } catch (err) {
+    log.warn(
+      { err: err instanceof Error ? err.message : String(err), conversations: ids.length },
+      "[conversations] reatribuição em lote falhou — refazendo conversa a conversa",
+    );
+    return assignConversationsInline(params);
+  }
+
+  const deals = await import("@/services/deals");
+
+  if (reassignedDeals.length > 0) {
+    try {
+      const rows = new Map<string, import("@/services/deals").ActiveDealMovedRow>();
+      const read = await prisma.deal.findMany({
+        where: { id: { in: reassignedDeals.map((d) => d.id) } },
+        select: deals.activeDealMovedSelect,
+      });
+      for (const row of read as import("@/services/deals").ActiveDealMovedRow[]) {
+        rows.set(row.id, row);
+      }
+      for (let i = 0; i < reassignedDeals.length; i += deals.DEAL_MOVED_BATCH_LIMIT) {
+        const group = reassignedDeals.slice(i, i + deals.DEAL_MOVED_BATCH_LIMIT);
+        await deals.syncBoardsAfterDealChanges({
+          changes: group.map((d) => ({ dealId: d.id })),
+          extraPipelineIds: group.map((d) => d.pipelineId),
+          rows,
+        });
+      }
+    } catch (err) {
+      log.warn({ err }, "[conversations] board dos negócios reatribuídos não atualizado");
+    }
+  }
+
+  if (changed.length > 0) {
+    const { cancelAiReplyDebounceMany } = await import("@/services/ai/inbound-debounce");
+    cancelAiReplyDebounceMany(
+      changed.map((c) => c.id),
+      "assignee_changed",
+    );
+
+    const toName = assignee?.name ?? null;
+    const changedContactIds = [
+      ...new Set(changed.map((c) => c.contactId).filter((id): id is string => !!id)),
+    ];
+    const openDeals =
+      changedContactIds.length > 0
+        ? await prisma.deal
+            .findMany({
+              where: { contactId: { in: changedContactIds }, status: "OPEN" },
+              select: { id: true, contactId: true },
+            })
+            .catch(() => [])
+        : [];
+    const openByContact = new Map<string, string[]>();
+    for (const d of openDeals) {
+      if (!d.contactId) continue;
+      const list = openByContact.get(d.contactId) ?? [];
+      list.push(d.id);
+      openByContact.set(d.contactId, list);
+    }
+    await deals
+      .createDealEventsMany(
+        changed.flatMap((c) =>
+          (c.contactId ? openByContact.get(c.contactId) ?? [] : []).map((dealId) => ({
+            dealId,
+            userId: actor.id,
+            type: "ASSIGNEE_CHANGED",
+            meta: {
+              conversationId: c.id,
+              from: c.assignedToId ? { id: c.assignedToId, name: c.assignedTo?.name ?? null } : null,
+              to: newAssigneeId ? { id: newAssigneeId, name: toName } : null,
+            },
+          })),
+        ),
+      )
+      .catch(() => undefined);
+
+    await logEventsMany(
+      changed.map((c) => ({
+        type: "ASSIGNEE_CHANGED",
+        entityType: "CONVERSATION" as const,
+        entityId: c.id,
+        entityLabel: c.externalId ?? null,
+        conversationId: c.id,
+        contactId: c.contactId ?? null,
+        field: "assignedTo",
+        oldValue: c.assignedTo?.name ?? null,
+        newValue: toName,
+        meta: {
+          fromUserId: c.assignedToId ?? null,
+          toUserId: newAssigneeId,
+          source,
+        },
+      })),
+    );
+
+    for (const c of changed) {
+      try {
+        publishConversationUpdated({
+          organizationId: params.organizationId,
+          conversationId: c.id,
+          assignedToId: newAssigneeId,
+          assignedTo: assignee
+            ? { type: assignee.type, id: assignee.id, name: assignee.name }
+            : null,
+          previousAssignedToId: c.assignedToId ?? null,
+        });
+        publishConversationTimelineUpdated({
+          organizationId: params.organizationId,
+          conversationId: c.id,
+          type: "ASSIGNEE_CHANGED",
+        });
+      } catch {
+        /* best-effort */
+      }
+    }
+  }
+
+  // Contagem igual à do um por um: cada id encontrado conta, mesmo sem troca.
+  let updated = 0;
+  const skipped: string[] = [];
+  for (const id of params.ids) {
+    if (prevById.has(id)) updated += 1;
+    else skipped.push(id);
+  }
+  if (updated > 0) scheduleTabCountsInvalidation(params.organizationId);
   return { updated, skipped };
 }
 

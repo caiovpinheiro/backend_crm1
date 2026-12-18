@@ -8,27 +8,27 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 535 | 96 |
-| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 258 | 27 |
+| `src/` inteiro | 537 | 96 |
+| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 259 | 27 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
-| org_no_texto | 287 | 115 |
+| org_no_texto | 289 | 116 |
 | sem_org_no_texto | 129 | 80 |
 | catalogo_ou_ddl | 119 | 63 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 534 |
-| involucro | 1 |
+| cru | 535 |
+| involucro | 2 |
 
 | Método | Chamadas |
 |---|---|
 | $queryRaw | 174 |
 | $executeRawUnsafe | 166 |
-| $queryRawUnsafe | 154 |
+| $queryRawUnsafe | 155 |
 | $executeRaw | 40 |
-| queryRawForOrg | 1 |
+| queryRawForOrg | 2 |
 
 ### Fonte dos identificadores (consultas sem org no texto)
 
@@ -76,8 +76,10 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `uninstall` | cru | — | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
 | `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `waitEffectInFlight` | cru | `pg_stat_activity` | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
 | `src/app/api/webhooks/stripe/route.ts` | `lockOrg` | cru | — | só pg_advisory_xact_lock por org; não lê nem grava tabela. |
+| `src/lib/board-invalidation.ts` | `primeMessageBoardScopes` | involucro | `deals`, `stages` | só ids de negócio e pipeline, filtro `organizationId` da org do lote e contatos dessa org (mesma consulta de `findMessageBoardScope`, agrupada por contato). |
 | `src/services/ai-v2/agenda-worker.ts` | `holdAgendaRow` | cru | `ai_v2_scheduled_sends` | worker de sistema sem contexto de org; atualiza por id a própria linha já lida em listDue (mesmo padrão de reschedule), sem dado pessoal |
-| `src/services/ai-v2/agenda-worker.ts` | `listPlanCandidates` | cru | `ai_agent_configs` | worker de sistema cross-tenant (como a consulta de candidatos logo abaixo); lê só id do usuário e org dos agentes com régua, sem dado pessoal |
+| `src/services/ai-v2/agenda-worker.ts` | `listPlanAgents` | cru | `ai_agent_configs` | worker de sistema cross-tenant (como a consulta de candidatos logo abaixo); lê só id do usuário, org e o hash da régua dos agentes, sem dado pessoal |
+| `src/services/ai-v2/agenda-worker.ts` | `listRecentlyChangedConversations` | cru | `ai_v2_scheduled_sends`, `conversations`, `deals`, `messages` | worker de sistema cross-tenant; restrito às orgs dos agentes com régua e devolve só ids de conversa, sem dado pessoal |
 | `src/services/ai-v2/agenda-worker.ts` | `rescheduleClearingStopReadMark` | cru | `ai_v2_scheduled_sends` | worker de sistema sem contexto de org; atualiza por id a própria linha já lida em listDue (mesmo padrão de reschedule), sem dado pessoal |
 | `src/services/ai-v2/agent-task.ts` | `withAgentTaskLock` | cru | — | só pg_advisory_xact_lock(hashtext($1)); não lê nem grava tabela de nenhuma organização. |
 | `src/services/ai-v2/agents.ts` | `loadV2AgentPublishSnapshot` | cru | `ai_agent_configs` | filtra a linha do agente por id e "organizationId" (parâmetros $1 e $2). |
@@ -127,7 +129,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | 14 | 2 | 0 | 12 |  |
 | `src/app/api/webhooks/stripe/route.ts` | 1 | 0 | 0 | 1 |  |
 | `src/lib/auth/session-activity.ts` | 1 | 1 | 0 | 0 |  |
-| `src/lib/board-invalidation.ts` | 1 | 1 | 0 | 0 |  |
+| `src/lib/board-invalidation.ts` | 2 | 2 | 0 | 0 |  |
 | `src/lib/conversation-inbound.ts` | 1 | 0 | 1 | 0 |  |
 | `src/lib/conversation-last-message.ts` | 3 | 0 | 3 | 0 |  |
 | `src/lib/deal-import-core.ts` | 2 | 1 | 1 | 0 |  |
@@ -148,7 +150,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/activity-outbox-metrics.ts` | 1 | 1 | 0 | 0 |  |
 | `src/services/activity-outbox.ts` | 7 | 4 | 3 | 0 |  |
 | `src/services/ai-v2/actions-report.ts` | 3 | 3 | 0 | 0 | sim |
-| `src/services/ai-v2/agenda-worker.ts` | 24 | 10 | 13 | 1 | sim |
+| `src/services/ai-v2/agenda-worker.ts` | 25 | 11 | 13 | 1 | sim |
 | `src/services/ai-v2/agent-task.ts` | 1 | 0 | 0 | 1 | sim |
 | `src/services/ai-v2/agents.ts` | 4 | 3 | 1 | 0 | sim |
 | `src/services/ai-v2/audit.ts` | 5 | 2 | 3 | 0 | sim |

@@ -39,6 +39,7 @@ import { Prisma } from "@prisma/client";
 
 import { scheduleBoardInvalidationForMessages } from "@/lib/cache/keys";
 import { prismaBase } from "@/lib/prisma-base";
+import { queryRawForOrg } from "@/lib/raw-sql/org-scoped";
 import { getLogger } from "@/lib/logger";
 
 const log = getLogger("board-invalidation");
@@ -150,6 +151,10 @@ async function findMessageBoardScope(
     GROUP BY s."pipelineId"
   `;
 
+  return scopeFromRows(rows);
+}
+
+function scopeFromRows(rows: ScopeRow[]): MessageBoardScope {
   const pipelineIds: string[] = [];
   const dealIds: string[] = [];
   let complete = true;
@@ -168,6 +173,58 @@ async function findMessageBoardScope(
   }
   if (dealIds.length > BOARD_SCOPE_MAX_DEAL_IDS) complete = false;
   return { pipelineIds, dealIds: complete ? dealIds : null };
+}
+
+/**
+ * Lotes (troca de responsável em massa): grava no cache de 60 s o escopo
+ * de vários contatos com UMA consulta, antes de publicar os `new_message`
+ * deles — senão cada contato faz a sua no `sseBus.publish`. Mesma conta
+ * de `findMessageBoardScope` (OPEN, um grupo por pipeline, até 25 ids),
+ * agrupada também por contato. Contato sem deal OPEN fica com escopo vazio,
+ * como na consulta individual. Falha não lança: o publish consulta como antes.
+ */
+export async function primeMessageBoardScopes(
+  orgId: string,
+  contactIds: string[],
+): Promise<void> {
+  const ids = [...new Set(contactIds.filter((id) => nonEmpty(id) !== null))];
+  if (ids.length === 0) return;
+  try {
+    // raw-sql-revisado: só ids de negócio e pipeline, filtro `organizationId` da org do lote e contatos dessa org (mesma consulta de `findMessageBoardScope`, agrupada por contato).
+    const rows = await queryRawForOrg<(ScopeRow & { contactId: string })[]>(
+      prismaBase,
+      orgId,
+      Prisma.sql`
+        SELECT d."contactId" AS "contactId",
+               s."pipelineId" AS "pipelineId",
+               COUNT(*)::int AS "dealCount",
+               (ARRAY_AGG(d.id ORDER BY d."updatedAt" DESC))[1:25] AS "dealIds"
+        FROM deals d
+        INNER JOIN stages s ON s.id = d."stageId"
+        WHERE d."organizationId" = ${orgId}
+          AND d."contactId" IN (${Prisma.join(ids)})
+          AND d.status = 'OPEN'::"DealStatus"
+        GROUP BY d."contactId", s."pipelineId"
+      `,
+    );
+    const byContact = new Map<string, ScopeRow[]>();
+    for (const row of rows) {
+      const list = byContact.get(row.contactId) ?? [];
+      list.push(row);
+      byContact.set(row.contactId, list);
+    }
+    for (const contactId of ids) {
+      rememberScope(
+        cacheKey(orgId, contactId, null),
+        scopeFromRows(byContact.get(contactId) ?? []),
+      );
+    }
+  } catch (err) {
+    log.warn(
+      { err: err instanceof Error ? err.message : err },
+      "[board-invalidation] escopo em lote falhou; cada new_message consulta o seu",
+    );
+  }
 }
 
 async function resolveMessageBoardScope(

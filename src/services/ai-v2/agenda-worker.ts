@@ -47,6 +47,28 @@ const log = getLogger("ai-v2.agenda");
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Âncora mais velha que isto não entra no planejamento (passos ≤ 30 dias + "no fim" ≤ 30 dias). */
 const PLAN_LOOKBACK_DAYS = 62;
+/** Passada leve: relê o que mudou desde a última passada, com esta sobra. */
+const PLAN_RECENT_OVERLAP_MS = 15 * 60_000;
+/** Teto de conversas por passada. Bateu no teto: pode ter sobrado, e a próxima é completa. */
+const PLAN_LIMIT = 300;
+/** Passada completa que falhou: nova tentativa só depois disto (a leve segue). */
+const PLAN_FULL_RETRY_MS = 5 * 60_000;
+
+/** Intervalo entre passadas completas (padrão 1 h). `0` = toda passada é completa. */
+function planFullPassMs(): number {
+  const raw = process.env.AI_V2_AGENDA_FULL_PASS_MS?.trim();
+  const n = raw ? Number(raw) : NaN;
+  return Number.isFinite(n) && n >= 0 ? n : 60 * 60_000;
+}
+
+/** Estado do planejamento neste processo: quem reinicia começa pela completa. */
+const planState = { nextFullAt: 0, lastOkAt: null as number | null, sequences: new Set<string>() };
+
+export function resetAgendaPlanStateForTest(): void {
+  planState.nextFullAt = 0;
+  planState.lastOkAt = null;
+  planState.sequences = new Set();
+}
 
 // prismaBase: worker cross-tenant (todas as orgs num tick), como a inatividade.
 const db = prismaBase as unknown as {
@@ -217,6 +239,76 @@ type PlanCandidate = {
   pipeline_name: string | null;
 };
 
+type PlanAgent = { userId: string; organizationId: string; sequences: string };
+
+/** Agentes v2 ativos com régua, e a impressão da régua (mudou → passada completa). */
+async function listPlanAgents(): Promise<PlanAgent[]> {
+  // raw-sql-revisado: worker de sistema cross-tenant (como a consulta de candidatos logo abaixo); lê só id do usuário, org e o hash da régua dos agentes, sem dado pessoal
+  return db.$queryRawUnsafe<PlanAgent[]>(
+    `SELECT "userId", "organizationId", md5(("simpleConfig"->'followUpSequences')::text) AS sequences FROM "ai_agent_configs"
+      WHERE "active" = true AND "engine" = 'simple'
+        AND jsonb_typeof("simpleConfig"->'followUpSequences') = 'array'
+        AND jsonb_array_length("simpleConfig"->'followUpSequences') > 0`,
+  );
+}
+
+/**
+ * Conversas em que algo mudou desde `since` e que por isso podem ter entrado
+ * na régua: mensagem do agente, conversa alterada (responsável, status),
+ * negócio do contato alterado (etapa, reabertura) ou passo da régua que saiu
+ * de aberto. Só ids: quem decide é `listPlanCandidates`.
+ */
+async function listRecentlyChangedConversations(agents: PlanAgent[], since: Date): Promise<string[]> {
+  // raw-sql-revisado: worker de sistema cross-tenant; restrito às orgs dos agentes com régua e devolve só ids de conversa, sem dado pessoal
+  const rows = await db.$queryRawUnsafe<Array<{ id: string }>>(
+    `SELECT m."conversationId" AS id FROM "messages" m
+      WHERE m."aiAgentUserId" = ANY($2::text[]) AND m."createdAt" > $1::timestamptz
+     UNION
+     SELECT c."id" FROM "conversations" c
+      WHERE c."organizationId" = ANY($3::text[]) AND c."updatedAt" > $1::timestamptz
+     UNION
+     SELECT c."id" FROM "deals" d
+       JOIN "conversations" c ON c."contactId" = d."contactId" AND c."organizationId" = d."organizationId"
+      WHERE d."organizationId" = ANY($3::text[]) AND d."updatedAt" > $1::timestamptz
+     UNION
+     SELECT x."conversationId" FROM "ai_v2_scheduled_sends" x
+      WHERE x."organizationId" = ANY($3::text[]) AND x."kind" = 'followup' AND x."updatedAt" > $1::timestamptz`,
+    since,
+    [...new Set(agents.map((a) => a.userId))],
+    [...new Set(agents.map((a) => a.organizationId))],
+  );
+  return rows.map((r) => r.id);
+}
+
+/**
+ * Candidatas desta passada. A cada minuto, a leve: só o que mudou desde a
+ * última passada que deu certo (com sobra). A completa, que relê 62 dias,
+ * roda no início do processo, a cada hora e quando a régua de um agente é
+ * ligada ou alterada; é a rede de segurança do que a leve não enxerga. Se a
+ * completa falha, a leve continua nas passadas seguintes.
+ */
+async function nextPlanCandidates(now: Date): Promise<PlanCandidate[]> {
+  const agents = await listPlanAgents();
+  const sequences = new Set(agents.map((a) => `${a.userId}:${a.sequences}`));
+  const changed = [...sequences].some((k) => !planState.sequences.has(k));
+  planState.sequences = sequences;
+  if (agents.length === 0) return [];
+
+  const at = now.getTime();
+  if (changed || at >= planState.nextFullAt) {
+    planState.nextFullAt = at + Math.min(PLAN_FULL_RETRY_MS, planFullPassMs());
+    const all = await listPlanCandidates(now, agents, null);
+    planState.nextFullAt = all.length >= PLAN_LIMIT ? at : at + planFullPassMs();
+    planState.lastOkAt = at;
+    return all;
+  }
+  const ids = await listRecentlyChangedConversations(agents, new Date((planState.lastOkAt ?? at) - PLAN_RECENT_OVERLAP_MS));
+  const recent = ids.length > 0 ? await listPlanCandidates(now, agents, ids) : [];
+  if (recent.length >= PLAN_LIMIT) planState.nextFullAt = at;
+  planState.lastOkAt = at;
+  return recent;
+}
+
 /**
  * Conversas em que a régua pode andar: agente v2 com régua configurada, a
  * última mensagem é do agente, o cliente não respondeu depois, o ticket
@@ -225,21 +317,12 @@ type PlanCandidate = {
  * pelo próprio agente, e é o ticket mais recente do contato. Outro agente
  * de IA com a conversa: fora. Sem passo aberto (PENDING/SENDING).
  *
- * Custo: primeiro lê os agentes com régua (tabela pequena). Sem nenhum, não
- * consulta conversas. Com algum, só olha as conversas das orgs desses
- * agentes e cuja última saída é de um deles. Antes, o filtro da régua ficava
- * no fim do plano e a passada de cada minuto varria as conversas de 62 dias
- * de todas as orgs (~5 s, quase metade do tempo do banco em 12/2026).
+ * Custo: só olha as conversas das orgs dos agentes com régua e cuja última
+ * saída é de um deles. Mesmo assim, sem `conversationIds` relê 62 dias dessas
+ * orgs (~3 s em 12/2026); com a lista, só as conversas dela (milissegundos).
+ * Os critérios são os mesmos nos dois casos: é uma consulta só.
  */
-async function listPlanCandidates(now: Date): Promise<PlanCandidate[]> {
-  // raw-sql-revisado: worker de sistema cross-tenant (como a consulta de candidatos logo abaixo); lê só id do usuário e org dos agentes com régua, sem dado pessoal
-  const agents = await db.$queryRawUnsafe<Array<{ userId: string; organizationId: string }>>(
-    `SELECT "userId", "organizationId" FROM "ai_agent_configs"
-      WHERE "active" = true AND "engine" = 'simple'
-        AND jsonb_typeof("simpleConfig"->'followUpSequences') = 'array'
-        AND jsonb_array_length("simpleConfig"->'followUpSequences') > 0`,
-  );
-  if (agents.length === 0) return [];
+async function listPlanCandidates(now: Date, agents: PlanAgent[], conversationIds: string[] | null): Promise<PlanCandidate[]> {
   const agentUserIds = [...new Set(agents.map((a) => a.userId))];
   const orgIds = [...new Set(agents.map((a) => a.organizationId))];
   return db.$queryRawUnsafe<PlanCandidate[]>(
@@ -270,7 +353,8 @@ async function listPlanCandidates(now: Date): Promise<PlanCandidate[]> {
       WHERE jsonb_typeof(a."simpleConfig"->'followUpSequences') = 'array'
         AND jsonb_array_length(a."simpleConfig"->'followUpSequences') > 0
         AND c."organizationId" = ANY($3::text[])
-        AND last_out."aiAgentUserId" = ANY($4::text[])
+        AND last_out."aiAgentUserId" = ANY($4::text[])${conversationIds ? `
+        AND c."id" = ANY($5::text[])` : ""}
         AND c."updatedAt" > $1::timestamptz - make_interval(days => ${PLAN_LOOKBACK_DAYS})
         AND (c."assignedToId" IS NULL OR c."assignedToId" = last_out."aiAgentUserId" OR assignee."type" IS DISTINCT FROM 'AI')
         AND (c."lastInboundAt" IS NULL OR c."lastInboundAt" <= last_out."createdAt")
@@ -283,11 +367,12 @@ async function listPlanCandidates(now: Date): Promise<PlanCandidate[]> {
           SELECT 1 FROM "conversations" c2
            WHERE c2."contactId" = c."contactId" AND c2."id" <> c."id" AND c2."createdAt" > c."createdAt")
       ORDER BY last_out."createdAt" DESC
-      LIMIT 300`,
+      LIMIT ${PLAN_LIMIT}`,
     now,
     [...AGENT_CLOSE_REASONS],
     orgIds,
     agentUserIds,
+    ...(conversationIds ? [conversationIds] : []),
   );
 }
 
@@ -346,7 +431,7 @@ async function insertFollowUpRow(c: PlanCandidate, seq: V2FollowUpSequence, anch
 }
 
 export async function planFollowUpsV2(now: Date): Promise<number> {
-  const candidates = await listPlanCandidates(now);
+  const candidates = await nextPlanCandidates(now);
   let planned = 0;
   for (const c of candidates) {
     let config: V2AgentConfig;

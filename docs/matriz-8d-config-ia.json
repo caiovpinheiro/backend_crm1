@@ -137,6 +137,7 @@
     "src/app/api/whatsapp-groups/[id]/name/__tests__/route.test.ts",
     "src/jobs/import/__tests__/company-import-row.test.ts",
     "src/jobs/import/__tests__/company-import-template.integration.test.ts",
+    "src/jobs/leads/bulk-change-owner.job.test.ts",
     "src/jobs/leads/bulk-move-stage.job.test.ts",
     "src/jobs/leads/bulk-resolve-conversations.job.test.ts",
     "src/jobs/whatsapp/meta-outbound.job.test.ts",
@@ -238,6 +239,7 @@
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
     "src/services/__tests__/board-column-pages.test.ts",
     "src/services/__tests__/board-single-query.test.ts",
+    "src/services/__tests__/bulk-owner-batched.test.ts",
     "src/services/__tests__/channels-instagram-manual.test.ts",
     "src/services/__tests__/channels-meta-provision.test.ts",
     "src/services/__tests__/companies-number.test.ts",
@@ -283,6 +285,7 @@
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
@@ -589,6 +592,7 @@
     "src/services/__tests__/automation-continue-from-step-result.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
+    "src/services/__tests__/bulk-owner-batched.test.ts",
     "src/services/__tests__/deals-move-board.test.ts",
     "src/services/__tests__/merge-contacts-webchat.test.ts",
     "src/services/__tests__/painel-service-primary-fallback.test.ts",
@@ -741,6 +745,7 @@
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-draft-conflict.test.ts",
@@ -1251,6 +1256,7 @@
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-proactive-kill-switch.test.ts",
     "src/services/__tests__/automation-template-url-button.test.ts",
+    "src/services/__tests__/bulk-owner-batched.test.ts",
     "src/services/__tests__/deals-list.test.ts",
     "src/services/__tests__/post-close-return.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
@@ -1351,6 +1357,7 @@
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-move-stage-realtime.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
+    "src/services/__tests__/bulk-owner-batched.test.ts",
     "src/services/__tests__/deal-search-bench.test.ts",
     "src/services/__tests__/deals-move-board.test.ts",
     "src/services/__tests__/outbound-interactive-image-header.test.ts",
@@ -1584,6 +1591,7 @@
     "src/services/__tests__/activity-alerts.test.ts",
     "src/services/__tests__/automation-proactive-kill-switch.test.ts",
     "src/services/__tests__/automation-template-url-button.test.ts",
+    "src/services/__tests__/bulk-owner-batched.test.ts",
     "src/services/__tests__/deals-list.test.ts",
     "src/services/__tests__/painel-funnel-flows.test.ts",
     "src/services/__tests__/painel-funnel-lost-stage.test.ts",
@@ -1682,6 +1690,7 @@
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-move-stage-realtime.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
+    "src/services/__tests__/bulk-owner-batched.test.ts",
     "src/services/__tests__/deal-search-bench.test.ts",
     "src/services/__tests__/deals-move-board.test.ts",
     "src/services/__tests__/product-button-click.test.ts",
@@ -9594,6 +9603,7 @@
     "src/services/__tests__/automation-soltura-ritmo.test.ts",
     "src/services/__tests__/automation-trigger-fastpath.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
@@ -9649,6 +9659,7 @@
     "src/services/__tests__/automation-soltura-ritmo.test.ts",
     "src/services/__tests__/automation-trigger-fastpath.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
@@ -12020,6 +12031,7 @@
     "src/app/api/presence/join/route.test.ts",
     "src/app/api/public/webchat/__tests__/routes.test.ts",
     "src/app/api/public/webchat/__tests__/tracking-routes.test.ts",
+    "src/jobs/leads/bulk-change-owner.job.test.ts",
     "src/lib/__tests__/new-message-board-scope.test.ts",
     "src/lib/__tests__/new-message-query-budget.test.ts",
     "src/lib/entity-presence.test.ts",
@@ -12047,6 +12059,7 @@
     "src/services/__tests__/activity-comments.test.ts",
     "src/services/__tests__/activity-outbox-closed.test.ts",
     "src/services/__tests__/automation-keep-running-on-agent-reply.test.ts",
+    "src/services/__tests__/bulk-owner-batched.test.ts",
     "src/services/__tests__/channels-webchat-v2.test.ts",
     "src/services/__tests__/conversation-products-sent-ids.test.ts",
     "src/services/__tests__/conversation-transfer-board.test.ts",
@@ -12301,6 +12314,7 @@
     "src/services/__tests__/automation-no-org-channel.test.ts",
     "src/services/__tests__/board-column-pages.test.ts",
     "src/services/__tests__/board-single-query.test.ts",
+    "src/services/__tests__/bulk-owner-batched.test.ts",
     "src/services/__tests__/contacts-create-phone.test.ts",
     "src/services/__tests__/conversation-transfer-board.test.ts",
     "src/services/__tests__/conversations-list-keyset.test.ts",
@@ -12388,6 +12402,7 @@
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/board-column-pages.test.ts",
     "src/services/__tests__/board-single-query.test.ts",
+    "src/services/__tests__/bulk-owner-batched.test.ts",
     "src/services/__tests__/contacts-create-phone.test.ts",
     "src/services/__tests__/conversation-transfer-board.test.ts",
     "src/services/__tests__/conversations-list-keyset.test.ts",
@@ -12494,6 +12509,7 @@
     "src/app/api/team-chat/rooms/[id]/attachments/route.test.ts",
     "src/app/api/whatsapp-groups/[id]/attachments/__tests__/route.test.ts",
     "src/app/api/whatsapp-groups/[id]/messages/__tests__/route.test.ts",
+    "src/jobs/leads/bulk-change-owner.job.test.ts",
     "src/jobs/leads/bulk-mark-status.job.test.ts",
     "src/jobs/leads/bulk-move-stage.job.test.ts",
     "src/jobs/whatsapp/__tests__/meta-attach-media-id.test.ts",
@@ -12542,6 +12558,7 @@
     "src/services/__tests__/automation-template-url-button.test.ts",
     "src/services/__tests__/automation-webchat-no-whatsapp.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
+    "src/services/__tests__/bulk-owner-batched.test.ts",
     "src/services/__tests__/channels-instagram-manual.test.ts",
     "src/services/__tests__/channels-meta-provision.test.ts",
     "src/services/__tests__/conversation-products-sent-ids.test.ts",
@@ -15981,6 +15998,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
@@ -15991,7 +16009,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16013,6 +16031,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
@@ -16023,7 +16042,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16044,6 +16063,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
@@ -16054,7 +16074,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16076,6 +16096,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
@@ -16086,7 +16107,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16105,6 +16126,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
@@ -16115,7 +16137,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16136,6 +16158,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
@@ -16146,7 +16169,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16168,6 +16191,7 @@
    "testes": [
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/services/__tests__/automation-context-silent-release.test.ts",
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
@@ -16201,6 +16225,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/harness.ts"
@@ -16211,7 +16236,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda.test.ts, src/services/ai-v2/__tests__/inactivity.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16239,6 +16264,7 @@
     "src/services/__tests__/automation-continue-from-step-result.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
