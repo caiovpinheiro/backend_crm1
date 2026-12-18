@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { getOrgIdOrThrow } from "@/lib/request-context";
 import { normalizeActivityScheduleConfig } from "@/lib/activity-schedule-trigger";
 import { matchTagRoute, readTagRoutes } from "@/lib/automation-tag-routes";
+import { recordAutomationChange, type AutomationAuditOptions } from "@/services/automation-history";
 import { normalizeHoursBeforeExpiry } from "@/services/whatsapp-session-expiry";
 import {
   findFirstMessageStepIndex,
@@ -869,6 +870,7 @@ export function validateAutomationTriggerConfig(
 
 export async function createAutomation(
   data: CreateAutomationInput,
+  audit?: AutomationAuditOptions,
 ): Promise<Prisma.AutomationGetPayload<{ include: { steps: true } }>> {
   const name = data.name?.trim();
   if (!name) {
@@ -879,7 +881,7 @@ export async function createAutomation(
   }
 
   const organizationId = getOrgIdOrThrow();
-  return prisma.automation.create({
+  const created = (await prisma.automation.create({
     data: {
       name,
       organizationId,
@@ -900,7 +902,9 @@ export async function createAutomation(
       },
     },
     include: { steps: { orderBy: { position: "asc" } } },
-  }) as unknown as Prisma.AutomationGetPayload<{ include: { steps: true } }>;
+  })) as unknown as Prisma.AutomationGetPayload<{ include: { steps: true } }>;
+  await recordAutomationChange(null, created, audit);
+  return created;
 }
 
 /**
@@ -959,7 +963,12 @@ export type UpdateAutomationInput = {
   steps?: CreateAutomationStepInput[];
 };
 
-export async function updateAutomation(id: string, data: UpdateAutomationInput) {
+/** `audit: false` = continuação de uma ação já registrada (não gera outro registro). */
+export async function updateAutomation(
+  id: string,
+  data: UpdateAutomationInput,
+  audit?: AutomationAuditOptions | false,
+) {
   const existing = await prisma.automation.findUnique({
     where: { id },
     include: { steps: { orderBy: { position: "asc" } } },
@@ -988,7 +997,7 @@ export async function updateAutomation(id: string, data: UpdateAutomationInput) 
 
   const organizationId = getOrgIdOrThrow();
 
-  return prisma.$transaction(async (tx) => {
+  const saved = await prisma.$transaction(async (tx) => {
     const updateData: Prisma.AutomationUpdateInput = {};
     if (data.name !== undefined) {
       const trimmed = data.name.trim();
@@ -1051,17 +1060,23 @@ export async function updateAutomation(id: string, data: UpdateAutomationInput) 
       }
     }
 
-    const saved = await tx.automation.findUnique({
+    const row = await tx.automation.findUnique({
       where: { id },
       include: { steps: { orderBy: { position: "asc" } } },
     });
-    if (!saved) throw new Error("NOT_FOUND");
-    return saved;
+    if (!row) throw new Error("NOT_FOUND");
+    return row;
   });
+  if (audit !== false) await recordAutomationChange(existing, saved, audit);
+  return saved;
 }
 
 export async function deleteAutomation(id: string) {
-  await prisma.automation.delete({ where: { id } });
+  const deleted = await prisma.automation.delete({
+    where: { id },
+    include: { steps: { orderBy: { position: "asc" } } },
+  });
+  await recordAutomationChange(deleted, null);
 }
 
 export async function toggleAutomation(id: string) {
@@ -1086,11 +1101,13 @@ export async function toggleAutomation(id: string) {
     });
     if (channelErr) throw new Error(channelErr);
   }
-  return prisma.automation.update({
+  const updated = await prisma.automation.update({
     where: { id },
     data: { active: activating },
     include: { steps: { orderBy: { position: "asc" } } },
   });
+  await recordAutomationChange({ ...updated, active: existing.active }, updated);
+  return updated;
 }
 
 export type GetAutomationLogsParams = {

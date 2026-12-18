@@ -11,6 +11,7 @@ import {
   findReguaAutomation,
   isReguaShape,
   parseReguaAutomationBody,
+  REGUA_AUDIT_SOURCE,
   REGUA_TRIGGER_TYPE,
   ReguaError,
   summarizeAutomation,
@@ -72,7 +73,7 @@ export async function PUT(request: Request, context: RouteContext) {
         triggerConfig,
         ...(input.ativa !== undefined ? { active: input.ativa } : {}),
         steps,
-      });
+      }, { source: REGUA_AUDIT_SOURCE });
       const row = await findReguaAutomation(user.organizationId, existing.id);
       if (!row) throw new ReguaError("NOT_FOUND", 404);
       return NextResponse.json({ automacao: await summarizeAutomation(user.organizationId, row) });
