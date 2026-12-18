@@ -12,19 +12,24 @@
  * - `cached_read` (b): leituras comuns (cacheadas / 304). Limite alto.
  * - `heavy_read` (c): leituras caras — board do funil, contato, negócio,
  *   histórico de mensagens, calling-context, agendadas e qualquer GET com
- *   busca (`?search=` / `?q=` não vazio). Token bucket por usuário.
+ *   busca (`?search=` / `?q=` não vazio) — inclusive `/api/deals?search=`, que
+ *   a busca do inbox e a do funil usam: quando ela falha a tela mostra
+ *   "Nenhum resultado", então não pode cair já no nível 1 de sobrecarga.
+ *   Token bucket por usuário.
  * - `accessory` (d): presença, ping, digitando, alertas, status de agente
  *   (leitura). Limite baixo; primeira a ser recusada sob sobrecarga.
  * - `report_read` (e): leituras de RELATÓRIO, só GET/HEAD — a lista de
- *   negócios (`/api/deals`, com ou sem busca), `/api/painel/**`,
- *   `/api/analytics/**`, `/api/dashboard` (exato), `/api/dashboard/me`,
- *   `/api/reports/**` e os contadores do inbox (`/api/conversations?counts=1`).
+ *   negócios SEM busca (`/api/deals`), `/api/painel/**`, `/api/analytics/**`,
+ *   `/api/dashboard` (exato), `/api/reports/**` e os contadores do inbox
+ *   (`/api/conversations?counts=1`).
  *   Cota própria por usuário (fica fora de `heavy_read` de propósito: abrir o
  *   histórico da conversa não pode gastar a cota de quem só abriu um painel,
  *   nem o contrário) e recusada já no nível 1 de sobrecarga, junto da
- *   `accessory`. A lista do inbox (`/api/conversations` sem `counts=1`), o
- *   negócio (`/api/deals/:id`), `/api/dashboard/layout/**`, o histórico de
- *   mensagens, a ficha do contato e o board NÃO entram aqui.
+ *   `accessory`. A lista do inbox (`/api/conversations` sem `counts=1`), a busca
+ *   de negócios (`/api/deals?search=`), o negócio (`/api/deals/:id`),
+ *   `/api/dashboard/me` (fila do operador na tela inicial),
+ *   `/api/dashboard/layout/**`, o histórico de mensagens, a ficha do contato e
+ *   o board NÃO entram aqui.
  *
  * Fora do mapa
  * ────────────
@@ -69,6 +74,11 @@ type Rule = {
    * middleware). O classificador recebe só o caminho; o resto vem por sinal.
    */
   whenCounts?: true;
+  /**
+   * A regra é pulada quando a chamada traz busca preenchida (`hasSearch`):
+   * a busca segue para a regra geral de busca (`heavy_read`).
+   */
+  whenNoSearch?: true;
   /** Por que está aqui (aparece nos testes e na revisão). */
   note: string;
 };
@@ -115,18 +125,19 @@ export const API_COST_RULES: readonly Rule[] = [
 
   // ── (b) leituras comuns explícitas ────────────────────────────────────
   { methods: READ, pattern: p("/api/me/live"), cls: "cached_read", note: "voláteis do shell (status do agente, não lidas) — fora do bootstrap v2" },
+  // Fila do operador na tela inicial: fica na classe de sempre (o escopo
+  // aprovado do `report_read` é só `/api/dashboard` exato).
+  { methods: READ, pattern: p("/api/dashboard/me"), cls: "cached_read", note: "fila do operador no dashboard (fora do report_read de propósito)" },
 
   // ── (e) leituras de relatório (só GET/HEAD; escrita cai em essential) ──
-  // Pelo CAMINHO, a busca (`?search=`) não muda a classe: a lista de negócios
-  // com busca também é `report_read`.
-  { methods: READ, pattern: p("/api/deals"), cls: "report_read", note: "lista de negócios (com ou sem busca)" },
+  // A lista de negócios só é `report_read` SEM busca. Com `?search=`/`?q=` a
+  // regra é pulada (`whenNoSearch`) e a chamada cai em `heavy_read`, como na
+  // main: a busca do inbox e a do funil usam essa rota e uma recusa vira
+  // "Nenhum resultado" na tela.
+  { methods: READ, pattern: p("/api/deals"), cls: "report_read", whenNoSearch: true, note: "lista de negócios sem busca" },
   { methods: READ, pattern: p("/api/painel/**"), cls: "report_read", note: "painel (negócios, atendimento, equipe, insights)" },
   { methods: READ, pattern: p("/api/analytics/**"), cls: "report_read", note: "análises" },
   { methods: READ, pattern: p("/api/dashboard"), cls: "report_read", note: "dashboard comercial (agregações)" },
-  // `/api/dashboard/me`: 8 consultas em paralelo (8 das 20 conexões do pool de
-  // uma vez) + um SELECT em `messages` por negócio aberto do usuário. Custo de
-  // relatório, não de atendimento: a fila "aguardando" segue na lista do inbox.
-  { methods: READ, pattern: p("/api/dashboard/me"), cls: "report_read", note: "fila do operador no dashboard (8 queries em paralelo)" },
   { methods: READ, pattern: p("/api/reports/**"), cls: "report_read", note: "relatórios" },
   { methods: READ, pattern: p("/api/conversations"), cls: "report_read", whenCounts: true, note: "contadores das filas do inbox (?counts=1)" },
 
@@ -177,6 +188,7 @@ export function classifyApiRequest(req: ApiCostRequest): ApiCostClass {
   for (const rule of API_COST_RULES) {
     if (rule.methods !== "*" && !rule.methods.includes(method as Method)) continue;
     if (rule.whenCounts && !req.hasCounts) continue;
+    if (rule.whenNoSearch && req.hasSearch) continue;
     if (rule.pattern.test(path)) return rule.cls;
   }
   const isRead = method === "GET" || method === "HEAD";

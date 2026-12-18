@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { auth } from "@/lib/auth";
+import { requireAuth } from "@/lib/auth-helpers";
 import { prisma } from "@/lib/prisma";
 import {
   aggregateMetaPricing,
@@ -43,10 +43,10 @@ function classifyCategory(cat: string): "marketing" | "utility" | "auth" | null 
 
 export async function GET(request: Request) {
   try {
-    const session = await auth();
-    if (!session?.user) {
-      return NextResponse.json({ message: "Não autorizado." }, { status: 401 });
-    }
+    // `requireAuth` passa pela proteção de sobrecarga e pela cota de relatório
+    // (`api-cost-class.ts`); `auth()` puro não passava.
+    const r = await requireAuth();
+    if (!r.ok) return r.response;
 
     const { searchParams } = new URL(request.url);
     const from = searchParams.get("from");

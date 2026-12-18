@@ -88,11 +88,11 @@ function install(opts: { uptimeMs?: () => number } = {}) {
   setOverloadGuardForTests(guard, { dbSignal, ...opts });
 }
 
-function call(method: string, path: string, hasCounts = false) {
+function call(method: string, path: string, hasCounts = false, hasSearch = false) {
   return enforceApiCostLimits({
     userId: "u1",
     organizationId: "org1",
-    cls: classifyApiRequest({ method, path, hasCounts }),
+    cls: classifyApiRequest({ method, path, hasCounts, hasSearch }),
     method,
     path,
   });
@@ -219,6 +219,47 @@ describe("transição pura (sem relógio nem pool)", () => {
     s = nextDbPoolState(s, at(0.19, 24_000), CFG);
     expect(s).toEqual({ level: 0, aboveSince: null });
   });
+
+  it("o nível 2 não fica preso: depois de uma janela inteira entre 20% e 60% cai para o 1", () => {
+    let s = nextDbPoolState({ level: 2, aboveSince: 0 }, at(0.25, 1_000), CFG);
+    expect(s).toEqual({ level: 2, aboveSince: null, belowSince: 1_000 });
+    s = nextDbPoolState(s, at(0.25, 10_999), CFG);
+    expect(s.level).toBe(2); // falta 1 ms para a janela inteira
+    s = nextDbPoolState(s, at(0.25, 11_000), CFG);
+    expect(s).toEqual({ level: 1, aboveSince: null });
+    // No nível 1 a faixa de histerese segura como sempre: só abaixo de 20% volta a 0.
+    s = nextDbPoolState(s, at(0.25, 600_000), CFG);
+    expect(s.level).toBe(1);
+    s = nextDbPoolState(s, at(0.19, 601_000), CFG);
+    expect(s).toEqual({ level: 0, aboveSince: null });
+  });
+
+  it("abaixo de 20% o nível 2 volta direto a 0, sem esperar a janela de descida", () => {
+    let s = nextDbPoolState({ level: 2, aboveSince: 0 }, at(0.4, 1_000), CFG);
+    expect(s.level).toBe(2);
+    s = nextDbPoolState(s, at(0.1, 2_000), CFG);
+    expect(s).toEqual({ level: 0, aboveSince: null });
+  });
+
+  it("o prazo da descida recomeça se a fração volta a 60%; descer ao 1 não devolve o 2 sem mais uma janela acima", () => {
+    let s = nextDbPoolState({ level: 2, aboveSince: 0 }, at(0.4, 0), CFG);
+    expect(s.belowSince).toBe(0);
+    s = nextDbPoolState(s, at(0.7, 5_000), CFG); // voltou a ≥ 60%
+    expect(s).toEqual({ level: 2, aboveSince: 5_000 });
+    s = nextDbPoolState(s, at(0.4, 8_000), CFG);
+    expect(s.belowSince).toBe(8_000);
+    s = nextDbPoolState(s, at(0.4, 17_999), CFG);
+    expect(s.level).toBe(2);
+    s = nextDbPoolState(s, at(0.4, 18_000), CFG);
+    expect(s).toEqual({ level: 1, aboveSince: null });
+    // Subir de novo ao 2 exige mais uma janela inteira acima, como no começo.
+    s = nextDbPoolState(s, at(0.8, 20_000), CFG);
+    expect(s).toEqual({ level: 1, aboveSince: 20_000 });
+    s = nextDbPoolState(s, at(0.8, 29_999), CFG);
+    expect(s.level).toBe(1);
+    s = nextDbPoolState(s, at(0.8, 30_000), CFG);
+    expect(s.level).toBe(2);
+  });
 });
 
 describe("amostrador (leitor e relógio falsos)", () => {
@@ -288,6 +329,98 @@ describe("amostrador (leitor e relógio falsos)", () => {
     dbSignal.sample();
     expect(dbSignal.snapshot().level).toBe(1);
     expect(dbSignal.snapshot().waitingRatio).toBeCloseTo(25 / 40);
+  });
+
+  it("nível 2 não fica preso com uma conexão esperando em 25% das amostras: cai para o 1 e fica", () => {
+    driveToLevel(2);
+    const quarter = (seconds: number) => {
+      for (let i = 0; i < seconds * 4; i++) {
+        waiting = i % 4 === 0 ? 3 : 0; // 1 amostra em 4 com gente esperando
+        clock += SAMPLE;
+        dbSignal.sample();
+      }
+      return dbSignal.snapshot();
+    };
+    // A fração cai de 100% e passa de 60% para baixo na amostra 22 (≈5,5 s).
+    expect(quarter(8).level).toBe(2); // ainda não deu uma janela abaixo de 60%
+    expect(quarter(8).level).toBe(1); // deu: 2 → 1
+    expect(dbSignal.snapshot().waitingRatio).toBeCloseTo(0.25);
+    const desceu = logSpies.info.mock.calls.filter(
+      ([payload]) => payload.from === 2 && payload.to === 1,
+    );
+    expect(desceu).toHaveLength(1);
+    // 25% está entre 20% e 60%: o nível 1 fica (a histerese do 1 não mudou).
+    expect(quarter(60).level).toBe(1);
+  });
+
+  it("uma leitura sozinha, atrasada 6 s ou mais, com gente esperando, não entra no nível 1", () => {
+    for (const lateMs of [6_000, 10_000, 60_000, 3_600_000]) {
+      clock += SAMPLE;
+      waiting = 0;
+      const sig = new DbPoolSignal(() => waiting, () => clock, () => getDbPoolConfig());
+      sig.sample(); // a leitura anterior: janela vazia e calma
+      clock += lateMs;
+      waiting = 5;
+      const one = sig.sample();
+      expect(one.level, `atraso de ${lateMs} ms`).toBe(0);
+      expect(one.waitingRatio, `atraso de ${lateMs} ms`).toBeLessThan(CFG.enterRatio);
+      expect(one.waitingRatio).toBeCloseTo(23 / 40); // o teto: ceil(0,6 × 40) − 1 posições
+      // Leituras seguintes, essas sim confirmam: uma janela com várias leituras chega.
+      clock += SAMPLE;
+      expect(sig.sample().level).toBe(1); // 24 de 40
+    }
+    expect(logSpies.warn).toHaveBeenCalledTimes(4); // só as 4 confirmações
+  });
+
+  it("o teto acompanha os limites configurados: com entrada em 0,3 uma leitura vale no máximo 11 de 40", () => {
+    process.env.OVERLOAD_DB_POOL_ENTER_RATIO = "0.3";
+    clock += SAMPLE;
+    waiting = 0;
+    dbSignal.sample();
+    clock += 30_000;
+    waiting = 5;
+    const one = dbSignal.sample();
+    expect(one.level).toBe(0);
+    expect(one.waitingRatio).toBeCloseTo(11 / 40); // ceil(0,3 × 40) − 1
+  });
+
+  it("atraso grande SEM espera não apaga a espera real já medida", () => {
+    pool(5, 3); // 20 amostras esperando: 50%, nível 0
+    expect(dbSignal.snapshot().level).toBe(0);
+    expect(dbSignal.snapshot().waitingRatio).toBeCloseTo(0.5);
+    // O event loop travou 12 s (mais que a janela) e a próxima leitura veio
+    // calma. Esse atraso não prova calma: só o passo da própria leitura entra.
+    clock += 12_000;
+    waiting = 0;
+    const calm = dbSignal.sample();
+    expect(calm.waitingRatio).toBeCloseTo(0.5);
+    expect(calm.level).toBe(0);
+    // A espera medida só sai do anel pelo caminho normal (uma posição por
+    // leitura): com leituras calmas por uma janela inteira ela some.
+    clock += SAMPLE;
+    expect(dbSignal.sample().waitingRatio).toBeCloseTo(0.5);
+    expect(pool(10, 0).waitingRatio).toBe(0);
+    expect(dbSignal.snapshot().level).toBe(0);
+  });
+
+  it("leitura com espera depois de um atraso soma à espera real já medida (sem apagá-la)", () => {
+    pool(2.5, 3); // 10 amostras esperando: 25%
+    clock += 6_000;
+    waiting = 3;
+    const one = dbSignal.sample();
+    // 10 já medidas + a leitura, que vale até 23 posições — as livres do anel.
+    expect(one.waitingRatio).toBeGreaterThan(0.25);
+    expect(one.waitingRatio).toBeLessThanOrEqual(1);
+  });
+
+  it("relógio que anda para trás ou vira NaN não quebra nem sobe o nível", () => {
+    pool(1, 3);
+    clock -= 5_000; // salto para trás
+    waiting = 3;
+    expect(() => dbSignal.sample()).not.toThrow();
+    clock = Number.NaN;
+    expect(() => dbSignal.sample()).not.toThrow();
+    expect(dbSignal.snapshot().level).toBe(0);
   });
 
   it("leitor que lança, devolve NaN/negativo/texto: vale 0 e nunca lança", () => {
@@ -375,6 +508,9 @@ describe("só medir (padrão) contra recusar (OVERLOAD_DB_POOL_ENFORCE=1)", () =
       report: await dbRejections("report_read", "measure"),
       acc: await dbRejections("accessory", "measure"),
       heavy: await dbRejections("heavy_read", "measure"),
+      essential: await dbRejections("essential", "measure"),
+      cached: await dbRejections("cached_read", "measure"),
+      enforced: await dbRejections("report_read", "enforce"),
       rej503: await counter("crm_api_cost_rejections_total", { class: "report_read", status: "503" }),
     };
     // Nível 1: relatório e acessória (que o event loop também recusaria no 1).
@@ -383,6 +519,7 @@ describe("só medir (padrão) contra recusar (OVERLOAD_DB_POOL_ENFORCE=1)", () =
     expect(await call("GET", "/api/conversations", true)).toBeNull();
     expect(await call("POST", "/api/agents/me/ping")).toBeNull();
     expect(await call("GET", "/api/conversations/c1/messages")).toBeNull(); // heavy: só no 2
+    expect(await call("GET", "/api/deals", false, true)).toBeNull(); // busca de negócios: pesada, só no 2
     expect((await dbRejections("report_read", "measure")) - before.report).toBe(3);
     expect((await dbRejections("accessory", "measure")) - before.acc).toBe(1);
     expect((await dbRejections("heavy_read", "measure")) - before.heavy).toBe(0);
@@ -392,6 +529,8 @@ describe("só medir (padrão) contra recusar (OVERLOAD_DB_POOL_ENFORCE=1)", () =
     expect(dbSignal.snapshot().level).toBe(2);
     expect(await call("GET", "/api/conversations/c1/messages")).toBeNull();
     expect((await dbRejections("heavy_read", "measure")) - before.heavy).toBe(1);
+    expect(await call("GET", "/api/deals", false, true)).toBeNull();
+    expect((await dbRejections("heavy_read", "measure")) - before.heavy).toBe(2);
 
     // Nunca contam: envio, salvar, mover, login, lista do inbox.
     for (const [m, path] of [
@@ -403,14 +542,17 @@ describe("só medir (padrão) contra recusar (OVERLOAD_DB_POOL_ENFORCE=1)", () =
     ] as const) {
       expect(await call(m, path)).toBeNull();
     }
-    expect(await dbRejections("essential", "measure")).toBe(0);
-    expect(await dbRejections("cached_read", "measure")).toBe(0);
+    // A diferença do contador, não o valor global: o registro de métricas é
+    // do processo e outros testes do arquivo já mexeram nele.
+    expect((await dbRejections("essential", "measure")) - before.essential).toBe(0);
+    expect((await dbRejections("cached_read", "measure")) - before.cached).toBe(0);
     // Nenhum 503 de verdade, nem em métrica, nem em log de rejeição.
     expect(
-      await counter("crm_api_cost_rejections_total", { class: "report_read", status: "503" }),
-    ).toBe(before.rej503);
+      (await counter("crm_api_cost_rejections_total", { class: "report_read", status: "503" })) -
+        before.rej503,
+    ).toBe(0);
     expect(emitted).toHaveLength(0);
-    expect(await dbRejections("report_read", "enforce")).toBe(0);
+    expect((await dbRejections("report_read", "enforce")) - before.enforced).toBe(0);
   });
 
   it("OVERLOAD_DB_POOL_ENFORCE=0 é o mesmo que ausente", async () => {
@@ -438,6 +580,9 @@ describe("só medir (padrão) contra recusar (OVERLOAD_DB_POOL_ENFORCE=1)", () =
     expect((await call("GET", "/api/conversations", true))?.status).toBe(503);
     expect((await call("POST", "/api/agents/me/ping"))?.status).toBe(503);
     expect(await call("GET", "/api/conversations/c1/messages")).toBeNull(); // heavy: só no nível 2
+    // A busca de negócios (inbox e funil) é pesada: com "Nenhum resultado" na
+    // tela quando falha, ela não cai já no nível 1.
+    expect(await call("GET", "/api/deals", false, true)).toBeNull();
     expect((await dbRejections("report_read", "enforce")) - enforcedBefore).toBe(3);
     // O log de rejeição diz qual sinal recusou.
     expect(emitted[0]).toMatchObject({ reason: "overload", signal: "db_pool", class: "report_read" });
@@ -448,6 +593,9 @@ describe("só medir (padrão) contra recusar (OVERLOAD_DB_POOL_ENFORCE=1)", () =
     expect(heavy?.status).toBe(503);
     expect(await heavy!.json()).toMatchObject({ code: "OVERLOADED", class: "heavy_read" });
     expect((await call("GET", "/api/painel/service"))?.status).toBe(503);
+    const search = await call("GET", "/api/deals", false, true); // no nível 2 a busca também cai
+    expect(search?.status).toBe(503);
+    expect(await search!.json()).toMatchObject({ code: "OVERLOADED", class: "heavy_read" });
 
     for (const [m, path] of [
       ["POST", "/api/conversations/c1/messages"],
@@ -501,7 +649,6 @@ describe("pool ocupado e event loop normal (o incidente de 16 e 18/12)", () => {
       "/api/analytics/revenue",
       "/api/analytics/tabulations",
       "/api/dashboard",
-      "/api/dashboard/me",
       "/api/reports/messaging",
       "/api/deals",
     ]) {
@@ -523,9 +670,12 @@ describe("pool ocupado e event loop normal (o incidente de 16 e 18/12)", () => {
       ["GET", "/api/conversations"], // lista de conversas
       ["GET", "/api/me/bootstrap"],
       ["GET", "/api/dashboard/layout"],
+      ["GET", "/api/dashboard/me"], // fila do operador na tela inicial
     ] as const) {
       expect(await call(m, path), `${m} ${path}`).toBeNull();
     }
+    // Busca de negócios (inbox e funil): não cai no nível 1 do banco.
+    expect(await call("GET", "/api/deals", false, true)).toBeNull();
   });
 
   it("só medindo, o mesmo pool ocupado não recusa ninguém", async () => {

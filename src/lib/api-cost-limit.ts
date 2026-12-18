@@ -40,8 +40,8 @@
  * - `API_COST_HEAVY_CAPACITY` (60) e `API_COST_HEAVY_REFILL_PER_SEC` (2).
  * - `API_COST_ACCESSORY_CAPACITY` (30) e `API_COST_ACCESSORY_REFILL_PER_SEC` (1).
  * - `API_COST_REPORT_CAPACITY` (60) e `API_COST_REPORT_REFILL_PER_SEC` (2): a
- *   cota de relatório (lista de negócios, painel, análises, contadores do
- *   inbox), separada da `heavy_read`. Abrir o painel pesa ~8 chamadas; ver a
+ *   cota de relatório (lista de negócios sem busca, painel, análises,
+ *   contadores do inbox), separada da `heavy_read`. Abrir o painel pesa ~8 chamadas; ver a
  *   conta no PR que a introduziu.
  */
 import { NextResponse } from "next/server";

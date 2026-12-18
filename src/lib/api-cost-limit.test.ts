@@ -120,10 +120,10 @@ describe("classifyApiRequest — mapa central", () => {
     ["GET", "/api/analytics/tabulations", "report_read"],
     ["GET", "/api/analytics/active-time", "report_read"],
     ["GET", "/api/dashboard", "report_read"],
-    ["GET", "/api/dashboard/me", "report_read"],
     ["GET", "/api/reports/messaging", "report_read"],
     ["GET", "/api/reports/phone-changes", "report_read"],
     // ficam como estão (não são relatório)
+    ["GET", "/api/dashboard/me", "cached_read"], // fila do operador na tela inicial
     ["GET", "/api/dashboard/layout", "cached_read"],
     ["GET", "/api/dashboard/layout/export", "cached_read"],
     ["GET", "/api/conversations/c1", "cached_read"],
@@ -200,10 +200,23 @@ describe("classifyApiRequest — mapa central", () => {
     );
   });
 
-  it("a lista de negócios é relatório com ou sem busca; o negócio (`/:id`) segue pesado", () => {
+  it("a lista de negócios SEM busca é relatório; COM busca volta a ser pesada (como na main); o negócio (`/:id`) segue pesado", () => {
     expect(classifyApiRequest({ method: "GET", path: "/api/deals" })).toBe("report_read");
+    expect(classifyApiRequest({ method: "HEAD", path: "/api/deals" })).toBe("report_read");
+    // A busca do inbox e a do funil usam essa rota: recusar vira "Nenhum resultado".
     expect(classifyApiRequest({ method: "GET", path: "/api/deals", hasSearch: true })).toBe(
+      "heavy_read",
+    );
+    expect(classifyApiRequest({ method: "HEAD", path: "/api/deals", hasSearch: true })).toBe(
+      "heavy_read",
+    );
+    // Busca preenchida em outros caminhos de relatório não muda a classe deles.
+    expect(classifyApiRequest({ method: "GET", path: "/api/painel/deals", hasSearch: true })).toBe(
       "report_read",
+    );
+    // Escrita continua essencial, com ou sem busca.
+    expect(classifyApiRequest({ method: "POST", path: "/api/deals", hasSearch: true })).toBe(
+      "essential",
     );
     expect(classifyApiRequest({ method: "GET", path: "/api/deals/d1", hasSearch: true })).toBe(
       "heavy_read",

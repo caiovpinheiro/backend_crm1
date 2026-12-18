@@ -93,13 +93,22 @@ describe("requireAuth (headers do middleware)", () => {
     expect(lastClass()).toBe("essential");
   });
 
-  it("rotas de relatório pelo caminho (sem sinal): lista de negócios, painel", async () => {
+  it("rotas de relatório pelo caminho (sem sinal): lista de negócios sem busca, painel", async () => {
     middlewareHeaders("GET", "/api/deals");
     await requireAuth();
     expect(lastClass()).toBe("report_read");
     middlewareHeaders("GET", "/api/painel/service");
     await requireAuth();
     expect(lastClass()).toBe("report_read");
+  });
+
+  it("a lista de negócios COM busca (sinal do middleware) é leitura pesada; /api/dashboard/me é leitura comum", async () => {
+    middlewareHeaders("GET", "/api/deals", { "x-crm-api-search": "1" });
+    await requireAuth();
+    expect(lastClass()).toBe("heavy_read");
+    middlewareHeaders("GET", "/api/dashboard/me");
+    await requireAuth();
+    expect(lastClass()).toBe("cached_read");
   });
 });
 
@@ -125,11 +134,17 @@ describe("authenticateApiRequest (sessão por cookie, monta os campos à mão)",
     expect(lastClass()).toBe("cached_read");
   });
 
-  it("lista de negócios, com e sem busca, é relatório; negócio e escrita não", async () => {
+  it("lista de negócios sem busca é relatório, com busca (`search` ou `q`) é pesada; negócio e escrita não", async () => {
     await authenticateApiRequest(req("/api/deals?search=ana"));
-    expect(lastClass()).toBe("report_read");
+    expect(lastClass()).toBe("heavy_read");
+    await authenticateApiRequest(req("/api/deals?q=ana"));
+    expect(lastClass()).toBe("heavy_read");
+    await authenticateApiRequest(req("/api/deals?search="));
+    expect(lastClass()).toBe("report_read"); // busca vazia não conta
     await authenticateApiRequest(req("/api/deals"));
     expect(lastClass()).toBe("report_read");
+    await authenticateApiRequest(req("/api/dashboard/me"));
+    expect(lastClass()).toBe("cached_read");
     await authenticateApiRequest(req("/api/deals/d1"));
     expect(lastClass()).toBe("heavy_read");
     await authenticateApiRequest(req("/api/deals", "POST"));

@@ -45,8 +45,13 @@
  *   janela"). A janela começa vazia: um pico isolado (ou o início do
  *   processo) não chega lá; são precisos ≥ 6 s de espera.
  * - 2: continua em ≥ 0,6 por mais uma janela inteira depois de entrar no 1.
- * - Histerese: volta a 0 só abaixo de `OVERLOAD_DB_POOL_RECOVER_RATIO` (0,2);
- *   entre 0,2 e 0,6 o nível fica como está.
+ * - Histerese: volta a 0 só abaixo de `OVERLOAD_DB_POOL_RECOVER_RATIO` (0,2).
+ *   Entre 0,2 e 0,6 o nível 1 fica como está; o nível 2 não fica preso: depois
+ *   de uma janela inteira abaixo de 0,6 ele cai para o 1.
+ * - Timer atrasado: uma leitura com espera vale por no máximo
+ *   `ceil(ENTER_RATIO × janela) − 1` passos, então uma leitura sozinha nunca
+ *   entra no nível 1; o que passa disso fica desconhecido (ver `DbPoolSignal`).
+ *   Os prazos usam relógio monotônico (`performance.now()`).
  * - `OVERLOAD_DB_POOL_ENFORCE` ausente ou 0 (padrão): SÓ MEDE. Não recusa
  *   nada; cada chamada que ele recusaria sozinho (o event loop não recusou)
  *   conta em `crm_overload_db_pool_rejections_total{class,mode="measure"}` e a
@@ -78,7 +83,7 @@
  * o nível medido vale na hora (inclusive o que já vinha acima).
  * `OVERLOAD_WARMUP_MS=0` desliga o aquecimento.
  */
-import { monitorEventLoopDelay, type IntervalHistogram } from "node:perf_hooks";
+import { monitorEventLoopDelay, performance, type IntervalHistogram } from "node:perf_hooks";
 
 import type { ApiCostClass } from "@/lib/api-cost-class";
 import { readDbPoolWaiting } from "@/lib/db-pool-metrics";
@@ -269,18 +274,30 @@ export function getDbPoolConfig(env: Env = process.env): DbPoolConfig {
   };
 }
 
+/** Estado do sinal do banco: o do event loop mais o prazo de descida do nível 2. */
+export type DbPoolState = OverloadState & {
+  /**
+   * Só no nível 2: desde quando a fração está abaixo de `enterRatio` (e ainda
+   * não abaixo de `recoverRatio`). Zera quando a fração volta a `enterRatio`.
+   */
+  belowSince?: number | null;
+};
+
 /**
  * Transição pura de nível do sinal do banco — testável sem relógio nem pool.
  * `waitingRatio` = fração da janela com gente esperando conexão (0–1).
- * Mesmo desenho de `nextOverloadState`: entra no 1; sobe para o 2 só se
- * continuar acima por mais uma janela inteira; só volta a 0 abaixo do limite
- * de recuperação (entre os dois o nível fica e a contagem de "acima" recomeça).
+ * Parecido com `nextOverloadState`: entra no 1; sobe para o 2 só se continuar
+ * acima por mais uma janela inteira; só volta a 0 abaixo do limite de
+ * recuperação (entre os dois o nível 1 fica e a contagem de "acima" recomeça).
+ * Diferença: o nível 2 não fica preso na faixa de histerese — depois de uma
+ * janela inteira abaixo de `enterRatio` ele cai para o 1 (basta uma conexão
+ * esperando em 25% das amostras para segurá-lo para sempre, senão).
  */
 export function nextDbPoolState(
-  prev: OverloadState,
+  prev: DbPoolState,
   sample: { waitingRatio: number; now: number },
   cfg: DbPoolConfig,
-): OverloadState {
+): DbPoolState {
   const { waitingRatio, now } = sample;
   if (waitingRatio >= cfg.enterRatio) {
     const aboveSince = prev.aboveSince ?? now;
@@ -288,6 +305,11 @@ export function nextDbPoolState(
     return { level: persisted || prev.level === 2 ? 2 : 1, aboveSince };
   }
   if (waitingRatio < cfg.recoverRatio) return { level: 0, aboveSince: null };
+  if (prev.level === 2) {
+    const belowSince = prev.belowSince ?? now;
+    if (now - belowSince >= cfg.windowMs) return { level: 1, aboveSince: null };
+    return { level: 2, aboveSince: null, belowSince };
+  }
   return { level: prev.level, aboveSince: null };
 }
 
@@ -305,16 +327,23 @@ const DB_POOL_ZERO: DbPoolSnapshot = { level: 0, waitingRatio: 0, waiting: 0 };
  * Sinal do banco com leitor e relógio injetáveis. `sample()` = uma amostra:
  * lê a espera, atualiza a janela (anel de bits que começa VAZIO, então nem o
  * início do processo nem um pico isolado enchem a janela) e o nível. Nunca
- * lança. Se o timer atrasar (event loop ocupado), a amostra vale pelos passos
- * de `sampleMs` que ficaram para trás, para a fração seguir proporcional ao
- * tempo e não ao número de leituras.
+ * lança.
+ *
+ * Timer atrasado (event loop ocupado): uma leitura com espera vale pelos
+ * passos de `sampleMs` que ficaram para trás, mas no máximo por
+ * `ceil(enterRatio × janela) − 1` posições — então UMA leitura sozinha nunca
+ * chega a `enterRatio` (só uma janela com várias leituras chega). O que passa
+ * do teto fica desconhecido: não vira espera e não apaga nada. Uma leitura
+ * SEM espera escreve só o próprio passo: o atraso não prova calma, e a espera
+ * real já medida só sai do anel pelo caminho normal (uma posição por leitura).
+ * (Só se `enterRatio` ≤ 1/janela um passo sozinho já alcança o limite.)
  */
 export class DbPoolSignal {
   private ring = new Uint8Array(0);
   private pos = 0;
   private hits = 0;
   private lastAt: number | null = null;
-  private state: OverloadState = { level: 0, aboveSince: null };
+  private state: DbPoolState = { level: 0, aboveSince: null };
   private last: DbPoolSnapshot = DB_POOL_ZERO;
 
   constructor(
@@ -340,10 +369,10 @@ export class DbPoolSignal {
       waiting = 0;
     }
     const hit = waiting >= cfg.minWaiting ? 1 : 0;
-    const steps =
-      this.lastAt === null
-        ? 1
-        : Math.min(size, Math.max(1, Math.round((now - this.lastAt) / cfg.sampleMs)));
+    const elapsed = this.lastAt === null ? cfg.sampleMs : now - this.lastAt;
+    const behind = Number.isFinite(elapsed) ? Math.max(1, Math.round(elapsed / cfg.sampleMs)) : 1;
+    const maxFill = Math.max(1, Math.ceil(cfg.enterRatio * size) - 1);
+    const steps = hit ? Math.min(behind, maxFill) : 1;
     this.lastAt = now;
     for (let i = 0; i < steps; i++) {
       this.hits += hit - this.ring[this.pos];
@@ -478,7 +507,8 @@ export function ensureDbPoolSignalStarted(): DbPoolSignal | null {
   if (s.dbFailed || process.env.VITEST === "true") return null;
   if (getOverloadConfig().thresholdMs <= 0) return null;
   try {
-    const signal = new DbPoolSignal(readDbPoolWaiting, () => Date.now(), () => getDbPoolConfig());
+    // Relógio monotônico: ajuste do relógio do sistema não mexe nos prazos.
+    const signal = new DbPoolSignal(readDbPoolWaiting, () => performance.now(), () => getDbPoolConfig());
     const timer = setInterval(() => signal.sample(), getDbPoolConfig().sampleMs);
     timer.unref?.();
     s.dbSignal = signal;
