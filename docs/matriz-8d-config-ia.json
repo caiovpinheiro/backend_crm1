@@ -76,6 +76,7 @@
     "src/app/api/ai-agents-v2/catalogs/route.test.ts",
     "src/app/api/ai-agents-v2/route.test.ts",
     "src/app/api/auth/tenant-lookup/route.test.ts",
+    "src/app/api/automations/__tests__/draft-routes.test.ts",
     "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/channels/embedded-signup/route.test.ts",
     "src/app/api/companies/__tests__/route.test.ts",
@@ -229,6 +230,7 @@
     "src/services/__tests__/automation-continue-from-step-result.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-deal-products.test.ts",
+    "src/services/__tests__/automation-drafts.integration.test.ts",
     "src/services/__tests__/automation-history.integration.test.ts",
     "src/services/__tests__/automation-keep-running-on-agent-reply.test.ts",
     "src/services/__tests__/automation-move-stage-realtime.test.ts",
@@ -9604,6 +9606,7 @@
     "src/lib/automation-auditor.ts",
     "src/lib/automation-change-diff.ts",
     "src/lib/automation-copilot-patch.ts",
+    "src/lib/automation-draft-http.ts",
     "src/lib/automation-layout.ts",
     "src/lib/automation-templates.ts",
     "src/lib/automation-workflow.ts",
@@ -9626,6 +9629,7 @@
    ],
    "testes": [
     "src/app/api/ai-agents-v2/[id]/test/route.test.ts",
+    "src/app/api/automations/__tests__/draft-routes.test.ts",
     "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/lib/automation-change-diff.test.ts",
@@ -9636,6 +9640,7 @@
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-continue-from-step-result.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
+    "src/services/__tests__/automation-drafts.integration.test.ts",
     "src/services/__tests__/automation-history.integration.test.ts",
     "src/services/__tests__/automation-keep-running-on-agent-reply.test.ts",
     "src/services/__tests__/automation-pinned-run.integration.test.ts",
@@ -9667,7 +9672,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/test/route.test.ts, src/app/api/automations/__tests__/history-routes.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/test/route.test.ts, src/app/api/automations/__tests__/draft-routes.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -9688,6 +9693,7 @@
    ],
    "testes": [
     "src/app/api/ai-agents-v2/[id]/test/route.test.ts",
+    "src/app/api/automations/__tests__/draft-routes.test.ts",
     "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/lib/automation-change-diff.test.ts",
@@ -9698,6 +9704,7 @@
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-continue-from-step-result.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
+    "src/services/__tests__/automation-drafts.integration.test.ts",
     "src/services/__tests__/automation-history.integration.test.ts",
     "src/services/__tests__/automation-keep-running-on-agent-reply.test.ts",
     "src/services/__tests__/automation-pinned-run.integration.test.ts",
@@ -9731,7 +9738,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/test/route.test.ts, src/app/api/automations/__tests__/history-routes.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/test/route.test.ts, src/app/api/automations/__tests__/draft-routes.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -12519,6 +12526,7 @@
     "src/app/api/ai-agents-v2/[id]/break-glass/route.test.ts",
     "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/app/api/auth/tenant-lookup/route.test.ts",
+    "src/app/api/automations/__tests__/draft-routes.test.ts",
     "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/automations/__tests__/old-runs-routes.test.ts",
     "src/app/api/channels/[id]/webchat-secrets/__tests__/route.test.ts",
@@ -12767,6 +12775,7 @@
     "src/services/__tests__/activity-outbox-closed.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
+    "src/services/__tests__/automation-drafts.integration.test.ts",
     "src/services/__tests__/automation-wait-ends-with-conversation.test.ts",
     "src/services/__tests__/cross-org.integration.test.ts",
     "src/services/__tests__/email-rules-proactive-kill-switch.test.ts",
@@ -12987,6 +12996,7 @@
     "src/jobs/import/deals-import.job.ts",
     "src/lib/api-shutdown.ts",
     "src/lib/audio-convert.ts",
+    "src/lib/automation-draft-http.ts",
     "src/lib/meta-webhook/handler.ts",
     "src/lib/meta-webhook/messaging-handler.ts",
     "src/lib/meta-whatsapp/enrich-template-flow.ts",
@@ -16329,6 +16339,7 @@
     "decisao"
    ],
    "testes": [
+    "src/app/api/automations/__tests__/draft-routes.test.ts",
     "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/lib/meta-webhook/__tests__/stale-paused-wait-inbound.test.ts",
@@ -16366,7 +16377,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/automations/__tests__/history-routes.test.ts, src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/automations/__tests__/draft-routes.test.ts, src/app/api/automations/__tests__/history-routes.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
