@@ -149,6 +149,7 @@ export const RLS_PROTECTED_TABLES = [
   "automations",
   "automation_steps",
   "automation_versions",
+  "automation_drafts",
   "automation_logs",
   "automation_contexts",
   "channels",
