@@ -64,7 +64,7 @@ export type ProactiveOrigin =
   | "email_rule_forward" // regra de caixa de e-mail que encaminha a terceiro (fora das 21)
   | "legacy_queue_job"; // job de fila sem carimbo (anterior ao deploy): origem desconhecida
 
-export type ProactiveHoldReason = "stopped" | "read_failed" | "no_org";
+export type ProactiveHoldReason = "stopped" | "read_failed" | "no_org" | "stop_tag_unreadable";
 
 /**
  * Validade máxima de um item retido (E0.1, ajuste do dono). Passado o prazo,

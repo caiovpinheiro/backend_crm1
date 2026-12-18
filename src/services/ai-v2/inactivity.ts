@@ -13,6 +13,7 @@ import { normalizeV2Config } from "@/lib/ai-v2/config";
 import { buildVariableMap, defaultFormatter, renderMessage } from "@/lib/ai-v2/message-render";
 import type { V2AgentConfig, V2FollowUpStep, V2InactivityConfig, V2Theme } from "@/lib/ai-v2/types";
 import { getLogger } from "@/lib/logger";
+import { contactStopState } from "@/services/ai-gateway/switch";
 import { isOptOut } from "./agenda";
 import { asksClient, classifyReply, replyEndingPhrases, withoutReplyEndings } from "./reply-ending";
 
@@ -482,6 +483,7 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
   let nudged = 0;
   let closed = 0;
   let transferred = 0;
+  let skippedStopRead = 0;
   if (rows.length === 0) return { nudged, closed };
   const { withSystemContext } = await import("@/lib/webhook-context");
   const { sendV2TextMessage, v2HumanBehavior } = await import("./actions");
@@ -514,7 +516,11 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
     // Segue o mesmo caminho da pergunta pós-encerramento: no prazo de
     // encerramento, fecha em silêncio — assim a conversa não fica aberta e
     // repetida a cada passada (o LIMIT da listagem ordena pelas mais antigas).
-    const optedOut = isOptOut(row.last_in_content, config.autoSend?.optOutTerms);
+    const byText = isOptOut(row.last_in_content, config.autoSend?.optOutTerms);
+    const stopState = byText ? "stopped" : await contactStopState(row.organization_id, row.agent_config_id, row.contact_id);
+    // Não deu para ler a etiqueta de parar: nada sai e nada fecha nesta passada; a conversa volta na próxima.
+    if (stopState === "unknown") { log.warn({ conv: row.conversation_id }, "[ai-v2 inatividade] etiqueta de parar ilegível: linha adiada"); skippedStopRead++; continue; }
+    const optedOut = stopState === "stopped";
     // Pergunta pós-encerramento sem resposta: o atendimento anterior já foi
     // encerrado (com despedida); no prazo de encerramento, só fecha o ticket
     // novo — sem lembrete, sem mensagem, sem mexer no negócio.
@@ -765,7 +771,8 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
       inFlightConversations.delete(row.conversation_id);
     }
   }
-  if (nudged + closed + transferred > 0) log.info({ lembretes: nudged, encerradas: closed, transferidas: transferred }, "[ai-v2 inatividade] resumo");
+  // O campo das linhas puladas só existe quando houve alguma: sem gateway o registro é o de antes, byte a byte. Só linhas puladas, sem outro trabalho, também registram.
+  if (nudged + closed + transferred + skippedStopRead > 0) log.info({ lembretes: nudged, encerradas: closed, transferidas: transferred, ...(skippedStopRead > 0 ? { puladas_etiqueta: skippedStopRead } : {}) }, "[ai-v2 inatividade] resumo");
   return { nudged, closed };
 }
 
