@@ -18,6 +18,8 @@ type Db = {
   sent24h: number;
   templates: Array<Record<string, unknown>>;
   due: Array<Record<string, unknown>>;
+  /** Agentes ativos com régua configurada (pré-filtro do planejamento). */
+  followUpAgents?: Array<{ userId: string; organizationId: string }>;
 };
 
 const mocks = vi.hoisted(() => ({
@@ -39,6 +41,7 @@ const mocks = vi.hoisted(() => ({
 function queryRaw(sql: string): unknown[] {
   const d = mocks.db;
   if (sql.includes("to_regclass")) return [{ ok: d.tableOk }];
+  if (sql.includes(`SELECT "userId", "organizationId" FROM "ai_agent_configs"`)) return d.followUpAgents ?? [];
   if (sql.includes("jsonb_typeof")) return [];
   if (sql.includes(`WHERE "status" = 'PENDING' AND "dueAt" <= $1`)) return d.due;
   if (sql.includes(`SELECT "active", "simpleConfig", "userId"`)) return [{ active: true, simpleConfig: d.config, userId: "ai-1" }];
@@ -283,14 +286,28 @@ describe("worker da agenda", () => {
   });
 
   it("planejamento da régua: o agente vem da última mensagem enviada; responsável humano não exclui, outro agente de IA sim", async () => {
-    setDb({ due: [] });
+    setDb({ due: [], followUpAgents: [{ userId: "ai-1", organizationId: "org-1" }] });
     await processAgendaV2(NOW);
     const { prismaBase } = await import("@/lib/prisma-base");
-    const planSql = (prismaBase.$queryRawUnsafe as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0])).find((q) => q.includes("followUpSequences"));
-    expect(planSql).toBeDefined();
+    const call = (prismaBase.$queryRawUnsafe as unknown as { mock: { calls: unknown[][] } }).mock.calls.find((c) => String(c[0]).includes(`FROM "conversations" c`));
+    const planSql = String(call?.[0]);
+    expect(call).toBeDefined();
     expect(planSql).toContain(`JOIN "users" u ON u."id" = last_out."aiAgentUserId"`);
     expect(planSql).toContain(`assignee."type" IS DISTINCT FROM 'AI'`);
     expect(planSql).not.toContain(`s."owner" <> 'pessoa'`);
+    // Só as orgs e os agentes que têm régua entram na varredura.
+    expect(planSql).toContain(`c."organizationId" = ANY($3::text[])`);
+    expect(planSql).toContain(`last_out."aiAgentUserId" = ANY($4::text[])`);
+    expect(call?.slice(3)).toEqual([["org-1"], ["ai-1"]]);
+  });
+
+  it("planejamento da régua: nenhum agente com régua não consulta conversas", async () => {
+    setDb({ due: [] });
+    await processAgendaV2(NOW);
+    const { prismaBase } = await import("@/lib/prisma-base");
+    const sqls = (prismaBase.$queryRawUnsafe as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]));
+    expect(sqls.some((q) => q.includes(`SELECT "userId", "organizationId" FROM "ai_agent_configs"`))).toBe(true);
+    expect(sqls.some((q) => q.includes(`FROM "conversations" c`))).toBe(false);
   });
 
   it("automações e campanhas contam no teto do dia: o passo fica para o dia seguinte, não é cancelado", async () => {

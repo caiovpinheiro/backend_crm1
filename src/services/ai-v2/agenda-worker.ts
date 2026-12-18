@@ -205,8 +205,24 @@ type PlanCandidate = {
  * não escreveu depois dele — a última mensagem é do agente) ou encerrado
  * pelo próprio agente, e é o ticket mais recente do contato. Outro agente
  * de IA com a conversa: fora. Sem passo aberto (PENDING/SENDING).
+ *
+ * Custo: primeiro lê os agentes com régua (tabela pequena). Sem nenhum, não
+ * consulta conversas. Com algum, só olha as conversas das orgs desses
+ * agentes e cuja última saída é de um deles. Antes, o filtro da régua ficava
+ * no fim do plano e a passada de cada minuto varria as conversas de 62 dias
+ * de todas as orgs (~5 s, quase metade do tempo do banco em 12/2026).
  */
 async function listPlanCandidates(now: Date): Promise<PlanCandidate[]> {
+  // raw-sql-revisado: worker de sistema cross-tenant (como a consulta de candidatos logo abaixo); lê só id do usuário e org dos agentes com régua, sem dado pessoal
+  const agents = await db.$queryRawUnsafe<Array<{ userId: string; organizationId: string }>>(
+    `SELECT "userId", "organizationId" FROM "ai_agent_configs"
+      WHERE "active" = true AND "engine" = 'simple'
+        AND jsonb_typeof("simpleConfig"->'followUpSequences') = 'array'
+        AND jsonb_array_length("simpleConfig"->'followUpSequences') > 0`,
+  );
+  if (agents.length === 0) return [];
+  const agentUserIds = [...new Set(agents.map((a) => a.userId))];
+  const orgIds = [...new Set(agents.map((a) => a.organizationId))];
   return db.$queryRawUnsafe<PlanCandidate[]>(
     `SELECT c."id" AS conversation_id, c."organizationId" AS organization_id, c."contactId" AS contact_id,
             last_out."aiAgentUserId" AS agent_user_id, a."id" AS agent_config_id, a."simpleConfig" AS simple_config,
@@ -234,6 +250,8 @@ async function listPlanCandidates(now: Date): Promise<PlanCandidate[]> {
        LEFT JOIN "pipelines" p ON p."id" = st."pipelineId"
       WHERE jsonb_typeof(a."simpleConfig"->'followUpSequences') = 'array'
         AND jsonb_array_length(a."simpleConfig"->'followUpSequences') > 0
+        AND c."organizationId" = ANY($3::text[])
+        AND last_out."aiAgentUserId" = ANY($4::text[])
         AND c."updatedAt" > $1::timestamptz - make_interval(days => ${PLAN_LOOKBACK_DAYS})
         AND (c."assignedToId" IS NULL OR c."assignedToId" = last_out."aiAgentUserId" OR assignee."type" IS DISTINCT FROM 'AI')
         AND (c."lastInboundAt" IS NULL OR c."lastInboundAt" <= last_out."createdAt")
@@ -249,6 +267,8 @@ async function listPlanCandidates(now: Date): Promise<PlanCandidate[]> {
       LIMIT 300`,
     now,
     [...AGENT_CLOSE_REASONS],
+    orgIds,
+    agentUserIds,
   );
 }
 
