@@ -213,6 +213,7 @@ type PlanCandidate = {
  * de todas as orgs (~5 s, quase metade do tempo do banco em 12/2026).
  */
 async function listPlanCandidates(now: Date): Promise<PlanCandidate[]> {
+  // raw-sql-revisado: worker de sistema cross-tenant (como a consulta de candidatos logo abaixo); lê só id do usuário e org dos agentes com régua, sem dado pessoal
   const agents = await db.$queryRawUnsafe<Array<{ userId: string; organizationId: string }>>(
     `SELECT "userId", "organizationId" FROM "ai_agent_configs"
       WHERE "active" = true AND "engine" = 'simple'
