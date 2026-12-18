@@ -159,7 +159,7 @@ export async function POST(request: Request) {
           type: s.type,
           config: s.config as Prisma.InputJsonValue,
         })),
-      });
+      }, { imported: true, source: `import:${parsed.source}` });
 
       const idMap = new Map<string, string>();
       for (let i = 0; i < parsed.steps.length; i++) {
@@ -189,7 +189,7 @@ export async function POST(request: Request) {
 
       const updated = await updateAutomation(automation.id, {
         steps: remappedSteps,
-      });
+      }, false);
 
       return NextResponse.json(
         {

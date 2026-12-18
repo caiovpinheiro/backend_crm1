@@ -20,6 +20,7 @@ import { buildVariableMap, defaultFormatter, renderMessage } from "@/lib/ai-v2/m
 import type { V2AgentConfig, V2FollowUpSequence } from "@/lib/ai-v2/types";
 import { getLogger } from "@/lib/logger";
 import { prismaBase } from "@/lib/prisma-base";
+import { contactStopState } from "@/services/ai-gateway/switch";
 import {
   AGENDA_SENDING_LEASE_MS,
   AGENT_CLOSE_REASONS,
@@ -46,6 +47,28 @@ const log = getLogger("ai-v2.agenda");
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Âncora mais velha que isto não entra no planejamento (passos ≤ 30 dias + "no fim" ≤ 30 dias). */
 const PLAN_LOOKBACK_DAYS = 62;
+/** Passada leve: relê o que mudou desde a última passada, com esta sobra. */
+const PLAN_RECENT_OVERLAP_MS = 15 * 60_000;
+/** Teto de conversas por passada. Bateu no teto: pode ter sobrado, e a próxima é completa. */
+const PLAN_LIMIT = 300;
+/** Passada completa que falhou: nova tentativa só depois disto (a leve segue). */
+const PLAN_FULL_RETRY_MS = 5 * 60_000;
+
+/** Intervalo entre passadas completas (padrão 1 h). `0` = toda passada é completa. */
+function planFullPassMs(): number {
+  const raw = process.env.AI_V2_AGENDA_FULL_PASS_MS?.trim();
+  const n = raw ? Number(raw) : NaN;
+  return Number.isFinite(n) && n >= 0 ? n : 60 * 60_000;
+}
+
+/** Estado do planejamento neste processo: quem reinicia começa pela completa. */
+const planState = { nextFullAt: 0, lastOkAt: null as number | null, sequences: new Set<string>() };
+
+export function resetAgendaPlanStateForTest(): void {
+  planState.nextFullAt = 0;
+  planState.lastOkAt = null;
+  planState.sequences = new Set();
+}
 
 // prismaBase: worker cross-tenant (todas as orgs num tick), como a inatividade.
 const db = prismaBase as unknown as {
@@ -135,25 +158,43 @@ const HOLD_MARK = "proactive_hold_since=";
 export function agendaHoldSince(row: Pick<AgendaRow, "lastError">): Date | null {
   const v = row.lastError ?? "";
   if (!v.startsWith(HOLD_MARK)) return null;
-  const d = new Date(v.slice(HOLD_MARK.length));
+  const d = new Date(v.slice(HOLD_MARK.length).split(";")[0]);
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+/** Retenção por leitura da etiqueta de parar que falhou (só existe com o gateway ligado): a marca leva este sufixo; a do kill switch não. */
+const STOP_READ_HOLD_SUFFIX = ";stop_tag_unreadable";
+function heldByStopRead(row: Pick<AgendaRow, "lastError">): boolean {
+  const v = row.lastError ?? "";
+  return v.startsWith(HOLD_MARK) && v.endsWith(STOP_READ_HOLD_SUFFIX);
+}
+
 /** SENDING → PENDING com novo horário, guardando quando a retenção começou. */
-async function holdAgendaRow(id: string, at: Date, since: Date): Promise<void> {
+async function holdAgendaRow(id: string, at: Date, since: Date, stopRead = false): Promise<void> {
   // raw-sql-revisado: worker de sistema sem contexto de org; atualiza por id a própria linha já lida em listDue (mesmo padrão de reschedule), sem dado pessoal
   await db.$executeRawUnsafe(
     `UPDATE "ai_v2_scheduled_sends" SET "status" = 'PENDING', "dueAt" = $2, "lastError" = $3, "updatedAt" = now()
       WHERE "id" = $1 AND "status" = 'SENDING'`,
     id,
     at,
-    `${HOLD_MARK}${since.toISOString()}`,
+    `${HOLD_MARK}${since.toISOString()}${stopRead ? STOP_READ_HOLD_SUFFIX : ""}`,
   );
 }
 
 async function reschedule(id: string, at: Date): Promise<void> {
   await db.$executeRawUnsafe(
     `UPDATE "ai_v2_scheduled_sends" SET "status" = 'PENDING', "dueAt" = $2, "updatedAt" = now()
+      WHERE "id" = $1 AND "status" = 'SENDING'`,
+    id,
+    at,
+  );
+}
+
+/** Adiamento normal (janela, teto diário) de linha retida pela leitura da etiqueta: a marca sai, para a linha não vencer cedo por um atraso que já acabou. */
+async function rescheduleClearingStopReadMark(id: string, at: Date): Promise<void> {
+  // raw-sql-revisado: worker de sistema sem contexto de org; atualiza por id a própria linha já lida em listDue (mesmo padrão de reschedule), sem dado pessoal
+  await db.$executeRawUnsafe(
+    `UPDATE "ai_v2_scheduled_sends" SET "status" = 'PENDING', "dueAt" = $2, "lastError" = NULL, "updatedAt" = now()
       WHERE "id" = $1 AND "status" = 'SENDING'`,
     id,
     at,
@@ -198,6 +239,76 @@ type PlanCandidate = {
   pipeline_name: string | null;
 };
 
+type PlanAgent = { userId: string; organizationId: string; sequences: string };
+
+/** Agentes v2 ativos com régua, e a impressão da régua (mudou → passada completa). */
+async function listPlanAgents(): Promise<PlanAgent[]> {
+  // raw-sql-revisado: worker de sistema cross-tenant (como a consulta de candidatos logo abaixo); lê só id do usuário, org e o hash da régua dos agentes, sem dado pessoal
+  return db.$queryRawUnsafe<PlanAgent[]>(
+    `SELECT "userId", "organizationId", md5(("simpleConfig"->'followUpSequences')::text) AS sequences FROM "ai_agent_configs"
+      WHERE "active" = true AND "engine" = 'simple'
+        AND jsonb_typeof("simpleConfig"->'followUpSequences') = 'array'
+        AND jsonb_array_length("simpleConfig"->'followUpSequences') > 0`,
+  );
+}
+
+/**
+ * Conversas em que algo mudou desde `since` e que por isso podem ter entrado
+ * na régua: mensagem do agente, conversa alterada (responsável, status),
+ * negócio do contato alterado (etapa, reabertura) ou passo da régua que saiu
+ * de aberto. Só ids: quem decide é `listPlanCandidates`.
+ */
+async function listRecentlyChangedConversations(agents: PlanAgent[], since: Date): Promise<string[]> {
+  // raw-sql-revisado: worker de sistema cross-tenant; restrito às orgs dos agentes com régua e devolve só ids de conversa, sem dado pessoal
+  const rows = await db.$queryRawUnsafe<Array<{ id: string }>>(
+    `SELECT m."conversationId" AS id FROM "messages" m
+      WHERE m."aiAgentUserId" = ANY($2::text[]) AND m."createdAt" > $1::timestamptz
+     UNION
+     SELECT c."id" FROM "conversations" c
+      WHERE c."organizationId" = ANY($3::text[]) AND c."updatedAt" > $1::timestamptz
+     UNION
+     SELECT c."id" FROM "deals" d
+       JOIN "conversations" c ON c."contactId" = d."contactId" AND c."organizationId" = d."organizationId"
+      WHERE d."organizationId" = ANY($3::text[]) AND d."updatedAt" > $1::timestamptz
+     UNION
+     SELECT x."conversationId" FROM "ai_v2_scheduled_sends" x
+      WHERE x."organizationId" = ANY($3::text[]) AND x."kind" = 'followup' AND x."updatedAt" > $1::timestamptz`,
+    since,
+    [...new Set(agents.map((a) => a.userId))],
+    [...new Set(agents.map((a) => a.organizationId))],
+  );
+  return rows.map((r) => r.id);
+}
+
+/**
+ * Candidatas desta passada. A cada minuto, a leve: só o que mudou desde a
+ * última passada que deu certo (com sobra). A completa, que relê 62 dias,
+ * roda no início do processo, a cada hora e quando a régua de um agente é
+ * ligada ou alterada; é a rede de segurança do que a leve não enxerga. Se a
+ * completa falha, a leve continua nas passadas seguintes.
+ */
+async function nextPlanCandidates(now: Date): Promise<PlanCandidate[]> {
+  const agents = await listPlanAgents();
+  const sequences = new Set(agents.map((a) => `${a.userId}:${a.sequences}`));
+  const changed = [...sequences].some((k) => !planState.sequences.has(k));
+  planState.sequences = sequences;
+  if (agents.length === 0) return [];
+
+  const at = now.getTime();
+  if (changed || at >= planState.nextFullAt) {
+    planState.nextFullAt = at + Math.min(PLAN_FULL_RETRY_MS, planFullPassMs());
+    const all = await listPlanCandidates(now, agents, null);
+    planState.nextFullAt = all.length >= PLAN_LIMIT ? at : at + planFullPassMs();
+    planState.lastOkAt = at;
+    return all;
+  }
+  const ids = await listRecentlyChangedConversations(agents, new Date((planState.lastOkAt ?? at) - PLAN_RECENT_OVERLAP_MS));
+  const recent = ids.length > 0 ? await listPlanCandidates(now, agents, ids) : [];
+  if (recent.length >= PLAN_LIMIT) planState.nextFullAt = at;
+  planState.lastOkAt = at;
+  return recent;
+}
+
 /**
  * Conversas em que a régua pode andar: agente v2 com régua configurada, a
  * última mensagem é do agente, o cliente não respondeu depois, o ticket
@@ -205,8 +316,15 @@ type PlanCandidate = {
  * não escreveu depois dele — a última mensagem é do agente) ou encerrado
  * pelo próprio agente, e é o ticket mais recente do contato. Outro agente
  * de IA com a conversa: fora. Sem passo aberto (PENDING/SENDING).
+ *
+ * Custo: só olha as conversas das orgs dos agentes com régua e cuja última
+ * saída é de um deles. Mesmo assim, sem `conversationIds` relê 62 dias dessas
+ * orgs (~3 s em 12/2026); com a lista, só as conversas dela (milissegundos).
+ * Os critérios são os mesmos nos dois casos: é uma consulta só.
  */
-async function listPlanCandidates(now: Date): Promise<PlanCandidate[]> {
+async function listPlanCandidates(now: Date, agents: PlanAgent[], conversationIds: string[] | null): Promise<PlanCandidate[]> {
+  const agentUserIds = [...new Set(agents.map((a) => a.userId))];
+  const orgIds = [...new Set(agents.map((a) => a.organizationId))];
   return db.$queryRawUnsafe<PlanCandidate[]>(
     `SELECT c."id" AS conversation_id, c."organizationId" AS organization_id, c."contactId" AS contact_id,
             last_out."aiAgentUserId" AS agent_user_id, a."id" AS agent_config_id, a."simpleConfig" AS simple_config,
@@ -234,6 +352,9 @@ async function listPlanCandidates(now: Date): Promise<PlanCandidate[]> {
        LEFT JOIN "pipelines" p ON p."id" = st."pipelineId"
       WHERE jsonb_typeof(a."simpleConfig"->'followUpSequences') = 'array'
         AND jsonb_array_length(a."simpleConfig"->'followUpSequences') > 0
+        AND c."organizationId" = ANY($3::text[])
+        AND last_out."aiAgentUserId" = ANY($4::text[])${conversationIds ? `
+        AND c."id" = ANY($5::text[])` : ""}
         AND c."updatedAt" > $1::timestamptz - make_interval(days => ${PLAN_LOOKBACK_DAYS})
         AND (c."assignedToId" IS NULL OR c."assignedToId" = last_out."aiAgentUserId" OR assignee."type" IS DISTINCT FROM 'AI')
         AND (c."lastInboundAt" IS NULL OR c."lastInboundAt" <= last_out."createdAt")
@@ -246,9 +367,12 @@ async function listPlanCandidates(now: Date): Promise<PlanCandidate[]> {
           SELECT 1 FROM "conversations" c2
            WHERE c2."contactId" = c."contactId" AND c2."id" <> c."id" AND c2."createdAt" > c."createdAt")
       ORDER BY last_out."createdAt" DESC
-      LIMIT 300`,
+      LIMIT ${PLAN_LIMIT}`,
     now,
     [...AGENT_CLOSE_REASONS],
+    orgIds,
+    agentUserIds,
+    ...(conversationIds ? [conversationIds] : []),
   );
 }
 
@@ -307,7 +431,7 @@ async function insertFollowUpRow(c: PlanCandidate, seq: V2FollowUpSequence, anch
 }
 
 export async function planFollowUpsV2(now: Date): Promise<number> {
-  const candidates = await listPlanCandidates(now);
+  const candidates = await nextPlanCandidates(now);
   let planned = 0;
   for (const c of candidates) {
     let config: V2AgentConfig;
@@ -591,6 +715,15 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     ? config?.scheduling?.enabled === true
     : !!seq && seq.enabled !== false && (isEnd ? (seq.onEnd?.action ?? "none") !== "none" : (row.stepIndex ?? -1) < steps.length);
   const createdAt = new Date(row.createdAt);
+  const byText = data.inbound.some((m) => isOptOut(m.content, config?.autoSend?.optOutTerms));
+  const stopState = byText ? "stopped" : await contactStopState(row.organizationId, row.agentId, row.contactId);
+  if (stopState === "unknown") {
+    // Etiqueta de parar ilegível: não é pedido de parar. Nada sai nem se cancela; a linha volta a PENDING e a próxima passada tenta de novo.
+    traceStep("agenda", "Etiqueta de parar ilegível → linha adiada (não cancelada, nada enviado)");
+    // Mesma retenção do kill switch (guarda o início): passada a validade, a linha é cancelada e não sai atrasada.
+    await holdAgendaRow(row.id, new Date(now.getTime() + AGENDA_PROACTIVE_HOLD_MS), agendaHoldSince(row) ?? now, true);
+    return "rescheduled";
+  }
   const decision = decideAgendaSend({
     kind: row.kind,
     now,
@@ -609,7 +742,7 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     dealStageIdAtCreate: row.dealStageIdAtCreate,
     stopOnStageChange: row.kind === "followup" ? seq?.stopOnStageChange !== false : config?.scheduling?.stopOnStageChange === true,
     phoneAllowed: config ? await agentPhoneAllowed(config, data.conv?.contact_phone ?? null) : false,
-    optedOut: data.inbound.some((m) => isOptOut(m.content, config?.autoSend?.optOutTerms)),
+    optedOut: stopState === "stopped",
     // O "no fim" não conta no teto de envios.
     sentLast24h: isEnd ? 0 : data.sentLast24h,
     automationSentLast24h: isEnd ? 0 : data.automationLast24h,
@@ -626,7 +759,8 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     return "cancelled";
   }
   if (decision.action === "reschedule") {
-    await reschedule(row.id, decision.at);
+    if (heldByStopRead(row)) await rescheduleClearingStopReadMark(row.id, decision.at);
+    else await reschedule(row.id, decision.at);
     return "rescheduled";
   }
   if (!config || !data.conv) {
@@ -925,8 +1059,10 @@ export async function processAgendaV2(now: Date = new Date()): Promise<{ planned
       ? since !== null && now.getTime() - since.getTime() > (await readProactiveHoldLimitMs(row.organizationId))
       : proactiveHoldExpired(gate, since ?? now, now.getTime());
     if (expired) {
-      noteProactiveHoldExpired("agenda", gate.allowed ? "stopped" : gate.reason, row.organizationId);
-      await finish(row.id, "CANCELLED", { outcome: "proactive_hold_expired", lastError: "retida pelo kill switch além da validade; não enviada" }).catch(() => undefined);
+      // Vencida por leitura da etiqueta de parar que falhou (kill switch liberado): motivo próprio, sem culpar o kill switch.
+      const byStopRead = gate.allowed && heldByStopRead(row);
+      noteProactiveHoldExpired("agenda", byStopRead ? "stop_tag_unreadable" : gate.allowed ? "stopped" : gate.reason, row.organizationId);
+      await finish(row.id, "CANCELLED", { outcome: "proactive_hold_expired", lastError: byStopRead ? "retida pela leitura da etiqueta de parar que falhou, além da validade; não enviada" : "retida pelo kill switch além da validade; não enviada" }).catch(() => undefined);
       cancelled++;
       continue;
     }

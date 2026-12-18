@@ -206,3 +206,19 @@ describe("soltura em ritmo — passo de automação retido", () => {
     expect(Number(h.settings.get(sk("org-1", "proactive.release.nextSlotAt"))!.value)).toBe(NOW.getTime() + 11 * MIN);
   });
 });
+
+describe("passo retido pelo teto por conversa da trava de envio", () => {
+  const capVars = { conversationId: "c", __guardCapHoldStepId: "step-send", __guardCapHoldTries: 1 };
+
+  it("janela esvaziou: executa o MESMO passo de novo, sem a marca de retenção e sem ler o freio de proativos", async () => {
+    addCtx("g1", "org-1", { variables: capVars });
+    await run("g1");
+    expect(h.continueFromStep).toHaveBeenCalledTimes(1);
+    const [automationId, contactId, stepId, vars] = h.continueFromStep.mock.calls[0] as unknown as [string, string, string, Record<string, unknown>];
+    expect([automationId, contactId, stepId]).toEqual(["auto-1", "ct-g1", "step-send"]);
+    expect(vars.__guardCapHoldStepId).toBeUndefined();
+    expect(vars.__guardCapHoldTries).toBe(1);
+    expect(deferrals()).toHaveLength(0);
+    expect(h.logCreate).not.toHaveBeenCalled();
+  });
+});

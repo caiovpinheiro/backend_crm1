@@ -568,6 +568,8 @@ function emulateRaw(call: unknown[]): unknown[] {
     return out;
   }
 
+  // Última nota por deal/contato (`loadLastNoteAtByDeal`): cenários sem nota.
+  if (text.includes("FROM notes n") && text.includes("UNION ALL")) return [];
   throw new Error(`SQL cru não emulado: ${text.slice(0, 120)}`);
 }
 
@@ -738,7 +740,7 @@ describe("board: lastInteraction em uma consulta == fallback por etapa", () => {
       );
       const oldResult = await withOrg(() => __boardInternal.hydrateBoardStages(stagesRaw(), oldIds));
       expect(findManyCalls()).toBe(STAGES.length + 1);
-      expect(rawCalls()).toBe(1); // última mensagem por contato
+      expect(rawCalls()).toBe(2); // última mensagem por contato + última nota
 
       h.dealFindMany.mockClear();
       h.queryRaw.mockClear();
@@ -1050,12 +1052,13 @@ describe("board: SQL gerado", () => {
     expect(text).toContain('SELECT r.id, r."stageId", r.rn, r.last_at, r.total');
     // Coluna pronta do contato; `conversations` só para quem está NULL.
     expect(text).toContain('LEFT JOIN contacts ct');
-    expect(text).toContain('COALESCE(ct."lastMessageAt", fb.last_at) AS last_at');
+    expect(text).toContain('GREATEST(COALESCE(ct."lastMessageAt", fb.last_at), nt.last_at) AS last_at');
+    expect(text).toContain("FROM notes n");
     expect(text).toMatch(/FROM conversations cv\s+WHERE ct\.id IS NOT NULL\s+AND ct\."lastMessageAt" IS NULL/);
     expect(text).toContain('MAX(COALESCE(cv."lastMessageAt", cv."updatedAt"))');
     expect(text).not.toContain('MAX(cv."updatedAt")');
     expect(text).not.toContain("org-x");
-    expect(sql.values).toEqual(["org-x", ["s1"], "OPEN", "org-x", "org-x", 2500, 100]);
+    expect(sql.values).toEqual(["org-x", ["s1"], "OPEN", "org-x", "org-x", "org-x", "org-x", 2500, 100]);
     const asc = buildLastInteractionRankedSql({
       orgId: "o",
       stageIds: ["s1"],

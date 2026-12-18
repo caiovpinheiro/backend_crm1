@@ -1627,7 +1627,7 @@ function buildV2SystemPrompt(
 }
 
 /** Nome das etapas liberadas para "mover etapa" (funil › etapa). */
-async function actionStageNames(config: V2AgentConfig, theme: ReturnType<typeof activeTheme>): Promise<Array<{ id: string; name: string; lost?: boolean }>> {
+export async function actionStageNames(config: V2AgentConfig, theme: ReturnType<typeof activeTheme>): Promise<Array<{ id: string; name: string; lost?: boolean }>> {
   const ids = config.actionOptions?.stageIds ?? [];
   if (ids.length === 0 || !allowedActionTypes(config, theme).has("move_stage")) return [];
   try {
@@ -1651,7 +1651,7 @@ async function actionStageNames(config: V2AgentConfig, theme: ReturnType<typeof 
   }
 }
 
-async function describeAllowedFlows(ids: string[]): Promise<Array<{ id: string; name: string }>> {
+export async function describeAllowedFlows(ids: string[]): Promise<Array<{ id: string; name: string }>> {
   const wanted = [...new Set(ids.map((id) => id.trim()).filter(Boolean))].slice(0, 50);
   if (wanted.length === 0) return [];
   const { listPublishedFlowDefinitions } = await import("@/services/whatsapp-flow-definitions");

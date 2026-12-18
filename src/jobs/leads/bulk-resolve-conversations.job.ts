@@ -6,6 +6,7 @@ import type { BulkResolveConversationsPayload } from "@/lib/queue";
 import { resolveConversationsInline } from "@/services/conversations";
 
 import {
+  isOperationCancelled,
   markOperationFailed,
   markOperationFinished,
   markOperationStarted,
@@ -14,12 +15,21 @@ import {
 
 const log = getLogger("jobs.leads.bulk-resolve-conversations");
 
+/** Conversas por bloco (mesmo bloco interno do `resolveConversationsInline`). */
+export const BULK_RESOLVE_CHUNK_SIZE = 50;
+/**
+ * Pausa entre blocos. Logs, gatilho e 2 eventos SSE por conversa saem sem
+ * `await`; sem pausa um lote de 2.000 dispara ~10 mil consultas de uma vez.
+ */
+export const BULK_RESOLVE_CHUNK_PAUSE_MS = 1_000;
+
 /**
  * Handler do job `bulk-resolve-conversations` da fila `leads-bulk`.
  *
  * A rota produtora (`POST /api/conversations/bulk`) já aplicou visibilidade
  * e tabulação. O close em si é o mesmo `resolveConversationsInline` da API
- * (updateMany + eventos) — um só caminho de persistência.
+ * (updateMany + eventos) — um só caminho de persistência. Anda em blocos,
+ * com pausa entre eles e progresso gravado a cada bloco.
  */
 export async function processBulkResolveConversations(
   payload: BulkResolveConversationsPayload,
@@ -69,27 +79,45 @@ export async function processBulkResolveConversations(
         }
       : null;
 
-  const { updated, missing } = await resolveConversationsInline({
-    ids: conversationIds,
-    keepAgent,
-    keepDepartment,
-    tabulation,
-    skipAutomations,
-  });
+  let updatedTotal = 0;
+  let missingTotal = 0;
+  let alreadyResolvedTotal = 0;
+  for (let i = 0; i < conversationIds.length; i += BULK_RESOLVE_CHUNK_SIZE) {
+    if (i > 0) {
+      await new Promise((resolve) => setTimeout(resolve, BULK_RESOLVE_CHUNK_PAUSE_MS));
+    }
+    if (await isOperationCancelled(operationId, organizationId)) {
+      ctx.info("Operação cancelada — interrompendo blocos restantes");
+      await invalidateInboxTabCounts(organizationId);
+      return;
+    }
+    const chunkIds = conversationIds.slice(i, i + BULK_RESOLVE_CHUNK_SIZE);
+    const { updated, missing } = await resolveConversationsInline({
+      ids: chunkIds,
+      keepAgent,
+      keepDepartment,
+      tabulation,
+      skipAutomations,
+    });
+    const alreadyResolved = Math.max(0, chunkIds.length - updated - missing);
+    updatedTotal += updated;
+    missingTotal += missing;
+    alreadyResolvedTotal += alreadyResolved;
+    await incrementOperationProgress(operationId, organizationId, {
+      processed: chunkIds.length,
+      succeeded: updated + alreadyResolved,
+      failed: missing,
+    });
+  }
 
-  const alreadyResolved = Math.max(
-    0,
-    conversationIds.length - updated - missing,
-  );
-  await incrementOperationProgress(operationId, organizationId, {
-    processed: conversationIds.length,
-    succeeded: updated + alreadyResolved,
-    failed: missing,
-  });
   await invalidateInboxTabCounts(organizationId);
   await markOperationFinished(operationId, organizationId);
   ctx.info(
-    { updated, missing, alreadyResolved },
+    {
+      updated: updatedTotal,
+      missing: missingTotal,
+      alreadyResolved: alreadyResolvedTotal,
+    },
     "bulk-resolve-conversations finalizado",
   );
 }

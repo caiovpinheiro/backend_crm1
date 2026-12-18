@@ -25,6 +25,8 @@ import { getActorContext } from "@/lib/request-context";
 import { validateAutomationTriggerConfig } from "@/services/automations";
 
 export const REGUA_TRIGGER_TYPE = "tag_added";
+/** Origem gravada no histórico de mudanças da automação. */
+export const REGUA_AUDIT_SOURCE = "integration:inscricao-regua";
 export const REGUA_TEMPLATE_STEP = "send_whatsapp_template";
 export const REGUA_FINISH_STEP = "finish";
 /** Passos que uma automação de régua pode ter (edição sem `substituirPassos`). */
@@ -512,7 +514,7 @@ export async function setReguaAutomationActive(
     after: { active: ativa },
     metadata: {
       field: "active",
-      source: "integration:inscricao-regua",
+      source: REGUA_AUDIT_SOURCE,
       ...(actor ? { actorType: actor.type, actorLabel: actor.label } : {}),
     },
   });

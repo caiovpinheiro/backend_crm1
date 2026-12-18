@@ -469,14 +469,42 @@ describe("época do contato (mensagem recebida zera a duplicata)", () => {
     await expect(send("org-1", "AUTOMATION", "5511980000001", "Escolha uma opção")).rejects.toMatchObject({ reason: "duplicate" });
   });
 
-  it("não afeta outra conversa nem outra org, e não zera o teto por conversa", async () => {
+  it("não afeta outra conversa; a mensagem do contato abre janela nova do teto por conversa", async () => {
     const { send } = makeSender();
     await send("org-1", "AUTOMATION", "5511980000002", "oi");
     await noteInboundFromContact({ organizationId: "org-1", recipients: ["5511980000003"] });
     await expect(send("org-1", "AUTOMATION", "5511980000002", "oi")).rejects.toMatchObject({ reason: "duplicate" });
     await noteInboundFromContact({ organizationId: "org-1", recipients: ["5511980000002"] });
-    for (let i = 0; i < 5; i++) await send("org-1", "AUTOMATION", "5511980000002", `x${i}`);
+    for (let i = 0; i < 6; i++) await send("org-1", "AUTOMATION", "5511980000002", `x${i}`);
     await expect(send("org-1", "AUTOMATION", "5511980000002", "y")).rejects.toMatchObject({ reason: "conversation_cap" });
+  });
+
+  it("robô conversando (contato responde entre os balões) não para no teto; rajada sem resposta para", async () => {
+    const { sent, send } = makeSender();
+    const to = "5511980000004";
+    // Boas-vindas + botões + "para continuar" + botões: 4 balões.
+    for (const b of ["boas-vindas", "botões", "para continuar", "botões de novo"]) await send("org-1", "AUTOMATION", to, b);
+    await noteInboundFromContact({ organizationId: "org-1", recipients: [to] });
+    await send("org-1", "AUTOMATION", to, "digite o curso");
+    await noteInboundFromContact({ organizationId: "org-1", recipients: [to] });
+    await send("org-1", "AUTOMATION", to, "aguarde");
+    await send("org-1", "AUTOMATION", to, "curso encontrado");
+    expect(sent).toHaveLength(7);
+    // Sem o contato no meio, a 7ª da mesma janela é retida e diz quando tentar de novo.
+    for (let i = 0; i < 4; i++) await send("org-1", "AUTOMATION", to, `rajada ${i}`);
+    const err = await send("org-1", "AUTOMATION", to, "rajada 4").catch((e) => e);
+    expect(err).toMatchObject({ reason: "conversation_cap", retryAfterMs: 60_000 });
+  });
+
+  it("a mensagem do contato não zera o teto proativo", async () => {
+    const { send } = makeSender();
+    const to = "5511980000005";
+    const proactive = (body: string) =>
+      withProactiveSendScope("inactivity", () => send("org-1", "SYSTEM", to, body), "org-1");
+    await proactive("lembrete 1");
+    await proactive("lembrete 2");
+    await noteInboundFromContact({ organizationId: "org-1", recipients: [to] });
+    await expect(proactive("lembrete 3")).rejects.toMatchObject({ reason: "proactive_cap" });
   });
 });
 

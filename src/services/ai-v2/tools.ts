@@ -10,6 +10,7 @@
 import { maskFieldValue } from "@/lib/ai-v2/field-mask";
 import type { V2FieldMask } from "@/lib/ai-v2/types";
 import { prisma } from "@/lib/prisma";
+import { moneyFormat, orgMoney } from "@/lib/money";
 import { getOrgIdOrThrow } from "@/lib/request-context";
 import { retrieveAgentKnowledge } from "@/services/ai/retrieval";
 import {
@@ -19,7 +20,8 @@ import {
 
 import { formatCourseDuration, formatCourseLevel, formatCourseMode } from "@/services/product-messages";
 
-import { pickPolicyPrice, policyFinalPrice } from "./product-card";
+import { pickPolicyPrice, pickPolicyPriceFull, policyFinalPrice } from "./product-card";
+import { resolveGatewayPrice } from "@/services/ai-gateway/price";
 
 function normalizeSearch(s: string | null | undefined): string {
   if (!s) return "";
@@ -224,10 +226,7 @@ export async function searchV2Products(args: {
     .sort((a, b) => b.score - a.score)
     .slice(0, take);
 
-  const fmtBRL = new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  });
+  const fmtMoney = moneyFormat(await orgMoney(getOrgIdOrThrow()));
 
   return {
     query: term,
@@ -237,14 +236,16 @@ export async function searchV2Products(args: {
       const cc = (p as { courseConfig?: { level?: string | null; grau?: string | null; mode?: string | null; semester?: number | null; pricingOptions?: unknown } | null }).courseConfig ?? null;
       const options = cc?.pricingOptions;
       // Mesmo preço do cartão: opção do canal, senão a principal do produto.
-      const picked = base !== null ? pickPolicyPrice(base, options, priceChannel) : null;
-      const final = picked ? policyFinalPrice(picked.unitPrice, picked.discount) : base;
+      const gw = resolveGatewayPrice(p.id, p.name, base ?? 0, options, priceChannel);
+      const noPrice = gw === null;
+      const picked = noPrice ? null : gw ?? (base !== null ? pickPolicyPrice(base, options, priceChannel) : null);
+      const final = noPrice ? null : picked ? policyFinalPrice(picked.unitPrice, picked.discount) : base;
       const course = cc
         ? {
             level: formatCourseLevel(cc.level),
             degree: cc.grau?.trim() ?? "",
             mode: formatCourseMode(cc.mode),
-            duration: formatCourseDuration({
+            duration: noPrice ? "" : formatCourseDuration({
               level: cc.level,
               semester: cc.semester,
               pricingOptions: options,
@@ -262,10 +263,11 @@ export async function searchV2Products(args: {
         type: p.type,
         unit: p.unit,
         price: final,
-        priceFormatted: final !== null ? fmtBRL.format(final) : null,
+        priceFormatted: final !== null ? fmtMoney.format(final) : null,
+        ...(noPrice ? { priceStatus: "no_confirmed_price_for_this_customer", note: "No confirmed price for this customer: do not state any amount for this item. The team was told." } : {}),
         ...(Object.keys(courseFilled).length > 0 ? { course: courseFilled } : {}),
         ...(picked && picked.discount > 0
-          ? { listPrice: picked.unitPrice, listPriceFormatted: fmtBRL.format(picked.unitPrice), discountPercent: picked.discount }
+          ? { listPrice: picked.unitPrice, listPriceFormatted: fmtMoney.format(picked.unitPrice), discountPercent: picked.discount }
           : {}),
         description: p.description,
         customFields: p.customValues
@@ -278,6 +280,35 @@ export async function searchV2Products(args: {
       };
     }),
   };
+}
+
+/**
+ * Itens do catálogo em ordem de preço final (o mesmo do cartão). A busca por texto ordena por semelhança e corta no
+ * limite: por ela não dá para saber qual é o menor ou o maior preço.
+ */
+export async function listV2ProductsByPrice(args: { order: "lowest" | "highest"; filter?: string; allowedIds?: string[]; priceChannel?: string; limit?: number }) {
+  const orgId = getOrgIdOrThrow();
+  const allowedIds = args.allowedIds?.length ? args.allowedIds : null;
+  const rows = await prisma.product.findMany({
+    where: { organizationId: orgId, isActive: true, ...(allowedIds ? { id: { in: allowedIds } } : {}) },
+    include: { customValues: { select: { value: true } }, courseConfig: { select: { level: true, grau: true, mode: true, pricingOptions: true } } },
+  });
+  const plain = (t: string) => t.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const words = plain(args.filter ?? "").split(" ").filter((w) => w.length >= 2 && !SEARCH_STOPWORDS.has(w));
+  const fmt = moneyFormat(await orgMoney(orgId));
+  const semPreco: string[] = [];
+  const items = rows.flatMap((p) => {
+    const c = p.courseConfig, details = [c ? formatCourseLevel(c.level) : "", c?.grau ?? "", c ? formatCourseMode(c.mode) : "", ...p.customValues.map((v) => v.value)].filter(Boolean);
+    const gw = resolveGatewayPrice(p.id, p.name, Number(p.price) || 0, c?.pricingOptions, args.priceChannel, false);
+    if (gw === null) { semPreco.push(p.name); return []; }
+    const { unitPrice, discount, installments } = gw ?? pickPolicyPriceFull(Number(p.price) || 0, c?.pricingOptions, args.priceChannel);
+    const price = policyFinalPrice(unitPrice, discount), total = installments ? Math.round(price * installments * 100) / 100 : null, text = ` ${plain([p.name, p.sku ?? "", p.description ?? "", ...details].join(" "))} `;
+    return price > 0 && words.every((w) => text.includes(` ${w}`)) ? [{ id: p.id, name: p.name, price, priceFormatted: fmt.format(price), ...(total ? { installments, total, totalFormatted: fmt.format(total) } : {}), details: details.join(" · ").slice(0, 200) }] : [];
+  }).sort((a, b) => (args.order === "lowest" ? a.price - b.price : b.price - a.price) || a.name.localeCompare(b.name));
+  // Parcela menor não é preço menor: com número de parcelas diferente, quem vence no total pode ser outro.
+  const byTotal = items.filter((i) => i.total).sort((a, b) => (args.order === "lowest" ? a.total! - b.total! : b.total! - a.total!))[0];
+  const split = byTotal && items[0].total && byTotal.total !== items[0].total;
+  return { order: args.order, matching: items.length, ...(semPreco.length ? { withoutConfirmedPrice: semPreco.length, note_no_price: "Some items have no confirmed price for this customer and are not ranked; never state an amount for them." } : {}), products: items.slice(0, Math.min(Math.max(args.limit ?? 5, 1), 10)), ...(split ? { firstByTotal: byTotal, note: "price is per installment; products is ordered by installment and firstByTotal wins on the total. Tell the customer both, with installments and totals." } : {}) };
 }
 
 /**

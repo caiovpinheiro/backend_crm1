@@ -119,18 +119,35 @@ export async function filterDealIdsByFunnel(
   return dealIds.filter((id) => ok.has(id));
 }
 
+/** O que a regra de funil precisa saber da conversa (igual para todo usuário). */
+type ConversationFunnelFacts = {
+  assignedToId: string | null;
+  deals: Array<{ stageId: string; pipelineId: string }>;
+};
+
 /**
- * true quando a conversa está presa só a negócios de funil/etapa bloqueados.
- * Conversa atribuída ao próprio usuário só fica bloqueada por funil inteiro,
- * não por etapa (mesma regra de `conversationFunnelWhere`).
- * Usa prismaBase: o stream SSE não abre RequestContext.
+ * Cache do processo, compartilhado por todas as conexões SSE: um evento
+ * sobre a conversa consulta o banco uma vez, não uma vez por conexão
+ * restrita. Antes o cache era por conexão; numa ação em massa (cada
+ * conversa nova) eram ~2 eventos × conversas × conexões restritas consultas
+ * no pool da API, e o CRM inteiro parava (04, 16 e 18/12/2026). Mesmo prazo
+ * de antes (15 s); pedidos simultâneos da mesma conversa esperam a mesma
+ * consulta. A decisão continua por usuário, em memória.
  */
-export async function conversationBlockedByFunnel(
+const FACTS_TTL_MS = 15_000;
+const FACTS_MAX_ENTRIES = 5_000;
+const factsCache = new Map<string, { at: number; facts: ConversationFunnelFacts }>();
+const factsInFlight = new Map<string, Promise<ConversationFunnelFacts>>();
+
+export function resetConversationFunnelFactsCacheForTest(): void {
+  factsCache.clear();
+  factsInFlight.clear();
+}
+
+async function queryConversationFunnelFacts(
   organizationId: string,
   conversationId: string,
-  ctx: AuthzContext,
-): Promise<boolean> {
-  if (!funnelScopeOf(ctx)) return false;
+): Promise<ConversationFunnelFacts> {
   const conv = await prismaBase.conversation.findFirst({
     where: { id: conversationId, organizationId },
     select: {
@@ -144,12 +161,62 @@ export async function conversationBlockedByFunnel(
       },
     },
   });
-  const deals = conv?.contact?.deals ?? [];
+  return {
+    assignedToId: conv?.assignedToId ?? null,
+    deals: (conv?.contact?.deals ?? []).map((d) => ({
+      stageId: d.stageId,
+      pipelineId: d.stage.pipelineId,
+    })),
+  };
+}
+
+function loadConversationFunnelFacts(
+  organizationId: string,
+  conversationId: string,
+): Promise<ConversationFunnelFacts> {
+  const key = `${organizationId}:${conversationId}`;
+  const hit = factsCache.get(key);
+  if (hit && Date.now() - hit.at < FACTS_TTL_MS) return Promise.resolve(hit.facts);
+  const pending = factsInFlight.get(key);
+  if (pending) return pending;
+  // Erro não entra no cache: quem espera recebe o erro (o SSE descarta o
+  // evento) e o próximo evento consulta de novo.
+  const p = queryConversationFunnelFacts(organizationId, conversationId)
+    .then((facts) => {
+      factsCache.delete(key);
+      if (factsCache.size >= FACTS_MAX_ENTRIES) {
+        const oldest = factsCache.keys().next().value;
+        if (oldest !== undefined) factsCache.delete(oldest);
+      }
+      factsCache.set(key, { at: Date.now(), facts });
+      return facts;
+    })
+    .finally(() => {
+      factsInFlight.delete(key);
+    });
+  factsInFlight.set(key, p);
+  return p;
+}
+
+/**
+ * true quando a conversa está presa só a negócios de funil/etapa bloqueados.
+ * Conversa atribuída ao próprio usuário só fica bloqueada por funil inteiro,
+ * não por etapa (mesma regra de `conversationFunnelWhere`).
+ * Usa prismaBase: o stream SSE não abre RequestContext.
+ */
+export async function conversationBlockedByFunnel(
+  organizationId: string,
+  conversationId: string,
+  ctx: AuthzContext,
+): Promise<boolean> {
+  if (!funnelScopeOf(ctx)) return false;
+  const conv = await loadConversationFunnelFacts(organizationId, conversationId);
+  const deals = conv.deals;
   if (deals.length === 0) return false;
-  if (conv?.assignedToId && conv.assignedToId === ctx.userId) {
-    return !deals.some((d) => canViewPipeline(ctx, d.stage.pipelineId));
+  if (conv.assignedToId && conv.assignedToId === ctx.userId) {
+    return !deals.some((d) => canViewPipeline(ctx, d.pipelineId));
   }
   return !deals.some(
-    (d) => canViewStage(ctx, d.stageId) && canViewPipeline(ctx, d.stage.pipelineId),
+    (d) => canViewStage(ctx, d.stageId) && canViewPipeline(ctx, d.pipelineId),
   );
 }

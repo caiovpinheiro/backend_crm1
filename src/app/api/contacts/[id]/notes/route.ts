@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { withOrgContext } from "@/lib/auth-helpers";
+import { scheduleBoardInvalidationForMessage } from "@/lib/board-invalidation";
 import { prisma } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
 import { logEvent } from "@/services/activity-log";
@@ -46,6 +47,10 @@ export async function POST(request: Request, ctx: Ctx) {
         }),
         include: { user: { select: { id: true, name: true } } },
       });
+
+      // Nota conta como "última interação" no board (versão de atividade,
+      // coalescida 1/min por funil).
+      void scheduleBoardInvalidationForMessage(note.organizationId, { contactId }).catch(() => null);
 
       // Activity Log: sempre loga NOTE_ADDED, independente de ter
       // dealId. O composer do contact-panel nao envia dealId no body,

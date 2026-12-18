@@ -76,6 +76,7 @@
     "src/app/api/ai-agents-v2/catalogs/route.test.ts",
     "src/app/api/ai-agents-v2/route.test.ts",
     "src/app/api/auth/tenant-lookup/route.test.ts",
+    "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/channels/embedded-signup/route.test.ts",
     "src/app/api/companies/__tests__/route.test.ts",
     "src/app/api/contacts/import/route.test.ts",
@@ -137,7 +138,9 @@
     "src/app/api/whatsapp-groups/[id]/name/__tests__/route.test.ts",
     "src/jobs/import/__tests__/company-import-row.test.ts",
     "src/jobs/import/__tests__/company-import-template.integration.test.ts",
+    "src/jobs/leads/bulk-change-owner.job.test.ts",
     "src/jobs/leads/bulk-move-stage.job.test.ts",
+    "src/jobs/leads/bulk-resolve-conversations.job.test.ts",
     "src/jobs/whatsapp/meta-outbound.job.test.ts",
     "src/lib/__tests__/analytics-replica-fallback.test.ts",
     "src/lib/__tests__/auth-helpers.test.ts",
@@ -157,6 +160,7 @@
     "src/lib/auth.test.ts",
     "src/lib/auth/org-switch.test.ts",
     "src/lib/auth/session-renewal.test.ts",
+    "src/lib/automation-change-diff.test.ts",
     "src/lib/automation-condition-tags.test.ts",
     "src/lib/board-card-writes.test.ts",
     "src/lib/cache/coalesce.test.ts",
@@ -225,6 +229,7 @@
     "src/services/__tests__/automation-continue-from-step-result.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-deal-products.test.ts",
+    "src/services/__tests__/automation-history.integration.test.ts",
     "src/services/__tests__/automation-keep-running-on-agent-reply.test.ts",
     "src/services/__tests__/automation-move-stage-realtime.test.ts",
     "src/services/__tests__/automation-no-org-channel.test.ts",
@@ -239,6 +244,7 @@
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
     "src/services/__tests__/board-column-pages.test.ts",
     "src/services/__tests__/board-single-query.test.ts",
+    "src/services/__tests__/bulk-owner-batched.test.ts",
     "src/services/__tests__/channels-instagram-manual.test.ts",
     "src/services/__tests__/channels-meta-provision.test.ts",
     "src/services/__tests__/companies-number.test.ts",
@@ -281,9 +287,12 @@
     "src/services/__tests__/whatsapp-flow-response-media.test.ts",
     "src/services/__tests__/whatsapp-groups-media.test.ts",
     "src/services/__tests__/whatsapp-session-expiry-sweeper.test.ts",
+    "src/services/ai-gateway/__tests__/correcoes.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
@@ -321,6 +330,7 @@
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-store.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -341,6 +351,7 @@
     "src/services/ai-v2/__tests__/output-guard.test.ts",
     "src/services/ai-v2/__tests__/owner-survey-bridge.test.ts",
     "src/services/ai-v2/__tests__/privacy-greeting.test.ts",
+    "src/services/ai-v2/__tests__/products-by-price.test.ts",
     "src/services/ai-v2/__tests__/publish-guard-static.test.ts",
     "src/services/ai-v2/__tests__/publish-guard.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/corpus-support.test.ts",
@@ -421,6 +432,7 @@
     "src/test-setup/integration-summary.test.ts",
     "src/test-setup/io-probe.ts",
     "src/workers/__tests__/campaign-proactive-kill-switch.test.ts",
+    "src/workers/__tests__/campaign-template-chat-content.test.ts",
     "src/workers/__tests__/send-queues-proactive-retry.test.ts",
     "src/workers/baileys/__tests__/group-media.test.ts",
     "src/workers/baileys/__tests__/return-to-human-routing.test.ts",
@@ -513,6 +525,7 @@
     "src/lib/__tests__/automation-first-message-channel.test.ts",
     "src/lib/__tests__/automation-send-email-account.test.ts",
     "src/lib/csat/config.test.ts",
+    "src/services/__tests__/automation-product-sent-channel.test.ts",
     "src/services/__tests__/automation-stage-trigger.test.ts",
     "src/services/ai-v2/__tests__/agent-resolver.test.ts",
     "src/services/ai-v2/__tests__/agents-list.test.ts",
@@ -547,6 +560,7 @@
    "leitores": [
     "src/app/api/ai-agents-v2/[id]/calendar/import/route.ts",
     "src/app/api/ai-agents-v2/[id]/validate-key/route.ts",
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/agenda-worker.ts",
     "src/services/ai-v2/agents.ts",
     "src/services/ai-v2/cost-guard.ts",
@@ -586,10 +600,12 @@
     "src/services/__tests__/automation-continue-from-step-result.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
+    "src/services/__tests__/bulk-owner-batched.test.ts",
     "src/services/__tests__/deals-move-board.test.ts",
     "src/services/__tests__/merge-contacts-webchat.test.ts",
     "src/services/__tests__/painel-service-primary-fallback.test.ts",
     "src/services/__tests__/small-table-caches.query-count.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/agents-list.test.ts",
     "src/services/ai-v2/__tests__/calendar-import.test.ts",
@@ -658,7 +674,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/ai-agents-v2/[id]/calendar/import/route.ts, src/app/api/ai-agents-v2/[id]/validate-key/route.ts, src/services/ai-v2/agenda-worker.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/ai-agents-v2/[id]/calendar/import/route.ts, src/app/api/ai-agents-v2/[id]/validate-key/route.ts, src/services/ai-gateway/turn.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -714,6 +730,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/agenda-worker.ts",
     "src/services/ai-v2/agents.ts",
     "src/services/ai-v2/diagnose.ts",
@@ -732,8 +749,11 @@
     "src/app/api/ai-agents-v2/[id]/review/[runId]/route.test.ts",
     "src/app/api/ai-agents-v2/[id]/route.test.ts",
     "src/lib/ai-v2/first-attendance-ownership-config.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-draft-conflict.test.ts",
@@ -764,6 +784,7 @@
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-store.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -810,7 +831,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/agents.ts, src/services/ai-v2/inactivity.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/agents.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -819,6 +840,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/agents.ts",
     "src/services/ai-v2/diagnose.ts",
     "src/services/ai-v2/listen-extract.ts",
@@ -834,6 +856,7 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-config-material.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
@@ -864,11 +887,11 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts, src/services/ai-v2/__tests__/conferencia-config-material.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-gateway/__tests__/silencio.test.ts, src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/agents.ts, src/services/ai-v2/no-source.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/agents.ts, src/services/ai-v2/no-source.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -898,6 +921,7 @@
     "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-context-silent-release.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
+    "src/services/__tests__/automation-continue-from-step-result.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-proactive-kill-switch.test.ts",
     "src/services/__tests__/automation-soltura-ritmo.test.ts",
@@ -905,6 +929,7 @@
     "src/services/__tests__/automation-wait-ends.integration.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
     "src/services/__tests__/manager-notify-proactive-kill-switch.test.ts",
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
@@ -979,6 +1004,7 @@
     "src/services/__tests__/automation-soltura-ritmo.test.ts",
     "src/services/__tests__/automation-wait-ends-with-conversation.test.ts",
     "src/services/__tests__/automation-wait-ends.integration.test.ts",
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
@@ -1040,6 +1066,7 @@
    "testes": [
     "src/lib/meta-webhook/__tests__/stale-paused-wait-inbound.test.ts",
     "src/lib/meta-whatsapp/__tests__/template-chat-content.test.ts",
+    "src/services/__tests__/automation-continue-from-step-result.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-proactive-kill-switch.test.ts",
     "src/services/__tests__/automation-soltura-ritmo.test.ts",
@@ -1047,6 +1074,7 @@
     "src/services/__tests__/automation-wait-ends.integration.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
     "src/services/__tests__/manager-notify-proactive-kill-switch.test.ts",
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
@@ -1244,7 +1272,9 @@
     "src/services/__tests__/automation-template-url-button.test.ts",
     "src/services/__tests__/automation-wait-ends-with-conversation.test.ts",
     "src/services/__tests__/automation-wait-ends.integration.test.ts",
+    "src/services/__tests__/bulk-owner-batched.test.ts",
     "src/services/__tests__/conversation-close-callers-end-waits.test.ts",
+    "src/services/__tests__/deals-list.test.ts",
     "src/services/__tests__/post-close-return.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
@@ -1344,6 +1374,7 @@
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-move-stage-realtime.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
+    "src/services/__tests__/bulk-owner-batched.test.ts",
     "src/services/__tests__/deal-search-bench.test.ts",
     "src/services/__tests__/deals-move-board.test.ts",
     "src/services/__tests__/outbound-interactive-image-header.test.ts",
@@ -1409,6 +1440,7 @@
     "src/lib/__tests__/auth-helpers.test.ts",
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
     "src/lib/authz/__tests__/authz-core.test.ts",
+    "src/lib/authz/__tests__/funnel-visibility-sse-cache.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
@@ -1551,7 +1583,8 @@
     "src/services/ai-v2/diagnose.ts",
     "src/services/ai-v2/engine.ts",
     "src/services/ai-v2/llm.ts",
-    "src/services/ai-v2/reset.ts"
+    "src/services/ai-v2/reset.ts",
+    "src/services/deals.ts"
    ],
    "papeis": [
     "decisao",
@@ -1575,11 +1608,15 @@
     "src/services/__tests__/activity-alerts.test.ts",
     "src/services/__tests__/automation-proactive-kill-switch.test.ts",
     "src/services/__tests__/automation-template-url-button.test.ts",
+    "src/services/__tests__/bulk-owner-batched.test.ts",
+    "src/services/__tests__/deals-list.test.ts",
     "src/services/__tests__/painel-funnel-flows.test.ts",
     "src/services/__tests__/painel-funnel-lost-stage.test.ts",
     "src/services/__tests__/painel-funnel-novos.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
@@ -1670,6 +1707,7 @@
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-move-stage-realtime.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
+    "src/services/__tests__/bulk-owner-batched.test.ts",
     "src/services/__tests__/deal-search-bench.test.ts",
     "src/services/__tests__/deals-move-board.test.ts",
     "src/services/__tests__/product-button-click.test.ts",
@@ -2359,6 +2397,7 @@
    "situacao": "vivo",
    "leitores": [
     "src/lib/ai-v2/message-model-mode.ts",
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/actions-report.ts",
     "src/services/ai-v2/diagnose.ts",
     "src/services/ai-v2/engine.ts",
@@ -2383,6 +2422,7 @@
    ],
    "testes": [
     "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
@@ -2432,11 +2472,11 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/publish/route.test.ts, src/services/ai-v2/__tests__/actions-report.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/publish/route.test.ts, src/services/ai-gateway/__tests__/silencio.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/lib/ai-v2/message-model-mode.ts, src/services/ai-v2/engine.ts, src/services/ai-v2/handoff-options.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/lib/ai-v2/message-model-mode.ts, src/services/ai-gateway/turn.ts, src/services/ai-v2/engine.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -2447,6 +2487,7 @@
    "leitores": [
     "src/app/api/ai-agents-v2/[id]/test-theme/route.ts",
     "src/lib/ai-v2/message-model-mode.ts",
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/actions-report.ts",
     "src/services/ai-v2/agents.ts",
@@ -2525,7 +2566,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/ai-agents-v2/[id]/test-theme/route.ts, src/lib/ai-v2/message-model-mode.ts, src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/ai-agents-v2/[id]/test-theme/route.ts, src/lib/ai-v2/message-model-mode.ts, src/services/ai-gateway/turn.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -2535,6 +2576,7 @@
    "situacao": "vivo",
    "leitores": [
     "src/app/api/ai-agents-v2/[id]/test-theme/route.ts",
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/actions-report.ts",
     "src/services/ai-v2/agents.ts",
@@ -2610,7 +2652,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/ai-agents-v2/[id]/test-theme/route.ts, src/services/ai-v2/action-policy.ts, src/services/ai-v2/agents.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/ai-agents-v2/[id]/test-theme/route.ts, src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -2718,6 +2760,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/diagnose.ts",
     "src/services/ai-v2/feedback.ts",
     "src/services/ai-v2/listen-extract.ts",
@@ -2765,7 +2808,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/no-source.ts, src/services/ai-v2/theme-semantic.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/no-source.ts, src/services/ai-v2/theme-semantic.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -2942,6 +2985,7 @@
    "tipo": "agregado",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/llm.ts",
     "src/services/ai-v2/test-turn.ts"
@@ -2970,7 +3014,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -2979,6 +3023,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/llm.ts"
    ],
@@ -3007,7 +3052,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -3170,6 +3215,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/actions.ts",
     "src/services/ai-v2/llm.ts"
@@ -3195,7 +3241,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts, src/services/ai-v2/actions.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts, src/services/ai-v2/actions.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -3204,6 +3250,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/actions-report.ts",
     "src/services/ai-v2/actions.ts",
@@ -3247,7 +3294,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts, src/services/ai-v2/actions.ts, src/services/ai-v2/agents.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts, src/services/ai-v2/actions.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -3295,6 +3342,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts"
    ],
    "papeis": [
@@ -3317,7 +3365,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -3326,6 +3374,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/actions.ts",
     "src/services/ai-v2/llm.ts",
     "src/services/ai-v2/test-turn.ts"
@@ -3345,7 +3394,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/actions.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/actions.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -4017,6 +4066,7 @@
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
     "src/lib/outbound-guard.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
@@ -4024,6 +4074,7 @@
     "src/services/ai-v2/__tests__/handoff-golden-master.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -4193,6 +4244,7 @@
     "src/lib/webchat/s2s/__tests__/ingress.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/email-rules-proactive-kill-switch.test.ts",
+    "src/services/ai-gateway/__tests__/universal.test.ts",
     "src/services/ai-v2/__tests__/claim-check-budget.test.ts",
     "src/services/ai-v2/__tests__/claim-check.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
@@ -4214,6 +4266,7 @@
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -4270,9 +4323,11 @@
     "src/app/api/email-accounts/[id]/ooo/route.ts",
     "src/app/api/email-rules/[id]/route.ts",
     "src/lib/automation-auditor.ts",
+    "src/lib/automation-change-diff.ts",
     "src/lib/automation-condition.ts",
     "src/lib/automation-workflow.ts",
     "src/lib/webchat/s2s/ingress.ts",
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/actions-report.ts",
     "src/services/ai-v2/agenda.ts",
     "src/services/ai-v2/diagnose.ts",
@@ -4336,6 +4391,7 @@
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/lost-deal-context.test.ts",
@@ -4386,8 +4442,10 @@
     "src/app/api/email-rules/route.ts",
     "src/lib/ai-v2/liveness/scan.ts",
     "src/lib/automation-auditor.ts",
+    "src/lib/automation-change-diff.ts",
     "src/lib/automation-workflow.ts",
     "src/lib/webchat/v2-config.ts",
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/actions-report.ts",
     "src/services/ai-v2/agenda.ts",
     "src/services/ai-v2/diagnose.ts",
@@ -4438,6 +4496,7 @@
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -4521,6 +4580,7 @@
    "leitores": [
     "src/app/api/distribution/leads/department-rules/route.ts",
     "src/app/api/distribution/leads/settings/route.ts",
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/agenda.ts",
     "src/services/ai-v2/dispatch.ts",
     "src/services/ai-v2/engine.ts",
@@ -4554,6 +4614,7 @@
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -4586,7 +4647,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/distribution/leads/department-rules/route.ts, src/app/api/distribution/leads/settings/route.ts, src/services/ai-v2/agenda.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/distribution/leads/department-rules/route.ts, src/app/api/distribution/leads/settings/route.ts, src/services/ai-gateway/turn.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -4639,6 +4700,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/lib/automation-change-diff.ts",
     "src/lib/automation-workflow.ts",
     "src/services/ai-v2/dispatch.ts",
     "src/services/ai-v2/engine.ts",
@@ -4674,7 +4736,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/lib/automation-workflow.ts, src/services/ai-v2/dispatch.ts, src/services/ai-v2/engine.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/lib/automation-change-diff.ts, src/lib/automation-workflow.ts, src/services/ai-v2/dispatch.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -4683,6 +4745,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/lib/automation-change-diff.ts",
     "src/services/ai-v2/engine.ts",
     "src/services/ai-v2/rules.ts",
     "src/lib/ai-v2/config.ts#funcoes-auxiliares"
@@ -4712,7 +4775,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/engine.ts, src/services/ai-v2/rules.ts, src/lib/ai-v2/config.ts#funcoes-auxiliares). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/lib/automation-change-diff.ts, src/services/ai-v2/engine.ts, src/services/ai-v2/rules.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -4834,6 +4897,7 @@
     "src/services/ai-v2/__tests__/grounding-sources.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -4871,6 +4935,7 @@
    "situacao": "vivo",
    "leitores": [
     "src/lib/ai-v2/liveness/scan.ts",
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/actions.ts",
     "src/services/ai-v2/agenda.ts",
     "src/services/ai-v2/audit.ts",
@@ -4909,6 +4974,7 @@
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/closure.test.ts",
@@ -4957,7 +5023,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/lib/ai-v2/liveness/scan.ts, src/services/ai-v2/actions.ts, src/services/ai-v2/agenda.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/lib/ai-v2/liveness/scan.ts, src/services/ai-gateway/turn.ts, src/services/ai-v2/actions.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -4966,6 +5032,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/actions.ts",
     "src/services/ai-v2/diagnose.ts",
     "src/services/ai-v2/engine.ts",
@@ -4988,6 +5055,7 @@
     "src/services/__tests__/conversation-close-callers-end-waits.test.ts",
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/product-message-buttons.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
@@ -5030,7 +5098,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/actions.ts, src/services/ai-v2/engine.ts, src/services/ai-v2/inactivity.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/actions.ts, src/services/ai-v2/engine.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -5123,6 +5191,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/actions.ts"
    ],
    "papeis": [
@@ -5131,11 +5200,14 @@
    "testes": [
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/product-message-buttons.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/harness.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
@@ -5151,7 +5223,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/actions.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/actions.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -5290,6 +5362,7 @@
    "tipo": "agregado",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/actions.ts",
     "src/services/ai-v2/agenda-worker.ts",
     "src/services/ai-v2/closure.ts",
@@ -5321,6 +5394,7 @@
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-resolver.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
@@ -5356,6 +5430,7 @@
     "src/services/ai-v2/__tests__/handoff-sla-store.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-worker.test.ts",
     "src/services/ai-v2/__tests__/handoff.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -5408,7 +5483,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/actions.ts, src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/closure.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/actions.ts, src/services/ai-v2/agenda-worker.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -5417,6 +5492,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/actions.ts",
     "src/services/ai-v2/agenda-worker.ts",
     "src/services/ai-v2/diagnose.ts",
@@ -5489,7 +5565,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/actions.ts, src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/engine.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/actions.ts, src/services/ai-v2/agenda-worker.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -6949,6 +7025,7 @@
     "src/lib/mcp/mcp.integration.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -8654,6 +8731,7 @@
    "tipo": "agregado",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/actions.ts",
     "src/services/ai-v2/llm.ts",
@@ -8684,7 +8762,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts, src/services/ai-v2/actions.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts, src/services/ai-v2/actions.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -8693,6 +8771,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/llm.ts"
    ],
@@ -8721,7 +8800,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -8884,6 +8963,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/actions.ts",
     "src/services/ai-v2/llm.ts"
@@ -8909,7 +8989,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts, src/services/ai-v2/actions.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts, src/services/ai-v2/actions.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -8918,6 +8998,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/actions.ts",
     "src/services/ai-v2/llm.ts",
@@ -8942,7 +9023,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts, src/services/ai-v2/actions.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts, src/services/ai-v2/actions.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -8985,6 +9066,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts"
    ],
    "papeis": [
@@ -9007,7 +9089,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -9016,6 +9098,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/actions.ts",
     "src/services/ai-v2/llm.ts",
     "src/services/ai-v2/test-turn.ts"
@@ -9035,7 +9118,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/actions.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/actions.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -9512,6 +9595,7 @@
     "src/app/api/contacts/[id]/active-automations/route.ts",
     "src/app/api/conversations/[id]/active-automations/route.ts",
     "src/lib/automation-auditor.ts",
+    "src/lib/automation-change-diff.ts",
     "src/lib/automation-copilot-patch.ts",
     "src/lib/automation-layout.ts",
     "src/lib/automation-templates.ts",
@@ -9533,7 +9617,9 @@
    ],
    "testes": [
     "src/app/api/ai-agents-v2/[id]/test/route.test.ts",
+    "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
+    "src/lib/automation-change-diff.test.ts",
     "src/lib/meta-webhook/__tests__/stale-paused-wait-inbound.test.ts",
     "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
@@ -9541,12 +9627,14 @@
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-continue-from-step-result.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
+    "src/services/__tests__/automation-history.integration.test.ts",
     "src/services/__tests__/automation-keep-running-on-agent-reply.test.ts",
     "src/services/__tests__/automation-soltura-ritmo.test.ts",
     "src/services/__tests__/automation-trigger-fastpath.test.ts",
     "src/services/__tests__/automation-wait-ends-with-conversation.test.ts",
     "src/services/__tests__/automation-wait-ends.integration.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
@@ -9569,7 +9657,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/test/route.test.ts, src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/test/route.test.ts, src/app/api/automations/__tests__/history-routes.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -9590,7 +9678,9 @@
    ],
    "testes": [
     "src/app/api/ai-agents-v2/[id]/test/route.test.ts",
+    "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
+    "src/lib/automation-change-diff.test.ts",
     "src/lib/meta-webhook/__tests__/stale-paused-wait-inbound.test.ts",
     "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
@@ -9598,12 +9688,14 @@
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-continue-from-step-result.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
+    "src/services/__tests__/automation-history.integration.test.ts",
     "src/services/__tests__/automation-keep-running-on-agent-reply.test.ts",
     "src/services/__tests__/automation-soltura-ritmo.test.ts",
     "src/services/__tests__/automation-trigger-fastpath.test.ts",
     "src/services/__tests__/automation-wait-ends-with-conversation.test.ts",
     "src/services/__tests__/automation-wait-ends.integration.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
@@ -9628,7 +9720,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/test/route.test.ts, src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/test/route.test.ts, src/app/api/automations/__tests__/history-routes.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -9643,6 +9735,7 @@
    "leitores": [
     "src/app/api/automations/[id]/stats/route.ts",
     "src/app/api/automations/import-kommo/route.ts",
+    "src/lib/automation-change-diff.ts",
     "src/lib/automation-workflow.ts",
     "src/scripts/seed-bot-template-sql.ts",
     "src/services/ai-v2/agenda.ts",
@@ -9667,7 +9760,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/automations/[id]/stats/route.ts, src/app/api/automations/import-kommo/route.ts, src/lib/automation-workflow.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/automations/[id]/stats/route.ts, src/app/api/automations/import-kommo/route.ts, src/lib/automation-change-diff.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -10170,8 +10263,10 @@
    "testes": [
     "src/lib/meta-webhook/__tests__/ai-automation-routing.test.ts",
     "src/lib/webchat/__tests__/inbound.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-list.test.ts",
@@ -10185,6 +10280,7 @@
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/grounding-sources.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -10231,8 +10327,10 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -10245,7 +10343,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -11523,12 +11621,15 @@
    "tipo": "valor",
    "situacao": "parcial",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/llm.ts"
    ],
    "papeis": [
+    "decisao",
     "prompt"
    ],
    "testes": [
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/listen-extract.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts"
    ],
@@ -11967,6 +12068,7 @@
     "src/app/api/presence/join/route.test.ts",
     "src/app/api/public/webchat/__tests__/routes.test.ts",
     "src/app/api/public/webchat/__tests__/tracking-routes.test.ts",
+    "src/jobs/leads/bulk-change-owner.job.test.ts",
     "src/lib/__tests__/new-message-board-scope.test.ts",
     "src/lib/__tests__/new-message-query-budget.test.ts",
     "src/lib/entity-presence.test.ts",
@@ -11994,6 +12096,7 @@
     "src/services/__tests__/activity-comments.test.ts",
     "src/services/__tests__/activity-outbox-closed.test.ts",
     "src/services/__tests__/automation-keep-running-on-agent-reply.test.ts",
+    "src/services/__tests__/bulk-owner-batched.test.ts",
     "src/services/__tests__/channels-webchat-v2.test.ts",
     "src/services/__tests__/conversation-close-callers-end-waits.test.ts",
     "src/services/__tests__/conversation-products-sent-ids.test.ts",
@@ -12201,6 +12304,7 @@
    "tipo": "agregado",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/engine.ts",
     "src/services/ai-v2/llm.ts",
     "src/services/ai-v2/no-source.ts",
@@ -12250,6 +12354,7 @@
     "src/services/__tests__/automation-wait-ends-with-conversation.test.ts",
     "src/services/__tests__/board-column-pages.test.ts",
     "src/services/__tests__/board-single-query.test.ts",
+    "src/services/__tests__/bulk-owner-batched.test.ts",
     "src/services/__tests__/contacts-create-phone.test.ts",
     "src/services/__tests__/conversation-close-ends-waits.test.ts",
     "src/services/__tests__/conversation-transfer-board.test.ts",
@@ -12267,6 +12372,7 @@
     "src/services/__tests__/post-close-return.test.ts",
     "src/services/__tests__/system-presence-ping-throttle.test.ts",
     "src/services/__tests__/tab-counts-cache.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
@@ -12299,7 +12405,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/engine.ts, src/services/ai-v2/no-source.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/engine.ts, src/services/ai-v2/no-source.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -12338,6 +12444,7 @@
     "src/services/__tests__/automation-wait-ends-with-conversation.test.ts",
     "src/services/__tests__/board-column-pages.test.ts",
     "src/services/__tests__/board-single-query.test.ts",
+    "src/services/__tests__/bulk-owner-batched.test.ts",
     "src/services/__tests__/contacts-create-phone.test.ts",
     "src/services/__tests__/conversation-close-ends-waits.test.ts",
     "src/services/__tests__/conversation-transfer-board.test.ts",
@@ -12355,6 +12462,7 @@
     "src/services/__tests__/post-close-return.test.ts",
     "src/services/__tests__/system-presence-ping-throttle.test.ts",
     "src/services/__tests__/tab-counts-cache.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
@@ -12400,6 +12508,7 @@
     "src/app/api/ai-agents-v2/[id]/break-glass/route.test.ts",
     "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/app/api/auth/tenant-lookup/route.test.ts",
+    "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/channels/[id]/webchat-secrets/__tests__/route.test.ts",
     "src/app/api/channels/embedded-signup/route.test.ts",
     "src/app/api/companies/__tests__/route.test.ts",
@@ -12444,6 +12553,7 @@
     "src/app/api/team-chat/rooms/[id]/attachments/route.test.ts",
     "src/app/api/whatsapp-groups/[id]/attachments/__tests__/route.test.ts",
     "src/app/api/whatsapp-groups/[id]/messages/__tests__/route.test.ts",
+    "src/jobs/leads/bulk-change-owner.job.test.ts",
     "src/jobs/leads/bulk-mark-status.job.test.ts",
     "src/jobs/leads/bulk-move-stage.job.test.ts",
     "src/jobs/whatsapp/__tests__/meta-attach-media-id.test.ts",
@@ -12494,6 +12604,7 @@
     "src/services/__tests__/automation-wait-ends.integration.test.ts",
     "src/services/__tests__/automation-webchat-no-whatsapp.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
+    "src/services/__tests__/bulk-owner-batched.test.ts",
     "src/services/__tests__/channels-instagram-manual.test.ts",
     "src/services/__tests__/channels-meta-provision.test.ts",
     "src/services/__tests__/conversation-close-callers-end-waits.test.ts",
@@ -12508,6 +12619,7 @@
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/product-message-buttons.test.ts",
     "src/services/__tests__/scheduled-messages-proactive-kill-switch.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
@@ -12616,6 +12728,7 @@
     "src/app/api/activities/alerts/[activityId]/route.test.ts",
     "src/app/api/ai-agents-v2/[id]/break-glass/route.test.ts",
     "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
+    "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/channels/[id]/webchat-secrets/__tests__/route.test.ts",
     "src/app/api/conversations/[id]/actions/route.assign-events.test.ts",
     "src/app/api/conversations/[id]/attachments/route.test.ts",
@@ -12644,6 +12757,7 @@
     "src/services/__tests__/cross-org.integration.test.ts",
     "src/services/__tests__/email-rules-proactive-kill-switch.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
@@ -12838,6 +12952,7 @@
    "situacao": "vivo",
    "leitores": [
     "src/app/api/activities/route.ts",
+    "src/app/api/automations/[id]/history/route.ts",
     "src/app/api/automations/[id]/logs/route.ts",
     "src/app/api/automations/route.ts",
     "src/app/api/companies/route.ts",
@@ -12865,6 +12980,7 @@
     "src/lib/rate-limit.ts",
     "src/lib/secrets/infisical-provider.ts",
     "src/services/activity-outbox.ts",
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/agenda-worker.ts",
     "src/services/ai-v2/decision-record.ts",
     "src/services/ai-v2/engine.ts",
@@ -12917,6 +13033,7 @@
     "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/__tests__/painel-service-primary-fallback.test.ts",
     "src/services/__tests__/post-close-return.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
@@ -12936,7 +13053,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/activities/route.ts, src/app/api/automations/[id]/logs/route.ts, src/app/api/automations/route.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/activities/route.ts, src/app/api/automations/[id]/history/route.ts, src/app/api/automations/[id]/logs/route.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -12954,6 +13071,7 @@
     "src/lib/meta-whatsapp/ensure-hidden-at.ts",
     "src/services/activity-alert-push-sweeper.ts",
     "src/services/activity-schedule-sweeper.ts",
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/engine.ts",
     "src/services/ai-v2/llm.ts",
     "src/services/ai-v2/replay.ts",
@@ -13038,6 +13156,7 @@
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/scheduled-messages-proactive-kill-switch.test.ts",
     "src/services/__tests__/stale-outbound-sweeper.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
@@ -13597,6 +13716,7 @@
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
     "src/lib/outbound-guard.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
@@ -13604,6 +13724,7 @@
     "src/services/ai-v2/__tests__/handoff-golden-master.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -14830,6 +14951,7 @@
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -14871,6 +14993,7 @@
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -14903,6 +15026,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -14914,7 +15038,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine-params.test.ts, src/services/ai-v2/__tests__/inactivity-opt-out.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine-params.test.ts, src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -14963,6 +15087,7 @@
    "testes": [
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -14993,6 +15118,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
@@ -15003,7 +15129,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/inactivity-opt-out.test.ts, src/services/ai-v2/__tests__/inactivity-rajada.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts, src/services/ai-v2/__tests__/inactivity-opt-out.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -15290,6 +15416,7 @@
    "tipo": "agregado",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/agenda-worker.ts",
     "src/services/ai-v2/agenda.ts",
@@ -15301,6 +15428,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
@@ -15314,11 +15442,11 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-executors.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-executors.test.ts, src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts, src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/agenda.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts, src/services/ai-v2/agenda-worker.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -15335,6 +15463,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts"
    ],
    "1_existencia": {
@@ -15343,7 +15472,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -15363,6 +15492,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts"
    ],
    "1_existencia": {
@@ -15371,7 +15501,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -15391,6 +15521,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts"
    ],
    "1_existencia": {
@@ -15399,7 +15530,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -15419,6 +15550,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts"
    ],
    "1_existencia": {
@@ -15427,7 +15559,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -15474,6 +15606,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts"
    ],
@@ -15483,7 +15616,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -15516,6 +15649,7 @@
     "src/lib/meta-whatsapp/__tests__/clone-message-templates-flows.test.ts",
     "src/lib/meta-whatsapp/__tests__/resolve-flow-for-waba.test.ts",
     "src/services/__tests__/product-button-click.test.ts",
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts"
    ],
@@ -15578,6 +15712,7 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts"
    ],
@@ -15587,7 +15722,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -15677,6 +15812,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/agenda-worker.ts",
     "src/services/ai-v2/closure.ts",
     "src/services/ai-v2/inactivity.ts"
@@ -15698,7 +15834,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/closure.ts, src/services/ai-v2/inactivity.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/agenda-worker.ts, src/services/ai-v2/closure.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -15740,6 +15876,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts"
@@ -15750,7 +15887,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -15771,6 +15908,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts"
@@ -15781,7 +15919,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -15856,6 +15994,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts"
    ],
    "1_existencia": {
@@ -15864,7 +16003,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -15914,6 +16053,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
@@ -15924,7 +16064,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -15946,6 +16086,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
@@ -15956,7 +16097,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -15977,6 +16118,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
@@ -15987,7 +16129,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16009,6 +16151,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
@@ -16019,7 +16162,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16038,6 +16181,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
@@ -16048,7 +16192,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16069,6 +16213,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
@@ -16079,7 +16224,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16099,9 +16244,12 @@
     "decisao"
    ],
    "testes": [
+    "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
+    "src/lib/automation-change-diff.test.ts",
     "src/services/__tests__/automation-context-silent-release.test.ts",
     "src/services/__tests__/automation-wait-ends.integration.test.ts",
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
@@ -16115,7 +16263,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts, src/services/__tests__/automation-context-silent-release.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/automations/__tests__/history-routes.test.ts, src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16135,6 +16283,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/harness.ts"
@@ -16145,7 +16294,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda.test.ts, src/services/ai-v2/__tests__/inactivity.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16165,6 +16314,7 @@
     "decisao"
    ],
    "testes": [
+    "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/lib/meta-webhook/__tests__/stale-paused-wait-inbound.test.ts",
     "src/services/__tests__/automation-ai-interplay.test.ts",
@@ -16175,6 +16325,7 @@
     "src/services/__tests__/automation-wait-ends-with-conversation.test.ts",
     "src/services/__tests__/automation-wait-ends.integration.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
@@ -16200,7 +16351,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts, src/lib/meta-webhook/__tests__/stale-paused-wait-inbound.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/automations/__tests__/history-routes.test.ts, src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16260,6 +16411,7 @@
     "src/lib/meta-whatsapp/__tests__/clone-message-templates-flows.test.ts",
     "src/lib/meta-whatsapp/__tests__/resolve-flow-for-waba.test.ts",
     "src/services/__tests__/product-button-click.test.ts",
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts"
    ],
@@ -16320,6 +16472,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts"
    ],
@@ -16329,7 +16482,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16595,6 +16748,7 @@
    ],
    "testes": [
     "src/app/api/painel/server-timing.test.ts",
+    "src/jobs/leads/bulk-resolve-conversations.job.test.ts",
     "src/lib/ai-agents/__tests__/deferral-direction.test.ts",
     "src/lib/ai-agents/tabulation-classify-policy.test.ts",
     "src/lib/mcp/mcp-conversations.integration.test.ts",
@@ -16610,6 +16764,7 @@
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -16629,7 +16784,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/painel/server-timing.test.ts, src/lib/ai-agents/__tests__/deferral-direction.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/painel/server-timing.test.ts, src/jobs/leads/bulk-resolve-conversations.job.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16651,6 +16806,7 @@
     "src/lib/mcp/mcp-conversations.integration.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -17174,6 +17330,7 @@
    ],
    "testes": [
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
+    "src/services/__tests__/deals-list.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
@@ -17187,7 +17344,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/__tests__/field-mask.test.ts, src/services/__tests__/outbound-messaging-send.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/__tests__/field-mask.test.ts, src/services/__tests__/deals-list.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -17241,6 +17398,7 @@
    "testes": [
     "src/app/api/webhooks/stripe/__tests__/stripe-test-kit.ts",
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
+    "src/services/__tests__/deals-list.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
@@ -18725,6 +18883,7 @@
     "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/product-message-buttons.test.ts",
+    "src/services/ai-gateway/__tests__/universal.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/audit.test.ts",
@@ -18806,7 +18965,6 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
-    "src/app/api/profile/preferences/appearance/route.ts",
     "src/services/ai-v2/engine.ts",
     "src/services/ai-v2/test-turn.ts"
    ],
@@ -18815,6 +18973,7 @@
    ],
    "testes": [
     "src/app/api/me/bootstrap/v2.test.ts",
+    "src/app/api/profile/preferences/appearance/route.test.ts",
     "src/app/api/public/webchat/__tests__/routes.test.ts",
     "src/lib/webchat/__tests__/config.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -18831,7 +18990,8 @@
     "src/services/ai-v2/__tests__/tabulation.test.ts",
     "src/services/ai-v2/__tests__/theme-semantic.test.ts",
     "src/services/ai-v2/__tests__/unit.test.ts",
-    "src/services/me-bootstrap.test.ts"
+    "src/services/me-bootstrap.test.ts",
+    "src/services/user-preferences.appearance.test.ts"
    ],
    "1_existencia": {
     "status": "Sim",
@@ -18839,11 +18999,11 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/me/bootstrap/v2.test.ts, src/app/api/public/webchat/__tests__/routes.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/me/bootstrap/v2.test.ts, src/app/api/profile/preferences/appearance/route.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/profile/preferences/appearance/route.ts, src/services/ai-v2/engine.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/engine.ts, src/services/ai-v2/test-turn.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -19100,6 +19260,7 @@
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-resolver.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
@@ -19135,6 +19296,7 @@
     "src/services/ai-v2/__tests__/handoff-sla-store.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-worker.test.ts",
     "src/services/ai-v2/__tests__/handoff.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -19363,6 +19525,7 @@
    "papeis": [],
    "testes": [
     "src/app/api/conversations/[id]/actions/route.assign-events.test.ts",
+    "src/jobs/leads/bulk-resolve-conversations.job.test.ts",
     "src/lib/__tests__/new-message-query-budget.test.ts",
     "src/lib/ai-v2/liveness/liveness.test.ts",
     "src/lib/mcp/mcp-conversations.integration.test.ts",
@@ -19511,8 +19674,10 @@
     "src/services/__tests__/painel-service-primary-fallback.test.ts",
     "src/services/__tests__/painel-service-sections.test.ts",
     "src/services/__tests__/product-button-click.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-publish.integration.test.ts",
@@ -19629,9 +19794,11 @@
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/product-message-buttons.test.ts",
     "src/services/__tests__/product-messages-buttons.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/closure.test.ts",
@@ -19648,6 +19815,7 @@
     "src/services/ai-v2/__tests__/grounding.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",

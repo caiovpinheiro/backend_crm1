@@ -285,6 +285,71 @@ describe("continueFromStep: retorno { executed, talked, routed }", () => {
     expect(statuses).not.toContain("FAILED");
   });
 
+  it("teto por conversa da trava: passo fica retido no contexto para nova tentativa quando a janela esvazia", async () => {
+    const { prisma } = await import("@/lib/prisma");
+    const create = vi.mocked(prisma.automationContext.create);
+    create.mockClear();
+    vi.mocked(prisma.automationContext.findFirst).mockResolvedValue(null as never);
+    const guardErr = Object.assign(new Error("Retida pela trava de envio: limite de 6 mensagens automáticas por conversa em 1 min."), {
+      code: "OUTBOUND_GUARD_BLOCKED",
+      reason: "conversation_cap",
+      origin: "automation",
+      retryAfterMs: 60_000,
+    });
+    metaClientFromConfig.mockReturnValue({
+      configured: true,
+      sendText: vi.fn(async () => {
+        throw guardErr;
+      }),
+      markAsRead: vi.fn(),
+      sendTypingIndicator: vi.fn(),
+    });
+    const before = Date.now();
+    await run([{ id: "w", type: "send_whatsapp_message", config: { content: "Curso encontrado", ...end } }], "w");
+    expect(logs.map((l) => l.status)).toContain("SKIPPED");
+    expect(logs.map((l) => l.status)).not.toContain("FAILED");
+    const held = create.mock.calls
+      .map((c) => (c[0] as { data: { currentStepId?: string; timeoutAt?: Date | null; variables?: Record<string, unknown> } }).data)
+      .find((d) => d.variables?.__guardCapHoldStepId === "w");
+    expect(held).toBeDefined();
+    expect(held!.currentStepId).toBe("w");
+    expect(held!.variables?.__guardCapHoldTries).toBe(1);
+    const wait = held!.timeoutAt!.getTime() - before;
+    expect(wait).toBeGreaterThanOrEqual(59_000);
+    expect(wait).toBeLessThan(65_000);
+  });
+
+  it("teto por conversa: depois de 5 tentativas no mesmo passo o fluxo encerra como antes", async () => {
+    const { prisma } = await import("@/lib/prisma");
+    const create = vi.mocked(prisma.automationContext.create);
+    create.mockClear();
+    vi.mocked(prisma.automationContext.findFirst).mockResolvedValue({
+      id: "ctx1",
+      status: "RUNNING",
+      currentStepId: "w",
+      timeoutAt: null,
+      variables: { __guardCapHoldTries: 5 },
+    } as never);
+    metaClientFromConfig.mockReturnValue({
+      configured: true,
+      sendText: vi.fn(async () => {
+        throw Object.assign(new Error("Retida pela trava de envio"), {
+          code: "OUTBOUND_GUARD_BLOCKED",
+          reason: "conversation_cap",
+          origin: "automation",
+          retryAfterMs: 60_000,
+        });
+      }),
+      markAsRead: vi.fn(),
+      sendTypingIndicator: vi.fn(),
+    });
+    await run([{ id: "w", type: "send_whatsapp_message", config: { content: "Curso encontrado", ...end } }], "w");
+    const updates = vi.mocked(prisma.automationContext.update).mock.calls.map((c) => JSON.stringify(c[0]));
+    expect(updates.some((u) => u.includes("__guardCapHoldStepId"))).toBe(false);
+    expect(create.mock.calls.some((c) => JSON.stringify(c[0]).includes("__guardCapHoldStepId"))).toBe(false);
+    vi.mocked(prisma.automationContext.findFirst).mockResolvedValue(null as never);
+  });
+
   it("automação inexistente: undefined (legado)", async () => {
     const { prisma } = await import("@/lib/prisma");
     vi.mocked(prisma.automation.findUnique).mockResolvedValue(null as never);

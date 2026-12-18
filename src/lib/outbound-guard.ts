@@ -14,7 +14,9 @@
  * 1. Duplicata: mesma org + destinatário/canal + conteúdo normalizado dentro
  *    de uma janela (padrão 10 min), zerada quando o contato escreve (época). Reserva atômica (Redis SET NX) ANTES de
  *    enviar; se o envio falha de vez, a chave é liberada.
- * 2. Teto por conversa: no máximo N por janela (padrão 6 em 60 s) e, para
+ * 2. Teto por conversa: no máximo N por janela (padrão 6 em 60 s), zerado
+ *    quando o contato escreve (mesma época da duplicata: robô conversando não
+ *    é rajada) e, para
  *    envio proativo (escopo do E0.1), 2 a cada 10 min, só nas origens que repetem lembrete (inatividade, agenda). Janela deslizante,
  *    atômica entre réplicas.
  * 3. Disjuntor por org (`outbound-guard-breaker`): bloqueios demais (duplicata,
@@ -175,6 +177,8 @@ export class OutboundGuardBlockedError extends Error {
     readonly reason: OutboundGuardReason,
     readonly origin: string,
     message: string,
+    /** Teto por conversa: em quanto tempo a janela esvazia (nova tentativa da automação). */
+    readonly retryAfterMs?: number,
   ) {
     super(message);
     this.name = "UnrecoverableError";
@@ -438,8 +442,10 @@ function epochKey(ns: string, recipient: string): string {
 /**
  * Chegou mensagem do CONTATO: a conversa andou, então o que o bot disser a
  * seguir (menu reenviado após opção inválida, "Ok" duas vezes) não é rajada.
- * Incrementa a "época" do destinatário, que entra no hash de duplicata. Não
- * zera teto nem disjuntor. Nunca lança (falha abre).
+ * Incrementa a "época" do destinatário, que entra no hash de duplicata e na
+ * chave do teto por conversa (robô que responde a cada mensagem do contato não
+ * acumula no teto). Não zera o teto proativo nem o disjuntor. Nunca lança
+ * (falha abre).
  */
 export async function noteInboundFromContact(input: {
   organizationId: string | null | undefined;
@@ -685,7 +691,11 @@ export async function reserveOutbound(input: {
           return await block("proactive_cap", { orgId, subject, origin, point: input.point, cfg, proactive: !!proactive });
         }
       }
-      const ok = await guardStoreOp("slide", (s) => s.slide(`cc:${ns}:${subject}`, now, cfg.convWindowSec * 1000, cfg.convMax));
+      // Época na chave: mensagem do contato abre janela nova do teto. Rajada
+      // de verdade (laço, lembrete repetido) não tem o contato no meio.
+      const ok = await guardStoreOp("slide", (s) =>
+        s.slide(`cc:${ns}:${subject}:${epoch}`, now, cfg.convWindowSec * 1000, cfg.convMax),
+      );
       if (!ok) {
         await undo();
         return await block("conversation_cap", { orgId, subject, origin, point: input.point, cfg, proactive: !!proactive });
@@ -759,7 +769,12 @@ async function block(
       log.error({ org: ctx.orgId, err: err instanceof Error ? err.message : String(err) }, "[outbound-guard] disjuntor falhou ao registrar bloqueio");
     }
   }
-  throw new OutboundGuardBlockedError(reason, ctx.origin, blockMessage(reason, ctx.cfg));
+  throw new OutboundGuardBlockedError(
+    reason,
+    ctx.origin,
+    blockMessage(reason, ctx.cfg),
+    reason === "conversation_cap" ? ctx.cfg.convWindowSec * 1000 : undefined,
+  );
 }
 
 /**

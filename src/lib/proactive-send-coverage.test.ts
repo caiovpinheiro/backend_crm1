@@ -62,6 +62,7 @@ const MATRIX: Record<string, Entry> = {
 
 
   // ── Reativas (isentas) ──
+  "src/services/ai-gateway/turn.ts": { klass: "reativa", calls: 2, origem: "A1 resposta do turno pelo gateway (1) e mensagem reserva do mesmo turno (1); só depois de mensagem do cliente" },
   "src/services/ai-v2/engine.ts": { klass: "reativa", calls: 9, origem: "A1 resposta do turno (inclui a confirmação do clique na previsão de espera)" },
   "src/services/ai-v2/reset.ts": { klass: "reativa", calls: 1, origem: "confirmação do comando #reset" },
   "src/services/ai-v2/voice.ts": { klass: "reativa", calls: 1, origem: "A4 nota de voz da resposta" },
