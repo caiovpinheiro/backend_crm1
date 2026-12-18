@@ -67,6 +67,7 @@ import { defaultV2Counters } from "./limits";
 import { voicePromptSection } from "./voice";
 import { actionsGuide, allowedActionTypes, allowedFlowIdsFor, allowedMessageModelIdsFor, queryToolRestriction, repairMessageModelId, schedulingGuideOptions, themeToolRestriction, writableFieldsForGuide } from "./action-policy";
 import { getLogger } from "@/lib/logger";
+import { HISTORY_ORIGIN_NOTE, applyHistoryOrigins, neutralizeOriginMarks, stripHistoryMarks, type HistoryOrigin } from "./history-origin";
 import { askedQuestionsSection, bubblesPromptLine, memoryPromptSection, profileAllowsOpinion, profilePromptSection } from "./conversation-profile";
 
 const log = getLogger("ai-v2.llm");
@@ -1702,7 +1703,7 @@ export async function callV2LLM(args: {
   themeId?: string;
   themeInstructions?: string;
   collectedVariables?: Record<string, unknown>;
-  previousMessages?: Array<{ role: "user" | "assistant"; content: string }>;
+  previousMessages?: Array<{ role: "user" | "assistant"; content: string; origin?: HistoryOrigin }>;
   /** O cliente pediu uma pessoa e fez uma pergunta na mesma mensagem. */
   humanRequestWithQuestion?: boolean;
   /** Resumo do atendimento anterior do contato (ou corrente desta conversa). */
@@ -1790,8 +1791,12 @@ export async function callV2LLM(args: {
   // ("[CPF 1]"); senha e cartão são removidos. O valor real só volta onde
   // precisa (ferramenta, variável coletada, ação).
   const vault = new SensitiveVault();
-  const userMessage = vault.tokenize(args.userMessage);
-  const previousMessages = (args.previousMessages ?? []).map((m) => ({ ...m, content: vault.tokenize(m.content) }));
+  // A marca de origem ("[equipe]", "[sistema]") só vale em mensagem enviada: no texto do cliente, é neutralizada.
+  const userMessage = neutralizeOriginMarks(vault.tokenize(args.userMessage));
+  const previousMessages = (args.previousMessages ?? []).map((m) => {
+    const content = vault.tokenize(m.content);
+    return { ...m, content: m.role === "user" ? neutralizeOriginMarks(content) : content };
+  });
   if (vault.kinds.size > 0) {
     traceStep("dados sensíveis", `Mascarado antes do modelo: ${[...vault.kinds].join(", ")}`);
   }
@@ -2016,7 +2021,8 @@ export async function callV2LLM(args: {
       : []),
   ].join("\n");
 
-  const system = buildV2SystemPrompt(
+  const history = applyHistoryOrigins(previousMessages);
+  const systemBase = buildV2SystemPrompt(
     args.config,
     args.context,
     args.stage,
@@ -2041,9 +2047,10 @@ export async function callV2LLM(args: {
     askedQuestionsSection(args.config, args.previousMessages),
     catalogSection,
   );
+  const system = history.marked ? `${systemBase}\n\n${HISTORY_ORIGIN_NOTE}` : systemBase;
 
   const messages: Array<{ role: "user" | "assistant"; content: string }> = [
-    ...previousMessages,
+    ...history.messages,
     { role: "user", content: userMessage },
   ];
 
@@ -2258,7 +2265,8 @@ export async function callV2LLM(args: {
     }
 
     // Aplica renderizador de mensagens em todas as respostas.
-    output.reply = breakInlineSteps(renderMessage(output.reply, renderVars) ?? output.reply);
+    output.reply = stripHistoryMarks(breakInlineSteps(renderMessage(output.reply, renderVars) ?? output.reply));
+    if (typeof output.speech === "string") output.speech = stripHistoryMarks(output.speech) || undefined;
 
     return {
       output,
@@ -3182,6 +3190,10 @@ export async function callV2LLM(args: {
         r.output.actions = vault.restoreDeep(r.output.actions);
         r.output.reply = vault.display(r.output.reply);
       }
+      // As reescritas (repetição, eco, refazer, conferência) chamam o modelo de novo
+      // com o histórico marcado e trocam a resposta sem passar pela limpeza de attempt().
+      if (typeof r.output.reply === "string") r.output.reply = stripHistoryMarks(r.output.reply);
+      if (typeof r.output.speech === "string") r.output.speech = stripHistoryMarks(r.output.speech) || undefined;
       return {
         ...r,
         toolCalls: [...prefetchCalls, ...(r.toolCalls ?? [])],

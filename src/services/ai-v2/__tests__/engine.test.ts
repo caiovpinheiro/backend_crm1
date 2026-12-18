@@ -1786,7 +1786,7 @@ describe("processV2Turn — correções do motor", () => {
     mocks.messageFindMany.mockResolvedValue([
       { direction: "in", authorType: "contact", content: "oi?" },
       { direction: "in", authorType: "contact", content: "minha empresa está pedindo um comprovante" },
-      { direction: "out", authorType: "bot", content: "Como posso ajudar?" },
+      { direction: "out", authorType: "bot", aiAgentUserId: "agent-user", content: "Como posso ajudar?" },
     ]);
 
     await run("oi?");
@@ -1794,6 +1794,34 @@ describe("processV2Turn — correções do motor", () => {
     expect(mocks.callLLM.mock.calls[0][0].previousMessages).toEqual([
       { role: "assistant", content: "Como posso ajudar?" },
       { role: "user", content: "minha empresa está pedindo um comprovante" },
+    ]);
+  });
+
+  it("origem no histórico: o select pede aiAgentUserId e as quatro origens saem certas", async () => {
+    const config = baseConfig();
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    mocks.callLLM.mockResolvedValue(llmOut());
+    const all = [
+      { direction: "in", authorType: "contact", content: "quanto fica?" },
+      { direction: "out", authorType: "bot", aiAgentUserId: "agent-user", content: "Fica 120." },
+      { direction: "out", authorType: "human", aiAgentUserId: null, content: "Fecho por 100." },
+      { direction: "out", authorType: "bot", aiAgentUserId: null, messageType: "template", templateConfigId: null, senderName: "Campanha: x", content: "Aviso." },
+      { direction: "in", authorType: "contact", content: "fecha?" },
+    ];
+    // Como o Prisma: devolve só os campos do select.
+    mocks.messageFindMany.mockImplementation(async (args: { select: Record<string, boolean> }) =>
+      [...all].reverse().map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => args.select[k]))),
+    );
+
+    await run("fecha?");
+
+    const select = mocks.messageFindMany.mock.calls[0][0].select;
+    expect(select.aiAgentUserId).toBe(true);
+    expect(mocks.callLLM.mock.calls[0][0].previousMessages).toEqual([
+      { role: "user", content: "quanto fica?" },
+      { role: "assistant", content: "Fica 120." },
+      { role: "assistant", content: "Fecho por 100.", origin: "team" },
+      { role: "assistant", content: "Aviso.", origin: "system" },
     ]);
   });
 
@@ -1805,9 +1833,9 @@ describe("processV2Turn — correções do motor", () => {
     mocks.callLLM.mockResolvedValue(llmOut());
     // findMany vem do mais novo para o mais antigo.
     mocks.messageFindMany.mockResolvedValue([
-      { direction: "out", authorType: "bot", content: "Anotado ✍️" },
+      { direction: "out", authorType: "bot", aiAgentUserId: "agent-user", content: "Anotado ✍️" },
       { direction: "in", authorType: "contact", content: "#corrigir deve enaltecer o desconto por mês" },
-      { direction: "out", authorType: "bot", content: "Fica R$ 197,28 por mês." },
+      { direction: "out", authorType: "bot", aiAgentUserId: "agent-user", content: "Fica R$ 197,28 por mês." },
       { direction: "in", authorType: "contact", content: "quanto fica?" },
     ]);
 
@@ -1990,7 +2018,7 @@ describe("processV2Turn — correções do motor", () => {
     mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
     mocks.messageFindMany.mockResolvedValue([
       { direction: "in", authorType: "contact", content: "?" },
-      { direction: "out", authorType: "bot", content: "Entendi. Qual documento você precisa enviar?" },
+      { direction: "out", authorType: "bot", aiAgentUserId: "agent-user", content: "Entendi. Qual documento você precisa enviar?" },
       { direction: "in", authorType: "contact", content: "preciso enviar documentos" },
     ]);
     mocks.callLLM.mockResolvedValue(llmOut({ reply: "Vou transferir.", handoff: true }));
@@ -2307,7 +2335,7 @@ describe("processV2Turn — correções do motor", () => {
     mocks.messageFindMany.mockResolvedValue([
       { direction: "in", authorType: "contact", content: "de ajuda" },
       { direction: "in", authorType: "contact", content: "preciso" },
-      { direction: "out", authorType: "bot", content: "Como posso ajudar?" },
+      { direction: "out", authorType: "bot", aiAgentUserId: "agent-user", content: "Como posso ajudar?" },
       { direction: "in", authorType: "contact", content: "Oi" },
     ]);
 
@@ -3348,7 +3376,7 @@ describe("processV2Turn — correções do motor", () => {
     mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
     mocks.messageFindMany.mockResolvedValue([
       { direction: "in", authorType: "contact", content: "Não consigo fazer agora." },
-      { direction: "out", authorType: "bot", content: "Sem problema! Que horas fica bom pra você fazer a prova?" },
+      { direction: "out", authorType: "bot", aiAgentUserId: "agent-user", content: "Sem problema! Que horas fica bom pra você fazer a prova?" },
     ].reverse());
     mocks.callLLM.mockResolvedValue(llmOut({ reply: "Entendi, sua rotina tá corrida mesmo. Que horas fica bom pra você fazer a prova?" }));
     await run("Minha rotina tá bem corrida essa semana.");
