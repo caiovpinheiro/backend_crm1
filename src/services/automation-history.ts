@@ -37,6 +37,8 @@ export type AutomationAuditOptions = {
   source?: string;
   /** Criação por importação de arquivo. */
   imported?: boolean;
+  /** Versão criada por esta mudança (ver `automation-versions.ts`). */
+  versionNumber?: number | null;
 };
 
 function summaryOf(row: AutomationRow) {
@@ -90,6 +92,7 @@ export async function recordAutomationChange(
       metadata: {
         source: opts.source ?? "app",
         ...(changes.length > 0 ? { changes } : {}),
+        ...(opts.versionNumber ? { versionNumber: opts.versionNumber } : {}),
         // Sem `actor.ref`: em token de API ele deriva do próprio token.
         actorType: actor?.type ?? (getRequestContext()?.userId ? "HUMAN" : "SYSTEM"),
         ...(actor?.label ? { actorLabel: actor.label } : {}),
@@ -116,6 +119,8 @@ export type AutomationHistoryItem = {
   summary: string;
   changes: { kind: string; text: string }[];
   source: string;
+  /** Versão criada por esta mudança; `null` se não criou (ligar, desligar, excluir). */
+  versionNumber: number | null;
 };
 
 function asObject(v: unknown): Record<string, unknown> {
@@ -266,6 +271,7 @@ export async function listAutomationHistory(
       summary: summarize(action, texts, r.before, r.after),
       changes: changes.map((c, i) => ({ kind: c.kind, text: texts[i] })),
       source: str(meta.source) || "app",
+      versionNumber: typeof meta.versionNumber === "number" ? meta.versionNumber : null,
     };
   });
 

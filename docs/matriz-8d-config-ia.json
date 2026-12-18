@@ -9610,6 +9610,7 @@
     "src/services/ai/automation-precedence.ts",
     "src/services/automation-context.ts",
     "src/services/automation-executor.ts",
+    "src/services/automation-versions.ts",
     "src/services/automations.ts",
     "src/services/inscricao-regua-unica.ts",
     "src/services/inscricao-regua.ts"
@@ -12957,6 +12958,7 @@
     "src/app/api/activities/route.ts",
     "src/app/api/automations/[id]/history/route.ts",
     "src/app/api/automations/[id]/logs/route.ts",
+    "src/app/api/automations/[id]/versions/route.ts",
     "src/app/api/automations/route.ts",
     "src/app/api/companies/route.ts",
     "src/app/api/contacts/route.ts",
