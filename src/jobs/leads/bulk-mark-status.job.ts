@@ -5,9 +5,12 @@ import { prisma } from "@/lib/prisma";
 import { fireTrigger, notifyDealStageChanged } from "@/services/automation-triggers";
 import {
   createDealEventsMany,
+  invalidateBoardsForPipelines,
   markDealLost,
+  markDealsTerminalBatch,
   markDealWon,
   type DealEventInput,
+  type DealsTerminalBatchResult,
 } from "@/services/deals";
 import type { BulkMarkStatusPayload } from "@/lib/queue";
 
@@ -24,20 +27,29 @@ import {
 
 const log = getLogger("jobs.leads.bulk-mark-status");
 
-const CHUNK_SIZE = 50;
+export const BULK_MARK_STATUS_CHUNK_SIZE = 50;
+/** Mesmo ritmo do `bulk-change-owner`: rede de segurança entre blocos. */
+export const BULK_MARK_STATUS_CHUNK_PAUSE_MS = 1_000;
 const SIDE_EFFECT_CONCURRENCY = 3;
 
 /**
  * Handler do job `bulk-mark-status` (ações `mark_won` / `mark_lost` do
  * board) da fila `leads-bulk`.
  *
- * Antes rodava síncrono na rota `POST /api/deals/bulk`, um
- * `markDealWon`/`markDealLost` por deal em série dentro da requisição.
+ * Por bloco de 50 negócios, com número fixo de comandos (antes era uma
+ * transação de `markDealWon`/`markDealLost` por negócio):
+ *   1. lê o status e a etapa atuais dos negócios do bloco;
+ *   2. `markDealsTerminalBatch`: status, data, motivo, etapa final e posição
+ *      num UPDATE, com as regras de `markDealWon`/`markDealLost`;
+ *   3. board invalidado uma vez com os funis do bloco;
+ *   4. histórico em lote (`createDealEventsMany`);
+ *   5. estoque/cotas/pós-venda de quem usa, e os gatilhos, com no máximo 3
+ *      em voo, aguardados.
  *
- * Por deal continua sendo `markDealWon`/`markDealLost`: movem para o
- * estágio terminal do funil do deal e disparam fulfillment. Idempotente:
- * deal que já está no status alvo conta como sucesso, sem evento nem
- * gatilho. O motivo da perda já foi validado na rota antes de enfileirar.
+ * Se a transação do bloco falhar, o bloco é refeito negócio a negócio com
+ * `markDealWon`/`markDealLost` (sucesso parcial preservado, erro por
+ * negócio). Idempotente: deal que já está no status alvo conta como sucesso,
+ * sem evento nem gatilho.
  */
 export async function processBulkMarkStatus(
   payload: BulkMarkStatusPayload,
@@ -61,16 +73,23 @@ export async function processBulkMarkStatus(
 
   await markOperationStarted(operationId, organizationId);
 
-  for (let i = 0; i < dealIds.length; i += CHUNK_SIZE) {
+  for (let i = 0; i < dealIds.length; i += BULK_MARK_STATUS_CHUNK_SIZE) {
+    if (i > 0) await sleep(BULK_MARK_STATUS_CHUNK_PAUSE_MS);
     if (await isOperationCancelled(operationId, organizationId)) {
       ctx.info("Operação cancelada — interrompendo chunks restantes");
       return;
     }
-    const chunkIds = dealIds.slice(i, i + CHUNK_SIZE);
+    const chunkIds = dealIds.slice(i, i + BULK_MARK_STATUS_CHUNK_SIZE);
     const chunkErrors: BulkOperationErrorEntry[] = [];
     let chunkSucceeded = 0;
     const events: DealEventInput[] = [];
     const triggers: (() => Promise<unknown>)[] = [];
+    const errorFor = (itemId: string, message: string): BulkOperationErrorEntry => ({
+      itemId,
+      message,
+      attempt: job.attemptsMade + 1,
+      at: new Date().toISOString(),
+    });
 
     const deals = await prisma.deal.findMany({
       where: { id: { in: chunkIds } },
@@ -79,24 +98,41 @@ export async function processBulkMarkStatus(
     const found = new Set(deals.map((d) => d.id));
     for (const dealId of chunkIds) {
       if (found.has(dealId)) continue;
-      chunkErrors.push({
-        itemId: dealId,
-        message: "Deal não encontrado ou não pertence à organização",
-        attempt: job.attemptsMade + 1,
-        at: new Date().toISOString(),
-      });
+      chunkErrors.push(errorFor(dealId, "Deal não encontrado ou não pertence à organização"));
     }
 
-    for (const deal of deals) {
-      if (deal.status === status) {
-        chunkSucceeded++;
-        continue;
-      }
+    const changing = deals.filter((d) => d.status !== status);
+    chunkSucceeded += deals.length - changing.length;
+
+    let batch: DealsTerminalBatchResult | null = null;
+    if (changing.length > 0) {
       try {
-        const updated =
-          status === "WON"
+        batch = await markDealsTerminalBatch(
+          changing.map((d) => d.id),
+          status,
+          lostReason ?? null,
+        );
+      } catch (err) {
+        ctx.warn(
+          { err: truncateErrorMessage(err), chunkStart: i },
+          "Transação do bloco falhou — refazendo negócio a negócio",
+        );
+      }
+    }
+    const stageAfter = new Map(batch?.updated.map((u) => [u.dealId, u.stageId]));
+    const rejected = new Map(batch?.rejected.map((r) => [r.dealId, r.error]));
+
+    for (const deal of changing) {
+      try {
+        const refused = rejected.get(deal.id);
+        if (refused) throw refused;
+        // Fora do lote: a transação falhou, ou o negócio sumiu/mudou de etapa no meio.
+        const toStageId =
+          stageAfter.get(deal.id) ??
+          (status === "WON"
             ? await markDealWon(deal.id)
-            : await markDealLost(deal.id, lostReason ?? null);
+            : await markDealLost(deal.id, lostReason ?? null)
+          ).stageId;
         events.push({
           dealId: deal.id,
           userId: initiatedByUserId,
@@ -124,23 +160,19 @@ export async function processBulkMarkStatus(
         // Ganho/Perdido move para o estágio terminal — dispara também
         // "mudança de fase" pra automações "quando entra na fase X".
         triggers.push(() =>
-          notifyDealStageChanged(deal.id, deal.stageId, updated.stageId).catch(() => {}),
+          notifyDealStageChanged(deal.id, deal.stageId, toStageId).catch(() => {}),
         );
         chunkSucceeded++;
       } catch (err) {
-        chunkErrors.push({
-          itemId: deal.id,
-          message: truncateErrorMessage(err),
-          attempt: job.attemptsMade + 1,
-          at: new Date().toISOString(),
-        });
+        chunkErrors.push(errorFor(deal.id, truncateErrorMessage(err)));
       }
     }
 
+    if (batch) await invalidateBoardsForPipelines(batch.pipelineIds);
     await createDealEventsMany(events).catch((err: unknown) => {
       ctx.warn({ err: truncateErrorMessage(err) }, "createDealEventsMany falhou (best-effort)");
     });
-    await runWithConcurrency(triggers, SIDE_EFFECT_CONCURRENCY);
+    await runWithConcurrency([...(batch?.effects ?? []), ...triggers], SIDE_EFFECT_CONCURRENCY);
 
     await incrementOperationProgress(
       operationId,
@@ -156,4 +188,8 @@ export async function processBulkMarkStatus(
 
   await markOperationFinished(operationId, organizationId);
   ctx.info("bulk-mark-status finalizado");
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }

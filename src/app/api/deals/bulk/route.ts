@@ -257,6 +257,15 @@ export async function POST(request: Request) {
       const denied = await requirePermissionForUser(userLike, actionPermission[action]);
       if (denied) return denied;
 
+      // `move_stage` corta no teto e devolve `capped`; as outras ações recusam,
+      // antes de qualquer consulta por esses ids.
+      if (action !== "move_stage" && dealIds.length > MAX_BULK_IDS) {
+        return NextResponse.json(
+          { message: `Máximo de ${MAX_BULK_IDS} negócios por operação. Selecione menos e tente de novo.` },
+          { status: 400 },
+        );
+      }
+
       if (dealIds.length > 0 && userLike.organizationId) {
         const authz = await loadAuthzContext({
           userId: userLike.id,

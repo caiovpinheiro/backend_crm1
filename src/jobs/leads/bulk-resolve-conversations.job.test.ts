@@ -98,6 +98,8 @@ describe("processBulkResolveConversations", () => {
       keepAgent: false,
       keepDepartment: true,
       skipAutomations: true,
+      // Histórico e gatilhos terminam antes da pausa entre blocos.
+      awaitSideEffects: true,
       tabulation: {
         tabulationId: "t1",
         departmentId: "d1",

@@ -18,8 +18,9 @@ const log = getLogger("jobs.leads.bulk-resolve-conversations");
 /** Conversas por bloco (mesmo bloco interno do `resolveConversationsInline`). */
 export const BULK_RESOLVE_CHUNK_SIZE = 50;
 /**
- * Pausa entre blocos. Logs, gatilho e 2 eventos SSE por conversa saem sem
- * `await`; sem pausa um lote de 2.000 dispara ~10 mil consultas de uma vez.
+ * Pausa entre blocos. O bloco grava com número fixo de comandos e espera os
+ * próprios gatilhos; a pausa é a rede de segurança para não emendar blocos
+ * num banco já carregado.
  */
 export const BULK_RESOLVE_CHUNK_PAUSE_MS = 1_000;
 
@@ -98,6 +99,7 @@ export async function processBulkResolveConversations(
       keepDepartment,
       tabulation,
       skipAutomations,
+      awaitSideEffects: true,
     });
     const alreadyResolved = Math.max(0, chunkIds.length - updated - missing);
     updatedTotal += updated;
