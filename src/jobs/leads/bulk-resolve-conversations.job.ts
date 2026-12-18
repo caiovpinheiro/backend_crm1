@@ -5,6 +5,7 @@ import { invalidateInboxTabCounts } from "@/lib/cache/keys";
 import type { BulkResolveConversationsPayload } from "@/lib/queue";
 import { resolveConversationsInline } from "@/services/conversations";
 
+import { createEffectQueue } from "./_concurrency";
 import {
   isOperationCancelled,
   markOperationFailed,
@@ -18,10 +19,12 @@ const log = getLogger("jobs.leads.bulk-resolve-conversations");
 /** Conversas por bloco (mesmo bloco interno do `resolveConversationsInline`). */
 export const BULK_RESOLVE_CHUNK_SIZE = 50;
 /**
- * Pausa entre blocos. Logs, gatilho e 2 eventos SSE por conversa saem sem
- * `await`; sem pausa um lote de 2.000 dispara ~10 mil consultas de uma vez.
+ * Pausa entre blocos: rede de segurança para não emendar blocos num banco já
+ * carregado. O bloco em si grava com número fixo de comandos.
  */
 export const BULK_RESOLVE_CHUNK_PAUSE_MS = 1_000;
+/** Gatilhos de encerramento em voo, somando todos os blocos do job. */
+const TRIGGER_CONCURRENCY = 3;
 
 /**
  * Handler do job `bulk-resolve-conversations` da fila `leads-bulk`.
@@ -30,6 +33,11 @@ export const BULK_RESOLVE_CHUNK_PAUSE_MS = 1_000;
  * e tabulação. O close em si é o mesmo `resolveConversationsInline` da API
  * (updateMany + eventos) — um só caminho de persistência. Anda em blocos,
  * com pausa entre eles e progresso gravado a cada bloco.
+ *
+ * Os gatilhos vão para uma fila do job: automação lenta não segura o
+ * encerramento dos blocos seguintes. O job só espera essa fila no fim,
+ * depois de concluir ou de ver o cancelamento. Num erro de bloco ele não
+ * espera: a nova tentativa encerra o resto enquanto a fila termina.
  */
 export async function processBulkResolveConversations(
   payload: BulkResolveConversationsPayload,
@@ -79,6 +87,7 @@ export async function processBulkResolveConversations(
         }
       : null;
 
+  const triggerQueue = createEffectQueue(TRIGGER_CONCURRENCY);
   let updatedTotal = 0;
   let missingTotal = 0;
   let alreadyResolvedTotal = 0;
@@ -89,6 +98,7 @@ export async function processBulkResolveConversations(
     if (await isOperationCancelled(operationId, organizationId)) {
       ctx.info("Operação cancelada — interrompendo blocos restantes");
       await invalidateInboxTabCounts(organizationId);
+      await triggerQueue.idle();
       return;
     }
     const chunkIds = conversationIds.slice(i, i + BULK_RESOLVE_CHUNK_SIZE);
@@ -98,6 +108,7 @@ export async function processBulkResolveConversations(
       keepDepartment,
       tabulation,
       skipAutomations,
+      triggerQueue,
     });
     const alreadyResolved = Math.max(0, chunkIds.length - updated - missing);
     updatedTotal += updated;
@@ -120,4 +131,5 @@ export async function processBulkResolveConversations(
     },
     "bulk-resolve-conversations finalizado",
   );
+  await triggerQueue.idle();
 }

@@ -27,6 +27,7 @@ vi.mock("./_update-progress", () => ({
   markOperationStarted: mocks.markOperationStarted,
 }));
 
+import type { EffectQueue } from "./_concurrency";
 import {
   BULK_RESOLVE_CHUNK_PAUSE_MS,
   BULK_RESOLVE_CHUNK_SIZE,
@@ -106,6 +107,10 @@ describe("processBulkResolveConversations", () => {
         ancestorIds: [],
       },
     });
+    // Uma fila de gatilhos só, do job inteiro.
+    const queues = mocks.resolveConversationsInline.mock.calls.map(([arg]) => arg.triggerQueue);
+    expect(queues[0]).toBeDefined();
+    expect(new Set(queues).size).toBe(1);
     // Já encerrada conta como sucesso; inexistente como falha.
     expect(mocks.incrementOperationProgress.mock.calls.map((c) => c[2])).toEqual([
       { processed: BULK_RESOLVE_CHUNK_SIZE, succeeded: BULK_RESOLVE_CHUNK_SIZE - 1, failed: 1 },
@@ -128,6 +133,53 @@ describe("processBulkResolveConversations", () => {
     expect(mocks.resolveConversationsInline).toHaveBeenCalledTimes(1);
     expect(mocks.incrementOperationProgress).toHaveBeenCalledTimes(1);
     expect(mocks.markOperationFinished).not.toHaveBeenCalled();
+  });
+
+  describe("gatilhos lentos", () => {
+    let inFlight = 0;
+    let peak = 0;
+    let fired = 0;
+    const SLOW = 30_000;
+    beforeEach(() => {
+      inFlight = peak = fired = 0;
+      mocks.resolveConversationsInline.mockImplementation(
+        async ({ ids: chunk, triggerQueue }: { ids: string[]; triggerQueue: EffectQueue }) => {
+          triggerQueue.push(
+            chunk.map(() => async () => {
+              peak = Math.max(peak, ++inFlight);
+              await new Promise((r) => setTimeout(r, SLOW));
+              inFlight--;
+              fired++;
+            }),
+          );
+          return { updated: chunk.length, missing: 0 };
+        },
+      );
+    });
+
+    it("não seguram os blocos seguintes; o job conclui a operação e só então espera a fila", async () => {
+      const total = BULK_RESOLVE_CHUNK_SIZE * 3;
+      let ended = false;
+      const done = run(ids(total)).then(() => (ended = true));
+
+      await vi.advanceTimersByTimeAsync(BULK_RESOLVE_CHUNK_PAUSE_MS * 2);
+      expect(mocks.resolveConversationsInline).toHaveBeenCalledTimes(3);
+      expect(mocks.markOperationFinished).toHaveBeenCalledTimes(1);
+      expect(fired).toBe(0);
+      expect(ended).toBe(false);
+
+      await vi.runAllTimersAsync();
+      await done;
+      expect(fired).toBe(total);
+      expect(peak).toBe(3);
+    });
+
+    it("cancelada: para de encerrar e ainda espera os gatilhos do que já encerrou", async () => {
+      mocks.isOperationCancelled.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      await Promise.all([run(ids(BULK_RESOLVE_CHUNK_SIZE * 3)), vi.runAllTimersAsync()]);
+      expect(mocks.resolveConversationsInline).toHaveBeenCalledTimes(1);
+      expect(fired).toBe(BULK_RESOLVE_CHUNK_SIZE);
+    });
   });
 
   it("lista vazia marca falha sem encerrar", async () => {
