@@ -11,7 +11,9 @@ import {
 } from "@/lib/human-actor-name";
 import {
   createConversationEvent,
+  createConversationEventsMany,
   type ConversationEventAction,
+  type ConversationEventInput,
 } from "@/services/conversation-events";
 
 type MirrorInput = {
@@ -302,6 +304,50 @@ const CHAT_MIRROR_TYPES = new Set([
   "AI_AGENT_HANDOFF",
 ]);
 
+function isLifecycleType(type: string): boolean {
+  return (
+    type === "CONVERSATION_CREATED" ||
+    type === "CONVERSATION_CLOSED" ||
+    type === "CONVERSATION_REOPENED" ||
+    type === "CONVERSATION_STATUS_CHANGED"
+  );
+}
+
+/** Evento do chat já mapeado, com o dedupe de sempre. */
+function chatEventArgs(
+  input: MirrorInput,
+  conversationId: string,
+  mapped: { action: ConversationEventAction; text: string; actor: string },
+): ConversationEventInput {
+  const dedupeStartsWith =
+    mapped.action === "distribuicao"
+      ? [
+          "Conversa distribuída",
+          "Conversa enfileirada",
+          "Enfileirada em",
+          "Enfileirada —",
+          "Aguardando consultor",
+        ]
+      : mapped.action === "ia"
+        ? ["Agente IA sugeriu", "Agente IA transferiu", mapped.text.slice(0, 40)]
+        : mapped.action === "entrada" && /aberta/.test(mapped.text)
+          ? [mapped.text, "Conversa aberta", "Status alterado para Em atendimento"]
+          : mapped.action === "saida" && /encerrada/.test(mapped.text)
+            ? [mapped.text, "Conversa encerrada", "Status alterado para Encerrada"]
+            : [mapped.text.slice(0, 40)];
+
+  return {
+    conversationId,
+    action: mapped.action,
+    text: mapped.text,
+    actor: mapped.actor,
+    actorUserId: isHumanActor(input) ? input.actorUserId ?? null : null,
+    authorType: mapped.actor === "Agente IA" ? "bot" : "system",
+    dedupeStartsWith,
+    dedupeWindowMs: mapped.action === "distribuicao" ? 120_000 : 20_000,
+  };
+}
+
 /** Espelha no chat. Não lança. Await para o evento existir antes da resposta. */
 export async function mirrorConversationChatEvent(
   input: MirrorInput,
@@ -313,12 +359,7 @@ export async function mirrorConversationChatEvent(
   try {
     const actor = await resolveChatEventActor(input);
     let conversationNumber: number | null = null;
-    if (
-      input.type === "CONVERSATION_CREATED" ||
-      input.type === "CONVERSATION_CLOSED" ||
-      input.type === "CONVERSATION_REOPENED" ||
-      input.type === "CONVERSATION_STATUS_CHANGED"
-    ) {
+    if (isLifecycleType(input.type)) {
       const conv = await prisma.conversation
         .findUnique({
           where: { id: conversationId },
@@ -330,33 +371,59 @@ export async function mirrorConversationChatEvent(
     const mapped = mapChatEvent(input, actor, conversationNumber);
     if (!mapped) return;
 
-    const dedupeStartsWith =
-      mapped.action === "distribuicao"
-        ? [
-            "Conversa distribuída",
-            "Conversa enfileirada",
-            "Enfileirada em",
-            "Enfileirada —",
-            "Aguardando consultor",
-          ]
-        : mapped.action === "ia"
-          ? ["Agente IA sugeriu", "Agente IA transferiu", mapped.text.slice(0, 40)]
-          : mapped.action === "entrada" && /aberta/.test(mapped.text)
-            ? [mapped.text, "Conversa aberta", "Status alterado para Em atendimento"]
-            : mapped.action === "saida" && /encerrada/.test(mapped.text)
-              ? [mapped.text, "Conversa encerrada", "Status alterado para Encerrada"]
-              : [mapped.text.slice(0, 40)];
+    await createConversationEvent(chatEventArgs(input, conversationId, mapped));
+  } catch {
+    /* espelho não pode derrubar o log principal */
+  }
+}
 
-    await createConversationEvent({
-      conversationId,
-      action: mapped.action,
-      text: mapped.text,
-      actor: mapped.actor,
-      actorUserId: isHumanActor(input) ? input.actorUserId ?? null : null,
-      authorType: mapped.actor === "Agente IA" ? "bot" : "system",
-      dedupeStartsWith,
-      dedupeWindowMs: mapped.action === "distribuicao" ? 120_000 : 20_000,
-    });
+/**
+ * Versão em lote de `mirrorConversationChatEvent` (mesmo texto, ator e
+ * dedupe por evento). O ator é resolvido uma vez por combinação de
+ * tipo/rótulo/usuário e o número da conversa sai de um `findMany`; a
+ * gravação vai para `createConversationEventsMany`. Não lança.
+ */
+export async function mirrorConversationChatEventsMany(
+  inputs: MirrorInput[],
+): Promise<void> {
+  try {
+    const items = inputs
+      .map((input) => ({ input, conversationId: conversationIdOf(input) }))
+      .filter(
+        (i): i is { input: MirrorInput; conversationId: string } =>
+          !!i.conversationId && CHAT_MIRROR_TYPES.has(i.input.type),
+      );
+    if (items.length === 0) return;
+
+    const actors = new Map<string, Promise<string>>();
+    const actorOf = (input: MirrorInput) => {
+      const key = `${actorTypeOf(input)}\u0000${input.actor?.label ?? ""}\u0000${input.actorUserId ?? ""}`;
+      let p = actors.get(key);
+      if (!p) {
+        p = resolveChatEventActor(input);
+        actors.set(key, p);
+      }
+      return p;
+    };
+
+    const numberIds = [
+      ...new Set(items.filter((i) => isLifecycleType(i.input.type)).map((i) => i.conversationId)),
+    ];
+    const numbers = new Map<string, number | null>();
+    if (numberIds.length > 0) {
+      const rows = await prisma.conversation
+        .findMany({ where: { id: { in: numberIds } }, select: { id: true, number: true } })
+        .catch(() => []);
+      for (const r of rows) numbers.set(r.id, r.number ?? null);
+    }
+
+    const events: ConversationEventInput[] = [];
+    for (const { input, conversationId } of items) {
+      const actor = await actorOf(input);
+      const mapped = mapChatEvent(input, actor, numbers.get(conversationId) ?? null);
+      if (mapped) events.push(chatEventArgs(input, conversationId, mapped));
+    }
+    await createConversationEventsMany(events);
   } catch {
     /* espelho não pode derrubar o log principal */
   }

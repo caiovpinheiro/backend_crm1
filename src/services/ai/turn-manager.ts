@@ -1246,6 +1246,42 @@ export async function invalidateOpenTurns(
   }
 }
 
+/**
+ * `invalidateOpenTurns` para várias conversas num comando (lotes de
+ * reatribuição). Mesmo filtro e mesma gravação por linha.
+ */
+export async function invalidateOpenTurnsMany(
+  conversationIds: string[],
+  reason: string,
+): Promise<number> {
+  const ids = [...new Set(conversationIds)];
+  if (ids.length === 0) return 0;
+  try {
+    const res = await prismaBase.conversationTurn.updateMany({
+      where: {
+        conversationId: { in: ids },
+        status: { in: [...TURN_ACCUMULATING_STATUSES] },
+      },
+      data: {
+        status: "INVALIDATED",
+        completedAt: new Date(),
+        openKey: null,
+        lastError: `invalidated: ${reason}`,
+      },
+    });
+    if (res.count > 0) {
+      logTurn("invalidated", { conversationIds: ids.length, reason, count: res.count });
+    }
+    return res.count;
+  } catch (err) {
+    log.error(
+      { conversations: ids.length, reason, err: err instanceof Error ? err.message : String(err) },
+      "[ai-turn] invalidateOpenTurnsMany falhou",
+    );
+    return 0;
+  }
+}
+
 /** Diagnóstico: turno acumulando da conversa (usado em teste e debug). */
 export async function findOpenTurn(conversationId: string) {
   const orgId = getOrgIdOrNull();

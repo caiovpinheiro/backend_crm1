@@ -3,7 +3,7 @@ import type { Job } from "bullmq";
 import { invalidateInboxTabCounts } from "@/lib/cache/keys";
 import { getLogger } from "@/lib/logger";
 import type { BulkAssignConversationsPayload } from "@/lib/queue";
-import { assignConversationsInline } from "@/services/conversations";
+import { assignConversationsBatch } from "@/services/conversations";
 
 import {
   incrementOperationProgress,
@@ -18,9 +18,9 @@ const log = getLogger("jobs.leads.bulk-assign-conversations");
 /** Conversas por bloco (mesmo tamanho dos outros jobs da fila). */
 export const BULK_ASSIGN_CHUNK_SIZE = 50;
 /**
- * Pausa entre blocos. Cada conversa gera 2 eventos SSE entregues a todas as
- * conexões da org; sem pausa o lote roda no mesmo ritmo que derrubou o
- * inbound em 16/12/2026, só que noutro processo.
+ * Pausa entre blocos. O bloco grava com número fixo de comandos
+ * (`assignConversationsBatch`); a pausa fica como rede de segurança — cada
+ * conversa ainda gera 2 eventos SSE entregues a todas as conexões da org.
  */
 export const BULK_ASSIGN_CHUNK_PAUSE_MS = 1_000;
 
@@ -28,9 +28,11 @@ export const BULK_ASSIGN_CHUNK_PAUSE_MS = 1_000;
  * Handler do job `bulk-assign-conversations` da fila `leads-bulk`.
  *
  * A rota produtora (`POST /api/conversations/bulk`) já aplicou visibilidade
- * e RBAC de rota. O assign em si é o mesmo `assignConversationsInline` da API
- * — um só caminho de persistência. Anda em blocos, com pausa entre eles e
- * progresso gravado a cada bloco (a tela acompanha pela `BulkOperation`).
+ * e RBAC de rota. Cada bloco vai para `assignConversationsBatch` (mesmas
+ * regras do assign da API, gravadas em lote; quem não é ADMIN, ou falha da
+ * transação, cai no `assignConversationsInline` de um por um). Anda em
+ * blocos, com pausa entre eles e progresso gravado a cada bloco (a tela
+ * acompanha pela `BulkOperation`).
  */
 export async function processBulkAssignConversations(
   payload: BulkAssignConversationsPayload,
@@ -73,7 +75,7 @@ export async function processBulkAssignConversations(
       return;
     }
     const chunkIds = conversationIds.slice(i, i + BULK_ASSIGN_CHUNK_SIZE);
-    const { updated, skipped } = await assignConversationsInline({
+    const { updated, skipped } = await assignConversationsBatch({
       ids: chunkIds,
       assignedToId,
       actor: {

@@ -27,7 +27,10 @@ import {
   getRequestContext,
   type ContextActor,
 } from "@/lib/request-context";
-import { mirrorConversationChatEvent } from "@/services/conversation-event-mirror";
+import {
+  mirrorConversationChatEvent,
+  mirrorConversationChatEventsMany,
+} from "@/services/conversation-event-mirror";
 import { getLogger } from "@/lib/logger";
 
 const log = getLogger("activity-log");
@@ -260,6 +263,82 @@ export async function runLogEvent(
     },
     actorUserId: actor.actorUserId,
   });
+}
+
+/**
+ * Versão em lote de `logEvent` para operações em massa: as mesmas linhas
+ * (ator, meta e org resolvidos como em `runLogEvent`), gravadas num único
+ * `createMany`, e o espelho no chat em lote. Se o insert em lote falhar,
+ * cai no `logEvent` de um por um (uma linha ruim não leva as outras).
+ * Não lança.
+ */
+export async function logEventsMany(inputs: LogEventInput[]): Promise<void> {
+  if (inputs.length === 0 || shouldSkipActivityLog()) return;
+  const ctxOrgId = getRequestContext()?.organizationId ?? null;
+  const prepared = inputs.flatMap((input) => {
+    const orgId = input.organizationId ?? ctxOrgId;
+    if (!orgId) {
+      log.warn(
+        { type: input.type, entityType: input.entityType, entityId: input.entityId },
+        "[activity-log] logEventsMany sem organizationId",
+      );
+      return [];
+    }
+    return [{ input, orgId, actor: resolveActor(input) }];
+  });
+  if (prepared.length === 0) return;
+
+  try {
+    await prisma.activityEvent.createMany({
+      data: prepared.map(({ input, orgId, actor }) =>
+        withOrg(
+          {
+            type: input.type,
+            entityType: input.entityType,
+            entityId: input.entityId,
+            entityLabel: input.entityLabel ?? null,
+            dealId: input.dealId ?? null,
+            contactId: input.contactId ?? null,
+            conversationId: input.conversationId ?? null,
+            actorType: actor.actorType,
+            actorUserId: actor.actorUserId,
+            actorLabel: actor.actorLabel,
+            actorSublabel: actor.actorSublabel,
+            actorRef: actor.actorRef,
+            field: input.field ?? null,
+            oldValue: input.oldValue ?? null,
+            newValue: input.newValue ?? null,
+            meta: withAutomationOriginMeta(input.meta),
+            ...(input.idempotencyKey
+              ? { idempotencyKey: input.idempotencyKey }
+              : {}),
+          },
+          orgId,
+        ),
+      ),
+    });
+  } catch (err) {
+    log.warn(
+      { count: prepared.length, err: err instanceof Error ? err.message : String(err) },
+      "[activity-log] logEventsMany falhou; gravando um por um",
+    );
+    for (const { input } of prepared) await logEvent(input);
+    return;
+  }
+
+  await mirrorConversationChatEventsMany(
+    prepared.map(({ input, actor }) => ({
+      type: input.type,
+      entityType: input.entityType,
+      entityId: input.entityId,
+      conversationId: input.conversationId,
+      oldValue: input.oldValue,
+      newValue: input.newValue,
+      meta: input.meta,
+      actor: { type: actor.actorType, label: actor.actorLabel },
+      actorUserId: actor.actorUserId,
+    })),
+  );
 }
 
 /// Helper principal. Fire-and-forget (retorna Promise mas catch interno
