@@ -160,6 +160,7 @@ import {
   PROACTIVE_HOLD_SINCE_VAR,
   parseHoldSince,
   GUARD_CAP_HOLD_VAR,
+  WAIT_CONVERSATION_VAR,
   GUARD_CAP_TRIES_VAR,
   GUARD_CAP_MAX_TRIES,
 } from "@/services/automation-context";
@@ -572,6 +573,16 @@ async function resolveAutomationSendConv(
     return { id: resolved.id };
   }
   return null;
+}
+
+/** Conversa de destino do passo; guarda onde o fluxo falou por último (`WAIT_CONVERSATION_VAR`). */
+async function resolveStepSendConv(
+  rt: RuntimeContext,
+  channelId: string | null | undefined,
+): Promise<{ id: string } | null> {
+  const conv = await resolveAutomationSendConv(rt.contactId, sendConvOptsFromRt(rt, channelId));
+  if (conv) rt.sentConversationId = conv.id;
+  return conv;
 }
 
 /** O wait seguinte grava `variables.conversationId` a partir do runtime. */
@@ -1140,6 +1151,7 @@ type ChannelBindSource = {
   data?: Record<string, unknown>;
   conversation?: { id?: string; channelId?: string | null } | null;
   activeChannelId?: string | null;
+  sentConversationId?: string | null;
 };
 
 function resolveBoundChannelId(rt: ChannelBindSource): string | null {
@@ -1193,6 +1205,12 @@ async function persistPausedContext(
       timeoutMs,
     ),
   );
+  // O último envio foi para outro ticket (número da última mensagem do
+  // cliente): a resposta entra lá, e é com ele que a espera termina.
+  if (rt.sentConversationId) {
+    if (rt.sentConversationId === vars.conversationId) delete vars[WAIT_CONVERSATION_VAR];
+    else vars[WAIT_CONVERSATION_VAR] = rt.sentConversationId;
+  }
   if (existingCtx) {
     await advanceContext(existingCtx.id, stepId, vars, effectiveTimeoutMs);
   } else {
@@ -2131,6 +2149,8 @@ type RuntimeContext = {
    * (ou canal não identificado).
    */
   activeChannelId?: string | null;
+  /** Conversa do último envio desta execução (ver `resolveStepSendConv`). */
+  sentConversationId?: string | null;
   /**
    * Número (Channel CONNECTED) da última mensagem do cliente, em qualquer
    * ticket de WhatsApp do contato — onde a janela de 24h está aberta.
@@ -4042,10 +4062,7 @@ export async function executeStep(
       const resolvedChannelId = await resolveSessionOutboundChannelId(cfg, rt);
       let conversationId: string | undefined;
       if (rt.contactId) {
-        const conv = await resolveAutomationSendConv(
-          rt.contactId,
-          sendConvOptsFromRt(rt, resolvedChannelId),
-        );
+        const conv = await resolveStepSendConv(rt, resolvedChannelId);
         conversationId = conv?.id;
         if (!conv) log.warn(`Nenhuma conversa WhatsApp encontrada para o contato ${rt.contactId}`);
       }
@@ -4315,10 +4332,7 @@ export async function executeStep(
       const tplChannelId = await resolveSessionOutboundChannelId(cfg, rt);
       let tplConversationId: string | undefined;
       if (rt.contactId) {
-        const conv = await resolveAutomationSendConv(
-          rt.contactId,
-          sendConvOptsFromRt(rt, tplChannelId),
-        );
+        const conv = await resolveStepSendConv(rt, tplChannelId);
         tplConversationId = conv?.id;
         if (tplConversationId) {
           bindRuntimeToSendConversation(rt, tplConversationId);
@@ -4604,10 +4618,7 @@ export async function executeStep(
       const mediaChannelId = await resolveSessionOutboundChannelId(cfg, rt);
       let mediaConversationId: string | undefined;
       if (rt.contactId) {
-        const conv = await resolveAutomationSendConv(
-          rt.contactId,
-          sendConvOptsFromRt(rt, mediaChannelId),
-        );
+        const conv = await resolveStepSendConv(rt, mediaChannelId);
         mediaConversationId = conv?.id;
       }
       const mediaMetaClient = await resolveAutomationMetaClient({
@@ -4793,10 +4804,7 @@ export async function executeStep(
       const interactiveChannelId = await resolveSessionOutboundChannelId(cfg, rt);
       let conversationId: string | undefined;
       if (rt.contactId) {
-        const conv = await resolveAutomationSendConv(
-          rt.contactId,
-          sendConvOptsFromRt(rt, interactiveChannelId),
-        );
+        const conv = await resolveStepSendConv(rt, interactiveChannelId);
         conversationId = conv?.id;
       }
       const interactiveMetaClient = await resolveAutomationMetaClient({
@@ -4972,10 +4980,7 @@ export async function executeStep(
       const listChannelId = await resolveSessionOutboundChannelId(cfg, rt);
       let conversationId: string | undefined;
       if (rt.contactId) {
-        const conv = await resolveAutomationSendConv(
-          rt.contactId,
-          sendConvOptsFromRt(rt, listChannelId),
-        );
+        const conv = await resolveStepSendConv(rt, listChannelId);
         conversationId = conv?.id;
       }
       const listMetaClient = await resolveAutomationMetaClient({
@@ -5107,10 +5112,7 @@ export async function executeStep(
       const flowChannelId = await resolveSessionOutboundChannelId(cfg, rt);
       let conversationId: string | undefined;
       if (rt.contactId) {
-        const conv = await resolveAutomationSendConv(
-          rt.contactId,
-          sendConvOptsFromRt(rt, flowChannelId),
-        );
+        const conv = await resolveStepSendConv(rt, flowChannelId);
         conversationId = conv?.id;
       }
       const flowMetaClient = await resolveAutomationMetaClient({
@@ -5744,10 +5746,7 @@ export async function executeStep(
         const interpolated = await interpolateMessageVariables(content, rt, vars);
 
         const questionChannelId = await resolveSessionOutboundChannelId(cfg, rt);
-        const conv = await resolveAutomationSendConv(
-          rt.contactId,
-          sendConvOptsFromRt(rt, questionChannelId),
-        );
+        const conv = await resolveStepSendConv(rt, questionChannelId);
         const questionMetaClient = await resolveAutomationMetaClient({
           automationId: rt.automationId,
           conversationId: conv?.id,

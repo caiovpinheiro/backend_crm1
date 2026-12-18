@@ -351,6 +351,21 @@ export const CLOSE_HANDOFF_CONVERSATION_VAR = "__closeHandoffConversationId";
  */
 export const CLOSE_HANDOFF_ARMED_VAR = "__closeHandoffArmed";
 
+/**
+ * Conversa em que o fluxo falou por último, quando não é `conversationId`: a
+ * automação responde pelo número da última mensagem do cliente, que pode ser
+ * outro ticket. É com ela que a espera termina na política `end`.
+ */
+export const WAIT_CONVERSATION_VAR = "__waitConversationId";
+
+/** Conversa a que a espera pertence na política `end`. */
+export function waitConversationId(vars: Record<string, unknown> | null | undefined): string {
+  for (const v of [vars?.[WAIT_CONVERSATION_VAR], vars?.conversationId]) {
+    if (typeof v === "string" && v.trim()) return v.trim();
+  }
+  return "";
+}
+
 /** A espera foi armada pela continuação do encerramento da conversa vinculada? */
 function isCloseHandoffWait(vars: Record<string, unknown>, linkedConvId: string): boolean {
   return (
@@ -1179,7 +1194,7 @@ export type EndWaitsResult = { ended: number; kept: number };
  * Só age em contexto cuja política efetiva do passo é `end`
  * (`automations.staleConversationPolicy`; o passo vence a organização).
  * Com `consume`/`release` não faz nada. Condições (todas):
- *  1. `variables.conversationId` é a conversa encerrada;
+ *  1. a espera é da conversa encerrada (`waitConversationId`);
  *  2. o passo atual pausa (`PAUSING_STEP_TYPES`) e não é `closing_protocol`;
  *  3. armada antes do encerramento (`__armedAt <= closedAt`; sem a marca, `updatedAt`);
  *  4. não é a automação que está encerrando, nem a continuação da IA ao encerrar.
@@ -1226,7 +1241,10 @@ async function endWaitsInContext(
       contactId: args.contactId,
       status: "RUNNING",
       currentStepId: { not: null },
-      variables: { path: ["conversationId"], equals: args.conversationId },
+      OR: [
+        { variables: { path: ["conversationId"], equals: args.conversationId } },
+        { variables: { path: [WAIT_CONVERSATION_VAR], equals: args.conversationId } },
+      ],
     },
     select: {
       id: true,
@@ -1245,15 +1263,15 @@ async function endWaitsInContext(
 
   for (const row of rows) {
     const vars = (row.variables as Record<string, unknown> | null) ?? {};
-    if (typeof vars.conversationId !== "string" || vars.conversationId.trim() !== args.conversationId) continue;
+    if (waitConversationId(vars) !== args.conversationId) continue;
     if (row.organizationId && row.organizationId !== args.organizationId) continue;
     if (row.contactId !== args.contactId) continue;
     if (args.closingAutomationId && row.automationId === args.closingAutomationId) continue;
     if (vars[CLOSE_HANDOFF_CONVERSATION_VAR] === args.conversationId) continue;
     const step = row.currentStepId ? steps.get(row.currentStepId) : undefined;
     if (!step || !PAUSING_STEP_TYPES.has(step.type) || step.type === "closing_protocol") continue;
-    // Passo retido pelo kill switch: o envio ainda não saiu, não é espera.
-    if (proactiveHeldStepId(vars, row.currentStepId)) continue;
+    // Passo retido (kill switch ou trava de envio): o envio ainda não saiu, não é espera.
+    if (proactiveHeldStepId(vars, row.currentStepId) || guardCapHeldStepId(vars, row.currentStepId)) continue;
     const config = stepConfig(step);
     if ((await resolveStaleConversationPolicy(config, step.type)) !== "end") continue;
     if (contextArmedAt(vars, row.updatedAt).getTime() > args.closedAt.getTime()) continue;
@@ -1769,13 +1787,19 @@ export async function pausedAutomationWaitIsStaleRelease(
       ctx.variables && typeof ctx.variables === "object"
         ? (ctx.variables as Record<string, unknown>)
         : {};
-    const linkedConvId = typeof vars.conversationId === "string" ? vars.conversationId.trim() : "";
-    if (!linkedConvId) return false;
+    if (!waitConversationId(vars)) return false;
     const step = ctx.automation.steps.find((s) => s.id === ctx.currentStepId);
     if (!step || !PAUSING_STEP_TYPES.has(step.type)) return false;
     const config = (step.config as Record<string, unknown> | null) ?? {};
     const policy = await resolveStaleConversationPolicy(config, step.type);
     if (policy !== "release" && policy !== "end") return false;
+    const linkedConvId =
+      policy === "end"
+        ? waitConversationId(vars)
+        : typeof vars.conversationId === "string"
+          ? vars.conversationId.trim()
+          : "";
+    if (!linkedConvId) return false;
     // Espera armada pela continuação do encerramento pela IA: não é velha.
     if (policy === "end" && isCloseHandoffWait(vars, linkedConvId)) return false;
     return await linkedConversationIsStale(
@@ -2194,11 +2218,12 @@ export async function processIncomingMessage(
     const ctxVars = (ctx.variables as Record<string, unknown> | null) ?? {};
     const linkedConvId =
       typeof ctxVars.conversationId === "string" ? ctxVars.conversationId.trim() : "";
+    const waitConvId = waitConversationId(ctxVars);
     const inboundConvForStale = opts?.conversationId?.trim() ?? "";
     if (
-      linkedConvId &&
+      waitConvId &&
       inboundConvForStale &&
-      linkedConvId !== inboundConvForStale &&
+      (linkedConvId !== inboundConvForStale || waitConvId !== inboundConvForStale) &&
       !shouldResumePausedMenuDespiteHumanAttendance(opts)
     ) {
       const stalePolicy = await resolveStaleConversationPolicy(config, currentStep.type);
@@ -2207,9 +2232,10 @@ export async function processIncomingMessage(
         // Espera armada pela continuação do encerramento pela IA (#427): o
         // cliente volta no ticket novo e a resposta segue o fluxo.
         if (
-          !isCloseHandoffWait(ctxVars, linkedConvId) &&
+          waitConvId !== inboundConvForStale &&
+          !isCloseHandoffWait(ctxVars, waitConvId) &&
           (await linkedConversationIsStale(
-            linkedConvId,
+            waitConvId,
             contextArmedAt(ctxVars, ctx.updatedAt),
             "end",
           ))
@@ -2234,13 +2260,15 @@ export async function processIncomingMessage(
             stepId: currentStep.id,
             stepType: currentStep.type,
             reason: "stale_on_inbound",
-            conversationId: linkedConvId,
+            conversationId: waitConvId,
           });
           staleReleased = { automationId: ctx.automationId, contextId: ctx.id };
           continue;
         }
       } else if (
         stalePolicy === "release" &&
+        linkedConvId &&
+        linkedConvId !== inboundConvForStale &&
         (await linkedConversationIsStale(linkedConvId, ctx.updatedAt))
       ) {
         log.info(
@@ -2263,6 +2291,7 @@ export async function processIncomingMessage(
     if (inboundConversationId) variables.conversationId = inboundConversationId;
     // A entrada consome a espera: marcas do encerramento (#422) não seguem adiante.
     delete variables[LINK_CLOSED_AT_VAR];
+    if (inboundConversationId) delete variables[WAIT_CONVERSATION_VAR];
     delete variables[CLOSE_HANDOFF_CONVERSATION_VAR];
     delete variables[CLOSE_HANDOFF_ARMED_VAR];
 
@@ -3198,7 +3227,7 @@ export async function processTimeout(contextId: string) {
       stepId: step.id,
       stepType: step.type,
       reason: "conversation_closed_timeout",
-      conversationId: typeof waitVars.conversationId === "string" ? waitVars.conversationId : "",
+      conversationId: waitConversationId(waitVars),
     });
     return;
   }

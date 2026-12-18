@@ -827,7 +827,10 @@ describe("T13 idempotência e isolamento entre organizações", () => {
       organizationId: ORG,
       contactId: "contact-1",
       status: "RUNNING",
-      variables: { path: ["conversationId"], equals: "conv-1" },
+      OR: [
+        { variables: { path: ["conversationId"], equals: "conv-1" } },
+        { variables: { path: ["__waitConversationId"], equals: "conv-1" } },
+      ],
     });
   });
 });
@@ -907,6 +910,15 @@ describe("outros contextos e leitores de status", () => {
     expect(await withOrg(() => close())).toEqual({ ended: 0, kept: 0 });
   });
 
+  it("passo retido pelo teto da trava de envio não é tocado", async () => {
+    seed(
+      [row(WAIT, { variables: { conversationId: "conv-1", __armedAt: ISO(T_ARM), __guardCapHoldStepId: "w" } })],
+      [WAIT, SEND],
+    );
+    expect(await withOrg(() => close())).toEqual({ ended: 0, kept: 0 });
+    expect(byId("ctx-1").status).toBe("RUNNING");
+  });
+
   it("WAIT_ENDED não entra como erro nem como sucesso nas leituras por status", async () => {
     const { WAIT_ENDED_LOG_STATUS } = await import("@/lib/automation-route-log");
     expect(WAIT_ENDED_LOG_STATUS).toBe("WAIT_ENDED");
@@ -919,5 +931,48 @@ describe("outros contextos e leitores de status", () => {
     expect(stats).not.toContain("WAIT_ENDED");
     const services = await import("node:fs").then((fs) => fs.readFileSync("src/services/automations.ts", "utf8"));
     expect(services).not.toContain("WAIT_ENDED");
+  });
+});
+
+describe("pergunta enviada em outro ticket (número da última mensagem do cliente)", () => {
+  // O fluxo nasceu em conv-1; a pergunta saiu, e o cliente responde, em conv-2.
+  const VARS = { conversationId: "conv-1", __waitConversationId: "conv-2", __armedAt: ISO(T_ARM) };
+  const closedConv = (id: string) =>
+    h.conversation.findFirst.mockImplementation(async (a: { where: { id: string } }) =>
+      a.where.id === id ? { closedAt: T_CLOSE } : { closedAt: null },
+    );
+
+  it("encerrar o ticket de origem não termina a espera e a resposta segue o fluxo", async () => {
+    seed([row(WAIT, { variables: { ...VARS } })], [WAIT, SEND]);
+    closedConv("conv-1");
+    expect(await withOrg(() => close())).toEqual({ ended: 0, kept: 0 });
+    const out = await inbound("oi", { conversationId: "conv-2" });
+    expect(out.consumed).toBe(true);
+    expect(h.continueFromStep).toHaveBeenCalled();
+    expect(waitLogs()).toHaveLength(0);
+    expect(byId("ctx-1").variables).not.toHaveProperty("__waitConversationId");
+  });
+
+  it("encerrar o ticket da pergunta termina a espera", async () => {
+    seed([row(WAIT, { variables: { ...VARS } })], [WAIT, SEND]);
+    expect(await withOrg(() => close({ conversationId: "conv-2" }))).toEqual({ ended: 1, kept: 0 });
+    expect(waitLogs()[0]).toMatchObject({ payload: { conversationId: "conv-2" } });
+  });
+
+  it("guarda da entrada: ticket da pergunta encerrado devolve a mensagem, mesmo chegando no ticket de origem", async () => {
+    closedConv("conv-2");
+    for (const conversationId of ["conv-1", "conv-3"]) {
+      seed([row(WAIT, { variables: { ...VARS } })], [WAIT, SEND]);
+      expect((await inbound("oi", { conversationId })).handled).toBe(false);
+    }
+    expect(h.continueFromStep).not.toHaveBeenCalled();
+  });
+
+  it("release continua olhando só a conversa de origem", async () => {
+    policy("release");
+    seed([row(WAIT, { variables: { ...VARS } })], [WAIT, SEND]);
+    closedConv("conv-2");
+    expect((await inbound("oi", { conversationId: "conv-1" })).consumed).toBe(true);
+    expect(h.conversation.findFirst).not.toHaveBeenCalled();
   });
 });

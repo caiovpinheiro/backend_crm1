@@ -149,6 +149,19 @@ describe.skipIf(!ON)("espera termina com a conversa (Postgres real)", () => {
     }
   });
 
+  it("pergunta enviada em outro ticket: termina com o ticket da pergunta, não com o de origem", async () => {
+    await reset();
+    await addCtx("sent", "wait", {
+      conversationId: "conv-1",
+      __waitConversationId: "conv-2",
+      __armedAt: T_ARM.toISOString(),
+    });
+    expect(await hook(ids.orgA)).toEqual({ ended: 0, kept: 0 });
+    expect((await ctx("sent")).status).toBe("RUNNING");
+    expect(await hook(ids.orgA, { conversationId: "conv-2" })).toEqual({ ended: 1, kept: 0 });
+    expect((await ctx("sent")).status).toBe("COMPLETED");
+  });
+
   it("a automação que encerra não toca a si mesma; a de outra organização nunca é tocada", async () => {
     await reset();
     await addCtx("self", "wait", { conversationId: "conv-1", __armedAt: T_ARM.toISOString() });
