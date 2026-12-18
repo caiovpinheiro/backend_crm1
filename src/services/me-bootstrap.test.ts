@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   getSidebarPreferenceBundle: vi.fn(),
   getDashboardPreferences: vi.fn(),
   getAppearancePreferences: vi.fn(),
+  getAsidesPreferences: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -97,6 +98,7 @@ vi.mock("@/services/user-preferences", () => ({
   getSidebarPreferenceBundle: mocks.getSidebarPreferenceBundle,
   getDashboardPreferences: mocks.getDashboardPreferences,
   getAppearancePreferences: mocks.getAppearancePreferences,
+  getAsidesPreferences: mocks.getAsidesPreferences,
 }));
 
 import {
@@ -203,6 +205,7 @@ function armHappyPath() {
   });
   mocks.getDashboardPreferences.mockResolvedValue({ blocks: [] });
   mocks.getAppearancePreferences.mockResolvedValue({ theme: "light" });
+  mocks.getAsidesPreferences.mockResolvedValue(null);
 }
 
 describe("buildMeBootstrap", () => {
