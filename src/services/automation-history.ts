@@ -103,13 +103,34 @@ export async function recordAutomationChange(
   }
 }
 
+/** "Encerrar quem está na versão antiga": quantas execuções foram encerradas. */
+export async function recordOldRunsEnded(
+  automation: { id: string; organizationId: string },
+  ended: number,
+): Promise<void> {
+  const actor = getActorContext();
+  await logAudit({
+    entity: ENTITY,
+    action: "end_old_runs",
+    entityId: automation.id,
+    organizationId: automation.organizationId,
+    metadata: {
+      source: "app",
+      ended,
+      actorType: actor?.type ?? "HUMAN",
+      ...(actor?.label ? { actorLabel: actor.label } : {}),
+    },
+  });
+}
+
 export type AutomationHistoryAction =
   | "create"
   | "import"
   | "update"
   | "activate"
   | "deactivate"
-  | "delete";
+  | "delete"
+  | "end_old_runs";
 
 export type AutomationHistoryItem = {
   id: string;
@@ -150,7 +171,7 @@ function readChanges(before: unknown, after: unknown, metadata: unknown): Automa
   return out;
 }
 
-const ACTIONS = new Set<string>(["create", "import", "update", "activate", "deactivate", "delete"]);
+const ACTIONS = new Set<string>(["create", "import", "update", "activate", "deactivate", "delete", "end_old_runs"]);
 
 function readAction(action: string, changes: AutomationChange[]): AutomationHistoryAction {
   if (action === "update" && changes.length === 1 && changes[0].kind === "active") {
@@ -170,7 +191,12 @@ function summarize(
   texts: string[],
   before: unknown,
   after: unknown,
+  metadata: Record<string, unknown>,
 ): string {
+  if (action === "end_old_runs") {
+    const n = typeof metadata.ended === "number" ? metadata.ended : 0;
+    return `Encerrou ${n === 1 ? "1 execução" : `${n} execuções`} na versão antiga`;
+  }
   if (action === "create") {
     const on = asObject(after).active === true ? ", já ligada" : "";
     return `Criou a automação${stepCountText(after)}${on}`;
@@ -268,7 +294,7 @@ export async function listAutomationHistory(
       action,
       createdAt: r.createdAt.toISOString(),
       actor: { type, id: type === "HUMAN" ? r.actorId : null, name },
-      summary: summarize(action, texts, r.before, r.after),
+      summary: summarize(action, texts, r.before, r.after, meta),
       changes: changes.map((c, i) => ({ kind: c.kind, text: texts[i] })),
       source: str(meta.source) || "app",
       versionNumber: typeof meta.versionNumber === "number" ? meta.versionNumber : null,
