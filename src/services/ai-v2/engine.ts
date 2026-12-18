@@ -38,14 +38,15 @@ import { customSystemMessage, systemMessage } from "@/lib/ai-v2/system-messages"
 import { isDeferralText, isShortAckText } from "@/lib/ai-agents/tabulation-classify-policy";
 import { isCourtesyOnlyInbound } from "@/services/post-close-return";
 import { executeV2Actions, sendV2TextMessage, applyV2ClosureFieldUpdates, v2HumanBehavior } from "./actions";
-import { findInheritablePostCloseState, getV2ConversationState, upsertV2ConversationState } from "./state";
+import { clearThemeOnAgentChange, findInheritablePostCloseState, getV2ConversationState, upsertV2ConversationState } from "./state";
 import { isCourtesyOnly, scheduleReplyNote } from "./agenda";
 import { logV2Turn } from "./log";
 import { resolveLoadedVersion, turnSourceOf } from "./version-lineage";
 import { noteDecisionDiscard, noteDecisionEligible, noteDecisionMoment, noteDecisionObservation, noteDecisionOperation } from "./decision-record";
 import { classifyLlmError, noteTurnError } from "./turn-error";
 import { noteV2Fact, peekV2Fact, runWithV2Trace, traceStep, v2TraceWasLogged } from "./trace";
-import { evaluateV2StopLimits, parseV2Counters, shouldStopStalled, type V2Counters } from "./limits";
+import { evaluateV2StopLimits, hopsInWindow, MAX_AI_HOPS_KEPT, parseV2Counters, shouldStopStalled, type V2Counters } from "./limits";
+import { LEGACY_AGENT_RETURN_POLICY, loadAgentReturnPolicy, type AgentReturnPolicy } from "./agent-return-policy";
 import { answerToPostCloseQuestion, classifyPostCloseMessage, getPostCloseBehavior, isGreetingOnlyMessage, keepOpenOnNewRequest, postCloseHandoffMessage, postCloseQuestion, postCloseShortReply, isExplicitResolution } from "./closure";
 import { isConfusionMessage, rephraseAfterConfusion } from "./confusion";
 import { announcesTransfer, answersBeforeHandoff, applyNoSourceGuard, conditionalHandoff, explanationClosesTurn, handoffExplanation, promisesReturn, hasContentBeyondQuestion, hasHandoffDestination, noSourceReplyMessage, promisesTeam, safeNoSourceMessage, withoutTrailingQuestion, type V2PrefetchFact } from "./no-source";
@@ -132,12 +133,41 @@ function allQueryToolResultsEmpty(
   return queryCalls.every((c) => isEmptyQueryResult(c.result));
 }
 
-/** Registra que este agente passou a mensagem em curso adiante (cadeia do turno). */
-function rememberChainAgent(counters: V2Counters, agentId: string): void {
+/**
+ * Registra um salto IA → IA: conta a transferência, lembra que este agente
+ * passou a mensagem em curso adiante (cadeia do turno) e guarda a hora (teto
+ * de saltos por janela, `ai.v2.agentReturn`). Gravar a hora não decide nada.
+ */
+function noteAiHop(counters: V2Counters, agentId: string, now: number = Date.now()): void {
+  counters.aiTransferCount += 1;
   counters.chainAgentIds = [...new Set([...(counters.chainAgentIds ?? []), agentId])];
+  counters.aiHopAt = [...(counters.aiHopAt ?? []), new Date(now).toISOString()].slice(-MAX_AI_HOPS_KEPT);
 }
 
 export function resolveHandoffDestination(
+  config: V2AgentConfig,
+  destination: V2Destination,
+  counters: V2Counters,
+  selfAgentId?: string,
+  policy: AgentReturnPolicy = LEGACY_AGENT_RETURN_POLICY,
+  now: number = Date.now(),
+): V2Destination {
+  const next = resolveHandoffDestinationBase(config, destination, counters, selfAgentId);
+  // Teto de saltos IA → IA por janela (padrão: sem teto). Estourou: vale o
+  // destino padrão, ou o departamento se o padrão também for agente de IA.
+  if (next.type === "ai_agent" && policy.maxHopsPerWindow > 0) {
+    const hops = hopsInWindow(counters, policy.hopWindowMinutes, now);
+    if (hops >= policy.maxHopsPerWindow) {
+      const fallback = config.handoff.defaultDestination;
+      const capped: V2Destination = fallback.type === "ai_agent" ? { type: "department" } : fallback;
+      traceStep("transferência", `Limite de ${policy.maxHopsPerWindow} transferências entre agentes em ${policy.hopWindowMinutes} min (${hops} na janela) → ${capped.type}${capped.id ? ` (${capped.id})` : ""}`);
+      return capped;
+    }
+  }
+  return next;
+}
+
+function resolveHandoffDestinationBase(
   config: V2AgentConfig,
   destination: V2Destination,
   counters: V2Counters,
@@ -940,6 +970,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   });
   if (!convOrg) return { handoff: false, closed: false, error: "Conversation not found" };
   const orgId = convOrg.organizationId;
+  // Política de retorno entre agentes: um retrato por turno (padrão = comportamento atual).
+  const agentReturn = await loadAgentReturnPolicy(orgId);
 
   // Nova tentativa do mesmo turno depois de uma falha: se a anterior já tinha
   // respondido (o erro veio depois do envio), não responde de novo — o
@@ -1074,6 +1106,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     traceStep("agente", "Conversa recebida de outro agente de IA → este agente assume");
     // Quem passou a conversa: não devolver para ele (ping-pong entre agentes).
     counters.receivedFromAgentId = stateRow!.agentId;
+    counters.clientTurnsSinceReceived = undefined;
     // A conversa já está em atendimento: sem boas-vindas nem confirmação de
     // cadastro de novo — o cliente já disse o que precisa ao agente anterior
     // e a mensagem copiada é essa. Antes o agente novo mandava "Olá! Sou seu
@@ -1109,6 +1142,17 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     counters.aiTransferCount = 0;
     counters.chainAgentIds = [];
   }
+  // Retorno legítimo ao agente anterior: o marcador anti-ping-pong cai depois
+  // de N mensagens novas do cliente neste agente (política da organização;
+  // padrão = nunca cai). O ciclo na mesma mensagem segue barrado pela cadeia.
+  if (!handedByAnotherAgent && counters.receivedFromAgentId && agentReturn.returnAfterClientTurns !== null) {
+    counters.clientTurnsSinceReceived = (counters.clientTurnsSinceReceived ?? 0) + 1;
+    if (counters.clientTurnsSinceReceived >= agentReturn.returnAfterClientTurns) {
+      traceStep("transferência", "Cliente falou de novo com este agente: pode devolver a conversa ao agente anterior");
+      counters.receivedFromAgentId = undefined;
+      counters.clientTurnsSinceReceived = undefined;
+    }
+  }
   // O outro agente passou a conversa para PESSOA (a pendência de fila nasceu
   // nessa transferência) e ela chegou a este agente pela distribuição, não
   // por transferência entre agentes: é fila de pessoas. Assumir aqui era
@@ -1126,6 +1170,12 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       inputTokens: 0, outputTokens: 0, owner, stage, versionId,
     });
     return { handoff: false, closed: false };
+  }
+  // Troca de agente: o assunto do agente anterior não segue (política da organização).
+  if (handedByAnotherAgent && agentReturn.clearPreviousTheme && themeId) {
+    traceStep("agente", "Assunto do agente anterior descartado");
+    themeId = undefined;
+    await clearThemeOnAgentChange({ conversationId: input.conversationId, previousAgentId: stateRow!.agentId });
   }
   // Transferência transparente: este agente segue como se fosse o mesmo
   // assistente (o modelo é instruído a não se apresentar).
@@ -1557,7 +1607,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       await handoffAndReply(
         resolved, orgId, contactId, loadedContext, input, config, stateRow, versionId,
         renderMessage(postCloseHandoffMessage(config, caseType), vars, defaultFormatter()),
-        counters, themeId,
+        counters, themeId, agentReturn,
       );
       return { handoff: true, closed: false };
     } else if (behavior === "reopen_and_route") {
@@ -1717,7 +1767,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   });
   if (media && media.action === "handoff") {
     noteV2Fact("handoffCause", "media", { keepFirst: true });
-    const mediaDestinationPlanned = resolveHandoffDestination(config, config.handoff.defaultDestination, counters, resolved!.agentConfigId);
+    const mediaDestinationPlanned = resolveHandoffDestination(config, config.handoff.defaultDestination, counters, resolved!.agentConfigId, agentReturn);
     const handoffMessage = withTeamHours(renderMessage(media.message ?? config.handoff.message, vars, defaultFormatter()), config, mediaDestinationPlanned.type);
     await sendV2TextMessage({
       conversationId: input.conversationId,
@@ -1730,8 +1780,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     });
     const mediaDestination = mediaDestinationPlanned;
     if (mediaDestination.type === "ai_agent") {
-      counters.aiTransferCount += 1;
-      rememberChainAgent(counters, resolved!.agentConfigId);
+      noteAiHop(counters, resolved!.agentConfigId);
     }
     await summarizeBeforeHandoff(mediaDestination);
     const mediaOutcome = await simpleHandoff({
@@ -1839,7 +1888,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     if (!isShortAckText(input.userMessage) && !isGreetingOnlyMessage(input.userMessage)) {
       noteV2Fact("handoffCause", "human_request", { keepFirst: true });
       traceStep("transferência", "Cliente disse o que precisa depois do pedido de atendente → transfere com o assunto");
-      await handoffAndReply(resolved, orgId, contactId, loadedContext, input, config, stateRow, versionId, renderMessage(config.handoff.message, vars, defaultFormatter()), counters, themeId);
+      await handoffAndReply(resolved, orgId, contactId, loadedContext, input, config, stateRow, versionId, renderMessage(config.handoff.message, vars, defaultFormatter()), counters, themeId, agentReturn);
       return { handoff: true, closed: false };
     }
   }
@@ -1870,7 +1919,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       : systemError
         ? "Cliente mandou a mensagem de erro da tela depois da orientação → a tentativa falhou; transfere com o contexto"
         : "Cliente já tentou e não deu certo → sem reenviar orientação; transfere com o contexto");
-    await handoffAndReply(resolved, orgId, contactId, loadedContext, input, config, stateRow, versionId, renderMessage(systemMessage(config, "triedAndFailedHandoff"), vars, defaultFormatter()), counters, themeId);
+    await handoffAndReply(resolved, orgId, contactId, loadedContext, input, config, stateRow, versionId, renderMessage(systemMessage(config, "triedAndFailedHandoff"), vars, defaultFormatter()), counters, themeId, agentReturn);
     return { handoff: true, closed: false };
   }
 
@@ -2175,7 +2224,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
         : `Nenhum negócio do contato encontrado → "${onDealNotFound}"`);
       if (stage !== "identifying" && onDealNotFound === "handoff") {
         noteV2Fact("handoffCause", "identification", { keepFirst: true });
-        await handoffAndReply(resolved, orgId, contactId, loadedContext, input, config, stateRow, versionId, renderMessage(config.handoff.message, vars, defaultFormatter()), counters);
+        await handoffAndReply(resolved, orgId, contactId, loadedContext, input, config, stateRow, versionId, renderMessage(config.handoff.message, vars, defaultFormatter()), counters, undefined, agentReturn);
         return { handoff: true, closed: false };
       } else if (stage !== "identifying" && onDealNotFound === "create_deal") {
         const created = await createInitialDeal(contactId);
@@ -2183,7 +2232,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
           noteV2Fact("handoffCause", "identification", { keepFirst: true });
           // Sem funil/etapa para criar o negócio: melhor um humano do que um
           // turno que falha e é reprocessado até virar FAILED sem resposta.
-          await handoffAndReply(resolved, orgId, contactId, loadedContext, input, config, stateRow, versionId, renderMessage(config.handoff.message, vars, defaultFormatter()), counters);
+          await handoffAndReply(resolved, orgId, contactId, loadedContext, input, config, stateRow, versionId, renderMessage(config.handoff.message, vars, defaultFormatter()), counters, undefined, agentReturn);
           return { handoff: true, closed: false };
         }
         // Recarrega: o resto do turno (prompt, ações) precisa enxergar o
@@ -2214,7 +2263,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
         if (answered) traceStep("entrada", "Cliente mandou e-mail/documento → a equipe localiza o cadastro");
         if (answered || asked >= (config.entry.maxAttempts ?? 2)) {
           noteV2Fact("handoffCause", "identification", { keepFirst: true });
-          await handoffAndReply(resolved, orgId, contactId, loadedContext, input, config, stateRow, versionId, renderMessage(config.handoff.message, vars, defaultFormatter()), counters);
+          await handoffAndReply(resolved, orgId, contactId, loadedContext, input, config, stateRow, versionId, renderMessage(config.handoff.message, vars, defaultFormatter()), counters, undefined, agentReturn);
           return { handoff: true, closed: false };
         }
         const parts: string[] = [];
@@ -2430,7 +2479,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     }).catch(() => ({ allowed: true as const }));
     if (!cap.allowed) {
       noteV2Fact("handoffCause", "cost_cap", { keepFirst: true });
-      await handoffAndReply(resolved, orgId, contactId, loadedContext, input, config, stateRow, versionId, renderMessage(config.handoff.message, vars, defaultFormatter()), counters, themeId);
+      await handoffAndReply(resolved, orgId, contactId, loadedContext, input, config, stateRow, versionId, renderMessage(config.handoff.message, vars, defaultFormatter()), counters, themeId, agentReturn);
       return { handoff: true, closed: false };
     }
 
@@ -2620,7 +2669,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     noteV2Fact("handoffCause", "error", { keepFirst: true });
     // "Erro técnico" configurado na tela só valia no modo de teste.
     const fallback = config.fallback?.error?.message || config.handoff.message;
-    await handoffAndReply(resolved, orgId, contactId, loadedContext, input, config, stateRow, versionId, fallback, counters, themeId);
+    await handoffAndReply(resolved, orgId, contactId, loadedContext, input, config, stateRow, versionId, fallback, counters, themeId, agentReturn);
     return { handoff: true, closed: false, sentReply: fallback };
   }
 
@@ -3678,7 +3727,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   ): Promise<string | undefined> {
     let sent: string | undefined;
     handoffKeptWithAi = false;
-    let planned = resolveHandoffDestination(config, requested ?? config.handoff.defaultDestination, counters, resolved!.agentConfigId);
+    let planned = resolveHandoffDestination(config, requested ?? config.handoff.defaultDestination, counters, resolved!.agentConfigId, agentReturn);
     let queueNoticeText: string | undefined;
     // Transferência sem destino (opcional): confere se o destino tem quem atenda.
     // Sem plano configurado não consulta nada e nada muda.
@@ -3785,8 +3834,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     }
     const destination = planned;
     if (destination.type === "ai_agent") {
-      counters.aiTransferCount += 1;
-      rememberChainAgent(counters, resolved!.agentConfigId);
+      noteAiHop(counters, resolved!.agentConfigId);
     }
     const tabulation = await applyV2Tabulation({ config, theme: getV2ThemeById(config, themeId), moment: "transfer", organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved!.agentConfigId, destinationType: destination.type });
     await summarizeBeforeHandoff(destination, tabulation);
@@ -4024,8 +4072,9 @@ async function handoffAndReply(
   message: string,
   counters: V2Counters,
   themeId?: string,
+  agentReturn: AgentReturnPolicy = LEGACY_AGENT_RETURN_POLICY,
 ): Promise<void> {
-  let fallbackDestination = resolveHandoffDestination(config, config.handoff.defaultDestination, counters, resolved.agentConfigId);
+  let fallbackDestination = resolveHandoffDestination(config, config.handoff.defaultDestination, counters, resolved.agentConfigId, agentReturn);
   let queueNoticeText: string | undefined;
   // Transferência sem destino (opcional): trocar o destino ou trocar o aviso por
   // um neutro. Aqui a IA não "mantém" a conversa: o motivo da transferência
@@ -4108,8 +4157,7 @@ async function handoffAndReply(
     return;
   }
   if (fallbackDestination.type === "ai_agent") {
-    counters.aiTransferCount += 1;
-    rememberChainAgent(counters, resolved.agentConfigId);
+    noteAiHop(counters, resolved.agentConfigId);
   }
   const tabulation = await applyV2Tabulation({ config, theme: getV2ThemeById(config, themeId), moment: "transfer", organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved!.agentConfigId, destinationType: fallbackDestination.type });
   await writeV2Summary({ organizationId: orgId, conversationId: input.conversationId, contactId, agentId: resolved.agentConfigId, config, moment: "transfer", reason: handoffSummaryReason(fallbackDestination, config), tabulation });
