@@ -14,7 +14,7 @@ import {
 } from "@/services/deals";
 import type { BulkMarkStatusPayload } from "@/lib/queue";
 
-import { runWithConcurrency } from "./_concurrency";
+import { createEffectQueue, runWithConcurrency } from "./_concurrency";
 import {
   type BulkOperationErrorEntry,
   incrementOperationProgress,
@@ -30,7 +30,10 @@ const log = getLogger("jobs.leads.bulk-mark-status");
 export const BULK_MARK_STATUS_CHUNK_SIZE = 50;
 /** Mesmo ritmo do `bulk-change-owner`: rede de segurança entre blocos. */
 export const BULK_MARK_STATUS_CHUNK_PAUSE_MS = 1_000;
+/** Estoque, cotas e pós-venda em voo, por bloco. */
 const SIDE_EFFECT_CONCURRENCY = 3;
+/** Gatilhos em voo, somando todos os blocos do job. */
+const TRIGGER_CONCURRENCY = 3;
 
 /**
  * Handler do job `bulk-mark-status` (ações `mark_won` / `mark_lost` do
@@ -45,7 +48,11 @@ const SIDE_EFFECT_CONCURRENCY = 3;
  *      máximo 3 em voo, aguardados;
  *   4. board invalidado uma vez com os funis do bloco;
  *   5. histórico em lote (`createDealEventsMany`);
- *   6. gatilhos, com no máximo 3 em voo, aguardados.
+ *   6. gatilhos na fila do job, com no máximo 3 em voo somando os blocos.
+ *
+ * Automação lenta não segura os blocos seguintes: o job só espera a fila de
+ * gatilhos no fim, depois de concluir ou de ver o cancelamento. Num erro de
+ * bloco ele não espera: a nova tentativa segue enquanto a fila termina.
  *
  * Se a transação do bloco falhar, o bloco é refeito negócio a negócio com
  * `markDealWon`/`markDealLost` (sucesso parcial preservado, erro por
@@ -74,10 +81,12 @@ export async function processBulkMarkStatus(
 
   await markOperationStarted(operationId, organizationId);
 
+  const triggerQueue = createEffectQueue(TRIGGER_CONCURRENCY);
   for (let i = 0; i < dealIds.length; i += BULK_MARK_STATUS_CHUNK_SIZE) {
     if (i > 0) await sleep(BULK_MARK_STATUS_CHUNK_PAUSE_MS);
     if (await isOperationCancelled(operationId, organizationId)) {
       ctx.info("Operação cancelada — interrompendo chunks restantes");
+      await triggerQueue.idle();
       return;
     }
     const chunkIds = dealIds.slice(i, i + BULK_MARK_STATUS_CHUNK_SIZE);
@@ -177,7 +186,7 @@ export async function processBulkMarkStatus(
     await createDealEventsMany(events).catch((err: unknown) => {
       ctx.warn({ err: truncateErrorMessage(err) }, "createDealEventsMany falhou (best-effort)");
     });
-    await runWithConcurrency(triggers, SIDE_EFFECT_CONCURRENCY);
+    triggerQueue.push(triggers);
 
     await incrementOperationProgress(
       operationId,
@@ -193,6 +202,7 @@ export async function processBulkMarkStatus(
 
   await markOperationFinished(operationId, organizationId);
   ctx.info("bulk-mark-status finalizado");
+  await triggerQueue.idle();
 }
 
 function sleep(ms: number): Promise<void> {

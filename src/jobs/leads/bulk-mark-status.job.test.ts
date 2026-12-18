@@ -184,28 +184,75 @@ describe("processBulkMarkStatus", () => {
     expect(order).toEqual(["estoque", "quadro", "histórico", "gatilho"]);
   });
 
-  it("efeitos do lote e gatilhos: no máximo 3 em voo, aguardados antes do progresso", async () => {
+  it("efeitos do lote: no máximo 3 em voo, aguardados antes do progresso", async () => {
     const ids = ["d1", "d2", "d3", "d4"];
     mocks.findMany.mockResolvedValue(ids.map((id) => ({ id, status: "OPEN", stageId: "s1" })));
     let inFlight = 0;
     let peak = 0;
-    const slow = async () => {
+    let ended = 0;
+    const effects = ids.map(() => async () => {
       peak = Math.max(peak, ++inFlight);
       await new Promise((r) => setTimeout(r, 1));
       inFlight--;
-    };
-    const effects = ids.map(() => vi.fn(slow));
-    mocks.fireTrigger.mockImplementation(slow);
+      ended++;
+    });
     mocks.markDealsTerminalBatch.mockResolvedValue(batch(ids, "WON", { effects }));
     mocks.incrementOperationProgress.mockImplementationOnce(async () => {
-      expect(inFlight).toBe(0);
+      expect(ended).toBe(4);
     });
 
     await run({ dealIds: ids, status: "WON" });
-
-    for (const effect of effects) expect(effect).toHaveBeenCalledTimes(1);
-    expect(mocks.fireTrigger).toHaveBeenCalledTimes(4);
+    expect(mocks.incrementOperationProgress).toHaveBeenCalledTimes(1);
     expect(peak).toBe(3);
+  });
+
+  describe("gatilhos lentos", () => {
+    const SLOW = 30_000;
+    const total = BULK_MARK_STATUS_CHUNK_SIZE * 3;
+    const dealIds = Array.from({ length: total }, (_, i) => `d${i}`);
+    let inFlight = 0;
+    let peak = 0;
+    let fired = 0;
+    beforeEach(() => {
+      inFlight = peak = fired = 0;
+      vi.useFakeTimers();
+      mocks.findMany.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) =>
+        where.id.in.map((id) => ({ id, status: "OPEN", stageId: "s1" })),
+      );
+      const slow = async () => {
+        peak = Math.max(peak, ++inFlight);
+        await new Promise((r) => setTimeout(r, SLOW));
+        inFlight--;
+        fired++;
+      };
+      mocks.fireTrigger.mockImplementation(slow);
+      mocks.notifyDealStageChanged.mockImplementation(slow);
+    });
+
+    it("não seguram os blocos seguintes; o job conclui a operação e só então espera a fila", async () => {
+      let ended = false;
+      const done = run({ dealIds, status: "WON" }).then(() => (ended = true));
+
+      await vi.advanceTimersByTimeAsync(BULK_MARK_STATUS_CHUNK_PAUSE_MS * 2);
+      expect(mocks.markDealsTerminalBatch).toHaveBeenCalledTimes(3);
+      expect(mocks.markOperationFinished).toHaveBeenCalledTimes(1);
+      expect(fired).toBe(0);
+      expect(ended).toBe(false);
+
+      await vi.runAllTimersAsync();
+      await done;
+      // Dois por negócio: ganho/perdido e mudança de etapa.
+      expect(fired).toBe(total * 2);
+      expect(peak).toBe(3);
+    });
+
+    it("cancelada: para de gravar e ainda espera os gatilhos do que já gravou", async () => {
+      mocks.isOperationCancelled.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      await Promise.all([run({ dealIds, status: "WON" }), vi.runAllTimersAsync()]);
+      expect(mocks.markDealsTerminalBatch).toHaveBeenCalledTimes(1);
+      expect(fired).toBe(BULK_MARK_STATUS_CHUNK_SIZE * 2);
+      expect(mocks.markOperationFinished).not.toHaveBeenCalled();
+    });
   });
 
   it("anda em blocos e pausa entre eles", async () => {
