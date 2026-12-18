@@ -1,0 +1,60 @@
+/** Chave `ai.gateway` mal preenchida nunca derruba o agente: vale "sem gateway" e nenhum erro sobe. */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+const h = vi.hoisted(() => ({ raw: null as string | null, throwRead: false, count: async (): Promise<number> => 0 }));
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+vi.mock("@/lib/prisma-base", () => ({ prismaBase: { tagOnContact: { count: () => h.count() } } }));
+vi.mock("@/lib/org-settings", () => ({ getOrgSettingFor: async () => { if (h.throwRead) throw new Error("leitura"); return h.raw; } }));
+import { contactStopped, gatewayFor, samePhone } from "../switch";
+
+const PH = "5500900001234";
+const agents = (a: unknown) => JSON.stringify({ enabled: true, agents: { a1: a } });
+beforeEach(() => { h.raw = null; h.throwRead = false; h.count = async () => 0; });
+
+describe("gatewayFor com configuração inválida", () => {
+  const bad: Array<[string, string]> = [
+    ["phones numéricos", agents({ stopTag: "x", phones: [5500900001234] })],
+    ["phones é texto", agents({ stopTag: "x", phones: "5500900001234" })],
+    ["phones [null, {}]", agents({ stopTag: "x", phones: [null, {}] })],
+    ["stopTag numérico", agents({ stopTag: 123, allPhones: true })],
+    ["stopTag objeto", agents({ stopTag: {}, allPhones: true })],
+    ["stopTag só espaços", agents({ stopTag: "  ", allPhones: true })],
+    ["agents não é objeto", JSON.stringify({ enabled: true, agents: "x" })],
+    ["agents é lista", JSON.stringify({ enabled: true, agents: [1] })],
+    ["agente não é objeto", agents(7)],
+    ["agente nulo", agents(null)],
+    ["raiz é lista", "[]"],
+    ["raiz é número", "5"],
+    ["JSON inválido", "{não é json"],
+  ];
+  for (const [nome, raw] of bad) it(`${nome}: sem gateway e sem erro`, async () => { h.raw = raw; await expect(gatewayFor("o", "a1", PH)).resolves.toBeNull(); });
+  it("telefone de entrada que não é texto não casa; lista válida segue valendo", async () => {
+    h.raw = agents({ stopTag: "x", phones: ["+55 (00) 90000-1234"] });
+    await expect(gatewayFor("o", "a1", PH)).resolves.not.toBeNull();
+    await expect(gatewayFor("o", "a1", 5500900001234 as never)).resolves.toBeNull();
+    await expect(gatewayFor("o", "a1", null)).resolves.toBeNull();
+  });
+  it("lista com um item inválido e um válido: o válido ainda vale, o inválido não casa com ninguém", async () => {
+    h.raw = agents({ stopTag: "x", phones: [5500900001234, PH] });
+    await expect(gatewayFor("o", "a1", PH)).resolves.not.toBeNull();
+    await expect(gatewayFor("o", "a1", "5500900005678")).resolves.toBeNull();
+  });
+  it("samePhone não lança com valor que não é texto", () => { expect(samePhone(5500900001234 as never, PH)).toBe(false); expect(samePhone(PH, null as never)).toBe(false); });
+  it("leitura da configuração falha: sem gateway, sem erro", async () => { h.throwRead = true; await expect(gatewayFor("o", "a1", PH)).resolves.toBeNull(); });
+});
+
+describe("contactStopped nunca propaga erro", () => {
+  it("configuração inválida: false (sem gateway, o motor de antes decide), sem erro", async () => {
+    for (const raw of [agents({ stopTag: 123 }), "{não é json", JSON.stringify({ enabled: true, agents: "x" })]) { h.raw = raw; await expect(contactStopped("o", "a1", "c")).resolves.toBe(false); }
+  });
+  it("erro ao ler a etiqueta no banco: lado seguro do envio = true (não enviar)", async () => {
+    h.raw = agents({ stopTag: "parar", allPhones: true });
+    h.count = async () => { throw new Error("banco"); };
+    await expect(contactStopped("o", "a1", "c")).resolves.toBe(true);
+  });
+  it("etiqueta presente: true; ausente: false; sem contato: false", async () => {
+    h.raw = agents({ stopTag: "parar", allPhones: true });
+    h.count = async () => 1; await expect(contactStopped("o", "a1", "c")).resolves.toBe(true);
+    h.count = async () => 0; await expect(contactStopped("o", "a1", "c")).resolves.toBe(false);
+    await expect(contactStopped("o", "a1", null)).resolves.toBe(false);
+  });
+});

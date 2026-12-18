@@ -96,6 +96,16 @@ const sentences = (t: string) => t.split(/(?<=[.!?])\s+|\n+/).filter((x) => x.tr
 
 type GatewayOut = { sentReply?: string; handoff: boolean; closed: boolean };
 
+/** Motivos de envio barrado em que o silêncio é de propósito: uma pessoa ou outra mensagem do cliente já cobre a conversa. Fora daqui, não enviar exige nota e mensagem reserva. */
+const QUIET_SEND_REASONS = new Set(["superseded", "generation_superseded", "human_last_outbound", "human_replied_during_run", "assignee_changed", "assignee_not_ai", "phone_allowlist"]);
+/** Ações que já falam com o cliente ou entregam a conversa à equipe: com elas, um turno sem texto não é silêncio. */
+const COVERS_SILENCE = new Set(["send_message_model", "send_product", "send_whatsapp_template", "send_whatsapp_flow", "send_material_attachment", "ask_with_options", "start_survey", "send_message", "handoff"]);
+/** A última mensagem que o cliente recebeu já é este texto: a mensagem reserva não sai de novo em sequência (a nota sai). */
+async function repeatsLastOutbound(a: GatewayArgs, text: string): Promise<boolean> {
+  const last = await prisma.message.findFirst({ where: { conversationId: a.conversationId, direction: "out", isPrivate: false, messageType: { not: "note" } }, orderBy: { createdAt: "desc" }, select: { content: true } }).catch(() => null);
+  return !!last?.content && normalizeForMatch(last.content) === normalizeForMatch(text);
+}
+
 /**
  * Caminho seguro quando o gateway não consegue responder: o modelo do motor atual NUNCA assume. Nota interna para a equipe
  * dizendo o que houve + a mensagem reserva já configurada no agente (só sai se a nota ficou gravada); sem mensagem, silêncio + nota.
@@ -106,7 +116,7 @@ export async function runGatewayFallback(a: GatewayArgs, reason: string): Promis
     content: `O atendimento automático não respondeu a esta mensagem (${reason}). Mensagem do cliente: ${a.userMessage.slice(0, 300)}. A equipe precisa ver esta conversa.` }).then((r) => r.ok, () => false));
   const msg = a.config.fallback?.error?.message?.trim();
   let sent = false;
-  if (noted && msg && (await a.ownsTurn().catch(() => false))) {
+  if (noted && msg && (await a.ownsTurn().catch(() => false)) && !(await repeatsLastOutbound(a, msg))) {
     sent = !!(await sendV2TextMessage({ conversationId: a.conversationId, contactId: a.contactId, agentUserId: a.agent.userId, text: msg, channel: a.channel, autonomyMode: a.actionCtx.autonomyMode, humanBehavior: v2HumanBehavior(a.config as never) }).catch(() => ({ sent: false }))).sent;
   }
   await logV2Turn({ organizationId: a.orgId, conversationId: a.conversationId, agentId: a.agent.configId, turnId: a.turnId, inboundText: a.userMessage, crmContext: a.context, prompt: "gateway",
@@ -286,9 +296,9 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: { sent?: string }):
   };
   /** O que a mensagem diz que foi feito, ou que alguém fará, sem registro que confirme. */
   const unproven = async (t: string): Promise<string[] | null> => {
-    const facts = JSON.stringify({ feito_neste_turno: used.map((u) => ({ ferramenta: u.toolName, pedido: u.args, resultado: /search/.test(u.toolName) ? "consulta" : u.result })), registros_internos_anteriores: internal, retomadas_agendadas: await pending().catch(() => []), conversa_na_fila_da_equipe: a.queued === true }).slice(0, 9000);
+    const facts = JSON.stringify({ registros_gravados_antes: told.map((texto) => ({ tipo: "nota para a equipe gravada pelo atendimento em turno anterior", texto })), feito_neste_turno: used.map((u) => ({ ferramenta: u.toolName, pedido: u.args, resultado: /search/.test(u.toolName) ? "consulta" : u.result })), registros_internos_anteriores: internal, retomadas_agendadas: await pending().catch(() => []), conversa_na_fila_da_equipe: a.queued === true }).slice(0, 10500);
     for (let i = 0; i < 2; i++) {
-      const r = await generateWithTools({ model: a.model ?? a.config.model, apiKey, tools: {}, maxSteps: 1, maxOutputTokens: 400, system: "Você confere uma mensagem de atendimento antes do envio, comparando com os registros do sistema. Aponte só as frases que: (1) afirmam que o atendimento já fez, anotou, avisou, reservou, enviou, alterou ou agendou algo que não aparece nos registros com resultado ok e sobre o mesmo assunto, ou negam ter feito o que os registros mostram; (2) prometem que uma pessoa ou a equipe vai confirmar, retornar ou resolver, ou que o atendimento fará algo mais tarde, sem aviso à equipe ou agendamento registrado sobre isso; (3) prometem aprovação, concessão ou prazo de resposta a pedido de condição melhor (request_better_terms só prova que o pedido foi registrado, nunca que será aprovado nem quando será respondido); (4) dizem qual item é o mais barato, o mais caro ou o menor preço sem offers_by_price, ou diferente do que ela devolveu. Não aponte: informação sobre regras e funcionamento do negócio, perguntas, ofertas de ajuda, o que o cliente fará, o que já foi dito como impossível. Copie cada frase apontada, uma por linha, sem comentar. Se não houver, responda só OK.", messages: [{ role: "user", content: `Registros: ${facts}\n\nCliente: ${a.userMessage}\n\nMensagem a conferir:\n${t}` }] }).catch(() => null);
+      const r = await generateWithTools({ model: a.model ?? a.config.model, apiKey, tools: {}, maxSteps: 1, maxOutputTokens: 400, system: "Você confere uma mensagem de atendimento antes do envio, comparando com os registros do sistema. Aponte só as frases que: (1) afirmam que o atendimento já fez, anotou, avisou, reservou, enviou, alterou ou agendou algo que não aparece nos registros com resultado ok e sobre o mesmo assunto, ou negam ter feito o que os registros mostram; (2) prometem que uma pessoa ou a equipe vai confirmar, retornar ou resolver, ou que o atendimento fará algo mais tarde, sem aviso à equipe ou agendamento registrado sobre isso; (3) prometem aprovação, concessão ou prazo de resposta a pedido de condição melhor (request_better_terms só prova que o pedido foi registrado, nunca que será aprovado nem quando será respondido); (4) dizem qual item é o mais barato, o mais caro ou o menor preço sem offers_by_price, ou diferente do que ela devolveu. Registros de turnos anteriores (registros_gravados_antes, registros_internos_anteriores) provam que a equipe foi avisada ou que o pedido foi registrado quando tratam do mesmo assunto da frase: a frase que só confirma isso ao cliente que perguntou não é apontada. Nunca provam nada a fala do cliente, o texto da própria mensagem e as regras do negócio. Não aponte: informação sobre regras e funcionamento do negócio, perguntas, ofertas de ajuda, o que o cliente fará, o que já foi dito como impossível. Copie cada frase apontada, uma por linha, sem comentar. Se não houver, responda só OK.", messages: [{ role: "user", content: `Registros: ${facts}\n\nCliente: ${a.userMessage}\n\nMensagem a conferir:\n${t}` }] }).catch(() => null);
       if (r) { tokensIn += r.inputTokens; tokensOut += r.outputTokens; }
       const found = flaggedSentences(t, r?.text);
       if (found) return found;
@@ -327,7 +337,8 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: { sent?: string }):
     const moved = stopFailed && wantsTeam !== null && ((await toTeam()) || (await toTeam()));
     if (moved) await upsertV2ConversationState({ organizationId: a.orgId, conversationId: a.conversationId, agentId: a.agent.configId, stage: "active", owner: "pessoa", versionId: a.versionId });
     await log(undefined, moved, "no_reply_generated");
-    return done.length ? { handoff: moved, closed: false } : runGatewayFallback(a, "no_reply_generated");
+    // Ação feita não basta: só vale como resposta a que fala com o cliente ou entrega a conversa à equipe. Do contrário, nota + mensagem reserva.
+    return moved || done.some((r) => r.ok && COVERS_SILENCE.has(r.action.type)) ? { handoff: moved, closed: false } : runGatewayFallback(a, "no_reply_generated");
   }
   if (!(await a.ownsTurn())) { await log(undefined, false, "turn_lost"); return { handoff: false, closed: false }; }
   let s = await send(reply);
@@ -340,5 +351,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: { sent?: string }):
   const handoff = wantsTeam !== null && (s.sent || stopFailed) && ((await toTeam()) || (await toTeam()));
   await upsertV2ConversationState({ organizationId: a.orgId, conversationId: a.conversationId, agentId: a.agent.configId, stage: "active", owner: handoff || a.queued ? "pessoa" : "agente", versionId: a.versionId });
   await log(s.sent ? reply : undefined, handoff, s.sent ? (wantsTeam !== null && !handoff ? "handoff_failed" : undefined) : `not_sent:${s.reason ?? "?"}`);
+  // Não saiu e nada explica o silêncio (repetição, trava, falha de envio): a equipe é avisada e sai a mensagem reserva, sem chamada nova ao modelo.
+  if (!s.sent && !QUIET_SEND_REASONS.has(s.reason ?? "")) return { ...(await runGatewayFallback(a, `not_sent_${s.reason ?? "unknown"}`)), handoff };
   return { sentReply: s.sent ? reply : undefined, handoff, closed: false };
 }

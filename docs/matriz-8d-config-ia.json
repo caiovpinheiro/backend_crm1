@@ -319,6 +319,7 @@
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-store.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -591,6 +592,7 @@
     "src/services/__tests__/merge-contacts-webchat.test.ts",
     "src/services/__tests__/painel-service-primary-fallback.test.ts",
     "src/services/__tests__/small-table-caches.query-count.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/agents-list.test.ts",
     "src/services/ai-v2/__tests__/calendar-import.test.ts",
@@ -734,6 +736,7 @@
     "src/app/api/ai-agents-v2/[id]/review/[runId]/route.test.ts",
     "src/app/api/ai-agents-v2/[id]/route.test.ts",
     "src/lib/ai-v2/first-attendance-ownership-config.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
@@ -766,6 +769,7 @@
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-store.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -837,6 +841,7 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-config-material.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
@@ -867,7 +872,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts, src/services/ai-v2/__tests__/conferencia-config-material.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-gateway/__tests__/silencio.test.ts, src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -1578,6 +1583,7 @@
     "src/services/__tests__/painel-funnel-flows.test.ts",
     "src/services/__tests__/painel-funnel-lost-stage.test.ts",
     "src/services/__tests__/painel-funnel-novos.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
@@ -2384,6 +2390,7 @@
    ],
    "testes": [
     "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
@@ -2433,7 +2440,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/publish/route.test.ts, src/services/ai-v2/__tests__/actions-report.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/publish/route.test.ts, src/services/ai-gateway/__tests__/silencio.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -4034,6 +4041,7 @@
     "src/services/ai-v2/__tests__/handoff-golden-master.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -4224,6 +4232,7 @@
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -4347,6 +4356,7 @@
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/lost-deal-context.test.ts",
@@ -4450,6 +4460,7 @@
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -4567,6 +4578,7 @@
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -4847,6 +4859,7 @@
     "src/services/ai-v2/__tests__/grounding-sources.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -5002,6 +5015,7 @@
     "src/lib/proactive-send-coverage.test.ts",
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/product-message-buttons.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
@@ -5146,11 +5160,13 @@
    "testes": [
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/product-message-buttons.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/harness.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
@@ -5371,6 +5387,7 @@
     "src/services/ai-v2/__tests__/handoff-sla-store.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-worker.test.ts",
     "src/services/ai-v2/__tests__/handoff.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -6964,6 +6981,7 @@
     "src/lib/mcp/mcp.integration.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -10187,6 +10205,7 @@
    "testes": [
     "src/lib/meta-webhook/__tests__/ai-automation-routing.test.ts",
     "src/lib/webchat/__tests__/inbound.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
@@ -10202,6 +10221,7 @@
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/grounding-sources.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -10250,6 +10270,7 @@
    "testes": [
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -11548,6 +11569,7 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/listen-extract.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts"
    ],
@@ -12283,6 +12305,7 @@
     "src/services/__tests__/post-close-return.test.ts",
     "src/services/__tests__/system-presence-ping-throttle.test.ts",
     "src/services/__tests__/tab-counts-cache.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
@@ -12369,6 +12392,7 @@
     "src/services/__tests__/post-close-return.test.ts",
     "src/services/__tests__/system-presence-ping-throttle.test.ts",
     "src/services/__tests__/tab-counts-cache.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
@@ -12519,6 +12543,7 @@
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/product-message-buttons.test.ts",
     "src/services/__tests__/scheduled-messages-proactive-kill-switch.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
@@ -12654,6 +12679,7 @@
     "src/services/__tests__/cross-org.integration.test.ts",
     "src/services/__tests__/email-rules-proactive-kill-switch.test.ts",
     "src/services/__tests__/outbound-messaging-send.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
@@ -12926,6 +12952,7 @@
     "src/services/__tests__/outbound-messaging-send.test.ts",
     "src/services/__tests__/painel-service-primary-fallback.test.ts",
     "src/services/__tests__/post-close-return.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
@@ -13046,6 +13073,7 @@
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/scheduled-messages-proactive-kill-switch.test.ts",
     "src/services/__tests__/stale-outbound-sweeper.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
@@ -13612,6 +13640,7 @@
     "src/services/ai-v2/__tests__/handoff-golden-master.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -14837,6 +14866,7 @@
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -14878,6 +14908,7 @@
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -14910,6 +14941,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -14921,7 +14953,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine-params.test.ts, src/services/ai-v2/__tests__/inactivity-opt-out.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine-params.test.ts, src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -14970,6 +15002,7 @@
    "testes": [
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -15000,6 +15033,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
@@ -15010,7 +15044,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/inactivity-opt-out.test.ts, src/services/ai-v2/__tests__/inactivity-rajada.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts, src/services/ai-v2/__tests__/inactivity-opt-out.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16615,6 +16649,7 @@
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -16656,6 +16691,7 @@
     "src/lib/mcp/mcp-conversations.integration.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine-params.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -19142,6 +19178,7 @@
     "src/services/ai-v2/__tests__/handoff-sla-store.test.ts",
     "src/services/ai-v2/__tests__/handoff-sla-worker.test.ts",
     "src/services/ai-v2/__tests__/handoff.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -19518,6 +19555,7 @@
     "src/services/__tests__/painel-service-primary-fallback.test.ts",
     "src/services/__tests__/painel-service-sections.test.ts",
     "src/services/__tests__/product-button-click.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
@@ -19635,6 +19673,7 @@
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/product-message-buttons.test.ts",
     "src/services/__tests__/product-messages-buttons.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
@@ -19654,6 +19693,7 @@
     "src/services/ai-v2/__tests__/grounding.test.ts",
     "src/services/ai-v2/__tests__/handoff-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/handoff-readiness-integration.test.ts",
+    "src/services/ai-v2/__tests__/inactivity-gateway-config.test.ts",
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",

@@ -12,8 +12,12 @@ export type GatewayAgent = {
 };
 export type GatewayConfig = { enabled?: boolean; agents?: Record<string, GatewayAgent> };
 const digits = (p: string) => p.replace(/\D/g, "");
+const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
+const text = (x: unknown): x is string => typeof x === "string" && x.trim().length > 0;
 /** Mesmo número = mesmos dígitos, igualdade EXATA. Sem regra de país no código: cada forma (com/sem prefixo, com/sem nono dígito) é listada na configuração. */
 export function samePhone(a: string, b: string): boolean {
+  // Valor que não é texto não casa com ninguém (nada é convertido para "consertar" a configuração).
+  if (typeof a !== "string" || typeof b !== "string") return false;
   const x = digits(a), y = digits(b);
   return !!x && x === y;
 }
@@ -21,25 +25,36 @@ export function samePhone(a: string, b: string): boolean {
 async function agentEntry(orgId: string, agentId: string): Promise<GatewayAgent | null> {
   try {
     const raw = await getOrgSettingFor(orgId, GATEWAY_KEY);
-    const cfg = raw ? (JSON.parse(raw) as GatewayConfig) : null;
-    return cfg?.enabled === true ? (cfg.agents?.[agentId] ?? null) : null;
+    const cfg = raw ? (JSON.parse(raw) as unknown) : null;
+    if (!isObj(cfg) || cfg.enabled !== true || !isObj(cfg.agents)) return null;
+    const entry = cfg.agents[agentId];
+    return isObj(entry) ? (entry as GatewayAgent) : null;
   } catch { return null; }
 }
 
 export async function gatewayFor(orgId: string, agentId: string, phone: string | null): Promise<GatewayAgent | null> {
-  const a = await agentEntry(orgId, agentId);
-  if (!a) return null;
-  // Sem etiqueta de parar configurada = sem mecanismo de parar = sem gateway.
-  if (!a.stopTag?.trim()) return null;
-  const listed = a.allPhones === true || (Array.isArray(a.phones) && a.phones.length > 0 && !!phone && a.phones.some((p) => samePhone(p, phone)));
-  return listed ? a : null;
+  // Configuração inválida nunca lança: vale "sem gateway" (o turno segue o caminho de antes) e os outros agentes e telefones não são afetados.
+  try {
+    const a = await agentEntry(orgId, agentId);
+    if (!a) return null;
+    // Sem etiqueta de parar configurada (ausente, vazia ou que não é texto) = sem mecanismo de parar = sem gateway.
+    if (!text(a.stopTag)) return null;
+    const listed = a.allPhones === true || (Array.isArray(a.phones) && a.phones.length > 0 && typeof phone === "string" && !!phone && a.phones.some((p) => typeof p === "string" && samePhone(p, phone)));
+    return listed ? a : null;
+  } catch { return null; }
 }
 
 export async function hasTag(orgId: string, contactId: string, tag: string | undefined): Promise<boolean> {
-  return !!tag && (await prismaBase.tagOnContact.count({ where: { contactId, contact: { organizationId: orgId }, tag: { name: { equals: tag, mode: "insensitive" } } } })) > 0;
+  return text(tag) && (await prismaBase.tagOnContact.count({ where: { contactId, contact: { organizationId: orgId }, tag: { name: { equals: tag, mode: "insensitive" } } } })) > 0;
 }
 
 /** O contato pediu para parar e isso está gravado: envio por iniciativa do agente não sai. */
 export async function contactStopped(orgId: string, agentId: string, contactId: string | null | undefined): Promise<boolean> {
-  return !!contactId && hasTag(orgId, contactId, (await agentEntry(orgId, agentId))?.stopTag);
+  if (!contactId) return false;
+  try {
+    return await hasTag(orgId, contactId, (await agentEntry(orgId, agentId))?.stopTag);
+  } catch {
+    // Não deu para ler a etiqueta: lado seguro do envio por iniciativa do agente = tratar como "pediu para parar" (não enviar). Nunca propaga o erro.
+    return true;
+  }
 }
