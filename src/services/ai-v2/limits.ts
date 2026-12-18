@@ -44,6 +44,8 @@ export interface V2Counters {
   waitOffer?: { at: string; labels: string[]; minutes?: number; state: "busy" | "unknown" | "closed"; answered?: "wait" | "later"; planned?: { type: string; id?: string } };
   /** Agente de IA que passou esta conversa para o atual — não devolver para ele (ping-pong). */
   receivedFromAgentId?: string;
+  /** O agente anterior passou um pedido explícito de atendente para este (IA): transferir para a equipe, não atender. */
+  humanRequestForwarded?: boolean;
   /** Áudio: o cliente aceitou ou recusou receber resposta por voz. */
   voiceConsent?: "granted" | "denied";
   /** Áudio: a pergunta de permissão já foi feita nesta conversa. */
@@ -116,6 +118,7 @@ export function parseV2Counters(raw: unknown): V2Counters {
     ...(r.noDestinationNoticeSent === true ? { noDestinationNoticeSent: true } : {}),
     ...parseWaitOffer(r.waitOffer),
     ...(typeof r.receivedFromAgentId === "string" && r.receivedFromAgentId ? { receivedFromAgentId: r.receivedFromAgentId } : {}),
+    ...(r.humanRequestForwarded === true ? { humanRequestForwarded: true } : {}),
     ...(r.voiceConsent === "granted" || r.voiceConsent === "denied" ? { voiceConsent: r.voiceConsent } : {}),
     ...(r.voiceAsked === true ? { voiceAsked: true } : {}),
     ...(r.voiceClientAudio === true ? { voiceClientAudio: true } : {}),
