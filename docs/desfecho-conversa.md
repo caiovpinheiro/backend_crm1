@@ -28,6 +28,8 @@ Onde o status muda de fato, sempre depois do commit, com `source` por caminho:
 Mais de um gancho para o mesmo fechamento é seguro (unique por negócio, resultado e instante). A gravação é
 best-effort, em fila própria com concorrência 1 e leituras em série (no máximo 1 conexão do pool por processo),
 fora do caminho da requisição. Se falhar, só vira log. O negócio não muda.
+Com mais de um negócio na fila (ganhar/perder em massa), grava em blocos de até 50: as mesmas linhas, com cerca de 9 comandos
+por organização do bloco. Se o bloco falhar, refaz negócio a negócio.
 A atribuição é ancorada no fechamento (`closedAt`): só contam conversas criadas, mensagens e eventos até esse instante,
 então o resultado não depende do atraso da fila. Ao mesclar contatos, as linhas do duplicado passam para o contato que
 fica (a cascata só vale na exclusão do contato).
@@ -42,8 +44,8 @@ Etapa "de conversão" além de Ganho/Perdido não existe no modelo (só `Stage.i
 | `DB_RETENTION_DEAL_OUTCOMES_DAYS` | 730 | retenção da tabela |
 
 Liga por padrão porque só grava telemetria (ids, códigos e horários), não envia nada, não muda negócio,
-conversa nem mensagem, e o custo é de 4 a 6 leituras indexadas, em série, por negócio fechado, fora do caminho
-da requisição. Sem a variável, o comportamento do produto é o de hoje.
+conversa nem mensagem, e o custo é de 4 a 6 leituras indexadas, em série, por negócio fechado (ou por bloco de até 50,
+em massa), fora do caminho da requisição. Sem a variável, o comportamento do produto é o de hoje.
 
 ## Relatório
 

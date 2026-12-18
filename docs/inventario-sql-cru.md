@@ -8,19 +8,19 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 537 | 96 |
+| `src/` inteiro | 539 | 97 |
 | Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 259 | 27 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
-| org_no_texto | 289 | 116 |
+| org_no_texto | 291 | 116 |
 | sem_org_no_texto | 129 | 80 |
 | catalogo_ou_ddl | 119 | 63 |
 
 | Via | Chamadas |
 |---|---|
 | cru | 535 |
-| involucro | 2 |
+| involucro | 4 |
 
 | Método | Chamadas |
 |---|---|
@@ -28,7 +28,7 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 | $executeRawUnsafe | 166 |
 | $queryRawUnsafe | 155 |
 | $executeRaw | 40 |
-| queryRawForOrg | 2 |
+| queryRawForOrg | 4 |
 
 ### Fonte dos identificadores (consultas sem org no texto)
 
@@ -102,6 +102,8 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/coverage/shadow/shadow-sql.ts` | `loadConversationStates` | cru | `ai_simple_conversation_states`, `automation_contexts`, `channels`, `conversations`, `messages`, `users` | estado das conversas já escolhidas por consulta com org; só leitura, sem texto de mensagem. |
 | `src/services/coverage/shadow/shadow-sql.ts` | `loadPendingInbound` | cru | `messages` | mensagens do cliente das conversas já escolhidas (org do laço); texto só em memória, nunca gravado nem logado. |
 | `src/services/coverage/shadow/shadow-sql.ts` | `updateOpenEpisode` | cru | `?` | UPDATE só da tabela de episódios, por id do próprio episódio já lido da org do laço. |
+| `src/services/deal-outcome/record.ts` | `loadMessageAuthors` | involucro | `activity_events` | filtro `organizationId` no WHERE; o limite de horário por conversa poda as partições de activity_events. |
+| `src/services/deal-outcome/record.ts` | `loadOutboundByDeal` | involucro | `messages` | filtro `organizationId` no WHERE; o limite de horário muda por negócio e o Prisma faria três leituras por conversa. |
 | `src/services/deals.ts` | `loadLastNoteAtByDeal` | involucro | `notes` | só MAX(createdAt) de notes por deal/contato, org como filtro em cada ramo; não lê o conteúdo. |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | SET TRANSACTION READ ONLY, sem dado de cliente |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | catálogo (to_regclass), nome de tabela constante do registro |
@@ -188,6 +190,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/dashboard.ts` | 3 | 2 | 1 | 0 |  |
 | `src/services/db-retention.ts` | 3 | 0 | 2 | 1 |  |
 | `src/services/deal-duplicates.ts` | 6 | 2 | 1 | 3 |  |
+| `src/services/deal-outcome/record.ts` | 2 | 2 | 0 | 0 |  |
 | `src/services/deal-product-price-sync.ts` | 1 | 0 | 1 | 0 |  |
 | `src/services/deals.ts` | 13 | 11 | 1 | 1 |  |
 | `src/services/demands.ts` | 4 | 0 | 1 | 3 |  |
