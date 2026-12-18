@@ -1401,6 +1401,7 @@
     "src/lib/__tests__/auth-helpers.test.ts",
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
     "src/lib/authz/__tests__/authz-core.test.ts",
+    "src/lib/authz/__tests__/funnel-visibility-sse-cache.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",

@@ -228,7 +228,6 @@ export async function GET(request: Request) {
   let closed = false;
   let unregisterShutdown: (() => void) | null = null;
   let cardGateRetry: ReturnType<typeof setTimeout> | null = null;
-  const convBlockCache = new Map<string, { at: number; blocked: boolean }>();
 
   // Remonta o gate de card depois de uma falha (até conseguir ou a conexão
   // fechar). Até lá o `denyAllInboxSseCards` segue valendo.
@@ -412,7 +411,6 @@ export async function GET(request: Request) {
                   visible,
                   { organizationId, isSuperAdmin },
                   resolveAuthz,
-                  convBlockCache,
                 )
               ) {
                 return;
@@ -481,7 +479,6 @@ async function sseEventHiddenByFunnel(
   data: unknown,
   user: { organizationId: string | null; isSuperAdmin: boolean },
   resolveAuthz: () => Promise<AuthzContext>,
-  convCache: Map<string, { at: number; blocked: boolean }>,
 ): Promise<boolean> {
   if (!user.organizationId || user.isSuperAdmin) return false;
   const pipelineId = readId(data, "pipelineId");
@@ -495,14 +492,8 @@ async function sseEventHiddenByFunnel(
   if (stageId && !canViewStage(ctx, stageId)) return true;
   if (!conversationId) return false;
 
-  const cached = convCache.get(conversationId);
-  const now = Date.now();
-  if (cached && now - cached.at < 15_000) return cached.blocked;
-  const blocked = await conversationBlockedByFunnel(
-    user.organizationId,
-    conversationId,
-    ctx,
-  );
-  convCache.set(conversationId, { at: now, blocked });
-  return blocked;
+  // Os dados da conversa vêm do cache do processo (compartilhado entre as
+  // conexões, 15 s, uma consulta por conversa mesmo com pedidos simultâneos);
+  // a decisão é deste usuário, em memória.
+  return conversationBlockedByFunnel(user.organizationId, conversationId, ctx);
 }
