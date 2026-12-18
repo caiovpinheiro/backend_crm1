@@ -283,6 +283,7 @@
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
@@ -735,6 +736,7 @@
     "src/lib/ai-v2/first-attendance-ownership-config.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/agents-draft-conflict.test.ts",
@@ -1406,6 +1408,7 @@
     "src/lib/__tests__/auth-helpers.test.ts",
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
     "src/lib/authz/__tests__/authz-core.test.ts",
+    "src/lib/authz/__tests__/funnel-visibility-sse-cache.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/context.test.ts",
@@ -9542,6 +9545,7 @@
     "src/services/__tests__/automation-soltura-ritmo.test.ts",
     "src/services/__tests__/automation-trigger-fastpath.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
@@ -9597,6 +9601,7 @@
     "src/services/__tests__/automation-soltura-ritmo.test.ts",
     "src/services/__tests__/automation-trigger-fastpath.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
@@ -15898,6 +15903,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
@@ -15908,7 +15914,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -15930,6 +15936,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
@@ -15940,7 +15947,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -15961,6 +15968,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
@@ -15971,7 +15979,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -15993,6 +16001,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
@@ -16003,7 +16012,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16022,6 +16031,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
@@ -16032,7 +16042,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16053,6 +16063,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts"
@@ -16063,7 +16074,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-worker.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16085,6 +16096,7 @@
    "testes": [
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/services/__tests__/automation-context-silent-release.test.ts",
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
@@ -16118,6 +16130,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
     "src/services/ai-v2/__tests__/regression-corpus/harness.ts"
@@ -16128,7 +16141,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda.test.ts, src/services/ai-v2/__tests__/inactivity.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16156,6 +16169,7 @@
     "src/services/__tests__/automation-continue-from-step-result.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
+    "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",

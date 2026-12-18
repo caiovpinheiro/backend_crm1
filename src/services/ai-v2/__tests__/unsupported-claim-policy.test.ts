@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { callV2LLM } from "../llm";
 import { runWithV2Trace, takeV2Facts } from "../trace";
@@ -105,6 +105,13 @@ async function run(overrides: Partial<V2AgentConfig> = {}) {
 describe("política para afirmação sem base (unsupportedClaimPolicy)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // O prompt leva a hora com minutos: sem fixar o relógio, o minuto virava
+    // entre as duas execuções comparadas e o teste falhava por acaso.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-18T15:00:00Z"));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("padrão = 'log': sem a política e com 'log' explícito o fluxo é idêntico (mesmas chamadas, mesmo prompt, mesmo fato)", async () => {
