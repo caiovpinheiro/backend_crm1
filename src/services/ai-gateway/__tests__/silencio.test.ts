@@ -8,7 +8,7 @@ const h = vi.hoisted(() => {
   const st = {
     outbound: [] as string[], notes: [] as string[], logs: [] as Array<Record<string, any>>, calls: [] as string[],
     agentNotes: [] as string[], privateMsgs: [] as string[], lastFacts: "", sendReason: "dup" as string,
-    done: [] as unknown[], main: (_t: string, _s: any) => "" as string | Promise<string>, conf: (_m: string, _f: any) => "OK", reserve: "" as string | undefined,
+    done: [] as unknown[], tagged: false, tagThrows: false, tagCalls: 0, main: (_t: string, _s: any) => "" as string | Promise<string>, conf: (_m: string, _f: any) => "OK", reserve: "" as string | undefined,
   };
   return st;
 });
@@ -42,7 +42,7 @@ vi.mock("@/services/ai-v2/tools", () => ({ listV2ProductsByPrice: async () => ({
 vi.mock("@/services/ai-v2/state", () => ({ upsertV2ConversationState: async () => undefined }));
 vi.mock("@/services/ai-v2/agent-task", () => ({ createAgentTask: async () => ({}) }));
 vi.mock("@/services/ai-v2/log", () => ({ logV2Turn: async (x: any) => { h.logs.push(x); } }));
-vi.mock("../switch", () => ({ hasTag: async () => false }));
+vi.mock("../switch", () => ({ hasTag: async () => { h.tagCalls++; if (h.tagThrows) throw new Error("banco"); return h.tagged; } }));
 vi.mock("../price", async (orig) => ({ ...(await orig<object>()), loadIndividualPrices: async () => new Map() }));
 vi.mock("@/services/ai-v2/agenda", async (orig) => ({ ...(await orig<object>()), agendaTimezone: () => "UTC", isOptOut: () => false }));
 vi.mock("@/services/outbound-messaging", () => ({ createInternalNoteOnConversation: async (x: any) => { h.notes.push(x.content); return { ok: true }; } }));
@@ -74,7 +74,7 @@ vi.mock("@/services/ai/provider", () => ({
   },
 }));
 
-import { runGatewayTurn } from "../turn";
+import { runGatewayFallback, runGatewayTurn } from "../turn";
 
 const OLD = "Seu pedido de vencimento depois do dia 10 ficou registrado para análise.";
 const CLAIM = "Sim, avisei que você quer o vencimento depois do dia 10.";
@@ -93,7 +93,7 @@ const p07Main = (t: string) => ({ first: CLAIM, honest: OLD, dup: CLAIM, last: "
 const flagsAvisei = (m: string) => (/avisei/i.test(m) ? m : "OK");
 
 beforeEach(() => {
-  Object.assign(h, { outbound: [OLD], notes: [], logs: [], calls: [], agentNotes: [], privateMsgs: [], lastFacts: "", sendReason: "dup", main: p07Main, conf: flagsAvisei, reserve: RESERVE });
+  Object.assign(h, { tagged: false, tagThrows: false, tagCalls: 0, outbound: [OLD], notes: [], logs: [], calls: [], agentNotes: [], privateMsgs: [], lastFacts: "", sendReason: "dup", main: p07Main, conf: flagsAvisei, reserve: RESERVE });
 });
 
 describe("turno sem resposta e sem nota", () => {
@@ -173,5 +173,45 @@ describe("pergunta sobre o que já foi avisado", () => {
     await runGatewayTurn(args({ userMessage: "vc já avisou eles do vencimento depois do dia 10, certo?" }));
     expect(JSON.parse(h.lastFacts).registros_gravados_antes).toEqual([]);
     expect(h.outbound.some((o) => o === CLAIM)).toBe(false);
+  });
+});
+
+describe("caminho seguro × pedido de parar", () => {
+  const STOP_OK = "Combinado, não envio mais mensagens.";
+  it("(1a) etiqueta de parar gravada: só a nota, nenhuma mensagem ao cliente", async () => {
+    h.tagged = true; h.outbound = [];
+    const out = await runGatewayFallback(args(), "qualquer_motivo");
+    expect(h.notes).toHaveLength(1);
+    expect(h.outbound).toEqual([]);
+    expect(out.sentReply).toBeUndefined();
+  });
+  it("(1b) sem etiqueta: nota e mensagem reserva, como antes", async () => {
+    h.outbound = [];
+    const out = await runGatewayFallback(args(), "qualquer_motivo");
+    expect(h.notes).toHaveLength(1);
+    expect(h.outbound).toEqual([RESERVE]);
+    expect(out.sentReply).toBe(RESERVE);
+  });
+  it("(1c) leitura da etiqueta falha: só a nota (lado seguro)", async () => {
+    h.tagThrows = true; h.outbound = [];
+    await runGatewayFallback(args(), "qualquer_motivo");
+    expect(h.notes).toHaveLength(1);
+    expect(h.outbound).toEqual([]);
+  });
+  it("(1d) pedido de parar repetido: a confirmação é barrada como repetição e a mensagem reserva NÃO sai", async () => {
+    h.tagged = true; h.outbound = [STOP_OK];
+    h.main = () => STOP_OK;
+    h.conf = () => "OK";
+    await runGatewayTurn(args({ userMessage: "pare de mandar mensagem, já disse" }));
+    expect(h.notes).toHaveLength(1);
+    expect(h.outbound).toEqual([STOP_OK]);
+  });
+  it("sem a etiqueta gravada o mesmo cenário continua com nota e mensagem reserva", async () => {
+    h.outbound = [STOP_OK];
+    h.main = () => STOP_OK;
+    h.conf = () => "OK";
+    await runGatewayTurn(args({ userMessage: "pare de mandar mensagem, já disse" }));
+    expect(h.notes).toHaveLength(1);
+    expect(h.outbound).toEqual([STOP_OK, RESERVE]);
   });
 });

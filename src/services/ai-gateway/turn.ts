@@ -115,8 +115,10 @@ export async function runGatewayFallback(a: GatewayArgs, reason: string): Promis
   const noted = (await a.ownsTurn().catch(() => false)) && (await createInternalNoteOnConversation({ conversationId: a.conversationId, actor: { id: a.agent.userId, organizationId: a.orgId },
     content: `O atendimento automático não respondeu a esta mensagem (${reason}). Mensagem do cliente: ${a.userMessage.slice(0, 300)}. A equipe precisa ver esta conversa.` }).then((r) => r.ok, () => false));
   const msg = a.config.fallback?.error?.message?.trim();
+  // Quem pediu para parar (etiqueta gravada) só tem a nota para a equipe. Etiqueta ilegível: o lado seguro é não enviar a mensagem (a nota sai).
+  const stoppedOrUnknown = !!msg && (await hasTag(a.orgId, a.contactId, a.stopTag).catch(() => true));
   let sent = false;
-  if (noted && msg && (await a.ownsTurn().catch(() => false)) && !(await repeatsLastOutbound(a, msg))) {
+  if (noted && msg && !stoppedOrUnknown && (await a.ownsTurn().catch(() => false)) && !(await repeatsLastOutbound(a, msg))) {
     sent = !!(await sendV2TextMessage({ conversationId: a.conversationId, contactId: a.contactId, agentUserId: a.agent.userId, text: msg, channel: a.channel, autonomyMode: a.actionCtx.autonomyMode, humanBehavior: v2HumanBehavior(a.config as never) }).catch(() => ({ sent: false }))).sent;
   }
   await logV2Turn({ organizationId: a.orgId, conversationId: a.conversationId, agentId: a.agent.configId, turnId: a.turnId, inboundText: a.userMessage, crmContext: a.context, prompt: "gateway",

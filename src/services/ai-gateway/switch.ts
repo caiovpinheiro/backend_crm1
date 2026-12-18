@@ -49,12 +49,19 @@ export async function hasTag(orgId: string, contactId: string, tag: string | und
 }
 
 /** O contato pediu para parar e isso está gravado: envio por iniciativa do agente não sai. */
-export async function contactStopped(orgId: string, agentId: string, contactId: string | null | undefined): Promise<boolean> {
-  if (!contactId) return false;
+export type StopState = "stopped" | "free" | "unknown";
+/**
+ * Três estados: "stopped" = etiqueta gravada; "free" = lida e ausente (ou chave desligada/inválida: nem consulta);
+ * "unknown" = a leitura falhou. "unknown" NÃO é pedido de parar: quem chama não envia nada por iniciativa do agente
+ * nesta passada, mas também não cancela nem fecha nada; adia e tenta de novo. Nunca propaga erro.
+ */
+export async function contactStopState(orgId: string, agentId: string, contactId: string | null | undefined): Promise<StopState> {
+  if (!contactId) return "free";
   try {
-    return await hasTag(orgId, contactId, (await agentEntry(orgId, agentId))?.stopTag);
-  } catch {
-    // Não deu para ler a etiqueta: lado seguro do envio por iniciativa do agente = tratar como "pediu para parar" (não enviar). Nunca propaga o erro.
-    return true;
-  }
+    return (await hasTag(orgId, contactId, (await agentEntry(orgId, agentId))?.stopTag)) ? "stopped" : "free";
+  } catch { return "unknown"; }
+}
+/** Só o pedido de parar gravado. Leitura que falhou não conta (use `contactStopState` onde o "não sei" muda a decisão). */
+export async function contactStopped(orgId: string, agentId: string, contactId: string | null | undefined): Promise<boolean> {
+  return (await contactStopState(orgId, agentId, contactId)) === "stopped";
 }

@@ -33,7 +33,7 @@ vi.mock("@/services/ai/agent-key", () => ({ tryGetAgentApiKey: mocks.apiKey }));
 vi.mock("@/services/ai/provider", () => ({ generateWithTools: mocks.generate }));
 
 const stop = vi.hoisted(() => ({ stopped: false }));
-vi.mock("@/services/ai-gateway/switch", () => ({ contactStopped: async () => stop.stopped }));
+vi.mock("@/services/ai-gateway/switch", () => ({ contactStopped: async () => stop.stopped, contactStopState: async () => (stop.stopped ? "stopped" : "free") }));
 vi.mock("@/lib/prisma-base", () => ({ prismaBase: { $queryRawUnsafe: mocks.queryRaw, $executeRawUnsafe: mocks.executeRaw, organizationSetting: { findFirst: (a: Record<string, unknown>) => mocks.settingFindFirst(a).then((r) => r ?? (mocks.killSwitch === null ? null : { value: mocks.killSwitch })) } } }));
 vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("@/lib/webhook-context", () => ({ withSystemContext: async (_org: string, fn: () => Promise<unknown>) => fn() }));

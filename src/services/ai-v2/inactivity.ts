@@ -13,7 +13,7 @@ import { normalizeV2Config } from "@/lib/ai-v2/config";
 import { buildVariableMap, defaultFormatter, renderMessage } from "@/lib/ai-v2/message-render";
 import type { V2AgentConfig, V2FollowUpStep, V2InactivityConfig, V2Theme } from "@/lib/ai-v2/types";
 import { getLogger } from "@/lib/logger";
-import { contactStopped } from "@/services/ai-gateway/switch";
+import { contactStopState } from "@/services/ai-gateway/switch";
 import { isOptOut } from "./agenda";
 import { asksClient, classifyReply, replyEndingPhrases, withoutReplyEndings } from "./reply-ending";
 
@@ -515,7 +515,11 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
     // Segue o mesmo caminho da pergunta pós-encerramento: no prazo de
     // encerramento, fecha em silêncio — assim a conversa não fica aberta e
     // repetida a cada passada (o LIMIT da listagem ordena pelas mais antigas).
-    const optedOut = isOptOut(row.last_in_content, config.autoSend?.optOutTerms) || (await contactStopped(row.organization_id, row.agent_config_id, row.contact_id));
+    const byText = isOptOut(row.last_in_content, config.autoSend?.optOutTerms);
+    const stopState = byText ? "stopped" : await contactStopState(row.organization_id, row.agent_config_id, row.contact_id);
+    // Não deu para ler a etiqueta de parar: nada sai e nada fecha nesta passada; a conversa volta na próxima.
+    if (stopState === "unknown") { log.warn({ conv: row.conversation_id }, "[ai-v2 inatividade] etiqueta de parar ilegível: linha adiada"); continue; }
+    const optedOut = stopState === "stopped";
     // Pergunta pós-encerramento sem resposta: o atendimento anterior já foi
     // encerrado (com despedida); no prazo de encerramento, só fecha o ticket
     // novo — sem lembrete, sem mensagem, sem mexer no negócio.

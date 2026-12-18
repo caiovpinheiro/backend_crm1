@@ -20,7 +20,7 @@ import { buildVariableMap, defaultFormatter, renderMessage } from "@/lib/ai-v2/m
 import type { V2AgentConfig, V2FollowUpSequence } from "@/lib/ai-v2/types";
 import { getLogger } from "@/lib/logger";
 import { prismaBase } from "@/lib/prisma-base";
-import { contactStopped } from "@/services/ai-gateway/switch";
+import { contactStopState } from "@/services/ai-gateway/switch";
 import {
   AGENDA_SENDING_LEASE_MS,
   AGENT_CLOSE_REASONS,
@@ -612,6 +612,14 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     ? config?.scheduling?.enabled === true
     : !!seq && seq.enabled !== false && (isEnd ? (seq.onEnd?.action ?? "none") !== "none" : (row.stepIndex ?? -1) < steps.length);
   const createdAt = new Date(row.createdAt);
+  const byText = data.inbound.some((m) => isOptOut(m.content, config?.autoSend?.optOutTerms));
+  const stopState = byText ? "stopped" : await contactStopState(row.organizationId, row.agentId, row.contactId);
+  if (stopState === "unknown") {
+    // Etiqueta de parar ilegível: não é pedido de parar. Nada sai nem se cancela; a linha volta a PENDING e a próxima passada tenta de novo.
+    traceStep("agenda", "Etiqueta de parar ilegível → linha adiada (não cancelada, nada enviado)");
+    await reschedule(row.id, new Date(now.getTime() + AGENDA_PROACTIVE_HOLD_MS));
+    return "rescheduled";
+  }
   const decision = decideAgendaSend({
     kind: row.kind,
     now,
@@ -630,7 +638,7 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     dealStageIdAtCreate: row.dealStageIdAtCreate,
     stopOnStageChange: row.kind === "followup" ? seq?.stopOnStageChange !== false : config?.scheduling?.stopOnStageChange === true,
     phoneAllowed: config ? await agentPhoneAllowed(config, data.conv?.contact_phone ?? null) : false,
-    optedOut: data.inbound.some((m) => isOptOut(m.content, config?.autoSend?.optOutTerms)) || (await contactStopped(row.organizationId, row.agentId, row.contactId)),
+    optedOut: stopState === "stopped",
     // O "no fim" não conta no teto de envios.
     sentLast24h: isEnd ? 0 : data.sentLast24h,
     automationSentLast24h: isEnd ? 0 : data.automationLast24h,

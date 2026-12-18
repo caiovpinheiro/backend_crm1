@@ -59,12 +59,35 @@ describe("inatividade v2 × configuração inválida do gateway", () => {
     const res = await processIdleV2(NOW);
     expect(res.nudged).toBe(2);
   });
-  it("erro ao ler a etiqueta: não envia lembrete a essa conversa e a passada segue", async () => {
-    mocks.gw = JSON.stringify({ enabled: true, agents: { "agent-1": { stopTag: "parar", allPhones: true } } });
+  const ON = JSON.stringify({ enabled: true, agents: { "agent-1": { stopTag: "parar", allPhones: true } } });
+  it("(2b) erro ao ler a etiqueta: a linha é pulada nesta passada (nada enviado, conversa NÃO fechada) e a passada segue", async () => {
+    mocks.gw = ON;
     mocks.tags.mockImplementationOnce(async () => { throw new Error("banco"); });
     mocks.queryRaw.mockResolvedValue([normal("c1", "agent-1"), normal("c2", "agent-1")]);
     const res = await processIdleV2(NOW);
     expect(res.nudged).toBe(1);
     expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(mocks.closeState).not.toHaveBeenCalled();
+  });
+  it("(2b') erro de leitura no prazo de encerramento: não fecha; com a leitura de volta, fecha em silêncio como antes se a etiqueta existe", async () => {
+    mocks.gw = ON;
+    const late = () => row({ last_out_at: minutesAgo(300), last_inbound_at: minutesAgo(301), last_in_content: "ok", last_out_content: "Posso ajudar?" });
+    mocks.tags.mockImplementation(async () => { throw new Error("banco"); });
+    mocks.queryRaw.mockResolvedValue([late()]);
+    await processIdleV2(NOW);
+    expect(mocks.closeState).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+    mocks.tags.mockImplementation(async () => 1);
+    const res = await processIdleV2(NOW);
+    expect(res.closed).toBe(1);
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+  it("(2d) chave ausente: a etiqueta nem é consultada e o lembrete sai como antes", async () => {
+    mocks.gw = null;
+    mocks.tags.mockImplementation(async () => { throw new Error("não devia ser consultada"); });
+    mocks.queryRaw.mockResolvedValue([normal("c1", "agent-1")]);
+    const res = await processIdleV2(NOW);
+    expect(mocks.tags).not.toHaveBeenCalled();
+    expect(res.nudged).toBe(1);
   });
 });
