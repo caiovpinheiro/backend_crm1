@@ -342,6 +342,21 @@ async function main() {
     steps: { id: string }[];
   };
 
+  // Aparece no histórico da automação como ação do sistema; falhar aqui não
+  // desfaz o seed.
+  await prisma.auditLog
+    .create({
+      data: {
+        organizationId,
+        entity: "automation",
+        entityId: automation.id,
+        action: "create",
+        after: { name: automation.name, active: false, stepCount: steps.length },
+        metadata: { source: "script:seed-bot-template", actorType: "SYSTEM" },
+      },
+    })
+    .catch((err) => console.warn("Histórico não gravado:", err));
+
   console.log(`Automation created: ${automation.id}`);
   console.log(`  Name: ${automation.name}`);
   console.log(`  Steps: ${automationWithSteps.steps.length}`);

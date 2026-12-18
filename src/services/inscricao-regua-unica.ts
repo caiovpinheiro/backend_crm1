@@ -56,6 +56,7 @@ import {
   parseChannel,
   parseComponents,
   parseTemplateName,
+  REGUA_AUDIT_SOURCE,
   REGUA_FINISH_STEP,
   REGUA_TEMPLATE_STEP,
   REGUA_TRIGGER_TYPE,
@@ -645,7 +646,7 @@ export async function setReguaRotaLigada(
     metadata: {
       field: "reguaRota",
       chave,
-      source: "integration:inscricao-regua",
+      source: REGUA_AUDIT_SOURCE,
       ...(actor ? { actorType: actor.type, actorLabel: actor.label } : {}),
     },
   });
