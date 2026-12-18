@@ -39,6 +39,10 @@ export type AutomationAuditOptions = {
   imported?: boolean;
   /** Versão criada por esta mudança (ver `automation-versions.ts`). */
   versionNumber?: number | null;
+  /** Edição que foi publicação de rascunho ou volta a uma versão anterior. */
+  action?: "publish" | "restore";
+  /** `restore`: número da versão de onde veio o conteúdo. */
+  restoredVersion?: number;
 };
 
 function summaryOf(row: AutomationRow) {
@@ -79,7 +83,7 @@ export async function recordAutomationChange(
           ? onlyActive.to
             ? "activate"
             : "deactivate"
-          : "update";
+          : (opts.action ?? "update");
 
     const actor = getActorContext();
     await logAudit({
@@ -93,6 +97,7 @@ export async function recordAutomationChange(
         source: opts.source ?? "app",
         ...(changes.length > 0 ? { changes } : {}),
         ...(opts.versionNumber ? { versionNumber: opts.versionNumber } : {}),
+        ...(opts.restoredVersion ? { restoredVersion: opts.restoredVersion } : {}),
         // Sem `actor.ref`: em token de API ele deriva do próprio token.
         actorType: actor?.type ?? (getRequestContext()?.userId ? "HUMAN" : "SYSTEM"),
         ...(actor?.label ? { actorLabel: actor.label } : {}),
@@ -104,19 +109,32 @@ export async function recordAutomationChange(
 }
 
 /** "Encerrar quem está na versão antiga": quantas execuções foram encerradas. */
-export async function recordOldRunsEnded(
+export function recordOldRunsEnded(
   automation: { id: string; organizationId: string },
   ended: number,
+): Promise<void> {
+  return recordAction(automation, "end_old_runs", { ended });
+}
+
+export function recordDraftDiscarded(automation: { id: string; organizationId: string }): Promise<void> {
+  return recordAction(automation, "discard_draft");
+}
+
+/** Ação que não muda o conteúdo no ar. */
+async function recordAction(
+  automation: { id: string; organizationId: string },
+  action: AutomationHistoryAction,
+  extra: Record<string, unknown> = {},
 ): Promise<void> {
   const actor = getActorContext();
   await logAudit({
     entity: ENTITY,
-    action: "end_old_runs",
+    action,
     entityId: automation.id,
     organizationId: automation.organizationId,
     metadata: {
       source: "app",
-      ended,
+      ...extra,
       actorType: actor?.type ?? "HUMAN",
       ...(actor?.label ? { actorLabel: actor.label } : {}),
     },
@@ -130,7 +148,10 @@ export type AutomationHistoryAction =
   | "activate"
   | "deactivate"
   | "delete"
-  | "end_old_runs";
+  | "end_old_runs"
+  | "publish"
+  | "restore"
+  | "discard_draft";
 
 export type AutomationHistoryItem = {
   id: string;
@@ -171,7 +192,18 @@ function readChanges(before: unknown, after: unknown, metadata: unknown): Automa
   return out;
 }
 
-const ACTIONS = new Set<string>(["create", "import", "update", "activate", "deactivate", "delete", "end_old_runs"]);
+const ACTIONS = new Set<string>([
+  "create",
+  "import",
+  "update",
+  "activate",
+  "deactivate",
+  "delete",
+  "end_old_runs",
+  "publish",
+  "restore",
+  "discard_draft",
+]);
 
 function readAction(action: string, changes: AutomationChange[]): AutomationHistoryAction {
   if (action === "update" && changes.length === 1 && changes[0].kind === "active") {
@@ -197,6 +229,12 @@ function summarize(
     const n = typeof metadata.ended === "number" ? metadata.ended : 0;
     return `Encerrou ${n === 1 ? "1 execução" : `${n} execuções`} na versão antiga`;
   }
+  if (action === "publish") return "Publicou o rascunho";
+  if (action === "restore") {
+    const n = metadata.restoredVersion;
+    return typeof n === "number" ? `Voltou para a versão ${n}` : "Voltou para uma versão anterior";
+  }
+  if (action === "discard_draft") return "Descartou o rascunho";
   if (action === "create") {
     const on = asObject(after).active === true ? ", já ligada" : "";
     return `Criou a automação${stepCountText(after)}${on}`;

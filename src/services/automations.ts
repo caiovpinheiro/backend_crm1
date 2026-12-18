@@ -148,7 +148,7 @@ function remapStepRefsInValue(value: unknown, remap: Map<string, string>): unkno
  * outro step (mesmo payload ou outra automação) — nunca trata os steps
  * que acabamos de apagar desta automação como conflito.
  */
-function prepareStepsForReplace(
+export function prepareStepsForReplace(
   steps: CreateAutomationStepInput[],
   takenIds: Set<string>,
 ): CreateAutomationStepInput[] {
@@ -944,7 +944,7 @@ async function countConnectedChannels(type: "WHATSAPP" | "EMAIL"): Promise<numbe
  * maioria dos steps de mensagem; e-mail para `send_email`). Retorna a
  * mensagem de erro (`MISSING_CHANNEL_ON_FIRST_MESSAGE_STEP`) ou `null`.
  */
-async function validateFirstMessageChannelForOrg(
+export async function validateFirstMessageChannelForOrg(
   steps: { type: string; config?: unknown }[],
   opts?: { triggerType?: string; triggerConfig?: unknown },
 ): Promise<string | null> {
@@ -967,6 +967,83 @@ export type UpdateAutomationInput = {
   keepRunningOnAgentReply?: boolean;
   steps?: CreateAutomationStepInput[];
 };
+
+/** Grava campos e passos dentro da transação de quem chama. */
+export async function writeAutomation(
+  tx: Prisma.TransactionClient,
+  id: string,
+  data: UpdateAutomationInput,
+): Promise<Prisma.AutomationGetPayload<{ include: { steps: true } }>> {
+  const organizationId = getOrgIdOrThrow();
+  const updateData: Prisma.AutomationUpdateInput = {};
+  if (data.name !== undefined) {
+    const trimmed = data.name.trim();
+    if (!trimmed) throw new Error("INVALID_NAME");
+    updateData.name = trimmed;
+  }
+  if (data.description !== undefined) {
+    updateData.description = data.description === null ? null : data.description.trim() || null;
+  }
+  if (data.triggerType !== undefined) {
+    updateData.triggerType = data.triggerType;
+  }
+  if (data.triggerConfig !== undefined) {
+    updateData.triggerConfig = data.triggerConfig;
+  }
+  if (data.active !== undefined) {
+    updateData.active = data.active;
+  }
+  if (data.allowManualRun !== undefined) {
+    updateData.allowManualRun = data.allowManualRun;
+  }
+  if (data.keepRunningOnAgentReply !== undefined) {
+    updateData.keepRunningOnAgentReply = data.keepRunningOnAgentReply;
+  }
+
+  if (Object.keys(updateData).length > 0) {
+    await tx.automation.update({ where: { id }, data: updateData });
+  }
+
+  // Replace atômico: deleteMany + createMany no step (não nested create
+  // no parent). O nested `steps: { create }` depois de um deleteMany
+  // separado fazia o Prisma ACUMULAR cópias a cada Salvar.
+  if (data.steps) {
+    await tx.automationStep.deleteMany({ where: { automationId: id } });
+
+    const providedIds = data.steps
+      .map((s) => (typeof s.id === "string" ? s.id.trim() : ""))
+      .filter(Boolean);
+    const takenIds = new Set<string>();
+    if (providedIds.length > 0) {
+      const foreign = await tx.automationStep.findMany({
+        where: { id: { in: providedIds }, automationId: { not: id } },
+        select: { id: true },
+      });
+      for (const row of foreign) takenIds.add(row.id);
+    }
+
+    const prepared = prepareStepsForReplace(data.steps, takenIds);
+    if (prepared.length > 0) {
+      await tx.automationStep.createMany({
+        data: prepared.map((s, index) => ({
+          id: s.id!,
+          type: s.type,
+          config: s.config,
+          position: index,
+          organizationId,
+          automationId: id,
+        })),
+      });
+    }
+  }
+
+  const row = await tx.automation.findUnique({
+    where: { id },
+    include: { steps: { orderBy: { position: "asc" } } },
+  });
+  if (!row) throw new Error("NOT_FOUND");
+  return row;
+}
 
 /** `audit.imported` = ajuste final de uma importação já registrada: só guarda a versão. */
 export async function updateAutomation(
@@ -1000,78 +1077,9 @@ export async function updateAutomation(
     if (channelErr) throw new Error(channelErr);
   }
 
-  const organizationId = getOrgIdOrThrow();
-
-  const saved = await prisma.$transaction(async (tx) => {
-    const updateData: Prisma.AutomationUpdateInput = {};
-    if (data.name !== undefined) {
-      const trimmed = data.name.trim();
-      if (!trimmed) throw new Error("INVALID_NAME");
-      updateData.name = trimmed;
-    }
-    if (data.description !== undefined) {
-      updateData.description = data.description === null ? null : data.description.trim() || null;
-    }
-    if (data.triggerType !== undefined) {
-      updateData.triggerType = data.triggerType;
-    }
-    if (data.triggerConfig !== undefined) {
-      updateData.triggerConfig = data.triggerConfig;
-    }
-    if (data.active !== undefined) {
-      updateData.active = data.active;
-    }
-    if (data.allowManualRun !== undefined) {
-      updateData.allowManualRun = data.allowManualRun;
-    }
-    if (data.keepRunningOnAgentReply !== undefined) {
-      updateData.keepRunningOnAgentReply = data.keepRunningOnAgentReply;
-    }
-
-    if (Object.keys(updateData).length > 0) {
-      await tx.automation.update({ where: { id }, data: updateData });
-    }
-
-    // Replace atômico: deleteMany + createMany no step (não nested create
-    // no parent). O nested `steps: { create }` depois de um deleteMany
-    // separado fazia o Prisma ACUMULAR cópias a cada Salvar.
-    if (data.steps) {
-      await tx.automationStep.deleteMany({ where: { automationId: id } });
-
-      const providedIds = data.steps
-        .map((s) => (typeof s.id === "string" ? s.id.trim() : ""))
-        .filter(Boolean);
-      const takenIds = new Set<string>();
-      if (providedIds.length > 0) {
-        const foreign = await tx.automationStep.findMany({
-          where: { id: { in: providedIds }, automationId: { not: id } },
-          select: { id: true },
-        });
-        for (const row of foreign) takenIds.add(row.id);
-      }
-
-      const prepared = prepareStepsForReplace(data.steps, takenIds);
-      if (prepared.length > 0) {
-        await tx.automationStep.createMany({
-          data: prepared.map((s, index) => ({
-            id: s.id!,
-            type: s.type,
-            config: s.config,
-            position: index,
-            organizationId,
-            automationId: id,
-          })),
-        });
-      }
-    }
-
-    const row = await tx.automation.findUnique({
-      where: { id },
-      include: { steps: { orderBy: { position: "asc" } } },
-    });
-    if (!row) throw new Error("NOT_FOUND");
-    return row;
-  });
+  const saved = await prisma.$transaction((tx) =>
+    writeAutomation(tx as unknown as Prisma.TransactionClient, id, data),
+  );
   const versionNumber = await saveAutomationVersion(saved.id, {
     before: audit?.imported ? undefined : existing,
     source: audit?.source,
