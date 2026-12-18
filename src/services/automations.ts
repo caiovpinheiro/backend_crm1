@@ -9,6 +9,7 @@ import { getOrgIdOrThrow } from "@/lib/request-context";
 import { normalizeActivityScheduleConfig } from "@/lib/activity-schedule-trigger";
 import { matchTagRoute, readTagRoutes } from "@/lib/automation-tag-routes";
 import { recordAutomationChange, type AutomationAuditOptions } from "@/services/automation-history";
+import { saveAutomationVersion } from "@/services/automation-versions";
 import { normalizeHoursBeforeExpiry } from "@/services/whatsapp-session-expiry";
 import {
   findFirstMessageStepIndex,
@@ -903,7 +904,11 @@ export async function createAutomation(
     },
     include: { steps: { orderBy: { position: "asc" } } },
   })) as unknown as Prisma.AutomationGetPayload<{ include: { steps: true } }>;
-  await recordAutomationChange(null, created, audit);
+  // Importação: a versão 1 sai do ajuste final dos passos (`updateAutomation`).
+  const versionNumber = audit?.imported
+    ? null
+    : await saveAutomationVersion(created.id, { source: audit?.source });
+  await recordAutomationChange(null, created, { ...audit, versionNumber });
   return created;
 }
 
@@ -963,11 +968,11 @@ export type UpdateAutomationInput = {
   steps?: CreateAutomationStepInput[];
 };
 
-/** `audit: false` = continuação de uma ação já registrada (não gera outro registro). */
+/** `audit.imported` = ajuste final de uma importação já registrada: só guarda a versão. */
 export async function updateAutomation(
   id: string,
   data: UpdateAutomationInput,
-  audit?: AutomationAuditOptions | false,
+  audit?: AutomationAuditOptions,
 ) {
   const existing = await prisma.automation.findUnique({
     where: { id },
@@ -1067,7 +1072,11 @@ export async function updateAutomation(
     if (!row) throw new Error("NOT_FOUND");
     return row;
   });
-  if (audit !== false) await recordAutomationChange(existing, saved, audit);
+  const versionNumber = await saveAutomationVersion(saved.id, {
+    before: audit?.imported ? undefined : existing,
+    source: audit?.source,
+  });
+  if (!audit?.imported) await recordAutomationChange(existing, saved, { ...audit, versionNumber });
   return saved;
 }
 

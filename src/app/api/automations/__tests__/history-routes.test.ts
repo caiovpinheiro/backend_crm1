@@ -12,6 +12,8 @@ const h = vi.hoisted(() => ({
   automations: [] as Row[],
   steps: [] as Row[],
   audit: [] as Row[],
+  versions: [] as Row[],
+  versionsFail: false,
   users: [] as Row[],
   seq: 0,
   auditFails: false,
@@ -63,6 +65,32 @@ vi.mock("@/lib/prisma", async () => {
       },
       findMany: async () => [],
       createMany: async ({ data }: Row) => data.forEach((s: Row) => addSteps(s.automationId, [s])),
+    },
+    automationVersion: {
+      findFirst: async ({ where }: Row) =>
+        structuredClone(
+          h.versions
+            .filter((v) => v.organizationId === org() && matches(v, where))
+            .sort((a, b) => b.versionNumber - a.versionNumber)[0] ?? null,
+        ),
+      findMany: async ({ where, skip, take }: Row) =>
+        h.versions
+          .filter((v) => v.organizationId === org() && matches(v, where))
+          .sort((a, b) => b.versionNumber - a.versionNumber)
+          .slice(skip, skip + take),
+      count: async ({ where }: Row) =>
+        h.versions.filter((v) => v.organizationId === org() && matches(v, where)).length,
+      create: async ({ data }: Row) => {
+        if (h.versionsFail) throw new Error('relation "automation_versions" does not exist');
+        h.versions.push({
+          id: `v${h.versions.length + 1}`,
+          createdById: null,
+          actorType: null,
+          actorLabel: null,
+          createdAt: new Date(Date.UTC(2026, 11, 18, 12, h.versions.length)),
+          ...structuredClone(data),
+        });
+      },
     },
     channel: { count: async () => 1 },
     auditLog: {
@@ -121,6 +149,8 @@ import { POST as CREATE } from "../route";
 import { DELETE, PUT } from "../[id]/route";
 import { GET as HISTORY } from "../[id]/history/route";
 import { POST as TOGGLE } from "../[id]/toggle/route";
+import { GET as VERSIONS } from "../[id]/versions/route";
+import { GET as VERSION } from "../[id]/versions/[version]/route";
 import { POST as IMPORT } from "../import-kommo/route";
 
 const ANA = { id: "u-ana", name: "Ana", organizationId: "org-a" };
@@ -135,6 +165,17 @@ const req = (method: string, body?: unknown, qs = "") =>
 const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
 const history = async (id: string, qs = "") => {
   const res = (await HISTORY(req("GET", undefined, qs), ctx(id))) as Response;
+  return { status: res.status, body: await res.json() };
+};
+
+const versions = async (id: string, qs = "") => {
+  const res = (await VERSIONS(req("GET", undefined, qs), ctx(id))) as Response;
+  return { status: res.status, body: await res.json() };
+};
+const version = async (id: string, n: number | string) => {
+  const res = (await VERSION(req("GET"), {
+    params: Promise.resolve({ id, version: String(n) }),
+  })) as Response;
   return { status: res.status, body: await res.json() };
 };
 
@@ -159,6 +200,8 @@ beforeEach(() => {
   h.automations = [];
   h.steps = [];
   h.audit = [];
+  h.versions = [];
+  h.versionsFail = false;
   h.users = [ANA, BIA];
   h.auditFails = false;
   h.user = ANA;
@@ -333,5 +376,93 @@ describe("leitura", () => {
     expect(p2.body.items.map((i: Row) => i.id)).toEqual(["log3", "log2"]);
     expect((await history(a.id, "?page=0&perPage=999")).body).toMatchObject({ page: 1, perPage: 100 });
     expect((await history("inexistente")).status).toBe(404);
+  });
+});
+
+describe("versões", () => {
+  const STEPS = (content: string) => [
+    { id: "s1", type: "send_whatsapp_message", config: { content, nextStepId: "s2" } },
+    { id: "s2", type: "finish", config: {} },
+  ];
+
+  it("cada salvamento de conteúdo guarda uma versão; ligar, desligar e salvar igual, não", async () => {
+    const a = await create();
+    await PUT(req("PUT", { steps: STEPS("Oi") }), ctx(a.id));
+    await TOGGLE(req("POST"), ctx(a.id));
+    await PUT(req("PUT", { active: false }), ctx(a.id));
+    await PUT(req("PUT", { steps: STEPS("Oi") }), ctx(a.id));
+
+    const { body } = await versions(a.id);
+    expect(body).toMatchObject({ total: 2, page: 1, perPage: 20 });
+    expect(body.items.map((v: Row) => [v.versionNumber, v.isCurrent, v.stepCount])).toEqual([
+      [2, true, 2],
+      [1, false, 2],
+    ]);
+    expect(body.items[0].actor).toEqual({ type: "HUMAN", id: "u-ana", name: "Ana" });
+    expect(body.items[0]).not.toHaveProperty("config");
+
+    const v1 = await version(a.id, 1);
+    expect(v1.body.config).toEqual({
+      name: "Boas-vindas",
+      description: null,
+      triggerType: "message_received",
+      triggerConfig: {},
+      allowManualRun: false,
+      keepRunningOnAgentReply: false,
+      steps: STEPS("Olá"),
+    });
+
+    const hist = (await history(a.id)).body.items;
+    expect(hist.map((i: Row) => [i.action, i.versionNumber])).toEqual([
+      ["deactivate", null],
+      ["activate", null],
+      ["update", 2],
+      ["create", 1],
+    ]);
+  });
+
+  it("automação antiga, sem versões, guarda primeiro o conteúdo de antes", async () => {
+    const a = await create();
+    h.versions = [];
+    await PUT(req("PUT", { name: "Nova" }), ctx(a.id));
+    const { body } = await versions(a.id);
+    expect(body.items.map((v: Row) => [v.versionNumber, v.name, v.source, v.actor?.name ?? null])).toEqual([
+      [2, "Nova", "app", "Ana"],
+      [1, "Boas-vindas", "initial", null],
+    ]);
+  });
+
+  it("importação guarda uma versão só, já com as ligações certas", async () => {
+    const res = (await IMPORT(
+      req("POST", { name: "Importada", triggerType: "message_received", steps: STEPS("x") }),
+    )) as Response;
+    const { automationId } = await res.json();
+    const { body } = await versions(automationId);
+    expect(body.items).toHaveLength(1);
+    expect(body.items[0].source).toBe("import:native");
+    const { steps } = (await version(automationId, 1)).body.config;
+    expect(steps[0].config.nextStepId).toBe(steps[1].id);
+  });
+
+  it("falha ao guardar a versão não impede o salvamento nem o histórico", async () => {
+    h.versionsFail = true;
+    const a = await create();
+    expect((await PUT(req("PUT", { name: "Nova" }), ctx(a.id)) as Response).status).toBe(200);
+    expect(h.automations[0].name).toBe("Nova");
+    expect((await history(a.id)).body.total).toBe(2);
+    expect((await versions(a.id)).body.total).toBe(0);
+  });
+
+  it("exige automation:view e não mostra versões de outra organização", async () => {
+    const a = await create();
+    h.user = BIA;
+    expect((await versions(a.id)).status).toBe(404);
+    expect((await version(a.id, 1)).status).toBe(404);
+    h.user = ANA;
+    expect((await version(String(a.number), 1)).status).toBe(200);
+    for (const bad of [2, 0, "abc", "99999999999"]) expect((await version(a.id, bad)).status).toBe(404);
+    h.permissions = new Set(["automation:edit"]);
+    expect((await versions(a.id)).status).toBe(403);
+    expect((await version(a.id, 1)).status).toBe(403);
   });
 });
