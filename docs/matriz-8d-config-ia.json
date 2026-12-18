@@ -142,6 +142,7 @@
     "src/jobs/leads/bulk-resolve-conversations.job.test.ts",
     "src/jobs/whatsapp/meta-outbound.job.test.ts",
     "src/lib/__tests__/analytics-replica-fallback.test.ts",
+    "src/lib/__tests__/api-cost-counts-auth.test.ts",
     "src/lib/__tests__/auth-helpers.test.ts",
     "src/lib/__tests__/automation-condition-channel-number.test.ts",
     "src/lib/__tests__/import-skips-filled-trigger.test.ts",
@@ -197,6 +198,7 @@
     "src/lib/meta-whatsapp/client-outbound-guard.test.ts",
     "src/lib/meta-whatsapp/template-header-media-original.test.ts",
     "src/lib/outbound-guard.test.ts",
+    "src/lib/overload-db-pool.test.ts",
     "src/lib/prisma-tenant-helpers.test.ts",
     "src/lib/proactive-send-coverage.test.ts",
     "src/lib/proactive-send-queue.redis.test.ts",
@@ -9649,6 +9651,7 @@
     "src/app/api/ai-agents-v2/[id]/test/route.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/lib/meta-webhook/__tests__/stale-paused-wait-inbound.test.ts",
+    "src/lib/overload-db-pool.test.ts",
     "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
     "src/services/__tests__/automation-context-silent-release.test.ts",
@@ -12538,6 +12541,7 @@
     "src/lib/meta-whatsapp/__tests__/resolve-flow-for-waba.test.ts",
     "src/lib/meta-whatsapp/client-proactive-guard.test.ts",
     "src/lib/outbound-guard.test.ts",
+    "src/lib/overload-db-pool.test.ts",
     "src/lib/realtime-contract.test.ts",
     "src/lib/safe-fetch.test.ts",
     "src/lib/scheduled-baileys-dedup.test.ts",
@@ -13085,6 +13089,7 @@
     "src/lib/meta-whatsapp/client-proactive-guard.test.ts",
     "src/lib/org-rate-limit.test.ts",
     "src/lib/outbound-guard.test.ts",
+    "src/lib/overload-db-pool.test.ts",
     "src/lib/realtime-contract.test.ts",
     "src/lib/sse-connection-limit.test.ts",
     "src/lib/webchat/__tests__/identify-signed.test.ts",
@@ -16225,6 +16230,7 @@
     "decisao"
    ],
    "testes": [
+    "src/lib/overload-db-pool.test.ts",
     "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
@@ -16236,7 +16242,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/overload-db-pool.test.ts, src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16258,6 +16264,7 @@
    "testes": [
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/lib/meta-webhook/__tests__/stale-paused-wait-inbound.test.ts",
+    "src/lib/overload-db-pool.test.ts",
     "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-context-silent-release.test.ts",
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
@@ -19044,6 +19051,7 @@
     "src/app/api/whatsapp-groups/[id]/attachments/__tests__/route.test.ts",
     "src/jobs/whatsapp/__tests__/meta-attach-media-id.test.ts",
     "src/lib/api-cost-limit.test.ts",
+    "src/lib/overload-db-pool.test.ts",
     "src/lib/overload-guard.test.ts",
     "src/lib/proactive-send-coverage.test.ts",
     "src/lib/storage-object-access.test.ts",
@@ -19584,6 +19592,7 @@
     "src/lib/meta-whatsapp/client-proactive-guard.test.ts",
     "src/lib/outbound-guard.redis.test.ts",
     "src/lib/outbound-guard.test.ts",
+    "src/lib/overload-db-pool.test.ts",
     "src/lib/phone.test.ts",
     "src/lib/proactive-release.test.ts",
     "src/lib/proactive-send-guard.test.ts",

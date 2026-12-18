@@ -31,11 +31,11 @@ function slice(ms: number) {
   return guard.tick();
 }
 
-function call(method: string, path: string) {
+function call(method: string, path: string, hasCounts = false) {
   return enforceApiCostLimits({
     userId: "u1",
     organizationId: "org1",
-    cls: classifyApiRequest({ method, path }),
+    cls: classifyApiRequest({ method, path, hasCounts }),
     method,
     path,
   });
@@ -118,6 +118,9 @@ describe("níveis (transição pura)", () => {
   it("quem é recusado em cada nível", () => {
     expect(overloadRejectsClass(0, "accessory")).toBe(false);
     expect(overloadRejectsClass(1, "accessory")).toBe(true);
+    expect(overloadRejectsClass(0, "report_read")).toBe(false);
+    expect(overloadRejectsClass(1, "report_read")).toBe(true);
+    expect(overloadRejectsClass(2, "report_read")).toBe(true);
     expect(overloadRejectsClass(1, "heavy_read")).toBe(false);
     expect(overloadRejectsClass(2, "heavy_read")).toBe(true);
     for (const level of [0, 1, 2] as const) {
@@ -144,6 +147,21 @@ describe("janela deslizante e recusa por classe", () => {
       retryAfterMs: 5_000,
     });
     expect(await call("POST", "/api/presence/heartbeat")).not.toBeNull();
+    // Nível 1 também recusa relatório (e) — o painel, a lista de negócios e os
+    // contadores do inbox —, mas não a lista do inbox nem abrir a conversa.
+    const report = await call("GET", "/api/painel/service");
+    expect(report?.status).toBe(503);
+    expect(report!.headers.get("Retry-After")).toBe("5");
+    expect(await report!.json()).toMatchObject({
+      code: "OVERLOADED",
+      class: "report_read",
+      retryAfterMs: 5_000,
+    });
+    expect((await call("GET", "/api/deals"))?.status).toBe(503);
+    expect((await call("GET", "/api/analytics/funnel"))?.status).toBe(503);
+    expect((await call("GET", "/api/conversations", true))?.status).toBe(503);
+    expect(await call("GET", "/api/conversations")).toBeNull(); // lista do inbox (b)
+    expect(await call("GET", "/api/conversations/c1/messages")).toBeNull(); // histórico (c) ainda passa
     expect(await call("GET", "/api/pipelines/p1/board")).toBeNull(); // (c) ainda passa
     expect(await call("POST", "/api/conversations/c1/messages")).toBeNull();
     expect(await call("GET", "/api/settings/channels")).toBeNull();
@@ -155,7 +173,10 @@ describe("janela deslizante e recusa por classe", () => {
     expect(board?.status).toBe(503);
     expect(await board!.json()).toMatchObject({ code: "OVERLOADED", class: "heavy_read" });
     expect(await call("GET", "/api/deals/d1")).not.toBeNull();
+    expect((await call("GET", "/api/conversations/c1/messages"))?.status).toBe(503);
+    expect((await call("GET", "/api/painel/service"))?.status).toBe(503); // (e) segue no nível 2
     // (a) e (b) nunca.
+    expect(await call("GET", "/api/conversations")).toBeNull();
     expect(await call("POST", "/api/conversations/c1/messages")).toBeNull();
     expect(await call("POST", "/api/conversations/c1/attachments")).toBeNull();
     expect(await call("PATCH", "/api/deals/d1")).toBeNull();
@@ -169,6 +190,8 @@ describe("janela deslizante e recusa por classe", () => {
     expect(slice(30).level).toBe(0);
     expect(await call("POST", "/api/agents/me/ping")).toBeNull();
     expect(await call("GET", "/api/pipelines/p1/board")).toBeNull();
+    expect(await call("GET", "/api/painel/service")).toBeNull();
+    expect(await call("GET", "/api/conversations", true)).toBeNull();
   });
 
   it("p50/p99 da janela: p99 = maior fatia, p50 = mediana", () => {
@@ -203,10 +226,13 @@ describe("aquecimento do processo (OVERLOAD_WARMUP_MS, padrão 60 s)", () => {
     expect(isOverloadWarmingUp()).toBe(true);
     const s0 = await spared("accessory");
     const h0 = await spared("heavy_read");
+    const r0 = await spared("report_read");
     expect(await call("POST", "/api/agents/me/ping")).toBeNull();
     expect(await call("GET", "/api/pipelines/p1/board")).toBeNull();
+    expect(await call("GET", "/api/painel/service")).toBeNull();
     expect((await spared("accessory")) - s0).toBe(1);
     expect((await spared("heavy_read")) - h0).toBe(1);
+    expect((await spared("report_read")) - r0).toBe(1);
 
     uptime = 59_999;
     expect(await call("GET", "/api/pipelines/p1/board")).toBeNull();

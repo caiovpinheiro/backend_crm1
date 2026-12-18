@@ -10,6 +10,10 @@
  * (queries em pg_stat_activity), ja incluido no stack de monitoramento.
  * Este gauge cobre a perspectiva do proprio processo — util para detectar
  * saturacao antes do banco.
+ *
+ * `readDbPoolWaiting()` expõe o `waitingCount` (quem espera conexão) para o
+ * sinal de sobrecarga do banco em `overload-guard.ts`; sem pool registrado ou
+ * com erro de leitura vale 0.
  */
 
 import { metrics } from "@/lib/metrics";
@@ -31,6 +35,23 @@ const globalForDbPool = globalThis as unknown as {
  */
 export function registerDbPool(pool: PgLikePool): void {
   globalForDbPool.__dbPoolRef = pool;
+}
+
+/**
+ * Clientes esperando uma conexão livre (`waitingCount` do pool registrado) —
+ * o sinal de sobrecarga do banco (`overload-guard.ts`). Barato e sem I/O: lê
+ * um número do próprio processo, é chamado ~4×/s. Sem pool registrado, valor
+ * inválido ou erro na leitura → 0: o sinal nunca derruba requisição.
+ * Pool cheio sem ninguém esperando (`idleCount` 0, `waitingCount` 0) é
+ * normal e vale 0.
+ */
+export function readDbPoolWaiting(): number {
+  try {
+    const waiting = Number(globalForDbPool.__dbPoolRef?.waitingCount ?? 0);
+    return Number.isFinite(waiting) && waiting > 0 ? waiting : 0;
+  } catch {
+    return 0;
+  }
 }
 
 export async function collectDbPool(): Promise<void> {

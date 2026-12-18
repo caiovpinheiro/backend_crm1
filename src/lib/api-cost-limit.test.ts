@@ -5,7 +5,12 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { classifyApiRequest, hasSearchParam, type ApiCostClass } from "@/lib/api-cost-class";
+import {
+  classifyApiRequest,
+  hasCountsParam,
+  hasSearchParam,
+  type ApiCostClass,
+} from "@/lib/api-cost-class";
 import {
   API_COST_RETRY_MAX_MS,
   API_COST_RETRY_MIN_MS,
@@ -26,6 +31,8 @@ const ENV_KEYS = [
   "API_COST_HEAVY_REFILL_PER_SEC",
   "API_COST_ACCESSORY_CAPACITY",
   "API_COST_ACCESSORY_REFILL_PER_SEC",
+  "API_COST_REPORT_CAPACITY",
+  "API_COST_REPORT_REFILL_PER_SEC",
 ] as const;
 const savedEnv: Record<string, string | undefined> = {};
 
@@ -54,11 +61,11 @@ afterEach(() => {
   resetApiCostLimitForTests();
 });
 
-function call(method: string, path: string, userId = "u1", hasSearch = false) {
+function call(method: string, path: string, userId = "u1", hasSearch = false, hasCounts = false) {
   return enforceApiCostLimits({
     userId,
     organizationId: "org1",
-    cls: classifyApiRequest({ method, path, hasSearch }),
+    cls: classifyApiRequest({ method, path, hasSearch, hasCounts }),
     method,
     path,
   });
@@ -101,6 +108,33 @@ describe("classifyApiRequest — mapa central", () => {
     ["GET", "/api/scheduled-messages", "heavy_read"],
     ["GET", "/api/conversations/c1/messages", "heavy_read"],
     ["GET", "/api/deals/d1", "heavy_read"],
+    // (e) relatórios, só GET/HEAD
+    ["GET", "/api/deals", "report_read"],
+    ["HEAD", "/api/deals", "report_read"],
+    ["GET", "/api/deals/", "report_read"],
+    ["GET", "/api/painel/deals", "report_read"],
+    ["GET", "/api/painel/service", "report_read"],
+    ["GET", "/api/painel/team", "report_read"],
+    ["GET", "/api/painel/insights", "report_read"],
+    ["GET", "/api/analytics/funnel", "report_read"],
+    ["GET", "/api/analytics/tabulations", "report_read"],
+    ["GET", "/api/analytics/active-time", "report_read"],
+    ["GET", "/api/dashboard", "report_read"],
+    ["GET", "/api/dashboard/me", "report_read"],
+    ["GET", "/api/reports/messaging", "report_read"],
+    ["GET", "/api/reports/phone-changes", "report_read"],
+    // ficam como estão (não são relatório)
+    ["GET", "/api/dashboard/layout", "cached_read"],
+    ["GET", "/api/dashboard/layout/export", "cached_read"],
+    ["GET", "/api/conversations/c1", "cached_read"],
+    ["GET", "/api/painel-antigo", "cached_read"],
+    ["GET", "/api/analyticsx", "cached_read"],
+    // escrita nessas rotas não é relatório: segue essencial
+    ["POST", "/api/deals", "essential"],
+    ["POST", "/api/reports/messaging/sync", "essential"],
+    ["PUT", "/api/dashboard/layout", "essential"],
+    ["POST", "/api/analytics/export", "essential"],
+    ["POST", "/api/conversations", "essential"],
     // (d) acessórias
     ["POST", "/api/presence/beat", "accessory"],
     ["POST", "/api/presence/heartbeat", "accessory"],
@@ -124,6 +158,70 @@ describe("classifyApiRequest — mapa central", () => {
     expect(
       classifyApiRequest({ method: "POST", path: "/api/conversations/c1/messages", hasSearch: true }),
     ).toBe("essential");
+  });
+
+  it("`/api/conversations` só vira relatório com counts=1 (sinal do middleware); a lista continua leitura comum", () => {
+    expect(classifyApiRequest({ method: "GET", path: "/api/conversations" })).toBe("cached_read");
+    expect(
+      classifyApiRequest({ method: "GET", path: "/api/conversations", hasCounts: false }),
+    ).toBe("cached_read");
+    expect(classifyApiRequest({ method: "GET", path: "/api/conversations", hasCounts: true })).toBe(
+      "report_read",
+    );
+    expect(classifyApiRequest({ method: "HEAD", path: "/api/conversations", hasCounts: true })).toBe(
+      "report_read",
+    );
+    // Contadores com busca: os contadores vencem a busca (continua relatório).
+    expect(
+      classifyApiRequest({
+        method: "GET",
+        path: "/api/conversations",
+        hasCounts: true,
+        hasSearch: true,
+      }),
+    ).toBe("report_read");
+    // Lista com busca, sem counts: leitura pesada como antes.
+    expect(
+      classifyApiRequest({ method: "GET", path: "/api/conversations", hasSearch: true }),
+    ).toBe("heavy_read");
+    // O sinal não muda a classe de mais nada.
+    expect(classifyApiRequest({ method: "GET", path: "/api/contacts", hasCounts: true })).toBe(
+      "cached_read",
+    );
+    expect(
+      classifyApiRequest({ method: "GET", path: "/api/conversations/c1/messages", hasCounts: true }),
+    ).toBe("heavy_read");
+    expect(classifyApiRequest({ method: "GET", path: "/api/deals/d1", hasCounts: true })).toBe(
+      "heavy_read",
+    );
+    // Escrita com counts=1 continua essencial.
+    expect(classifyApiRequest({ method: "POST", path: "/api/conversations", hasCounts: true })).toBe(
+      "essential",
+    );
+  });
+
+  it("a lista de negócios é relatório com ou sem busca; o negócio (`/:id`) segue pesado", () => {
+    expect(classifyApiRequest({ method: "GET", path: "/api/deals" })).toBe("report_read");
+    expect(classifyApiRequest({ method: "GET", path: "/api/deals", hasSearch: true })).toBe(
+      "report_read",
+    );
+    expect(classifyApiRequest({ method: "GET", path: "/api/deals/d1", hasSearch: true })).toBe(
+      "heavy_read",
+    );
+    // Outros GETs com busca continuam leitura pesada.
+    expect(classifyApiRequest({ method: "GET", path: "/api/contacts", hasSearch: true })).toBe(
+      "heavy_read",
+    );
+  });
+
+  it("hasCountsParam lê exatamente o que a rota lê (`counts` === \"1\")", () => {
+    expect(hasCountsParam("?counts=1")).toBe(true);
+    expect(hasCountsParam(new URLSearchParams("tab=abertas&counts=1&search=ana"))).toBe(true);
+    for (const q of ["", "counts=0", "counts=", "counts=true", "counts=11", "count=1", "x=counts"]) {
+      expect(hasCountsParam(q)).toBe(false);
+    }
+    expect(hasCountsParam(null)).toBe(false);
+    expect(hasCountsParam(undefined)).toBe(false);
   });
 
   it("escrita fora do mapa é essencial; sem método/rota também", () => {
@@ -288,12 +386,117 @@ describe("sem bloqueio de 60 s", () => {
   });
 });
 
+describe("cota própria de relatório (report_read)", () => {
+  it("estourar relatório não afeta abrir conversa, o board, a lista do inbox nem o envio — e vice-versa", async () => {
+    process.env.API_COST_REPORT_CAPACITY = "3";
+    process.env.API_COST_REPORT_REFILL_PER_SEC = "0.5";
+    for (let i = 0; i < 3; i++) expect(await call("GET", "/api/painel/service")).toBeNull();
+    const res = await call("GET", "/api/painel/service");
+    expect(res?.status).toBe(429);
+    expect(await res!.json()).toMatchObject({ code: "RATE_LIMITED", class: "report_read" });
+    // Todos os caminhos de relatório dividem o mesmo bucket do usuário.
+    expect((await call("GET", "/api/deals"))?.status).toBe(429);
+    expect((await call("GET", "/api/analytics/funnel"))?.status).toBe(429);
+    expect((await call("GET", "/api/conversations", "u1", false, true))?.status).toBe(429);
+
+    // Atendimento intacto, com as quatro classes do mesmo usuário.
+    expect(await call("GET", "/api/conversations/c1/messages")).toBeNull(); // heavy_read: abrir conversa
+    expect(await call("GET", "/api/pipelines/p1/board")).toBeNull();
+    expect(await call("GET", "/api/contacts/c1")).toBeNull();
+    expect(await call("GET", "/api/conversations")).toBeNull(); // lista do inbox: cached_read
+    expect(await call("POST", "/api/agents/me/ping")).toBeNull();
+    expect(await call("POST", "/api/conversations/c1/messages")).toBeNull();
+    expect(await call("POST", "/api/deals/d1/move")).toBeNull();
+    // Outro usuário tem o bucket dele.
+    expect(await call("GET", "/api/painel/service", "u2")).toBeNull();
+  });
+
+  it("estourar a leitura pesada (abrir muitas conversas) não gasta a cota de relatório", async () => {
+    process.env.API_COST_HEAVY_CAPACITY = "2";
+    process.env.API_COST_HEAVY_REFILL_PER_SEC = "0.1";
+    for (let i = 0; i < 2; i++) expect(await call("GET", `/api/conversations/c${i}/messages`)).toBeNull();
+    expect((await call("GET", "/api/conversations/c9/messages"))?.status).toBe(429);
+    for (let i = 0; i < 10; i++) expect(await call("GET", "/api/painel/deals")).toBeNull();
+    expect(await call("GET", "/api/deals")).toBeNull();
+  });
+
+  it("conta na métrica crm_api_cost_rejections_total{class=report_read,status=429}", async () => {
+    process.env.API_COST_REPORT_CAPACITY = "1";
+    const read = async () =>
+      (await metrics.apiCost.rejections.get()).values.find(
+        (v) => v.labels.class === "report_read" && v.labels.status === "429",
+      )?.value ?? 0;
+    const before = await read();
+    await call("GET", "/api/painel/team");
+    await call("GET", "/api/painel/team");
+    expect((await read()) - before).toBe(1);
+  });
+
+  // A conta do PR: o que um usuário faz de verdade, com a cota padrão (60 e 2/s).
+  // Abrir o painel = deals(1) + service(3 ondas) + team(1) + insights(1) +
+  // tabulations(1) + agora(1) = 8. Trocar o período refaz 7 (agora não depende
+  // do filtro). Lista de negócios: 1 GET por página/aba/filtro. Inbox: 1 GET
+  // de contadores ao abrir e a cada troca de aba/atualização.
+  const PAINEL_OPEN = [
+    "/api/painel/deals",
+    "/api/painel/service",
+    "/api/painel/service",
+    "/api/painel/service",
+    "/api/painel/team",
+    "/api/painel/insights",
+    "/api/analytics/tabulations",
+    "/api/painel/service", // "agora" (também é /service?section=agora)
+  ];
+
+  it("uso normal não encosta no teto: abrir o painel e trocar o período 6× em 6 s", async () => {
+    let rejected = 0;
+    for (const path of PAINEL_OPEN) if (await call("GET", path)) rejected++;
+    for (let change = 0; change < 6; change++) {
+      clock += 1_000;
+      for (const path of PAINEL_OPEN.slice(0, 7)) if (await call("GET", path)) rejected++;
+    }
+    // Lista de negócios e contadores do inbox no meio, sem recusa.
+    for (let i = 0; i < 5; i++) {
+      clock += 1_000;
+      if (await call("GET", "/api/deals")) rejected++;
+      if (await call("GET", "/api/conversations", "u1", false, true)) rejected++;
+    }
+    expect(rejected).toBe(0);
+  });
+
+  it("só um laço sem parar (>2/s sustentado, ~300 chamadas) é recusado — e volta em segundos", async () => {
+    let rejected = 0;
+    for (let i = 0; i < 300; i++) {
+      clock += 100; // 10/s
+      if (await call("GET", "/api/analytics/revenue")) rejected++;
+    }
+    expect(rejected).toBeGreaterThan(100);
+    clock += 3_000;
+    expect(await call("GET", "/api/analytics/revenue")).toBeNull();
+  });
+});
+
 describe("configuração", () => {
   it("padrões e alias SESSION_RATE_LIMIT_RPM da classe de leituras comuns", () => {
     expect(getApiCostBucketConfig("essential")).toBeNull();
     expect(getApiCostBucketConfig("cached_read")).toEqual({ capacity: 1200, refillPerSec: 20 });
     expect(getApiCostBucketConfig("heavy_read")).toEqual({ capacity: 60, refillPerSec: 2 });
     expect(getApiCostBucketConfig("accessory")).toEqual({ capacity: 30, refillPerSec: 1 });
+    expect(getApiCostBucketConfig("report_read")).toEqual({ capacity: 60, refillPerSec: 2 });
+    expect(
+      getApiCostBucketConfig("report_read", {
+        API_COST_REPORT_CAPACITY: "120",
+        API_COST_REPORT_REFILL_PER_SEC: "4",
+      }),
+    ).toEqual({ capacity: 120, refillPerSec: 4 });
+    expect(
+      getApiCostBucketConfig("report_read", { API_COST_REPORT_CAPACITY: "abc" }),
+    ).toEqual({ capacity: 60, refillPerSec: 2 });
+    // A cota do relatório é independente da pesada.
+    expect(getApiCostBucketConfig("heavy_read", { API_COST_REPORT_CAPACITY: "5" })).toEqual({
+      capacity: 60,
+      refillPerSec: 2,
+    });
     expect(getApiCostBucketConfig("cached_read", { SESSION_RATE_LIMIT_RPM: "600" })).toEqual({
       capacity: 600,
       refillPerSec: 10,

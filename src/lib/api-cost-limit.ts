@@ -8,8 +8,8 @@
  * ──────
  * - `essential` (enviar mensagem, anexos, mover negócio, salvar, auth): sem
  *   limite, nunca 429/503.
- * - `cached_read`, `heavy_read`, `accessory`: um token bucket por usuário e
- *   classe, com refill CONTÍNUO (não há janela fixa nem bloqueio). Estourou
+ * - `cached_read`, `heavy_read`, `accessory`, `report_read`: um token bucket
+ *   por usuário e classe, com refill CONTÍNUO (não há janela fixa nem bloqueio). Estourou
  *   uma classe → 429 curto só nela; as outras seguem livres.
  * - Resposta: 429 `{ message, code: "RATE_LIMITED", class, retryAfterMs }`,
  *   `retryAfterMs` entre 2.000 e 5.000, header `Retry-After` (segundos).
@@ -23,9 +23,11 @@
  * mas fora do ar / com erro → FAIL-OPEN (deixa passar): o limite é rede de
  * proteção, não pode virar indisponibilidade.
  *
- * Sobrecarga do processo (event loop atrasado, `overload-guard.ts`): antes
- * do bucket, 503 `{ message, code: "OVERLOADED", class, retryAfterMs }`
- * primeiro para `accessory`, depois também para `heavy_read`.
+ * Sobrecarga do processo (`overload-guard.ts`: event loop atrasado e, quando
+ * ligado, fila de espera por conexão do banco): antes do bucket, 503
+ * `{ message, code: "OVERLOADED", class, retryAfterMs }` primeiro para
+ * `accessory` e `report_read`, depois também para `heavy_read`. `essential` e
+ * `cached_read` nunca. O corpo e os códigos são os mesmos para qualquer sinal.
  *
  * Log de rejeição: `api_cost_rejected` com userId, classe e rota, no máximo
  * 1 por usuário+classe por minuto (por processo, e entre réplicas via
@@ -37,6 +39,10 @@
  *   classe (b). Alias antigo: `SESSION_RATE_LIMIT_RPM`.
  * - `API_COST_HEAVY_CAPACITY` (60) e `API_COST_HEAVY_REFILL_PER_SEC` (2).
  * - `API_COST_ACCESSORY_CAPACITY` (30) e `API_COST_ACCESSORY_REFILL_PER_SEC` (1).
+ * - `API_COST_REPORT_CAPACITY` (60) e `API_COST_REPORT_REFILL_PER_SEC` (2): a
+ *   cota de relatório (lista de negócios, painel, análises, contadores do
+ *   inbox), separada da `heavy_read`. Abrir o painel pesa ~8 chamadas; ver a
+ *   conta no PR que a introduziu.
  */
 import { NextResponse } from "next/server";
 
@@ -56,6 +62,8 @@ export const DEFAULT_HEAVY_CAPACITY = 60;
 export const DEFAULT_HEAVY_REFILL_PER_SEC = 2;
 export const DEFAULT_ACCESSORY_CAPACITY = 30;
 export const DEFAULT_ACCESSORY_REFILL_PER_SEC = 1;
+export const DEFAULT_REPORT_CAPACITY = 60;
+export const DEFAULT_REPORT_REFILL_PER_SEC = 2;
 
 export type TokenBucketConfig = { capacity: number; refillPerSec: number };
 type Env = Record<string, string | undefined>;
@@ -97,6 +105,11 @@ export function getApiCostBucketConfig(
         capacity: Math.floor(positive(env.API_COST_ACCESSORY_CAPACITY) ?? DEFAULT_ACCESSORY_CAPACITY),
         refillPerSec:
           positive(env.API_COST_ACCESSORY_REFILL_PER_SEC) ?? DEFAULT_ACCESSORY_REFILL_PER_SEC,
+      };
+    case "report_read":
+      return {
+        capacity: Math.floor(positive(env.API_COST_REPORT_CAPACITY) ?? DEFAULT_REPORT_CAPACITY),
+        refillPerSec: positive(env.API_COST_REPORT_REFILL_PER_SEC) ?? DEFAULT_REPORT_REFILL_PER_SEC,
       };
   }
 }
@@ -283,6 +296,8 @@ export type ApiCostRejectInfo = {
   status: 429 | 503;
   retryAfterMs: number;
   reason: "rate_limit" | "overload";
+  /** Só no 503: o sinal que recusou (`event_loop` | `db_pool`). */
+  signal?: "event_loop" | "db_pool";
 };
 
 /**
@@ -315,6 +330,7 @@ export function logApiCostReject(info: ApiCostRejectInfo): void {
     method: info.method ?? undefined,
     status: info.status,
     reason: info.reason,
+    signal: info.signal,
     retryAfterMs: info.retryAfterMs,
     suppressed,
   };
@@ -411,6 +427,7 @@ export async function enforceApiCostLimits(args: EnforceApiCostArgs): Promise<Ne
       status: 503,
       retryAfterMs: overloaded.retryAfterMs,
       reason: "overload",
+      signal: overloaded.signal,
     });
     return apiCostRejectResponse(503, args.cls, overloaded.retryAfterMs);
   }
