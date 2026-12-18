@@ -15391,6 +15391,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts"
    ],
    "1_existencia": {
@@ -15399,7 +15400,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -15419,6 +15420,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts"
    ],
    "1_existencia": {
@@ -15427,7 +15429,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -15447,6 +15449,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts"
    ],
    "1_existencia": {
@@ -15455,7 +15458,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -15475,6 +15478,7 @@
     "decisao"
    ],
    "testes": [
+    "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts"
    ],
    "1_existencia": {
@@ -15483,7 +15487,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",

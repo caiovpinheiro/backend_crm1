@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 vi.mock("@/lib/prisma-base", () => ({ prismaBase: {} }));
 let raw: string | null = null;
+process.env.AI_GATEWAY_ORG_IDS = "o"; // só organização na lista do ambiente pode ter o gateway ligado
 vi.mock("@/lib/org-settings", () => ({ getOrgSettingFor: async () => raw }));
 import { gatewayFor, samePhone } from "../switch";
 import { pickStrictPrice, pickPolicyPrice } from "@/services/ai-v2/product-card";

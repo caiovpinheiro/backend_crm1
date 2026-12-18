@@ -9,6 +9,8 @@ export type GatewayAgent = {
   phones?: string[]; allPhones?: boolean; model?: string; stopTag?: string;
   /** Mídia (áudio, imagem): "legacy" deixa o motor atual responder; o padrão é o caminho seguro (nota + mensagem reserva). */
   mediaMode?: "safe" | "legacy";
+  /** Texto do caminho seguro, no lugar da mensagem reserva do agente. Presente mas que não seja texto não vazio = o caminho seguro grava só a nota. Não liga nem desliga o gateway. */
+  fallbackMessage?: unknown;
 };
 export type GatewayConfig = { enabled?: boolean; agents?: Record<string, GatewayAgent> };
 const digits = (p: string) => p.replace(/\D/g, "");
@@ -32,11 +34,26 @@ async function agentEntry(orgId: string, agentId: string): Promise<GatewayAgent 
   } catch { return null; }
 }
 
+/** Variável de ambiente (lista de ids de organização, separados por vírgula ou espaço) com as organizações em que o gateway pode assumir turnos. */
+export const GATEWAY_ORGS_ENV = "AI_GATEWAY_ORG_IDS";
+/**
+ * Quem pode LIGAR o gateway é o ambiente do servidor, não a configuração da organização: a chave `ai.gateway` é gravável por qualquer ADMIN de
+ * organização pela rota genérica de configurações, então só ela não basta. Variável ausente ou vazia = nenhuma organização. Igualdade exata de id.
+ * Vale só aqui (quem assume o turno): o pedido de parar (`contactStopState`) continua valendo em todos os processos, em qualquer organização.
+ */
+function orgMayRunGateway(orgId: string): boolean {
+  const raw = process.env[GATEWAY_ORGS_ENV];
+  if (typeof raw !== "string" || typeof orgId !== "string" || !orgId) return false;
+  return raw.split(/[\s,;]+/).some((id) => id === orgId);
+}
+
 export async function gatewayFor(orgId: string, agentId: string, phone: string | null): Promise<GatewayAgent | null> {
   // Configuração inválida nunca lança: vale "sem gateway" (o turno segue o caminho de antes) e os outros agentes e telefones não são afetados.
   try {
     const a = await agentEntry(orgId, agentId);
     if (!a) return null;
+    // A chave pode ter sido gravada por quem não é dono da plataforma: sem a organização na lista do ambiente, o gateway não assume turno.
+    if (!orgMayRunGateway(orgId)) return null;
     // Sem etiqueta de parar configurada (ausente, vazia ou que não é texto) = sem mecanismo de parar = sem gateway.
     if (!text(a.stopTag)) return null;
     const listed = a.allPhones === true || (Array.isArray(a.phones) && a.phones.length > 0 && typeof phone === "string" && !!phone && a.phones.some((p) => typeof p === "string" && samePhone(p, phone)));

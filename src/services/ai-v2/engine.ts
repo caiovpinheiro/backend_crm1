@@ -1261,6 +1261,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     const gwArgs = {
       orgId, conversationId: input.conversationId, contactId, turnId: input.turnId, channel: input.channel, userMessage: input.userMessage,
       agent: { userId: resolved.userId, configId: resolved.agentConfigId }, config, context, model: gateway.model, stopTag: gateway.stopTag, queued: waitingInQueue, versionId, ownsTurn,
+      ...("fallbackMessage" in gateway ? { fallbackMessage: gateway.fallbackMessage } : {}),
       actionCtx: buildActionCtx(resolved.userId, resolved.agentConfigId, orgId, config, loadedContext, input, contactId, mapV2AutonomyToPrisma(config.autonomyMode)),
     };
     // Mídia: por padrão o modelo do motor atual NÃO responde (nota para a equipe + mensagem reserva). `mediaMode: "legacy"` na chave devolve ao motor atual.

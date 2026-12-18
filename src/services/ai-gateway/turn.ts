@@ -30,6 +30,8 @@ export type GatewayArgs = {
   model?: string; stopTag?: string; versionId?: string; ownsTurn: () => Promise<boolean>;
   /** A conversa já espera a equipe e o agente está configurado para seguir atendendo enquanto isso. */
   queued?: boolean;
+  /** `fallbackMessage` da entrada do agente em `ai.gateway`: só existe a chave quando a configuração a trouxe. */
+  fallbackMessage?: unknown;
 };
 type Used = { toolName: string; args: unknown; result: unknown };
 
@@ -97,7 +99,15 @@ const sentences = (t: string) => t.split(/(?<=[.!?])\s+|\n+/).filter((x) => x.tr
 type GatewayOut = { sentReply?: string; handoff: boolean; closed: boolean };
 
 /** Motivos de envio barrado em que o silêncio é de propósito: uma pessoa ou outra mensagem do cliente já cobre a conversa. Fora daqui, não enviar exige nota e mensagem reserva. */
-const QUIET_SEND_REASONS = new Set(["superseded", "generation_superseded", "human_last_outbound", "human_replied_during_run", "assignee_changed", "assignee_not_ai", "phone_allowlist"]);
+const QUIET_SEND_REASONS = new Set(["superseded", "generation_superseded", "human_last_outbound", "human_replied_during_run", "assignee_changed", "assignee_not_ai"]);
+/** Envio barrado pela lista de telefones da plataforma (trava geral, fora do gateway): a equipe recebe só a nota; nenhuma mensagem sai, nem a reserva. */
+/** Notas que o próprio atendimento grava sozinho (falha, preço sem valor, pedido de parar não gravado): avisam a equipe, mas NÃO registram uma ação do atendimento e nunca provam nada ao conferente. */
+const SAFE_PATH_NOTE = "O atendimento automático não respondeu a esta mensagem";
+const STOP_UNSAVED_NOTE = "Pedido de parar de receber mensagens NÃO gravado";
+const NO_PRICE_NOTE = "Sem valor confirmado para este cliente";
+const COULD_NOT_ANSWER_NOTE = "O agente não conseguiu responder a esta mensagem";
+const AUTOMATIC_NOTE_PREFIXES = [SAFE_PATH_NOTE, STOP_UNSAVED_NOTE, NO_PRICE_NOTE, COULD_NOT_ANSWER_NOTE];
+const NOTE_ONLY_SEND_REASONS = new Set(["phone_allowlist", "phone_allowlist_error"]);
 /** Ações que já falam com o cliente ou entregam a conversa à equipe: com elas, um turno sem texto não é silêncio. */
 const COVERS_SILENCE = new Set(["send_message_model", "send_product", "send_whatsapp_template", "send_whatsapp_flow", "send_material_attachment", "ask_with_options", "start_survey", "send_message", "handoff"]);
 /** A última mensagem que o cliente recebeu já é este texto: a mensagem reserva não sai de novo em sequência (a nota sai). */
@@ -110,16 +120,20 @@ async function repeatsLastOutbound(a: GatewayArgs, text: string): Promise<boolea
  * Caminho seguro quando o gateway não consegue responder: o modelo do motor atual NUNCA assume. Nota interna para a equipe
  * dizendo o que houve + a mensagem reserva já configurada no agente (só sai se a nota ficou gravada); sem mensagem, silêncio + nota.
  */
-export async function runGatewayFallback(a: GatewayArgs, reason: string): Promise<GatewayOut> {
+export async function runGatewayFallback(a: GatewayArgs, reason: string, opts: { noMessage?: boolean } = {}): Promise<GatewayOut> {
   const t0 = Date.now();
   const noted = (await a.ownsTurn().catch(() => false)) && (await createInternalNoteOnConversation({ conversationId: a.conversationId, actor: { id: a.agent.userId, organizationId: a.orgId },
-    content: `O atendimento automático não respondeu a esta mensagem (${reason}). Mensagem do cliente: ${a.userMessage.slice(0, 300)}. A equipe precisa ver esta conversa.` }).then((r) => r.ok, () => false));
-  const msg = a.config.fallback?.error?.message?.trim();
+    content: `${SAFE_PATH_NOTE} (${reason}). Mensagem do cliente: ${a.userMessage.slice(0, 300)}. A equipe precisa ver esta conversa.` }).then((r) => r.ok, () => false));
+  // Texto próprio do gateway (configuração) vale no lugar do texto do agente; presente e inválido = sem mensagem (só a nota); ausente = o texto do agente.
+  const own = typeof a.fallbackMessage === "string" ? a.fallbackMessage.trim() : "";
+  const reserve = a.config.fallback?.error?.message as unknown;
+  // `noMessage`: não se sabe se a pessoa pediu para parar (etiqueta ilegível) = só a nota. Texto reserva que não é texto = sem mensagem, nunca erro.
+  const msg = opts.noMessage ? undefined : "fallbackMessage" in a ? (own || undefined) : typeof reserve === "string" ? reserve.trim() || undefined : undefined;
   // Quem pediu para parar (etiqueta gravada) só tem a nota para a equipe. Etiqueta ilegível: o lado seguro é não enviar a mensagem (a nota sai).
   const stoppedOrUnknown = !!msg && (await hasTag(a.orgId, a.contactId, a.stopTag).catch(() => true));
   let sent = false;
   if (noted && msg && !stoppedOrUnknown && (await a.ownsTurn().catch(() => false)) && !(await repeatsLastOutbound(a, msg))) {
-    sent = !!(await sendV2TextMessage({ conversationId: a.conversationId, contactId: a.contactId, agentUserId: a.agent.userId, text: msg, channel: a.channel, autonomyMode: a.actionCtx.autonomyMode, humanBehavior: v2HumanBehavior(a.config as never) }).catch(() => ({ sent: false }))).sent;
+    sent = !!(await (async () => sendV2TextMessage({ conversationId: a.conversationId, contactId: a.contactId, agentUserId: a.agent.userId, text: msg, channel: a.channel, autonomyMode: a.actionCtx.autonomyMode, humanBehavior: v2HumanBehavior(a.config as never) }))().catch(() => ({ sent: false }))).sent;
   }
   await logV2Turn({ organizationId: a.orgId, conversationId: a.conversationId, agentId: a.agent.configId, turnId: a.turnId, inboundText: a.userMessage, crmContext: a.context, prompt: "gateway",
     executedActions: [], discardedActions: [{ type: "no_reply", reason: `gateway_safe_fallback:${reason}` } as never], reply: sent ? msg : undefined, handoff: false, error: reason, latencyMs: Date.now() - t0,
@@ -169,8 +183,10 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: { sent?: string }):
   if (!cap.allowed) return runGatewayFallback(a, "cost_cap");
 
   const [apiKey, money, stages, flows, stopped] = await Promise.all([
-    getAgentApiKey(a.agent.configId), orgMoney(a.orgId), actionStageNames(a.config, null), describeAllowedFlows(allowedFlowIdsFor(a.config)).catch(() => []), hasTag(a.orgId, a.contactId, a.stopTag),
+    getAgentApiKey(a.agent.configId), orgMoney(a.orgId), actionStageNames(a.config, null), describeAllowedFlows(allowedFlowIdsFor(a.config)).catch(() => []), hasTag(a.orgId, a.contactId, a.stopTag).catch(() => "unreadable" as const),
   ]);
+  // Etiqueta de parar ilegível: não se sabe se a pessoa pediu para parar. Só a nota para a equipe, com motivo próprio, e nenhuma mensagem ao cliente.
+  if (stopped === "unreadable") return runGatewayFallback(a, "stop_tag_unreadable", { noMessage: true });
   const rules = [a.config.globalRules.map((x) => `- ${x}`).join("\n"), ...a.config.themes.map((t) => `## ${t.name}\n${t.instructions}`)].join("\n\n");
 
   const tools: ToolSet = {};
@@ -206,7 +222,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: { sent?: string }):
     stopFailed = !saved;
     if (saved) return { ok: true, note: "Registrado. Confirme em uma frase curta, sem oferta nem pergunta." };
     // Não gravou: a equipe é avisada e a conversa vai para a fila; o cliente não ouve que o envio parou.
-    const why = "Pedido de parar de receber mensagens NÃO gravado (etiqueta indisponível). Cliente pediu para parar: não enviar nada por iniciativa do agente até a equipe tratar.";
+    const why = `${STOP_UNSAVED_NOTE} (etiqueta indisponível). Cliente pediu para parar: não enviar nada por iniciativa do agente até a equipe tratar.`;
     const noted = await tellTeam(why);
     if (!a.queued) wantsTeam = why;
     return { ok: false, note: noted ? "Não foi possível registrar. Diga que entendeu o pedido e que a equipe foi avisada, sem afirmar que o envio já parou." : "Não foi possível registrar nem avisar a equipe. Diga só que entendeu o pedido; NÃO diga que a equipe foi avisada nem que o envio parou." };
@@ -241,7 +257,10 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: { sent?: string }):
   while (messages.at(-1)?.role === "user") messages.pop();
   messages.push({ role: "user", content: a.userMessage });
   // Só os avisos que este agente gravou: nota de pessoa da equipe não entra no texto de quem fala com o cliente.
-  const told = rows.length ? (await prisma.note.findMany({ where: { contactId: a.contactId, userId: a.agent.userId, createdAt: { gte: rows[0].createdAt } }, orderBy: { createdAt: "desc" }, take: 5, select: { content: true } })).map((n) => n.content.slice(0, 300)) : [];
+  // Só ação do atendimento gravada NESTA conversa: a nota é do agente, existe como nota privada desta conversa (a tabela de notas é por contato, não por conversa) e não é um aviso automático.
+  const here = rows.length ? new Set((await prisma.message.findMany({ where: { conversationId: a.conversationId, isPrivate: true, messageType: "note", createdAt: { gte: rows[0].createdAt } }, orderBy: { createdAt: "desc" }, take: 40, select: { content: true } })).map((m) => m.content)) : new Set<string | null>();
+  const told = rows.length ? (await prisma.note.findMany({ where: { contactId: a.contactId, userId: a.agent.userId, createdAt: { gte: rows[0].createdAt } }, orderBy: { createdAt: "desc" }, take: 40, select: { content: true } }))
+    .map((n) => n.content).filter((c) => here.has(c) && !AUTOMATIC_NOTE_PREFIXES.some((p) => c.startsWith(p))).slice(0, 5).map((c) => c.slice(0, 300)) : [];
   const system = [
     "Você conduz a conversa até o objetivo: entenda o que a pessoa quer, consulte dados reais, argumente, trate objeções e proponha um próximo passo.",
     "Responda no idioma em que a pessoa escreve, do jeito de uma conversa: curto, uma pergunta por vez.",
@@ -326,11 +345,11 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: { sent?: string }):
   if (silent) { await log(undefined); return { handoff: false, closed: false }; }
   reply = await checked(proven ?? "");
   // Item sem valor confirmado para este cliente: a equipe fica sabendo (uma nota por turno).
-  if (missingPrices().size) await tellTeam(`Sem valor confirmado para este cliente: ${[...missingPrices().values()].slice(0, 5).join("; ")}. O agente não informou valor. Confirme o valor aplicável.`);
+  if (missingPrices().size) await tellTeam(`${NO_PRICE_NOTE}: ${[...missingPrices().values()].slice(0, 5).join("; ")}. O agente não informou valor. Confirme o valor aplicável.`);
   const spare = reply ? "" : a.config.fallback?.error?.message ?? "";
   if (spare) {
     // A mensagem reserva do agente costuma dizer que a equipe vai ver: só sai se a equipe for mesmo avisada.
-    const why = `O agente não conseguiu responder a esta mensagem: ${a.userMessage.slice(0, 500)}`;
+    const why = `${COULD_NOT_ANSWER_NOTE}: ${a.userMessage.slice(0, 500)}`;
     if (await tellTeam(why)) { reply = spare; if (!a.queued) wantsTeam ??= why; }
   }
   const toTeam = async () => (await act({ type: "handoff", reason: wantsTeam! })).ok;
@@ -354,6 +373,6 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: { sent?: string }):
   await upsertV2ConversationState({ organizationId: a.orgId, conversationId: a.conversationId, agentId: a.agent.configId, stage: "active", owner: handoff || a.queued ? "pessoa" : "agente", versionId: a.versionId });
   await log(s.sent ? reply : undefined, handoff, s.sent ? (wantsTeam !== null && !handoff ? "handoff_failed" : undefined) : `not_sent:${s.reason ?? "?"}`);
   // Não saiu e nada explica o silêncio (repetição, trava, falha de envio): a equipe é avisada e sai a mensagem reserva, sem chamada nova ao modelo.
-  if (!s.sent && !QUIET_SEND_REASONS.has(s.reason ?? "")) return { ...(await runGatewayFallback(a, `not_sent_${s.reason ?? "unknown"}`)), handoff };
+  if (!s.sent && !QUIET_SEND_REASONS.has(s.reason ?? "")) return { ...(await runGatewayFallback(a, `not_sent_${s.reason ?? "unknown"}`, { noMessage: NOTE_ONLY_SEND_REASONS.has(s.reason ?? "") })), handoff };
   return { sentReply: s.sent ? reply : undefined, handoff, closed: false };
 }

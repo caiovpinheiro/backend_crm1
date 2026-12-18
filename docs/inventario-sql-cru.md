@@ -8,24 +8,24 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 534 | 96 |
-| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 257 | 27 |
+| `src/` inteiro | 535 | 96 |
+| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 258 | 27 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
 | org_no_texto | 287 | 115 |
-| sem_org_no_texto | 128 | 79 |
+| sem_org_no_texto | 129 | 80 |
 | catalogo_ou_ddl | 119 | 63 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 533 |
+| cru | 534 |
 | involucro | 1 |
 
 | Método | Chamadas |
 |---|---|
 | $queryRaw | 174 |
-| $executeRawUnsafe | 165 |
+| $executeRawUnsafe | 166 |
 | $queryRawUnsafe | 154 |
 | $executeRaw | 40 |
 | queryRawForOrg | 1 |
@@ -36,7 +36,7 @@ Uma consulta pode ter mais de uma fonte, então a soma passa do total. `outro` =
 
 | Fonte (heurística) | `src/` | Motor |
 |---|---|---|
-| parametro | 68 | 49 |
+| parametro | 69 | 50 |
 | outro | 66 | 37 |
 | constante | 27 | 17 |
 | derivado_de_consulta | 18 | 14 |
@@ -78,6 +78,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/app/api/webhooks/stripe/route.ts` | `lockOrg` | cru | — | só pg_advisory_xact_lock por org; não lê nem grava tabela. |
 | `src/services/ai-v2/agenda-worker.ts` | `holdAgendaRow` | cru | `ai_v2_scheduled_sends` | worker de sistema sem contexto de org; atualiza por id a própria linha já lida em listDue (mesmo padrão de reschedule), sem dado pessoal |
 | `src/services/ai-v2/agenda-worker.ts` | `listPlanCandidates` | cru | `ai_agent_configs` | worker de sistema cross-tenant (como a consulta de candidatos logo abaixo); lê só id do usuário e org dos agentes com régua, sem dado pessoal |
+| `src/services/ai-v2/agenda-worker.ts` | `rescheduleClearingStopReadMark` | cru | `ai_v2_scheduled_sends` | worker de sistema sem contexto de org; atualiza por id a própria linha já lida em listDue (mesmo padrão de reschedule), sem dado pessoal |
 | `src/services/ai-v2/agent-task.ts` | `withAgentTaskLock` | cru | — | só pg_advisory_xact_lock(hashtext($1)); não lê nem grava tabela de nenhuma organização. |
 | `src/services/ai-v2/agents.ts` | `loadV2AgentPublishSnapshot` | cru | `ai_agent_configs` | filtra a linha do agente por id e "organizationId" (parâmetros $1 e $2). |
 | `src/services/ai-v2/agents.ts` | `publishV2AgentVersion` | cru | `ai_agent_configs` | trava a linha do agente filtrando por id e "organizationId" (parâmetros $1 e $2). |
@@ -147,7 +148,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/activity-outbox-metrics.ts` | 1 | 1 | 0 | 0 |  |
 | `src/services/activity-outbox.ts` | 7 | 4 | 3 | 0 |  |
 | `src/services/ai-v2/actions-report.ts` | 3 | 3 | 0 | 0 | sim |
-| `src/services/ai-v2/agenda-worker.ts` | 23 | 10 | 12 | 1 | sim |
+| `src/services/ai-v2/agenda-worker.ts` | 24 | 10 | 13 | 1 | sim |
 | `src/services/ai-v2/agent-task.ts` | 1 | 0 | 0 | 1 | sim |
 | `src/services/ai-v2/agents.ts` | 4 | 3 | 1 | 0 | sim |
 | `src/services/ai-v2/audit.ts` | 5 | 2 | 3 | 0 | sim |
@@ -227,6 +228,7 @@ Motor primeiro (G1 e G2), depois o resto. A linha atual está em `raw-sql-except
 | `src/services/ai-v2/agenda-worker.ts` | `loadSnapshotData` | SELECT | `messages` | sim | derivado_de_consulta, outro |
 | `src/services/ai-v2/agenda-worker.ts` | `loadSnapshotData` | SELECT | `ai_simple_conversation_states` | sim | derivado_de_consulta |
 | `src/services/ai-v2/agenda-worker.ts` | `reschedule` | UPDATE | `ai_v2_scheduled_sends` | sim | parametro |
+| `src/services/ai-v2/agenda-worker.ts` | `rescheduleClearingStopReadMark` | UPDATE | `ai_v2_scheduled_sends` | sim | parametro |
 | `src/services/ai-v2/agenda-worker.ts` | `writeAgendaMessage` | SELECT | `messages` | sim | parametro |
 | `src/services/ai-v2/audit.ts` | `getEngineAudit` | SELECT | `messages` | sim | derivado_de_consulta, outro |
 | `src/services/ai-v2/audit.ts` | `getEngineAudit` | SELECT | `conversations` | sim | derivado_de_consulta, outro, parametro |

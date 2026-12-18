@@ -8,7 +8,7 @@ import { contactStopState, contactStopped, gatewayFor, samePhone } from "../swit
 
 const PH = "5500900001234";
 const agents = (a: unknown) => JSON.stringify({ enabled: true, agents: { a1: a } });
-beforeEach(() => { h.raw = null; h.throwRead = false; h.calls = 0; h.count = async () => 0; });
+beforeEach(() => { process.env.AI_GATEWAY_ORG_IDS = "o"; h.raw = null; h.throwRead = false; h.calls = 0; h.count = async () => 0; });
 
 describe("gatewayFor com configuração inválida", () => {
   const bad: Array<[string, string]> = [
@@ -42,6 +42,19 @@ describe("gatewayFor com configuração inválida", () => {
   it("leitura da configuração falha: sem gateway, sem erro", async () => { h.throwRead = true; await expect(gatewayFor("o", "a1", PH)).resolves.toBeNull(); });
 });
 
+describe("(1f) `fallbackMessage` não liga nem desliga o gateway nem muda quem é atendido", () => {
+  it("qualquer valor: o resultado de `gatewayFor` é o mesmo de sem o campo", async () => {
+    const base = { stopTag: "x", phones: ["+55 (00) 90000-1234"] };
+    for (const extra of [{}, { fallbackMessage: "texto" }, { fallbackMessage: "" }, { fallbackMessage: 5 }, { fallbackMessage: null }]) {
+      h.raw = agents({ ...base, ...extra });
+      await expect(gatewayFor("o", "a1", "5500900001234")).resolves.not.toBeNull();
+      await expect(gatewayFor("o", "a1", "5500900005678")).resolves.toBeNull();
+      h.raw = agents({ stopTag: "x", ...extra });
+      await expect(gatewayFor("o", "a1", "5500900001234")).resolves.toBeNull();
+    }
+  });
+});
+
 describe("contactStopped nunca propaga erro", () => {
   it("configuração inválida: false (sem gateway, o motor de antes decide), sem erro", async () => {
     for (const raw of [agents({ stopTag: 123 }), "{não é json", JSON.stringify({ enabled: true, agents: "x" })]) { h.raw = raw; await expect(contactStopped("o", "a1", "c")).resolves.toBe(false); }
@@ -70,5 +83,34 @@ describe("contactStopped nunca propaga erro", () => {
     h.count = async () => 1; await expect(contactStopped("o", "a1", "c")).resolves.toBe(true);
     h.count = async () => 0; await expect(contactStopped("o", "a1", "c")).resolves.toBe(false);
     await expect(contactStopped("o", "a1", null)).resolves.toBe(false);
+  });
+});
+
+describe("quem pode ligar o gateway: lista de organizações do ambiente", () => {
+  const ON = JSON.stringify({ enabled: true, agents: { a1: { stopTag: "parar", allPhones: true } } });
+  it("chave válida e ligada, mas a organização NÃO está na lista do ambiente: sem gateway (qualquer telefone)", async () => {
+    h.raw = ON;
+    for (const env of [undefined, "", "   ", "outra", "o2,o3", "oo", "O"]) {
+      if (env === undefined) delete process.env.AI_GATEWAY_ORG_IDS; else process.env.AI_GATEWAY_ORG_IDS = env;
+      await expect(gatewayFor("o", "a1", PH)).resolves.toBeNull();
+    }
+  });
+  it("organização na lista (igualdade exata, vários ids, separadores): o gateway assume", async () => {
+    h.raw = ON;
+    for (const env of ["o", "x,o", "x, o ,y", "x o", "x;o"]) {
+      process.env.AI_GATEWAY_ORG_IDS = env;
+      await expect(gatewayFor("o", "a1", PH)).resolves.not.toBeNull();
+    }
+  });
+  it("chave ausente: o resultado e a leitura da chave são os de antes (a lista não muda nada)", async () => {
+    h.raw = null; h.calls = 0;
+    delete process.env.AI_GATEWAY_ORG_IDS;
+    await expect(gatewayFor("o", "a1", PH)).resolves.toBeNull();
+  });
+  it("o pedido de parar NÃO depende da lista: continua valendo para organização fora dela", async () => {
+    h.raw = ON; delete process.env.AI_GATEWAY_ORG_IDS;
+    h.count = async () => 1; await expect(contactStopState("o", "a1", "c")).resolves.toBe("stopped");
+    h.count = async () => 0; await expect(contactStopState("o", "a1", "c")).resolves.toBe("free");
+    h.count = async () => { throw new Error("banco"); }; await expect(contactStopState("o", "a1", "c")).resolves.toBe("unknown");
   });
 });

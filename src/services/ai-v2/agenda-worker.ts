@@ -136,25 +136,43 @@ const HOLD_MARK = "proactive_hold_since=";
 export function agendaHoldSince(row: Pick<AgendaRow, "lastError">): Date | null {
   const v = row.lastError ?? "";
   if (!v.startsWith(HOLD_MARK)) return null;
-  const d = new Date(v.slice(HOLD_MARK.length));
+  const d = new Date(v.slice(HOLD_MARK.length).split(";")[0]);
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+/** Retenção por leitura da etiqueta de parar que falhou (só existe com o gateway ligado): a marca leva este sufixo; a do kill switch não. */
+const STOP_READ_HOLD_SUFFIX = ";stop_tag_unreadable";
+function heldByStopRead(row: Pick<AgendaRow, "lastError">): boolean {
+  const v = row.lastError ?? "";
+  return v.startsWith(HOLD_MARK) && v.endsWith(STOP_READ_HOLD_SUFFIX);
+}
+
 /** SENDING → PENDING com novo horário, guardando quando a retenção começou. */
-async function holdAgendaRow(id: string, at: Date, since: Date): Promise<void> {
+async function holdAgendaRow(id: string, at: Date, since: Date, stopRead = false): Promise<void> {
   // raw-sql-revisado: worker de sistema sem contexto de org; atualiza por id a própria linha já lida em listDue (mesmo padrão de reschedule), sem dado pessoal
   await db.$executeRawUnsafe(
     `UPDATE "ai_v2_scheduled_sends" SET "status" = 'PENDING', "dueAt" = $2, "lastError" = $3, "updatedAt" = now()
       WHERE "id" = $1 AND "status" = 'SENDING'`,
     id,
     at,
-    `${HOLD_MARK}${since.toISOString()}`,
+    `${HOLD_MARK}${since.toISOString()}${stopRead ? STOP_READ_HOLD_SUFFIX : ""}`,
   );
 }
 
 async function reschedule(id: string, at: Date): Promise<void> {
   await db.$executeRawUnsafe(
     `UPDATE "ai_v2_scheduled_sends" SET "status" = 'PENDING', "dueAt" = $2, "updatedAt" = now()
+      WHERE "id" = $1 AND "status" = 'SENDING'`,
+    id,
+    at,
+  );
+}
+
+/** Adiamento normal (janela, teto diário) de linha retida pela leitura da etiqueta: a marca sai, para a linha não vencer cedo por um atraso que já acabou. */
+async function rescheduleClearingStopReadMark(id: string, at: Date): Promise<void> {
+  // raw-sql-revisado: worker de sistema sem contexto de org; atualiza por id a própria linha já lida em listDue (mesmo padrão de reschedule), sem dado pessoal
+  await db.$executeRawUnsafe(
+    `UPDATE "ai_v2_scheduled_sends" SET "status" = 'PENDING', "dueAt" = $2, "lastError" = NULL, "updatedAt" = now()
       WHERE "id" = $1 AND "status" = 'SENDING'`,
     id,
     at,
@@ -617,7 +635,8 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
   if (stopState === "unknown") {
     // Etiqueta de parar ilegível: não é pedido de parar. Nada sai nem se cancela; a linha volta a PENDING e a próxima passada tenta de novo.
     traceStep("agenda", "Etiqueta de parar ilegível → linha adiada (não cancelada, nada enviado)");
-    await reschedule(row.id, new Date(now.getTime() + AGENDA_PROACTIVE_HOLD_MS));
+    // Mesma retenção do kill switch (guarda o início): passada a validade, a linha é cancelada e não sai atrasada.
+    await holdAgendaRow(row.id, new Date(now.getTime() + AGENDA_PROACTIVE_HOLD_MS), agendaHoldSince(row) ?? now, true);
     return "rescheduled";
   }
   const decision = decideAgendaSend({
@@ -655,7 +674,8 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     return "cancelled";
   }
   if (decision.action === "reschedule") {
-    await reschedule(row.id, decision.at);
+    if (heldByStopRead(row)) await rescheduleClearingStopReadMark(row.id, decision.at);
+    else await reschedule(row.id, decision.at);
     return "rescheduled";
   }
   if (!config || !data.conv) {
@@ -954,8 +974,10 @@ export async function processAgendaV2(now: Date = new Date()): Promise<{ planned
       ? since !== null && now.getTime() - since.getTime() > (await readProactiveHoldLimitMs(row.organizationId))
       : proactiveHoldExpired(gate, since ?? now, now.getTime());
     if (expired) {
-      noteProactiveHoldExpired("agenda", gate.allowed ? "stopped" : gate.reason, row.organizationId);
-      await finish(row.id, "CANCELLED", { outcome: "proactive_hold_expired", lastError: "retida pelo kill switch além da validade; não enviada" }).catch(() => undefined);
+      // Vencida por leitura da etiqueta de parar que falhou (kill switch liberado): motivo próprio, sem culpar o kill switch.
+      const byStopRead = gate.allowed && heldByStopRead(row);
+      noteProactiveHoldExpired("agenda", byStopRead ? "stop_tag_unreadable" : gate.allowed ? "stopped" : gate.reason, row.organizationId);
+      await finish(row.id, "CANCELLED", { outcome: "proactive_hold_expired", lastError: byStopRead ? "retida pela leitura da etiqueta de parar que falhou, além da validade; não enviada" : "retida pelo kill switch além da validade; não enviada" }).catch(() => undefined);
       cancelled++;
       continue;
     }

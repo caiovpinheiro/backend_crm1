@@ -21,6 +21,7 @@ type Db = {
 const gw = vi.hoisted(() => ({ raw: null as string | null, tagCalls: 0, tag: (async () => 0) as () => Promise<number> }));
 
 const mocks = vi.hoisted(() => ({
+  expired: vi.fn(),
   // Kill switch de envio proativo (E0.1): null = chave ausente (liberado).
   killSwitch: null as string | null,
   settingFindFirst: vi.fn(async (_a: Record<string, unknown>) => null as { value: string } | null),
@@ -88,6 +89,7 @@ vi.mock("../actions", () => ({
   v2HumanBehavior: () => ({ simulateTyping: false }),
 }));
 vi.mock("../log", () => ({ logV2Turn: mocks.logTurn }));
+vi.mock("@/lib/proactive-send-guard", async (orig) => ({ ...(await orig<object>()), noteProactiveHoldExpired: mocks.expired }));
 vi.mock("../state", () => ({ upsertV2ConversationState: mocks.upsertState }));
 vi.mock("../handoff", () => ({ simpleHandoff: mocks.handoff, leadsHandoffOption: () => undefined }));
 
@@ -105,6 +107,7 @@ const CONFIG = {
   autoSend: { templates: [{ name: "retomada_atendimento", variables: ["@firstName"] }] },
 };
 
+const OUT_OF_WINDOW = { ...CONFIG, autoSend: { ...CONFIG.autoSend, sendWindow: [0, 1, 2, 3, 4, 5, 6].map((day) => ({ day, start: "00:00", end: "01:00" })) } };
 const dueRow = (over: Record<string, unknown> = {}) => ({
   id: "row-1",
   organizationId: "org-1",
@@ -170,14 +173,67 @@ describe("agenda × leitura da etiqueta de parar", () => {
     expect(rescheduled()).toHaveLength(1);
     expect((rescheduled()[0].params[1] as Date).getTime()).toBe(NOW.getTime() + 5 * 60_000);
   });
-  it("(2a') na passada seguinte, com a leitura de volta, a retomada sai", async () => {
+  it("(2a) a retenção grava o início (mesmo mecanismo do kill switch) e o mantém nas passadas seguintes", async () => {
     gw.tag = async () => { throw new Error("banco"); };
     await processAgendaV2(NOW);
-    mocks.exec.length = 0; mocks.claims.clear(); gw.tag = async () => 0;
+    const w = () => mocks.exec.filter((e) => e.sql.includes(`"lastError" = $3`) && e.sql.includes(`SET "status" = 'PENDING'`));
+    expect(w()[0].params[2]).toBe(`proactive_hold_since=${NOW.toISOString()};stop_tag_unreadable`);
+    mocks.exec.length = 0; mocks.claims.clear();
+    const since = new Date(NOW.getTime() - 3 * HOUR);
+    setDb({ due: [dueRow({ lastError: `proactive_hold_since=${since.toISOString()};stop_tag_unreadable` })] });
     await processAgendaV2(NOW);
+    expect(w()[0].params[2]).toBe(`proactive_hold_since=${since.toISOString()};stop_tag_unreadable`);
+  });
+  it("(2b) falha longa além da validade: a retomada NÃO sai atrasada (cancelada pela regra existente)", async () => {
+    gw.tag = async () => { throw new Error("banco"); };
+    await processAgendaV2(NOW);
+    const held = mocks.exec.find((e) => e.sql.includes(`"lastError" = $3`) && e.sql.includes(`SET "status" = 'PENDING'`))!;
+    const later = new Date(NOW.getTime() + 25 * HOUR);
+    mocks.exec.length = 0; mocks.claims.clear();
+    setDb({ due: [dueRow({ lastError: held.params[2] as string })] });
+    gw.tag = async () => 0; // a leitura volta, mas já passou da validade
+    expect(await processAgendaV2(later)).toMatchObject({ sent: 0, cancelled: 1 });
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(lastFinish()).toMatchObject({ status: "CANCELLED", outcome: "proactive_hold_expired" });
+  });
+  it("(5-5b) retenção por leitura da etiqueta vencida: cancelada com motivo PRÓPRIO, sem culpar o kill switch", async () => {
+    setDb({ due: [dueRow({ lastError: `proactive_hold_since=${new Date(NOW.getTime() - 30 * HOUR).toISOString()};stop_tag_unreadable` })] });
+    await processAgendaV2(NOW);
+    expect(lastFinish()).toMatchObject({ status: "CANCELLED", outcome: "proactive_hold_expired" });
+    expect(String(lastFinish()!.lastError)).toContain("etiqueta de parar");
+    expect(String(lastFinish()!.lastError)).not.toContain("kill switch");
+    expect(mocks.expired).toHaveBeenCalledWith("agenda", "stop_tag_unreadable", "org-1");
+  });
+  it("(5-5b') guarda: retenção do kill switch vencida mantém o texto e o motivo de antes", async () => {
+    setDb({ due: [dueRow({ lastError: `proactive_hold_since=${new Date(NOW.getTime() - 30 * HOUR).toISOString()}` })] });
+    await processAgendaV2(NOW);
+    expect(String(lastFinish()!.lastError)).toBe("retida pelo kill switch além da validade; não enviada");
+    expect(mocks.expired).toHaveBeenCalledWith("agenda", "stopped", "org-1");
+  });
+  it("(5-5a) depois da retenção pela etiqueta, um adiamento normal (fora da janela de envio) limpa a marca: o atraso que já acabou não cancela a retomada cedo", async () => {
+    setDb({ config: OUT_OF_WINDOW, due: [dueRow({ lastError: `proactive_hold_since=${new Date(NOW.getTime() - 2 * HOUR).toISOString()};stop_tag_unreadable` })] });
+    await processAgendaV2(NOW);
+    expect(lastFinish()).toBeNull();
+    const r = rescheduled();
+    expect(r).toHaveLength(1);
+    expect(r[0].sql).toContain(`"lastError" = NULL`);
+  });
+  it("(5-5a') guarda: o mesmo adiamento sem marca da etiqueta (retenção do kill switch ou linha nova) não mexe em lastError, como antes", async () => {
+    for (const lastError of [null, `proactive_hold_since=${new Date(NOW.getTime() - 2 * HOUR).toISOString()}`]) {
+      mocks.exec.length = 0; mocks.claims.clear();
+      setDb({ config: OUT_OF_WINDOW, due: [dueRow({ lastError })] });
+      await processAgendaV2(NOW);
+      const r = rescheduled();
+      expect(r).toHaveLength(1);
+      expect(r[0].sql).not.toContain("lastError");
+    }
+  });
+  it("(2c) leitura volta dentro da validade: a retomada sai normalmente", async () => {
+    setDb({ due: [dueRow({ lastError: `proactive_hold_since=${new Date(NOW.getTime() - 2 * HOUR).toISOString()}` })] });
+    expect(await processAgendaV2(NOW)).toMatchObject({ sent: 1 });
     expect(mocks.sendText).toHaveBeenCalledTimes(1);
   });
-  it("(2c) etiqueta gravada: cancela como antes (opt_out) e não envia", async () => {
+  it("etiqueta gravada: cancela como antes (opt_out) e não envia", async () => {
     gw.tag = async () => 1;
     await processAgendaV2(NOW);
     expect(mocks.sendText).not.toHaveBeenCalled();

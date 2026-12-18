@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   send: vi.fn(async (_a: { conversationId: string; text: string }): Promise<{ sent: boolean }> => ({ sent: true })),
   closeState: vi.fn(async (..._a: unknown[]) => undefined),
   gw: null as string | null,
+  info: vi.fn(),
   tags: vi.fn(async (_q?: any): Promise<number> => 0),
 }));
 
@@ -20,7 +21,7 @@ vi.mock("@/lib/cache", async (importOriginal) => ({
 vi.mock("@/services/ai/agent-key", () => ({ tryGetAgentApiKey: async () => "k" }));
 vi.mock("@/services/ai/provider", () => ({ generateWithTools: async () => ({ text: "" }) }));
 vi.mock("@/lib/prisma-base", () => ({ prismaBase: { $queryRawUnsafe: mocks.queryRaw, $executeRawUnsafe: mocks.executeRaw, organizationSetting: { findFirst: async () => null }, tagOnContact: { count: (q: unknown) => mocks.tags(q) } } }));
-vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
+vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: mocks.info, warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("@/lib/webhook-context", () => ({ withSystemContext: async (_o: string, fn: () => Promise<unknown>) => fn() }));
 vi.mock("../actions", () => ({ sendV2TextMessage: mocks.send, v2HumanBehavior: () => ({ simulateTyping: false }) }));
 vi.mock("../engine", () => ({ closeState: mocks.closeState }));
@@ -69,6 +70,13 @@ describe("inatividade v2 × configuração inválida do gateway", () => {
     expect(mocks.send).toHaveBeenCalledTimes(1);
     expect(mocks.closeState).not.toHaveBeenCalled();
   });
+  it("(3) a passada conta no resumo as linhas puladas por leitura de etiqueta que falhou", async () => {
+    mocks.gw = ON;
+    mocks.tags.mockImplementation(async () => { throw new Error("banco"); });
+    mocks.queryRaw.mockResolvedValue([normal("c1", "agent-1"), normal("c2", "agent-1")]);
+    await processIdleV2(NOW);
+    expect(mocks.info).toHaveBeenCalledWith(expect.objectContaining({ puladas_etiqueta: 2, lembretes: 0 }), "[ai-v2 inatividade] resumo");
+  });
   it("(2b') erro de leitura no prazo de encerramento: não fecha; com a leitura de volta, fecha em silêncio como antes se a etiqueta existe", async () => {
     mocks.gw = ON;
     const late = () => row({ last_out_at: minutesAgo(300), last_inbound_at: minutesAgo(301), last_in_content: "ok", last_out_content: "Posso ajudar?" });
@@ -81,6 +89,22 @@ describe("inatividade v2 × configuração inválida do gateway", () => {
     const res = await processIdleV2(NOW);
     expect(res.closed).toBe(1);
     expect(mocks.send).not.toHaveBeenCalled();
+  });
+  it("(5-1) chave ausente: o resumo tem exatamente os três campos de antes (sem o campo das linhas puladas)", async () => {
+    mocks.gw = null;
+    mocks.queryRaw.mockResolvedValue([normal("c1", "agent-1")]);
+    await processIdleV2(NOW);
+    const calls = mocks.info.mock.calls.filter((c) => c[1] === "[ai-v2 inatividade] resumo");
+    expect(calls).toHaveLength(1);
+    expect(calls[0][0]).toStrictEqual({ lembretes: 1, encerradas: 0, transferidas: 0 });
+    expect(Object.keys(calls[0][0])).toEqual(["lembretes", "encerradas", "transferidas"]);
+  });
+  it("(5-1b) chave ligada e sem nenhuma linha pulada: também sem o campo", async () => {
+    mocks.gw = ON;
+    mocks.queryRaw.mockResolvedValue([normal("c1", "agent-1")]);
+    await processIdleV2(NOW);
+    const calls = mocks.info.mock.calls.filter((c) => c[1] === "[ai-v2 inatividade] resumo");
+    expect("puladas_etiqueta" in calls[0][0]).toBe(false);
   });
   it("(2d) chave ausente: a etiqueta nem é consultada e o lembrete sai como antes", async () => {
     mocks.gw = null;

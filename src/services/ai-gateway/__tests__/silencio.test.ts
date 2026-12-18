@@ -147,6 +147,7 @@ describe("pergunta sobre o que já foi avisado", () => {
 
   it("(d) com registro gravado em turno anterior, a resposta verdadeira passa e é enviada", async () => {
     h.agentNotes = ["Pedido de condição: cliente quer vencimento depois do dia 10 e fecha se for possível."];
+    h.privateMsgs = [...h.agentNotes];
     h.conf = byRecord;
     const out = await runGatewayTurn(args());
     expect(out.sentReply).toBe(CLAIM);
@@ -159,6 +160,38 @@ describe("pergunta sobre o que já foi avisado", () => {
     expect(rec).not.toContain("Sim, avisei");
   });
 
+  it("(5-4a) nota do mesmo contato gravada em OUTRA conversa não prova: a afirmação continua barrada", async () => {
+    h.agentNotes = ["Pedido de condição: cliente quer vencimento depois do dia 10 e fecha se for possível."];
+    h.privateMsgs = [];
+    h.conf = byRecord;
+    h.main = (t) => ({ first: CLAIM, honest: CLAIM, dup: CLAIM, last: "Não tenho registro disso." })[kind(t)];
+    await runGatewayTurn(args());
+    expect(JSON.parse(h.lastFacts).registros_gravados_antes).toEqual([]);
+    expect(h.outbound.some((o) => o === CLAIM)).toBe(false);
+  });
+  it("(5-4b) nota automática do caminho seguro (mesmo nesta conversa) não prova ação nenhuma", async () => {
+    const autos = [
+      "O atendimento automático não respondeu a esta mensagem (not_sent_x). Mensagem do cliente: vencimento depois do dia 10. A equipe precisa ver esta conversa.",
+      "O agente não conseguiu responder a esta mensagem: vencimento depois do dia 10",
+      "Sem valor confirmado para este cliente: vencimento. O agente não informou valor.",
+      "Pedido de parar de receber mensagens NÃO gravado (etiqueta indisponível). vencimento",
+    ];
+    h.agentNotes = autos; h.privateMsgs = autos;
+    h.conf = byRecord;
+    h.main = (t) => ({ first: CLAIM, honest: CLAIM, dup: CLAIM, last: "Não tenho registro disso." })[kind(t)];
+    await runGatewayTurn(args());
+    expect(JSON.parse(h.lastFacts).registros_gravados_antes).toEqual([]);
+    expect(h.outbound.some((o) => o === CLAIM)).toBe(false);
+  });
+  it("(5-4c) nota de ação gravada nesta conversa entra como registro; a automática ao lado não entra", async () => {
+    const act = "Pedido de condição: cliente quer vencimento depois do dia 10.";
+    const auto = "O atendimento automático não respondeu a esta mensagem (x). vencimento";
+    h.agentNotes = [auto, act]; h.privateMsgs = [auto, act];
+    h.conf = byRecord;
+    await runGatewayTurn(args());
+    const rec = JSON.parse(h.lastFacts).registros_gravados_antes.map((r: any) => r.texto);
+    expect(rec).toEqual([act]);
+  });
   it("(e) a mesma pergunta SEM registro: a afirmação continua barrada e não é enviada", async () => {
     h.conf = byRecord;
     h.main = (t) => ({ first: CLAIM, honest: CLAIM, dup: CLAIM, last: "Não tenho registro de que a equipe foi avisada disso. Posso registrar o pedido agora?" })[kind(t)];
@@ -213,5 +246,89 @@ describe("caminho seguro × pedido de parar", () => {
     await runGatewayTurn(args({ userMessage: "pare de mandar mensagem, já disse" }));
     expect(h.notes).toHaveLength(1);
     expect(h.outbound).toEqual([STOP_OK, RESERVE]);
+  });
+});
+
+describe("texto próprio do caminho seguro (`fallbackMessage` da entrada do agente)", () => {
+  const OWN = "Recebi sua mensagem. A equipe vai ler esta conversa.";
+  it("(1a) válido: é o texto enviado, no lugar do texto do agente", async () => {
+    h.outbound = [];
+    const out = await runGatewayFallback(args({ fallbackMessage: `  ${OWN} ` }), "m");
+    expect(h.outbound).toEqual([OWN]);
+    expect(out.sentReply).toBe(OWN);
+    expect(h.notes).toHaveLength(1);
+  });
+  it("(1b) presente e inválido (vazio, espaços, número, nulo, objeto): só a nota, mesmo com texto do agente configurado", async () => {
+    for (const bad of ["", "   ", 5, null, {}, ["x"]]) {
+      Object.assign(h, { outbound: [], notes: [] });
+      const out = await runGatewayFallback(args({ fallbackMessage: bad }), "m");
+      expect(h.outbound, JSON.stringify(bad)).toEqual([]);
+      expect(h.notes).toHaveLength(1);
+      expect(out.sentReply).toBeUndefined();
+    }
+  });
+  it("(1c) ausente: texto do agente, como antes", async () => {
+    h.outbound = [];
+    await runGatewayFallback(args(), "m");
+    expect(h.outbound).toEqual([RESERVE]);
+  });
+  it("(1d) com etiqueta de parar gravada (ou ilegível): só a nota, mesmo com `fallbackMessage` válido", async () => {
+    for (const mode of ["tagged", "throws"] as const) {
+      Object.assign(h, { outbound: [], notes: [], tagged: mode === "tagged", tagThrows: mode === "throws" });
+      await runGatewayFallback(args({ fallbackMessage: OWN }), "m");
+      expect(h.outbound, mode).toEqual([]);
+      expect(h.notes).toHaveLength(1);
+    }
+  });
+  it("(1e) não repete em sequência: duas ocorrências = duas notas e uma só mensagem", async () => {
+    h.outbound = [];
+    await runGatewayFallback(args({ fallbackMessage: OWN }), "m");
+    await runGatewayFallback(args({ fallbackMessage: OWN, userMessage: "e então?" }), "m");
+    expect(h.notes).toHaveLength(2);
+    expect(h.outbound).toEqual([OWN]);
+  });
+  it("o texto próprio vale também no caminho do envio barrado (turno completo)", async () => {
+    await runGatewayTurn(args({ fallbackMessage: OWN }));
+    expect(h.outbound).toEqual([OLD, OWN]);
+  });
+});
+
+describe("quinta etapa: nenhum turno do gateway termina sem nota", () => {
+  it("(5-2) leitura da etiqueta de parar falha no começo do turno: nota com motivo próprio, NENHUMA mensagem ao cliente, sem chamada ao modelo", async () => {
+    h.tagThrows = true;
+    const out = await runGatewayTurn(args());
+    expect(h.notes).toHaveLength(1);
+    expect(h.notes[0]).toContain("stop_tag_unreadable");
+    expect(h.outbound).toEqual([OLD]);
+    expect(out.sentReply).toBeUndefined();
+    expect(h.calls).toEqual([]);
+    expect(h.logs.some((l) => JSON.stringify(l.discardedActions).includes("gateway_safe_fallback:stop_tag_unreadable"))).toBe(true);
+  });
+  it("(5-2b) a mesma falha de leitura sem mensagem reserva configurada: ainda sai a nota", async () => {
+    h.tagThrows = true;
+    await runGatewayTurn(args({}, { fallback: undefined }));
+    expect(h.notes).toHaveLength(1);
+  });
+  it("(5-2c) texto reserva do agente que não é texto não derruba o caminho seguro: nota sai, sem mensagem", async () => {
+    const out = await runGatewayFallback(args({}, { fallback: { error: { message: 123 } } }), "teste");
+    expect(h.notes).toHaveLength(1);
+    expect(out.sentReply).toBeUndefined();
+  });
+  it("(5-3) envio barrado pela lista de telefones da plataforma: a equipe recebe a nota e nenhuma mensagem sai (nem a reserva)", async () => {
+    for (const reason of ["phone_allowlist", "phone_allowlist_error"]) {
+      Object.assign(h, { outbound: [], notes: [], logs: [], sendReason: reason });
+      const out = await runGatewayTurn(args());
+      expect(h.notes).toHaveLength(1);
+      expect(h.notes[0]).toContain(`not_sent_${reason}`);
+      expect(h.outbound).toEqual([]);
+      expect(out.sentReply).toBeUndefined();
+    }
+  });
+  it("(5-3b) guarda: os motivos de silêncio de propósito continuam sem nota", async () => {
+    for (const reason of ["human_last_outbound", "superseded", "assignee_not_ai"]) {
+      Object.assign(h, { outbound: [], notes: [], sendReason: reason });
+      await runGatewayTurn(args());
+      expect(h.notes).toEqual([]);
+    }
   });
 });
