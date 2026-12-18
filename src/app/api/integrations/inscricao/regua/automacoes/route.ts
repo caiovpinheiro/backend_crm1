@@ -13,6 +13,7 @@ import {
   MAX_REGUA_IDS,
   parseReguaAutomationBody,
   REGUA_ERROR_MESSAGES,
+  REGUA_AUDIT_SOURCE,
   REGUA_TRIGGER_TYPE,
   summarizeAutomation,
   type ReguaAutomationSummary,
@@ -106,7 +107,7 @@ export async function POST(request: Request) {
         triggerConfig,
         active: ativa,
         steps,
-      });
+      }, { source: REGUA_AUDIT_SOURCE });
       const row = await findReguaAutomation(user.organizationId, created.id);
       if (!row) throw new Error("automação criada não encontrada na releitura");
       return NextResponse.json(

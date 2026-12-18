@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { reguaErrorResponse } from "@/lib/inscricao-regua-http";
 import { withIntegrationsApi } from "@/lib/integrations-api";
 import { createAutomation } from "@/services/automations";
-import { assertReguaChannelsExist, findReguaAutomation } from "@/services/inscricao-regua";
+import { assertReguaChannelsExist, findReguaAutomation, REGUA_AUDIT_SOURCE } from "@/services/inscricao-regua";
 import { buildReguaUnica, parseReguaUnicaBody, summarizeUnica } from "@/services/inscricao-regua-unica";
 
 /**
@@ -39,7 +39,7 @@ export async function POST(request: Request) {
         triggerConfig,
         active: false,
         steps,
-      });
+      }, { source: REGUA_AUDIT_SOURCE });
       const row = await findReguaAutomation(user.organizationId, created.id);
       if (!row) throw new Error("automação criada não encontrada na releitura");
       return NextResponse.json({ automacao: await summarizeUnica(user.organizationId, row) }, { status: 201 });

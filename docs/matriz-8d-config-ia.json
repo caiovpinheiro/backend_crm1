@@ -76,6 +76,7 @@
     "src/app/api/ai-agents-v2/catalogs/route.test.ts",
     "src/app/api/ai-agents-v2/route.test.ts",
     "src/app/api/auth/tenant-lookup/route.test.ts",
+    "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/channels/embedded-signup/route.test.ts",
     "src/app/api/companies/__tests__/route.test.ts",
     "src/app/api/contacts/import/route.test.ts",
@@ -159,6 +160,7 @@
     "src/lib/auth.test.ts",
     "src/lib/auth/org-switch.test.ts",
     "src/lib/auth/session-renewal.test.ts",
+    "src/lib/automation-change-diff.test.ts",
     "src/lib/automation-condition-tags.test.ts",
     "src/lib/board-card-writes.test.ts",
     "src/lib/cache/coalesce.test.ts",
@@ -227,6 +229,7 @@
     "src/services/__tests__/automation-continue-from-step-result.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-deal-products.test.ts",
+    "src/services/__tests__/automation-history.integration.test.ts",
     "src/services/__tests__/automation-keep-running-on-agent-reply.test.ts",
     "src/services/__tests__/automation-move-stage-realtime.test.ts",
     "src/services/__tests__/automation-no-org-channel.test.ts",
@@ -4305,6 +4308,7 @@
     "src/app/api/email-accounts/[id]/ooo/route.ts",
     "src/app/api/email-rules/[id]/route.ts",
     "src/lib/automation-auditor.ts",
+    "src/lib/automation-change-diff.ts",
     "src/lib/automation-condition.ts",
     "src/lib/automation-workflow.ts",
     "src/lib/webchat/s2s/ingress.ts",
@@ -4423,6 +4427,7 @@
     "src/app/api/email-rules/route.ts",
     "src/lib/ai-v2/liveness/scan.ts",
     "src/lib/automation-auditor.ts",
+    "src/lib/automation-change-diff.ts",
     "src/lib/automation-workflow.ts",
     "src/lib/webchat/v2-config.ts",
     "src/services/ai-gateway/turn.ts",
@@ -4680,6 +4685,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/lib/automation-change-diff.ts",
     "src/lib/automation-workflow.ts",
     "src/services/ai-v2/dispatch.ts",
     "src/services/ai-v2/engine.ts",
@@ -4715,7 +4721,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/lib/automation-workflow.ts, src/services/ai-v2/dispatch.ts, src/services/ai-v2/engine.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/lib/automation-change-diff.ts, src/lib/automation-workflow.ts, src/services/ai-v2/dispatch.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -4724,6 +4730,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/lib/automation-change-diff.ts",
     "src/services/ai-v2/engine.ts",
     "src/services/ai-v2/rules.ts",
     "src/lib/ai-v2/config.ts#funcoes-auxiliares"
@@ -4753,7 +4760,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/engine.ts, src/services/ai-v2/rules.ts, src/lib/ai-v2/config.ts#funcoes-auxiliares). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/lib/automation-change-diff.ts, src/services/ai-v2/engine.ts, src/services/ai-v2/rules.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -9570,6 +9577,7 @@
     "src/app/api/contacts/[id]/active-automations/route.ts",
     "src/app/api/conversations/[id]/active-automations/route.ts",
     "src/lib/automation-auditor.ts",
+    "src/lib/automation-change-diff.ts",
     "src/lib/automation-copilot-patch.ts",
     "src/lib/automation-layout.ts",
     "src/lib/automation-templates.ts",
@@ -9591,7 +9599,9 @@
    ],
    "testes": [
     "src/app/api/ai-agents-v2/[id]/test/route.test.ts",
+    "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
+    "src/lib/automation-change-diff.test.ts",
     "src/lib/meta-webhook/__tests__/stale-paused-wait-inbound.test.ts",
     "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
@@ -9599,6 +9609,7 @@
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-continue-from-step-result.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
+    "src/services/__tests__/automation-history.integration.test.ts",
     "src/services/__tests__/automation-keep-running-on-agent-reply.test.ts",
     "src/services/__tests__/automation-soltura-ritmo.test.ts",
     "src/services/__tests__/automation-trigger-fastpath.test.ts",
@@ -9626,7 +9637,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/test/route.test.ts, src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/test/route.test.ts, src/app/api/automations/__tests__/history-routes.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -9647,7 +9658,9 @@
    ],
    "testes": [
     "src/app/api/ai-agents-v2/[id]/test/route.test.ts",
+    "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
+    "src/lib/automation-change-diff.test.ts",
     "src/lib/meta-webhook/__tests__/stale-paused-wait-inbound.test.ts",
     "src/services/__tests__/automation-ai-interplay.test.ts",
     "src/services/__tests__/automation-branch-routing.test.ts",
@@ -9655,6 +9668,7 @@
     "src/services/__tests__/automation-context-wait-timeout.test.ts",
     "src/services/__tests__/automation-continue-from-step-result.test.ts",
     "src/services/__tests__/automation-course-reload.test.ts",
+    "src/services/__tests__/automation-history.integration.test.ts",
     "src/services/__tests__/automation-keep-running-on-agent-reply.test.ts",
     "src/services/__tests__/automation-soltura-ritmo.test.ts",
     "src/services/__tests__/automation-trigger-fastpath.test.ts",
@@ -9684,7 +9698,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/test/route.test.ts, src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/test/route.test.ts, src/app/api/automations/__tests__/history-routes.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -9699,6 +9713,7 @@
    "leitores": [
     "src/app/api/automations/[id]/stats/route.ts",
     "src/app/api/automations/import-kommo/route.ts",
+    "src/lib/automation-change-diff.ts",
     "src/lib/automation-workflow.ts",
     "src/scripts/seed-bot-template-sql.ts",
     "src/services/ai-v2/agenda.ts",
@@ -9723,7 +9738,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/automations/[id]/stats/route.ts, src/app/api/automations/import-kommo/route.ts, src/lib/automation-workflow.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/automations/[id]/stats/route.ts, src/app/api/automations/import-kommo/route.ts, src/lib/automation-change-diff.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -12465,6 +12480,7 @@
     "src/app/api/ai-agents-v2/[id]/break-glass/route.test.ts",
     "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/app/api/auth/tenant-lookup/route.test.ts",
+    "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/channels/[id]/webchat-secrets/__tests__/route.test.ts",
     "src/app/api/channels/embedded-signup/route.test.ts",
     "src/app/api/companies/__tests__/route.test.ts",
@@ -12681,6 +12697,7 @@
     "src/app/api/activities/alerts/[activityId]/route.test.ts",
     "src/app/api/ai-agents-v2/[id]/break-glass/route.test.ts",
     "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
+    "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/channels/[id]/webchat-secrets/__tests__/route.test.ts",
     "src/app/api/conversations/[id]/actions/route.assign-events.test.ts",
     "src/app/api/conversations/[id]/attachments/route.test.ts",
@@ -12903,6 +12920,7 @@
    "situacao": "vivo",
    "leitores": [
     "src/app/api/activities/route.ts",
+    "src/app/api/automations/[id]/history/route.ts",
     "src/app/api/automations/[id]/logs/route.ts",
     "src/app/api/automations/route.ts",
     "src/app/api/companies/route.ts",
@@ -13001,7 +13019,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/activities/route.ts, src/app/api/automations/[id]/logs/route.ts, src/app/api/automations/route.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/app/api/activities/route.ts, src/app/api/automations/[id]/history/route.ts, src/app/api/automations/[id]/logs/route.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -16189,7 +16207,9 @@
     "decisao"
    ],
    "testes": [
+    "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
+    "src/lib/automation-change-diff.test.ts",
     "src/services/__tests__/automation-context-silent-release.test.ts",
     "src/services/ai-v2/__tests__/agenda-plan-light.integration.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
@@ -16205,7 +16225,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts, src/services/__tests__/automation-context-silent-release.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/automations/__tests__/history-routes.test.ts, src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -16256,6 +16276,7 @@
     "decisao"
    ],
    "testes": [
+    "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/lib/meta-webhook/__tests__/stale-paused-wait-inbound.test.ts",
     "src/services/__tests__/automation-ai-interplay.test.ts",
@@ -16290,7 +16311,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts, src/lib/meta-webhook/__tests__/stale-paused-wait-inbound.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/automations/__tests__/history-routes.test.ts, src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",

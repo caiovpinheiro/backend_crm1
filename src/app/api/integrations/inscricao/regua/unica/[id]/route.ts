@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { reguaErrorResponse } from "@/lib/inscricao-regua-http";
 import { withIntegrationsApi } from "@/lib/integrations-api";
 import { updateAutomation } from "@/services/automations";
-import { assertReguaChannelsExist, findReguaAutomation, REGUA_TRIGGER_TYPE, ReguaError } from "@/services/inscricao-regua";
+import { assertReguaChannelsExist, findReguaAutomation, REGUA_AUDIT_SOURCE, REGUA_TRIGGER_TYPE, ReguaError } from "@/services/inscricao-regua";
 import {
   assertUnicaChannels,
   buildReguaUnica,
@@ -87,7 +87,7 @@ export async function PUT(request: Request, context: RouteContext) {
         triggerType: REGUA_TRIGGER_TYPE,
         triggerConfig,
         steps,
-      });
+      }, { source: REGUA_AUDIT_SOURCE });
       const row = await findReguaAutomation(user.organizationId, existing.id);
       if (!row) throw new ReguaError("NOT_FOUND", 404);
       return NextResponse.json({ automacao: await summarizeUnica(user.organizationId, row) });
