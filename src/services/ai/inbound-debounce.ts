@@ -140,6 +140,37 @@ export function cancelAiReplyDebounce(
 }
 
 /**
+ * `cancelAiReplyDebounce` para um lote de conversas: o mesmo efeito por
+ * conversa, com os turnos acumulando invalidados num único comando.
+ */
+export function cancelAiReplyDebounceMany(
+  conversationIds: string[],
+  reason: string,
+): void {
+  if (conversationIds.length === 0) return;
+  for (const conversationId of conversationIds) {
+    const slot = pendingByConversation.get(conversationId);
+    if (slot?.timer) {
+      clearTimeout(slot.timer);
+      slot.timer = null;
+    }
+    if (slot) pendingByConversation.delete(conversationId);
+    void cache.del(`ai:gen:${conversationId}`);
+    logAi("debounce_cancelled", { conversationId, reason, hadPending: Boolean(slot) });
+  }
+  void import("@/services/ai/turn-manager")
+    .then(({ invalidateOpenTurnsMany }) =>
+      invalidateOpenTurnsMany(conversationIds, reason),
+    )
+    .catch((err) => {
+      log.error(
+        { conversations: conversationIds.length, reason, err: err instanceof Error ? err.message : String(err) },
+        "[ai-attend] invalidateOpenTurnsMany falhou",
+      );
+    });
+}
+
+/**
  * Depois de atribuir a conversa a um agente de IA pela caixa de entrada:
  * se há mensagem do cliente sem resposta, abre o turno com ela.
  */
