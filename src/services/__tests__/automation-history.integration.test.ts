@@ -98,4 +98,39 @@ describe.skipIf(!ON)("histórico de automações (Postgres real)", () => {
     expect(gone?.items[0]).toMatchObject({ action: "delete", summary: "Excluiu a automação “Fluxo”" });
     expect(await list(ids.orgB, ids.bia, a.id)).toBeNull();
   });
+
+  it("versões: salvamentos simultâneos não se perdem nem repetem número", async () => {
+    const { createAutomation, updateAutomation, deleteAutomation } = await svc();
+    const { listAutomationVersions, getAutomationVersion } = await import("@/services/automation-versions");
+    const p = await db();
+
+    await as(ids.orgA, ids.ana, "Ana", async () => {
+      const a = await createAutomation({
+        name: "V",
+        triggerType: "tag_added",
+        triggerConfig: { b: 1, a: { z: 1, c: null } },
+        steps: [{ type: "finish", config: {} }],
+      });
+      // Salvar igual não cria versão, mesmo com o jsonb reordenando as chaves.
+      await updateAutomation(a.id, { triggerConfig: { a: { c: null, z: 1 }, b: 1 } });
+      expect((await listAutomationVersions(ids.orgA, a.id))?.total).toBe(1);
+
+      await Promise.all(
+        [1, 2, 3, 4].map((n) => updateAutomation(a.id, { name: `V${n}`, steps: [{ type: "delay", config: { waitMs: n } }] })),
+      );
+      const all = (await listAutomationVersions(ids.orgA, a.id))!;
+      const numbers = all.items.map((v) => v.versionNumber);
+      expect(numbers).toEqual([...numbers.keys()].map((i) => numbers.length - i));
+      // A última versão é o que está no ar.
+      const live = await p.automation.findUniqueOrThrow({ where: { id: a.id }, include: { steps: true } });
+      const last = (await getAutomationVersion(ids.orgA, String(a.number), numbers[0]))!;
+      expect(last.isCurrent).toBe(true);
+      expect(last.config).toMatchObject({ name: live.name, steps: [{ id: live.steps[0].id, config: live.steps[0].config }] });
+
+      expect(await as(ids.orgB, ids.bia, "Bia", () => getAutomationVersion(ids.orgB, a.id, 1))).toBeNull();
+
+      await deleteAutomation(a.id);
+      expect(await p.automationVersion.count({ where: { automationId: a.id } })).toBe(0);
+    });
+  });
 });

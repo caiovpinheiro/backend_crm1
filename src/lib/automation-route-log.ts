@@ -16,7 +16,10 @@
  *
  * Falha de escrita só gera warn — telemetria não pode derrubar o fluxo.
  */
+import type { Prisma } from "@prisma/client";
+
 import { getLogger } from "@/lib/logger";
+import type { PendingEndReason } from "@/lib/pending-action";
 import { prisma } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
 
@@ -89,6 +92,55 @@ export async function logInboundOutcome(args: {
   } catch (err) {
     log.warn(
       `falha ao gravar desfecho ${args.outcome} — auto=${args.automationId} step=${args.stepId}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
+export const WAIT_ENDED_LOG_STATUS = "WAIT_ENDED";
+
+/** Quem encerrou a conversa que a espera estava vinculada. */
+export type WaitEndedClosedBy = "human" | "ai" | "automation" | "rule";
+
+/**
+ * Espera de automação terminada porque a conversa vinculada foi encerrada
+ * (`end` em `automations.staleConversationPolicy`). Auditável, sem conteúdo:
+ * `message` é o código do catálogo (`PENDING_END_REASONS`) e o `payload` só
+ * leva ids e códigos. Não conta como erro nem como sucesso nas estatísticas.
+ */
+export async function logWaitEnded(args: {
+  organizationId?: string | null;
+  automationId: string;
+  contactId?: string | null;
+  stepId?: string | null;
+  stepType?: string | null;
+  reason: PendingEndReason;
+  conversationId: string;
+  /** Ausente quando quem detecta (a guarda da entrada) não sabe quem encerrou. */
+  closedBy?: WaitEndedClosedBy | null;
+  closingAutomationId?: string | null;
+}): Promise<void> {
+  const data = {
+    automationId: args.automationId,
+    contactId: args.contactId ?? null,
+    stepId: args.stepId ?? null,
+    stepType: args.stepType ?? null,
+    status: WAIT_ENDED_LOG_STATUS,
+    message: args.reason,
+    payload: {
+      conversationId: args.conversationId,
+      ...(args.closedBy ? { closedBy: args.closedBy } : {}),
+      ...(args.closingAutomationId ? { closingAutomationId: args.closingAutomationId } : {}),
+    } as Prisma.InputJsonValue,
+  };
+  try {
+    await prisma.automationLog.create({
+      data: args.organizationId
+        ? { ...data, organizationId: args.organizationId }
+        : withOrgFromCtx(data),
+    });
+  } catch (err) {
+    log.warn(
+      `falha ao gravar fim de espera ${args.reason} — auto=${args.automationId}: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
 }
