@@ -16,6 +16,7 @@ import { prismaBase } from "@/lib/prisma-base";
 import { publishAutomationState } from "@/lib/realtime-events";
 import { getOrgIdOrNull } from "@/lib/request-context";
 import { withSystemContext } from "@/lib/webhook-context";
+import { oldRunsWhere, pinnedCurrentSteps, withPinnedSteps } from "@/services/automation-pinned-run";
 import { WHATSAPP_SESSION_WINDOW_MS } from "@/services/whatsapp-session-expiry";
 import {
   checkProactiveSend,
@@ -1260,6 +1261,7 @@ async function endWaitsInContext(
   });
   if (rows.length === 0) return;
   const steps = await loadSteps(rows.flatMap((r) => (r.currentStepId ? [r.currentStepId] : [])));
+  const pinnedSteps = await pinnedCurrentSteps(rows);
 
   for (const row of rows) {
     const vars = (row.variables as Record<string, unknown> | null) ?? {};
@@ -1268,7 +1270,7 @@ async function endWaitsInContext(
     if (row.contactId !== args.contactId) continue;
     if (args.closingAutomationId && row.automationId === args.closingAutomationId) continue;
     if (vars[CLOSE_HANDOFF_CONVERSATION_VAR] === args.conversationId) continue;
-    const step = row.currentStepId ? steps.get(row.currentStepId) : undefined;
+    const step = pinnedSteps.get(row.id) ?? (row.currentStepId ? steps.get(row.currentStepId) : undefined);
     if (!step || !PAUSING_STEP_TYPES.has(step.type) || step.type === "closing_protocol") continue;
     // Passo retido (kill switch ou trava de envio): o envio ainda não saiu, não é espera.
     if (proactiveHeldStepId(vars, row.currentStepId) || guardCapHeldStepId(vars, row.currentStepId)) continue;
@@ -1333,10 +1335,12 @@ export async function closeStrandedContext(automationId: string, contactId: stri
   }
 
   if (ctx.currentStepId) {
-    const step = await prisma.automationStep.findUnique({
-      where: { id: ctx.currentStepId },
-      select: { type: true },
-    });
+    const step =
+      (await pinnedCurrentSteps([ctx])).get(ctx.id) ??
+      (await prisma.automationStep.findUnique({
+        where: { id: ctx.currentStepId },
+        select: { type: true },
+      }));
     // `delay` persistido também é espera legítima (cronômetro via
     // `timeoutAt`) — fechar aqui mataria a retomada pelo sweeper.
     const isDelayWait = step?.type === "delay" && ctx.timeoutAt !== null;
@@ -1489,6 +1493,35 @@ export async function cancelContext(contextId: string) {
   return row;
 }
 
+const END_OLD_RUNS_BATCH = 200;
+
+/**
+ * Encerra quem ainda está numa versão anterior à que está no ar (botão
+ * "encerrar quem está na versão antiga"). Mesmo efeito de `cancelContext` em
+ * cada execução. Quem terminar ou avançar no meio do caminho não é tocado.
+ */
+export async function endOldAutomationRuns(automationId: string): Promise<number> {
+  const where = await oldRunsWhere(automationId);
+  if (!where) return 0;
+  let ended = 0;
+  for (;;) {
+    const rows = await prisma.automationContext.findMany({
+      where,
+      select: { id: true, organizationId: true, contactId: true, automationId: true, createdAt: true },
+      take: END_OLD_RUNS_BATCH,
+    });
+    if (rows.length === 0) return ended;
+    const { count } = await prisma.automationContext.updateMany({
+      where: { AND: [where, { id: { in: rows.map((r) => r.id) } }] },
+      data: { status: "COMPLETED", currentStepId: null, timeoutAt: null },
+    });
+    // Aviso em tempo real só para o primeiro lote: milhares de eventos de uma
+    // vez pesam no canal, e a tela relê a lista ao abrir a conversa.
+    if (ended === 0) for (const row of rows) notifyAutomationState({ ...row, status: "COMPLETED" });
+    ended += count;
+  }
+}
+
 /**
  * Probe barato: existe contexto RUNNING/PAUSED deste contato?
  * Sem include de steps — só `id`. Usado no outbound humano pra não pagar
@@ -1569,7 +1602,7 @@ export async function timeoutContext(contextId: string) {
 }
 
 export async function getContactActiveContexts(contactId: string) {
-  return prisma.automationContext.findMany({
+  const contexts = await prisma.automationContext.findMany({
     where: { contactId, status: { in: ["RUNNING", "PAUSED"] } },
     include: {
       automation: {
@@ -1583,6 +1616,7 @@ export async function getContactActiveContexts(contactId: string) {
     },
     orderBy: { updatedAt: "desc" },
   });
+  return withPinnedSteps(contexts);
 }
 
 /**
@@ -1777,12 +1811,13 @@ export async function pausedAutomationWaitIsStaleRelease(
 ): Promise<boolean> {
   try {
     if (shouldResumePausedMenuDespiteHumanAttendance(opts)) return false;
-    const ctx = await prisma.automationContext.findFirst({
+    const found = await prisma.automationContext.findFirst({
       where: { contactId, status: "PAUSED" },
       orderBy: { updatedAt: "desc" },
       include: { automation: { select: { steps: true } } },
     });
-    if (!ctx?.currentStepId) return false;
+    if (!found?.currentStepId) return false;
+    const [ctx] = await withPinnedSteps([found]);
     const vars =
       ctx.variables && typeof ctx.variables === "object"
         ? (ctx.variables as Record<string, unknown>)
@@ -3186,12 +3221,13 @@ async function recordHoldExpired(
 }
 
 export async function processTimeout(contextId: string) {
-  const ctx = await prisma.automationContext.findUnique({
+  const found = await prisma.automationContext.findUnique({
     where: { id: contextId },
     include: {
       automation: { select: { id: true, name: true, steps: { orderBy: { position: "asc" } } } },
     },
   });
+  const ctx = found && (await withPinnedSteps([found]))[0];
   if (!ctx || ctx.status !== "RUNNING" || !ctx.currentStepId) {
     log.debug(`processTimeout — ctx ${contextId} inativo/sem step, ignorando`);
     return;

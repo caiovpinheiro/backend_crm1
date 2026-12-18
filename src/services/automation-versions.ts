@@ -1,12 +1,15 @@
 /**
  * Versões das automações: uma cópia do conteúdo a cada salvamento. A maior
- * `versionNumber` é o que está no ar. O motor não lê daqui — `Automation` e
- * `AutomationStep` continuam mandando; isto é só guarda e leitura.
+ * `versionNumber` é o que está no ar. O motor segue `Automation` e
+ * `AutomationStep`; só lê daqui para quem começou numa versão anterior, com a
+ * chave da org ligada (`automation-pinned-run.ts`).
  *
  * Ligar e desligar não cria versão; salvar sem mudar nada também não.
  * Guardar nunca lança: roda DEPOIS do salvamento e não pode desfazê-lo (no
  * deploy, outro processo pode subir antes de a tabela existir).
  */
+import { createHash } from "node:crypto";
+
 import { Prisma } from "@prisma/client";
 
 import { getLogger } from "@/lib/logger";
@@ -28,7 +31,7 @@ export type AutomationVersionContent = {
   steps: { id: string; type: string; config: unknown }[];
 };
 
-const CONTENT_SELECT = {
+export const CONTENT_SELECT = {
   organizationId: true,
   name: true,
   description: true,
@@ -39,7 +42,7 @@ const CONTENT_SELECT = {
   steps: { select: { id: true, type: true, config: true }, orderBy: { position: "asc" } },
 } satisfies Prisma.AutomationSelect;
 
-function contentOf(a: AutomationVersionContent): AutomationVersionContent {
+export function contentOf(a: AutomationVersionContent): AutomationVersionContent {
   return {
     name: a.name,
     description: a.description,
@@ -65,7 +68,21 @@ function stable(v: unknown): string {
   return JSON.stringify(v ?? null);
 }
 
-function isRetryable(err: unknown): boolean {
+/** Impressão digital do conteúdo: diz se o que está no ar mudou. */
+export function contentHash(content: AutomationVersionContent): string {
+  return createHash("sha256").update(stable(content)).digest("hex");
+}
+
+/** Mesmos passos, na mesma ordem e com a mesma configuração. */
+export function sameAutomationSteps(
+  a: { id: string; type: string; config: unknown }[],
+  b: { id: string; type: string; config: unknown }[],
+): boolean {
+  const pick = (steps: typeof a) => steps.map((s) => ({ id: s.id, type: s.type, config: s.config }));
+  return Array.isArray(a) && stable(pick(a)) === stable(pick(b));
+}
+
+export function isRetryable(err: unknown): boolean {
   const code = (err as { code?: unknown } | null)?.code;
   // P2002: outro salvamento pegou o mesmo número. P2034: conflito de transação.
   return code === "P2002" || code === "P2034";
@@ -102,51 +119,80 @@ export async function saveAutomationVersion(
  */
 async function writeVersion(
   automationId: string,
+  opts: { before?: Partial<AutomationVersionContent>; source?: string },
+): Promise<number | null> {
+  return prisma.$transaction((tx) => writeVersionIn(tx as unknown as Prisma.TransactionClient, automationId, opts), {
+    isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+  });
+}
+
+/** Grava a versão dentro da transação de quem chama. Lança em conflito de número (P2002). */
+export async function writeVersionIn(
+  tx: Prisma.TransactionClient,
+  automationId: string,
   { before, source = "app" }: { before?: Partial<AutomationVersionContent>; source?: string },
 ): Promise<number | null> {
-  return prisma.$transaction(
-    async (tx) => {
-      const last = await tx.automationVersion.findFirst({
-        where: { automationId },
-        orderBy: { versionNumber: "desc" },
-        select: { versionNumber: true, config: true },
-      });
-      const row = await tx.automation.findUnique({ where: { id: automationId }, select: CONTENT_SELECT });
-      if (!row) return null;
-      const current = contentOf(row);
-      if (last && stable(last.config) === stable(current)) return null;
+  const last = await tx.automationVersion.findFirst({
+    where: { automationId },
+    orderBy: { versionNumber: "desc" },
+    select: { versionNumber: true, config: true },
+  });
+  const row = await tx.automation.findUnique({ where: { id: automationId }, select: CONTENT_SELECT });
+  if (!row) return null;
+  const current = contentOf(row);
+  if (last && stable(last.config) === stable(current)) return null;
 
-      const data = (versionNumber: number, content: AutomationVersionContent) => ({
+  const data = (versionNumber: number, content: AutomationVersionContent) => ({
+    organizationId: row.organizationId,
+    automationId,
+    versionNumber,
+    name: content.name,
+    stepCount: content.steps.length,
+    config: content as unknown as Prisma.InputJsonValue,
+  });
+
+  let next = (last?.versionNumber ?? 0) + 1;
+  if (!last && before) {
+    const initial = contentOf({ ...current, ...before });
+    if (stable(initial) === stable(current)) return null;
+    await tx.automationVersion.create({ data: { ...data(next, initial), source: "initial" } });
+    next += 1;
+  }
+  const actor = getActorContext();
+  const userId = getRequestContext()?.userId || null;
+  await tx.automationVersion.create({
+    data: {
+      ...data(next, current),
+      createdById: userId,
+      actorType: actor?.type ?? (userId ? "HUMAN" : "SYSTEM"),
+      actorLabel: actor?.label ?? null,
+      source,
+    },
+  });
+  return next;
+}
+
+/** Guarda a versão inicial (sem autor) de uma automação que ainda não tem nenhuma. */
+export async function ensureInitialAutomationVersion(automationId: string): Promise<void> {
+  const row = await prisma.automation.findUnique({ where: { id: automationId }, select: CONTENT_SELECT });
+  if (!row) return;
+  const content = contentOf(row);
+  try {
+    await prisma.automationVersion.create({
+      data: {
         organizationId: row.organizationId,
         automationId,
-        versionNumber,
+        versionNumber: 1,
         name: content.name,
         stepCount: content.steps.length,
         config: content as unknown as Prisma.InputJsonValue,
-      });
-
-      let next = (last?.versionNumber ?? 0) + 1;
-      if (!last && before) {
-        const initial = contentOf({ ...current, ...before });
-        if (stable(initial) === stable(current)) return null;
-        await tx.automationVersion.create({ data: { ...data(next, initial), source: "initial" } });
-        next += 1;
-      }
-      const actor = getActorContext();
-      const userId = getRequestContext()?.userId || null;
-      await tx.automationVersion.create({
-        data: {
-          ...data(next, current),
-          createdById: userId,
-          actorType: actor?.type ?? (userId ? "HUMAN" : "SYSTEM"),
-          actorLabel: actor?.label ?? null,
-          source,
-        },
-      });
-      return next;
-    },
-    { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
-  );
+        source: "initial",
+      },
+    });
+  } catch (err) {
+    // Outro processo guardou primeiro.
+    if ((err as { code?: unknown } | null)?.code !== "P2002") throw err;
+  }
 }
 
 // ── Leitura ──────────────────────────────────────────────────────
@@ -165,7 +211,7 @@ const ITEM_SELECT = {
 
 type VersionRow = Prisma.AutomationVersionGetPayload<{ select: typeof ITEM_SELECT }>;
 
-async function findAutomation(organizationId: string, idOrNumber: string) {
+export async function findAutomationId(organizationId: string, idOrNumber: string) {
   const numeric = isNumericPublicId(idOrNumber);
   if (numeric && !Number.isSafeInteger(Number(idOrNumber))) return null;
   return prisma.automation.findFirst({
@@ -215,7 +261,7 @@ async function toItems(organizationId: string, rows: VersionRow[], latest: numbe
   });
 }
 
-async function latestNumber(automationId: string): Promise<number> {
+export async function latestNumber(automationId: string): Promise<number> {
   const row = await prisma.automationVersion.findFirst({
     where: { automationId },
     orderBy: { versionNumber: "desc" },
@@ -232,7 +278,7 @@ export async function listAutomationVersions(
 ) {
   const page = Math.max(1, params.page ?? 1);
   const perPage = Math.min(100, Math.max(1, params.perPage ?? 20));
-  const automation = await findAutomation(organizationId, idOrNumber);
+  const automation = await findAutomationId(organizationId, idOrNumber);
   if (!automation) return null;
   const where = { organizationId, automationId: automation.id };
   const [rows, total, latest] = await Promise.all([
@@ -255,7 +301,7 @@ export async function getAutomationVersion(
   idOrNumber: string,
   versionNumber: number,
 ) {
-  const automation = await findAutomation(organizationId, idOrNumber);
+  const automation = await findAutomationId(organizationId, idOrNumber);
   if (!automation) return null;
   const row = await prisma.automationVersion.findFirst({
     where: { organizationId, automationId: automation.id, versionNumber },
