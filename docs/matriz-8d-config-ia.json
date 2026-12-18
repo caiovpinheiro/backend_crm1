@@ -350,6 +350,7 @@
     "src/services/ai-v2/__tests__/rules-export.test.ts",
     "src/services/ai-v2/__tests__/rules.test.ts",
     "src/services/ai-v2/__tests__/sent-materials.test.ts",
+    "src/services/ai-v2/__tests__/summary-audio.test.ts",
     "src/services/ai-v2/__tests__/summary-state-io.test.ts",
     "src/services/ai-v2/__tests__/system-messages.test.ts",
     "src/services/ai-v2/__tests__/tabulation.test.ts",
@@ -780,6 +781,7 @@
     "src/services/ai-v2/__tests__/rules-deal-stage.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
     "src/services/ai-v2/__tests__/rules.test.ts",
+    "src/services/ai-v2/__tests__/summary-audio.test.ts",
     "src/services/ai-v2/__tests__/summary-state-io.test.ts",
     "src/services/ai-v2/__tests__/system-messages.test.ts",
     "src/services/ai-v2/__tests__/tabulation.test.ts",
@@ -4026,6 +4028,7 @@
     "src/services/ai-v2/__tests__/message-adapt.test.ts",
     "src/services/ai-v2/__tests__/replay-configured.test.ts",
     "src/services/ai-v2/__tests__/reply-ending.test.ts",
+    "src/services/ai-v2/__tests__/summary-audio.test.ts",
     "src/services/ai-v2/__tests__/summary-state-io.test.ts",
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
     "src/services/ai-v2/__tests__/theme-semantic.test.ts",
@@ -6871,6 +6874,7 @@
     "src/services/ai-v2/__tests__/rules-deal-stage.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
     "src/services/ai-v2/__tests__/rules.test.ts",
+    "src/services/ai-v2/__tests__/summary-audio.test.ts",
     "src/services/ai-v2/__tests__/summary-state-io.test.ts",
     "src/services/ai-v2/__tests__/team-hours.test.ts",
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
@@ -6908,6 +6912,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/summary-audio.test.ts",
     "src/services/ai-v2/__tests__/summary-state-io.test.ts",
     "src/services/ai-v2/__tests__/wait-estimate-engine.test.ts"
    ],
@@ -6917,7 +6922,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/summary-state-io.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/summary-audio.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -6943,6 +6948,7 @@
     "src/services/ai-v2/__tests__/inactivity-opt-out.test.ts",
     "src/services/ai-v2/__tests__/inactivity-rajada.test.ts",
     "src/services/ai-v2/__tests__/inactivity.test.ts",
+    "src/services/ai-v2/__tests__/summary-audio.test.ts",
     "src/services/ai-v2/__tests__/summary-state-io.test.ts",
     "src/services/ai-v2/__tests__/wait-estimate-engine.test.ts"
    ],
@@ -6972,6 +6978,7 @@
    ],
    "testes": [
     "src/services/ai-v2/__tests__/engine.test.ts",
+    "src/services/ai-v2/__tests__/summary-audio.test.ts",
     "src/services/ai-v2/__tests__/summary-state-io.test.ts"
    ],
    "1_existencia": {
@@ -6980,7 +6987,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/summary-state-io.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine.test.ts, src/services/ai-v2/__tests__/summary-audio.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -8062,6 +8069,7 @@
     "src/services/ai-v2/__tests__/rules-deal-stage.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
     "src/services/ai-v2/__tests__/rules.test.ts",
+    "src/services/ai-v2/__tests__/summary-audio.test.ts",
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
     "src/services/ai-v2/__tests__/test-turn.test.ts",
     "src/services/ai-v2/__tests__/tools.test.ts",
@@ -8115,6 +8123,7 @@
     "src/services/ai-v2/__tests__/media-understanding.test.ts",
     "src/services/ai-v2/__tests__/replay-import.test.ts",
     "src/services/ai-v2/__tests__/rules-export.test.ts",
+    "src/services/ai-v2/__tests__/summary-audio.test.ts",
     "src/services/ai-v2/__tests__/voice.test.ts",
     "src/services/ai/__tests__/send-agent-media.test.ts",
     "src/workers/baileys/__tests__/group-media.test.ts"
@@ -12529,6 +12538,7 @@
     "src/services/ai-v2/__tests__/rules-export.test.ts",
     "src/services/ai-v2/__tests__/rules.test.ts",
     "src/services/ai-v2/__tests__/session-fixes.test.ts",
+    "src/services/ai-v2/__tests__/summary-audio.test.ts",
     "src/services/ai-v2/__tests__/summary-state-io.test.ts",
     "src/services/ai-v2/__tests__/tabulation.test.ts",
     "src/services/ai-v2/__tests__/test-tools.test.ts",
@@ -13033,6 +13043,7 @@
     "src/services/ai-v2/__tests__/regression-corpus/harness.ts",
     "src/services/ai-v2/__tests__/sent-materials.test.ts",
     "src/services/ai-v2/__tests__/session-fixes.test.ts",
+    "src/services/ai-v2/__tests__/summary-audio.test.ts",
     "src/services/ai-v2/__tests__/summary-state-io.test.ts",
     "src/services/ai-v2/__tests__/system-messages.test.ts",
     "src/services/ai-v2/__tests__/test-tools.test.ts",
@@ -13584,6 +13595,7 @@
     "src/services/ai-v2/__tests__/message-adapt.test.ts",
     "src/services/ai-v2/__tests__/replay-configured.test.ts",
     "src/services/ai-v2/__tests__/reply-ending.test.ts",
+    "src/services/ai-v2/__tests__/summary-audio.test.ts",
     "src/services/ai-v2/__tests__/summary-state-io.test.ts",
     "src/services/ai-v2/__tests__/test-turn-conditional-ending.test.ts",
     "src/services/ai-v2/__tests__/theme-semantic.test.ts",
@@ -19515,6 +19527,7 @@
     "src/services/ai-v2/__tests__/regression-corpus/scripted-llm.ts",
     "src/services/ai-v2/__tests__/replay-configured.test.ts",
     "src/services/ai-v2/__tests__/reset-total.test.ts",
+    "src/services/ai-v2/__tests__/summary-audio.test.ts",
     "src/services/ai-v2/__tests__/summary-state-io.test.ts",
     "src/services/ai-v2/__tests__/tabulation.test.ts",
     "src/services/ai-v2/__tests__/test-tools.test.ts",
