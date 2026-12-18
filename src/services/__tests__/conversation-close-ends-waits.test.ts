@@ -73,6 +73,7 @@ vi.mock("@/services/deals", () => ({
   clearContactOwnershipOnClose: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/services/automation-context", () => ({
+  WAIT_CONVERSATION_VAR: "__waitConversationId",
   endConversationWaitsOnClose: h.endWaits,
 }));
 vi.mock("@/services/automation-triggers", () => ({ fireTrigger: h.fireTrigger }));
@@ -179,17 +180,23 @@ describe("resolveConversationsInline", () => {
   beforeEach(() => {
     h.conversation.findMany.mockResolvedValue([found("c1"), found("c2"), found("c3", { status: "RESOLVED" })]);
     h.conversation.updateMany.mockResolvedValue({ count: 2 });
-    h.automationContext.findMany.mockResolvedValue([{ contactId: "contact-c1" }, { contactId: "contact-c2" }]);
+    h.automationContext.findMany.mockResolvedValue([
+      { variables: { conversationId: "c1" } },
+      { variables: { __waitConversationId: "c2" } },
+    ]);
   });
 
-  it("em bloco, uma leitura decide quem tem automação em andamento; se ela falha, checa todas", async () => {
+  it("em bloco, uma leitura decide quais têm automação vinculada em andamento; se ela falha, checa todas", async () => {
     const resolve = () =>
       withOrg(() =>
         resolveConversationsInline({ ids: ["c1", "c2", "c3"], keepAgent: true, keepDepartment: true, skipAutomations: true }),
       );
     const hooked = () => h.endWaits.mock.calls.map((c) => (c[0] as { conversationId: string }).conversationId);
 
-    h.automationContext.findMany.mockResolvedValue([{ contactId: "contact-c2" }]);
+    h.automationContext.findMany.mockResolvedValue([
+      { variables: { conversationId: "outra-do-c1" } },
+      { variables: { __waitConversationId: "c2", conversationId: "outra-do-c2" } },
+    ]);
     await resolve();
     expect(h.automationContext.findMany).toHaveBeenCalledTimes(1);
     expect(hooked()).toEqual(["c2"]);

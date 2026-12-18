@@ -168,6 +168,22 @@ describe("processBulkMarkStatus", () => {
     );
   });
 
+  it("efeitos do lote terminam logo após a gravação, antes do quadro e do histórico", async () => {
+    mocks.findMany.mockResolvedValue([{ id: "d1", status: "OPEN", stageId: "s1" }]);
+    const order: string[] = [];
+    const step = (name: string) => async () => {
+      await new Promise((r) => setTimeout(r, 1));
+      order.push(name);
+    };
+    mocks.markDealsTerminalBatch.mockResolvedValue(batch(["d1"], "WON", { effects: [step("estoque")] }));
+    mocks.invalidateBoardsForPipelines.mockImplementation(step("quadro"));
+    mocks.createDealEventsMany.mockImplementation(step("histórico"));
+    mocks.fireTrigger.mockImplementation(step("gatilho"));
+
+    await run({ dealIds: ["d1"], status: "WON" });
+    expect(order).toEqual(["estoque", "quadro", "histórico", "gatilho"]);
+  });
+
   it("efeitos do lote e gatilhos: no máximo 3 em voo, aguardados antes do progresso", async () => {
     const ids = ["d1", "d2", "d3", "d4"];
     mocks.findMany.mockResolvedValue(ids.map((id) => ({ id, status: "OPEN", stageId: "s1" })));

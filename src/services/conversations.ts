@@ -53,7 +53,7 @@ import {
   publishConversationTimelineUpdated,
   publishConversationUpdated,
 } from "@/lib/realtime-events";
-import { runWithConcurrency } from "@/jobs/leads/_concurrency";
+import { createEffectQueue, type EffectQueue } from "@/jobs/leads/_concurrency";
 import {
   logEvent,
   logEventsMany,
@@ -3503,24 +3503,30 @@ export async function endAutomationWaitsOnClose(args: {
 }
 
 /**
- * Contatos do bloco com automação em andamento: só eles podem ter espera a
- * terminar em `endAutomationWaitsOnClose`. Uma leitura por bloco, no lugar de
- * uma por conversa. Falhou: `null`, e a checagem volta a ser por conversa.
+ * Conversas do bloco com automação em andamento vinculada (mesmo filtro de
+ * `endConversationWaitsOnClose`): só elas podem ter espera a terminar. Uma
+ * leitura por bloco, no lugar de uma por conversa. Falhou: `null`, e a
+ * checagem volta a ser por conversa.
  */
-async function contactsWithRunningAutomation(
+async function conversationsWithRunningAutomation(
   convs: { contactId: string }[],
-): Promise<Set<string> | null> {
+): Promise<Set<unknown> | null> {
   try {
+    const { WAIT_CONVERSATION_VAR } = await import("@/services/automation-context");
     const rows = await prisma.automationContext.findMany({
       where: {
         contactId: { in: [...new Set(convs.map((c) => c.contactId))] },
         status: "RUNNING",
         currentStepId: { not: null },
       },
-      select: { contactId: true },
-      distinct: ["contactId"],
+      select: { variables: true },
     });
-    return new Set(rows.map((r) => r.contactId));
+    return new Set(
+      rows.flatMap((r) => {
+        const vars = r.variables as Record<string, unknown> | null;
+        return [vars?.conversationId, vars?.[WAIT_CONVERSATION_VAR]];
+      }),
+    );
   } catch {
     return null;
   }
@@ -3881,7 +3887,7 @@ export async function withConversationNumberRetry<T>(
  */
 export const BULK_RESOLVE_SYNC_LIMIT = 200;
 const BULK_RESOLVE_CHUNK = 50;
-/** `conversation_tabulated` em voo por chamada. Ver `runWithConcurrency`. */
+/** `conversation_tabulated` em voo quando quem chama não traz a própria fila. */
 const RESOLVE_TRIGGER_CONCURRENCY = 3;
 
 export type BulkResolveTabulation = {
@@ -3911,11 +3917,11 @@ async function latestOpenDealIdByContact(
 }
 
 /**
- * Gatilho `conversation_tabulated` de um bloco de conversas encerradas, com
- * no máximo `RESOLVE_TRIGGER_CONCURRENCY` em voo. O negócio de cada contato
- * sai de uma consulta e a tabulação já gravada é lida uma vez por id.
+ * Gatilhos `conversation_tabulated` de um bloco de conversas encerradas, um
+ * por conversa, para a fila de quem chama. O negócio de cada contato sai de
+ * uma consulta e a tabulação já gravada é lida uma vez por id.
  */
-async function fireTabulatedTriggers(
+async function tabulatedTriggerTasks(
   convs: {
     id: string;
     contactId: string | null;
@@ -3928,7 +3934,7 @@ async function fireTabulatedTriggers(
     closedBy?: "user" | "ai";
     aiCloseFlowsEnabled?: boolean;
   },
-): Promise<void> {
+): Promise<(() => Promise<unknown>)[]> {
   const { fireTrigger } = await import("@/services/automation-triggers");
   const tab = opts.tabulation;
   const contactIds = [
@@ -3955,36 +3961,33 @@ async function fireTabulatedTriggers(
     return p;
   };
 
-  await runWithConcurrency(
-    convs.map((conv) => async () => {
-      const dealId = conv.contactId
-        ? (dealByContact ?? (await latestOpenDealIdByContact([conv.contactId]))).get(conv.contactId)
-        : undefined;
-      // Sem tabulação no encerramento: vale a que já estava gravada (a IA
-      // tabula antes de encerrar). Sem isso o fluxo filtrado por
-      // tabulação nunca casava no encerramento pela IA.
-      const firedTab: FiredTab | null = tab
-        ? { tabulationId: tab.tabulationId, ancestorIds: tab.ancestorIds }
-        : conv.tabulationId && conv.organizationId
-          ? await savedTab(conv.organizationId, conv.tabulationId)
-          : null;
-      await fireTrigger("conversation_tabulated", {
-        contactId: conv.contactId ?? undefined,
-        dealId,
-        data: {
-          tabulationId: firedTab?.tabulationId ?? null,
-          ancestorIds: firedTab?.ancestorIds ?? [],
-          departmentId: conv.departmentId ?? tab?.departmentId ?? null,
-          conversationId: conv.id,
-          closedBy: opts.closedBy ?? "user",
-          ...(opts.closedBy === "ai"
-            ? { aiCloseFlowsEnabled: opts.aiCloseFlowsEnabled === true }
-            : {}),
-        },
-      });
-    }),
-    RESOLVE_TRIGGER_CONCURRENCY,
-  );
+  return convs.map((conv) => async () => {
+    const dealId = conv.contactId
+      ? (dealByContact ?? (await latestOpenDealIdByContact([conv.contactId]))).get(conv.contactId)
+      : undefined;
+    // Sem tabulação no encerramento: vale a que já estava gravada (a IA
+    // tabula antes de encerrar). Sem isso o fluxo filtrado por
+    // tabulação nunca casava no encerramento pela IA.
+    const firedTab: FiredTab | null = tab
+      ? { tabulationId: tab.tabulationId, ancestorIds: tab.ancestorIds }
+      : conv.tabulationId && conv.organizationId
+        ? await savedTab(conv.organizationId, conv.tabulationId)
+        : null;
+    await fireTrigger("conversation_tabulated", {
+      contactId: conv.contactId ?? undefined,
+      dealId,
+      data: {
+        tabulationId: firedTab?.tabulationId ?? null,
+        ancestorIds: firedTab?.ancestorIds ?? [],
+        departmentId: conv.departmentId ?? tab?.departmentId ?? null,
+        conversationId: conv.id,
+        closedBy: opts.closedBy ?? "user",
+        ...(opts.closedBy === "ai"
+          ? { aiCloseFlowsEnabled: opts.aiCloseFlowsEnabled === true }
+          : {}),
+      },
+    });
+  });
 }
 
 /**
@@ -4013,17 +4016,17 @@ export async function resolveConversationsInline(params: {
   /** Chave da org `automations.runOnAiClose` (vale para todos os fluxos). */
   aiCloseFlowsEnabled?: boolean;
   /**
-   * Worker: só volta depois de gravar o histórico e disparar os gatilhos do
-   * bloco, para a pausa entre blocos valer. Sem isso (rota e motor de IA)
-   * eles seguem em segundo plano.
+   * Worker: só volta depois de gravar o histórico e põe os gatilhos nesta
+   * fila, que é do job inteiro, sem esperar por eles (automação lenta não
+   * segura o próximo bloco). Sem isso (rota e motor de IA), histórico e
+   * gatilhos seguem em segundo plano.
    */
-  awaitSideEffects?: boolean;
+  triggerQueue?: EffectQueue;
 }): Promise<{ updated: number; missing: number }> {
   const tab = params.tabulation ?? null;
   const applyTab = Boolean(tab);
-  const awaitSideEffects = params.awaitSideEffects === true;
-  // Um bloco depois do outro: o teto de gatilhos em voo vale para a chamada.
-  let triggers: Promise<void> = Promise.resolve();
+  const inWorker = params.triggerQueue !== undefined;
+  const triggerQueue = params.triggerQueue ?? createEffectQueue(RESOLVE_TRIGGER_CONCURRENCY);
   let updated = 0;
   let missing = 0;
   const source = "bulk-sync";
@@ -4071,9 +4074,10 @@ export async function resolveConversationsInline(params: {
 
     // Esperas de automação vinculadas terminam com a conversa (política `end`),
     // antes dos gatilhos de encerramento disparados abaixo.
-    const withAutomation = toResolve.length > 1 ? await contactsWithRunningAutomation(toResolve) : null;
+    const withAutomation =
+      toResolve.length > 1 ? await conversationsWithRunningAutomation(toResolve) : null;
     for (const conv of toResolve) {
-      if (withAutomation && !withAutomation.has(conv.contactId)) continue;
+      if (withAutomation && !withAutomation.has(conv.id)) continue;
       await endAutomationWaitsOnClose({
         organizationId: conv.organizationId,
         conversationId: conv.id,
@@ -4099,7 +4103,7 @@ export async function resolveConversationsInline(params: {
         await clearContactOwnershipOnCloseMany({
           pairs: [...pairs.values()],
           actorUserId: userIdForFk(getRequestContext()?.userId),
-          awaitDealLog: awaitSideEffects,
+          awaitDealLog: inWorker,
         }).catch(() => {});
       }
     }
@@ -4132,20 +4136,6 @@ export async function resolveConversationsInline(params: {
           },
         });
       }
-      history.push({
-        type: "CONVERSATION_CLOSED",
-        ...subject,
-        field: "status",
-        oldValue: conv.status,
-        newValue: "RESOLVED",
-        meta: {
-          from: conv.status,
-          to: "RESOLVED",
-          source,
-          ...(applyTab && tab ? { tabulationId: tab.tabulationId } : {}),
-          ...(params.skipAutomations ? { skipAutomations: true } : {}),
-        },
-      });
       if (applyTab && tab && tabulationLogMeta) {
         history.push({
           type: "CONVERSATION_TABULATED",
@@ -4162,9 +4152,23 @@ export async function resolveConversationsInline(params: {
           ),
         });
       }
+      history.push({
+        type: "CONVERSATION_CLOSED",
+        ...subject,
+        field: "status",
+        oldValue: conv.status,
+        newValue: "RESOLVED",
+        meta: {
+          from: conv.status,
+          to: "RESOLVED",
+          source,
+          ...(applyTab && tab ? { tabulationId: tab.tabulationId } : {}),
+          ...(params.skipAutomations ? { skipAutomations: true } : {}),
+        },
+      });
     }
     const logged = logEventsMany(history).catch(() => {});
-    if (awaitSideEffects) await logged;
+    if (inWorker) await logged;
 
     for (const conv of toResolve) {
       try {
@@ -4185,16 +4189,14 @@ export async function resolveConversationsInline(params: {
     }
 
     if (!params.skipAutomations) {
-      triggers = triggers
-        .then(() =>
-          fireTabulatedTriggers(toResolve, {
-            tabulation: tab,
-            closedBy: params.closedBy,
-            aiCloseFlowsEnabled: params.aiCloseFlowsEnabled,
-          }),
-        )
+      const queued = tabulatedTriggerTasks(toResolve, {
+        tabulation: tab,
+        closedBy: params.closedBy,
+        aiCloseFlowsEnabled: params.aiCloseFlowsEnabled,
+      })
+        .then((tasks) => triggerQueue.push(tasks))
         .catch(() => {});
-      if (awaitSideEffects) await triggers;
+      if (inWorker) await queued;
     }
   }
 

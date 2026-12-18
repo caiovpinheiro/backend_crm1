@@ -3408,7 +3408,8 @@ export type DealsTerminalBatchResult = {
   pipelineIds: string[];
   /**
    * Estoque, cotas e pós-venda, só dos negócios que têm com o que mexer.
-   * Rodar depois do commit, com concorrência limitada.
+   * Rodar logo depois do commit, com concorrência limitada: se o processo
+   * cair antes, a nova tentativa já vê o negócio no status e não os refaz.
    */
   effects: (() => Promise<unknown>)[];
 };
@@ -3417,34 +3418,52 @@ export type DealsTerminalBatchResult = {
  * Quais negócios têm o que fazer em `onDealWon`/`onCommercialDealWon`/
  * `onDealReverted`, numa leitura por tabela. Sem produto, cota ativa nem
  * movimento de estoque, o único efeito daqueles serviços é gravar preço
- * cheio e final 0 no negócio: o lote grava isso no próprio UPDATE.
- * Leitura falhou: todos entram, como no um a um.
+ * cheio e final 0 no negócio: aqui sai num UPDATE para todos eles.
+ *
+ * Roda na transação do lote, DEPOIS do UPDATE de status: produto ou cota que
+ * entrou enquanto o lote esperava a linha já aparece. Falhou: volta ao
+ * savepoint (senão a transação fica abortada) e todos entram, como no um a um.
  */
 async function terminalEffectNeeds(
+  tx: ScopedTx,
   dealIds: string[],
   status: "WON" | "LOST",
 ): Promise<{ any: Set<string>; products: Set<string> }> {
   const select = { dealId: true } as const;
   const distinct = ["dealId" as const];
+  // raw-sql-revisado: controle de transação, sem tabela nem parâmetro.
+  await tx.$executeRaw`SAVEPOINT terminal_effects`;
   try {
-    const [products, quotas, movements] = await Promise.all([
-      prisma.dealProduct.findMany({ where: { dealId: { in: dealIds } }, select, distinct }),
-      prisma.dealQuota.findMany({
-        where: { dealId: { in: dealIds }, status: { in: ["SELECTED", "RESERVED", "CONSUMED"] } },
-        select,
-        distinct,
-      }),
+    const products = await tx.dealProduct.findMany({
+      where: { dealId: { in: dealIds } },
+      select,
+      distinct,
+    });
+    const quotas = await tx.dealQuota.findMany({
+      where: { dealId: { in: dealIds }, status: { in: ["SELECTED", "RESERVED", "CONSUMED"] } },
+      select,
+      distinct,
+    });
+    const movements =
       status === "LOST"
-        ? prisma.inventoryMovement.findMany({ where: { dealId: { in: dealIds } }, select, distinct })
-        : Promise.resolve([]),
-    ]);
-    return {
-      any: new Set(
-        [...products, ...quotas, ...movements].flatMap((r) => (r.dealId ? [r.dealId] : [])),
-      ),
-      products: new Set(products.map((r) => r.dealId)),
-    };
+        ? await tx.inventoryMovement.findMany({ where: { dealId: { in: dealIds } }, select, distinct })
+        : [];
+    const any = new Set(
+      [...products, ...quotas, ...movements].flatMap((r) => (r.dealId ? [r.dealId] : [])),
+    );
+    const unpriced = dealIds.filter((id) => !any.has(id));
+    if (unpriced.length > 0) {
+      await tx.deal.updateMany({
+        where: { id: { in: unpriced } },
+        data: { priceFullSnapshot: 0, priceFinalSnapshot: 0 },
+      });
+    }
+    // raw-sql-revisado: controle de transação, sem tabela nem parâmetro.
+    await tx.$executeRaw`RELEASE SAVEPOINT terminal_effects`;
+    return { any, products: new Set(products.map((r) => r.dealId)) };
   } catch (err) {
+    // raw-sql-revisado: controle de transação, sem tabela nem parâmetro.
+    await tx.$executeRaw`ROLLBACK TO SAVEPOINT terminal_effects`;
     log.warn(
       { err: err instanceof Error ? err.message : String(err), deals: dealIds.length },
       "[deals] leitura de produtos/cotas do lote falhou — efeitos chamados para todos",
@@ -3486,7 +3505,8 @@ async function lostReasonErrorByPipeline(
  *   - etapa final do funil de cada negócio (`buildTerminalStageMovePatch`):
  *     quem já está nela, ou cujo funil não tem, só troca o status;
  *   - posição no fim da coluna, na ordem de `dealIds` — a que o um a um daria;
- *   - um UPDATE com status, `closedAt`, motivo, etapa e posição.
+ *   - um UPDATE com status, `closedAt`, motivo, etapa e posição;
+ *   - na mesma transação, quem tem estoque, cota ou pós-venda a tratar.
  *
  * Falhou, nada mudou e o chamador pode refazer um a um. Log, board, gatilhos
  * e `effects` ficam para o chamador, depois do commit.
@@ -3526,10 +3546,7 @@ export async function markDealsTerminalBatch(
   }
 
   const stageAfter = new Map<string, string>();
-  const needs =
-    accepted.length > 0
-      ? await terminalEffectNeeds(accepted.map((r) => r.id), status)
-      : { any: new Set<string>(), products: new Set<string>() };
+  let needs = { any: new Set<string>(), products: new Set<string>() };
 
   if (accepted.length > 0) {
     await prisma.$transaction(
@@ -3567,7 +3584,7 @@ export async function markDealsTerminalBatch(
             position = nextPosition.get(target) ?? 0;
             nextPosition.set(target, position + 1);
           }
-          return Prisma.sql`(${r.id}::text, ${r.stageId}::text, ${target ?? r.stageId}::text, ${position}::double precision, ${!needs.any.has(r.id)}::boolean)`;
+          return Prisma.sql`(${r.id}::text, ${r.stageId}::text, ${target ?? r.stageId}::text, ${position}::double precision)`;
         });
         // ISO → text → timestamp: guarda o horário em UTC, sem passar pelo fuso da sessão.
         const now = new Date().toISOString();
@@ -3582,11 +3599,9 @@ export async function markDealsTerminalBatch(
                 "lostReason" = ${reason}::text,
                 "stageId" = v."toStageId",
                 position = COALESCE(v.position, d.position),
-                "priceFullSnapshot" = CASE WHEN v."zeroPrice" THEN 0 ELSE d."priceFullSnapshot" END,
-                "priceFinalSnapshot" = CASE WHEN v."zeroPrice" THEN 0 ELSE d."priceFinalSnapshot" END,
                 "updatedAt" = ${now}::text::timestamp(3)
             FROM (VALUES ${Prisma.join(values)})
-              AS v(id, "fromStageId", "toStageId", position, "zeroPrice")
+              AS v(id, "fromStageId", "toStageId", position)
             WHERE d.id = v.id
               AND d."organizationId" = ${orgId}
               AND d."stageId" = v."fromStageId"
@@ -3594,6 +3609,9 @@ export async function markDealsTerminalBatch(
           `,
         );
         for (const s of saved) stageAfter.set(s.id, s.stageId);
+        if (saved.length > 0) {
+          needs = await terminalEffectNeeds(tx, saved.map((s) => s.id), status);
+        }
       },
       { timeout: 15_000 },
     );

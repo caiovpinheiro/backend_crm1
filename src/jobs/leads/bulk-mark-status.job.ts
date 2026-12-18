@@ -41,10 +41,11 @@ const SIDE_EFFECT_CONCURRENCY = 3;
  *   1. lê o status e a etapa atuais dos negócios do bloco;
  *   2. `markDealsTerminalBatch`: status, data, motivo, etapa final e posição
  *      num UPDATE, com as regras de `markDealWon`/`markDealLost`;
- *   3. board invalidado uma vez com os funis do bloco;
- *   4. histórico em lote (`createDealEventsMany`);
- *   5. estoque/cotas/pós-venda de quem usa, e os gatilhos, com no máximo 3
- *      em voo, aguardados.
+ *   3. estoque/cotas/pós-venda de quem usa, logo depois do commit, com no
+ *      máximo 3 em voo, aguardados;
+ *   4. board invalidado uma vez com os funis do bloco;
+ *   5. histórico em lote (`createDealEventsMany`);
+ *   6. gatilhos, com no máximo 3 em voo, aguardados.
  *
  * Se a transação do bloco falhar, o bloco é refeito negócio a negócio com
  * `markDealWon`/`markDealLost` (sucesso parcial preservado, erro por
@@ -119,6 +120,10 @@ export async function processBulkMarkStatus(
         );
       }
     }
+    // Antes de qualquer outra gravação: numa queda aqui, a nova tentativa
+    // conta estes negócios como "já no status" e a baixa não seria refeita.
+    if (batch) await runWithConcurrency(batch.effects, SIDE_EFFECT_CONCURRENCY);
+
     const stageAfter = new Map(batch?.updated.map((u) => [u.dealId, u.stageId]));
     const rejected = new Map(batch?.rejected.map((r) => [r.dealId, r.error]));
 
@@ -172,7 +177,7 @@ export async function processBulkMarkStatus(
     await createDealEventsMany(events).catch((err: unknown) => {
       ctx.warn({ err: truncateErrorMessage(err) }, "createDealEventsMany falhou (best-effort)");
     });
-    await runWithConcurrency([...(batch?.effects ?? []), ...triggers], SIDE_EFFECT_CONCURRENCY);
+    await runWithConcurrency(triggers, SIDE_EFFECT_CONCURRENCY);
 
     await incrementOperationProgress(
       operationId,

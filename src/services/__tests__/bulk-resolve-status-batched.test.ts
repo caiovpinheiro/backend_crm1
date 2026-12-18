@@ -59,6 +59,7 @@ const h = vi.hoisted(() => {
           };
         }
         if (key === "$queryRaw") return async (sql: unknown) => run("$queryRaw", "$queryRaw", sql);
+        if (key === "$executeRaw") return async (sql: TemplateStringsArray) => run(sql.join(""), "$executeRaw", sql);
         return model(key);
       },
     },
@@ -285,13 +286,13 @@ function seed(db: Db) {
   h.handlers.set("$queryRaw", (sql) => updateRows(sql).map((r) => ({ id: r.id, stageId: r.toStageId })));
 }
 
-/** Linhas do `VALUES` do UPDATE em lote, na ordem (cinco parâmetros por linha). */
+/** Linhas do `VALUES` do UPDATE em lote, na ordem (quatro parâmetros por linha). */
 function updateRows(sql: { strings: string[]; values: unknown[] }) {
   const first = sql.strings.findIndex((s) => s.includes("VALUES"));
-  const rows: { id: string; fromStageId: string; toStageId: string; position: number | null; zeroPrice: boolean }[] = [];
-  for (let i = first; sql.strings[i + 1]?.startsWith("::text") && i + 5 < sql.strings.length; i += 5) {
-    const [id, fromStageId, toStageId, position, zeroPrice] = sql.values.slice(i, i + 5) as any[];
-    rows.push({ id, fromStageId, toStageId, position, zeroPrice });
+  const rows: { id: string; fromStageId: string; toStageId: string; position: number | null }[] = [];
+  for (let i = first; sql.strings[i + 1]?.startsWith("::text") && i + 4 < sql.strings.length; i += 4) {
+    const [id, fromStageId, toStageId, position] = sql.values.slice(i, i + 4) as any[];
+    rows.push({ id, fromStageId, toStageId, position });
   }
   return rows;
 }
@@ -365,8 +366,8 @@ describe("encerrar conversas em massa", () => {
     const ofConv = activity.filter((r) => r.conversationId === "v1");
     expect(ofConv.map((r) => r.type)).toEqual([
       "ASSIGNEE_CHANGED",
-      "CONVERSATION_CLOSED",
       "CONVERSATION_TABULATED",
+      "CONVERSATION_CLOSED",
     ]);
     expect(ofConv[0]).toMatchObject({
       entityLabel: "Contato c1",
@@ -474,7 +475,7 @@ describe("encerrar conversas em massa", () => {
     ).toEqual({ v0: "t-old", v1: "t-old", v2: null });
   });
 
-  it("no máximo 3 gatilhos em voo; o worker espera, a rota não", async () => {
+  it("no máximo 3 gatilhos em voo; o worker espera no fim, a rota não", async () => {
     let inFlight = 0;
     let peak = 0;
     let release = () => {};
@@ -562,11 +563,11 @@ describe("ganhar/perder em massa", () => {
     );
 
     expect(savedRows()).toEqual([
-      { id: "a", fromStageId: "p1-a", toStageId: "p1-won", position: 8.5, zeroPrice: true },
-      { id: "ja-na-final", fromStageId: "p1-won", toStageId: "p1-won", position: null, zeroPrice: true },
-      { id: "b", fromStageId: "p1-b", toStageId: "p1-won", position: 9.5, zeroPrice: true },
-      { id: "sem-final", fromStageId: "p3-a", toStageId: "p3-a", position: null, zeroPrice: true },
-      { id: "coluna-vazia", fromStageId: "p2-a", toStageId: "p2-won", position: 0, zeroPrice: true },
+      { id: "a", fromStageId: "p1-a", toStageId: "p1-won", position: 8.5 },
+      { id: "ja-na-final", fromStageId: "p1-won", toStageId: "p1-won", position: null },
+      { id: "b", fromStageId: "p1-b", toStageId: "p1-won", position: 9.5 },
+      { id: "sem-final", fromStageId: "p3-a", toStageId: "p3-a", position: null },
+      { id: "coluna-vazia", fromStageId: "p2-a", toStageId: "p2-won", position: 0 },
     ]);
     expect(r.skipped).toEqual(["sumiu"]);
     expect(r.pipelineIds.sort()).toEqual(["p1", "p2", "p3"]);
@@ -607,12 +608,37 @@ describe("ganhar/perder em massa", () => {
     expect(h.onDealWon.mock.calls).toEqual([["produto"], ["cota"]]);
     expect(h.onCommercialDealWon.mock.calls).toEqual([["produto"]]);
     // Quem tem produto ou cota tem o preço gravado pelo serviço, não pelo lote.
-    expect(savedRows().map((r) => r.zeroPrice)).toEqual([false, false, true, true]);
+    expect(ops("deal.updateMany").map((c) => c.args)).toEqual([
+      { where: { id: { in: ["movimento", "nada"] } }, data: { priceFullSnapshot: 0, priceFinalSnapshot: 0 } },
+    ]);
+    // Lido depois do UPDATE: o que entrou enquanto ele esperava a linha conta.
+    expect(h.calls.map((c) => c.op).slice(-6)).toEqual([
+      "$queryRaw",
+      "SAVEPOINT terminal_effects",
+      "dealProduct.findMany",
+      "dealQuota.findMany",
+      "deal.updateMany",
+      "RELEASE SAVEPOINT terminal_effects",
+    ]);
 
     seed({ deals, ...uso });
     const perdidos = await inOrg(() => markDealsTerminalBatch(ids, "LOST", "Preço"));
     for (const effect of perdidos.effects) await effect();
     expect(h.onDealReverted.mock.calls).toEqual([["produto"], ["cota"], ["movimento"]]);
+  });
+
+  it("leitura dos efeitos falhou: volta ao savepoint, grava o lote e chama para todos", async () => {
+    const deals = ["a", "b"].map((id) => ({ id, stageId: "p1-a" }));
+    seed({ deals });
+    h.handlers.set("dealQuota.findMany", () => {
+      throw new Error("db");
+    });
+    const r = await inOrg(() => markDealsTerminalBatch(["a", "b"], "WON"));
+    expect(r.updated.map((u) => u.dealId)).toEqual(["a", "b"]);
+    expect(h.calls.at(-1)?.op).toBe("ROLLBACK TO SAVEPOINT terminal_effects");
+    expect(ops("deal.updateMany")).toHaveLength(0);
+    for (const effect of r.effects) await effect();
+    expect(h.onDealWon.mock.calls).toEqual([["a"], ["b"]]);
   });
 
   it("mesmo histórico e mesmos gatilhos, com a etapa de origem e a final", async () => {
