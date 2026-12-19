@@ -519,7 +519,7 @@ describe("importação aponta as ligações para os passos criados", () => {
     ["protocolo de encerramento", "closing_protocol", (to) => ({
       encerrarStepId: to(0),
       devolverStepId: to(1),
-      timeoutGotoStepId: to(2),
+      receivedGotoStepId: to(2),
     })],
     ["botões", "question", (to) => ({
       buttons: [{ text: "Sim", gotoStepId: to(0) }, { text: "Fim", gotoStepId: "__none__" }],
