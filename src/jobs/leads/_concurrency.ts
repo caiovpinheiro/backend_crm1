@@ -27,3 +27,43 @@ export async function runWithConcurrency(
   );
   await Promise.all(workers);
 }
+
+/** Fila de efeitos de um job inteiro. */
+export type EffectQueue = {
+  /** Enfileira e volta na hora. */
+  push(tasks: (() => Promise<unknown>)[]): void;
+  /** Resolve quando não há nada em voo nem esperando. */
+  idle(): Promise<void>;
+};
+
+/**
+ * No máximo `limit` efeitos em voo, somando tudo o que for enfileirado, na
+ * ordem de chegada. Como em `runWithConcurrency`, efeito que falha não rejeita.
+ */
+export function createEffectQueue(limit: number): EffectQueue {
+  const waiting: (() => Promise<unknown>)[] = [];
+  const idleWaiters: (() => void)[] = [];
+  let running = 0;
+  const next = (): void => {
+    while (running < limit && waiting.length > 0) {
+      const task = waiting.shift()!;
+      running++;
+      void Promise.resolve()
+        .then(task)
+        .catch(() => {})
+        .then(() => {
+          running--;
+          next();
+        });
+    }
+    if (running === 0) for (const done of idleWaiters.splice(0)) done();
+  };
+  return {
+    push(tasks) {
+      waiting.push(...tasks);
+      next();
+    },
+    idle: () =>
+      running === 0 ? Promise.resolve() : new Promise((resolve) => idleWaiters.push(resolve)),
+  };
+}

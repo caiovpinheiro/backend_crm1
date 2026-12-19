@@ -8,27 +8,27 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 540 | 98 |
+| `src/` inteiro | 544 | 98 |
 | Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 259 | 27 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
-| org_no_texto | 292 | 116 |
+| org_no_texto | 293 | 116 |
 | sem_org_no_texto | 129 | 80 |
-| catalogo_ou_ddl | 119 | 63 |
+| catalogo_ou_ddl | 122 | 63 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 535 |
-| involucro | 5 |
+| cru | 538 |
+| involucro | 6 |
 
 | Método | Chamadas |
 |---|---|
 | $queryRaw | 174 |
 | $executeRawUnsafe | 166 |
 | $queryRawUnsafe | 155 |
-| $executeRaw | 40 |
-| queryRawForOrg | 5 |
+| $executeRaw | 43 |
+| queryRawForOrg | 6 |
 
 ### Fonte dos identificadores (consultas sem org no texto)
 
@@ -106,6 +106,10 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/deal-outcome/record.ts` | `loadMessageAuthors` | involucro | `activity_events` | filtro `organizationId` no WHERE; o limite de horário por conversa poda as partições de activity_events. |
 | `src/services/deal-outcome/record.ts` | `loadOutboundByDeal` | involucro | `messages` | filtro `organizationId` no WHERE; o limite de horário muda por negócio e o Prisma faria três leituras por conversa. |
 | `src/services/deals.ts` | `loadLastNoteAtByDeal` | involucro | `notes` | só MAX(createdAt) de notes por deal/contato, org como filtro em cada ramo; não lê o conteúdo. |
+| `src/services/deals.ts` | `markDealsTerminalBatch` | involucro | `deals` | filtro `organizationId` no WHERE e ids lidos pelo client com escopo de org; a posição muda por linha e o Prisma faria um UPDATE por negócio. |
+| `src/services/deals.ts` | `terminalEffectNeeds` | cru | — | controle de transação, sem tabela nem parâmetro. |
+| `src/services/deals.ts` | `terminalEffectNeeds` | cru | — | controle de transação, sem tabela nem parâmetro. |
+| `src/services/deals.ts` | `terminalEffectNeeds` | cru | — | controle de transação, sem tabela nem parâmetro. |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | SET TRANSACTION READ ONLY, sem dado de cliente |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | catálogo (to_regclass), nome de tabela constante do registro |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | só count(*) por id do titular, sem devolver linha; uso real só com autorização do dono (E0.5c) |
@@ -194,7 +198,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/deal-duplicates.ts` | 6 | 2 | 1 | 3 |  |
 | `src/services/deal-outcome/record.ts` | 2 | 2 | 0 | 0 |  |
 | `src/services/deal-product-price-sync.ts` | 1 | 0 | 1 | 0 |  |
-| `src/services/deals.ts` | 13 | 11 | 1 | 1 |  |
+| `src/services/deals.ts` | 17 | 12 | 1 | 4 |  |
 | `src/services/demands.ts` | 4 | 0 | 1 | 3 |  |
 | `src/services/distribution/leads/engine.ts` | 4 | 3 | 0 | 1 |  |
 | `src/services/email-schema-ensure.ts` | 4 | 0 | 0 | 4 |  |
