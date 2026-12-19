@@ -21,7 +21,7 @@ function remapIds(config: Record<string, unknown>, idMap: Map<string, string>): 
     "_nextStepId", "_trueGotoStepId", "_falseGotoStepId",
     "timeoutGotoStepId", "elseGotoStepId", "_answeredGotoStepId",
     "targetStepId", "gotoStepId", "nextStepId", "receivedGotoStepId",
-    "failureGotoStepId",
+    "failureGotoStepId", "documentGotoStepId", "textGotoStepId",
   ];
 
   for (const field of stringFields) {
