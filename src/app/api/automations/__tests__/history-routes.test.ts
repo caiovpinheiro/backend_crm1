@@ -493,6 +493,93 @@ describe("versões", () => {
   });
 });
 
+describe("importação aponta as ligações para os passos criados", () => {
+  const importSteps = async (body: Row) => {
+    const res = (await IMPORT(req("POST", body))) as Response;
+    expect(res.status).toBe(201);
+    const { automationId } = await res.json();
+    return (await version(automationId, 1)).body.config.steps as Row[];
+  };
+
+  /** `to(n)` = id do n-ésimo destino: o do arquivo na entrada, o do passo criado na saída. */
+  it.each<[string, string, (to: (n: number) => string) => Row]>([
+    ["condição", "condition", (to) => ({
+      branches: [
+        { id: "b1", label: "A", rules: [], nextStepId: to(0) },
+        { id: "b2", label: "B", rules: [], nextStepId: to(1) },
+      ],
+      elseStepId: to(2),
+    })],
+    ["horário de atendimento", "business_hours", (to) => ({ nextStepId: to(0), elseStepId: to(1) })],
+    ["status do agente", "check_agent_status", (to) => ({ nextStepId: to(0), elseStepId: to(1) })],
+    ["lista do WhatsApp", "send_whatsapp_list", (to) => ({
+      rows: [{ title: "Um", gotoStepId: to(0) }, { title: "Dois", gotoStepId: to(1) }],
+      elseGotoStepId: to(2),
+    })],
+    ["protocolo de encerramento", "closing_protocol", (to) => ({
+      encerrarStepId: to(0),
+      devolverStepId: to(1),
+      receivedGotoStepId: to(2),
+    })],
+    ["botões", "question", (to) => ({
+      buttons: [{ text: "Sim", gotoStepId: to(0) }, { text: "Fim", gotoStepId: "__none__" }],
+      elseGotoStepId: to(1),
+      timeoutGotoStepId: to(2),
+    })],
+  ])("%s", async (_nome, type, config) => {
+    const [step, ...targets] = await importSteps({
+      name: "Importada",
+      triggerType: "message_received",
+      steps: [
+        { id: "origem", type, config: config((n) => `arquivo${n}`) },
+        ...[0, 1, 2].map((n) => ({ id: `arquivo${n}`, type: "finish", config: {} })),
+      ],
+    });
+    expect(step.config).toEqual(config((n) => targets[n].id));
+  });
+
+  it("bot do Kommo mantém os campos próprios dele ligados", async () => {
+    const goto = (step: number) => ({ handler: "goto", params: { type: "question", step } });
+    const when = (term2: string, step: number) => ({
+      handler: "conditions",
+      params: { conditions: [{ term1: "{{message_text}}", term2, operation: "=" }], result: [goto(step)] },
+    });
+    const [message, condition, wait, finish] = await importSteps({
+      model: {
+        name: "Bot",
+        text: {
+          0: { block_uuid: "a", question: [{ handler: "send_message", params: { text: "Oi" } }, goto(1)] },
+          1: { block_uuid: "b", question: [when("1", 2), when("2", 3), goto(3)] },
+          2: {
+            block_uuid: "c",
+            question: [{
+              handler: "waits",
+              params: {
+                conditions: [
+                  { event: { source: "message" }, action: { step: 0 } },
+                  { event: { source: "timer", delay: 60 }, action: { step: 3 } },
+                ],
+              },
+            }],
+          },
+          3: { block_uuid: "d", finish: [] },
+        },
+      },
+    });
+    expect(message.config._nextStepId).toBe(condition.id);
+    expect(condition.config).toMatchObject({
+      _trueGotoStepId: wait.id,
+      _falseGotoStepId: finish.id,
+      _branches: [{ gotoStepId: wait.id }, { gotoStepId: finish.id }],
+    });
+    expect(wait.config).toMatchObject({
+      _answeredGotoStepId: message.id,
+      elseGotoStepId: message.id,
+      timeoutGotoStepId: finish.id,
+    });
+  });
+});
+
 describe("ligar e desligar exige também automation:publish", () => {
   const semPublicar = () => {
     h.permissions = new Set(ALL.filter((k) => k !== "automation:publish"));

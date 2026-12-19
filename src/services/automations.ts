@@ -119,13 +119,16 @@ const STEP_ID_REF_KEYS = new Set([
   "targetStepId",
   "gotoStepId",
   "elseStepId",
+  "encerrarStepId",
+  "devolverStepId",
   "_nextStepId",
   "_trueGotoStepId",
   "_falseGotoStepId",
   "_answeredGotoStepId",
 ]);
 
-function remapStepRefsInValue(value: unknown, remap: Map<string, string>): unknown {
+/** Troca ids de passo em qualquer nível do config (ramos, botões, linhas de lista). */
+export function remapStepRefsInValue(value: unknown, remap: Map<string, string>): unknown {
   if (Array.isArray(value)) {
     return value.map((entry) => remapStepRefsInValue(entry, remap));
   }
