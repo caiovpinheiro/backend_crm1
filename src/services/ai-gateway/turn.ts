@@ -515,19 +515,20 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
       if (u.toolName === "search_products" || u.toolName === "offers_by_price") for (const pr of r?.products ?? []) { if (typeof pr?.id === "string" && pr.priceFacts) avail[pr.id] = pr.priceFacts.hasMore === true; }
       else if (u.toolName === "request_next_price_option") { const pid = String((u.args as { productId?: unknown } | null)?.productId ?? ""); if (pid && r?.priceFacts) avail[pid] = r.priceFacts.hasMore === true || !!r.priceFacts.next; }
     }
-    return { ok: true, alternativaAutorizadaDisponivel: Object.values(avail).some(Boolean), porProduto: avail, note: "Pedido registrado para a equipe. Nada foi concedido: não prometa aprovação, valor nem prazo. Se alternativaAutorizadaDisponivel é true, há alternativa autorizada ainda não apresentada." };
+    return { ok: true, alternativaAutorizadaDisponivel: Object.values(avail).some(Boolean), porProduto: avail, equipeRecebeu: true, conversaContinuaComVoce: true, note: "Pedido registrado para a equipe: a equipe já recebeu este pedido e a conversa continua com você. Nada foi concedido: não prometa aprovação, valor nem prazo. Se alternativaAutorizadaDisponivel é true, há alternativa autorizada ainda não apresentada." };
   });
   add("answer_not_found", "Registra uma pergunta que as fontes deste negócio não respondem, depois de consultar. Não transfere a conversa.", z.object({ question: z.string() }), async ({ question }) => {
     if (!looked && Object.keys(tools).includes("knowledge_search")) return { ok: false, note: "Consulte as fontes antes de concluir que não há resposta." };
     await act({ type: "record_knowledge_gap", question });
     return { ok: true, note: "Diga com honestidade que não tem essa informação, responda o que você sabe e siga a conversa." };
   });
-  add("call_team", "Chama a equipe. Só em três casos: a pessoa pediu para falar com alguém; uma regra deste negócio manda chamar nesta situação (copie o trecho em evidence); há risco à segurança ou à saúde. Vale também a regra que deixa o próximo passo (confirmar, reservar, verificar, retornar) com uma pessoa: combinou esse passo, chame no mesmo turno. Dúvida sem resposta, pedido de desconto ou objeção não são motivo por si.", z.object({ cause: z.enum(["customer_asked", "business_rule", "safety"]), evidence: z.string(), summary: z.string() }), async ({ cause, evidence, summary }) => {
+  add("call_team", "Passa a conversa para uma pessoa da equipe: depois da sua resposta deste turno você deixa de conduzi-la. Regra que manda registrar, anotar ou avisar um pedido para a equipe se cumpre com o registro (request_better_terms ou anotação), não com esta ferramenta. Só em três casos: a pessoa pediu para falar com alguém; uma regra deste negócio manda chamar nesta situação (copie o trecho em evidence); há risco à segurança ou à saúde. Vale também a regra que deixa o próximo passo (confirmar, reservar, verificar, retornar) com uma pessoa: combinou esse passo, chame no mesmo turno. Dúvida sem resposta, pedido de desconto ou objeção não são motivo por si.", z.object({ cause: z.enum(["customer_asked", "business_rule", "safety"]), evidence: z.string(), summary: z.string() }), async ({ cause, evidence, summary }) => {
     if (cause === "business_rule" && !citesRule(evidence, rules)) return { ok: false, note: "Nenhuma regra deste negócio manda chamar a equipe nesta situação. Continue atendendo." };
     // O aviso só existe se ficar gravado para a equipe, também quando a conversa já está na fila.
     if (!(await tellTeam(summary))) return { ok: false, note: "O aviso NÃO foi registrado. Não diga que avisou nem que alguém vai retornar; ajude no que puder agora." };
     if (!a.queued) wantsTeam = summary;
-    return { ok: true, saved: summary, note: "Aviso registrado para a equipe. Pode não haver ninguém disponível agora: não diga prazo nem que alguém já vem, e diga que você continua aqui." };
+    // O motor sabe aqui se a conversa já está na fila (`a.queued`): então não há transferência nova e o agente segue conduzindo. Fora da fila, a transferência acontece depois da resposta deste turno.
+    return { ok: true, saved: summary, transfereConversa: !a.queued, note: a.queued ? "Aviso registrado para a equipe. A conversa já está na fila e você continua conduzindo. Pode não haver ninguém disponível agora: não diga prazo nem que alguém já vem." : "Aviso registrado para a equipe. A conversa passa para a equipe depois da sua resposta deste turno e você deixa de conduzi-la. Pode não haver ninguém disponível agora: não diga prazo nem que alguém já vem." };
   });
   // Ferramenta final do contrato: sem `execute`, o laço do modelo termina nela.
   tools[DECISION_TOOL] = decisionTool();

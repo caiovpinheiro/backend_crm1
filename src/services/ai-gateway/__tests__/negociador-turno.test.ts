@@ -1048,3 +1048,31 @@ describe("request_better_terms devolve o fato da alternativa autorizada (sem blo
     expect(sys).toMatch(/hasMore verdadeiro existe alternativa autorizada/);
   });
 });
+
+describe("call_team e request_better_terms dizem a consequência real", () => {
+  const callTeam = async (over: Record<string, unknown> = {}) => {
+    let r: any, td = "";
+    w.script.push(async ({ tools }) => { td = String(tools.call_team.description); r = await tools.call_team.execute({ cause: "customer_asked", evidence: "", summary: "pediu para falar com alguém" }, {}); return say({ mensagem: "ok" })({ tools }); });
+    await runGatewayTurn(inbound("quero falar com alguém", over));
+    return { r, td };
+  };
+  it("fora da fila: a nota diz que a conversa passa para a equipe e o agente deixa de conduzir (sem 'continuo aqui')", async () => {
+    const { r, td } = await callTeam();
+    expect(r).toMatchObject({ ok: true, transfereConversa: true });
+    expect(r.note).toMatch(/passa para a equipe/);
+    expect(r.note).not.toMatch(/diga que você continua aqui/);
+    expect(td).toMatch(/deixa de conduzi-la/);
+    expect(td).toMatch(/request_better_terms/);
+  });
+  it("conversa já na fila: não há transferência nova e o agente segue conduzindo", async () => {
+    const { r } = await callTeam({ queued: true });
+    expect(r).toMatchObject({ ok: true, transfereConversa: false });
+    expect(r.note).toMatch(/continua conduzindo/);
+  });
+  it("request_better_terms informa que a equipe recebeu o pedido e a conversa continua com o agente", async () => {
+    let r: any;
+    w.script.push(async ({ tools }) => { r = await tools.request_better_terms.execute({ request: "pediu um valor menor" }, {}); return say({ mensagem: "ok" })({ tools }); });
+    await runGatewayTurn(inbound("tem como melhorar?"));
+    expect(r).toMatchObject({ ok: true, equipeRecebeu: true, conversaContinuaComVoce: true });
+  });
+});
