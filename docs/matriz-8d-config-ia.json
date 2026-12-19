@@ -592,6 +592,7 @@
    ],
    "testes": [
     "src/app/api/ai-agents-v2/[id]/test/route.test.ts",
+    "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/conversations/empty-ticket-history.test.ts",
     "src/app/api/conversations/messages-cache.test.ts",
     "src/app/api/conversations/query-count.test.ts",
@@ -678,7 +679,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/test/route.test.ts, src/app/api/conversations/empty-ticket-history.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/ai-agents-v2/[id]/test/route.test.ts, src/app/api/automations/__tests__/history-routes.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -4255,6 +4256,7 @@
     "log"
    ],
    "testes": [
+    "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/distribution/leads/participants/[userId]/eligibility/route.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/lib/__tests__/automation-condition-channel-number.test.ts",
@@ -4323,7 +4325,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/distribution/leads/participants/[userId]/eligibility/route.test.ts, src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/automations/__tests__/history-routes.test.ts, src/app/api/distribution/leads/participants/[userId]/eligibility/route.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -4386,6 +4388,7 @@
     "prompt"
    ],
    "testes": [
+    "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/distribution/leads/participants/[userId]/eligibility/route.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/lib/proactive-send-coverage.test.ts",
@@ -4442,7 +4445,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/distribution/leads/participants/[userId]/eligibility/route.test.ts, src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/automations/__tests__/history-routes.test.ts, src/app/api/distribution/leads/participants/[userId]/eligibility/route.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -4492,6 +4495,7 @@
     "prompt"
    ],
    "testes": [
+    "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts",
     "src/lib/__tests__/automation-condition-channel-number.test.ts",
     "src/lib/proactive-send-coverage.test.ts",
@@ -4548,7 +4552,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts, src/lib/__tests__/automation-condition-channel-number.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/automations/__tests__/history-routes.test.ts, src/app/api/integrations/inscricao/regua/__tests__/regua-routes.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -4688,6 +4692,7 @@
     "log"
    ],
    "testes": [
+    "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/lib/webchat/__tests__/automation-conditions.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/dispatch-context.test.ts",
@@ -4707,7 +4712,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/webchat/__tests__/automation-conditions.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/automations/__tests__/history-routes.test.ts, src/lib/webchat/__tests__/automation-conditions.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -4733,6 +4738,7 @@
     "decisao"
    ],
    "testes": [
+    "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/lib/webchat/__tests__/automation-conditions.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/dispatch-context.test.ts",
@@ -4752,7 +4758,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/webchat/__tests__/automation-conditions.test.ts, src/services/ai-v2/__tests__/config-patch.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/automations/__tests__/history-routes.test.ts, src/lib/webchat/__tests__/automation-conditions.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -4812,6 +4818,7 @@
     "decisao"
    ],
    "testes": [
+    "src/app/api/automations/__tests__/history-routes.test.ts",
     "src/lib/webchat/__tests__/automation-conditions.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts"
    ],
@@ -4821,7 +4828,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/webchat/__tests__/automation-conditions.test.ts, src/services/ai-v2/__tests__/engine.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/automations/__tests__/history-routes.test.ts, src/lib/webchat/__tests__/automation-conditions.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
