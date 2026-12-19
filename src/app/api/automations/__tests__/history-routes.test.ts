@@ -155,7 +155,7 @@ import { POST as IMPORT } from "../import-kommo/route";
 
 const ANA = { id: "u-ana", name: "Ana", organizationId: "org-a" };
 const BIA = { id: "u-bia", name: "Bia", organizationId: "org-b" };
-const ALL = ["view", "create", "edit", "delete"].map((a) => `automation:${a}`);
+const ALL = ["view", "create", "edit", "publish", "delete"].map((a) => `automation:${a}`);
 
 const req = (method: string, body?: unknown, qs = "") =>
   new Request(`http://localhost/api/automations${qs}`, {
@@ -464,5 +464,54 @@ describe("versões", () => {
     h.permissions = new Set(["automation:edit"]);
     expect((await versions(a.id)).status).toBe(403);
     expect((await version(a.id, 1)).status).toBe(403);
+  });
+});
+
+describe("ligar e desligar exige também automation:publish", () => {
+  const semPublicar = () => {
+    h.permissions = new Set(ALL.filter((k) => k !== "automation:publish"));
+  };
+  const recusado = async (res: Response) => {
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ required: "automation:publish" });
+  };
+
+  it("quem só edita não liga nem desliga, pelo botão ou salvando", async () => {
+    const on = await create({ active: true });
+    const off = await create();
+    semPublicar();
+    for (const a of [on, off]) {
+      await recusado((await TOGGLE(req("POST"), ctx(a.id))) as Response);
+      await recusado((await PUT(req("PUT", { name: "Outro", active: !a.active }), ctx(a.id))) as Response);
+    }
+    expect(h.automations.map((a) => [a.name, a.active])).toEqual([
+      ["Boas-vindas", true],
+      ["Boas-vindas", false],
+    ]);
+    expect(h.audit).toHaveLength(2);
+  });
+
+  it("quem só edita continua salvando, mesmo mandando `active` igual ao atual", async () => {
+    const a = await create({ active: true });
+    semPublicar();
+    const res = (await PUT(req("PUT", { name: "Nova", active: true }), ctx(a.id))) as Response;
+    expect(res.status).toBe(200);
+    expect(h.automations[0]).toMatchObject({ name: "Nova", active: true });
+  });
+
+  it("quem só cria cria desligada, não ligada", async () => {
+    semPublicar();
+    const body = { name: "X", triggerType: "message_received", triggerConfig: {}, active: true };
+    await recusado((await CREATE(req("POST", body))) as Response);
+    expect(h.automations).toHaveLength(0);
+    expect((await create({ active: false })).active).toBe(false);
+  });
+
+  it("só `automation:publish`, sem editar, não passa a ligar", async () => {
+    const a = await create();
+    h.permissions = new Set(["automation:publish"]);
+    const res = (await TOGGLE(req("POST"), ctx(a.id))) as Response;
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ required: "automation:edit" });
   });
 });

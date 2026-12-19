@@ -74,6 +74,10 @@ export async function POST(request: Request) {
       if (typeof b.triggerType !== "string" || !b.triggerType.trim()) {
         return NextResponse.json({ message: "triggerType é obrigatório." }, { status: 400 });
       }
+      if (b.active === true) {
+        const deniedPublish = await requirePermission(session.user, "automation:publish");
+        if (deniedPublish) return deniedPublish;
+      }
       if (b.triggerConfig === undefined) {
         return NextResponse.json({ message: "triggerConfig é obrigatório." }, { status: 400 });
       }

@@ -11,7 +11,9 @@ type RouteContext = { params: Promise<{ id: string }> };
 
 export async function POST(_request: Request, context: RouteContext) {
   return withOrgContext(async (session) => {
-    const denied = await requirePermission(session.user, "automation:edit");
+    const denied =
+      (await requirePermission(session.user, "automation:edit")) ??
+      (await requirePermission(session.user, "automation:publish"));
     if (denied) return denied;
     try {
       const { id } = await context.params;

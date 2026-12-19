@@ -12,13 +12,13 @@ O token age como o usuário que o criou (org e papel). ADMIN passa em tudo.
 | Rota | Permissão |
 |------|-----------|
 | `GET  /api/integrations/inscricao/regua/automacoes?ids=a,b` | `automation:view` |
-| `POST /api/integrations/inscricao/regua/automacoes` | `automation:create` |
-| `PUT  /api/integrations/inscricao/regua/automacoes/:id` | `automation:edit` |
-| `POST /api/integrations/inscricao/regua/automacoes/:id/estado` | `automation:edit` |
+| `POST /api/integrations/inscricao/regua/automacoes` | `automation:create` (+ `automation:publish` com `ativa: true`) |
+| `PUT  /api/integrations/inscricao/regua/automacoes/:id` | `automation:edit` (+ `automation:publish` se `ativa` muda o estado) |
+| `POST /api/integrations/inscricao/regua/automacoes/:id/estado` | `automation:edit` e `automation:publish` |
 | `POST /api/integrations/inscricao/regua/unica` | `automation:create` |
 | `GET  /api/integrations/inscricao/regua/unica/:id` | `automation:view` |
 | `PUT  /api/integrations/inscricao/regua/unica/:id` | `automation:edit` |
-| `POST /api/integrations/inscricao/regua/unica/:id/rotas/:chave/estado` | `automation:edit` |
+| `POST /api/integrations/inscricao/regua/unica/:id/rotas/:chave/estado` | `automation:edit` e `automation:publish` |
 | `GET  /api/integrations/inscricao/regua/modelos?channelId=` | `template:view` |
 | `POST /api/integrations/inscricao/regua/modelos` | `template:view` + (ADMIN/MANAGER ou `template:submit_meta`) |
 | `POST /api/integrations/inscricao/regua/modelos/clonar` | `template:view` + (ADMIN/MANAGER ou `template:submit_meta`) |

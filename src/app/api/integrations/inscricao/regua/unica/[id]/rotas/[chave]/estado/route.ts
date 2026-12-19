@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { requirePermissionForUser } from "@/lib/authz/resource-policy";
 import { reguaErrorResponse } from "@/lib/inscricao-regua-http";
 import { withIntegrationsApi } from "@/lib/integrations-api";
 import { PROPAGATION_ACTIVATE_MS, PROPAGATION_DEACTIVATE_MS } from "@/services/inscricao-regua";
@@ -13,10 +14,12 @@ type RouteContext = { params: Promise<{ id: string; chave: string }> };
  * Liga/desliga UMA rota da régua única (define, não inverte: repetir devolve
  * `mudou: false`). Ligar numa automação desativada também a ativa (valida
  * gatilho e canal); desligar a última rota ligada desativa a automação.
- * Permissão `automation:edit`.
+ * Permissões `automation:edit` e `automation:publish`.
  */
 export async function POST(request: Request, context: RouteContext) {
   return withIntegrationsApi(request, "automation:edit", async (user) => {
+    const denied = await requirePermissionForUser(user, "automation:publish");
+    if (denied) return denied;
     const { id, chave } = await context.params;
     if (!id || id.length > 64 || !chave || chave.length > 64) {
       return NextResponse.json({ message: "ID inválido." }, { status: 400 });

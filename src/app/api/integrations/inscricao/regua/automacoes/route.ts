@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { requirePermissionForUser } from "@/lib/authz/resource-policy";
 import { reguaErrorResponse } from "@/lib/inscricao-regua-http";
 import { withIntegrationsApi } from "@/lib/integrations-api";
 import { createAutomation } from "@/services/automations";
@@ -73,7 +74,8 @@ export async function GET(request: Request) {
  *
  * Cria a automação da régua: `tag_added` (tagName) → `send_whatsapp_template`
  * → `finish`. Nasce desligada, a não ser que `ativa: true` — aí passa pela
- * checagem de canal do toggle. Permissão `automation:create`.
+ * checagem de canal do toggle e exige também `automation:publish`.
+ * Permissão `automation:create`.
  */
 export async function POST(request: Request) {
   return withIntegrationsApi(request, "automation:create", async (user) => {
@@ -90,6 +92,10 @@ export async function POST(request: Request) {
     const steps = buildReguaSteps(input);
     const triggerConfig = buildReguaTriggerConfig(input.tagName);
     const ativa = input.ativa ?? false;
+    if (ativa) {
+      const denied = await requirePermissionForUser(user, "automation:publish");
+      if (denied) return denied;
+    }
 
     try {
       await assertReguaChannelsExist(user.organizationId, input.canal);

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { requirePermissionForUser } from "@/lib/authz/resource-policy";
 import { reguaErrorResponse } from "@/lib/inscricao-regua-http";
 import { withIntegrationsApi } from "@/lib/integrations-api";
 import {
@@ -15,10 +16,12 @@ type RouteContext = { params: Promise<{ id: string }> };
  *
  * Deixa a automação no estado pedido (define, não inverte: repetir não
  * muda nada). Ativar valida gatilho e canal; desativar nunca é bloqueado.
- * Mesma permissão do toggle da tela: `automation:edit`.
+ * Mesmas permissões do toggle da tela: `automation:edit` e `automation:publish`.
  */
 export async function POST(request: Request, context: RouteContext) {
   return withIntegrationsApi(request, "automation:edit", async (user) => {
+    const denied = await requirePermissionForUser(user, "automation:publish");
+    if (denied) return denied;
     const { id } = await context.params;
     if (!id || id.length > 64) {
       return NextResponse.json({ message: "ID inválido." }, { status: 400 });
