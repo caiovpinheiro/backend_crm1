@@ -466,18 +466,20 @@ describe.each(ROUTES)("$name", (route) => {
     expect(res.status).toBe(route.okStatus);
   });
 
-  it.runIf(route.also)("sem a segunda permissão → 403 e o estado não muda", async () => {
+  it("token de usuário ADMIN passa", async () => {
+    const res = await route.call({ token: TOKEN_ADMIN }, String((route.name.includes("/unica") ? addUnica({ active: false }) : addAutomation()).id));
+    expect(res.status).toBe(route.okStatus);
+  });
+});
+
+describe.each(ROUTES.filter((r) => r.also))("$name liga/desliga", (route) => {
+  it("sem a segunda permissão → 403 e o estado não muda", async () => {
     world.permissions.set(USER_A_SEM_PERMISSAO.id, [route.permission]);
     const id = String((route.name.includes("/unica") ? addUnica({ active: false }) : addAutomation()).id);
     const res = await route.call({ token: TOKEN_A_SEM_PERMISSAO }, id);
     expect(res.status).toBe(403);
     expect((await res.json()).required).toBe(route.also);
     expect(automationRow(id)?.active).toBe(false);
-  });
-
-  it("token de usuário ADMIN passa", async () => {
-    const res = await route.call({ token: TOKEN_ADMIN }, String((route.name.includes("/unica") ? addUnica({ active: false }) : addAutomation()).id));
-    expect(res.status).toBe(route.okStatus);
   });
 });
 
