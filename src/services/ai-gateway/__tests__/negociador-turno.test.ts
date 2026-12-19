@@ -16,7 +16,7 @@ const h = vi.hoisted(() => {
     state: null as null | { collectedVariables: Record<string, unknown>; owner?: string },
     script: [] as Array<(c: { tools: any; kind: string; messages: any[] }) => Promise<any>>, seen: [] as Array<{ kind: string; toolNames: string[]; lastUser: string; system: string }>,
     individual: new Map<string, any>(), checkpoints: [] as any[], stopTagged: false, scheduling: false,
-    products: [] as any[], stateFail: { skip: 0, n: 0 }, lost: false, cardMsgs: 1, realMerge: false, waitingTurn: null as string | null,
+    products: [] as any[], stateFail: { skip: 0, n: 0 }, lost: false, cardMsgs: 1, realMerge: false, waitingTurn: null as string | null, rewriteSend: false,
   };
   class Uniq extends Error { code = "P2002"; }
   const idk = (o: string, k: string) => `${o}|${k}`;
@@ -125,7 +125,7 @@ vi.mock("@/services/ai-v2/actions", async () => {
       if (w.crashAt === "deadBeforeSend") { w.crashAt = ""; w.dead = true; throw new Crash("morreu antes da resposta"); }
       if (w.crashAt === "throwSend") { w.crashAt = ""; throw new Error("provedor fora"); }
       if (w.history.some((m) => m.direction === "out" && !m.isPrivate && m.content === x.text)) return { sent: false, reason: "near_duplicate" };
-      w.sent.push(x.text); push(x.text);
+      w.sent.push(x.text); push(w.rewriteSend ? x.text.replace(/boa noite/gi, "Bom dia") : x.text); // o envio real corrige a saudação pelo relógio
       if (w.crashAt === "afterSend") { w.crashAt = ""; w.dead = true; throw new Crash("depois do envio"); }
       return { sent: true };
     },
@@ -174,7 +174,7 @@ const inbound = (text: string, over: Record<string, unknown> = {}) => {
     agent: { userId: "agente-1", configId: "cfg-1" }, config: CFG(), context: {}, actionCtx: { autonomyMode: "AUTONOMOUS", dealId: "d1" }, stopTag: "parar", ownsTurn: async () => !w.lost, ...over } as never;
 };
 const reset = () => {
-  Object.assign(w, { stateFail: { skip: 0, n: 0 }, lost: false, cardMsgs: 1, realMerge: false, waitingTurn: null, clock: 1_000_000, seq: 0, history: [], sent: [], notes: [], tasks: [], actions: [], logs: [], trips: { main: 0, redo: 0, replyOnly: 0, check: 0 }, dead: false, crashAt: "", state: { collectedVariables: {} }, script: [], seen: [], individual: new Map(), checkpoints: [], stopTagged: false, scheduling: false, products: [ROW("a", "Item a"), ROW("z", "Item z", [{ channel: "Zeta", price: 1000, discountPercent: 5 }, { channel: "Eta", price: 1000, discountPercent: 8 }])] });
+  Object.assign(w, { stateFail: { skip: 0, n: 0 }, lost: false, cardMsgs: 1, realMerge: false, waitingTurn: null, rewriteSend: false, clock: 1_000_000, seq: 0, history: [], sent: [], notes: [], tasks: [], actions: [], logs: [], trips: { main: 0, redo: 0, replyOnly: 0, check: 0 }, dead: false, crashAt: "", state: { collectedVariables: {} }, script: [], seen: [], individual: new Map(), checkpoints: [], stopTagged: false, scheduling: false, products: [ROW("a", "Item a"), ROW("z", "Item z", [{ channel: "Zeta", price: 1000, discountPercent: 5 }, { channel: "Eta", price: 1000, discountPercent: 8 }])] });
   w.ledger.clear(); turnSeq = 0;
 };
 /** `presented` do estado, reduzido ao nome da opção de cada compromisso (o valor está em `gwv`). */
@@ -1074,5 +1074,43 @@ describe("call_team e request_better_terms dizem a consequência real", () => {
     w.script.push(async ({ tools }) => { r = await tools.request_better_terms.execute({ request: "pediu um valor menor" }, {}); return say({ mensagem: "ok" })({ tools }); });
     await runGatewayTurn(inbound("tem como melhorar?"));
     expect(r).toMatchObject({ ok: true, equipeRecebeu: true, conversaContinuaComVoce: true });
+  });
+});
+
+describe("o envio ajusta o texto depois do gateway (saudação do período, formatação): a prova de envio continua valendo", () => {
+  it("resposta com saudação que o envio corrige + valor: o compromisso entra e NENHUMA nota 'possivelmente dita' sai no turno seguinte", async () => {
+    w.rewriteSend = true;
+    script({ calls: [["search_products", { query: "Item a" }]], mensagem: "Olá, boa noite! O Item a sai por R$ 1.000,00." });
+    await runGatewayTurn(inbound("oi, boa noite, quanto é o Item a?"));
+    expect(w.history.filter((m) => m.direction === "out" && !m.isPrivate)[0].content).toMatch(/^Olá, Bom dia!/); // o que de fato foi enviado
+    expect(gwv()!.a.map((c: any) => c.finalPrice)).toEqual([1000]);
+    expect(readGatewayState(w.state!.collectedVariables).pending ?? null).toBeNull();
+    w.ledger.clear(); // o motor limpa o registro ao fim do turno
+    script({ mensagem: "ok" });
+    await runGatewayTurn(inbound("e aí?"));
+    expect(w.notes.filter((n) => /possivelmente dita/.test(n))).toEqual([]);
+  });
+  it("mesmo quando o estado final não pôde ser gravado depois do envio: o turno seguinte acha a prova pela impressão (com a saudação corrigida)", async () => {
+    w.rewriteSend = true;
+    w.clock = Date.now();
+    w.stateFail = { skip: 1, n: 2 };
+    script({ calls: [["search_products", { query: "Item a" }], ["request_next_price_option", { productId: "a" }]], estrategia: "apresentar_alternativa", mensagem: "Boa noite! Consigo R$ 900,00." });
+    await runGatewayTurn(inbound("tá caro"));
+    w.ledger.clear();
+    let f: any;
+    w.script.push(async ({ tools }) => { f = await facts(tools); return say({ mensagem: "ok" })({ tools }); });
+    await runGatewayTurn(inbound("e aí?"));
+    expect(f.finalPrice).toBe(900);
+    expect(w.notes.filter((n) => /possivelmente dita/.test(n))).toEqual([]);
+  });
+  it("o leitor de valores lê o mesmo valor no texto final: os ajustes do envio não mexem em números", async () => {
+    const { rewriteMismatchedDaypartWish } = await import("@/lib/daypart-wish");
+    const { toWhatsAppText } = await import("@/services/ai-v2/reply-format");
+    const { amountsIn } = await import("../commitments");
+    const money = { currency: "BRL", locale: "pt-BR" } as never;
+    const t = "**Boa noite!** O Item a sai por R$ 1.000,00, ou 10x de R$ 90,00. Tenha uma boa noite.";
+    const final = rewriteMismatchedDaypartWish(toWhatsAppText(t), new Date("2026-12-19T13:00:00Z"));
+    expect(final).not.toMatch(/boa noite/i);
+    expect(amountsIn(final, money)).toEqual(amountsIn(t, money));
   });
 });

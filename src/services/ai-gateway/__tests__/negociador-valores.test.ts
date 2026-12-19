@@ -82,6 +82,13 @@ describe("declaração das condições ditas (R1 a, b)", () => {
     expect(Object.keys(decisionSchema.shape)).toContain("condicoes_ditas");
     expect(CONDICOES_DITAS.split(".").filter(Boolean)).toHaveLength(1); // uma frase
   });
+  it("impressão do texto: saudação de período, formatação do canal e pontuação não mudam a impressão", () => {
+    expect(textKey("Olá, boa noite! O Item a sai por R$ 1.000,00.")).toBe(textKey("Olá, Bom dia! O Item a sai por R$ 1.000,00."));
+    expect(textKey("Tenha uma boa noite")).toBe(textKey("Tenha uma boa tarde"));
+    expect(textKey("Boa noite de estudos")).toBe(textKey("Bons estudos"));
+    expect(textKey("**Olá**, boa noite! R$ 1.000,00")).toBe(textKey("*Olá*, Boa tarde! R$ 1.000,00"));
+    expect(textKey("Olá, bom dia! R$ 1.000,00")).not.toBe(textKey("Olá, bom dia! R$ 900,00")); // valor diferente = mensagem diferente
+  });
   it("impressão do texto: ignora caixa, pontuação, acento e espaço; textos diferentes diferem", () => {
     expect(textKey("Consigo R$ 900,00.")).toBe(textKey("consigo  r$ 900,00"));
     expect(textKey("Consigo R$ 900,00.")).not.toBe(textKey("Recebi sua mensagem."));

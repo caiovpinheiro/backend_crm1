@@ -101,9 +101,16 @@ export function spokenCommitments(revealed: Revealed[], text: string, money: Org
   return spokenDetail(revealed, text, money, cardProductIds, declared).commitments;
 }
 
-/** Impressão (hash) de uma mensagem para reconhecê-la depois, sem guardar o texto. Ignora pontuação, acento, caixa e espaços (o envio reformata). */
+/**
+ * Impressão (hash) de uma mensagem para reconhecê-la depois, sem guardar o texto. O envio ajusta o texto depois que o gateway o calcula
+ * (formatação para o canal; saudação do período do dia corrigida pelo relógio), por isso a impressão ignora pontuação, acento, caixa e espaço
+ * e trata qualquer saudação/desejo de período (dia, tarde, noite) como o mesmo termo. Os valores do texto não mudam com esses ajustes.
+ */
 export function textKey(t: string): string {
-  const n = (t ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  const n = (t ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+    .replace(/boa noite de estudos|bons estudos/g, " bonsestudos ")
+    .replace(/\b(otim[ao]|boa|bom) (noite|dia|tarde)\b/g, " periodo ")
+    .replace(/[^\p{L}\p{N}]/gu, "");
   return createHash("sha256").update(n).digest("hex").slice(0, 32);
 }
 
