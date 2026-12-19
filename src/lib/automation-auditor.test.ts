@@ -50,3 +50,51 @@ describe("auditor: wait_for_document", () => {
     expect(loops([tag("a", "t"), tag("t", "a")])).toHaveLength(1);
   });
 });
+
+describe("auditor: closing_protocol", () => {
+  const closing = (config: Record<string, unknown>): StepLike => ({
+    id: "cp",
+    type: "closing_protocol",
+    config: { waitMs: 60_000, closingWaitMs: 60_000, ...config },
+  });
+
+  it("as três saídas contam como caminho: nada depois do passo fica inalcançável", () => {
+    const steps = [
+      closing({ receivedGotoStepId: "r", encerrarStepId: "e", devolverStepId: "d" }),
+      tag("r"),
+      tag("e"),
+      tag("d"),
+      tag("ilha"),
+    ];
+    const unreachable = audit(steps).filter((i) => i.code === "unreachable_step");
+    expect(unreachable.map((i) => i.stepId)).toEqual(["ilha"]);
+  });
+
+  it.each(["receivedGotoStepId", "encerrarStepId", "devolverStepId"])(
+    "%s para passo que não existe é caminho quebrado",
+    (key) => {
+      const broken = audit([closing({ [key]: "sumiu" })]).filter((i) => i.code === "broken_reference");
+      expect(broken).toEqual([
+        expect.objectContaining({ severity: "error", stepId: "cp", relatedStepIds: ["sumiu"] }),
+      ]);
+    },
+  );
+
+  it("fim explícito e saída vazia não são caminho; nextStepId e timeoutGotoStepId são ignorados, como no motor", () => {
+    const step = closing({
+      receivedGotoStepId: "__none__",
+      encerrarStepId: "",
+      nextStepId: "x",
+      timeoutGotoStepId: "x",
+    });
+    expect(getStepOutgoing(step).local).toEqual([]);
+  });
+
+  it.each(["receivedGotoStepId", "encerrarStepId", "devolverStepId"])(
+    "volta por %s não é laço sem pausa",
+    (key) => {
+      const issues = audit([closing({ [key]: "t" }), tag("t", "cp")]);
+      expect(issues.filter((i) => i.code === "tight_loop")).toEqual([]);
+    },
+  );
+});

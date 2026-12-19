@@ -80,6 +80,7 @@ const TERMINAL_TYPES = new Set(["finish", "stop_automation", "transfer_automatio
 const PAUSING_TYPES = new Set([
   "wait_for_reply",
   "wait_for_document",
+  "closing_protocol",
   "question",
   "send_whatsapp_interactive",
   "send_whatsapp_list",
@@ -113,6 +114,7 @@ function strOrEmpty(v: unknown): string {
  *  - check_agent_status.elseStepId (agente offline)
  *  - wait_for_reply.receivedGotoStepId + timeoutGotoStepId
  *  - wait_for_document.documentGotoStepId + textGotoStepId + timeoutGotoStepId
+ *  - closing_protocol.receivedGotoStepId + encerrarStepId + devolverStepId
  *  - question/send_whatsapp_interactive.buttons[].gotoStepId + elseGotoStepId + timeoutGotoStepId
  *  - failureGotoStepId (saída "Falha ao enviar" dos passos Meta)
  *  - goto.targetStepId
@@ -174,6 +176,12 @@ export function getStepOutgoing(step: StepLike): StepOutgoing {
       push("documento recebido", c.documentGotoStepId);
       push("mensagem de texto", c.textGotoStepId);
       push("timeout (cronômetro)", c.timeoutGotoStepId);
+      break;
+    }
+    case "closing_protocol": {
+      push("recebeu resposta", c.receivedGotoStepId);
+      push("encerrar", c.encerrarStepId);
+      push("devolver", c.devolverStepId);
       break;
     }
     case "question":
