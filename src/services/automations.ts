@@ -113,6 +113,8 @@ const STEP_ID_REF_KEYS = new Set([
   "elseGotoStepId",
   "timeoutGotoStepId",
   "receivedGotoStepId",
+  "documentGotoStepId",
+  "textGotoStepId",
   "failureGotoStepId",
   "targetStepId",
   "gotoStepId",
