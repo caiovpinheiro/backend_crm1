@@ -580,8 +580,13 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     if (call || parsed.contract !== "missing" || !decision) decision = parsed; else decision = { ...decision, message: parsed.message, declared: undefined };
     return parsed.message;
   };
+  /** O que a reescrita precisa saber deste turno. Consulta longa vai por último: o corte nunca esconde o que foi feito, registrado ou liberado. */
+  const usedForRewrite = () => {
+    const long = (u: { toolName: string }) => /search|offers_by_price/.test(u.toolName);
+    return JSON.stringify([...used.filter((u) => !long(u)), ...used.filter(long)]).slice(0, 8000);
+  };
   /** Pede uma nova redação com o que já foi consultado à vista (a chamada nova não vê as consultas anteriores). */
-  const redo = (draft: string, why: string) => ask([...(draft ? [{ role: "assistant" as const, content: draft }] : []), { role: "user", content: `[sistema] ${why} Já consultado e feito neste turno: ${JSON.stringify(used).slice(0, 8000)}. Escreva só a mensagem ao cliente.` }], { noTools: true }).catch(() => "");
+  const redo = (draft: string, why: string) => ask([...(draft ? [{ role: "assistant" as const, content: draft }] : []), { role: "user", content: `[sistema] ${why} Já consultado e feito neste turno: ${usedForRewrite()}. Escreva só a mensagem ao cliente.` }], { noTools: true }).catch(() => "");
 
   let reply = "";
   try { reply = await ask([]); } catch {
@@ -604,7 +609,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const checked = async (text: string) => {
     let t = text;
     const bad = invented(t, quoted);
-    if (bad.length) t = await redo(t, `A mensagem cita ${bad.join(", ")}, que não veio das regras nem de consulta. Refaça sem isso.`) || t;
+    if (bad.length) t = await redo(t, `A mensagem cita ${bad.join(", ")}, que não veio das regras nem de consulta. Tire só isso e mantenha o resto, inclusive o que foi registrado e a condição oferecida.`) || t;
     // Insistiu: sai a frase com o valor sem fonte, fica o resto.
     if (invented(t, quoted).length) t = without(t, quoted);
     const said = invented(t, []);
@@ -627,7 +632,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const honest = async (text: string): Promise<string | null> => {
     const bad = await unproven(text);
     if (!bad?.length) return bad && text;
-    const t = (await ask([{ role: "assistant", content: text }, { role: "user", content: `[sistema] Esta mensagem NÃO foi enviada: "${bad.join(" ")}" não confere com os registros. Se a ação cabe e há ferramenta, execute agora; senão, refaça sem afirmar nem prometer isso. Já consultado e feito neste turno: ${JSON.stringify(used).slice(0, 8000)}. Escreva só a mensagem ao cliente.` }]).catch(() => "")) || text;
+    const t = (await ask([{ role: "assistant", content: text }, { role: "user", content: `[sistema] Esta mensagem NÃO foi enviada: "${bad.join(" ")}" não confere com os registros. Se a ação cabe e há ferramenta, execute agora; senão, refaça sem afirmar nem prometer isso. Já consultado e feito neste turno: ${usedForRewrite()}. Escreva só a mensagem ao cliente.` }]).catch(() => "")) || text;
     const still = await unproven(t);
     if (!still?.length) return still && t;
     const left = sentences(t).filter((x) => !still.includes(x)).join(" ").trim();
@@ -721,7 +726,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
         if (!reply) reply = await redo("", "Responda agora ao cliente.");
       } else {
         // Ação já executada: nada se repete; só a mensagem é reescrita, cobrindo as mensagens novas.
-        reply = await ask([{ role: "assistant", content: reply }, { role: "user", content: `[sistema] A pessoa escreveu mais enquanto você respondia: "${cp.absorbedText}". O que já foi consultado e feito neste turno (não repita): ${JSON.stringify(used).slice(0, 8000)}. Responda a tudo em uma só mensagem, chamando ${DECISION_TOOL}.` }], { only: replyOnly }).catch(() => reply);
+        reply = await ask([{ role: "assistant", content: reply }, { role: "user", content: `[sistema] A pessoa escreveu mais enquanto você respondia: "${cp.absorbedText}". O que já foi consultado e feito neste turno (não repita): ${usedForRewrite()}. Responda a tudo em uma só mensagem, chamando ${DECISION_TOOL}.` }], { only: replyOnly }).catch(() => reply);
       }
       final = await finalize(reply);
       if (final === null) return runGatewayFallback(a, "claims_unchecked");

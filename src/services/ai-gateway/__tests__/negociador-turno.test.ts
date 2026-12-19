@@ -300,6 +300,18 @@ describe("negociação progressiva no turno (oferta inicial → alternativas, um
     await runGatewayTurn(inbound("quanto custa o Item a?"));
     expect(w.sent.join(" ")).not.toContain("777");
   });
+
+  it("reescrita por valor sem fonte: consulta longa não esconde a alternativa liberada nem o pedido registrado neste turno", async () => {
+    w.products[0].description = "x".repeat(9000);
+    let asked = "";
+    script({ calls: [["search_products", { query: "Item a" }], ["request_next_price_option", { productId: "a" }], ["request_better_terms", { request: "fecho por R$ 700,00" }]], estrategia: "registrar_pedido", mensagem: "R$ 700,00 eu não consigo. Registrei seu pedido; consigo R$ 900,00." });
+    w.script.push(async ({ messages }) => { asked = String(messages.at(-1).content); return { text: "Esse valor eu não consigo. Registrei seu pedido; consigo R$ 900,00.", toolCalls: [], inputTokens: 1, outputTokens: 1 }; });
+    await runGatewayTurn(inbound("se fizer por R$ 700,00 eu fecho"));
+    expect(asked).toContain("Já consultado e feito neste turno");
+    expect(asked).toContain("Pedido registrado para a equipe");
+    expect(asked).toContain("900");
+    expect(w.sent.at(-1)).toBe("Esse valor eu não consigo. Registrei seu pedido; consigo R$ 900,00.");
+  });
 });
 
 describe("ponto de conferência antes de enviar (três casos) e uma só resposta", () => {
