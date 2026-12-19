@@ -146,6 +146,64 @@ describe.skipIf(!LOCAL)("desfecho ligado à conversa (Postgres local de teste)",
     expect(r).toEqual({ recorded: true, conversationId: open.id });
   });
 
+  it("em lote grava as mesmas linhas do um a um, por organização", async () => {
+    const at = (days: number) => new Date(Date.now() - days * DAY);
+    const event = (w: Awaited<ReturnType<typeof world>>, conversationId: string, entityId: string, actorUserId: string, days: number) =>
+      db.activityEvent.create({
+        data: { organizationId: w.orgId, type: "MESSAGE_SENT", entityType: "MESSAGE", entityId, conversationId, actorType: "HUMAN", actorUserId, occurredAt: at(days) },
+      });
+    // IA primeiro, pessoa por último com evento; nota, falha e mensagem depois do fechamento fora da conta.
+    const a = await world();
+    const ca = await conv(a, "RESOLVED", 2);
+    await msg(a, ca.id, { authorType: "bot", aiAgentUserId: a.aiId, createdAt: at(9) });
+    await msg(a, ca.id, { authorType: "bot", createdAt: at(8), messageType: "event:transfer" });
+    await msg(a, ca.id, { authorType: "human", isPrivate: true, messageType: "note", createdAt: at(1) });
+    await msg(a, ca.id, { authorType: "human", sendStatus: "failed", createdAt: at(1.5) });
+    const la = await msg(a, ca.id, { authorType: "human", createdAt: at(3) });
+    await event(a, ca.id, la.id, a.humanId, 3);
+    await msg(a, ca.id, { authorType: "bot", createdAt: new Date(Date.now() + 5 * 60_000) });
+    // Pessoa sem evento: cai no responsável. Outra encerrada mais velha não é escolhida.
+    const b = await world();
+    await conv(b, "RESOLVED", 20);
+    const cb = await conv(b, "OPEN", null);
+    await db.conversation.update({ where: { id: cb.id }, data: { assignedToId: b.humanId } });
+    await msg(b, cb.id, { authorType: "human", createdAt: at(4) });
+    await msg(b, cb.id, { authorType: "bot", createdAt: at(5) });
+    // Só conversa fora da janela; sem conversa; reaberto; sem closedAt.
+    const c = await world();
+    await conv(c, "RESOLVED", 60);
+    const d = await world();
+    const reopened = await world();
+    await db.deal.update({ where: { id: reopened.dealId }, data: { status: "OPEN" } });
+    const noDate = await world();
+    await db.deal.update({ where: { id: noDate.dealId }, data: { closedAt: null } });
+
+    const inputs = [a, b, c, d, reopened, noDate].map((w) => ({ dealId: w.dealId, outcome: "WON" as const, source: "bulk" }));
+    inputs.push({ dealId: a.dealId, outcome: "WON", source: "repetido" }, { dealId: "inexistente", outcome: "WON", source: "bulk" });
+    const where = { dealId: { in: inputs.map((i) => i.dealId) } };
+    const rows = async () =>
+      (await db.dealConversationOutcome.findMany({ where, orderBy: { dealId: "asc" } })).map((r) => ({ ...r, id: null, createdAt: null }));
+
+    for (const i of inputs) await rec.recordDealOutcome(i);
+    const oneByOne = await rows();
+    await db.dealConversationOutcome.deleteMany({ where });
+    // Sem `findUnique`, refazer um a um não gravaria nada: as linhas só podem vir do lote.
+    const batchOnly = new Proxy(db, {
+      get: (target, key) => (key === "deal" ? { findMany: db.deal.findMany } : Reflect.get(target, key)),
+    });
+    await rec.recordDealOutcomesBatch(inputs, batchOnly);
+    const batch = await rows();
+
+    expect(oneByOne).toHaveLength(4);
+    expect(batch).toEqual(oneByOne);
+    expect(batch.find((r) => r.dealId === a.dealId)).toMatchObject({ source: "bulk", attendanceKind: "ai_then_human", lastAttendantIdSource: "event", humanOutCount: 1 });
+    expect(batch.find((r) => r.dealId === b.dealId)).toMatchObject({ conversationId: cb.id, lastAttendantIdSource: "assignee", lastAttendantId: b.humanId });
+
+    // De novo: idempotente.
+    await rec.recordDealOutcomesBatch(inputs);
+    expect(await rows()).toEqual(batch);
+  });
+
   it("apagar o negócio apaga a atribuição (cascata)", async () => {
     const w = await world();
     await rec.recordDealOutcome({ dealId: w.dealId, outcome: "WON" });
