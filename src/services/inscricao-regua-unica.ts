@@ -48,6 +48,7 @@ import { readTagRoutes, type TagRoute } from "@/lib/automation-tag-routes";
 import { defaultStepConfig, newStepId, validateFirstMessageChannel } from "@/lib/automation-workflow";
 import { prisma } from "@/lib/prisma";
 import { getActorContext } from "@/lib/request-context";
+import { saveAutomationVersion } from "@/services/automation-versions";
 import { validateAutomationTriggerConfig } from "@/services/automations";
 import {
   asObject,
@@ -56,6 +57,7 @@ import {
   parseChannel,
   parseComponents,
   parseTemplateName,
+  REGUA_AUDIT_SOURCE,
   REGUA_FINISH_STEP,
   REGUA_TEMPLATE_STEP,
   REGUA_TRIGGER_TYPE,
@@ -634,6 +636,7 @@ export async function setReguaRotaLigada(
     return { chave, ligada: now, mudou: false, automacaoAtiva: fresh.active };
   }
 
+  const versionNumber = await saveAutomationVersion(row.id, { before: row, source: REGUA_AUDIT_SOURCE });
   const actor = getActorContext();
   await logAudit({
     entity: "automation",
@@ -644,8 +647,9 @@ export async function setReguaRotaLigada(
     after: { active: ativa, rota: { chave, ligada } },
     metadata: {
       field: "reguaRota",
+      ...(versionNumber ? { versionNumber } : {}),
       chave,
-      source: "integration:inscricao-regua",
+      source: REGUA_AUDIT_SOURCE,
       ...(actor ? { actorType: actor.type, actorLabel: actor.label } : {}),
     },
   });

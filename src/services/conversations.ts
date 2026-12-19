@@ -53,7 +53,13 @@ import {
   publishConversationTimelineUpdated,
   publishConversationUpdated,
 } from "@/lib/realtime-events";
-import { logEvent, logEventsMany, userIdForFk } from "@/services/activity-log";
+import { createEffectQueue, type EffectQueue } from "@/jobs/leads/_concurrency";
+import {
+  logEvent,
+  logEventsMany,
+  userIdForFk,
+  type LogEventInput,
+} from "@/services/activity-log";
 import { enrichContactsWithUserAvatarFallback } from "@/lib/contact-avatar-fallback";
 import { parseSessionResetAt } from "@/lib/channel-session";
 import { metaSessionWindowWhere } from "@/lib/meta-session-window";
@@ -3453,10 +3459,77 @@ export async function updateConversationStatusInTx(
     clearAssignedTo?: boolean;
     clearDepartment?: boolean;
     followUp?: boolean;
+    closedBy?: ConversationClosedBy;
+    closingAutomationId?: string | null;
   },
 ) {
   const row = await updateConversationStatusInDb(id, status, extra);
   return { row };
+}
+
+/** Quem encerrou a conversa, para o hook que termina as esperas de automação vinculadas a ela. */
+export type ConversationClosedBy = "human" | "ai" | "automation" | "rule";
+
+/**
+ * Encerrou a conversa: termina as esperas de automação vinculadas a ela
+ * (`automations.staleConversationPolicy: end`, #422). Com `consume`/`release`
+ * não faz nada. Roda antes do gatilho "conversa tabulada" e nunca derruba o
+ * encerramento: falha vira log.
+ */
+export async function endAutomationWaitsOnClose(args: {
+  organizationId: string | null | undefined;
+  conversationId: string;
+  contactId: string | null | undefined;
+  closedAt: Date | null | undefined;
+  closedBy: ConversationClosedBy;
+  closingAutomationId?: string | null;
+}): Promise<void> {
+  if (!args.organizationId || !args.contactId) return;
+  try {
+    const { endConversationWaitsOnClose } = await import("@/services/automation-context");
+    await endConversationWaitsOnClose({
+      organizationId: args.organizationId,
+      conversationId: args.conversationId,
+      contactId: args.contactId,
+      closedAt: args.closedAt ?? new Date(),
+      closedBy: args.closedBy,
+      closingAutomationId: args.closingAutomationId ?? null,
+    });
+  } catch (err) {
+    log.warn(
+      `fim das esperas da conversa ${args.conversationId} falhou: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
+/**
+ * Conversas do bloco com automação em andamento vinculada (mesmo filtro de
+ * `endConversationWaitsOnClose`): só elas podem ter espera a terminar. Uma
+ * leitura por bloco, no lugar de uma por conversa. Falhou: `null`, e a
+ * checagem volta a ser por conversa.
+ */
+async function conversationsWithRunningAutomation(
+  convs: { contactId: string }[],
+): Promise<Set<unknown> | null> {
+  try {
+    const { WAIT_CONVERSATION_VAR } = await import("@/services/automation-context");
+    const rows = await prisma.automationContext.findMany({
+      where: {
+        contactId: { in: [...new Set(convs.map((c) => c.contactId))] },
+        status: "RUNNING",
+        currentStepId: { not: null },
+      },
+      select: { variables: true },
+    });
+    return new Set(
+      rows.flatMap((r) => {
+        const vars = r.variables as Record<string, unknown> | null;
+        return [vars?.conversationId, vars?.[WAIT_CONVERSATION_VAR]];
+      }),
+    );
+  } catch {
+    return null;
+  }
 }
 
 export async function updateConversationStatusInDb(
@@ -3473,6 +3546,10 @@ export async function updateConversationStatusInDb(
      * sem disparar encerramento. Pode gravar tabulationId sem fechar.
      */
     followUp?: boolean;
+    /** Quem encerra (padrão "human"): alimenta o motivo do fim das esperas de automação. */
+    closedBy?: ConversationClosedBy;
+    /** Automação que encerra: a espera dela mesma não é tocada. */
+    closingAutomationId?: string | null;
   },
 ) {
   const followUp = extra?.followUp === true;
@@ -3550,6 +3627,19 @@ export async function updateConversationStatusInDb(
     }
   }
 
+  // Só a transição para RESOLVED termina esperas: regravar o encerramento
+  // (retabular conversa já fechada) empurra o `closedAt` e não pode matar
+  // espera armada depois do encerramento original. Falha na leitura = transição.
+  let closingTransition = status === "RESOLVED" && !followUp;
+  if (closingTransition) {
+    try {
+      const before = await prisma.conversation.findUnique({ where: { id }, select: { status: true } });
+      if (before?.status === "RESOLVED") closingTransition = false;
+    } catch {
+      /* assume transição */
+    }
+  }
+
   const updated = await prisma.conversation.update({
     where: { id },
     data: {
@@ -3567,6 +3657,19 @@ export async function updateConversationStatusInDb(
   // Webchat v2 §9.6: callback "resolved" dos refs (em segundo plano; outro canal não consulta nada).
   if (status === "RESOLVED" && !followUp) {
     notifyWebchatConversationStatus({ organizationId: updated.organizationId, conversationIds: [id], status: "resolved", channel: updated.channel });
+  }
+  if (closingTransition) {
+    // Esperas de automação vinculadas a esta conversa terminam com ela
+    // (política `end`). Antes de qualquer gatilho de encerramento: esperas
+    // que o gatilho armar nascem depois do `closedAt` e ficam de fora.
+    await endAutomationWaitsOnClose({
+      organizationId: updated.organizationId,
+      conversationId: id,
+      contactId: updated.contactId,
+      closedAt: updated.closedAt,
+      closedBy: extra?.closedBy ?? "human",
+      closingAutomationId: extra?.closingAutomationId ?? null,
+    });
   }
 
   // Encerrou / reabriu / acompanhou muda de aba — zera badges da org.
@@ -3775,16 +3878,17 @@ export async function withConversationNumberRetry<T>(
  * enfileira o leads-worker e devolve 202 + `operationId`; a tela mostra
  * "Encerrando N…" e só dá o sucesso quando a `BulkOperation` termina.
  *
- * 200 (e não os 100 do assign): a gravação é por bloco de 50 (updateMany),
- * então o pedido fica curto. O que cresce com o lote são os efeitos sem
- * `await` por conversa (logs, gatilho com busca de negócio, 2 eventos SSE com
- * card) — com 2.000 eram ~10 mil consultas de uma vez no pool da API; 200
- * limita isso a ~1/10 e ainda fecha na hora a aba "Respondidas" típica (o teto
- * antigo de 100 mandava 107 para a fila quando a tela ainda não acompanhava
- * o 202).
+ * 200 (e não os 100 do assign): tudo é gravado por bloco de 50, então o
+ * pedido fica curto. O que ainda cresce com o lote é o disparo do gatilho e o
+ * card do `conversation_updated` (uma leitura por conversa no barramento
+ * SSE); 200 limita isso e ainda fecha na hora a aba "Respondidas" típica (o
+ * teto antigo de 100 mandava 107 para a fila quando a tela ainda não
+ * acompanhava o 202).
  */
 export const BULK_RESOLVE_SYNC_LIMIT = 200;
 const BULK_RESOLVE_CHUNK = 50;
+/** `conversation_tabulated` em voo quando quem chama não traz a própria fila. */
+const RESOLVE_TRIGGER_CONCURRENCY = 3;
 
 export type BulkResolveTabulation = {
   tabulationId: string;
@@ -3794,9 +3898,106 @@ export type BulkResolveTabulation = {
   ancestorIds: string[];
 };
 
+/** Negócio OPEN mais recente (por criação) de cada contato, numa consulta. */
+async function latestOpenDealIdByContact(
+  contactIds: string[],
+): Promise<Map<string, string>> {
+  const byContact = new Map<string, string>();
+  if (contactIds.length === 0) return byContact;
+  const rows = await prisma.deal.findMany({
+    where: { contactId: { in: contactIds }, status: "OPEN" },
+    orderBy: { createdAt: "desc" },
+    distinct: ["contactId"],
+    select: { id: true, contactId: true },
+  });
+  for (const r of rows) {
+    if (r.contactId && !byContact.has(r.contactId)) byContact.set(r.contactId, r.id);
+  }
+  return byContact;
+}
+
+/**
+ * Gatilhos `conversation_tabulated` de um bloco de conversas encerradas, um
+ * por conversa, para a fila de quem chama. O negócio de cada contato sai de
+ * uma consulta e a tabulação já gravada é lida uma vez por id.
+ */
+async function tabulatedTriggerTasks(
+  convs: {
+    id: string;
+    contactId: string | null;
+    departmentId: string | null;
+    organizationId: string | null;
+    tabulationId: string | null;
+  }[],
+  opts: {
+    tabulation: BulkResolveTabulation | null;
+    closedBy?: "user" | "ai";
+    aiCloseFlowsEnabled?: boolean;
+  },
+): Promise<(() => Promise<unknown>)[]> {
+  const { fireTrigger } = await import("@/services/automation-triggers");
+  const tab = opts.tabulation;
+  const contactIds = [
+    ...new Set(convs.map((c) => c.contactId).filter((id): id is string => !!id)),
+  ];
+  // Consulta do bloco falhou: cada conversa busca o seu, como antes.
+  const dealByContact = await latestOpenDealIdByContact(contactIds).catch(() => null);
+
+  type FiredTab = { tabulationId: string; ancestorIds: string[] };
+  const savedTabs = new Map<string, Promise<FiredTab>>();
+  const savedTab = (organizationId: string, tabulationId: string) => {
+    let p = savedTabs.get(tabulationId);
+    if (!p) {
+      p = import("@/services/tabulations")
+        .then((m) => m.resolveTabulationForStep({ organizationId, tabulationId }))
+        .catch(() => null)
+        .then((saved) =>
+          saved
+            ? { tabulationId: saved.tabulationId, ancestorIds: saved.ancestorIds }
+            : { tabulationId, ancestorIds: [] },
+        );
+      savedTabs.set(tabulationId, p);
+    }
+    return p;
+  };
+
+  return convs.map((conv) => async () => {
+    const dealId = conv.contactId
+      ? (dealByContact ?? (await latestOpenDealIdByContact([conv.contactId]))).get(conv.contactId)
+      : undefined;
+    // Sem tabulação no encerramento: vale a que já estava gravada (a IA
+    // tabula antes de encerrar). Sem isso o fluxo filtrado por
+    // tabulação nunca casava no encerramento pela IA.
+    const firedTab: FiredTab | null = tab
+      ? { tabulationId: tab.tabulationId, ancestorIds: tab.ancestorIds }
+      : conv.tabulationId && conv.organizationId
+        ? await savedTab(conv.organizationId, conv.tabulationId)
+        : null;
+    await fireTrigger("conversation_tabulated", {
+      contactId: conv.contactId ?? undefined,
+      dealId,
+      data: {
+        tabulationId: firedTab?.tabulationId ?? null,
+        ancestorIds: firedTab?.ancestorIds ?? [],
+        departmentId: conv.departmentId ?? tab?.departmentId ?? null,
+        conversationId: conv.id,
+        closedBy: opts.closedBy ?? "user",
+        ...(opts.closedBy === "ai"
+          ? { aiCloseFlowsEnabled: opts.aiCloseFlowsEnabled === true }
+          : {}),
+      },
+    });
+  });
+}
+
 /**
  * Encerra conversas com updateMany (status RESOLVED + closedAt).
  * O toast de sucesso só deve sair depois desta persistência.
+ *
+ * Tudo por bloco de 50, com número fixo de comandos: limpeza de dono
+ * (`clearContactOwnershipOnCloseMany`), histórico e texto no chat
+ * (`logEventsMany`) e o negócio/tabulação do gatilho. Por conversa só saem
+ * os avisos SSE e o `fireTrigger`.
  */
 export async function resolveConversationsInline(params: {
   ids: string[];
@@ -3810,11 +4011,22 @@ export async function resolveConversationsInline(params: {
    * (`includeAiCloses` ou `aiCloseFlowsEnabled`, chave da org).
    */
   closedBy?: "user" | "ai";
+  /** Automação que encerra em massa: a espera dela mesma não é tocada. */
+  closingAutomationId?: string | null;
   /** Chave da org `automations.runOnAiClose` (vale para todos os fluxos). */
   aiCloseFlowsEnabled?: boolean;
+  /**
+   * Worker: só volta depois de gravar o histórico e põe os gatilhos nesta
+   * fila, que é do job inteiro, sem esperar por eles (automação lenta não
+   * segura o próximo bloco). Sem isso (rota e motor de IA), histórico e
+   * gatilhos seguem em segundo plano.
+   */
+  triggerQueue?: EffectQueue;
 }): Promise<{ updated: number; missing: number }> {
   const tab = params.tabulation ?? null;
   const applyTab = Boolean(tab);
+  const inWorker = params.triggerQueue !== undefined;
+  const triggerQueue = params.triggerQueue ?? createEffectQueue(RESOLVE_TRIGGER_CONCURRENCY);
   let updated = 0;
   let missing = 0;
   const source = "bulk-sync";
@@ -3860,26 +4072,39 @@ export async function resolveConversationsInline(params: {
     // Webchat v2 §9.6: callback "resolved" dos refs (em segundo plano).
     notifyWebchatConversationStatus({ organizationId: toResolve[0]?.organizationId, conversationIds: toResolve.map((c) => c.id), status: "resolved" });
 
+    // Esperas de automação vinculadas terminam com a conversa (política `end`),
+    // antes dos gatilhos de encerramento disparados abaixo.
+    const withAutomation =
+      toResolve.length > 1 ? await conversationsWithRunningAutomation(toResolve) : null;
+    for (const conv of toResolve) {
+      if (withAutomation && !withAutomation.has(conv.id)) continue;
+      await endAutomationWaitsOnClose({
+        organizationId: conv.organizationId,
+        conversationId: conv.id,
+        contactId: conv.contactId,
+        closedAt: closePatch.closedAt,
+        closedBy: params.closedBy === "ai" ? "ai" : "human",
+        closingAutomationId: params.closingAutomationId ?? null,
+      });
+    }
 
     if (!params.keepAgent) {
-      const pairs = new Map<string, { contactId: string; userId: string }>();
+      const pairs = new Map<string, { contactId: string; clearedUserId: string }>();
       for (const conv of toResolve) {
         if (conv.contactId && conv.assignedToId) {
           pairs.set(`${conv.contactId}:${conv.assignedToId}`, {
             contactId: conv.contactId,
-            userId: conv.assignedToId,
+            clearedUserId: conv.assignedToId,
           });
         }
       }
       if (pairs.size > 0) {
-        const { clearContactOwnershipOnClose } = await import("@/services/deals");
-        for (const { contactId, userId } of pairs.values()) {
-          await clearContactOwnershipOnClose({
-            contactId,
-            clearedUserId: userId,
-            actorUserId: userIdForFk(getRequestContext()?.userId),
-          }).catch(() => {});
-        }
+        const { clearContactOwnershipOnCloseMany } = await import("@/services/deals");
+        await clearContactOwnershipOnCloseMany({
+          pairs: [...pairs.values()],
+          actorUserId: userIdForFk(getRequestContext()?.userId),
+          awaitDealLog: inWorker,
+        }).catch(() => {});
       }
     }
 
@@ -3887,15 +4112,19 @@ export async function resolveConversationsInline(params: {
       ? await import("@/services/tabulations")
       : { tabulationLogMeta: null };
 
+    const history: LogEventInput[] = [];
     for (const conv of toResolve) {
+      const subject = {
+        entityType: "CONVERSATION" as const,
+        entityId: conv.id,
+        entityLabel: conv.contact?.name ?? conv.externalId ?? null,
+        conversationId: conv.id,
+        contactId: conv.contactId,
+      };
       if (!params.keepAgent && conv.assignedToId) {
-        void logEvent({
+        history.push({
           type: "ASSIGNEE_CHANGED",
-          entityType: "CONVERSATION",
-          entityId: conv.id,
-          entityLabel: conv.contact?.name ?? conv.externalId ?? null,
-          conversationId: conv.id,
-          contactId: conv.contactId,
+          ...subject,
           field: "assignedTo",
           oldValue: conv.assignedTo?.name ?? null,
           newValue: null,
@@ -3905,35 +4134,12 @@ export async function resolveConversationsInline(params: {
             reason: "conversation_closed",
             source,
           },
-        }).catch(() => {});
+        });
       }
-      void logEvent({
-        type: "CONVERSATION_CLOSED",
-        entityType: "CONVERSATION",
-        entityId: conv.id,
-        entityLabel: conv.contact?.name ?? conv.externalId ?? null,
-        conversationId: conv.id,
-        contactId: conv.contactId,
-        field: "status",
-        oldValue: conv.status,
-        newValue: "RESOLVED",
-        meta: {
-          from: conv.status,
-          to: "RESOLVED",
-          source,
-          ...(applyTab && tab ? { tabulationId: tab.tabulationId } : {}),
-          ...(params.skipAutomations ? { skipAutomations: true } : {}),
-        },
-      }).catch(() => {});
-
       if (applyTab && tab && tabulationLogMeta) {
-        void logEvent({
+        history.push({
           type: "CONVERSATION_TABULATED",
-          entityType: "CONVERSATION",
-          entityId: conv.id,
-          entityLabel: conv.contact?.name ?? conv.externalId ?? null,
-          conversationId: conv.id,
-          contactId: conv.contactId,
+          ...subject,
           meta: tabulationLogMeta(
             {
               tabulationId: tab.tabulationId,
@@ -3944,53 +4150,27 @@ export async function resolveConversationsInline(params: {
             },
             { source },
           ),
-        }).catch(() => {});
+        });
       }
+      history.push({
+        type: "CONVERSATION_CLOSED",
+        ...subject,
+        field: "status",
+        oldValue: conv.status,
+        newValue: "RESOLVED",
+        meta: {
+          from: conv.status,
+          to: "RESOLVED",
+          source,
+          ...(applyTab && tab ? { tabulationId: tab.tabulationId } : {}),
+          ...(params.skipAutomations ? { skipAutomations: true } : {}),
+        },
+      });
+    }
+    const logged = logEventsMany(history).catch(() => {});
+    if (inWorker) await logged;
 
-      if (!params.skipAutomations) {
-        void (async () => {
-          const { fireTrigger } = await import("@/services/automation-triggers");
-          let dealId: string | undefined;
-          if (conv.contactId) {
-            const deal = await prisma.deal.findFirst({
-              where: { contactId: conv.contactId, status: "OPEN" },
-              orderBy: { createdAt: "desc" },
-              select: { id: true },
-            });
-            dealId = deal?.id;
-          }
-          // Sem tabulação no encerramento: vale a que já estava gravada (a IA
-          // tabula antes de encerrar). Sem isso o fluxo filtrado por
-          // tabulação nunca casava no encerramento pela IA.
-          let firedTab: { tabulationId: string; ancestorIds: string[] } | null =
-            applyTab && tab ? { tabulationId: tab.tabulationId, ancestorIds: tab.ancestorIds } : null;
-          if (!firedTab && conv.tabulationId && conv.organizationId) {
-            const { resolveTabulationForStep } = await import("@/services/tabulations");
-            const saved = await resolveTabulationForStep({
-              organizationId: conv.organizationId,
-              tabulationId: conv.tabulationId,
-            }).catch(() => null);
-            firedTab = saved
-              ? { tabulationId: saved.tabulationId, ancestorIds: saved.ancestorIds }
-              : { tabulationId: conv.tabulationId, ancestorIds: [] };
-          }
-          await fireTrigger("conversation_tabulated", {
-            contactId: conv.contactId ?? undefined,
-            dealId,
-            data: {
-              tabulationId: firedTab?.tabulationId ?? null,
-              ancestorIds: firedTab?.ancestorIds ?? [],
-              departmentId: conv.departmentId ?? tab?.departmentId ?? null,
-              conversationId: conv.id,
-              closedBy: params.closedBy ?? "user",
-              ...(params.closedBy === "ai"
-                ? { aiCloseFlowsEnabled: params.aiCloseFlowsEnabled === true }
-                : {}),
-            },
-          });
-        })().catch(() => {});
-      }
-
+    for (const conv of toResolve) {
       try {
         publishConversationUpdated({
           organizationId: conv.organizationId,
@@ -4006,6 +4186,17 @@ export async function resolveConversationsInline(params: {
       } catch {
         /* best-effort */
       }
+    }
+
+    if (!params.skipAutomations) {
+      const queued = tabulatedTriggerTasks(toResolve, {
+        tabulation: tab,
+        closedBy: params.closedBy,
+        aiCloseFlowsEnabled: params.aiCloseFlowsEnabled,
+      })
+        .then((tasks) => triggerQueue.push(tasks))
+        .catch(() => {});
+      if (inWorker) await queued;
     }
   }
 

@@ -132,6 +132,8 @@ const SCOPED_MODELS = new Set<Prisma.ModelName>([
   "ScheduledMessage",
   "Automation",
   "AutomationStep",
+  "AutomationVersion",
+  "AutomationDraft",
   "AutomationLog",
   "AutomationContext",
   "Channel",

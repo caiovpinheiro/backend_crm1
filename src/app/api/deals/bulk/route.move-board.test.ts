@@ -3,6 +3,8 @@
  * board é avisado pelo helper (cache dos funis de origem e destino + um
  * `deal_moved` por card). Antes só invalidava o cache e o quadro dos outros
  * usuários esperava o polling.
+ *
+ * E o teto de 5000 ids das ações que não são `move_stage`.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,6 +15,7 @@ const h = vi.hoisted(() => ({
   syncBoardsAfterDealChanges: vi.fn(),
   invalidateBoardsForPipelines: vi.fn(),
   assertStageEntryFields: vi.fn(),
+  bulkOperationCreate: vi.fn(),
 }));
 
 vi.mock("@/lib/auth-helpers", () => ({
@@ -33,6 +36,7 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     stage: { findUnique: h.stageFindUnique },
     deal: { findMany: h.dealFindMany, update: h.dealUpdate },
+    bulkOperation: { create: h.bulkOperationCreate },
   },
 }));
 vi.mock("@/lib/queue", () => ({
@@ -62,6 +66,8 @@ vi.mock("@/services/deals", () => ({
 }));
 
 import { POST } from "@/app/api/deals/bulk/route";
+import { filterDealIdsByFunnel } from "@/lib/authz/funnel-visibility";
+import { enqueueLeadsBulk } from "@/lib/queue";
 
 function call(body: Record<string, unknown>) {
   return POST(
@@ -140,5 +146,39 @@ describe("POST /api/deals/bulk — move_stage síncrono", () => {
 
     expect(res.status).toBe(200);
     expect(h.syncBoardsAfterDealChanges).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/deals/bulk — teto de ids", () => {
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => `d${i}`);
+
+  it.each([
+    { action: "change_owner", ownerId: "u1" },
+    { action: "mark_won" },
+    { action: "mark_lost" },
+    { action: "delete" },
+  ])("$action com mais de 5000 ids: 400 antes de qualquer consulta por eles", async (body) => {
+    const res = await call({ ...body, dealIds: ids(5001) });
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      message: "Máximo de 5000 negócios por operação. Selecione menos e tente de novo.",
+    });
+    expect(filterDealIdsByFunnel).not.toHaveBeenCalled();
+    expect(h.dealFindMany).not.toHaveBeenCalled();
+    expect(enqueueLeadsBulk).not.toHaveBeenCalled();
+  });
+
+  it("5000 ids passam; move_stage com 5001 continua cortando e devolvendo `capped`", async () => {
+    h.bulkOperationCreate.mockResolvedValue({ id: "op1" });
+    vi.mocked(enqueueLeadsBulk).mockResolvedValue({ id: "j1" } as never);
+
+    const won = await call({ action: "mark_won", dealIds: ids(5000) });
+    expect(won.status).toBe(202);
+    expect(await won.json()).toMatchObject({ operationId: "op1", total: 5000 });
+
+    const move = await call({ action: "move_stage", dealIds: ids(5001), stageId: "s-dest" });
+    expect(move.status).toBe(202);
+    expect(await move.json()).toMatchObject({ total: 5000, capped: true });
   });
 });

@@ -2168,6 +2168,141 @@ export async function clearContactOwnershipOnClose(args: {
 }
 
 /**
+ * Versão em lote de `clearContactOwnershipOnClose` (encerramento em massa):
+ * as mesmas guardas e os mesmos eventos por par contato × responsável
+ * removido, com número fixo de comandos. Os pares não dependem um do outro:
+ * cada um só mexe no que é do próprio responsável.
+ *
+ * Transação falhou: refaz par a par, para um não levar os outros.
+ * `awaitDealLog`: o worker espera o `OWNER_CHANGED` gravar; a rota e o motor
+ * de IA não esperam, como no singular.
+ */
+export async function clearContactOwnershipOnCloseMany(args: {
+  pairs: { contactId: string; clearedUserId: string }[];
+  actorUserId: string | null;
+  awaitDealLog?: boolean;
+}): Promise<void> {
+  const { pairs, actorUserId } = args;
+  if (pairs.length === 0) return;
+  const keyOf = (contactId: string, userId: string) => `${contactId}:${userId}`;
+  const contactIds = [...new Set(pairs.map((p) => p.contactId))];
+  const userIds = [...new Set(pairs.map((p) => p.clearedUserId))];
+
+  let contacts: { id: string; assignedToId: string | null; assignedTo: { name: string } | null }[];
+  let deals: {
+    id: string;
+    contactId: string | null;
+    ownerId: string | null;
+    owner: { id: string; name: string } | null;
+    stage: { pipelineId: string } | null;
+  }[];
+  try {
+    // Outra conversa não encerrada do contato ainda está com a pessoa: o par fica de fora.
+    const stillAssigned = await prisma.conversation.findMany({
+      where: {
+        contactId: { in: contactIds },
+        status: { not: "RESOLVED" },
+        assignedToId: { in: userIds },
+      },
+      select: { contactId: true, assignedToId: true },
+    });
+    const cleared = new Set(pairs.map((p) => keyOf(p.contactId, p.clearedUserId)));
+    for (const c of stillAssigned) {
+      if (c.contactId && c.assignedToId) cleared.delete(keyOf(c.contactId, c.assignedToId));
+    }
+    if (cleared.size === 0) return;
+
+    // `in` × `in` traz pares que ninguém pediu; o filtro final é por par.
+    [contacts, deals] = await Promise.all([
+      prisma.contact
+        .findMany({
+          where: { id: { in: contactIds }, assignedToId: { in: userIds } },
+          select: { id: true, assignedToId: true, assignedTo: { select: { name: true } } },
+        })
+        .then((rows) =>
+          rows.filter((c) => c.assignedToId && cleared.has(keyOf(c.id, c.assignedToId))),
+        ),
+      prisma.deal
+        .findMany({
+          where: { contactId: { in: contactIds }, status: "OPEN", ownerId: { in: userIds } },
+          select: {
+            id: true,
+            contactId: true,
+            ownerId: true,
+            owner: { select: { id: true, name: true } },
+            stage: { select: { pipelineId: true } },
+          },
+        })
+        .then((rows) =>
+          rows.filter(
+            (d) => d.contactId && d.ownerId && cleared.has(keyOf(d.contactId, d.ownerId)),
+          ),
+        ),
+    ]);
+    if (contacts.length === 0 && deals.length === 0) return;
+
+    await prisma.$transaction(
+      async (tx) => {
+        if (contacts.length > 0) {
+          await tx.contact.updateMany({
+            where: { id: { in: contacts.map((c) => c.id) } },
+            data: { assignedToId: null },
+          });
+        }
+        if (deals.length > 0) {
+          await tx.deal.updateMany({
+            where: { id: { in: deals.map((d) => d.id) } },
+            data: { ownerId: null },
+          });
+        }
+      },
+      { timeout: 15_000 },
+    );
+  } catch (err) {
+    log.warn(
+      { err: err instanceof Error ? err.message : String(err), pairs: pairs.length },
+      "[deals] limpeza de dono em lote falhou — refazendo contato a contato",
+    );
+    for (const p of pairs) {
+      await clearContactOwnershipOnClose({ ...p, actorUserId }).catch(() => {});
+    }
+    return;
+  }
+
+  const dealLog = createDealEventsMany(
+    deals.map((d) => ({
+      dealId: d.id,
+      userId: userIdForFk(actorUserId),
+      type: "OWNER_CHANGED",
+      meta: {
+        from: d.owner ? { id: d.owner.id, name: d.owner.name } : null,
+        to: null,
+        source: "conversation_closed",
+      },
+    })),
+  ).catch(() => {});
+  if (args.awaitDealLog) await dealLog;
+
+  await logEventsMany(
+    contacts.map((c) => {
+      const fromName = c.assignedTo?.name ?? null;
+      return {
+        type: "CONTACT_OWNER_CHANGED",
+        entityType: "CONTACT" as const,
+        entityId: c.id,
+        contactId: c.id,
+        field: "assignedToId",
+        oldValue: fromName,
+        newValue: null,
+        meta: { from: fromName, to: null, source: "conversation_closed" },
+      };
+    }),
+  ).catch(() => {});
+
+  await invalidateBoardsForPipelines(deals.map((d) => d.stage?.pipelineId));
+}
+
+/**
  * Cura inconsistência Deal ↔ Contato ↔ Conversa: preenche só lados
  * vazios a partir de um responsável já existente (não sobrescreve donos
  * diferentes). Preferência: conversa → contato → deal aberto.
@@ -3260,6 +3395,257 @@ export async function markDealLost(
     dealPeek.stage.pipelineId,
   ]);
   return result;
+}
+
+/** Resultado de `markDealsTerminalBatch` — o que o chamador precisa depois do commit. */
+export type DealsTerminalBatchResult = {
+  /** Gravados, na ordem pedida, com a etapa em que ficaram. */
+  updated: { dealId: string; stageId: string }[];
+  /** Recusados pela regra de motivo do funil, com o erro que `markDealLost` lançaria. */
+  rejected: { dealId: string; error: Error }[];
+  /** Não gravados: sumiram ou mudaram de etapa no meio. O chamador refaz um a um. */
+  skipped: string[];
+  pipelineIds: string[];
+  /**
+   * Estoque, cotas e pós-venda, só dos negócios que têm com o que mexer.
+   * Rodar logo depois do commit, com concorrência limitada: se o processo
+   * cair antes, a nova tentativa já vê o negócio no status e não os refaz.
+   */
+  effects: (() => Promise<unknown>)[];
+};
+
+/**
+ * Quais negócios têm o que fazer em `onDealWon`/`onCommercialDealWon`/
+ * `onDealReverted`, numa leitura por tabela. Sem produto, cota ativa nem
+ * movimento de estoque, o único efeito daqueles serviços é gravar preço
+ * cheio e final 0 no negócio: aqui sai num UPDATE para todos eles.
+ *
+ * Roda na transação do lote, DEPOIS do UPDATE de status: produto ou cota que
+ * entrou enquanto o lote esperava a linha já aparece. Falhou: volta ao
+ * savepoint (senão a transação fica abortada) e todos entram, como no um a um.
+ */
+async function terminalEffectNeeds(
+  tx: ScopedTx,
+  dealIds: string[],
+  status: "WON" | "LOST",
+): Promise<{ any: Set<string>; products: Set<string> }> {
+  const select = { dealId: true } as const;
+  const distinct = ["dealId" as const];
+  // raw-sql-revisado: controle de transação, sem tabela nem parâmetro.
+  await tx.$executeRaw`SAVEPOINT terminal_effects`;
+  try {
+    const products = await tx.dealProduct.findMany({
+      where: { dealId: { in: dealIds } },
+      select,
+      distinct,
+    });
+    const quotas = await tx.dealQuota.findMany({
+      where: { dealId: { in: dealIds }, status: { in: ["SELECTED", "RESERVED", "CONSUMED"] } },
+      select,
+      distinct,
+    });
+    const movements =
+      status === "LOST"
+        ? await tx.inventoryMovement.findMany({ where: { dealId: { in: dealIds } }, select, distinct })
+        : [];
+    const any = new Set(
+      [...products, ...quotas, ...movements].flatMap((r) => (r.dealId ? [r.dealId] : [])),
+    );
+    const unpriced = dealIds.filter((id) => !any.has(id));
+    if (unpriced.length > 0) {
+      await tx.deal.updateMany({
+        where: { id: { in: unpriced } },
+        data: { priceFullSnapshot: 0, priceFinalSnapshot: 0 },
+      });
+    }
+    // raw-sql-revisado: controle de transação, sem tabela nem parâmetro.
+    await tx.$executeRaw`RELEASE SAVEPOINT terminal_effects`;
+    return { any, products: new Set(products.map((r) => r.dealId)) };
+  } catch (err) {
+    // raw-sql-revisado: controle de transação, sem tabela nem parâmetro.
+    await tx.$executeRaw`ROLLBACK TO SAVEPOINT terminal_effects`;
+    log.warn(
+      { err: err instanceof Error ? err.message : String(err), deals: dealIds.length },
+      "[deals] leitura de produtos/cotas do lote falhou — efeitos chamados para todos",
+    );
+    return { any: new Set(dealIds), products: new Set(dealIds) };
+  }
+}
+
+/** Funis que recusam a perda com este motivo — mesmas checagens e erros de `markDealLost`. */
+async function lostReasonErrorByPipeline(
+  pipelineIds: string[],
+  reason: string | null,
+): Promise<Map<string, Error>> {
+  const errors = new Map<string, Error>();
+  if (pipelineIds.length === 0) return errors;
+  if (!reason) {
+    const required = await prisma.pipeline.findMany({
+      where: { id: { in: pipelineIds }, lossReasonRequired: true },
+      select: { id: true },
+    });
+    for (const p of required) errors.set(p.id, new Error("LOST_REASON_REQUIRED"));
+    return errors;
+  }
+  for (const pipelineId of pipelineIds) {
+    try {
+      await assertLostReasonAllowed(reason, pipelineId);
+    } catch (err) {
+      if (!(err instanceof Error) || err.message !== "INVALID_LOST_REASON") throw err;
+      errors.set(pipelineId, err);
+    }
+  }
+  return errors;
+}
+
+/**
+ * Versão em lote de `markDealWon`/`markDealLost` para o job de ganhar/perder
+ * em massa. As mesmas regras, com número fixo de comandos por lote:
+ *   - motivo da perda validado uma vez por funil;
+ *   - etapa final do funil de cada negócio (`buildTerminalStageMovePatch`):
+ *     quem já está nela, ou cujo funil não tem, só troca o status;
+ *   - posição no fim da coluna, na ordem de `dealIds` — a que o um a um daria;
+ *   - um UPDATE com status, `closedAt`, motivo, etapa e posição;
+ *   - na mesma transação, quem tem estoque, cota ou pós-venda a tratar.
+ *
+ * Falhou, nada mudou e o chamador pode refazer um a um. Log, board, gatilhos
+ * e `effects` ficam para o chamador, depois do commit.
+ */
+export async function markDealsTerminalBatch(
+  dealIds: string[],
+  status: "WON" | "LOST",
+  lostReason?: string | null,
+): Promise<DealsTerminalBatchResult> {
+  const orgId = getOrgIdOrThrow();
+  const ids = [...new Set(dealIds)];
+  const reason = status === "LOST" ? lostReason?.trim() || null : null;
+  const isFinal = (s: StageTerminalFlags) => (status === "WON" ? s.isWon : s.isLost);
+
+  const rows = await prisma.deal.findMany({
+    where: { id: { in: ids } },
+    select: {
+      id: true,
+      stageId: true,
+      stage: { select: { pipelineId: true, isWon: true, isLost: true } },
+    },
+  });
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const errorByPipeline =
+    status === "LOST"
+      ? await lostReasonErrorByPipeline([...new Set(rows.map((r) => r.stage.pipelineId))], reason)
+      : new Map<string, Error>();
+
+  const rejected: DealsTerminalBatchResult["rejected"] = [];
+  const accepted: typeof rows = [];
+  for (const id of ids) {
+    const row = byId.get(id);
+    if (!row) continue;
+    const error = errorByPipeline.get(row.stage.pipelineId);
+    if (error) rejected.push({ dealId: id, error });
+    else accepted.push(row);
+  }
+
+  const stageAfter = new Map<string, string>();
+  let needs = { any: new Set<string>(), products: new Set<string>() };
+
+  if (accepted.length > 0) {
+    await prisma.$transaction(
+      async (tx) => {
+        const movingPipelines = [
+          ...new Set(accepted.filter((r) => !isFinal(r.stage)).map((r) => r.stage.pipelineId)),
+        ];
+        const finalStageByPipeline = new Map<string, string>();
+        const nextPosition = new Map<string, number>();
+        if (movingPipelines.length > 0) {
+          const finals = await tx.stage.findMany({
+            where: {
+              pipelineId: { in: movingPipelines },
+              ...(status === "WON" ? { isWon: true } : { isLost: true }),
+            },
+            select: { id: true, pipelineId: true },
+          });
+          for (const s of finals) {
+            if (!finalStageByPipeline.has(s.pipelineId)) finalStageByPipeline.set(s.pipelineId, s.id);
+          }
+        }
+        if (finalStageByPipeline.size > 0) {
+          const ends = await tx.deal.groupBy({
+            by: ["stageId"],
+            where: { stageId: { in: [...finalStageByPipeline.values()] } },
+            _max: { position: true },
+          });
+          for (const e of ends) nextPosition.set(e.stageId, (e._max.position ?? -1) + 1);
+        }
+
+        const values = accepted.map((r) => {
+          const target = isFinal(r.stage) ? undefined : finalStageByPipeline.get(r.stage.pipelineId);
+          let position: number | null = null;
+          if (target) {
+            position = nextPosition.get(target) ?? 0;
+            nextPosition.set(target, position + 1);
+          }
+          return Prisma.sql`(${r.id}::text, ${r.stageId}::text, ${target ?? r.stageId}::text, ${position}::double precision)`;
+        });
+        // ISO → text → timestamp: guarda o horário em UTC, sem passar pelo fuso da sessão.
+        const now = new Date().toISOString();
+        // raw-sql-revisado: filtro `organizationId` no WHERE e ids lidos pelo client com escopo de org; a posição muda por linha e o Prisma faria um UPDATE por negócio.
+        const saved = await queryRawForOrg<{ id: string; stageId: string }[]>(
+          tx,
+          orgId,
+          Prisma.sql`
+            UPDATE deals AS d
+            SET status = ${status}::text::"DealStatus",
+                "closedAt" = ${now}::text::timestamp(3),
+                "lostReason" = ${reason}::text,
+                "stageId" = v."toStageId",
+                position = COALESCE(v.position, d.position),
+                "updatedAt" = ${now}::text::timestamp(3)
+            FROM (VALUES ${Prisma.join(values)})
+              AS v(id, "fromStageId", "toStageId", position)
+            WHERE d.id = v.id
+              AND d."organizationId" = ${orgId}
+              AND d."stageId" = v."fromStageId"
+            RETURNING d.id, d."stageId"
+          `,
+        );
+        for (const s of saved) stageAfter.set(s.id, s.stageId);
+        if (saved.length > 0) {
+          needs = await terminalEffectNeeds(tx, saved.map((s) => s.id), status);
+        }
+      },
+      { timeout: 15_000 },
+    );
+  }
+
+  const updated = accepted.flatMap((r) => {
+    const stageId = stageAfter.get(r.id);
+    return stageId ? [{ dealId: r.id, stageId }] : [];
+  });
+  const effects: (() => Promise<unknown>)[] = [];
+  for (const { dealId } of updated) {
+    if (!needs.any.has(dealId)) continue;
+    if (status === "LOST") {
+      effects.push(() =>
+        import("@/services/product-fulfillment").then((m) => m.onDealReverted(dealId)),
+      );
+      continue;
+    }
+    effects.push(() => import("@/services/product-fulfillment").then((m) => m.onDealWon(dealId)));
+    if (needs.products.has(dealId)) {
+      effects.push(() => import("@/services/fulfillment").then((m) => m.onCommercialDealWon(dealId)));
+    }
+  }
+
+  const refused = new Set(rejected.map((r) => r.dealId));
+  return {
+    updated,
+    rejected,
+    skipped: ids.filter((id) => !stageAfter.has(id) && !refused.has(id)),
+    pipelineIds: [
+      ...new Set(accepted.filter((r) => stageAfter.has(r.id)).map((r) => r.stage.pipelineId)),
+    ],
+    effects,
+  };
 }
 
 export async function reopenDeal(id: string) {

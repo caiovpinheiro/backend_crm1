@@ -146,6 +146,7 @@ export async function POST(request: Request) {
         );
       }
 
+      const audit = { imported: true, source: `import:${parsed.source}` };
       const automation = await createAutomation({
         name: parsed.name,
         description:
@@ -159,7 +160,7 @@ export async function POST(request: Request) {
           type: s.type,
           config: s.config as Prisma.InputJsonValue,
         })),
-      });
+      }, audit);
 
       const idMap = new Map<string, string>();
       for (let i = 0; i < parsed.steps.length; i++) {
@@ -189,7 +190,7 @@ export async function POST(request: Request) {
 
       const updated = await updateAutomation(automation.id, {
         steps: remappedSteps,
-      });
+      }, audit);
 
       return NextResponse.json(
         {

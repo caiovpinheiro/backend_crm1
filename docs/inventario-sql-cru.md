@@ -8,27 +8,27 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 537 | 96 |
+| `src/` inteiro | 542 | 97 |
 | Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 259 | 27 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
-| org_no_texto | 289 | 116 |
+| org_no_texto | 291 | 116 |
 | sem_org_no_texto | 129 | 80 |
-| catalogo_ou_ddl | 119 | 63 |
+| catalogo_ou_ddl | 122 | 63 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 535 |
-| involucro | 2 |
+| cru | 538 |
+| involucro | 4 |
 
 | Método | Chamadas |
 |---|---|
 | $queryRaw | 174 |
 | $executeRawUnsafe | 166 |
 | $queryRawUnsafe | 155 |
-| $executeRaw | 40 |
-| queryRawForOrg | 2 |
+| $executeRaw | 43 |
+| queryRawForOrg | 4 |
 
 ### Fonte dos identificadores (consultas sem org no texto)
 
@@ -91,6 +91,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai-v2/lineage-report.ts` | `getLineageReport` | cru | `agentId`, `ai_simple_turn_logs` | agregado por dia sobre chaves de linhagem do log de turno, organização como parâmetro ligado ($1), sem texto |
 | `src/services/ai-v2/publish-guard.ts` | `crossOrgReferenceFindings` | cru | — | a consulta é feita justamente para achar linha de OUTRA organização ("organizationId" IS DISTINCT FROM $2); só devolve id e tabela. |
 | `src/services/ai/silence-safety-net.ts` | `listCandidates` | cru | `conversations`, `distribution_pending`, `messages` | filtra por organizationId e assignedToId do agente (par vindo do próprio agente); compara colunas entre tabelas, o que o ORM não faz. |
+| `src/services/automation-drafts.ts` | `run` | involucro | `automations` | invólucro, sem dado pessoal |
 | `src/services/coverage/shadow/shadow-sql.ts` | `bumpEndedEpisodeSeen` | cru | `?` | UPDATE só da tabela de episódios, por conversa+âncora do próprio lote da org do laço. |
 | `src/services/coverage/shadow/shadow-sql.ts` | `countEpisodesTodayByConversation` | cru | `?` | conta episódios por conversa do lote já filtrado por org; só leitura da tabela de episódios. |
 | `src/services/coverage/shadow/shadow-sql.ts` | `countEpisodesTodayForOrg` | cru | `?` | conta episódios da org do laço ($1 = organizationId); só leitura da tabela de episódios. |
@@ -103,6 +104,10 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/coverage/shadow/shadow-sql.ts` | `loadPendingInbound` | cru | `messages` | mensagens do cliente das conversas já escolhidas (org do laço); texto só em memória, nunca gravado nem logado. |
 | `src/services/coverage/shadow/shadow-sql.ts` | `updateOpenEpisode` | cru | `?` | UPDATE só da tabela de episódios, por id do próprio episódio já lido da org do laço. |
 | `src/services/deals.ts` | `loadLastNoteAtByDeal` | involucro | `notes` | só MAX(createdAt) de notes por deal/contato, org como filtro em cada ramo; não lê o conteúdo. |
+| `src/services/deals.ts` | `markDealsTerminalBatch` | involucro | `deals` | filtro `organizationId` no WHERE e ids lidos pelo client com escopo de org; a posição muda por linha e o Prisma faria um UPDATE por negócio. |
+| `src/services/deals.ts` | `terminalEffectNeeds` | cru | — | controle de transação, sem tabela nem parâmetro. |
+| `src/services/deals.ts` | `terminalEffectNeeds` | cru | — | controle de transação, sem tabela nem parâmetro. |
+| `src/services/deals.ts` | `terminalEffectNeeds` | cru | — | controle de transação, sem tabela nem parâmetro. |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | SET TRANSACTION READ ONLY, sem dado de cliente |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | catálogo (to_regclass), nome de tabela constante do registro |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | só count(*) por id do titular, sem devolver linha; uso real só com autorização do dono (E0.5c) |
@@ -177,6 +182,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/ai/silence-safety-net.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/ai/stuck-inbound-distribution.ts` | 1 | 1 | 0 | 0 | sim |
 | `src/services/analytics.ts` | 14 | 13 | 1 | 0 |  |
+| `src/services/automation-drafts.ts` | 1 | 1 | 0 | 0 |  |
 | `src/services/automation-executor.ts` | 3 | 1 | 1 | 1 |  |
 | `src/services/contact-source-options.ts` | 2 | 2 | 0 | 0 |  |
 | `src/services/contacts.ts` | 6 | 5 | 1 | 0 |  |
@@ -189,7 +195,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/db-retention.ts` | 3 | 0 | 2 | 1 |  |
 | `src/services/deal-duplicates.ts` | 6 | 2 | 1 | 3 |  |
 | `src/services/deal-product-price-sync.ts` | 1 | 0 | 1 | 0 |  |
-| `src/services/deals.ts` | 13 | 11 | 1 | 1 |  |
+| `src/services/deals.ts` | 17 | 12 | 1 | 4 |  |
 | `src/services/demands.ts` | 4 | 0 | 1 | 3 |  |
 | `src/services/distribution/leads/engine.ts` | 4 | 3 | 0 | 1 |  |
 | `src/services/email-schema-ensure.ts` | 4 | 0 | 0 | 4 |  |

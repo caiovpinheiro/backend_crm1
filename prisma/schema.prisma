@@ -73,6 +73,8 @@ model Organization {
   scheduledMessages        ScheduledMessage[]
   bulkOperations           BulkOperation[]
   automations              Automation[]
+  automationVersions       AutomationVersion[]
+  automationDrafts         AutomationDraft[]
   automationSteps          AutomationStep[]
   automationLogs           AutomationLog[]
   automationContexts       AutomationContext[]
@@ -3662,6 +3664,8 @@ model Automation {
   activityScheduleClaims AutomationActivityScheduleClaim[]
   roundRobinStates AutomationRoundRobinState[]
   campaigns      Campaign[]
+  versions       AutomationVersion[]
+  draft          AutomationDraft?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -3671,6 +3675,55 @@ model Automation {
   @@index([organizationId, active])
   @@index([organizationId, active, triggerType])
   @@map("automations")
+}
+
+/// Cópia do conteúdo da automação a cada salvamento (a maior `versionNumber` é
+/// o que está no ar). O motor NÃO lê daqui: continua em Automation/AutomationStep.
+/// `active` fica de fora: ligar e desligar não cria versão.
+model AutomationVersion {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  automationId   String
+  automation     Automation   @relation(fields: [automationId], references: [id], onDelete: Cascade)
+  versionNumber  Int
+  name           String
+  stepCount      Int
+  /// { name, description, triggerType, triggerConfig, allowManualRun, keepRunningOnAgentReply, steps: [{ id, type, config }] }
+  config         Json
+  /// Usuário da sessão ou dono do token. Null = sistema ou versão inicial.
+  createdById    String?
+  /// HUMAN | INTEGRATION | SYSTEM…; null na versão inicial (autor desconhecido).
+  actorType      String?
+  actorLabel     String?
+  source         String       @default("app")
+  createdAt      DateTime     @default(now())
+
+  @@unique([automationId, versionNumber])
+  @@index([organizationId])
+  @@map("automation_versions")
+}
+
+/// Rascunho da automação, um por automação. Não afeta o que está no ar até ser
+/// publicado. Publicar e descartar esvaziam `config` e mantêm a linha: `revision`
+/// nunca volta atrás, então quem ficou com a tela velha sempre é barrado.
+model AutomationDraft {
+  automationId      String       @id
+  automation        Automation   @relation(fields: [automationId], references: [id], onDelete: Cascade)
+  organizationId    String
+  organization      Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  /// Mesmo formato de `AutomationVersion.config`. Null = sem rascunho aberto.
+  config            Json?
+  revision          Int          @default(1)
+  /// O que estava no ar quando o rascunho foi aberto.
+  baseVersionNumber Int?
+  baseHash          String
+  updatedById       String?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  @@index([organizationId])
+  @@map("automation_drafts")
 }
 
 /// Claim durável do trigger temporal da sessão Meta. A chave única usa a

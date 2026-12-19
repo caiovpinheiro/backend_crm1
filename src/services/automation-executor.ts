@@ -141,6 +141,7 @@ import {
   getActiveContext,
   releaseOtherAutomationContexts,
   interpolateVariables,
+  markArmedAt,
   markPausedTtl,
   pausedStepTimeoutMs,
   shouldPersistDelay,
@@ -159,9 +160,16 @@ import {
   PROACTIVE_HOLD_SINCE_VAR,
   parseHoldSince,
   GUARD_CAP_HOLD_VAR,
+  WAIT_CONVERSATION_VAR,
   GUARD_CAP_TRIES_VAR,
   GUARD_CAP_MAX_TRIES,
 } from "@/services/automation-context";
+import {
+  AUTOMATION_VERSION_VAR,
+  automationForRun,
+  runsArePinned,
+  versionForNewRun,
+} from "@/services/automation-pinned-run";
 import {
   checkProactiveSend,
   currentProactiveSendScope,
@@ -573,6 +581,16 @@ async function resolveAutomationSendConv(
   return null;
 }
 
+/** Conversa de destino do passo; guarda onde o fluxo falou por último (`WAIT_CONVERSATION_VAR`). */
+async function resolveStepSendConv(
+  rt: RuntimeContext,
+  channelId: string | null | undefined,
+): Promise<{ id: string } | null> {
+  const conv = await resolveAutomationSendConv(rt.contactId, sendConvOptsFromRt(rt, channelId));
+  if (conv) rt.sentConversationId = conv.id;
+  return conv;
+}
+
 /** O wait seguinte grava `variables.conversationId` a partir do runtime. */
 function bindRuntimeToSendConversation(
   rt: RuntimeContext,
@@ -821,6 +839,9 @@ async function finishConversationsForContact(
       ...(autoTab ? { tabulationId: autoTab.tabulationId } : {}),
       clearAssignedTo,
       clearDepartment,
+      // O hook de espera encerra as esperas do contato; esta automação fica de fora.
+      closedBy: "automation",
+      closingAutomationId: rt.automationId,
     });
 
     if (autoTab) {
@@ -893,9 +914,12 @@ async function finishConversationsForContact(
   }
 
   if (convs.length > 0) {
+    // Só `consume`/`release`: com `end` quem encerra a espera é o hook de
+    // `updateConversationStatusInDb` (o menu fica para o clique).
     await releaseOtherAutomationContexts({
       contactId: rt.contactId,
       exceptAutomationId: rt.automationId,
+      skipEndPolicy: true,
     }).catch(() => {});
   }
 }
@@ -1133,6 +1157,8 @@ type ChannelBindSource = {
   data?: Record<string, unknown>;
   conversation?: { id?: string; channelId?: string | null } | null;
   activeChannelId?: string | null;
+  sentConversationId?: string | null;
+  automationVersion?: number | null;
 };
 
 function resolveBoundChannelId(rt: ChannelBindSource): string | null {
@@ -1173,15 +1199,28 @@ async function persistPausedContext(
   // 1º atendimento da IA. `pausedStepTimeoutMs` arma o TTL de segurança e o
   // marcador diz ao `processTimeout` para apenas encerrar, sem seguir ramo.
   const effectiveTimeoutMs = pausedStepTimeoutMs(timeoutMs);
-  const vars = markPausedTtl(
-    {
-      ...existingVars,
-      ...channelBindVars(rt),
-      ...(extra ?? {}),
-    },
-    stepId,
-    timeoutMs,
+  // `__armedAt` separa a espera armada ANTES do encerramento da conversa
+  // (termina com ela) da armada DEPOIS (legítima): `staleConversationPolicy: end`.
+  const vars = markArmedAt(
+    markPausedTtl(
+      {
+        ...existingVars,
+        ...channelBindVars(rt),
+        ...(extra ?? {}),
+      },
+      stepId,
+      timeoutMs,
+    ),
   );
+  // O último envio foi para outro ticket (número da última mensagem do
+  // cliente): a resposta entra lá, e é com ele que a espera termina.
+  if (rt.sentConversationId) {
+    if (rt.sentConversationId === vars.conversationId) delete vars[WAIT_CONVERSATION_VAR];
+    else vars[WAIT_CONVERSATION_VAR] = rt.sentConversationId;
+  }
+  // Seguiu os passos no ar: perde a marca, para não voltar à versão antiga depois.
+  if (rt.automationVersion) vars[AUTOMATION_VERSION_VAR] = rt.automationVersion;
+  else if (rt.automationVersion === null) delete vars[AUTOMATION_VERSION_VAR];
   if (existingCtx) {
     await advanceContext(existingCtx.id, stepId, vars, effectiveTimeoutMs);
   } else {
@@ -2120,6 +2159,10 @@ type RuntimeContext = {
    * (ou canal não identificado).
    */
   activeChannelId?: string | null;
+  /** Versão em que a execução começou (`automations.pinRunsToVersion`). Nula = passos no ar. */
+  automationVersion?: number | null;
+  /** Conversa do último envio desta execução (ver `resolveStepSendConv`). */
+  sentConversationId?: string | null;
   /**
    * Número (Channel CONNECTED) da última mensagem do cliente, em qualquer
    * ticket de WhatsApp do contato — onde a janela de 24h está aberta.
@@ -4031,10 +4074,7 @@ export async function executeStep(
       const resolvedChannelId = await resolveSessionOutboundChannelId(cfg, rt);
       let conversationId: string | undefined;
       if (rt.contactId) {
-        const conv = await resolveAutomationSendConv(
-          rt.contactId,
-          sendConvOptsFromRt(rt, resolvedChannelId),
-        );
+        const conv = await resolveStepSendConv(rt, resolvedChannelId);
         conversationId = conv?.id;
         if (!conv) log.warn(`Nenhuma conversa WhatsApp encontrada para o contato ${rt.contactId}`);
       }
@@ -4304,10 +4344,7 @@ export async function executeStep(
       const tplChannelId = await resolveSessionOutboundChannelId(cfg, rt);
       let tplConversationId: string | undefined;
       if (rt.contactId) {
-        const conv = await resolveAutomationSendConv(
-          rt.contactId,
-          sendConvOptsFromRt(rt, tplChannelId),
-        );
+        const conv = await resolveStepSendConv(rt, tplChannelId);
         tplConversationId = conv?.id;
         if (tplConversationId) {
           bindRuntimeToSendConversation(rt, tplConversationId);
@@ -4593,10 +4630,7 @@ export async function executeStep(
       const mediaChannelId = await resolveSessionOutboundChannelId(cfg, rt);
       let mediaConversationId: string | undefined;
       if (rt.contactId) {
-        const conv = await resolveAutomationSendConv(
-          rt.contactId,
-          sendConvOptsFromRt(rt, mediaChannelId),
-        );
+        const conv = await resolveStepSendConv(rt, mediaChannelId);
         mediaConversationId = conv?.id;
       }
       const mediaMetaClient = await resolveAutomationMetaClient({
@@ -4782,10 +4816,7 @@ export async function executeStep(
       const interactiveChannelId = await resolveSessionOutboundChannelId(cfg, rt);
       let conversationId: string | undefined;
       if (rt.contactId) {
-        const conv = await resolveAutomationSendConv(
-          rt.contactId,
-          sendConvOptsFromRt(rt, interactiveChannelId),
-        );
+        const conv = await resolveStepSendConv(rt, interactiveChannelId);
         conversationId = conv?.id;
       }
       const interactiveMetaClient = await resolveAutomationMetaClient({
@@ -4961,10 +4992,7 @@ export async function executeStep(
       const listChannelId = await resolveSessionOutboundChannelId(cfg, rt);
       let conversationId: string | undefined;
       if (rt.contactId) {
-        const conv = await resolveAutomationSendConv(
-          rt.contactId,
-          sendConvOptsFromRt(rt, listChannelId),
-        );
+        const conv = await resolveStepSendConv(rt, listChannelId);
         conversationId = conv?.id;
       }
       const listMetaClient = await resolveAutomationMetaClient({
@@ -5096,10 +5124,7 @@ export async function executeStep(
       const flowChannelId = await resolveSessionOutboundChannelId(cfg, rt);
       let conversationId: string | undefined;
       if (rt.contactId) {
-        const conv = await resolveAutomationSendConv(
-          rt.contactId,
-          sendConvOptsFromRt(rt, flowChannelId),
-        );
+        const conv = await resolveStepSendConv(rt, flowChannelId);
         conversationId = conv?.id;
       }
       const flowMetaClient = await resolveAutomationMetaClient({
@@ -5733,10 +5758,7 @@ export async function executeStep(
         const interpolated = await interpolateMessageVariables(content, rt, vars);
 
         const questionChannelId = await resolveSessionOutboundChannelId(cfg, rt);
-        const conv = await resolveAutomationSendConv(
-          rt.contactId,
-          sendConvOptsFromRt(rt, questionChannelId),
-        );
+        const conv = await resolveStepSendConv(rt, questionChannelId);
         const questionMetaClient = await resolveAutomationMetaClient({
           automationId: rt.automationId,
           conversationId: conv?.id,
@@ -6598,6 +6620,21 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
     return;
   }
 
+  // Nova tentativa do job segue a versão em que a execução começou. Execução
+  // nova fica na versão no ar, mesmo com outra ainda parada na antiga (o
+  // disparo manual reaproveita o contexto dela).
+  rt.automationVersion = null;
+  if (rt.contactId && (await runsArePinned())) {
+    const alive = (payload.attemptsMade ?? 0) > 0 ? await getActiveContext(automationId, rt.contactId) : null;
+    if (alive) {
+      const run = await automationForRun(automation, { currentStepId: alive.currentStepId, variables: alive.variables });
+      automation = run.automation;
+      rt.automationVersion = run.version;
+    } else {
+      rt.automationVersion = await versionForNewRun(automation);
+    }
+  }
+
   // A partir daqui qualquer escrita feita por executeStep/createDealEvent/
   // logEvent eh imputada a AUTOMATION (label = nome da automacao). Antes
   // ficava como SYSTEM ou herdava o ator do disparador (webhook/UI), o
@@ -6638,6 +6675,7 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
   if (rt.contactId && current) {
     await ensureExecutionContext(automationId, rt.contactId, current.id, {
       conversationId: rt.conversation?.id ?? contextData.conversationId ?? null,
+      ...(rt.automationVersion ? { [AUTOMATION_VERSION_VAR]: rt.automationVersion } : {}),
       ...(typeof rt.data.intentionalStageClusterStageId === "string"
         ? { intentionalStageClusterStageId: rt.data.intentionalStageClusterStageId }
         : {}),
@@ -7004,11 +7042,16 @@ export async function continueFromStep(
   fromStepId: string,
   variables: Record<string, unknown>
 ): Promise<ContinueFromStepResult | void> {
-  const automation = await prisma.automation.findUnique({
+  const live = await prisma.automation.findUnique({
     where: { id: automationId },
     include: { steps: { orderBy: { position: "asc" } } },
   });
-  if (!automation || !automation.active) return;
+  if (!live || !live.active) return;
+  // Termina na versão em que a execução começou (chave da org).
+  const { automation, version: automationVersion } = await automationForRun(live, {
+    currentStepId: fromStepId,
+    variables,
+  });
 
   const humanize = readHumanizeSettings(automation.triggerConfig);
 
@@ -7075,6 +7118,7 @@ export async function continueFromStep(
   const rt: RuntimeContext = {
     automationId,
     automationName: automation.name,
+    automationVersion,
     contactId,
     dealId: deal?.id,
     event: "continue",
