@@ -586,7 +586,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     return JSON.stringify([...used.filter((u) => !long(u)), ...used.filter(long)]).slice(0, 8000);
   };
   /** Pede uma nova redação com o que já foi consultado à vista (a chamada nova não vê as consultas anteriores). */
-  const redo = (draft: string, why: string) => ask([...(draft ? [{ role: "assistant" as const, content: draft }] : []), { role: "user", content: `[sistema] ${why} Já consultado e feito neste turno: ${usedForRewrite()}. Escreva só a mensagem ao cliente.` }], { noTools: true }).catch(() => "");
+  const redo = (draft: string, why: string) => ask([{ role: "user", content: `[sistema] ${draft ? `Rascunho que NÃO foi enviado (a pessoa não leu; não se refira a ele nem peça desculpa por ele): "${draft}" ` : ""}${why} Já consultado e feito neste turno: ${usedForRewrite()}. Escreva só a mensagem ao cliente.` }], { noTools: true }).catch(() => "");
 
   let reply = "";
   try { reply = await ask([]); } catch {

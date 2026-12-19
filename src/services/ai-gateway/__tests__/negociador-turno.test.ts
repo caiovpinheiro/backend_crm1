@@ -303,10 +303,13 @@ describe("negociação progressiva no turno (oferta inicial → alternativas, um
 
   it("reescrita por valor sem fonte: consulta longa não esconde a alternativa liberada nem o pedido registrado neste turno", async () => {
     w.products[0].description = "x".repeat(9000);
-    let asked = "";
+    let asked = "", asSaid = true;
     script({ calls: [["search_products", { query: "Item a" }], ["request_next_price_option", { productId: "a" }], ["request_better_terms", { request: "fecho por R$ 700,00" }]], estrategia: "registrar_pedido", mensagem: "R$ 700,00 eu não consigo. Registrei seu pedido; consigo R$ 900,00." });
-    w.script.push(async ({ messages }) => { asked = String(messages.at(-1).content); return { text: "Esse valor eu não consigo. Registrei seu pedido; consigo R$ 900,00.", toolCalls: [], inputTokens: 1, outputTokens: 1 }; });
+    w.script.push(async ({ messages }) => { asked = String(messages.at(-1).content); asSaid = messages.some((m: any) => m.role === "assistant" && String(m.content).includes("700,00")); return { text: "Esse valor eu não consigo. Registrei seu pedido; consigo R$ 900,00.", toolCalls: [], inputTokens: 1, outputTokens: 1 }; });
     await runGatewayTurn(inbound("se fizer por R$ 700,00 eu fecho"));
+    // O rascunho barrado nunca aparece como fala do atendimento: o cliente não o leu.
+    expect(asSaid).toBe(false);
+    expect(asked).toContain("NÃO foi enviado");
     expect(asked).toContain("Já consultado e feito neste turno");
     expect(asked).toContain("Pedido registrado para a equipe");
     expect(asked).toContain("900");
