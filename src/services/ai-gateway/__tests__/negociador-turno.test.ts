@@ -1022,3 +1022,29 @@ describe("F2: resposta que saiu só em parte (cartão com imagem = 2 mensagens)"
     expect(w.sent.filter((x) => x === "Enviei o cartão.")).toHaveLength(1);
   });
 });
+
+describe("request_better_terms devolve o fato da alternativa autorizada (sem bloquear nem reescrever)", () => {
+  const run = async (cfg: any) => {
+    let res: any;
+    w.script.push(async ({ tools }) => { await tools.search_products.execute({ query: "Item a" }, {}); res = await tools.request_better_terms.execute({ request: "pediu um valor menor" }, {}); return say({ mensagem: "ok" })({ tools }); });
+    await runGatewayTurn(inbound("tem como melhorar?", { config: cfg }));
+    return res;
+  };
+  it("com alternativa autorizada ainda não apresentada: alternativaAutorizadaDisponivel true (e o pedido fica registrado)", async () => {
+    const r = await run(CFG());
+    expect(r).toMatchObject({ ok: true, alternativaAutorizadaDisponivel: true, porProduto: { a: true } });
+    expect(JSON.stringify(r)).not.toMatch(/800|900|R\$/); // o fato não revela qual nem o valor
+    expect(w.tasks.length).toBe(1);
+  });
+  it("sem alternativa autorizada: false", async () => {
+    const r = await run({ ...CFG(), productPolicy: { ...CFG().productPolicy, priceAlternatives: [] as string[] } });
+    expect(r).toMatchObject({ ok: true, alternativaAutorizadaDisponivel: false });
+  });
+  it("a instrução do motor deixa o caminho depender do fato (sem a frase rígida) e a descrição da ferramenta não manda dizer só isso", async () => {
+    script({ mensagem: "ok" });
+    await runGatewayTurn(inbound("oi"));
+    const sys = w.seen[0].system;
+    expect(sys).not.toMatch(/diga só que ficou registrado/);
+    expect(sys).toMatch(/hasMore verdadeiro existe alternativa autorizada/);
+  });
+});
