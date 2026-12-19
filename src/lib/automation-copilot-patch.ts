@@ -158,6 +158,8 @@ export function applyCopilotPatch(
         if (cfg.timeoutGotoStepId === op.stepId) cfg.timeoutGotoStepId = "";
         if (cfg.elseGotoStepId === op.stepId) cfg.elseGotoStepId = "";
         if (cfg.elseStepId === op.stepId) cfg.elseStepId = "";
+        if (cfg.encerrarStepId === op.stepId) cfg.encerrarStepId = "";
+        if (cfg.devolverStepId === op.stepId) cfg.devolverStepId = "";
         if (cfg.targetStepId === op.stepId) cfg.targetStepId = "";
         if (cfg.failureGotoStepId === op.stepId) {
           cfg.failureGotoStepId = "";
@@ -166,6 +168,11 @@ export function applyCopilotPatch(
         if (Array.isArray(cfg.buttons)) {
           cfg.buttons = (cfg.buttons as Record<string, unknown>[]).map((b) =>
             b.gotoStepId === op.stepId ? { ...b, gotoStepId: "" } : b,
+          );
+        }
+        if (Array.isArray(cfg.rows)) {
+          cfg.rows = (cfg.rows as Record<string, unknown>[]).map((r) =>
+            r.gotoStepId === op.stepId ? { ...r, gotoStepId: "" } : r,
           );
         }
         if (s.type === "condition") {
