@@ -139,8 +139,10 @@ export async function requireAuth(): Promise<AuthResult<AppSession>> {
 
   // Limite por classe de custo da rota (`api-cost-class.ts`): 429 curto só
   // na classe que estourou — nunca o usuário inteiro, nunca envio de
-  // mensagem/salvar/auth. Rota/método vêm dos headers do middleware; sem
-  // eles (handler fora do middleware) a classe é `essential`.
+  // mensagem/salvar/auth. Rota/método (e os sinais de busca e `counts=1`) vêm
+  // dos headers do middleware; sem eles (handler fora do middleware) a classe
+  // é `essential`. O mesmo cálculo roda em `authenticateApiRequest`
+  // (`api-auth.ts`), que monta os campos à mão a partir da URL.
   // Org RPM abaixo só vale pra Bearer — sessão não compete com n8n.
   const reqInfo = await readApiAccessHeaders();
   const costLimited = await enforceApiCostLimits({

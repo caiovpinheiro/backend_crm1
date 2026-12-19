@@ -3,12 +3,13 @@ import { NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
 
 import {
+  CRM_API_COUNTS_HEADER,
   CRM_API_PATH_HEADER,
   CRM_API_SEARCH_HEADER,
   CRM_HTTP_METHOD_HEADER,
   CRM_REQUEST_ID_HEADER,
 } from "@/lib/api-access-audit-constants";
-import { hasSearchParam } from "@/lib/api-cost-class";
+import { hasCountsParam, hasSearchParam } from "@/lib/api-cost-class";
 import {
   resolveBrowserApiCorsOrigin,
   writeBrowserApiCorsHeaders,
@@ -159,10 +160,13 @@ function forwardApiAuditHeaders(req: MiddlewareReq, apiPath: string): Headers {
   const h = new Headers(req.headers);
   h.set(CRM_API_PATH_HEADER, apiPath);
   h.set(CRM_HTTP_METHOD_HEADER, req.method);
-  // Classe de custo (busca = leitura pesada). Sempre reescrito: o valor que
-  // o cliente mandar não vale.
+  // Classe de custo (busca = leitura pesada; `counts=1` = leitura de
+  // relatório). Sempre reescritos: o valor que o cliente mandar não vale, e
+  // o valor da query não viaja — só o sinal "1".
   h.delete(CRM_API_SEARCH_HEADER);
   if (hasSearchParam(req.nextUrl.searchParams)) h.set(CRM_API_SEARCH_HEADER, "1");
+  h.delete(CRM_API_COUNTS_HEADER);
+  if (hasCountsParam(req.nextUrl.searchParams)) h.set(CRM_API_COUNTS_HEADER, "1");
   if (!h.has(CRM_REQUEST_ID_HEADER)) {
     h.set(CRM_REQUEST_ID_HEADER, crypto.randomUUID());
   }
