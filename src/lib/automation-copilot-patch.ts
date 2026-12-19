@@ -153,6 +153,8 @@ export function applyCopilotPatch(
         const cfg = s.config;
         if (cfg.nextStepId === op.stepId) cfg.nextStepId = "";
         if (cfg.receivedGotoStepId === op.stepId) cfg.receivedGotoStepId = "";
+        if (cfg.documentGotoStepId === op.stepId) cfg.documentGotoStepId = "";
+        if (cfg.textGotoStepId === op.stepId) cfg.textGotoStepId = "";
         if (cfg.timeoutGotoStepId === op.stepId) cfg.timeoutGotoStepId = "";
         if (cfg.elseGotoStepId === op.stepId) cfg.elseGotoStepId = "";
         if (cfg.elseStepId === op.stepId) cfg.elseStepId = "";

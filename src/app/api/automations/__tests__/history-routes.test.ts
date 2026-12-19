@@ -444,6 +444,32 @@ describe("versões", () => {
     expect(steps[0].config.nextStepId).toBe(steps[1].id);
   });
 
+  it("importação aponta as três saídas do Aguardar documento para os passos criados", async () => {
+    const res = (await IMPORT(
+      req("POST", {
+        name: "Importada",
+        triggerType: "message_received",
+        steps: [
+          {
+            id: "doc",
+            type: "wait_for_document",
+            config: { documentGotoStepId: "d", textGotoStepId: "t", timeoutGotoStepId: "o" },
+          },
+          { id: "d", type: "finish", config: {} },
+          { id: "t", type: "finish", config: {} },
+          { id: "o", type: "finish", config: {} },
+        ],
+      }),
+    )) as Response;
+    const { automationId } = await res.json();
+    const [doc, received, text, timeout] = (await version(automationId, 1)).body.config.steps;
+    expect(doc.config).toEqual({
+      documentGotoStepId: received.id,
+      textGotoStepId: text.id,
+      timeoutGotoStepId: timeout.id,
+    });
+  });
+
   it("falha ao guardar a versão não impede o salvamento nem o histórico", async () => {
     h.versionsFail = true;
     const a = await create();
