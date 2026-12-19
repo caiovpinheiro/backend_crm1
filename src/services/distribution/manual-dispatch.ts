@@ -40,7 +40,9 @@ export function leadsResultAsDistribution(r: LeadsDistributionResult): Distribut
       ? "ASSIGNED"
       : r.reason === "NO_ELIGIBLE_PARTICIPANT"
         ? "NO_ELIGIBLE_PARTICIPANT"
-        : r.reason === "SMART_DISTRIBUTION_NOT_ENABLED" || r.reason === "DISTRIBUTION_DISABLED"
+        : r.reason === "SMART_DISTRIBUTION_NOT_ENABLED" ||
+            r.reason === "DISTRIBUTION_DISABLED" ||
+            r.reason === "AI_ATTENDING_PROTECTED"
           ? r.reason
           : "NO_ELIGIBLE_PARTICIPANT";
   return {

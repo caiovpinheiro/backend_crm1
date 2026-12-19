@@ -64,6 +64,8 @@ export type AgendaKind = "scheduled" | "followup";
 
 export type AgendaOutcome =
   | "client_replied"
+  /** Só o gateway: o cliente se despediu e não escreveu de novo; passo de régua não sai. */
+  | "client_departed"
   | "human"
   | "other_agent"
   | "stage_changed"
@@ -355,6 +357,8 @@ export type AgendaSnapshot = {
   humanOutboundAfterAgent: boolean;
   /** A conversa está com outro agente de IA. */
   assignedToOtherAi?: boolean;
+  /** Só o gateway grava a marca: o cliente se despediu e não escreveu depois. Passo de régua que envia mensagem não sai. Ausente = como sempre. */
+  departed?: boolean;
   deal: { status: string | null; stageId: string | null } | null;
   dealStageIdAtCreate: string | null;
   stopOnStageChange: boolean;
@@ -379,6 +383,7 @@ export function decideAgendaSend(s: AgendaSnapshot): AgendaDecision {
   if (!conv) return { action: "cancel", outcome: "conversation_missing" };
   if (!s.agentActive || !s.configured) return { action: "cancel", outcome: "agent_off" };
   if (s.optedOut) return { action: "cancel", outcome: "opt_out" };
+  if (s.kind === "followup" && s.departed === true) return { action: "cancel", outcome: "client_departed" };
   const replied = s.kind === "followup"
     ? s.inboundSinceCreated.length > 0
     : s.inboundSinceCreated.some((t) => !isCourtesyOnly(t));

@@ -254,6 +254,7 @@ async function assignWithMode(args: HandoffArgs, userId: string): Promise<void> 
     contactId: args.contactId ?? null,
     dealId: args.dealId ?? null,
     origin: HANDOFF_ORIGIN,
+    ownershipOrigin: "ai_agent",
   });
   if (res.status === "kept_human") {
     traceStep("transferência", "Uma pessoa já assumiu a conversa → nada foi sobrescrito");
@@ -285,6 +286,8 @@ async function routeHandoff(args: HandoffArgs): Promise<void> {
       contactId: args.contactId ?? null,
       dealId: args.dealId ?? null,
       triggerSource: "AI_AGENT",
+      // Origem declarada (não inferida): a transferência pedida pelo próprio agente é autorizada.
+      ownershipOrigin: "ai_agent",
       departmentId: destination.id ?? null,
       reassign: true,
       allowOrgWideFallback: false,
@@ -336,6 +339,7 @@ async function routeHandoff(args: HandoffArgs): Promise<void> {
         contactId: args.contactId ?? null,
         dealId: args.dealId ?? null,
         triggerSource: "AI_AGENT",
+        ownershipOrigin: "ai_agent",
         reassign: true,
         allowOrgWideFallback: false,
         ...(args.ownership ? { ownershipMode: args.ownership } : {}),
@@ -353,6 +357,7 @@ async function routeHandoff(args: HandoffArgs): Promise<void> {
     contactId: args.contactId ?? null,
     dealId: args.dealId ?? null,
     triggerSource: "AI_AGENT",
+    ownershipOrigin: "ai_agent",
     reassign: true,
     allowOrgWideFallback: false,
     ...(args.ownership ? { ownershipMode: args.ownership } : {}),
@@ -450,6 +455,7 @@ async function routeLeadsDepartment(args: HandoffArgs, departmentId: string | nu
     contactId: args.contactId ?? null,
     dealId: args.dealId ?? null,
     triggerSource: "SYSTEM",
+    ownershipOrigin: "ai_agent",
     reassign: true,
     onlyUserIds,
     pendingScope: scope,

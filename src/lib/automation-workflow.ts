@@ -291,6 +291,33 @@ export function readStepReassign(cfg: unknown): boolean {
 }
 
 /**
+ * "Se um agente de IA estiver atendendo a conversa" nos passos que entregam a
+ * conversa (`execute_distribution`, `assign_owner`, `restore_attendance`):
+ * `take` tira do agente de propósito; ausente/`keep` mantém com o agente quando
+ * a proteção da organização (`ai.ownershipProtection`) está ligada. Com a
+ * proteção desligada a opção não muda nada.
+ */
+export function readStepIfAiAttending(cfg: unknown): "keep" | "take" {
+  return asRecord(cfg).ifAiAttending === "take" ? "take" : "keep";
+}
+
+/** Passos que entregam a conversa a outro responsável (ou a tiram de quem a tem). */
+export const OWNERSHIP_HANDOFF_STEP_TYPES: ReadonlySet<string> = new Set([
+  "execute_distribution",
+  "assign_owner",
+  "restore_attendance",
+]);
+
+/**
+ * O fluxo tem algum passo cujo propósito é entregar a conversa e que NÃO foi
+ * configurado para tirá-la do agente de IA (`ifAiAttending: "take"`)? Só vale com
+ * a proteção da organização ligada e agente conduzindo; sem isso nada muda.
+ */
+export function automationHandsOffConversation(steps: ReadonlyArray<{ type: string; config?: unknown }>): boolean {
+  return steps.some((s) => OWNERSHIP_HANDOFF_STEP_TYPES.has(s.type) && readStepIfAiAttending(s.config) !== "take");
+}
+
+/**
  * Nota do log quando o passo `execute_distribution` não distribuiu. Sem
  * ela o passo cai no ramo "Se não houver atendente" com "OK" no log e o
  * motivo real (modo desligado na página Distribuição) se perde.

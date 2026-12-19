@@ -3,6 +3,7 @@
  * encaminhar um produto (modelo de mensagem de produto da organização), com
  * a imagem cadastrada. O preço segue a opção de preço escolhida na
  * configuração do agente; sem ela, a opção principal do produto. Nenhum domínio de cliente.
+ * No gateway (`resolveGatewayPrice` devolve valor) o cartão nunca mostra promoção inexistente nem linha de variável vazia.
  */
 
 import { resolveGatewayPrice } from "@/services/ai-gateway/price";
@@ -124,7 +125,7 @@ export async function buildV2ProductCard(args: {
 
   const base = Number(product.price) || 0;
   // Gateway: preço aplicável ao cliente (sem preço = sem cartão). Fora do gateway segue o caminho de sempre.
-  const gw = resolveGatewayPrice(product.id, product.name, base, product.courseConfig?.pricingOptions, args.priceChannel);
+  const gw = resolveGatewayPrice(product.id, product.name, base, product.courseConfig?.pricingOptions, args.priceChannel, true, undefined, "card");
   if (gw === null) return null;
   const { unitPrice, discount } = gw ?? pickPolicyPrice(base, product.courseConfig?.pricingOptions, args.priceChannel);
 
@@ -132,7 +133,9 @@ export async function buildV2ProductCard(args: {
   let text: string | null = null;
   try {
     const { renderProductMessageForProduct } = await import("@/services/product-messages");
-    text = (await renderProductMessageForProduct({ productId: product.id, unitPrice, discount })).text;
+    // Gateway: nunca promoção inexistente ("de X por X") nem linha de variável vazia; o preço único sai uma vez, no lugar da linha omitida.
+    const gatewayRender = gw !== undefined ? { gateway: { priceLine: moneyFormat(await orgMoney(args.organizationId)).format(policyFinalPrice(unitPrice, discount)) } } : {};
+    text = (await renderProductMessageForProduct({ productId: product.id, unitPrice, discount, ...gatewayRender })).text;
   } catch {
     text = null;
   }

@@ -398,7 +398,7 @@ export async function requeueProcessingTurn(args: {
  * sweeper chama: o caminho normal (fast path) nunca tem turno antigo.
  */
 export async function expireTurn(
-  turn: { id: string; conversationId: string; lastMessageAt: Date },
+  turn: { id: string; conversationId: string; lastMessageAt: Date; organizationId?: string },
   fromStatuses: readonly RequeueableStatus[],
 ): Promise<boolean> {
   const ageMin = Math.round((Date.now() - turn.lastMessageAt.getTime()) / 60_000);
@@ -415,6 +415,9 @@ export async function expireTurn(
   });
   if (res.count === 1) {
     logTurn("expired", { turnId: turn.id, conversationId: turn.conversationId, ageMin });
+    if (turn.organizationId && fromStatuses.includes("PROCESSING")) {
+      await reviveAbsorbedTurns({ id: turn.id, organizationId: turn.organizationId, conversationId: turn.conversationId });
+    }
   }
   return res.count === 1;
 }
@@ -1179,7 +1182,7 @@ export async function failOrRetryTurn(
 
   const attempts = turn.attempts + 1;
   if (attempts >= turnMaxAttempts()) {
-    await prismaBase.conversationTurn.updateMany({
+    const failedRes = await prismaBase.conversationTurn.updateMany({
       where: { id: turnId, organizationId, status: "PROCESSING" },
       data: {
         status: "FAILED",
@@ -1190,6 +1193,8 @@ export async function failOrRetryTurn(
       },
     });
     logTurn("failed", { turnId, attempts, error });
+    // Mensagens que este turno absorveu não ficam sem resposta (só existem se o gateway absorveu).
+    if (failedRes.count === 1) await reviveAbsorbedTurns({ id: turnId, organizationId, conversationId: turn.conversationId });
     return "FAILED";
   }
 
@@ -1293,4 +1298,209 @@ export async function findOpenTurn(conversationId: string) {
     },
     orderBy: { createdAt: "desc" },
   });
+}
+
+// ── Absorção de turno mais novo (só o gateway chama) ────────────
+//
+// Mensagem que chega com um turno em voo abre um turno novo que espera o
+// anterior terminar (`claimTurn`). Quem está em voo pode, antes de enviar,
+// ABSORVER esse turno: ele vira INVALIDATED (estado existente, nunca roda) e
+// as mensagens dele passam a pertencer ao turno em voo. Nada abaixo é chamado
+// pelo fluxo existente do Turn Manager.
+
+/** Marca gravada em `lastError` do turno absorvido: "absorbed_into:<id>;". */
+export const TURN_ABSORBED_MARK = "absorbed_into:";
+
+export type NewerTurnPeek = {
+  /** Há turno mais novo da mesma conversa esperando (acumulando ou READY). */
+  waiting: boolean;
+  waitingTurnIds: string[];
+  /** Este turno já absorveu outro (neste ou em tentativa anterior). */
+  alreadyAbsorbed: boolean;
+};
+
+export type AbsorbResult =
+  | { absorbed: true; absorbedTurnIds: string[]; messageIds: string[]; text: string }
+  | { absorbed: false; reason: "none_waiting" | "already_absorbed" | "not_owner" | "lost_race" };
+
+class AbsorbAbort extends Error {
+  constructor(readonly reason: "none_waiting" | "already_absorbed" | "not_owner" | "lost_race") {
+    super(reason);
+  }
+}
+
+function absorbedMarkFor(turnId: string): string {
+  return `${TURN_ABSORBED_MARK}${turnId};`;
+}
+
+/** Consulta sem efeito: há turno mais novo esperando para a conversa deste turno? */
+export async function peekNewerWaitingTurn(args: {
+  turnId: string;
+  organizationId: string;
+}): Promise<NewerTurnPeek> {
+  const own = await prismaBase.conversationTurn.findUnique({ where: { id: args.turnId } });
+  if (!own || own.organizationId !== args.organizationId) {
+    return { waiting: false, waitingTurnIds: [], alreadyAbsorbed: false };
+  }
+  const [waiting, prior] = await Promise.all([
+    prismaBase.conversationTurn.findMany({
+      where: {
+        organizationId: args.organizationId,
+        conversationId: own.conversationId,
+        status: { in: [...TURN_ACCUMULATING_STATUSES] },
+        createdAt: { gte: own.createdAt },
+      },
+      orderBy: { createdAt: "asc" },
+    }),
+    prismaBase.conversationTurn.findFirst({
+      where: {
+        organizationId: args.organizationId,
+        conversationId: own.conversationId,
+        status: "INVALIDATED",
+        lastError: { startsWith: absorbedMarkFor(args.turnId) },
+      },
+    }),
+  ]);
+  const ids = waiting.filter((t) => t.id !== args.turnId).map((t) => t.id);
+  return { waiting: ids.length > 0, waitingTurnIds: ids, alreadyAbsorbed: !!prior };
+}
+
+/**
+ * Absorve, numa transação, os turnos mais novos que esperam na conversa.
+ * Garantias:
+ *  - atômico: ou o turno esperando vira INVALIDATED E as mensagens entram no
+ *    turno em voo, ou nada muda (rollback);
+ *  - no máximo uma absorção por turno, inclusive entre tentativas (a marca
+ *    fica no turno absorvido, que não some);
+ *  - só o dono do claim absorve (`claimedAt`), e uma mensagem que chega no meio
+ *    cai em turno novo (o append é guardado por status), nunca se perde.
+ */
+export async function absorbNewerTurn(args: {
+  turnId: string;
+  organizationId: string;
+  /** Momento do claim recebido pelo engine; quem perdeu a posse não absorve. */
+  claimedAt?: Date | null;
+}): Promise<AbsorbResult> {
+  try {
+    return await prismaBase.$transaction(async (tx) => {
+      const own = await tx.conversationTurn.findUnique({ where: { id: args.turnId } });
+      if (
+        !own ||
+        own.organizationId !== args.organizationId ||
+        own.status !== "PROCESSING" ||
+        (args.claimedAt != null &&
+          (own.claimedAt == null || own.claimedAt.getTime() !== new Date(args.claimedAt).getTime()))
+      ) {
+        throw new AbsorbAbort("not_owner");
+      }
+      const prior = await tx.conversationTurn.findFirst({
+        where: {
+          organizationId: args.organizationId,
+          conversationId: own.conversationId,
+          status: "INVALIDATED",
+          lastError: { startsWith: absorbedMarkFor(args.turnId) },
+        },
+      });
+      if (prior) throw new AbsorbAbort("already_absorbed");
+
+      const waiting = (
+        await tx.conversationTurn.findMany({
+          where: {
+            organizationId: args.organizationId,
+            conversationId: own.conversationId,
+            status: { in: [...TURN_ACCUMULATING_STATUSES] },
+            createdAt: { gte: own.createdAt },
+          },
+          orderBy: { createdAt: "asc" },
+        })
+      ).filter((t) => t.id !== args.turnId);
+      if (waiting.length === 0) throw new AbsorbAbort("none_waiting");
+
+      const ownIds = readMessageIds(own.messageIds);
+      const merged = [...ownIds];
+      const absorbedTurnIds: string[] = [];
+      for (const w of waiting) {
+        // Vira INVALIDATED primeiro: segura a linha e faz o append concorrente
+        // (guardado por status) falhar e abrir turno novo.
+        const flipped = await tx.conversationTurn.updateMany({
+          where: { id: w.id, status: { in: [...TURN_ACCUMULATING_STATUSES] } },
+          data: {
+            status: "INVALIDATED",
+            completedAt: new Date(),
+            openKey: null,
+            lastError: absorbedMarkFor(args.turnId),
+          },
+        });
+        if (flipped.count !== 1) throw new AbsorbAbort("lost_race");
+        absorbedTurnIds.push(w.id);
+        // Lê depois do flip: o conjunto de mensagens do turno absorvido já não muda.
+        const fresh = await tx.conversationTurn.findUnique({ where: { id: w.id } });
+        for (const id of readMessageIds(fresh?.messageIds ?? w.messageIds)) {
+          if (!merged.includes(id)) merged.push(id);
+        }
+      }
+      const added = merged.filter((id) => !ownIds.includes(id));
+      const text = await buildAggregatedText(args.organizationId, added);
+      const joinedText = [own.aggregatedText ?? "", text].filter((s) => s.trim()).join("\n");
+
+      // Compare-and-set sobre as mensagens do turno em voo: duas absorções
+      // concorrentes não passam as duas.
+      const updated = await tx.conversationTurn.updateMany({
+        where: {
+          id: args.turnId,
+          status: "PROCESSING",
+          messageIds: { equals: own.messageIds as Prisma.InputJsonValue },
+        },
+        data: {
+          messageIds: merged as unknown as Prisma.InputJsonValue,
+          aggregatedText: joinedText,
+        },
+      });
+      if (updated.count !== 1) throw new AbsorbAbort("lost_race");
+
+      logTurn("absorbed", {
+        turnId: args.turnId,
+        conversationId: own.conversationId,
+        absorbedTurnIds,
+        addedMessages: added.length,
+      });
+      return { absorbed: true as const, absorbedTurnIds, messageIds: added, text };
+    });
+  } catch (err) {
+    if (err instanceof AbsorbAbort) return { absorbed: false, reason: err.reason };
+    throw err;
+  }
+}
+
+/**
+ * Turno que absorveu mensagens e falhou de vez (FAILED, ou descartado por idade): os turnos que ele absorveu voltam
+ * a READY, com o próprio texto, e rodam normalmente. Sem isso as mensagens absorvidas ficavam sem resposta (o turno
+ * novo só existia como INVALIDATED). Melhor esforço; sem turno absorvido não faz nada. Idempotente: guardado por status.
+ */
+export async function reviveAbsorbedTurns(turn: { id: string; organizationId: string; conversationId: string }): Promise<number> {
+  try {
+    const mark = absorbedMarkFor(turn.id);
+    const rows = (
+      await prismaBase.conversationTurn.findMany({
+        where: { organizationId: turn.organizationId, conversationId: turn.conversationId, status: "INVALIDATED", lastError: { startsWith: mark } },
+      })
+    ).filter((r) => typeof r.lastError === "string" && r.lastError.startsWith(mark));
+    let revived = 0;
+    for (const r of rows) {
+      if (isTurnExpired(r)) continue;
+      const aggregatedText = await buildAggregatedText(r.organizationId, readMessageIds(r.messageIds));
+      const res = await prismaBase.conversationTurn.updateMany({
+        where: { id: r.id, status: "INVALIDATED", lastError: r.lastError },
+        // `attempts >= 1`: o turno revivido é uma nova tentativa para o motor, e a regra existente (`arrivedBeforeLastReply`, "já respondido
+        // numa tentativa anterior") barra a resposta em dobro quando o turno que absorveu já falou antes de cair.
+        data: { status: "READY", readyAt: new Date(), completedAt: null, openKey: null, lastError: null, aggregatedText, claimedAt: null, claimedBy: null, attempts: Math.max(r.attempts ?? 0, 1) },
+      });
+      revived += res.count;
+    }
+    if (revived > 0) logTurn("absorbed_revived", { turnId: turn.id, conversationId: turn.conversationId, revived });
+    return revived;
+  } catch (err) {
+    log.error({ turnId: turn.id, err: err instanceof Error ? err.message : String(err) }, "[ai-turn] reviver turnos absorvidos falhou");
+    return 0;
+  }
 }

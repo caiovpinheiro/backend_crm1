@@ -183,6 +183,7 @@ export async function executeGenericDepartmentHandoff(
     contactId,
     conversationId: args.conversationId,
     triggerSource: "AI_AGENT",
+    ownershipOrigin: "ai_agent",
     departmentId: dept?.id ?? null,
     reassign: true,
   });

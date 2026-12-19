@@ -15,7 +15,7 @@ import { notifyTextProblems } from "@/services/coverage/config";
 import { NOTICE_DEFAULT_HOURS, noticeInstant, noticeWindow } from "./notices";
 import { prisma } from "@/lib/prisma";
 import { getOrgSettingBool } from "@/lib/org-settings";
-import { normalizeV2Config, TRANSFER_FALLBACK_NONE } from "@/lib/ai-v2/config";
+import { normalizeV2Config, TRANSFER_FALLBACK_NONE, unreadablePriceLimits } from "@/lib/ai-v2/config";
 import type { V2AgentConfig, V2Destination, V2Theme } from "@/lib/ai-v2/types";
 import { automationTalksToClient } from "@/lib/automation-workflow";
 import { sameWordStem } from "./themes";
@@ -46,6 +46,8 @@ export type ValidationAgent = {
   config: V2AgentConfig;
   /** Versão publicada quando `config` é o rascunho: é ela que atende até publicar. */
   publishedConfig?: V2AgentConfig;
+  /** Configuração como gravada (antes do schema): só ela mostra um limite de desconto ilegível, que o schema troca por 0. Opcional (testes antigos não passam). */
+  rawConfig?: unknown;
 };
 
 export type ValidationAutomation = {
@@ -627,6 +629,13 @@ export function validateNoDestination(c: V2AgentConfig, add: (f: Omit<Validation
   }
 }
 
+/** Limite de desconto gravado de forma ilegível: o agente não apresenta desconto novo até corrigir (aviso, não bloqueio). Só olha a configuração crua. */
+export function validatePriceLimit(rawConfig: unknown, add: (f: Omit<ValidationFinding, "agentId">) => void): void {
+  for (const path of unreadablePriceLimits(rawConfig)) {
+    add({ code: "limite_desconto_ilegivel", severity: "avisa", path, message: "O limite de desconto está gravado de forma ilegível. Até você corrigir, o agente não apresenta nenhuma condição com desconto (nem a oferta inicial, se ela tiver desconto) e avisa a equipe. Informe um número de 0 a 100, ou deixe vazio para não limitar." });
+  }
+}
+
 /** Previsão de espera na transferência (só quando ligada): números, rótulos, modelos e encerramento. */
 export function validateWaitEstimate(c: V2AgentConfig, data: Pick<ConfigValidationData, "tabulations">, add: (f: Omit<ValidationFinding, "agentId">) => void): void {
   const w = c.handoff?.waitEstimate;
@@ -1015,6 +1024,7 @@ export function validateAgentConfig(agentId: string, data: ConfigValidationData)
   validateDepartmentHandoff(agent.config, add);
   validateNoDestination(agent.config, add);
   validateWaitEstimate(agent.config, data, add);
+  validatePriceLimit(agent.rawConfig, add);
   validateDestinationOwnership(agent.config, add);
   validateAgenda(agent.config, add);
   validateVocabulary(agent.config, add);
@@ -1065,7 +1075,7 @@ export async function loadConfigValidationData(organizationId: string, draftAgen
     if (!raw) continue;
     try {
       const publishedConfig = r.id === draftAgentId && r.draftConfig && r.simpleConfig ? normalizeV2Config(r.simpleConfig) : undefined;
-      agents.push({ id: r.id, name: r.user?.name ?? r.id, active: r.active, engine: r.engine, createdAt: new Date(r.createdAt), config: normalizeV2Config(raw), ...(publishedConfig ? { publishedConfig } : {}) });
+      agents.push({ id: r.id, name: r.user?.name ?? r.id, active: r.active, engine: r.engine, createdAt: new Date(r.createdAt), config: normalizeV2Config(raw), rawConfig: raw, ...(publishedConfig ? { publishedConfig } : {}) });
     } catch (err) {
       log.warn({ agentId: r.id, err: err instanceof Error ? err.message : err }, "[config-validators] config inválida ignorada");
     }

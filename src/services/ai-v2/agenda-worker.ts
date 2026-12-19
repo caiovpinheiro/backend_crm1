@@ -20,6 +20,7 @@ import { buildVariableMap, defaultFormatter, renderMessage } from "@/lib/ai-v2/m
 import type { V2AgentConfig, V2FollowUpSequence } from "@/lib/ai-v2/types";
 import { getLogger } from "@/lib/logger";
 import { prismaBase } from "@/lib/prisma-base";
+import { exitMarkActive, exitMarkActiveSql, readGatewayState } from "@/services/ai-gateway/conv-state";
 import { contactStopState } from "@/services/ai-gateway/switch";
 import {
   AGENDA_SENDING_LEASE_MS,
@@ -358,6 +359,7 @@ async function listPlanCandidates(now: Date, agents: PlanAgent[], conversationId
         AND c."updatedAt" > $1::timestamptz - make_interval(days => ${PLAN_LOOKBACK_DAYS})
         AND (c."assignedToId" IS NULL OR c."assignedToId" = last_out."aiAgentUserId" OR assignee."type" IS DISTINCT FROM 'AI')
         AND (c."lastInboundAt" IS NULL OR c."lastInboundAt" <= last_out."createdAt")
+        AND NOT ${exitMarkActiveSql("s", "c")}
         AND (c."status" <> 'RESOLVED'
           OR (s."stage" = 'closed' AND s."closeReason" = ANY($2::text[])))
         AND NOT EXISTS (
@@ -508,10 +510,13 @@ async function loadSnapshotData(row: AgendaRow, optOutDays: number) {
     row.conversationId,
     row.organizationId,
   );
-  const [state] = await db.$queryRawUnsafe<Array<{ owner: string | null; stage: string | null; closeReason: string | null }>>(
-    `SELECT "owner", "stage", "closeReason" FROM "ai_simple_conversation_states" WHERE "conversationId" = $1`,
+  const [stateRow] = await db.$queryRawUnsafe<Array<{ owner: string | null; stage: string | null; closeReason: string | null; gw_exit?: unknown }>>(
+    `SELECT "owner", "stage", "closeReason", "collectedVariables"->'gateway'->'exit' AS gw_exit FROM "ai_simple_conversation_states" WHERE "conversationId" = $1`,
     row.conversationId,
   );
+  const state = stateRow ? { owner: stateRow.owner, stage: stateRow.stage, closeReason: stateRow.closeReason } : undefined;
+  // Marca de despedida (só o gateway a grava): vale enquanto o cliente não escreveu depois.
+  const departed = exitMarkActive(readGatewayState({ gateway: { exit: stateRow?.gw_exit } }).exit, conv?.last_inbound_at ?? null);
   // Mensagens do cliente em qualquer ticket do contato: depois da linha (voltou
   // a falar) e nos últimos dias (pediu para parar).
   const since = new Date(Math.min(new Date(row.createdAt).getTime(), Date.now() - optOutDays * DAY_MS));
@@ -564,7 +569,7 @@ async function loadSnapshotData(row: AgendaRow, optOutDays: number) {
     row.agentId,
     row.organizationId,
   );
-  return { conv: conv ?? null, state: state ?? null, inbound, humanCount: human?.n ?? 0, automationLast24h: automation?.n ?? 0, deal: deal ?? null, sentLast24h: sent?.n ?? 0, agent: agent ?? null };
+  return { conv: conv ?? null, state: state ?? null, departed, inbound, humanCount: human?.n ?? 0, automationLast24h: automation?.n ?? 0, deal: deal ?? null, sentLast24h: sent?.n ?? 0, agent: agent ?? null };
 }
 
 /** Número dentro da lista de teste do agente (vazia = qualquer um). */
@@ -743,6 +748,8 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     stopOnStageChange: row.kind === "followup" ? seq?.stopOnStageChange !== false : config?.scheduling?.stopOnStageChange === true,
     phoneAllowed: config ? await agentPhoneAllowed(config, data.conv?.contact_phone ?? null) : false,
     optedOut: stopState === "stopped",
+    // O "no fim" é ação sem mensagem (fechar, mover, etiquetar, transferir): segue; só o passo que envia mensagem cai.
+    departed: data.departed && !isEnd,
     // O "no fim" não conta no teto de envios.
     sentLast24h: isEnd ? 0 : data.sentLast24h,
     automationSentLast24h: isEnd ? 0 : data.automationLast24h,
