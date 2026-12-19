@@ -760,14 +760,16 @@ async function claimQueuedConversationForTurn(conversationId: string, agentUserI
  * conversa durante o turno, nada muda; se o turno encerrou o atendimento, o
  * estado de encerramento fica como está.
  */
-export async function returnQueuedConversationAfterTurn(conversationId: string): Promise<void> {
+export async function returnQueuedConversationAfterTurn(conversationId: string, claimedBy?: string): Promise<void> {
   const db = prisma as unknown as {
-    conversation: { findUnique: (args: unknown) => Promise<{ closedAt: Date | null } | null> };
+    conversation: { findUnique: (args: unknown) => Promise<{ closedAt: Date | null; assignedToId?: string | null } | null> };
     aISimpleConversationState: { updateMany: (args: unknown) => Promise<unknown> };
   };
   try {
-    const conv = await db.conversation.findUnique({ where: { id: conversationId }, select: { closedAt: true } });
+    const conv = await db.conversation.findUnique({ where: { id: conversationId }, select: { closedAt: true, assignedToId: true } });
     if (conv?.closedAt) return;
+    // O turno entregou a conversa a outro agente ou a uma pessoa: ela já tem dono. Devolver à fila desfazia a entrega e a regra disparava de novo, sem fim.
+    if (claimedBy && conv?.assignedToId && conv.assignedToId !== claimedBy) return;
     await db.aISimpleConversationState.updateMany({
       where: { conversationId, owner: "agente", stage: { not: "closed" } },
       data: { owner: "pessoa" },
@@ -844,7 +846,8 @@ export async function processV2Turn(input: V2TurnInput): Promise<V2TurnResult> {
     } finally {
       // Respondeu com a conversa na fila: ela volta para a fila mesmo se o
       // turno falhou no meio.
-      if (peekV2Fact("answerWhileQueued")) await returnQueuedConversationAfterTurn(input.conversationId);
+      const claimed = peekV2Fact("answerWhileQueued") as { agentUserId?: string } | undefined;
+      if (claimed) await returnQueuedConversationAfterTurn(input.conversationId, claimed.agentUserId);
     }
     if (result.error && !v2TraceWasLogged()) {
       traceStep("parada", `Turno encerrado sem resposta: ${result.error}`);
@@ -1293,7 +1296,16 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
 
   // Gateway temporário: assume este turno quando ligado para o agente e o telefone; null = segue o motor atual.
   const gateway = owner === "agente" && stage !== "closed" ? await gatewayFor(orgId, resolved.agentConfigId, phone) : null;
-  if (gateway) {
+  // Regra de transferência configurada pelo administrador (por etapa, etiqueta, palavra…) vale antes do modelo: quem a executa é o caminho de regras, mais abaixo.
+  // Nova tentativa do mesmo turno não entra aqui: a etapa pode ter mudado na tentativa anterior, e a resposta ainda é do gateway.
+  const transferRule = gateway && !deferredToGateway ? evaluateV2Rules(config, {
+    userMessage: clientWordsOnly(input.userMessage), messageType: input.messageType, isFirstMessage: !stateRow || (stateRow.stage as V2Stage) === "idle",
+    contactTags: (loadedContext.contactRaw?.tags as string[] | undefined) ?? [],
+    dealStageName: loadedContext.selectedDealRaw?.stageName as string | undefined, dealStageId: loadedContext.selectedDealRaw?.stageId as string | undefined, dealPipelineName: loadedContext.selectedDealRaw?.pipelineName as string | undefined,
+    withinBusinessHours: isWithinV2BusinessHours(config), mediaKinds: [], surveyReceived: counters.surveyPending,
+  }, { ...context, contact: loadedContext.contactRaw ?? null, selectedDeal: loadedContext.selectedDealRaw ?? null }) : null;
+  const ruleTransfers = !!transferRule?.actions.some((x) => x.type === "handoff") && !transferRule.actions.some((x) => RULE_REPLY_ACTION_TYPES.has(x.type));
+  if (gateway && !ruleTransfers) {
     const isText = !input.messageType || ["text", "interactive"].includes(input.messageType);
     const gwArgs = {
       orgId, conversationId: input.conversationId, contactId, turnId: input.turnId, channel: input.channel, userMessage: input.userMessage,

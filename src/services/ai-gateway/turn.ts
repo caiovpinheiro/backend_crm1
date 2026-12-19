@@ -22,6 +22,7 @@ import { getV2ConversationState, upsertV2ConversationState } from "@/services/ai
 import { noteV2Fact } from "@/services/ai-v2/trace";
 import { hasTag } from "./switch";
 import { createAgentTask } from "@/services/ai-v2/agent-task";
+import { noticesForTurn, noticesPromptSection } from "@/services/ai-v2/notices";
 import { loadIndividualPrices, markPriceMissing, missingPrices, objectiveOf, revealedThisTurn, runWithGatewayPrices, strategyFromPolicy, unconfirmedPrices } from "./price";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
 import { DECISION_TOOL, decisionTool, engineInstructions, extractMessage, parseDecision, parseTextReply, type ParsedDecision } from "./decision";
@@ -424,7 +425,9 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   ]);
   // Etiqueta de parar ilegível: não se sabe se a pessoa pediu para parar. Só a nota para a equipe, com motivo próprio, e nenhuma mensagem ao cliente.
   if (stopped === "unreadable") return runGatewayFallback(a, "stop_tag_unreadable", { noMessage: true });
-  const rules = [a.config.globalRules.map((x) => `- ${x}`).join("\n"), ...a.config.themes.map((t) => `## ${t.name}\n${t.instructions}`)].join("\n\n");
+  // Avisos temporários em vigor (tela "Avisos temporários"): mesma leitura do motor atual; fora da janela não existem.
+  const notices = noticesPromptSection(noticesForTurn(a.config, { message: userMsg }));
+  const rules = [notices, a.config.globalRules.map((x) => `- ${x}`).join("\n"), ...a.config.themes.map((t) => `## ${t.name}\n${t.instructions}`)].filter(Boolean).join("\n\n");
 
   /** Produto devolvido pela consulta que traz condição fora da autorização de hoje (já apresentada antes): a equipe é avisada, uma vez por conversa e item. */
   const noticeFromResult = async (result: unknown, fallbackId?: string) => {
@@ -547,7 +550,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const systemFor = (withTools: boolean) => [
     ...engineInstructions(objectiveOf(a.config), { tools: withTools }),
     "Responda no idioma em que a pessoa escreve, do jeito de uma conversa: curto, uma pergunta por vez.",
-    "Valores, prazos e condições: só os que vieram de uma consulta deste turno (regras do negócio dizem como agir, não valem como preço). Nunca crie desconto nem aceite valor proposto pelo cliente. Pedido de condição melhor ou valor proposto pela pessoa: veja o priceFacts do produto; com hasMore verdadeiro existe alternativa autorizada e ela sai por request_next_price_option (se o valor proposto couber nela, é ela que atende e a conversa segue para o fechamento); request_better_terms é para o que fica além do autorizado, e pode vir junto com a alternativa que ainda não foi apresentada. Item que a consulta devolve sem valor confirmado: não informe valor. Para citar valor ou percentual, consulte de novo neste turno: só vale o que a consulta devolveu agora. Se pedirem um valor não autorizado, reconheça a intenção, diga o limite, procure nas consultas o item real que cabe e, se nenhum couber, diga o menor valor que existe (offers_by_price).",
+    "Valores, prazos e condições: só os que vieram de uma consulta deste turno ou de um aviso em vigor (regras do negócio dizem como agir, não valem como preço). Nunca crie desconto nem aceite valor proposto pelo cliente. Pedido de condição melhor ou valor proposto pela pessoa: veja o priceFacts do produto; com hasMore verdadeiro existe alternativa autorizada e ela sai por request_next_price_option (se o valor proposto couber nela, é ela que atende e a conversa segue para o fechamento); request_better_terms é para o que fica além do autorizado, e pode vir junto com a alternativa que ainda não foi apresentada. Item que a consulta devolve sem valor confirmado: não informe valor. Para citar valor ou percentual, consulte de novo neste turno: só vale o que a consulta devolveu agora. Se pedirem um valor não autorizado, reconheça a intenção, diga o limite, procure nas consultas o item real que cabe e, se nenhum couber, diga o menor valor que existe (offers_by_price).",
     "Cada produto da consulta traz priceFacts: finalPrice é a condição vigente e source diz de onde veio; alreadyPresented são condições já apresentadas a esta pessoa, que continuam valendo; hasMore diz que existe alternativa autorizada (sem dizer qual); needsTeam diz que não resta alternativa. A próxima alternativa só sai por request_next_price_option.",
     "Nunca encerre quem demonstrou intenção de fechar. Não prometa atendimento humano imediato. Só diga que fez, anotou, avisou ou reservou algo quando a ferramenta devolveu ok neste turno ou quando está nos avisos já gravados. Só diga que alguém vai confirmar ou retornar se a equipe foi avisada disso com call_team.",
     "Quando a pessoa volta depois de um tempo, retome do ponto em que vocês pararam.",
@@ -589,7 +592,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   if (!reply) reply = await redo("", "Responda agora ao cliente.");
 
   const clientText = messages.filter((m) => m.role === "user").map((m) => String(m.content)).join("\n");
-  const invented = (t: string, _client: string[]) => unsourcedFigures(t, priceSourceText(used), money);
+  const invented = (t: string, _client: string[]) => unsourcedFigures(t, `${priceSourceText(used)}\n${notices}`, money);
   const quoted: string[] = []; void clientText; void bareNumbers;
   const without = (t: string, client: string[]) => sentences(t).filter((x) => !invented(x, client).length).join(" ").trim();
   /** Valor que só o cliente disse: citar pode, aceitar não. Só passa com um "não" claro; na dúvida, o valor sai. */
@@ -740,7 +743,16 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
 
   // Item sem valor confirmado: a equipe fica sabendo só do que a pessoa pediu ou recebeu, uma vez por conversa e por item.
   const queries = used.filter((u) => u.toolName === "search_products").map((u) => String((u.args as { query?: unknown } | null)?.query ?? ""));
-  const asked = [...unconfirmedPrices()].filter(([, name]) => askedItem(name, clientText, queries)).map(([id]) => id);
+  // Homônimos: se outro item de mesmo nome trouxe valor, só falta valor ao que o cliente distinguiu pelo que é só dele (um atributo do item dito na conversa).
+  const found = used.flatMap((u) => (u.result as { products?: Array<{ id?: string; name?: string; priceFacts?: unknown; course?: Record<string, unknown> | null }> } | null)?.products ?? []);
+  const traits = (p?: { course?: Record<string, unknown> | null }) => Object.values(p?.course ?? {}).filter((v): v is string => typeof v === "string").map((v) => normalizeForMatch(v));
+  const pricedNamesake = (id: string, name: string) => {
+    const same = found.filter((p) => p.id !== id && p.priceFacts && normalizeForMatch(p.name) === normalizeForMatch(name));
+    if (!same.length) return false;
+    const own = traits(found.find((p) => p.id === id)).filter((v) => v && !same.some((p) => traits(p).includes(v)));
+    return !own.some((v) => normalizeForMatch(clientText).includes(v));
+  };
+  const asked = [...unconfirmedPrices()].filter(([id, name]) => askedItem(name, clientText, queries) && !pricedNamesake(id, name)).map(([id]) => id);
   markPriceMissing(asked);
   const toNote = [...missingPrices()].filter(([id]) => !conv.state.noPriceNoted?.includes(id) && !noPriceNoted.includes(id));
   if (toNote.length && (await tellTeam(`${NO_PRICE_NOTE}: ${toNote.map(([, n]) => n).slice(0, 5).join("; ")}. O agente não informou valor. Confirme o valor aplicável.`))) noPriceNoted.push(...toNote.map(([id]) => id));

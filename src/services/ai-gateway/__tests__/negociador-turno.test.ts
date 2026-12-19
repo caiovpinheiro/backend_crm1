@@ -499,6 +499,27 @@ describe("inconsistência apontada e nota 'sem valor confirmado'", () => {
     expect(notas[0]).not.toContain("Item a");
     expect(readGatewayState(w.state!.collectedVariables).noPriceNoted).toEqual(["z"]);
   });
+  it("homônimos, um com valor e outro sem: não gera nota de falta; só o sem valor, gera", async () => {
+    w.products = [ROW("a", "Item z"), ROW("z", "Item Z", [{ channel: "Zeta", price: 1000, discountPercent: 5 }, { channel: "Eta", price: 1000, discountPercent: 8 }])];
+    script({ calls: [["search_products", { query: "Item z" }], ["send_offer", { productId: "a" }]], mensagem: "Te mandei o cartão." });
+    await runGatewayTurn(inbound("quanto é o Item z?"));
+    expect(w.notes.filter((n) => n.startsWith("Sem valor confirmado"))).toEqual([]);
+    w.products = [w.products[1]];
+    script({ calls: [["search_products", { query: "Item z" }]], mensagem: "Preciso confirmar o valor." });
+    await runGatewayTurn(inbound("quanto é o Item z?"));
+    expect(w.notes.filter((n) => n.startsWith("Sem valor confirmado"))).toHaveLength(1);
+  });
+  it("aviso temporário: em vigor chega ao agente e vale como fonte do que ele diz; vencido e agendado não existem", async () => {
+    const dia = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
+    const com = (startsAt: string, endsAt: string) => { const i = inbound("e depois, quanto fica?") as unknown as { config: object }; return { ...i, config: { ...i.config, notices: [{ id: "n", title: "Condição do mês", message: "A partir do segundo período o desconto é de 37%.", startsAt, endsAt }] } } as never; };
+    const diz = "A partir do segundo período o desconto é de 37%. Quer seguir?";
+    for (const [ini, fim, vale] of [[-1, 1, true], [-3, -1, false], [1, 3, false]] as const) {
+      w.seen.length = 0; w.sent.length = 0; w.history.length = 0;
+      script({ mensagem: diz }); await runGatewayTurn(com(dia(ini), dia(fim)));
+      expect(w.seen[0].system.includes("desconto é de 37%")).toBe(vale);
+      expect(w.sent.some((x) => x.includes("37%"))).toBe(vale);
+    }
+  });
   it("item que o cliente não pediu não gera nota", async () => {
     script({ calls: [["search_products", { query: "Item" }]], mensagem: "Pode me dizer qual item você procura?" });
     await runGatewayTurn(inbound("o que vocês têm?"));
