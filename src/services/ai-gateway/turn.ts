@@ -550,7 +550,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const systemFor = (withTools: boolean) => [
     ...engineInstructions(objectiveOf(a.config), { tools: withTools }),
     "Responda no idioma em que a pessoa escreve, do jeito de uma conversa: curto, uma pergunta por vez.",
-    "Valores, prazos e condições: só os que vieram de uma consulta deste turno ou de um aviso em vigor (regras do negócio dizem como agir, não valem como preço). Nunca crie desconto nem aceite valor proposto pelo cliente. Pedido de condição melhor ou valor proposto pela pessoa: veja o priceFacts do produto; com hasMore verdadeiro existe alternativa autorizada e ela sai por request_next_price_option (se o valor proposto couber nela, é ela que atende e a conversa segue para o fechamento); request_better_terms é para o que fica além do autorizado, e pode vir junto com a alternativa que ainda não foi apresentada. Item que a consulta devolve sem valor confirmado: não informe valor. Para citar valor ou percentual, consulte de novo neste turno: só vale o que a consulta devolveu agora. Se pedirem um valor não autorizado, reconheça a intenção, diga o limite, procure nas consultas o item real que cabe e, se nenhum couber, diga o menor valor que existe (offers_by_price).",
+    "Valores, prazos e condições: só os que vieram de uma consulta deste turno ou de um aviso em vigor (regras do negócio dizem como agir, não valem como preço). Nunca crie desconto nem aceite valor proposto pelo cliente. Número que só a pessoa disse (proposta dela, preço de outra empresa) não se escreve na mensagem: refira-se a ele sem o número. Pedido de condição melhor ou valor proposto pela pessoa: veja o priceFacts do produto; com hasMore verdadeiro existe alternativa autorizada e ela sai por request_next_price_option (se o valor proposto couber nela, é ela que atende e a conversa segue para o fechamento); request_better_terms é para o que fica além do autorizado, e pode vir junto com a alternativa que ainda não foi apresentada. Item que a consulta devolve sem valor confirmado: não informe valor. Para citar valor ou percentual, consulte de novo neste turno: só vale o que a consulta devolveu agora. Se pedirem um valor não autorizado, reconheça a intenção, diga o limite, procure nas consultas o item real que cabe e, se nenhum couber, diga o menor valor que existe (offers_by_price).",
     "Cada produto da consulta traz priceFacts: finalPrice é a condição vigente e source diz de onde veio; alreadyPresented são condições já apresentadas a esta pessoa, que continuam valendo; hasMore diz que existe alternativa autorizada (sem dizer qual); needsTeam diz que não resta alternativa. A próxima alternativa só sai por request_next_price_option.",
     "Nunca encerre quem demonstrou intenção de fechar. Não prometa atendimento humano imediato. Só diga que fez, anotou, avisou ou reservou algo quando a ferramenta devolveu ok neste turno ou quando está nos avisos já gravados. Só diga que alguém vai confirmar ou retornar se a equipe foi avisada disso com call_team.",
     "Quando a pessoa volta depois de um tempo, retome do ponto em que vocês pararam.",
@@ -609,7 +609,13 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const checked = async (text: string) => {
     let t = text;
     const bad = invented(t, quoted);
-    if (bad.length) t = await redo(t, `A mensagem cita ${bad.join(", ")}, que não veio das regras nem de consulta. Tire só isso e mantenha o resto, inclusive o que foi registrado e a condição oferecida.`) || t;
+    if (bad.length) {
+      const amounts = (x: string) => [...canonicalAmounts(x, money).matchAll(/R\$ (\d+,\d{2})/g)].map((m) => m[1]);
+      const cut = without(t, quoted), fair = amounts(cut);
+      t = await redo(t, `A mensagem cita ${bad.join(", ")}, que não veio das regras nem de consulta. Tire só isso e mantenha o resto, inclusive o que foi registrado e a condição oferecida.`) || t;
+      // A reescrita perdeu valor autorizado que já estava na resposta: vale a original sem a frase barrada.
+      if (fair.some((f) => !amounts(t).includes(f))) t = cut;
+    }
     // Insistiu: sai a frase com o valor sem fonte, fica o resto.
     if (invented(t, quoted).length) t = without(t, quoted);
     const said = invented(t, []);

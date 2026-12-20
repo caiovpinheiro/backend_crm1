@@ -315,6 +315,13 @@ describe("negociação progressiva no turno (oferta inicial → alternativas, um
     expect(asked).toContain("900");
     expect(w.sent.at(-1)).toBe("Esse valor eu não consigo. Registrei seu pedido; consigo R$ 900,00.");
   });
+
+  it("reescrita que perde o valor autorizado: vale a resposta original sem a frase barrada, e o valor do cliente não sai", async () => {
+    script({ calls: [["search_products", { query: "Item a" }], ["request_next_price_option", { productId: "a" }]], estrategia: "apresentar_alternativa", mensagem: "R$ 700,00 eu não consigo. Consigo R$ 900,00. Quer seguir?" }, { text: "Preciso confirmar a condição. Posso verificar?" });
+    await runGatewayTurn(inbound("se fizer por R$ 700,00 eu fecho"));
+    expect(w.sent.at(-1)).toBe("Consigo R$ 900,00. Quer seguir?");
+    expect(w.seen.find((x) => x.kind === "main")!.system).toContain("Número que só a pessoa disse");
+  });
 });
 
 describe("ponto de conferência antes de enviar (três casos) e uma só resposta", () => {
