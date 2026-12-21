@@ -92,6 +92,7 @@ import { processMetaWhatsappCallsWebhook } from "@/services/meta-whatsapp-calls-
 import { processIncomingMessage as processSalesbotMessage, contactHasPausedAutomation, pausedAutomationConversationId } from "@/services/automation-context";
 import { logEvent, logMessageFailed, logMessageRead } from "@/services/activity-log";
 import { metaErrorReason, isMetaNonConversationErrorCode } from "@/lib/meta-whatsapp/error-catalog";
+import { removeRetryTagOnDelivery } from "@/services/campaign-retry";
 import { notifyInboundMessage } from "@/lib/web-push";
 import { parseButtonReplyId } from "@/services/product-message-buttons";
 import { handleProductButtonClick } from "@/services/product-button-click";
@@ -1904,7 +1905,7 @@ function findStatusMessage(wamid: string) {
 }
 
 type StatusMessageRow = NonNullable<Awaited<ReturnType<typeof findStatusMessage>>>;
-type CampaignRecipientRow = { id: string; status: string; campaignId: string };
+type CampaignRecipientRow = { id: string; status: string; campaignId: string; contactId: string };
 
 /**
  * Resolução em lote dos `wamid` de um mesmo `change` do webhook. Um blast
@@ -1950,7 +1951,7 @@ async function prefetchStatusBatch(
       }),
       prisma.campaignRecipient.findMany({
         where: { metaMessageId: { in: wamids } },
-        select: { id: true, status: true, campaignId: true, metaMessageId: true },
+        select: { id: true, status: true, campaignId: true, contactId: true, metaMessageId: true },
       }),
     ]);
 
@@ -1967,6 +1968,7 @@ async function prefetchStatusBatch(
           id: r.id,
           status: r.status,
           campaignId: r.campaignId,
+          contactId: r.contactId,
         });
       }
     }
@@ -2305,7 +2307,7 @@ async function updateCampaignRecipientStatus(
       ? cache.recipients.get(metaMessageId) ?? null
       : await prisma.campaignRecipient.findFirst({
           where: { metaMessageId },
-          select: { id: true, status: true, campaignId: true },
+          select: { id: true, status: true, campaignId: true, contactId: true },
         });
     if (!recipient) return false;
 
@@ -2375,6 +2377,11 @@ async function updateCampaignRecipientStatus(
       // Bufferizado (flush em lote ~2s/50) — em blast, 1 UPDATE por status
       // na mesma row da Campaign gerava lock contention no PG compartilhado.
       incrementCampaignCounter(recipient.campaignId, counterField);
+    }
+
+    // Campanha de reenvio ("Refazer"): entregue → sai a tag de erro do contato.
+    if (newStatus === "DELIVERED" || newStatus === "READ") {
+      void removeRetryTagOnDelivery(recipient.campaignId, recipient.contactId);
     }
 
     // Depois de `counterField`, que compara com o status ANTERIOR: mantém
