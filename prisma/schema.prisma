@@ -5260,6 +5260,12 @@ model Campaign {
   /// Não regride o status de entrega — é métrica de engajamento separada.
   repliedCount    Int @default(0)
 
+  /// Campanha de reenvio ("Refazer" na aba Erros): a campanha cujos erros
+  /// esta reenvia e a tag "ERRO · <nome> · dd/mm" posta nesses contatos.
+  /// Entrega (DELIVERED/READ) tira a tag do contato. Ver `campaign-retry.ts`.
+  retryOfCampaignId String?
+  retryTagId        String?
+
   createdById String
   createdBy   User   @relation(fields: [createdById], references: [id])
 

@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { withOrgContext } from "@/lib/auth-helpers";
 import { requirePermission } from "@/lib/authz";
 import { getCampaigns, createCampaign, type CreateCampaignInput } from "@/services/campaigns";
+import { resolveRetryLink } from "@/services/campaign-retry";
 import { getLogger } from "@/lib/logger";
 
 const log = getLogger("api/campaigns");
@@ -72,6 +73,10 @@ export async function POST(request: Request) {
         automationId: typeof body.automationId === "string" ? body.automationId : undefined,
         sendRate: typeof body.sendRate === "number" ? body.sendRate : undefined,
         scheduledAt: typeof body.scheduledAt === "string" ? new Date(body.scheduledAt) : undefined,
+        ...((await resolveRetryLink({
+          retryOfCampaignId: body.retryOfCampaignId,
+          retryTagId: body.retryTagId,
+        })) ?? {}),
       };
 
       const campaign = await createCampaign(input);
