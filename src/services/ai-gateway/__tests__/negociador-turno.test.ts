@@ -535,6 +535,14 @@ describe("saída do cliente: despedida, adiamento, consentimento, parar", () => 
     expect(w.actions.filter((x) => x.type === "schedule_message")).toHaveLength(1);
     expect(w.actions.filter((x) => x.type === "cancel_scheduled")).toEqual([]);
   });
+  it("retorno autorizado além do agendamento automático: nada é agendado, o pedido fica registrado para a equipe", async () => {
+    w.scheduling = true;
+    script({ calls: [["schedule_followup", { consentimento: true, reason: "quer esperar arrumar emprego", resume: "retomar Item a", at: "2099-01-15T10:00" }]], leitura: { saida: "consentiu_retorno", momento: "adiando" }, estrategia: "combinar_retorno", mensagem: "Registrei seu pedido de contato para janeiro." });
+    await runGatewayTurn(inbound("podem me chamar de novo em janeiro?"));
+    expect(w.actions.filter((x) => x.type === "schedule_message")).toEqual([]);
+    expect(w.notes.some((t) => t.includes("2099-01-15T10:00") && t.includes("Retomada autorizada"))).toBe(true);
+    expect(w.sent.at(-1)).toBe("Registrei seu pedido de contato para janeiro.");
+  });
   it("A2: agendou com consentimento e a leitura diz despedida — o motor NÃO desfaz o retorno nem reescreve a mensagem", async () => {
     w.scheduling = true;
     script({ calls: [["schedule_followup", { consentimento: true, reason: "x", resume: "y" }]], leitura: { saida: "despedida" }, estrategia: "encerrar", mensagem: "Te chamo amanhã!" });
