@@ -19,7 +19,7 @@
 export const GATEWAY_STATE_KEY = "gateway";
 
 export type ExitMark = { kind: "farewell"; /** Quando a marca foi gravada. */ at: string; /** Hora da última mensagem do cliente que o turno conhecia. A marca vale enquanto não houver mensagem mais nova. */ inboundAt: string };
-export type GatewayRead = { momento?: string; criterio?: string; objecao?: string; at?: string };
+export type GatewayRead = { momento?: string; criterio?: string; objecao?: string; /** valor máximo que a pessoa disse poder pagar */ limite?: number; at?: string };
 /** Condição que o cliente já ouviu ou recebeu. Vale pelo VALOR gravado, não pelo nome da opção (mesmo formato do adendo da espec). */
 export type Commitment = { option: string | null; finalPrice: number; listPrice: number; discountPercent: number; at: string };
 /** `textHash`: impressão (hash, nunca o texto) da mensagem que o turno ia enviar; é o vínculo para provar, depois, que ESTA mensagem saiu. */
@@ -67,7 +67,7 @@ export function readGatewayState(collectedVariables: unknown): GatewayConvState 
     ...(strs(raw.teamNotified).length ? { teamNotified: strs(raw.teamNotified) } : {}),
     ...(raw.inconsistencyNoted === true ? { inconsistencyNoted: true } : {}),
     ...(e && e.kind === "farewell" && iso(e.at) && iso(e.inboundAt) ? { exit: { kind: "farewell" as const, at: e.at, inboundAt: e.inboundAt } } : {}),
-    ...(read ? { read: { ...(typeof read.momento === "string" ? { momento: read.momento } : {}), ...(typeof read.criterio === "string" ? { criterio: read.criterio } : {}), ...(typeof read.objecao === "string" ? { objecao: read.objecao } : {}), ...(typeof read.at === "string" ? { at: read.at } : {}) } } : {}),
+    ...(read ? { read: { ...(typeof read.momento === "string" ? { momento: read.momento } : {}), ...(typeof read.criterio === "string" ? { criterio: read.criterio } : {}), ...(typeof read.objecao === "string" ? { objecao: read.objecao } : {}), ...(num(read.limite) && read.limite > 0 ? { limite: read.limite } : {}), ...(typeof read.at === "string" ? { at: read.at } : {}) } } : {}),
     ...(strs(raw.requests, 5).length ? { requests: strs(raw.requests, 5) } : {}),
   };
 }

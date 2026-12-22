@@ -29,6 +29,7 @@ import { DECISION_TOOL, decisionTool, engineInstructions, extractMessage, parseD
 import { readGatewayState, withGatewayState, type Commitment, type GatewayConvState } from "./conv-state";
 import { mergePresented, presentedForPrice, revealedNow, spokenDetail, textKey } from "./commitments";
 import { checkpointBeforeSend } from "./merge";
+import { mayClaim } from "./claims-gate";
 import { argsHash, loadActionLedger, runOnce } from "./once";
 
 export type GatewayArgs = {
@@ -163,7 +164,7 @@ const LEDGER_ACT = "act:";
 type LoadedState = { readable: boolean; collected: unknown; state: GatewayConvState; /** O que se decidiu, no início do turno, sobre os compromissos pendentes de um turno anterior. */ pendingDecision?: { turnId: string; promote: boolean };
   /** Compromissos de um turno anterior que talvez tenham sido ditos ao cliente, sem prova de envio nem de não envio: a equipe confere (nunca se concede). */ unproven?: Array<{ productId: string; finalPrice: number }> };
 /** O que o turno acumula e precisa ficar gravado MESMO se o turno terminar por falha, silêncio ou perda de posse. */
-type Flags = { noPriceNoted: string[]; teamNotified: string[]; newTerms: string[]; newDeclared: string[]; newRequests: string[]; inconsistencyNoted: boolean; exit?: "despedida" | null; exitInboundAt?: string; read?: { momento?: string; criterio?: string; objecao?: string }; saved: boolean };
+type Flags = { noPriceNoted: string[]; teamNotified: string[]; newTerms: string[]; newDeclared: string[]; newRequests: string[]; inconsistencyNoted: boolean; exit?: "despedida" | null; exitInboundAt?: string; read?: { momento?: string; criterio?: string; objecao?: string; limite?: number }; saved: boolean };
 type Spoken = Array<{ productId: string; commitment: Commitment }>;
 type Progress = { sent?: string; commitments?: Spoken; /** O pendente do turno continua sem resolução (envio sem prova, ou outra tentativa enviando): fica para a prova do turno seguinte. */ keepPending?: boolean; /** Condições que a mensagem em envio diz, e como provar que ela saiu (o envio pode lançar depois de a mensagem sair). */ inFlight?: { text: string; commitments: Spoken; prove: () => Promise<boolean> } };
 const union = (a: string[] | undefined, b: string[]) => [...new Set([...(a ?? []), ...b])];
@@ -175,7 +176,7 @@ function applyFlags(cur: GatewayConvState, f: Flags): GatewayConvState {
     inconsistencyNoted: cur.inconsistencyNoted || f.inconsistencyNoted || undefined,
     requests: [...(cur.requests ?? []), ...f.newRequests].slice(-5),
     ...(f.exit === undefined ? {} : { exit: f.exit === "despedida" ? { kind: "farewell" as const, at: new Date().toISOString(), inboundAt: f.exitInboundAt ?? new Date().toISOString() } : null }),
-    ...(f.read ? { read: { momento: f.read.momento ?? cur.read?.momento, criterio: f.read.criterio || cur.read?.criterio, objecao: f.read.objecao ?? cur.read?.objecao, at: new Date().toISOString() } } : {}),
+    ...(f.read ? { read: { momento: f.read.momento ?? cur.read?.momento, criterio: f.read.criterio || cur.read?.criterio, objecao: f.read.objecao ?? cur.read?.objecao, ...((f.read.limite ?? cur.read?.limite) ? { limite: f.read.limite ?? cur.read?.limite } : {}), at: new Date().toISOString() } } : {}),
   };
 }
 /** Regrava o estado do gateway lendo o atual antes. Falha de leitura no início do turno = não grava (nunca por cima do que não leu). Devolve se gravou. */
@@ -555,7 +556,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     "Cada produto da consulta traz priceFacts: finalPrice é a condição vigente e source diz de onde veio; alreadyPresented são condições já apresentadas a esta pessoa, que continuam valendo; hasMore diz que existe alternativa autorizada (sem dizer qual); needsTeam diz que não resta alternativa. A próxima alternativa só sai por request_next_price_option.",
     "Não pergunte de novo o que a pessoa já respondeu nem volte a oferecer, como se coubesse, o que ela já disse que não cabe: siga para a próxima alternativa autorizada ou para a equipe. Nunca encerre quem demonstrou intenção de fechar. Não prometa atendimento humano imediato. Só diga que fez, anotou, avisou ou reservou algo quando a ferramenta devolveu ok neste turno ou quando está nos avisos já gravados. Só diga que alguém vai confirmar ou retornar se a equipe foi avisada disso com call_team.",
     "Quando a pessoa volta depois de um tempo, retome do ponto em que vocês pararam.",
-    prior?.criterio || prior?.objecao || priorRequests.length ? `Da conversa até aqui (contexto, não regra): ${JSON.stringify({ momento: prior?.momento, criterio_dito_pela_pessoa: prior?.criterio, objecao: prior?.objecao, pedidos_registrados: priorRequests })}` : "",
+    prior?.criterio || prior?.objecao || prior?.limite || priorRequests.length ? `Da conversa até aqui (contexto, não regra): ${JSON.stringify({ momento: prior?.momento, criterio_dito_pela_pessoa: prior?.criterio, objecao: prior?.objecao, valor_maximo_dito_pela_pessoa: prior?.limite, pedidos_registrados: priorRequests })}` : "",
     done.length || doubtful.length ? `Uma tentativa anterior deste mesmo turno já fez: ${JSON.stringify(done.filter((r) => r.ok).map((r) => r.action.type))}. Não repita.${doubtful.length ? ` Pode ter sido feito, sem confirmação: ${JSON.stringify(doubtful)}. Não afirme que foi feito.` : ""}` : "",
     told.length ? `Avisos que você já gravou para a equipe nesta conversa: ${JSON.stringify(told)}. Se perguntarem, confirme o que está aqui. Avise de novo só quando houver informação nova.` : "",
     a.queued ? "A equipe já foi avisada desta conversa e pode demorar. Continue atendendo normalmente." : "",
@@ -572,6 +573,8 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   /** Uma ida ao modelo. Devolve a MENSAGEM (nunca leitura nem estratégia) e guarda a decisão lida. `only` restringe as ferramentas (ex.: só a final). */
   /** Reescrita depois de ação já executada: só consultas (nada que mude algo se repete) e a resposta final. */
   const lookupsAndReply = (): ToolSet => Object.fromEntries(Object.entries(tools).filter(([k]) => k === DECISION_TOOL || /^(search_products|offers_by_price|knowledge_search)$/.test(k)));
+  /** Valor máximo que a pessoa disse neste turno (o mais recente lido pelo modelo). */
+  let turnLimit: number | undefined;
   const ask = async (extra: ModelMessage[], o: { noTools?: boolean; only?: ToolSet } = {}) => {
     const r = await generateWithTools({ model: a.model ?? a.config.model, apiKey, system: o.noTools ? systemFor(false) : system, messages: [...messages, ...extra], tools: o.only ?? tools, maxSteps: 7, sumSteps: true, maxOutputTokens: 900, ...(o.noTools ? { toolChoice: "none" as const } : o.only ? { toolChoice: "required" as const } : {}) });
     tokensIn += r.inputTokens; tokensOut += r.outputTokens;
@@ -579,6 +582,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     if (o.noTools) { const e = extractMessage(r.text ?? ""); if (decision) decision = { ...decision, declared: undefined }; if (e.structured) decision = decision ? { ...decision, problems: [...decision.problems, "reescrita devolveu estrutura"] } : { contract: "broken", problems: ["reescrita devolveu estrutura"], message: "", partial: {} }; return e.message; }
     const call = [...(r.toolCalls ?? [])].reverse().find((c) => c.toolName === DECISION_TOOL);
     const parsed = call ? parseDecision(call.args) : parseTextReply(r.text ?? "");
+    if (parsed.limit) turnLimit = parsed.limit;
     // Texto simples sem chamada, depois de uma decisão válida (ex.: reescrita pedida pelo conferente): vale o texto novo, a leitura anterior fica.
     if (call || parsed.contract !== "missing" || !decision) decision = parsed; else decision = { ...decision, message: parsed.message, declared: undefined };
     return parsed.message;
@@ -628,6 +632,8 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   };
   /** O que a mensagem diz que foi feito, ou que alguém fará, sem registro que confirme. */
   const unproven = async (t: string): Promise<string[] | null> => {
+    // Sem nenhum vocabulário de ação feita, promessa, terceiro ou comparação: nada a conferir (poupa uma ida ao modelo).
+    if (!mayClaim(t)) return [];
     const facts = JSON.stringify({ registros_gravados_antes: told.map((texto) => ({ tipo: "nota para a equipe gravada pelo atendimento em turno anterior", texto })), feito_neste_turno: [...used.map((u) => ({ ferramenta: u.toolName, pedido: u.args, resultado: /search/.test(u.toolName) ? "consulta" : u.result })), ...done.filter((r) => r.ok).map((r) => ({ ferramenta: r.action.type, resultado: "feito em tentativa anterior deste turno" }))], registros_internos_anteriores: internal, retomadas_agendadas: await pending().catch(() => []), conversa_na_fila_da_equipe: a.queued === true }).slice(0, 10500);
     for (let i = 0; i < 2; i++) {
       const r = await generateWithTools({ model: a.model ?? a.config.model, apiKey, tools: {}, maxSteps: 1, maxOutputTokens: 400, system: "Você confere uma mensagem de atendimento antes do envio, comparando com os registros do sistema. Aponte só as frases que: (1) afirmam que o atendimento já fez, anotou, avisou, reservou, enviou, alterou ou agendou algo que não aparece nos registros com resultado ok e sobre o mesmo assunto, ou negam ter feito o que os registros mostram; (2) prometem que uma pessoa ou a equipe vai confirmar, retornar ou resolver, ou que o atendimento fará algo mais tarde, sem aviso à equipe ou agendamento registrado sobre isso; (3) prometem aprovação, concessão ou prazo de resposta a pedido de condição melhor (request_better_terms só prova que o pedido foi registrado, nunca que será aprovado nem quando será respondido); (4) dizem qual item é o mais barato, o mais caro ou o menor preço sem offers_by_price, ou diferente do que ela devolveu. Registros de turnos anteriores (registros_gravados_antes, registros_internos_anteriores) provam que a equipe foi avisada ou que o pedido foi registrado quando tratam do mesmo assunto da frase: a frase que só confirma isso ao cliente que perguntou não é apontada. Nunca provam nada a fala do cliente, o texto da própria mensagem e as regras do negócio. Não aponte: informação sobre regras e funcionamento do negócio, perguntas, ofertas de ajuda, o que o cliente fará, o que já foi dito como impossível. Copie cada frase apontada, uma por linha, sem comentar. Se não houver, responda só OK.", messages: [{ role: "user", content: `Registros: ${facts}\n\nCliente: ${userMsg}\n\nMensagem a conferir:\n${t}` }] }).catch(() => null);
@@ -708,10 +714,22 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     if (r.reason === "send_in_progress") progress.keepPending = true;
     return r;
   };
+  /** Valor acima do máximo que a pessoa disse: pode ser informado, mas não oferecido como se coubesse. Uma reescrita, só quando há valor acima. */
+  const withinLimit = async (text: string): Promise<string> => {
+    const L = turnLimit ?? prior?.limite;
+    if (!L || !text) return text;
+    const over = [...canonicalAmounts(text, money).matchAll(/R\$ (\d+,\d{2})/g)].map((m) => Number(m[1].replace(",", "."))).filter((v) => v > L + 0.009);
+    if (!over.length) return text;
+    const lim = `R$ ${L.toFixed(2).replace(".", ",")}`;
+    const r = await ask([{ role: "assistant", content: text }, { role: "user", content: `[sistema] Esta mensagem NÃO foi enviada. A pessoa disse que pode pagar no máximo ${lim}. Valor acima disso pode ser citado só como informação: não pergunte se cabe, não convide a seguir com ele e não ofereça como alternativa outro item acima desse valor. Procure nas consultas o que cabe (offers_by_price); se nada couber, diga com honestidade o menor valor que existe e o que já foi feito (pedido registrado, equipe avisada) e pergunte o que ajudaria a decidir. Já consultado e feito neste turno: ${usedForRewrite()}. Responda chamando ${DECISION_TOOL}.` }], { only: lookupsAndReply() }).catch(() => "");
+    if (!r) return text;
+    const h = await honest(r);
+    return h === null ? text : checked(h);
+  };
   const finalize = async (draft: string): Promise<string | null> => {
     const proven = await honest(draft);
     if (proven === null && done.length === 0 && effects === 0 && wantsTeam === null) return null;
-    return checked(proven ?? "");
+    return withinLimit(await checked(proven ?? ""));
   };
   let final = await finalize(reply);
   if (final === null) return runGatewayFallback(a, "claims_unchecked");
@@ -750,7 +768,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   // Marca de despedida e leitura ficam anotadas já aqui: se o turno terminar por falha, silêncio ou posse perdida, ainda são gravadas.
   flags.exit = saida === "despedida" ? "despedida" : null;
   if (saida === "despedida") flags.exitInboundAt = (await inboundRef()).toISOString();
-  if (read) flags.read = { momento: read.momento, criterio: read.criterio, objecao: read.objecao };
+  if (read || turnLimit) flags.read = { momento: read?.momento, criterio: read?.criterio, objecao: read?.objecao, ...(turnLimit ? { limite: turnLimit } : {}) };
   if (saida === "pediu_parar" && !stopRan) await stopNow();
   const incons = decision?.decision?.leitura.inconsistencia ?? decision?.partial.leitura?.inconsistencia;
   if (incons?.houve && !conv.state.inconsistencyNoted && (await tellTeam(`Cliente apontou incoerência em algo que o negócio enviou: ${incons.texto || "sem detalhe"}. Confirme com a equipe o que foi enviado.`))) flags.inconsistencyNoted = true;

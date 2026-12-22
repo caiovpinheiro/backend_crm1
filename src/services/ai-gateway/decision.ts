@@ -41,6 +41,8 @@ export type ParsedDecision = {
   /** Condições que o modelo DECLARA ter informado na mensagem (produto e opção como a consulta devolveu). Só vale o que a consulta do turno revelou; o valor nunca vem daqui. */
   declared?: Array<{ produto: string; opcao: string | null }>;
   partial: { leitura?: Partial<Leitura>; estrategia?: string };
+  /** Valor máximo que a pessoa disse poder pagar (lido de leitura.valor_maximo); fora do contrato obrigatório. */
+  limit?: number;
 };
 
 const list = (l: readonly string[]) => l.join(" | ");
@@ -59,6 +61,7 @@ export const decisionSchema = z.object({
     inconsistencia: z.object({ houve: z.boolean().optional(), texto: short.optional() }).optional().describe("A pessoa apontou incoerência em algo que o negócio lhe enviou?"),
     falta_saber: short.optional().describe("O que falta saber para ajudar melhor; vazio se nada."),
     confianca: z.string().optional().describe(list(CONFIANCA)),
+    valor_maximo: z.string().optional().describe("O valor máximo que a pessoa disse poder pagar, como ela disse (ex.: 110, R$ 150 por mês); vazio se não disse. Se ela mudou o valor, o mais recente."),
   }).optional(),
   estrategia: z.string().optional().describe(list(ESTRATEGIA)),
   mensagem: z.string().optional().describe("O texto exato que a pessoa vai ler. Nada de leitura nem de estratégia aqui."),
@@ -76,6 +79,16 @@ const text = (x: unknown) => (typeof x === "string" ? x.trim() : "");
 const pick = <T extends string>(x: unknown, allowed: readonly T[]): T | undefined => { const v = text(x).toLowerCase().replace(/\s+/g, "_"); return (allowed as readonly string[]).includes(v) ? (v as T) : undefined; };
 const flag = (x: unknown): { houve: boolean; texto: string } | undefined => (isObj(x) && typeof x.houve === "boolean" ? { houve: x.houve, texto: text(x.texto).slice(0, 400) } : undefined);
 
+/** Valor dito pela pessoa ("110", "R$ 1.200,50 por mês") como número; nada aproveitável = undefined. */
+export function parseLimit(x: unknown): number | undefined {
+  const t = typeof x === "number" ? String(x) : typeof x === "string" ? x : "";
+  const m = t.match(/\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?/);
+  if (!m) return undefined;
+  const raw = m[0];
+  const n = /\.\d{3}/.test(raw) ? Number(raw.replace(/\./g, "").replace(",", ".")) : Number(raw.replace(",", "."));
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
 /** Lê os argumentos da ferramenta final. Nunca lança. */
 export function parseDecision(args: unknown): ParsedDecision {
   if (!isObj(args)) return { contract: "broken", problems: ["argumentos ausentes"], message: "", partial: {} };
@@ -90,13 +103,14 @@ export function parseDecision(args: unknown): ParsedDecision {
   const mudou = flag(l.mudou), incons = flag(l.inconsistencia), estrategia = pick(args.estrategia, ESTRATEGIA);
   for (const [k, v] of Object.entries({ momento, objecao, sinal_compra: sinal, saida, confianca, mudou, inconsistencia: incons, estrategia })) if (v === undefined) problems.push(`${k} ausente ou inválido`);
   if (!message) problems.push("mensagem vazia");
+  const lim = parseLimit(l.valor_maximo);
   const declared = Array.isArray(args.condicoes_ditas) ? args.condicoes_ditas.flatMap((x: unknown) => (isObj(x) && text(x.produto) ? [{ produto: text(x.produto).slice(0, 120), opcao: text(x.opcao).slice(0, 120) || null }] : [])).slice(0, 10) : undefined;
   const partial: ParsedDecision["partial"] = {
     leitura: { ...(momento ? { momento } : {}), ...(mudou ? { mudou } : {}), ...(typeof l.criterio === "string" ? { criterio: l.criterio.trim().slice(0, 400) } : {}), ...(objecao ? { objecao } : {}), ...(sinal ? { sinal_compra: sinal } : {}), ...(saida ? { saida } : {}), ...(incons ? { inconsistencia: incons } : {}), ...(typeof l.falta_saber === "string" ? { falta_saber: l.falta_saber.trim().slice(0, 400) } : {}), ...(confianca ? { confianca } : {}) },
     ...(estrategia ? { estrategia } : {}),
   };
-  if (problems.length || !momento || !objecao || !sinal || !saida || !confianca || !mudou || !incons || !estrategia) return { contract: "broken", problems, message, partial, ...(declared ? { declared } : {}) };
-  return { contract: "ok", problems: [], message, partial, ...(declared ? { declared } : {}), decision: { leitura: { momento, mudou, criterio: text(l.criterio).slice(0, 400), objecao, sinal_compra: sinal, saida, inconsistencia: incons, falta_saber: text(l.falta_saber).slice(0, 400), confianca }, estrategia, mensagem: message } };
+  if (problems.length || !momento || !objecao || !sinal || !saida || !confianca || !mudou || !incons || !estrategia) return { contract: "broken", problems, message, partial, ...(declared ? { declared } : {}), ...(lim ? { limit: lim } : {}) };
+  return { contract: "ok", problems: [], message, partial, ...(declared ? { declared } : {}), ...(lim ? { limit: lim } : {}), decision: { leitura: { momento, mudou, criterio: text(l.criterio).slice(0, 400), objecao, sinal_compra: sinal, saida, inconsistencia: incons, falta_saber: text(l.falta_saber).slice(0, 400), confianca }, estrategia, mensagem: message } };
 }
 
 /** Objetos JSON de nível alto dentro de um texto (varredura com chaves e aspas; ignora o que não fecha). */
@@ -158,7 +172,7 @@ export function engineInstructions(objective?: string, o: { tools?: boolean } = 
   return [
     `Você conduz esta conversa a serviço do objetivo do negócio${objective ? `: ${objective}` : ""}. Antes de responder, leia a pessoa: em que momento ela está, o que mudou desde a sua última resposta e o que ela diz que pesa na decisão. Sua iniciativa segue a forma de conduzir definida pelo negócio nas regras e o sinal da pessoa: convide diretamente quem quer avançar, não repita o mesmo convite logo depois de recusado (siga pelo que pesa para a pessoa e volte a convidar quando surgir um motivo novo) e despeça-se, em uma frase, de quem se despede.`,
     "Alternativas de condição: só as que a consulta autorizar, uma por vez (ferramenta request_next_price_option). Condição já apresentada continua valendo e nunca é negada nem piorada. Pedido além do autorizado: registre com request_better_terms, sem prometer.",
-    "Quando não souber algo, diga o que sabe e ofereça confirmar. Nunca afirme que uma condição é a melhor ou a maior, nem gratuidade, desconto ou prazo, se a consulta deste turno não trouxe isso.",
+    "Quando não souber algo que uma consulta responde (valor, condição, item), consulte antes de responder, sem pedir licença; se nenhuma consulta responde, diga o que sabe e ofereça confirmar. Consultas e ações independentes entre si saem na mesma vez. Nunca afirme que uma condição é a melhor ou a maior, nem gratuidade, desconto ou prazo, se a consulta deste turno não trouxe isso.",
     ...(o.tools === false ? ["Nesta etapa não há ferramentas: escreva apenas a mensagem à pessoa, em texto simples, sem JSON, sem leitura, sem estratégia e sem estrutura."] : [
     `Termine SEMPRE chamando a ferramenta ${DECISION_TOOL}, uma única vez e por último, depois das consultas e ações: nela vão a sua leitura da pessoa, a estratégia e a mensagem. Só a mensagem chega à pessoa; não escreva texto fora da ferramenta. Registre em criterio, com as palavras dela, o que a pessoa disse que pesa na decisão. Em condicoes_ditas: ${CONDICOES_DITAS.charAt(0).toLowerCase()}${CONDICOES_DITAS.slice(1)}`,
     ]),

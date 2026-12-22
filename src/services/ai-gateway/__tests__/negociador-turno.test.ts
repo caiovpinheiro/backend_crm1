@@ -198,7 +198,7 @@ describe("contrato de decisão: formato", () => {
     expect(w.seen[0].system).toContain("a serviço do objetivo do negócio: ajudar a pessoa a decidir");
     expect(w.seen[0].system).not.toContain("proponha um próximo passo");
   });
-  it("mesmo número de idas ao modelo que o formato antigo (texto simples): 1 principal + 1 conferência", async () => {
+  it("mesmo número de idas ao modelo que o formato antigo (texto simples): 1 principal; sem afirmação de ação, sem conferência", async () => {
     script({ mensagem: "Olá! Como posso ajudar?" });
     await runGatewayTurn(inbound("oi"));
     const withContract = { ...w.trips };
@@ -206,7 +206,12 @@ describe("contrato de decisão: formato", () => {
     script({ text: "Olá! Como posso ajudar?" });
     await runGatewayTurn(inbound("oi"));
     expect(w.trips).toEqual(withContract);
-    expect(withContract).toEqual({ main: 1, redo: 0, replyOnly: 0, check: 1 });
+    expect(withContract).toEqual({ main: 1, redo: 0, replyOnly: 0, check: 0 });
+  });
+  it("mensagem que afirma ação continua passando pela conferência", async () => {
+    script({ mensagem: "Anotei seu pedido e avisei a equipe." });
+    await runGatewayTurn(inbound("quero falar com alguém"));
+    expect(w.trips.check).toBeGreaterThanOrEqual(1);
   });
   it("formato quebrado (valor fora da lista): envia só a mensagem, registra a falha, nada vaza", async () => {
     script({ raw: { leitura: { momento: "empolgado", saida: "despedida" }, estrategia: "inventada", mensagem: "Tudo bem, até logo." } });
@@ -238,6 +243,27 @@ describe("contrato de decisão: formato", () => {
     expect(w.ledger.size).toBeGreaterThan(0);
     expect([...w.ledger.values()].some((r) => /Enviei o cart|manda o cart/.test(r.value))).toBe(false);
     expect(w.actions.filter((x) => x.type === "send_product")).toHaveLength(1);
+  });
+});
+
+describe("valor máximo que a pessoa disse", () => {
+  it("valor acima do máximo: uma reescrita; o máximo fica guardado e volta como contexto no turno seguinte", async () => {
+    script({ calls: [["search_products", { query: "Item a" }]], leitura: { valor_maximo: "R$ 500", objecao: "preco" }, mensagem: "O Item a sai por R$ 1000,00. Cabe pra você?" },
+      { mensagem: "O Item a sai por R$ 1000,00, acima do que você pode pagar. O que ajudaria a decidir?" });
+    await runGatewayTurn(inbound("quanto é o Item a? meu máximo é 500"));
+    expect(w.trips.replyOnly).toBe(1);
+    expect(w.sent.at(-1)).toBe("O Item a sai por R$ 1000,00, acima do que você pode pagar. O que ajudaria a decidir?");
+    expect(readGatewayState(w.state.collectedVariables).read?.limite).toBe(500);
+    script({ mensagem: "Pra quando você pensa em começar?" });
+    await runGatewayTurn(inbound("vou pensar"));
+    expect(w.seen.at(-1)!.system).toContain('"valor_maximo_dito_pela_pessoa":500');
+    expect(w.trips.replyOnly).toBe(1);
+  });
+  it("valor dentro do máximo: nenhuma ida a mais ao modelo", async () => {
+    script({ calls: [["search_products", { query: "Item a" }]], leitura: { valor_maximo: "2000" }, mensagem: "O Item a sai por R$ 1000,00. Quer seguir?" });
+    await runGatewayTurn(inbound("quanto é o Item a? posso até 2000"));
+    expect(w.trips.replyOnly).toBe(0);
+    expect(w.sent.at(-1)).toBe("O Item a sai por R$ 1000,00. Quer seguir?");
   });
 });
 
