@@ -535,7 +535,6 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   });
   // Ferramenta final do contrato: sem `execute`, o laço do modelo termina nela.
   tools[DECISION_TOOL] = decisionTool();
-  const replyOnly: ToolSet = { [DECISION_TOOL]: tools[DECISION_TOOL] };
 
   const rows = await prisma.message.findMany({ where: { conversationId: a.conversationId, isPrivate: false, messageType: { not: "note" } }, orderBy: { createdAt: "desc" }, take: 30, select: { direction: true, content: true, createdAt: true } });
   const messages: ModelMessage[] = rows.reverse().map((m) => ({ role: m.direction === "out" ? "assistant" as const : "user" as const, content: m.content || "[mídia]" }));
@@ -569,6 +568,8 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const pending = async () => (await prisma.aIV2ScheduledSend.findMany({ where: { conversationId: a.conversationId, status: "PENDING" }, orderBy: { dueAt: "asc" }, take: 3, select: { dueAt: true, reason: true } })).map((x) => ({ quando: x.dueAt.toLocaleString("sv-SE", { timeZone: agendaTimezone(a.config) }), motivo: x.reason }));
 
   /** Uma ida ao modelo. Devolve a MENSAGEM (nunca leitura nem estratégia) e guarda a decisão lida. `only` restringe as ferramentas (ex.: só a final). */
+  /** Reescrita depois de ação já executada: só consultas (nada que mude algo se repete) e a resposta final. */
+  const lookupsAndReply = (): ToolSet => Object.fromEntries(Object.entries(tools).filter(([k]) => k === DECISION_TOOL || /^(search_products|offers_by_price|knowledge_search)$/.test(k)));
   const ask = async (extra: ModelMessage[], o: { noTools?: boolean; only?: ToolSet } = {}) => {
     const r = await generateWithTools({ model: a.model ?? a.config.model, apiKey, system: o.noTools ? systemFor(false) : system, messages: [...messages, ...extra], tools: o.only ?? tools, maxSteps: 7, sumSteps: true, maxOutputTokens: 900, ...(o.noTools ? { toolChoice: "none" as const } : o.only ? { toolChoice: "required" as const } : {}) });
     tokensIn += r.inputTokens; tokensOut += r.outputTokens;
@@ -731,8 +732,8 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
         if (silent) { await log(undefined); return { handoff: false, closed: false }; }
         if (!reply) reply = await redo("", "Responda agora ao cliente.");
       } else {
-        // Ação já executada: nada se repete; só a mensagem é reescrita, cobrindo as mensagens novas.
-        reply = await ask([{ role: "assistant", content: reply }, { role: "user", content: `[sistema] A pessoa escreveu mais enquanto você respondia: "${cp.absorbedText}". O que já foi consultado e feito neste turno (não repita): ${usedForRewrite()}. Responda a tudo em uma só mensagem, chamando ${DECISION_TOOL}.` }], { only: replyOnly }).catch(() => reply);
+        // Ação já executada: nada se repete; a mensagem é reescrita cobrindo as mensagens novas, com consulta ao que a pessoa pediu de novo.
+        reply = await ask([{ role: "assistant", content: reply }, { role: "user", content: `[sistema] A pessoa escreveu mais enquanto você respondia: "${cp.absorbedText}". O que já foi consultado e feito neste turno (não repita): ${usedForRewrite()}. Se ela pediu algo novo (outro item, valor, condição), consulte agora antes de responder. Responda a tudo em uma só mensagem, chamando ${DECISION_TOOL}.` }], { only: lookupsAndReply() }).catch(() => reply);
       }
       final = await finalize(reply);
       if (final === null) return runGatewayFallback(a, "claims_unchecked");

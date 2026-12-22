@@ -339,7 +339,7 @@ describe("ponto de conferência antes de enviar (três casos) e uma só resposta
   it("ação já executada, mensagem não enviada: mantém o que foi feito, nada repete, só a mensagem é reescrita (só a ferramenta final)", async () => {
     w.checkpoints.push(merged("e manda o cartão do Item a também", "rewrite"));
     script({ calls: [["search_products", { query: "Item a" }], ["send_offer", { productId: "a" }], ["request_next_price_option", { productId: "a" }]], estrategia: "apresentar_alternativa", mensagem: "Enviei o cartão e consigo R$ 900,00." });
-    w.script.push(async ({ tools, kind }) => { expect(kind).toBe("replyOnly"); expect(Object.keys(tools)).toEqual(["reply"]); return say({ estrategia: "apresentar_alternativa", mensagem: "Enviei o cartão do Item a e consigo R$ 900,00." })({ tools }); });
+    w.script.push(async ({ tools, kind }) => { expect(kind).toBe("replyOnly"); expect(Object.keys(tools).filter((k) => !["search_products", "offers_by_price", "knowledge_search"].includes(k))).toEqual(["reply"]); return say({ estrategia: "apresentar_alternativa", mensagem: "Enviei o cartão do Item a e consigo R$ 900,00." })({ tools }); });
     await runGatewayTurn(inbound("tem desconto no Item a?"));
     expect(w.actions.filter((x) => x.type === "send_product")).toHaveLength(1);
     expect(w.sent.filter((t) => t === "Enviei o cartão do Item a e consigo R$ 900,00.")).toHaveLength(1);
