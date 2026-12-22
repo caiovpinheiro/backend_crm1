@@ -64,6 +64,7 @@ import { NON_CHAT_MESSAGE_TYPES } from "@/lib/conversation-last-message";
 import { getLogger } from "@/lib/logger";
 import { queryRawForOrg } from "@/lib/raw-sql/org-scoped";
 import { noteDealEventForOutcome, noteDealStatusForOutcome } from "@/services/deal-outcome/record";
+import { loadBoardCardExtras, pickNextActivity } from "@/services/board-card-extras";
 
 const log = getLogger("deals");
 
@@ -3761,9 +3762,12 @@ const BOARD_DEAL_INCLUDE = {
   },
   owner: { select: { id: true, name: true, avatarUrl: true, type: true } },
   tags: { select: { tag: { select: { id: true, name: true, color: true } } } },
+  // Mais próximas primeiro (atrasadas no topo; sem data no fim): a 1ª é a
+  // `nextActivity` do card, e o `hasOverdueActivity` olha as 5 mais urgentes.
   activities: {
     where: { completed: false },
-    select: { id: true, scheduledAt: true },
+    select: { id: true, type: true, title: true, scheduledAt: true, createdAt: true },
+    orderBy: [{ scheduledAt: { sort: "asc", nulls: "last" } }, { createdAt: "asc" }, { id: "asc" }],
     take: 5,
   },
 } satisfies Prisma.DealInclude;
@@ -4330,6 +4334,8 @@ type BoardRankedRow = {
    * não é mais uma consulta à parte.
    */
   total?: number | bigint | null;
+  /** Soma de `deals.value` da etapa, mesma janela do `total` (Decimal do driver). */
+  total_value?: Prisma.Decimal | number | string | null;
   /** Só no ranking por `lastInteraction` (chave do cursor da etapa). */
   last_at?: Date | string | null;
 };
@@ -4365,7 +4371,7 @@ export function buildRankedBoardDealsSql(args: {
   maxPerStage: number;
 }): Prisma.Sql {
   return Prisma.sql`
-    SELECT r.id, r."stageId", r.rn, r.total
+    SELECT r.id, r."stageId", r.rn, r.total, r.total_value
     FROM (
       SELECT
         d.id,
@@ -4374,7 +4380,8 @@ export function buildRankedBoardDealsSql(args: {
           PARTITION BY d."stageId"
           ORDER BY ${args.orderBy}
         )::int AS rn,
-        COUNT(*) OVER (PARTITION BY d."stageId")::int AS total
+        COUNT(*) OVER (PARTITION BY d."stageId")::int AS total,
+        SUM(d.value) OVER (PARTITION BY d."stageId") AS total_value
       FROM deals d
       WHERE d."organizationId" = ${args.orgId}
         AND d."stageId" = ANY(${args.stageIds})
@@ -4462,14 +4469,15 @@ export function buildLastInteractionRankedSql(args: {
           PARTITION BY d."stageId"
           ORDER BY d."updatedAt" DESC, d.id DESC
         )::int AS scan_rn,
-        COUNT(*) OVER (PARTITION BY d."stageId")::int AS total
+        COUNT(*) OVER (PARTITION BY d."stageId")::int AS total,
+        SUM(d.value) OVER (PARTITION BY d."stageId") AS total_value
       FROM deals d
       WHERE d."organizationId" = ${args.orgId}
         AND d."stageId" = ANY(${args.stageIds})
         AND (${args.whereSql})
     ),
     scored AS (
-      SELECT c.id, c."stageId", c."position", c.total, ${li.lastAt} AS last_at
+      SELECT c.id, c."stageId", c."position", c.total, c.total_value, ${li.lastAt} AS last_at
       FROM candidates c
       ${li.joins}
       WHERE c.scan_rn <= ${args.scanCap}
@@ -4480,28 +4488,44 @@ export function buildLastInteractionRankedSql(args: {
         s."stageId",
         s.last_at,
         s.total,
+        s.total_value,
         ROW_NUMBER() OVER (
           PARTITION BY s."stageId"
           ORDER BY s.last_at ${dir} NULLS LAST, s."position" ASC, s.id ASC
         )::int AS rn
       FROM scored s
     )
-    SELECT r.id, r."stageId", r.rn, r.last_at, r.total
+    SELECT r.id, r."stageId", r.rn, r.last_at, r.total, r.total_value
     FROM ranked r
     WHERE r.rn <= ${args.maxPerStage}
     ORDER BY r."stageId", r.rn
   `;
 }
 
-/** Totais por etapa lidos das linhas ranqueadas (`total` da janela). */
+/** Decimal/num/texto do driver → número em reais (`null` → 0). */
+export function boardMoneyToNumber(v: Prisma.Decimal | number | string | null | undefined): number {
+  if (v == null) return 0;
+  const n = typeof v === "number" ? v : Number(String(v));
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+}
+
+/** Totais por etapa: quantos negócios casam e a soma de `value` deles. */
+type BoardStageTotals = { count: Map<string, number>; value: Map<string, number> };
+
+function emptyBoardStageTotals(): BoardStageTotals {
+  return { count: new Map(), value: new Map() };
+}
+
+/** Totais por etapa lidos das linhas ranqueadas (`total`/`total_value` da janela). */
 function collectRankedTotals(
   rows: readonly BoardRankedRow[],
-  totalsOut: Map<string, number> | undefined,
+  totalsOut: BoardStageTotals | undefined,
 ): void {
   if (!totalsOut) return;
   for (const row of rows) {
-    if (row.total == null || totalsOut.has(row.stageId)) continue;
-    totalsOut.set(row.stageId, Number(row.total));
+    if (row.total == null || totalsOut.count.has(row.stageId)) continue;
+    totalsOut.count.set(row.stageId, Number(row.total));
+    totalsOut.value.set(row.stageId, boardMoneyToNumber(row.total_value));
   }
 }
 
@@ -4516,7 +4540,7 @@ export function buildBoardStageTotalsSql(args: {
   whereSql: Prisma.Sql;
 }): Prisma.Sql {
   return Prisma.sql`
-    SELECT d."stageId", COUNT(*)::int AS total
+    SELECT d."stageId", COUNT(*)::int AS total, SUM(d.value) AS total_value
     FROM deals d
     WHERE d."organizationId" = ${args.orgId}
       AND d."stageId" = ANY(${args.stageIds})
@@ -4609,8 +4633,8 @@ async function loadBoardStagesRanked(
   sortDirection: BoardSortDirection,
   perStage: number,
   offsetByStage: Record<string, number>,
-  /** Saída opcional: total por etapa vindo da mesma janela (K3). */
-  totalsOut?: Map<string, number>,
+  /** Saída opcional: total (e soma de valor) por etapa vindo da mesma janela (K3). */
+  totalsOut?: BoardStageTotals,
   /** Mede a consulta da janela (`search.apply` do Server-Timing, só com busca). */
   measure: MeasureQuery = runQuery,
 ): Promise<BoardStageWithDeals[]> {
@@ -4697,7 +4721,7 @@ async function loadBoardStagesByLastInteraction(
    * Saída opcional: total por etapa vindo da janela (K3). Só é preenchido no
    * caminho em SQL; no fallback por etapa fica vazio e quem chama conta.
    */
-  totals?: { fromSql: boolean; byStage: Map<string, number> },
+  totals?: { fromSql: boolean; byStage: BoardStageTotals },
   /** Mede a consulta da janela (`search.apply` do Server-Timing, só com busca). */
   measure: MeasureQuery = runQuery,
 ): Promise<BoardStageWithDeals[]> {
@@ -5148,18 +5172,27 @@ async function computeBoardData(
   // O `groupBy` só sobrevive no caminho por etapa (where que nem traduz nem
   // cabe no teto da pré-resolução), onde não existe janela.
   const whereResolver = createBoardWhereResolver(dealWhere, search);
-  type TotalsRow = { stageId: string; _count: { _all: number } };
+  type TotalsRow = {
+    stageId: string;
+    _count: { _all: number };
+    _sum?: { value: Prisma.Decimal | number | string | null } | null;
+  };
   const groupByTotals = (): Promise<TotalsRow[]> =>
     prisma.deal.groupBy({
       by: ["stageId"],
       // `fullWhere`: com busca, já traz os ids resolvidos pelo caminho por etapa.
       where: { ...whereResolver.fullWhere(), stage: { pipelineId } },
       _count: { _all: true },
+      _sum: { value: true },
     });
-  const sqlTotals = { fromSql: false, byStage: new Map<string, number>() };
+  const sqlTotals = { fromSql: false, byStage: emptyBoardStageTotals() };
   const resolveTotals = async (): Promise<TotalsRow[]> => {
     if (!sqlTotals.fromSql) return groupByTotals();
-    return [...sqlTotals.byStage].map(([stageId, n]) => ({ stageId, _count: { _all: n } }));
+    return [...sqlTotals.byStage.count].map(([stageId, n]) => ({
+      stageId,
+      _count: { _all: n },
+      _sum: { value: sqlTotals.byStage.value.get(stageId) ?? 0 },
+    }));
   };
 
   let stages: BoardStageWithDeals[];
@@ -5244,7 +5277,11 @@ async function computeBoardData(
   const buildStart = performance.now();
 
   const totalsByStage = new Map<string, number>();
-  for (const g of totalsGroups) totalsByStage.set(g.stageId, g._count._all);
+  const totalValueByStage = new Map<string, number>();
+  for (const g of totalsGroups) {
+    totalsByStage.set(g.stageId, g._count._all);
+    totalValueByStage.set(g.stageId, boardMoneyToNumber(g._sum?.value));
+  }
 
   const metricsMap = new Map(metrics.map((m) => [m.stageId, m]));
 
@@ -5273,11 +5310,21 @@ async function computeBoardData(
         hasMore && lastDeal
           ? boardCursorAfterDeal(cursorSort.sort, cursorSort.direction, lastDeal, lastAtByDealId)
           : null;
+      // Soma de `value` de TODOS os negócios da etapa que casam com o where
+      // do board (mesmo recorte do `totalCount`), não só dos carregados.
+      const totalValue = totalValueByStage.has(stage.id)
+        ? (totalValueByStage.get(stage.id) as number)
+        : sqlTotals.fromSql
+          ? 0
+          : boardMoneyToNumber(
+              stage.deals.reduce((sum, d) => sum + boardMoneyToNumber(d.value), 0),
+            );
       return {
         ...stage,
         conversionRate: metric?.conversionRate ?? 0,
         avgDaysInStage: metric?.avgDaysInStage ?? 0,
         totalCount,
+        totalValue,
         loadedCount,
         hasMore,
         nextCursor,
@@ -5497,9 +5544,13 @@ async function loadBoardCardEnrichment(
         )
       : Promise.resolve([]);
 
-  const [dealProducts, previewRows] = await Promise.all([
+  // D4: entrada na etapa e automação em andamento (2 consultas, best-effort).
+  const extrasPromise = loadBoardCardExtras(orgIdForBoard, allDealIds, allContactIds);
+
+  const [dealProducts, previewRows, extras] = await Promise.all([
     productsPromise,
     previewPromise,
+    extrasPromise,
     // Enriquecimento de avatar (fallback PURAMENTE VISUAL — foto do User
     // homônimo quando o Contact não tem avatarUrl). Independe das demais;
     // roda no mesmo lote. Muta `allContacts` em memória e resolve void.
@@ -5648,6 +5699,10 @@ async function loadBoardCardEnrichment(
     return {
       ...deal,
       activities: undefined,
+      // D4 (aditivos): ver `services/board-card-extras.ts`.
+      stageEnteredAt: extras.stageEnteredAt(deal.id),
+      nextActivity: pickNextActivity(deal.activities, now),
+      automationRun: extras.automationRun(deal),
       isRotting,
       productName: productMap.get(deal.id) ?? null,
       productType: (productTypeMap.get(deal.id) as "PRODUCT" | "SERVICE") ?? null,
@@ -5903,12 +5958,23 @@ export async function getBoardColumnPages(
   // o cliente recalcula "faltam N" sem recarregar o board. Em voo junto com
   // as páginas. Where traduzível → uma contagem em SQL sem JOIN (K3); senão
   // o `groupBy` do Prisma, que é quem sabe avaliar o filtro.
-  const totalsPromise: Promise<{ stageId: string; _count: { _all: number } }[]> =
+  type ColumnTotalsRow = {
+    stageId: string;
+    _count: { _all: number };
+    _sum?: { value: Prisma.Decimal | number | string | null } | null;
+  };
+  const totalsPromise: Promise<ColumnTotalsRow[]> =
     stagesRaw.length === 0
       ? Promise.resolve([])
       : translatedWhere
         ? prisma
-            .$queryRaw<{ stageId: string; total: number | bigint }[]>(
+            .$queryRaw<
+              {
+                stageId: string;
+                total: number | bigint;
+                total_value: Prisma.Decimal | number | string | null;
+              }[]
+            >(
               buildBoardStageTotalsSql({
                 orgId: getOrgIdOrThrow(),
                 stageIds: stagesRaw.map((s) => s.id),
@@ -5916,7 +5982,11 @@ export async function getBoardColumnPages(
               }),
             )
             .then((rows) =>
-              rows.map((r) => ({ stageId: r.stageId, _count: { _all: Number(r.total) } })),
+              rows.map((r) => ({
+                stageId: r.stageId,
+                _count: { _all: Number(r.total) },
+                _sum: { value: r.total_value },
+              })),
             )
         : prisma.deal.groupBy({
             by: ["stageId"],
@@ -5924,6 +5994,7 @@ export async function getBoardColumnPages(
               AND: [dealWhere, { stageId: { in: stagesRaw.map((s) => s.id) } }],
             },
             _count: { _all: true },
+            _sum: { value: true },
           });
   totalsPromise.catch(() => undefined);
 
@@ -5996,7 +6067,11 @@ export async function getBoardColumnPages(
     loadBoardCardEnrichment(stages, now),
   ]);
   const totalsByStage = new Map<string, number>();
-  for (const g of totalsGroups) totalsByStage.set(g.stageId, g._count._all);
+  const totalValueByStage = new Map<string, number>();
+  for (const g of totalsGroups) {
+    totalsByStage.set(g.stageId, g._count._all);
+    totalValueByStage.set(g.stageId, boardMoneyToNumber(g._sum?.value));
+  }
 
   return stages.map((stage) => {
     const hasMore = hasMoreByStage.get(stage.id) ?? false;
@@ -6005,6 +6080,7 @@ export async function getBoardColumnPages(
       stageId: stage.id,
       deals: stage.deals.map((deal) => enrichCard(stage, deal)),
       totalCount: totalsByStage.get(stage.id) ?? 0,
+      totalValue: totalValueByStage.get(stage.id) ?? 0,
       hasMore,
       nextCursor:
         hasMore && lastDeal
