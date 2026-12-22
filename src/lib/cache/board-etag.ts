@@ -75,8 +75,12 @@ import type { ServerTiming } from "@/lib/server-timing";
 import { boardVersionTag } from "./keys";
 import { etagMatches, RESPONSE_CACHE_CONTROL, RESPONSE_CACHE_VARY } from "./response-cache";
 
-/** Sobe quando o formato do corpo muda (deploy invalida os ETags antigos). */
-export const BOARD_ETAG_FORMAT = "b1";
+/**
+ * Sobe quando o formato do corpo muda (deploy invalida os ETags antigos).
+ * b2: campos do card D4 (`stageEnteredAt`, `nextActivity`, `automationRun`) e
+ * `totalValue` por etapa.
+ */
+export const BOARD_ETAG_FORMAT = "b2";
 /** Balde de tempo de todo ETag do board: `isRotting`/atraso + rede de segurança. */
 export const BOARD_ETAG_SAFETY_BUCKET_MS = 15 * 60_000;
 /** Balde de tempo quando o filtro depende de dado sem escritor rastreado. */

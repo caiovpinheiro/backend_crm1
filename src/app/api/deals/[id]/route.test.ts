@@ -78,6 +78,10 @@ function dealRow() {
 vi.mock("@/lib/prisma", () => ({
   allocateOrgNumber: vi.fn(),
   prisma: {
+    // Única consulta crua da rota: entrada na etapa (`board-card-extras.ts`).
+    $queryRaw: vi.fn(() =>
+      pg("deal_events(stageEnteredAt)", [{ id: "deal_1", entered_at: T("10-03") }]),
+    ),
     deal: { findUnique: vi.fn(() => pg("deal.findUnique", dealRow())) },
     message: {
       groupBy: vi.fn((args: { where: { conversationId: { in: string[] } } }) =>
@@ -257,6 +261,24 @@ describe("GET /api/deals/:id", () => {
     h.assignedConversation = true;
     const res = await call("conversa atribuída");
     expect(res.status).toBe(200);
+  });
+
+  it("stageEnteredAt: data de entrada na etapa, em paralelo com as checagens", async () => {
+    const res = await call("stageEnteredAt");
+    expect(res.status).toBe(200);
+    expect((await res.json()).stageEnteredAt).toBe("2026-10-03T12:00:00.000Z");
+    const depthOf = (label: string) => h.pg.find((p) => p.label === label)!.depth;
+    expect(depthOf("deal_events(stageEnteredAt)")).toBe(depthOf("customField.findMany"));
+    expect(h.results.at(-1)!.pgDepth).toBe(2);
+  });
+
+  it("stageEnteredAt: falha na consulta não derruba o painel (null)", async () => {
+    const { prisma } = await import("@/lib/prisma");
+    vi.mocked(prisma.$queryRaw).mockImplementationOnce((() =>
+      Promise.reject(new Error("boom"))) as never);
+    const res = await call("stageEnteredAt erro");
+    expect(res.status).toBe(200);
+    expect((await res.json()).stageEnteredAt).toBeNull();
   });
 
   it("Server-Timing com as fases", async () => {

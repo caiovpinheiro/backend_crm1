@@ -6,6 +6,8 @@ import { CONTACT_TRACKED_INFO_KEYS } from "@/lib/contact-tracking-fields";
 import { getLogger } from "@/lib/logger";
 import { parseContactPhoneInput } from "@/lib/phone";
 import { prisma } from "@/lib/prisma";
+import { getOrgIdOrThrow } from "@/lib/request-context";
+import { loadStageEnteredAtByDeal } from "@/services/board-card-extras";
 import { logEvent } from "@/services/activity-log";
 import {
   type UpdateContactInput,
@@ -52,7 +54,18 @@ export async function GET(request: Request, context: RouteContext) {
       );
     }
 
-    return NextResponse.json(contact);
+    // Entrada na etapa atual de cada negócio (uma consulta; falha → null).
+    const dealIds = contact.deals.map((d) => d.id);
+    const enteredByDeal = await loadStageEnteredAtByDeal(getOrgIdOrThrow(), dealIds).catch(
+      (err: unknown) => {
+        log.warn({ err }, "GET: stageEnteredAt dos negócios não carregou");
+        return new Map<string, Date | null>();
+      },
+    );
+    return NextResponse.json({
+      ...contact,
+      deals: contact.deals.map((d) => ({ ...d, stageEnteredAt: enteredByDeal.get(d.id) ?? null })),
+    });
     });
   } catch (e) {
     log.error(`GET /api/contacts/${id} falhou:`, e);

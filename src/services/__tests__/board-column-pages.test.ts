@@ -313,13 +313,21 @@ function emulateRaw(call: unknown[]): unknown[] {
   // Contagem por etapa em SQL (página por cursor): values = [org, etapas, ...where].
   if (text.includes("COUNT(*)::int AS total") && text.includes('GROUP BY d."stageId"')) {
     const stageIds = values[1] as string[];
+    // `total_value`: fixture sem `value` → 10 por negócio (o driver devolve texto/Decimal).
     return stageIds
-      .map((stageId) => ({ stageId, total: stageTotal(stageId) }))
+      .map((stageId) => ({
+        stageId,
+        total: stageTotal(stageId),
+        total_value: (stageTotal(stageId) * 10).toFixed(2),
+      }))
       .filter((r) => r.total > 0);
   }
 
   if (text.includes("FROM deal_products")) return [];
   if (text.includes("per_contact AS")) return [];
+  // Extras do card D4 (`board-card-extras.ts`): cenários sem histórico/automação.
+  if (text.includes("FROM deal_events e")) return [];
+  if (text.includes("FROM automation_contexts ac")) return [];
   // Última nota por deal/contato (`loadLastNoteAtByDeal`): cenários sem nota.
   if (text.includes("FROM notes n") && text.includes("UNION ALL")) return [];
   throw new Error(`SQL cru não emulado: ${text.slice(0, 120)}`);
@@ -660,6 +668,9 @@ describe("coluna por cursor — custo", () => {
     expect(totalsCall!.text).not.toMatch(/JOIN/);
     expect(totalsCall!.values.slice(0, 2)).toEqual([ORG, ["s1"]]);
     expect(page!.totalCount).toBe(12);
+    // D4: soma do valor da etapa inteira, mesma consulta da contagem.
+    expect(totalsCall!.text).toContain("SUM(d.value) AS total_value");
+    expect(page!.totalValue).toBe(120);
 
     vi.clearAllMocks();
     const legacy = await withOrg(() =>
