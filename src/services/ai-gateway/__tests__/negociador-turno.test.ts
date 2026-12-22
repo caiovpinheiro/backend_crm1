@@ -142,6 +142,15 @@ vi.mock("@/services/ai/provider", () => ({
     w.seen.push({ kind, toolNames: Object.keys(args.tools ?? {}), lastUser: String(args.messages.at(-1)?.content ?? ""), system: sys });
     const step = w.script.shift();
     if (!step) throw new Error(`roteiro acabou (${kind})`);
+    if (kind === "main") (w as any).timeouts = [...((w as any).timeouts ?? []), args.timeoutMs];
+    if ((w as any).slowAfterTools && kind === "main") {
+      // Simula o prazo estourando no meio do laço: as ferramentas já rodaram e o retry chamaria onAttempt de novo.
+      (w as any).slowAfterTools = false;
+      args.onAttempt?.();
+      await step({ tools: args.tools, kind, messages: args.messages });
+      args.onAttempt?.();
+      throw new Error("não deveria recomeçar");
+    }
     return step({ tools: args.tools, kind, messages: args.messages });
   },
 }));
@@ -246,6 +255,18 @@ describe("contrato de decisão: formato", () => {
   });
 });
 
+describe("prazo do laço com ferramentas", () => {
+  it("o laço tem prazo próprio e não recomeça depois de consultar ou agir: a resposta sai pela redação final", async () => {
+    (w as any).slowAfterTools = true;
+    script({ calls: [["search_products", { query: "Item a" }]], mensagem: "nunca enviada" }, { text: "O Item a sai por R$ 1000,00." });
+    await runGatewayTurn(inbound("quanto custa o Item a?"));
+    expect((w as any).timeouts[0]).toBe(150_000);
+    expect(w.trips.main).toBe(1);
+    expect(w.trips.redo).toBe(1);
+    expect(w.sent.at(-1)).toBe("O Item a sai por R$ 1000,00.");
+  });
+});
+
 describe("valor máximo que a pessoa disse", () => {
   it("valor acima do máximo: uma reescrita; o máximo fica guardado e volta como contexto no turno seguinte", async () => {
     script({ calls: [["search_products", { query: "Item a" }]], leitura: { valor_maximo: "R$ 500", objecao: "preco" }, mensagem: "O Item a sai por R$ 1000,00. Cabe pra você?" },
@@ -253,7 +274,7 @@ describe("valor máximo que a pessoa disse", () => {
     await runGatewayTurn(inbound("quanto é o Item a? meu máximo é 500"));
     expect(w.trips.replyOnly).toBe(1);
     expect(w.sent.at(-1)).toBe("O Item a sai por R$ 1000,00, acima do que você pode pagar. O que ajudaria a decidir?");
-    expect(readGatewayState(w.state.collectedVariables).read?.limite).toBe(500);
+    expect(readGatewayState(w.state!.collectedVariables).read?.limite).toBe(500);
     script({ mensagem: "Pra quando você pensa em começar?" });
     await runGatewayTurn(inbound("vou pensar"));
     expect(w.seen.at(-1)!.system).toContain('"valor_maximo_dito_pela_pessoa":500');
