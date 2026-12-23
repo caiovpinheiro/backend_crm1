@@ -35,6 +35,60 @@ const destinationSchema = z.object({
   ownership: z.enum(OWNERSHIP_MODES).optional().catch(undefined),
 });
 
+/** Lista de nomes de opção de preço: só texto, sem vazio nem repetido (sem diferenciar maiúscula), até 20. Não-lista volta a ausente. */
+const priceAlternativesSchema = z.preprocess((v) => {
+  if (!Array.isArray(v)) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of v) {
+    if (typeof raw !== "string") continue;
+    const t = raw.trim().slice(0, 80);
+    const k = t.toLowerCase();
+    if (!t || seen.has(k)) continue;
+    seen.add(k);
+    out.push(t);
+  }
+  return out.slice(0, 20);
+}, z.array(z.string()).optional());
+
+/** Lê o limite de desconto: número 0..100, texto numérico (vírgula e "%" aceitos), vazio/nulo = sem limite (`null`). Qualquer outra coisa = `undefined` (ilegível). */
+function readPriceLimit(v: unknown): number | null | undefined {
+  if (v === null || v === "") return null;
+  if (typeof v === "number") return Number.isFinite(v) && v >= 0 && v <= 100 ? v : undefined;
+  if (typeof v === "string") {
+    const t = v.trim().replace(/\s*%$/, "").replace(",", ".");
+    if (t === "") return null;
+    if (!/^\d+(\.\d+)?$/.test(t)) return undefined;
+    const n = Number(t);
+    return n <= 100 ? n : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Limite de desconto (%): número de 0 a 100, ou nulo/ausente (sem limite configurado). Valor PRESENTE mas ilegível (ex.: "abc", 150, -1)
+ * FALHA FECHADO: vira 0 (o agente não apresenta nenhum desconto novo) e `unreadablePriceLimits` o aponta para a validação.
+ */
+const priceMaxDiscountSchema = z.preprocess((v) => {
+  if (v === undefined) return undefined;
+  const r = readPriceLimit(v);
+  return r === undefined ? 0 : r;
+}, z.number().min(0).max(100).nullable().optional());
+
+/** Caminhos (na configuração crua) cujo limite de desconto está presente mas ilegível: a validação de publicação deve avisar. */
+export function unreadablePriceLimits(raw: unknown): string[] {
+  const out: string[] = [];
+  const check = (policy: unknown, path: string) => {
+    if (!policy || typeof policy !== "object") return;
+    const v = (policy as Record<string, unknown>).priceMaxDiscountPercent;
+    if (v !== undefined && readPriceLimit(v) === undefined) out.push(path);
+  };
+  const c = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  check(c.productPolicy, "productPolicy.priceMaxDiscountPercent");
+  if (Array.isArray(c.themes)) c.themes.forEach((t, i) => check(t && typeof t === "object" ? (t as Record<string, unknown>).productPolicy : null, `themes[${i}].productPolicy.priceMaxDiscountPercent`));
+  return out;
+}
+
 const productPolicySchema = z.object({
   enabled: z.boolean(),
   maxItems: z.number().int().min(1).max(10).optional().default(3),
@@ -50,6 +104,10 @@ const productPolicySchema = z.object({
   sendCard: z.boolean().optional().default(false),
   /** Opção de preço (canal) do produto que o agente usa. Vazio = preço de tabela. */
   priceChannel: optionalText,
+  /** Só o gateway usa, e só no nível do AGENTE (o do assunto é aceito mas não é lido). Opções de preço que o agente pode apresentar depois da oferta inicial (`priceChannel`), na ordem. Ausente = nenhuma. */
+  priceAlternatives: priceAlternativesSchema,
+  /** Só o gateway usa, e só no nível do AGENTE (o do assunto é aceito mas não é lido). Desconto máximo (%) que o agente pode apresentar. Nulo ou ausente = sem limite; ilegível = 0 (falha fechada). */
+  priceMaxDiscountPercent: priceMaxDiscountSchema,
 });
 
 /** Lista de termos: só texto, sem vazio nem repetido (sem diferenciar maiúscula), até 200. */
@@ -527,6 +585,8 @@ export const v2AgentConfigSchema = z.object({
   model: z.string().optional().default("gpt-4o-mini"),
   responseBehavior: z.enum(["objective", "balanced", "natural", "creative"]).optional().default("balanced"),
   tone: z.string().min(1),
+  /** Objetivo do agente (texto livre, opcional). Só o gateway usa. */
+  objective: optionalText,
   globalRules: z.array(z.string()).optional().default([]),
   variables: z.array(z.object({ key: z.string(), value: z.string() })).optional().default([]),
   contextFields: z.object({

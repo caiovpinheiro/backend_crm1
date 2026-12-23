@@ -68,6 +68,7 @@ import { voicePromptSection } from "./voice";
 import { actionsGuide, allowedActionTypes, allowedFlowIdsFor, allowedMessageModelIdsFor, queryToolRestriction, repairMessageModelId, schedulingGuideOptions, themeToolRestriction, writableFieldsForGuide } from "./action-policy";
 import { getLogger } from "@/lib/logger";
 import { askedQuestionsSection, bubblesPromptLine, memoryPromptSection, profileAllowsOpinion, profilePromptSection } from "./conversation-profile";
+import { inGatewayPriceScope } from "@/services/ai-gateway/price";
 
 const log = getLogger("ai-v2.llm");
 
@@ -752,6 +753,8 @@ export function buildV2ToolSet(args: {
       // cortava (Pós, 28/11). Vai junto
       // dos primeiros resultados — e, por estar no resultado, vale como fonte.
       if (!args.config.productPolicy?.enabled || found.products.length === 0) return found;
+      // Gateway: a consulta entrega fatos de preço com origem (`priceFacts`), nunca o texto do cartão; cartão e fala saem dos mesmos fatos.
+      if (inGatewayPriceScope()) return found;
       const top = found.products.slice(0, SEARCH_CARD_LIMIT);
       const cards = await productCardTexts(top.map((p) => p.id), priceChannel).catch(() => new Map<string, string>());
       if (cards.size === 0) return found;

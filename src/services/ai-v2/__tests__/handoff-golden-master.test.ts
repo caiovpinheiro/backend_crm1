@@ -104,7 +104,7 @@ describe("golden master: modo de propriedade ausente = legado", () => {
       negocios: ["h-1", "h-1"],
       eventosAtividade: 0,
       eventosNegocio: 0,
-      distribuicao: [{ conversationId: "conv-1", contactId: "ct-1", dealId: "d-1", triggerSource: "AI_AGENT", departmentId: "dep-1", reassign: true, allowOrgWideFallback: false }],
+      distribuicao: [{ conversationId: "conv-1", contactId: "ct-1", dealId: "d-1", triggerSource: "AI_AGENT", ownershipOrigin: "ai_agent", departmentId: "dep-1", reassign: true, allowOrgWideFallback: false }],
       leads: [],
       turnoReenfileirado: 0,
     });
@@ -143,7 +143,7 @@ describe("golden master: modo de propriedade ausente = legado", () => {
       negocios: ["h-1", "h-1"],
       eventosAtividade: 0,
       eventosNegocio: 0,
-      distribuicao: [{ conversationId: "conv-1", contactId: "ct-1", dealId: "d-1", triggerSource: "AI_AGENT", reassign: true, allowOrgWideFallback: false }],
+      distribuicao: [{ conversationId: "conv-1", contactId: "ct-1", dealId: "d-1", triggerSource: "AI_AGENT", ownershipOrigin: "ai_agent", reassign: true, allowOrgWideFallback: false }],
       leads: [],
       turnoReenfileirado: 0,
     });
@@ -156,7 +156,7 @@ describe("golden master: modo de propriedade ausente = legado", () => {
       negocios: ["h-1", "h-1"],
       eventosAtividade: 0,
       eventosNegocio: 0,
-      distribuicao: [{ conversationId: "conv-1", contactId: "ct-1", dealId: "d-1", triggerSource: "AI_AGENT", reassign: true, allowOrgWideFallback: false }],
+      distribuicao: [{ conversationId: "conv-1", contactId: "ct-1", dealId: "d-1", triggerSource: "AI_AGENT", ownershipOrigin: "ai_agent", reassign: true, allowOrgWideFallback: false }],
       leads: [],
       turnoReenfileirado: 0,
     });
@@ -175,6 +175,7 @@ describe("golden master: modo de propriedade ausente = legado", () => {
         contactId: "ct-1",
         dealId: "d-1",
         triggerSource: "SYSTEM",
+        ownershipOrigin: "ai_agent",
         reassign: true,
         onlyUserIds: ["h-2"],
         pendingScope: { departmentId: "dep-1", roleIds: ["r-1"], userIds: ["h-2"] },
@@ -195,7 +196,7 @@ describe("golden master: modo de propriedade ausente = legado", () => {
 
   it("(8) 'só a conversa' do agente em destino departamento: pede ao motor com keepDealOwner=true, como antes", async () => {
     const out = await go({ type: "department", id: "dep-1" }, { transferScope: "conversation_only" });
-    expect(out.distribuicao).toEqual([{ conversationId: "conv-1", contactId: "ct-1", dealId: "d-1", triggerSource: "AI_AGENT", departmentId: "dep-1", reassign: true, allowOrgWideFallback: false, keepDealOwner: true }]);
+    expect(out.distribuicao).toEqual([{ conversationId: "conv-1", contactId: "ct-1", dealId: "d-1", triggerSource: "AI_AGENT", ownershipOrigin: "ai_agent", departmentId: "dep-1", reassign: true, allowOrgWideFallback: false, keepDealOwner: true }]);
   });
 
   it("(9) só marcar o departamento: grava o departamento e não distribui nem mexe em dono", async () => {

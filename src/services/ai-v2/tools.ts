@@ -21,7 +21,7 @@ import {
 import { formatCourseDuration, formatCourseLevel, formatCourseMode } from "@/services/product-messages";
 
 import { pickPolicyPrice, pickPolicyPriceFull, policyFinalPrice } from "./product-card";
-import { resolveGatewayPrice } from "@/services/ai-gateway/price";
+import { gatewayPriceFacts, inGatewayPriceScope, resolveGatewayPrice, revealCurrent, revealNext, type GatewayPrice, type PriceFacts, type PriceOptionFact } from "@/services/ai-gateway/price";
 
 function normalizeSearch(s: string | null | undefined): string {
   if (!s) return "";
@@ -136,6 +136,39 @@ export async function findV2ProductsNamedIn(args: {
   return matched.map((m) => byId.get(m.id)).filter((p): p is NonNullable<typeof p> => !!p);
 }
 
+/**
+ * Fatos de preço com origem que a consulta do gateway devolve em cada produto (`priceFacts`). Fora do gateway não existe.
+ * Mesmos nomes de `PriceFacts` (ver price.ts), mais o valor formatado. Negociação progressiva: traz a condição vigente (`finalPrice`, `source`),
+ * as já apresentadas e `hasMore`/`needsTeam`; a próxima alternativa (`next`) só sai por `requestNextPriceOption`.
+ */
+function formatPriceFacts(f: PriceFacts, fmt: { format: (n: number) => string }) {
+  const o = (x: PriceOptionFact) => ({ finalPrice: x.finalPrice, finalPriceFormatted: fmt.format(x.finalPrice), listPrice: x.listPrice, listPriceFormatted: fmt.format(x.listPrice), discountPercent: x.discountPercent, ...(x.installments ? { installments: x.installments } : {}) });
+  return {
+    ...o(f), source: f.source, ...(f.option ? { option: f.option } : {}),
+    alreadyPresented: f.alreadyPresented.map((a) => ({ option: a.option, ...o(a), stillAuthorized: a.stillAuthorized })),
+    ...(f.next ? { next: { option: f.next.option, ...o(f.next) } } : {}),
+    hasMore: f.hasMore, needsTeam: f.needsTeam, ...(f.notifyTeam ? { notifyTeam: true } : {}),
+  };
+}
+
+/**
+ * Pedido explícito da PRÓXIMA alternativa de preço de um produto (só no gateway; fora dele devolve null). No máximo uma por pedido, na ordem
+ * configurada, dentro do limite e nunca mais cara que a condição vigente. Quando há `next`, a opção fica revelada
+ * (`revealedThisTurn()` em price.ts, via "next") e vale já como vigente nas consultas, no cartão e em "a partir de quanto" do turno (só vira compromisso se sair na mensagem enviada). Sem `next` e `needsTeam`: nada a oferecer, só registro/equipe.
+ * Quem chama (turno do gateway) expõe isto ao modelo como ação e persiste o que foi apresentado.
+ */
+export async function requestNextPriceOption(args: { productId: string; allowedIds?: string[]; priceChannel?: string }) {
+  if (!inGatewayPriceScope()) return null;
+  const orgId = getOrgIdOrThrow();
+  if (args.allowedIds?.length && !args.allowedIds.includes(args.productId)) return { found: false as const };
+  const p = await prisma.product.findFirst({ where: { id: args.productId, organizationId: orgId, isActive: true }, select: { id: true, name: true, price: true, courseConfig: { select: { pricingOptions: true } } } });
+  if (!p) return { found: false as const };
+  const facts = gatewayPriceFacts({ productId: p.id, name: p.name, base: Number(p.price) || 0, options: p.courseConfig?.pricingOptions, channel: args.priceChannel?.trim() || "", record: false, next: true });
+  if (!facts) return { found: true as const, priceFacts: null, note: "No confirmed price for this customer: do not state any amount for this item." };
+  if (facts.next) revealNext(p.id, facts.next);
+  return { found: true as const, priceFacts: formatPriceFacts(facts, moneyFormat(await orgMoney(orgId))) };
+}
+
 export async function searchV2Products(args: {
   query: string;
   type?: "PRODUCT" | "SERVICE";
@@ -166,6 +199,8 @@ export async function searchV2Products(args: {
     listPrice?: number;
     listPriceFormatted?: string;
     discountPercent?: number;
+    /** Só no gateway: fatos de preço com origem e alternativas autorizadas. */
+    priceFacts?: ReturnType<typeof formatPriceFacts>;
     description: string | null;
     customFields: Array<{ name: string; label: string; value: string }>;
   }>;
@@ -236,7 +271,9 @@ export async function searchV2Products(args: {
       const cc = (p as { courseConfig?: { level?: string | null; grau?: string | null; mode?: string | null; semester?: number | null; pricingOptions?: unknown } | null }).courseConfig ?? null;
       const options = cc?.pricingOptions;
       // Mesmo preço do cartão: opção do canal, senão a principal do produto.
-      const gw = resolveGatewayPrice(p.id, p.name, base ?? 0, options, priceChannel);
+      // Gateway: fatos com origem (`priceFacts`); a falta de valor só fica guardada (a equipe é avisada só do item pedido ou enviado).
+      const facts = gatewayPriceFacts({ productId: p.id, name: p.name, base: base ?? 0, options, channel: priceChannel, record: false });
+      const gw = facts === undefined || facts === null ? facts : { unitPrice: facts.listPrice, discount: facts.discountPercent, ...(facts.installments ? { installments: facts.installments } : {}) };
       const noPrice = gw === null;
       const picked = noPrice ? null : gw ?? (base !== null ? pickPolicyPrice(base, options, priceChannel) : null);
       const final = noPrice ? null : picked ? policyFinalPrice(picked.unitPrice, picked.discount) : base;
@@ -269,6 +306,7 @@ export async function searchV2Products(args: {
         ...(picked && picked.discount > 0
           ? { listPrice: picked.unitPrice, listPriceFormatted: fmtMoney.format(picked.unitPrice), discountPercent: picked.discount }
           : {}),
+        ...(facts ? { priceFacts: formatPriceFacts(facts, fmtMoney) } : {}),
         description: p.description,
         customFields: p.customValues
           .filter((v) => v.value && v.value.trim())
@@ -297,10 +335,12 @@ export async function listV2ProductsByPrice(args: { order: "lowest" | "highest";
   const words = plain(args.filter ?? "").split(" ").filter((w) => w.length >= 2 && !SEARCH_STOPWORDS.has(w));
   const fmt = moneyFormat(await orgMoney(orgId));
   const semPreco: string[] = [];
+  const gwById = new Map<string, GatewayPrice>();
   const items = rows.flatMap((p) => {
     const c = p.courseConfig, details = [c ? formatCourseLevel(c.level) : "", c?.grau ?? "", c ? formatCourseMode(c.mode) : "", ...p.customValues.map((v) => v.value)].filter(Boolean);
     const gw = resolveGatewayPrice(p.id, p.name, Number(p.price) || 0, c?.pricingOptions, args.priceChannel, false);
     if (gw === null) { semPreco.push(p.name); return []; }
+    if (gw) gwById.set(p.id, gw);
     const { unitPrice, discount, installments } = gw ?? pickPolicyPriceFull(Number(p.price) || 0, c?.pricingOptions, args.priceChannel);
     const price = policyFinalPrice(unitPrice, discount), total = installments ? Math.round(price * installments * 100) / 100 : null, text = ` ${plain([p.name, p.sku ?? "", p.description ?? "", ...details].join(" "))} `;
     return price > 0 && words.every((w) => text.includes(` ${w}`)) ? [{ id: p.id, name: p.name, price, priceFormatted: fmt.format(price), ...(total ? { installments, total, totalFormatted: fmt.format(total) } : {}), details: details.join(" · ").slice(0, 200) }] : [];
@@ -308,6 +348,9 @@ export async function listV2ProductsByPrice(args: { order: "lowest" | "highest";
   // Parcela menor não é preço menor: com número de parcelas diferente, quem vence no total pode ser outro.
   const byTotal = items.filter((i) => i.total).sort((a, b) => (args.order === "lowest" ? a.total! - b.total! : b.total! - a.total!))[0];
   const split = byTotal && items[0].total && byTotal.total !== items[0].total;
+  // Gateway: os valores listados foram revelados (só os devolvidos), pela mesma condição vigente da consulta e do cartão.
+  const shown = items.slice(0, Math.min(Math.max(args.limit ?? 5, 1), 10));
+  for (const i of shown) { const g = gwById.get(i.id); if (g) revealCurrent(i.id, g, args.priceChannel, "facts"); }
   return { order: args.order, matching: items.length, ...(semPreco.length ? { withoutConfirmedPrice: semPreco.length, note_no_price: "Some items have no confirmed price for this customer and are not ranked; never state an amount for them." } : {}), products: items.slice(0, Math.min(Math.max(args.limit ?? 5, 1), 10)), ...(split ? { firstByTotal: byTotal, note: "price is per installment; products is ordered by installment and firstByTotal wins on the total. Tell the customer both, with installments and totals." } : {}) };
 }
 

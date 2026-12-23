@@ -964,6 +964,7 @@ async function sendV2WhatsappTemplateScoped(
         direction: "out",
         messageType: "template",
         senderName: "Agente IA",
+        authorType: "bot",
         externalId,
         aiAgentUserId: ctx.agentUserId,
         ...(typeof enrichSend.flowToken === "string" && enrichSend.flowToken.trim() ? { flowToken: enrichSend.flowToken.trim() } : {}),
@@ -1176,7 +1177,7 @@ export async function sendV2TextMessage(args: {
    * última mensagem enviada foi de uma pessoa.
    */
   bypassAssignee?: boolean;
-}): Promise<{ sent: boolean; reason?: string }> {
+}): Promise<{ sent: boolean; reason?: string; failed?: string }> {
   if (!args.text.trim()) return { sent: false, reason: "empty" };
   const text = toWhatsAppText(args.text);
   const iv = args.interactive;
@@ -1226,5 +1227,8 @@ export async function sendV2TextMessage(args: {
   // Rascunho de fallback: o provedor falhou ou faltou destino; o cliente não recebe nada.
   if (result?.status === "draft" && isSendFailureReason(result.reason)) noteTurnError("send_failed", { terminal: true });
   traceStep("resposta", `${result?.status === "draft" ? "Salva como rascunho (modo sugestão)" : "Enviada"}: "${preview}"`);
+  // Rascunho por falha do provedor: o cliente não recebeu. `sent` segue true
+  // para o turno (a resposta ficou salva); quem envia sozinho olha `failed`.
+  if (result?.status === "draft" && isSendFailureReason(result.reason)) return { sent: true, failed: result.reason };
   return { sent: true };
 }

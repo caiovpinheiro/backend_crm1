@@ -359,6 +359,38 @@ async function agentAlreadySpoke(conversationId: string): Promise<boolean> {
   }
 }
 
+/** Nova tentativa depois de queda: o gateway atende este agente/telefone e o turno já tem registro durável de ações? Só o gateway grava registro. */
+async function gatewayHasLedger(orgId: string, agentId: string, phone: string | null, turnId: string): Promise<boolean> {
+  try {
+    if (!(await gatewayFor(orgId, agentId, phone))) return false;
+    return await (await import("@/services/ai-gateway/once")).hasActionLedger(orgId, turnId);
+  } catch { return false; }
+}
+
+/** Limpeza por idade do registro durável da organização, oportunista (no máximo a cada 10 min por processo e organização). Sem agendador. */
+const ledgerSweptAt = new Map<string, number>();
+async function gatewayLedgerSweep(orgId: string): Promise<void> {
+  const last = ledgerSweptAt.get(orgId) ?? 0;
+  if (Date.now() - last < 10 * 60_000) return;
+  ledgerSweptAt.set(orgId, Date.now());
+  try { await (await import("@/services/ai-gateway/once")).purgeStaleActionLedger(orgId); } catch { /* melhor esforço */ }
+}
+
+/**
+ * Fim do turno do gateway: apaga o registro durável do turno. Só quem ainda é dono apaga (quem perdeu a posse deixa: outro
+ * processo reprocessa o turno e precisa do registro; a limpeza por idade recolhe). Exceção: o turno volta à fila e a próxima
+ * tentativa precisa do registro; só apaga se esta foi a última tentativa.
+ */
+async function gatewayLedgerEnd(orgId: string, input: V2TurnInput, ownsTurn: () => Promise<boolean>, completed: boolean): Promise<void> {
+  if (!input.turnId) return;
+  try {
+    const { turnMaxAttempts } = await import("@/services/ai/turn-manager");
+    if (!completed && (input.attempt ?? 0) + 1 < turnMaxAttempts()) return;
+    if (!(await ownsTurn())) return;
+    await (await import("@/services/ai-gateway/once")).clearActionLedger(orgId, input.turnId);
+  } catch { /* melhor esforço */ }
+}
+
 /**
  * As mensagens do turno chegaram antes da última resposta do agente: o
  * turno anterior (que rodava quando elas chegaram) já respondeu.
@@ -728,14 +760,16 @@ async function claimQueuedConversationForTurn(conversationId: string, agentUserI
  * conversa durante o turno, nada muda; se o turno encerrou o atendimento, o
  * estado de encerramento fica como está.
  */
-export async function returnQueuedConversationAfterTurn(conversationId: string): Promise<void> {
+export async function returnQueuedConversationAfterTurn(conversationId: string, claimedBy?: string): Promise<void> {
   const db = prisma as unknown as {
-    conversation: { findUnique: (args: unknown) => Promise<{ closedAt: Date | null } | null> };
+    conversation: { findUnique: (args: unknown) => Promise<{ closedAt: Date | null; assignedToId?: string | null } | null> };
     aISimpleConversationState: { updateMany: (args: unknown) => Promise<unknown> };
   };
   try {
-    const conv = await db.conversation.findUnique({ where: { id: conversationId }, select: { closedAt: true } });
+    const conv = await db.conversation.findUnique({ where: { id: conversationId }, select: { closedAt: true, assignedToId: true } });
     if (conv?.closedAt) return;
+    // O turno entregou a conversa a outro agente ou a uma pessoa: ela já tem dono. Devolver à fila desfazia a entrega e a regra disparava de novo, sem fim.
+    if (claimedBy && conv?.assignedToId && conv.assignedToId !== claimedBy) return;
     await db.aISimpleConversationState.updateMany({
       where: { conversationId, owner: "agente", stage: { not: "closed" } },
       data: { owner: "pessoa" },
@@ -812,7 +846,8 @@ export async function processV2Turn(input: V2TurnInput): Promise<V2TurnResult> {
     } finally {
       // Respondeu com a conversa na fila: ela volta para a fila mesmo se o
       // turno falhou no meio.
-      if (peekV2Fact("answerWhileQueued")) await returnQueuedConversationAfterTurn(input.conversationId);
+      const claimed = peekV2Fact("answerWhileQueued") as { agentUserId?: string } | undefined;
+      if (claimed) await returnQueuedConversationAfterTurn(input.conversationId, claimed.agentUserId);
     }
     if (result.error && !v2TraceWasLogged()) {
       traceStep("parada", `Turno encerrado sem resposta: ${result.error}`);
@@ -946,7 +981,11 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // Nova tentativa do mesmo turno depois de uma falha: se a anterior já tinha
   // respondido (o erro veio depois do envio), não responde de novo — o
   // cliente recebia duas respostas, às vezes diferentes.
-  if ((input.attempt ?? 0) > 0 && (await arrivedBeforeLastReply(input.conversationId, input.messageIds))) {
+  const retryAfterReply = (input.attempt ?? 0) > 0 && (await arrivedBeforeLastReply(input.conversationId, input.messageIds));
+  // Gateway: o turno que já fez algo tem registro durável. A nova tentativa vai ao gateway, que usa o registro para não repetir
+  // ação e ainda entregar a resposta que faltou. Sem registro (ou sem gateway para este agente/telefone) vale a regra de sempre.
+  const deferredToGateway = retryAfterReply && !!input.turnId && (await gatewayHasLedger(orgId, resolved!.agentConfigId, phone, input.turnId));
+  if (retryAfterReply && !deferredToGateway) {
     traceStep("entrada", `Tentativa ${(input.attempt ?? 0) + 1} deste turno: a anterior já respondeu antes de falhar → não repete`);
     await logV2Turn({
       organizationId: orgId, conversationId: input.conversationId, agentId: resolved!.agentConfigId, turnId: input.turnId,
@@ -1226,6 +1265,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     !handedByAnotherAgent &&
     (!input.messageType || input.messageType === "text") &&
     isFillerMessage(input.userMessage) &&
+    !deferredToGateway &&
     (await arrivedBeforeLastReply(input.conversationId, input.messageIds))
   ) {
     traceStep("entrada", "Mensagem sem pedido novo que chegou enquanto ele respondia a anterior → sem resposta (a resposta já cobriu)");
@@ -1256,17 +1296,41 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
 
   // Gateway temporário: assume este turno quando ligado para o agente e o telefone; null = segue o motor atual.
   const gateway = owner === "agente" && stage !== "closed" ? await gatewayFor(orgId, resolved.agentConfigId, phone) : null;
-  if (gateway) {
+  // Regra de transferência configurada pelo administrador (por etapa, etiqueta, palavra…) vale antes do modelo: quem a executa é o caminho de regras, mais abaixo.
+  // Nova tentativa do mesmo turno não entra aqui: a etapa pode ter mudado na tentativa anterior, e a resposta ainda é do gateway.
+  const transferRule = gateway && !deferredToGateway ? evaluateV2Rules(config, {
+    userMessage: clientWordsOnly(input.userMessage), messageType: input.messageType, isFirstMessage: !stateRow || (stateRow.stage as V2Stage) === "idle",
+    contactTags: (loadedContext.contactRaw?.tags as string[] | undefined) ?? [],
+    dealStageName: loadedContext.selectedDealRaw?.stageName as string | undefined, dealStageId: loadedContext.selectedDealRaw?.stageId as string | undefined, dealPipelineName: loadedContext.selectedDealRaw?.pipelineName as string | undefined,
+    withinBusinessHours: isWithinV2BusinessHours(config), mediaKinds: [], surveyReceived: counters.surveyPending,
+  }, { ...context, contact: loadedContext.contactRaw ?? null, selectedDeal: loadedContext.selectedDealRaw ?? null }) : null;
+  const ruleTransfers = !!transferRule?.actions.some((x) => x.type === "handoff") && !transferRule.actions.some((x) => RULE_REPLY_ACTION_TYPES.has(x.type));
+  if (gateway && !ruleTransfers) {
     const isText = !input.messageType || ["text", "interactive"].includes(input.messageType);
     const gwArgs = {
       orgId, conversationId: input.conversationId, contactId, turnId: input.turnId, channel: input.channel, userMessage: input.userMessage,
       agent: { userId: resolved.userId, configId: resolved.agentConfigId }, config, context, model: gateway.model, stopTag: gateway.stopTag, queued: waitingInQueue, versionId, ownsTurn,
+      // Só o gateway lê: posse do turno, tentativa e mensagens do turno (conferência antes de enviar e ação durável).
+      claimedAt: input.claimedAt ?? null, attempt: input.attempt ?? 0, messageIds: input.messageIds ?? [],
       ...("fallbackMessage" in gateway ? { fallbackMessage: gateway.fallbackMessage } : {}),
       actionCtx: buildActionCtx(resolved.userId, resolved.agentConfigId, orgId, config, loadedContext, input, contactId, mapV2AutonomyToPrisma(config.autonomyMode)),
     };
     // Mídia: por padrão o modelo do motor atual NÃO responde (nota para a equipe + mensagem reserva). `mediaMode: "legacy"` na chave devolve ao motor atual.
-    const out = isText ? await runGatewayTurn(gwArgs) : gateway.mediaMode === "legacy" ? null : await runGatewayFallback(gwArgs, "media_not_supported");
+    let out: Awaited<ReturnType<typeof runGatewayTurn>> | null;
+    await gatewayLedgerSweep(orgId);
+    try {
+      out = isText ? await runGatewayTurn(gwArgs) : gateway.mediaMode === "legacy" ? null : await runGatewayFallback(gwArgs, "media_not_supported");
+    } catch (err) {
+      await gatewayLedgerEnd(orgId, input, ownsTurn, false);
+      throw err;
+    }
+    await gatewayLedgerEnd(orgId, input, ownsTurn, true);
     if (out) return out;
+  }
+  // Nova tentativa entregue ao gateway que já não o assume (agente mudou, conversa encerrada): o motor atual não responde de novo.
+  if (!gateway && deferredToGateway) {
+    traceStep("entrada", "Tentativa seguinte de turno do gateway, que já não atende esta conversa → não repete");
+    return { handoff: false, closed: false };
   }
 
   function renderConfirmationText(): string {

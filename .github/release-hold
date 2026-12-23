@@ -1,0 +1,11 @@
+# Trava de liberação para produção (decisão do dono, 23/12/2026).
+#
+# Enquanto este arquivo existir no commit promovido, o promote-production.yml
+# só promove se quem disparar digitar no campo "liberar_trava" exatamente o
+# código da linha `codigo=` abaixo. Serve para impedir a promoção ACIDENTAL
+# desta versão (motor negociador + mudanças da agenda) ou de qualquer commit
+# posterior do main que a contenha.
+#
+# Para liberar de vez: PR que apaga este arquivo, depois da autorização do dono.
+codigo=LIBERAR-NEGOCIADOR-2026-12
+motivo=Motor negociador (desligado por chave) e mudanças da agenda do motor atual, em homologação no DEV.

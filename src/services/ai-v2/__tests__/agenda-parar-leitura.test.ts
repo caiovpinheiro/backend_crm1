@@ -107,7 +107,9 @@ const CONFIG = {
   autoSend: { templates: [{ name: "retomada_atendimento", variables: ["@firstName"] }] },
 };
 
-const OUT_OF_WINDOW = { ...CONFIG, autoSend: { ...CONFIG.autoSend, sendWindow: [0, 1, 2, 3, 4, 5, 6].map((day) => ({ day, start: "00:00", end: "01:00" })) } };
+// Fora da janela só o follow-up é adiado (o retorno combinado sai no horário pedido).
+const OUT_OF_WINDOW = { ...CONFIG, followUpSequences: [{ id: "seq-1", name: "Inscrição", dealStages: ["st-1"], steps: [{ after: 60, message: "Oi" }] }], autoSend: { ...CONFIG.autoSend, sendWindow: [0, 1, 2, 3, 4, 5, 6].map((day) => ({ day, start: "00:00", end: "01:00" })) } };
+const FU = { kind: "followup", sequenceId: "seq-1", stepIndex: 0, anchorMessageId: "m-1" };
 const dueRow = (over: Record<string, unknown> = {}) => ({
   id: "row-1",
   organizationId: "org-1",
@@ -211,7 +213,7 @@ describe("agenda × leitura da etiqueta de parar", () => {
     expect(mocks.expired).toHaveBeenCalledWith("agenda", "stopped", "org-1");
   });
   it("(5-5a) depois da retenção pela etiqueta, um adiamento normal (fora da janela de envio) limpa a marca: o atraso que já acabou não cancela a retomada cedo", async () => {
-    setDb({ config: OUT_OF_WINDOW, due: [dueRow({ lastError: `proactive_hold_since=${new Date(NOW.getTime() - 2 * HOUR).toISOString()};stop_tag_unreadable` })] });
+    setDb({ config: OUT_OF_WINDOW, due: [dueRow({ ...FU, lastError: `proactive_hold_since=${new Date(NOW.getTime() - 2 * HOUR).toISOString()};stop_tag_unreadable` })] });
     await processAgendaV2(NOW);
     expect(lastFinish()).toBeNull();
     const r = rescheduled();
@@ -221,7 +223,7 @@ describe("agenda × leitura da etiqueta de parar", () => {
   it("(5-5a') guarda: o mesmo adiamento sem marca da etiqueta (retenção do kill switch ou linha nova) não mexe em lastError, como antes", async () => {
     for (const lastError of [null, `proactive_hold_since=${new Date(NOW.getTime() - 2 * HOUR).toISOString()}`]) {
       mocks.exec.length = 0; mocks.claims.clear();
-      setDb({ config: OUT_OF_WINDOW, due: [dueRow({ lastError })] });
+      setDb({ config: OUT_OF_WINDOW, due: [dueRow({ ...FU, lastError })] });
       await processAgendaV2(NOW);
       const r = rescheduled();
       expect(r).toHaveLength(1);

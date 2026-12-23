@@ -186,11 +186,64 @@ export async function listMessageVariables(args: {
   return vars;
 }
 
-export function renderProductMessage(content: string, values: Record<string, string>): string {
-  return content.replace(/\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g, (_, raw: string) => {
-    const key = raw.toLowerCase();
-    return values[key] ?? "";
-  });
+const VAR_RE = /\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g;
+/** `{{#chave}}…{{/chave}}` (só se a variável tem valor) e `{{^chave}}…{{/chave}}` (só se está vazia). Resolve de dentro para fora (o miolo não tem outra abertura). */
+const BLOCK_RE = /\{\{\s*([#^])\s*([a-zA-Z0-9_.]+)\s*\}\}((?:(?!\{\{\s*[#^])[\s\S])*?)\{\{\s*\/\s*([a-zA-Z0-9_.]+)\s*\}\}/;
+const BLOCK_TAG_LINE_RE = /^[ \t]*(\{\{\s*[#^/][^{}]*\}\})[ \t]*\r?\n/gm;
+
+/** Resolve os blocos condicionais. Sem bloco no texto devolve o próprio texto (modelos antigos renderizam como sempre). */
+function applyBlocks(content: string, values: Record<string, string>): string {
+  if (!BLOCK_RE.test(content)) return content;
+  // Etiqueta sozinha na linha não deixa linha em branco.
+  let out = content.replace(BLOCK_TAG_LINE_RE, "$1");
+  for (let i = 0; i < 20; i++) {
+    const next = out.replace(new RegExp(BLOCK_RE.source, "g"), (all, kind: string, raw: string, inner: string, close: string) => {
+      if (raw.toLowerCase() !== close.toLowerCase()) return all;
+      const filled = (values[raw.toLowerCase()] ?? "").trim() !== "";
+      return (kind === "#") === filled ? inner : "";
+    });
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+export type RenderProductMessageOptions = {
+  /**
+   * Só o caminho do gateway. Liga: (0) blocos condicionais; (1) linha cujas variáveis estão todas vazias é removida; (2) sem desconto (`preco` igual a
+   * `preco_promocional`), linha que usa as duas variáveis juntas ("de X por X") é omitida e, se nenhuma outra linha mostra o preço,
+   * `priceLine` (preço único já formatado) entra no lugar dela; (3) três ou mais quebras de linha seguidas viram duas.
+   */
+  gateway?: { priceLine?: string };
+};
+
+/**
+ * Substitui `{{variavel}}`. Blocos condicionais opcionais `{{#desconto}}…{{/desconto}}` e `{{^desconto}}…{{/desconto}}` só são interpretados
+ * com `options.gateway`. Sem `options` o resultado é o mesmo de sempre, byte a byte, tenha o modelo bloco ou não.
+ */
+export function renderProductMessage(content: string, values: Record<string, string>, options?: RenderProductMessageOptions): string {
+  // Blocos só no gateway: fora dele o texto sai byte a byte como sempre (etiqueta `{{#x}}` fica literal, como antes).
+  const text = options?.gateway ? applyBlocks(content, values) : content;
+  const sub = (line: string) => line.replace(VAR_RE, (_, raw: string) => values[raw.toLowerCase()] ?? "");
+  if (!options?.gateway) return sub(text);
+  const used = (line: string) => [...line.matchAll(VAR_RE)].map((m) => m[1].toLowerCase());
+  const noDiscount = (values.preco ?? "") === (values.preco_promocional ?? "");
+  const lines = text.split("\n");
+  const isPair = (l: string) => { const u = used(l); return noDiscount && u.includes("preco") && u.includes("preco_promocional"); };
+  const showsPrice = (l: string) => !isPair(l) && used(l).some((v) => (v === "preco" || v === "preco_promocional") && (values[v] ?? "") !== "");
+  const priceElsewhere = lines.some(showsPrice);
+  let placed = false;
+  const out: string[] = [];
+  for (const l of lines) {
+    const u = used(l);
+    if (isPair(l)) {
+      if (!priceElsewhere && !placed && options.gateway.priceLine) { out.push(options.gateway.priceLine); placed = true; }
+      continue;
+    }
+    if (u.length > 0 && u.every((v) => (values[v] ?? "").trim() === "")) continue;
+    out.push(sub(l));
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n");
 }
 
 export async function resolveProductMessageTemplate(args: {
@@ -315,6 +368,8 @@ export async function renderProductMessageForProduct(args: {
   unitPrice?: number | null;
   discount?: number | null;
   quantity?: number | null;
+  /** Só o gateway: ver `RenderProductMessageOptions.gateway`. Ausente = o texto de sempre. */
+  gateway?: { priceLine?: string };
 }): Promise<{
   templateId: string | null;
   templateName: string | null;
@@ -354,7 +409,7 @@ export async function renderProductMessageForProduct(args: {
   return {
     templateId: template.id,
     templateName: template.name,
-    text: renderProductMessage(template.content, values).trim() || null,
+    text: renderProductMessage(template.content, values, args.gateway ? { gateway: args.gateway } : undefined).trim() || null,
     gradeUrl,
     gradeFileName,
     gradeMime,

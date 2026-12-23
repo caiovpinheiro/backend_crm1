@@ -60,6 +60,13 @@ import {
 import { isLeadsDistributionEnabled } from "./enabled";
 import { orgSwitchAppliesTo } from "../mode";
 import { getLogger } from "@/lib/logger";
+import {
+  AI_ATTENDING_PROTECTED,
+  guardAutomaticOwnershipChange,
+  originFromTriggerSource,
+  type IfAiAttending,
+  type OwnershipOrigin,
+} from "@/services/ai/ownership-protection";
 
 const log = getLogger("distribution.leads.engine");
 
@@ -69,7 +76,9 @@ export type LeadsDistributionReason =
   | "DONO_PRESERVADO"
   | "NO_TARGET"
   | "SMART_DISTRIBUTION_NOT_ENABLED"
-  | "DISTRIBUTION_DISABLED";
+  | "DISTRIBUTION_DISABLED"
+  /** Proteção `ai.ownershipProtection`: um agente de IA conduz a conversa e a origem é automática. */
+  | typeof AI_ATTENDING_PROTECTED;
 
 export interface LeadsDistributionResult {
   success: boolean;
@@ -117,6 +126,14 @@ export interface ExecuteLeadsDistributionInput {
    * outro modo, ignora o interruptor do Por Leads da aba Distribuição.
    */
   explicitStepMode?: boolean;
+  /**
+   * Quem pediu a troca (ver `ownership-protection.ts`). Ausente = derivada:
+   * `pendingScope` presente é o repasse do agente de IA (mesmo com origem SYSTEM);
+   * o resto vem de `triggerSource`.
+   */
+  ownershipOrigin?: OwnershipOrigin;
+  /** Passo da automação: `take` tira do agente de IA que conduz a conversa. */
+  ifAiAttending?: IfAiAttending;
 }
 
 interface LeadsTarget {
@@ -444,6 +461,26 @@ export async function executeLeadsDistribution(
     return finish({
       success: false,
       reason: "NO_TARGET",
+      selectedUserId: null,
+      selectedUserName: null,
+    });
+  }
+
+  // Proteção da conversa conduzida por agente de IA: antes de qualquer efeito
+  // (marca de rota, sorteio, claim). Pessoa e o próprio agente passam.
+  const aiGuard = await guardAutomaticOwnershipChange({
+    origin:
+      input.ownershipOrigin ??
+      (input.pendingScope ? "ai_agent" : originFromTriggerSource(input.triggerSource)),
+    ifAiAttending: input.ifAiAttending,
+    conversationId: target.conversationId,
+    contactId: target.contactId,
+    dealId: target.dealId,
+  });
+  if (aiGuard.blocked) {
+    return finish({
+      success: false,
+      reason: AI_ATTENDING_PROTECTED,
       selectedUserId: null,
       selectedUserName: null,
     });
