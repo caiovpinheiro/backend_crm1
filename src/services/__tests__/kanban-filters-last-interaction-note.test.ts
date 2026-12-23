@@ -15,12 +15,11 @@ const TO = "2026-12-21T02:59:59.000Z";
 async function where(lastInteractionAt: { from?: string; to?: string }) {
   return JSON.stringify(await buildDealWhereFromFilters({ lastInteractionAt }));
 }
-/** Texto do SQL enviado, com os fragmentos aninhados. */
+/** Texto do SQL enviado, com os fragmentos já juntos. */
 function sentSql(): string {
-  const [strings, ...values] = queryRaw.mock.calls[0]! as [TemplateStringsArray, ...unknown[]];
-  return Array.from(strings)
-    .map((part, i) => part + String((values[i] as { sql?: string } | undefined)?.sql ?? "$"))
-    .join("");
+  const query = queryRaw.mock.calls[0]![0] as { sql: string; values: unknown[] };
+  expect(query.values).toContain("org_1");
+  return query.sql;
 }
 
 beforeEach(() => queryRaw.mockReset());

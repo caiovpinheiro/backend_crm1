@@ -17,6 +17,7 @@ import {
 } from "@/lib/meta-session-window";
 import { chatMessageSqlFilter } from "@/lib/conversation-last-message";
 import { prisma } from "@/lib/prisma";
+import { queryRawForOrg } from "@/lib/raw-sql/org-scoped";
 import { getRequestContext } from "@/lib/request-context";
 import { idleDealWhere, parseIdleMinutes } from "@/services/idle-leads";
 import type { ServerTiming } from "@/lib/server-timing";
@@ -1007,7 +1008,8 @@ async function lastNoteInRangeWhere(range: DateBounds): Promise<Prisma.DealWhere
         AND NOT EXISTS (SELECT 1 FROM notes n
           WHERE n."organizationId" = ${orgId} AND n."contactId" = d."contactId" AND n."createdAt" > ${range.lte})`
       : Prisma.empty;
-    const rows = await prisma.$queryRaw<{ id: string }[]>`
+    // raw-sql-revisado: organizationId filtra notes, deals e contacts em todos os ramos; devolve só ids de negócio
+    const rows = await queryRawForOrg<{ id: string }[]>(prisma, orgId, Prisma.sql`
       WITH cand AS (
         SELECT DISTINCT n."dealId", n."contactId" FROM notes n
         WHERE n."organizationId" = ${orgId} ${from} ${to}
@@ -1019,10 +1021,10 @@ async function lastNoteInRangeWhere(range: DateBounds): Promise<Prisma.DealWhere
       )
       SELECT d.id FROM ids
       JOIN deals d ON d.id = ids.id AND d."organizationId" = ${orgId}
-      LEFT JOIN contacts ct ON ct.id = d."contactId"
+      LEFT JOIN contacts ct ON ct.id = d."contactId" AND ct."organizationId" = ${orgId}
       WHERE TRUE ${isLast}
       LIMIT ${NOTE_INTERACTION_ID_CAP + 1}
-    `;
+    `);
     if (rows.length <= NOTE_INTERACTION_ID_CAP) return { id: { in: rows.map((r) => r.id) } };
   }
 

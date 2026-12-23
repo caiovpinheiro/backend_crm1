@@ -8,19 +8,19 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 546 | 99 |
+| `src/` inteiro | 547 | 99 |
 | Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 259 | 27 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
-| org_no_texto | 295 | 116 |
+| org_no_texto | 296 | 116 |
 | sem_org_no_texto | 129 | 80 |
 | catalogo_ou_ddl | 122 | 63 |
 
 | Via | Chamadas |
 |---|---|
 | cru | 538 |
-| involucro | 8 |
+| involucro | 9 |
 
 | Método | Chamadas |
 |---|---|
@@ -28,7 +28,7 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 | $executeRawUnsafe | 166 |
 | $queryRawUnsafe | 155 |
 | $executeRaw | 43 |
-| queryRawForOrg | 8 |
+| queryRawForOrg | 9 |
 
 ### Fonte dos identificadores (consultas sem org no texto)
 
@@ -112,6 +112,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/deals.ts` | `terminalEffectNeeds` | cru | — | controle de transação, sem tabela nem parâmetro. |
 | `src/services/deals.ts` | `terminalEffectNeeds` | cru | — | controle de transação, sem tabela nem parâmetro. |
 | `src/services/deals.ts` | `terminalEffectNeeds` | cru | — | controle de transação, sem tabela nem parâmetro. |
+| `src/services/kanban-filters.ts` | `lastNoteInRangeWhere` | involucro | `contacts`, `deals`, `notes` | organizationId filtra notes, deals e contacts em todos os ramos; devolve só ids de negócio |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | SET TRANSACTION READ ONLY, sem dado de cliente |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | catálogo (to_regclass), nome de tabela constante do registro |
 | `src/services/privacy/post-deletion-check.ts` | `verifyPostDeletion` | cru | — | só count(*) por id do titular, sem devolver linha; uso real só com autorização do dono (E0.5c) |
@@ -206,7 +207,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/distribution/leads/engine.ts` | 4 | 3 | 0 | 1 |  |
 | `src/services/email-schema-ensure.ts` | 4 | 0 | 0 | 4 |  |
 | `src/services/inventory.ts` | 1 | 1 | 0 | 0 |  |
-| `src/services/kanban-filters.ts` | 21 | 21 | 0 | 0 |  |
+| `src/services/kanban-filters.ts` | 22 | 22 | 0 | 0 |  |
 | `src/services/mcp/retention.ts` | 1 | 0 | 1 | 0 |  |
 | `src/services/painel-deals.ts` | 5 | 5 | 0 | 0 |  |
 | `src/services/painel-insights.ts` | 2 | 2 | 0 | 0 |  |
