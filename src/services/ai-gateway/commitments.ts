@@ -9,6 +9,9 @@ import { createHash } from "node:crypto";
 import { moneyPattern, parseAmount, type OrgMoney } from "@/lib/money";
 import * as priceModule from "./price";
 import { sameCommitment, type Commitment } from "./conv-state";
+import { rewriteMismatchedDaypartWish } from "@/lib/daypart-wish";
+
+const DAYPART_REF = new Date("2026-01-01T18:00:00Z"); // 15h em São Paulo: período da tarde
 
 export type Revealed = { productId: string; commitment: Commitment; via: "facts" | "next" | "card" };
 type UsedLike = { toolName: string; args: unknown; result: unknown };
@@ -107,8 +110,8 @@ export function spokenCommitments(revealed: Revealed[], text: string, money: Org
  * e trata qualquer saudação/desejo de período (dia, tarde, noite) como o mesmo termo. Os valores do texto não mudam com esses ajustes.
  */
 export function textKey(t: string): string {
-  const n = (t ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
-    .replace(/boa noite de estudos|bons estudos/g, " bonsestudos ")
+  // Mesma troca de saudação que o envio faz (lib/daypart-wish), num horário de referência: o texto antes e depois do envio dá a mesma impressão.
+  const n = rewriteMismatchedDaypartWish(t ?? "", DAYPART_REF).normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
     .replace(/\b(otim[ao]|boa|bom) (noite|dia|tarde)\b/g, " periodo ")
     .replace(/[^\p{L}\p{N}]/gu, "");
   return createHash("sha256").update(n).digest("hex").slice(0, 32);

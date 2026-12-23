@@ -22,3 +22,14 @@ describe("valor máximo dito pela pessoa", () => {
     expect(d.contract).toBe("broken");
   });
 });
+
+describe("universalidade dos marcadores e da impressão do texto", async () => {
+  const { textKey } = await import("../commitments");
+  it("ação feita na primeira pessoa segue conferida sem vocabulário de segmento", () => {
+    for (const t of ["Já te inscrevi.", "Preenchi seus dados.", "Concluí o pedido.", "Recebi seu documento."]) expect(mayClaim(t)).toBe(true);
+  });
+  it("a impressão do texto não muda com a troca de saudação feita no envio", () => {
+    expect(textKey("Até mais, boa noite!")).toBe(textKey("Até mais, boa tarde!"));
+    expect(textKey("Qualquer coisa me chama. Boa noite de estudos!")).toBe(textKey("Qualquer coisa me chama. Bons estudos!"));
+  });
+});

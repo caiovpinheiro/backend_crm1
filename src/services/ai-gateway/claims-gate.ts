@@ -12,7 +12,7 @@ const MARKERS = [
   // terceiros
   /\b(?:equipe|time|consultor\w*|atendente\w*|pessoa|alguem|humano|setor|gerente|supervisor\w*|central|responsavel)\b/i,
   // ações do atendimento pelo nome
-  /\b(?:anot\w*|registr\w*|avis\w*|encaminh\w*|envi\w*|mand\w*|reserv\w*|agend\w*|transfer\w*|alter\w*|cadastr\w*|inscrevi|matriculei|formulario|link|cartao|proposta)\b/i,
+  /\b(?:anot\w*|registr\w*|avis\w*|encaminh\w*|envi\w*|mand\w*|reserv\w*|agend\w*|transfer\w*|alter\w*|cadastr\w*|\w*screvi|preenchi|inclui|conclui|emiti|recebi|formulario|link|cartao|proposta)\b/i,
   // comparação de preço (só vale com consulta específica)
   /\b(?:mais barat\w*|mais car\w*|menor (?:valor|preco)|maior (?:valor|preco|desconto)|melhor (?:condicao|preco|valor))\b/i,
 ];

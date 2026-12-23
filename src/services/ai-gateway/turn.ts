@@ -4,7 +4,7 @@
  */
 import { tool, type ModelMessage, type ToolSet } from "ai";
 import { z } from "zod";
-import { moneyPattern, orgMoney, parseAmount, type OrgMoney } from "@/lib/money";
+import { moneyFormat, moneyPattern, orgMoney, parseAmount, type OrgMoney } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
 import type { V2Action, V2AgentConfig, V2CRMContext } from "@/lib/ai-v2/types";
 import { getAgentApiKey } from "@/services/ai/agent-key";
@@ -735,7 +735,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     if (!L || !text) return text;
     const over = [...canonicalAmounts(text, money).matchAll(/R\$ (\d+,\d{2})/g)].map((m) => Number(m[1].replace(",", "."))).filter((v) => v > L + 0.009);
     if (!over.length) return text;
-    const lim = `R$ ${L.toFixed(2).replace(".", ",")}`;
+    const lim = moneyFormat(money).format(L);
     const r = await ask([{ role: "assistant", content: text }, { role: "user", content: `[sistema] Esta mensagem NÃO foi enviada. A pessoa disse que pode pagar no máximo ${lim}. Mantenha as condições consultadas para o item dela, ditas como o que existe hoje, e o que já foi feito (pedido registrado, equipe avisada): só não pergunte se cabe nem convide a seguir com valor acima disso, e não ofereça outro item acima desse valor. Se a pessoa aceita outro item, procure nas consultas o que cabe (offers_by_price). Termine com o próximo passo concreto. Já consultado e feito neste turno: ${usedForRewrite()}. Responda chamando ${DECISION_TOOL}.` }], { only: lookupsAndReply() }).catch(() => "");
     if (!r) return text;
     const h = await honest(r);
