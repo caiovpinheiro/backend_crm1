@@ -392,10 +392,16 @@ function emulateDealFindMany(args: {
 
 function emulateDealGroupBy(args: { where: AnyWhere }) {
   const counts = new Map<string, number>();
+  const values = new Map<string, number>();
   for (const d of DEALS.filter((d) => evalDealWhere(d, args.where))) {
     counts.set(d.stageId, (counts.get(d.stageId) ?? 0) + 1);
+    values.set(d.stageId, (values.get(d.stageId) ?? 0) + d.value);
   }
-  return [...counts].map(([stageId, n]) => ({ stageId, _count: { _all: n } }));
+  return [...counts].map(([stageId, n]) => ({
+    stageId,
+    _count: { _all: n },
+    _sum: { value: new Prisma.Decimal(values.get(stageId) ?? 0) },
+  }));
 }
 
 /** `$queryRaw` aceita template (strings, ...values) ou um `Prisma.Sql`. */
@@ -433,10 +439,14 @@ function rankRows(
   const byStage = new Map<string, DealRow[]>();
   for (const d of rows) byStage.set(d.stageId, [...(byStage.get(d.stageId) ?? []), d]);
   // `total` = COUNT(*) OVER (PARTITION BY "stageId"): a etapa inteira, não o corte.
-  const out: { id: string; stageId: string; rn: number; total: number }[] = [];
+  // `total_value` = SUM(value) OVER (PARTITION BY "stageId"): o driver devolve Decimal/texto.
+  const out: { id: string; stageId: string; rn: number; total: number; total_value: string }[] = [];
   for (const [stageId, ds] of byStage) {
+    const totalValue = ds.reduce((sum, d) => sum + d.value, 0).toFixed(2);
     ds.sort(cmp).forEach((d, i) => {
-      if (i + 1 <= maxPerStage) out.push({ id: d.id, stageId, rn: i + 1, total: ds.length });
+      if (i + 1 <= maxPerStage) {
+        out.push({ id: d.id, stageId, rn: i + 1, total: ds.length, total_value: totalValue });
+      }
     });
   }
   // Embaralha de propósito: o código não pode depender da ordem física.
@@ -460,7 +470,11 @@ function emulateRaw(call: unknown[]): unknown[] {
     const mul = dir === "desc" ? -1 : 1;
     // O total vem da janela dos CANDIDATOS (todos os que casam, antes do teto).
     const totalByStage = new Map<string, number>();
-    for (const d of matched) totalByStage.set(d.stageId, (totalByStage.get(d.stageId) ?? 0) + 1);
+    const valueByStage = new Map<string, number>();
+    for (const d of matched) {
+      totalByStage.set(d.stageId, (totalByStage.get(d.stageId) ?? 0) + 1);
+      valueByStage.set(d.stageId, (valueByStage.get(d.stageId) ?? 0) + d.value);
+    }
     return rankRows(
       candidates,
       (a, b) => {
@@ -473,7 +487,11 @@ function emulateRaw(call: unknown[]): unknown[] {
         return a.id < b.id ? -1 : 1;
       },
       maxPerStage,
-    ).map((r) => ({ ...r, total: totalByStage.get(r.stageId) ?? 0 }));
+    ).map((r) => ({
+      ...r,
+      total: totalByStage.get(r.stageId) ?? 0,
+      total_value: (valueByStage.get(r.stageId) ?? 0).toFixed(2),
+    }));
   }
 
   if (text.includes('PARTITION BY d."stageId"')) {
@@ -499,6 +517,9 @@ function emulateRaw(call: unknown[]): unknown[] {
   }
 
   if (text.includes("FROM deal_products")) return [];
+  // Extras do card D4 (`board-card-extras.ts`): cenários sem histórico/automação.
+  if (text.includes("FROM deal_events e")) return [];
+  if (text.includes("FROM automation_contexts ac")) return [];
 
   if (text.includes("per_contact AS")) {
     // Prévia do card numa consulta (K2): values[0] = contatos; último = teto
@@ -1084,6 +1105,49 @@ describe("board: contagem por etapa sem consulta à parte (K3)", () => {
     expect(byId.get("s2")).toMatchObject({ totalCount: 4, loadedCount: 2, hasMore: true });
     // s3: só d13 aberto.
     expect(byId.get("s3")).toMatchObject({ totalCount: 1, loadedCount: 1, hasMore: false });
+    // D4: soma do valor da etapa INTEIRA (10 por negócio), não só dos 2 carregados.
+    expect(byId.get("s1")?.totalValue).toBe(50);
+    expect(byId.get("s2")?.totalValue).toBe(40);
+    expect(byId.get("s3")?.totalValue).toBe(10);
+  });
+
+  it("totalValue também no caminho por última interação (mesma janela dos candidatos)", async () => {
+    currentWhere = { status: "OPEN" };
+    const board = await withOrg(() =>
+      getBoardData(PIPELINE, null, undefined, undefined, {
+        perStage: 1,
+        sortField: "lastInteraction",
+        sortDirection: "desc",
+      }),
+    );
+    const byId = new Map(board.map((s) => [s.id, s]));
+    expect(byId.get("s1")).toMatchObject({ totalCount: 5, loadedCount: 1, totalValue: 50 });
+    expect(byId.get("s2")).toMatchObject({ totalCount: 4, loadedCount: 1, totalValue: 40 });
+  });
+
+  it("SQL das janelas e da contagem por cursor somam `value` na mesma passada", () => {
+    const where = translateDealWhereToSql({ status: "OPEN" })!;
+    const ranked = buildRankedBoardDealsSql({
+      orgId: ORG,
+      stageIds: ["s1"],
+      whereSql: where,
+      orderBy: Prisma.sql`d."position" ASC`,
+      maxPerStage: 5,
+    }).strings.join("?");
+    expect(ranked).toContain('SUM(d.value) OVER (PARTITION BY d."stageId") AS total_value');
+    const li = buildLastInteractionRankedSql({
+      orgId: ORG,
+      stageIds: ["s1"],
+      whereSql: where,
+      direction: "desc",
+      scanCap: 10,
+      maxPerStage: 5,
+    }).strings.join("?");
+    expect(li).toContain('SUM(d.value) OVER (PARTITION BY d."stageId") AS total_value');
+    expect(li).toContain("r.total_value");
+    const totals = buildBoardStageTotalsSql({ orgId: ORG, stageIds: ["s1"], whereSql: where })
+      .strings.join("?");
+    expect(totals).toContain("SUM(d.value) AS total_value");
   });
 
   it("etapa sem nenhum negócio casando: total 0 (sem linha na janela), não o tamanho da página", async () => {
@@ -1215,7 +1279,8 @@ describe("board completo (getBoardData) com passagem única em messages", () => 
     expect(h.stageFindMany).toHaveBeenCalledTimes(1);
     expect(findManyCalls()).toBe(1);
     expect(h.dealGroupBy).not.toHaveBeenCalled();
-    expect(rawCalls()).toBe(3);
+    // janela + produtos + prévia + extras D4 (entrada na etapa, automação).
+    expect(rawCalls()).toBe(5);
     const previewCalls = h.queryRaw.mock.calls.filter((c) =>
       parseRawCall(c).text.includes("FROM messages"),
     );
@@ -1384,5 +1449,127 @@ describe("mapWithConcurrency", () => {
     const fn = vi.fn(async () => 1);
     expect(await __boardInternal.mapWithConcurrency([], 4, fn)).toEqual([]);
     expect(fn).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 6) Campos do card D4: entrada na etapa, próxima tarefa, automação, fechamento
+// ---------------------------------------------------------------------------
+
+describe("card D4 (stageEnteredAt / nextActivity / automationRun / closedAt)", () => {
+  it("cada card recebe os campos; 2 consultas a mais para o board inteiro", async () => {
+    currentWhere = {};
+    const base = h.queryRaw.getMockImplementation()!;
+    h.queryRaw.mockImplementation(async (...call: unknown[]) => {
+      const { text } = parseRawCall(call);
+      if (text.includes("FROM deal_events e")) {
+        return [
+          { id: "d07", entered_at: at(500) },
+          { id: "d08", entered_at: null },
+        ];
+      }
+      if (text.includes("FROM automation_contexts ac")) {
+        return [
+          {
+            contactId: "c4",
+            automationId: "a1",
+            automation_name: "Boas-vindas",
+            status: "RUNNING",
+            pinned_deal_id: null,
+            step_index: 2,
+            step_count: 5,
+          },
+        ];
+      }
+      return base(...call);
+    });
+    h.dealFindMany.mockImplementation(async (args: Parameters<typeof emulateDealFindMany>[0]) =>
+      (emulateDealFindMany(args) as Record<string, unknown>[]).map((card) =>
+        card.id === "d07"
+          ? {
+              ...card,
+              activities: [
+                {
+                  id: "act-2",
+                  type: "CALL",
+                  title: "Ligar",
+                  scheduledAt: at(900),
+                  createdAt: at(1),
+                },
+                {
+                  id: "act-1",
+                  type: "TASK",
+                  title: "Enviar proposta",
+                  scheduledAt: at(100),
+                  createdAt: at(2),
+                },
+              ],
+            }
+          : { ...card, closedAt: card.status === "WON" ? at(600) : null },
+      ),
+    );
+
+    const board = await withOrg(() =>
+      getBoardData(PIPELINE, null, "ALL", undefined, { perStage: 7 }),
+    );
+    const card = (id: string) =>
+      board.flatMap((s) => s.deals).find((d) => d.id === id) as unknown as Record<string, unknown>;
+
+    // Date em memória; texto ISO quando vem do JSON do cache.
+    const iso = (v: unknown) => (v == null ? v : new Date(v as string).toISOString());
+    expect(iso(card("d07").stageEnteredAt)).toBe(at(500).toISOString());
+    expect(card("d08").stageEnteredAt).toBeNull();
+    // Sem linha na consulta → null (não inventa data).
+    expect(card("d09").stageEnteredAt).toBeNull();
+
+    // A mais próxima, atrasada em relação a agora (fixture em jan/2026).
+    const next = card("d07").nextActivity as Record<string, unknown>;
+    expect({ ...next, dueAt: iso(next.dueAt) }).toEqual({
+      id: "act-1",
+      type: "TASK",
+      title: "Enviar proposta",
+      dueAt: at(100).toISOString(),
+      overdue: true,
+    });
+    expect(card("d07").pendingActivities).toBe(2);
+    expect(card("d07").activities).toBeUndefined();
+    expect(card("d08").nextActivity).toBeNull();
+
+    // c4 só tem o d07.
+    expect(card("d07").automationRun).toEqual({
+      automationId: "a1",
+      automationName: "Boas-vindas",
+      stepIndex: 2,
+      stepCount: 5,
+      status: "RUNNING",
+    });
+    expect(card("d08").automationRun).toBeNull();
+
+    // Ganho: `closedAt` do próprio negócio, como já vinha.
+    expect(iso(card("d11").closedAt)).toBe(at(600).toISOString());
+
+    const extraCalls = h.queryRaw.mock.calls.filter((c) => {
+      const { text } = parseRawCall(c);
+      return text.includes("FROM deal_events e") || text.includes("FROM automation_contexts ac");
+    });
+    expect(extraCalls).toHaveLength(2);
+    // Só os cards carregados entram nas consultas.
+    const enteredCall = extraCalls.find((c) => parseRawCall(c).text.includes("FROM deal_events e"))!;
+    const ids = parseRawCall(enteredCall).values.find((v) => Array.isArray(v)) as string[];
+    expect([...ids].sort()).toEqual(board.flatMap((s) => s.deals.map((d) => d.id)).sort());
+  });
+
+  it("include do card pede as tarefas pendentes mais próximas primeiro", async () => {
+    currentWhere = { status: "OPEN" };
+    await withOrg(() => getBoardData(PIPELINE, null, undefined, undefined, { perStage: 6 }));
+    const hydrate = h.dealFindMany.mock.calls
+      .map((c) => c[0] as { include?: { activities?: unknown } })
+      .find((a) => a.include?.activities);
+    expect(hydrate?.include?.activities).toMatchObject({
+      where: { completed: false },
+      select: { id: true, type: true, title: true, scheduledAt: true, createdAt: true },
+      orderBy: [{ scheduledAt: { sort: "asc", nulls: "last" } }, { createdAt: "asc" }, { id: "asc" }],
+      take: 5,
+    });
   });
 });

@@ -50,6 +50,13 @@ import {
   type DistributionResponsibleView,
 } from "./responsibles";
 import { getLogger } from "@/lib/logger";
+import {
+  AI_ATTENDING_PROTECTED,
+  guardAutomaticOwnershipChange,
+  originFromTriggerSource,
+  type IfAiAttending,
+  type OwnershipOrigin,
+} from "@/services/ai/ownership-protection";
 
 const log = getLogger("distribution.engine");
 
@@ -69,7 +76,12 @@ export type DistributionReason =
   | "NO_DEPARTMENT"
   | "RETIRED_WHATSAPP_CHANNEL"
   /** Modo Por Leads (manual por departamento): ninguém elegível no rodízio agora. */
-  | "NO_ELIGIBLE_PARTICIPANT";
+  | "NO_ELIGIBLE_PARTICIPANT"
+  /**
+   * Proteção `ai.ownershipProtection` ligada: um agente de IA conduz a conversa e a
+   * origem é automática. Nada foi distribuído (ver `ownership-protection.ts`).
+   */
+  | typeof AI_ATTENDING_PROTECTED;
 
 /**
  * Só para o `DistributionLog` (coluna livre): registra que a redistribuição
@@ -141,6 +153,17 @@ export interface ExecuteDistributionInput {
   reassignOnlyIfEligible?: boolean;
   /** Momento de referência (testes). Default: agora. */
   now?: Date;
+  /**
+   * Quem pediu a troca (ver `ownership-protection.ts`). Ausente = derivada de
+   * `triggerSource`. Só `automation` e `system` são barrados pela proteção.
+   */
+  ownershipOrigin?: OwnershipOrigin;
+  /**
+   * Passo da automação: `take` tira a conversa do agente de IA que a conduz
+   * (opção explícita do passo). Ausente = mantém com o agente quando a
+   * proteção da organização está ligada.
+   */
+  ifAiAttending?: IfAiAttending;
 }
 
 /**
@@ -656,6 +679,27 @@ async function writeLog(
 }
 
 /**
+ * Distribuição barrada pela proteção do agente de IA: grava UM registro por conversa
+ * enquanto o estado não muda (o dreno repassa o mesmo item a cada passagem). O estado
+ * muda quando outro registro de distribuição da conversa aparece depois deste.
+ */
+async function writeProtectedLogOnce(input: ExecuteDistributionInput): Promise<void> {
+  try {
+    if (input.conversationId) {
+      const last = await prisma.distributionLog.findFirst({
+        where: { conversationId: input.conversationId },
+        orderBy: { createdAt: "desc" },
+        select: { reason: true },
+      });
+      if (last?.reason === AI_ATTENDING_PROTECTED) return;
+    }
+  } catch {
+    /* observabilidade: na dúvida, grava */
+  }
+  await writeLog(input, false, AI_ATTENDING_PROTECTED, null, []);
+}
+
+/**
  * Distribuição REAL: avalia, seleciona, ATRIBUI o owner (propagando para
  * contato/conversa), atualiza `lastExecutionAt` e grava `DistributionLog`.
  * Deve rodar dentro de `withOrgContext` / contexto org-scoped.
@@ -728,6 +772,27 @@ export async function executeDistribution(
         evaluated: [],
       };
     }
+  }
+
+  // Proteção da conversa conduzida por agente de IA: antes de qualquer efeito
+  // (departamento gravado, dono limpo, fila). Origem de pessoa e do próprio
+  // agente passam; chave desligada = nenhuma outra consulta.
+  const aiGuard = await guardAutomaticOwnershipChange({
+    origin: rawInput.ownershipOrigin ?? originFromTriggerSource(rawInput.triggerSource),
+    ifAiAttending: rawInput.ifAiAttending,
+    conversationId: rawInput.conversationId,
+    contactId: rawInput.contactId,
+    dealId: rawInput.dealId,
+  });
+  if (aiGuard.blocked) {
+    await writeProtectedLogOnce(rawInput);
+    return {
+      success: false,
+      reason: AI_ATTENDING_PROTECTED,
+      selectedUserId: null,
+      selectedUserName: null,
+      evaluated: [],
+    };
   }
 
   const input = await hydrateDistributionIds(rawInput);
@@ -1276,7 +1341,19 @@ export async function executeDistribution(
       contactId: input.contactId ?? preAssignSnap?.contactId ?? null,
       dealId: input.dealId ?? null,
       origin: input.triggerSource === "AI_AGENT" ? "ai_handoff" : "distribution",
+      ownershipOrigin: input.ownershipOrigin ?? originFromTriggerSource(input.triggerSource),
+      ifAiAttending: input.ifAiAttending,
     });
+    if (applied.status === "kept_ai") {
+      await writeProtectedLogOnce(input);
+      return {
+        success: false,
+        reason: AI_ATTENDING_PROTECTED,
+        selectedUserId: null,
+        selectedUserName: null,
+        evaluated,
+      };
+    }
     if (applied.status === "kept_human" && applied.humanUserId) {
       await resolvePendingForConversation(input.conversationId, applied.humanUserId);
       await writeLog(input, true, "KEPT_HUMAN_ATTENDING", applied.humanUserId, evaluated);

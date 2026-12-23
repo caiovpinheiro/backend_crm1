@@ -114,6 +114,12 @@ export async function PUT(request: Request, context: RouteContext) {
         }));
       }
 
+      // `active` igual ao atual não liga nem desliga: quem só edita continua salvando.
+      if (payload.active !== undefined && payload.active !== existing.active) {
+        const deniedPublish = await requirePermission(session.user, "automation:publish");
+        if (deniedPublish) return deniedPublish;
+      }
+
       if (Object.keys(payload).length === 0) {
         return NextResponse.json({ message: "Nenhum campo para atualizar." }, { status: 400 });
       }

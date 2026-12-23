@@ -155,7 +155,7 @@ import { POST as IMPORT } from "../import-kommo/route";
 
 const ANA = { id: "u-ana", name: "Ana", organizationId: "org-a" };
 const BIA = { id: "u-bia", name: "Bia", organizationId: "org-b" };
-const ALL = ["view", "create", "edit", "delete"].map((a) => `automation:${a}`);
+const ALL = ["view", "create", "edit", "publish", "delete"].map((a) => `automation:${a}`);
 
 const req = (method: string, body?: unknown, qs = "") =>
   new Request(`http://localhost/api/automations${qs}`, {
@@ -444,6 +444,32 @@ describe("versões", () => {
     expect(steps[0].config.nextStepId).toBe(steps[1].id);
   });
 
+  it("importação aponta as três saídas do Aguardar documento para os passos criados", async () => {
+    const res = (await IMPORT(
+      req("POST", {
+        name: "Importada",
+        triggerType: "message_received",
+        steps: [
+          {
+            id: "doc",
+            type: "wait_for_document",
+            config: { documentGotoStepId: "d", textGotoStepId: "t", timeoutGotoStepId: "o" },
+          },
+          { id: "d", type: "finish", config: {} },
+          { id: "t", type: "finish", config: {} },
+          { id: "o", type: "finish", config: {} },
+        ],
+      }),
+    )) as Response;
+    const { automationId } = await res.json();
+    const [doc, received, text, timeout] = (await version(automationId, 1)).body.config.steps;
+    expect(doc.config).toEqual({
+      documentGotoStepId: received.id,
+      textGotoStepId: text.id,
+      timeoutGotoStepId: timeout.id,
+    });
+  });
+
   it("falha ao guardar a versão não impede o salvamento nem o histórico", async () => {
     h.versionsFail = true;
     const a = await create();
@@ -464,5 +490,141 @@ describe("versões", () => {
     h.permissions = new Set(["automation:edit"]);
     expect((await versions(a.id)).status).toBe(403);
     expect((await version(a.id, 1)).status).toBe(403);
+  });
+});
+
+describe("importação aponta as ligações para os passos criados", () => {
+  const importSteps = async (body: Row) => {
+    const res = (await IMPORT(req("POST", body))) as Response;
+    expect(res.status).toBe(201);
+    const { automationId } = await res.json();
+    return (await version(automationId, 1)).body.config.steps as Row[];
+  };
+
+  /** `to(n)` = id do n-ésimo destino: o do arquivo na entrada, o do passo criado na saída. */
+  it.each<[string, string, (to: (n: number) => string) => Row]>([
+    ["condição", "condition", (to) => ({
+      branches: [
+        { id: "b1", label: "A", rules: [], nextStepId: to(0) },
+        { id: "b2", label: "B", rules: [], nextStepId: to(1) },
+      ],
+      elseStepId: to(2),
+    })],
+    ["horário de atendimento", "business_hours", (to) => ({ nextStepId: to(0), elseStepId: to(1) })],
+    ["status do agente", "check_agent_status", (to) => ({ nextStepId: to(0), elseStepId: to(1) })],
+    ["lista do WhatsApp", "send_whatsapp_list", (to) => ({
+      rows: [{ title: "Um", gotoStepId: to(0) }, { title: "Dois", gotoStepId: to(1) }],
+      elseGotoStepId: to(2),
+    })],
+    ["protocolo de encerramento", "closing_protocol", (to) => ({
+      encerrarStepId: to(0),
+      devolverStepId: to(1),
+      receivedGotoStepId: to(2),
+    })],
+    ["botões", "question", (to) => ({
+      buttons: [{ text: "Sim", gotoStepId: to(0) }, { text: "Fim", gotoStepId: "__none__" }],
+      elseGotoStepId: to(1),
+      timeoutGotoStepId: to(2),
+    })],
+  ])("%s", async (_nome, type, config) => {
+    const [step, ...targets] = await importSteps({
+      name: "Importada",
+      triggerType: "message_received",
+      steps: [
+        { id: "origem", type, config: config((n) => `arquivo${n}`) },
+        ...[0, 1, 2].map((n) => ({ id: `arquivo${n}`, type: "finish", config: {} })),
+      ],
+    });
+    expect(step.config).toEqual(config((n) => targets[n].id));
+  });
+
+  it("bot do Kommo mantém os campos próprios dele ligados", async () => {
+    const goto = (step: number) => ({ handler: "goto", params: { type: "question", step } });
+    const when = (term2: string, step: number) => ({
+      handler: "conditions",
+      params: { conditions: [{ term1: "{{message_text}}", term2, operation: "=" }], result: [goto(step)] },
+    });
+    const [message, condition, wait, finish] = await importSteps({
+      model: {
+        name: "Bot",
+        text: {
+          0: { block_uuid: "a", question: [{ handler: "send_message", params: { text: "Oi" } }, goto(1)] },
+          1: { block_uuid: "b", question: [when("1", 2), when("2", 3), goto(3)] },
+          2: {
+            block_uuid: "c",
+            question: [{
+              handler: "waits",
+              params: {
+                conditions: [
+                  { event: { source: "message" }, action: { step: 0 } },
+                  { event: { source: "timer", delay: 60 }, action: { step: 3 } },
+                ],
+              },
+            }],
+          },
+          3: { block_uuid: "d", finish: [] },
+        },
+      },
+    });
+    expect(message.config._nextStepId).toBe(condition.id);
+    expect(condition.config).toMatchObject({
+      _trueGotoStepId: wait.id,
+      _falseGotoStepId: finish.id,
+      _branches: [{ gotoStepId: wait.id }, { gotoStepId: finish.id }],
+    });
+    expect(wait.config).toMatchObject({
+      _answeredGotoStepId: message.id,
+      elseGotoStepId: message.id,
+      timeoutGotoStepId: finish.id,
+    });
+  });
+});
+
+describe("ligar e desligar exige também automation:publish", () => {
+  const semPublicar = () => {
+    h.permissions = new Set(ALL.filter((k) => k !== "automation:publish"));
+  };
+  const recusado = async (res: Response) => {
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ required: "automation:publish" });
+  };
+
+  it("quem só edita não liga nem desliga, pelo botão ou salvando", async () => {
+    const on = await create({ active: true });
+    const off = await create();
+    semPublicar();
+    for (const a of [on, off]) {
+      await recusado((await TOGGLE(req("POST"), ctx(a.id))) as Response);
+      await recusado((await PUT(req("PUT", { name: "Outro", active: !a.active }), ctx(a.id))) as Response);
+    }
+    expect(h.automations.map((a) => [a.name, a.active])).toEqual([
+      ["Boas-vindas", true],
+      ["Boas-vindas", false],
+    ]);
+    expect(h.audit).toHaveLength(2);
+  });
+
+  it("quem só edita continua salvando, mesmo mandando `active` igual ao atual", async () => {
+    const a = await create({ active: true });
+    semPublicar();
+    const res = (await PUT(req("PUT", { name: "Nova", active: true }), ctx(a.id))) as Response;
+    expect(res.status).toBe(200);
+    expect(h.automations[0]).toMatchObject({ name: "Nova", active: true });
+  });
+
+  it("quem só cria cria desligada, não ligada", async () => {
+    semPublicar();
+    const body = { name: "X", triggerType: "message_received", triggerConfig: {}, active: true };
+    await recusado((await CREATE(req("POST", body))) as Response);
+    expect(h.automations).toHaveLength(0);
+    expect((await create({ active: false })).active).toBe(false);
+  });
+
+  it("só `automation:publish`, sem editar, não passa a ligar", async () => {
+    const a = await create();
+    h.permissions = new Set(["automation:publish"]);
+    const res = (await TOGGLE(req("POST"), ctx(a.id))) as Response;
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ required: "automation:edit" });
   });
 });

@@ -16,6 +16,8 @@ import { getDealPanelFieldsForDeal } from "@/services/contacts";
 import { logEvent } from "@/services/activity-log";
 import { getLogger } from "@/lib/logger";
 import { ServerTiming } from "@/lib/server-timing";
+import { getOrgIdOrThrow } from "@/lib/request-context";
+import { loadStageEnteredAtByDeal } from "@/services/board-card-extras";
 
 const log = getLogger("api/deals/[id]");
 
@@ -69,6 +71,10 @@ export async function GET(request: Request, context: RouteContext) {
     // A URL pode ser o número público (?deal=1389). Os valores estão no id
     // interno; buscar com o número devolve todos os campos vazios.
     const panelFieldsPromise = getDealPanelFieldsForDeal(deal.id).catch(() => []);
+    // Entrada na etapa atual (histórico `deal_events`); falha → null.
+    const stageEnteredAtPromise = loadStageEnteredAtByDeal(getOrgIdOrThrow(), [deal.id])
+      .then((m) => m.get(deal.id) ?? null)
+      .catch(() => null);
     const [stageDenied, pipelineDenied, authz, visibility] = await timing.time(
       "checks",
       () =>
@@ -105,12 +111,16 @@ export async function GET(request: Request, context: RouteContext) {
     // e disparava o warning de "unique key" no React.
     type NestedTag = { tag: { id: string; name: string; color: string | null } };
     const flattenTags = (arr?: NestedTag[] | null) => (arr ?? []).map((t) => t.tag);
-    const dealPanelFields = await panelFieldsPromise;
+    const [dealPanelFields, stageEnteredAt] = await Promise.all([
+      panelFieldsPromise,
+      stageEnteredAtPromise,
+    ]);
 
     const responseDeal = {
       ...deal,
       tags: flattenTags(deal.tags as unknown as NestedTag[]),
       dealPanelFields,
+      stageEnteredAt,
       contact: deal.contact
         ? {
             ...deal.contact,

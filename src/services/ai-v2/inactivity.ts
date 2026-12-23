@@ -13,6 +13,7 @@ import { normalizeV2Config } from "@/lib/ai-v2/config";
 import { buildVariableMap, defaultFormatter, renderMessage } from "@/lib/ai-v2/message-render";
 import type { V2AgentConfig, V2FollowUpStep, V2InactivityConfig, V2Theme } from "@/lib/ai-v2/types";
 import { getLogger } from "@/lib/logger";
+import { exitMarkActiveSql } from "@/services/ai-gateway/conv-state";
 import { contactStopState } from "@/services/ai-gateway/switch";
 import { isOptOut } from "./agenda";
 import { asksClient, classifyReply, replyEndingPhrases, withoutReplyEndings } from "./reply-ending";
@@ -223,6 +224,11 @@ type IdleRow = {
   agenda_open?: boolean;
   /** Agenda do v2: a última mensagem saiu da agenda (pelo id gravado). */
   last_out_is_agenda?: boolean;
+  /**
+   * Só o gateway grava: o cliente se despediu e não escreveu de novo. Sem retomada automática nova: nenhum lembrete e nenhuma
+   * mensagem de encerramento; o encerramento por tempo acontece em silêncio. Ausente/falso = comportamento de sempre.
+   */
+  gw_departed?: boolean;
 };
 
 /**
@@ -294,6 +300,7 @@ async function listIdleV2(now: Date, withAgenda = false): Promise<IdleRow[]> {
                 AND c."lastInboundAt" IS NOT NULL AND m2."createdAt" > c."lastInboundAt") AS first_out_since_inbound,
             s."counters"->'idleFollowUp' AS idle_follow_up,
             ${agendaCols}
+            ${exitMarkActiveSql("s", "c")} AS gw_departed,
             (s."id" IS NOT NULL) AS has_state,
             (s."stage" = 'closed' AND s."counters"->>'postCloseAsked' = 'true') AS post_close_asked
        FROM "conversations" c
@@ -509,7 +516,9 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
     // prazo, sem mensagem e sem mexer no negócio.
     const agendaHold = withAgenda && !row.post_close_asked && !!baseInactivity?.enabled
       && (row.agenda_open === true || row.last_out_is_agenda === true || (await followUpSequenceCovers(config, row.deal_id)));
-    const inactivity = agendaHold && baseInactivity ? { ...baseInactivity, followUps: [], nudgeAfter: 0 } : baseInactivity;
+    // Cliente se despediu (marca do gateway): mesmo tratamento da agenda, sem lembrete, sem mensagem e sem mexer no negócio; o prazo de encerramento segue.
+    const departed = row.gw_departed === true && !row.post_close_asked && !!baseInactivity?.enabled;
+    const inactivity = (agendaHold || departed) && baseInactivity ? { ...baseInactivity, followUps: [], nudgeAfter: 0 } : baseInactivity;
     const idleConfig: V2AgentConfig = inactivity === config.inactivity ? config : { ...config, inactivity };
     // Cliente pediu para parar ("não quero mais", "para de mandar"): não manda
     // lembrete nem mensagem de encerramento (seria insistir depois do pedido).
@@ -666,7 +675,7 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
             const destination = theme.handoffDestination?.type ? theme.handoffDestination : config.handoff.defaultDestination;
             traceStep("inatividade", `Cliente sem responder há ${inactivity?.closeAfter} min no assunto "${theme.name}" → transfere (${destination.type}${destination.id ? ` ${destination.id}` : ""})`);
             const baseText = theme.idle.timeoutMessage?.trim() || destination.message?.trim() || config.handoff.message?.trim() || "";
-            let text = baseText ? renderMessage(baseText, vars, defaultFormatter()) : "";
+            let text = baseText && !departed ? renderMessage(baseText, vars, defaultFormatter()) : "";
             if (text && destination.type !== "ai_agent") {
               const note = outsideHoursNote(config);
               if (note && !text.includes(note)) text = `${text.trim()}\n\n${note}`;
@@ -717,14 +726,14 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
             });
             return;
           } else {
-            traceStep("inatividade", `Cliente sem responder há ${inactivity?.closeAfter} min → encerramento${agendaHold ? " sem mensagem (envio automático agendado ou régua de follow-up da etapa)" : ""}`);
-            const closeText = !agendaHold && inactivity?.closeMessage?.trim() ? renderMessage(inactivity.closeMessage, vars, defaultFormatter()) : "";
+            traceStep("inatividade", `Cliente sem responder há ${inactivity?.closeAfter} min → encerramento${agendaHold ? " sem mensagem (envio automático agendado ou régua de follow-up da etapa)" : departed ? " sem mensagem (o cliente se despediu)" : ""}`);
+            const closeText = !agendaHold && !departed && inactivity?.closeMessage?.trim() ? renderMessage(inactivity.closeMessage, vars, defaultFormatter()) : "";
             const canText = !!row.last_inbound_at && now.getTime() - new Date(row.last_inbound_at).getTime() < WINDOW_24H;
             if (closeText && canText && !reservation.textSent && (await send(closeText)).sent) {
               reply = closeText;
               await markTextSent(row, reservation);
             }
-            lostMove = agendaHold ? null : await loseIdleDeal(config, row.deal_id, row.contact_id);
+            lostMove = agendaHold || departed ? null : await loseIdleDeal(config, row.deal_id, row.contact_id);
             if (lostMove) {
               traceStep("inatividade", `Negócio movido para perdido${lostMove.lostReason ? ` · motivo ${lostMove.lostReason}` : ""}`);
             }

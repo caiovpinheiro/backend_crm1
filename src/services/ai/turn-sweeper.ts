@@ -39,6 +39,7 @@ import {
   isTurnDue,
   promoteTurnToReady,
   requeueProcessingTurn,
+  reviveAbsorbedTurns,
   runTurn,
   turnMaxAttempts,
   turnStaleMs,
@@ -143,6 +144,7 @@ export async function sweepConversationTurns(
       if (res.count === 1) {
         result.failed += 1;
         logSweep("stale_failed", { turnId: turn.id, attempts });
+        await reviveAbsorbedTurns({ id: turn.id, organizationId: turn.organizationId, conversationId: turn.conversationId });
       }
       return;
     }

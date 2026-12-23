@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { requirePermissionForUser } from "@/lib/authz/resource-policy";
 import { reguaErrorResponse } from "@/lib/inscricao-regua-http";
 import { withIntegrationsApi } from "@/lib/integrations-api";
 import { updateAutomation } from "@/services/automations";
@@ -25,7 +26,8 @@ type RouteContext = { params: Promise<{ id: string }> };
  * Regrava a automação da régua com o mesmo corpo do POST. `ativa` ausente
  * mantém o estado atual. Automação que não tem o formato da régua só é
  * regravada com `substituirPassos: true` (evita apagar um fluxo maior).
- * Se ela fica ativa, passa pela checagem de canal. Permissão `automation:edit`.
+ * Se ela fica ativa, passa pela checagem de canal. Permissão `automation:edit`;
+ * se `ativa` muda o estado atual, também `automation:publish`.
  */
 export async function PUT(request: Request, context: RouteContext) {
   return withIntegrationsApi(request, "automation:edit", async (user) => {
@@ -56,6 +58,10 @@ export async function PUT(request: Request, context: RouteContext) {
       const steps = buildReguaSteps(input, existing.steps);
       const triggerConfig = buildReguaTriggerConfig(input.tagName, existing);
       const ativa = input.ativa ?? existing.active;
+      if (ativa !== existing.active) {
+        const denied = await requirePermissionForUser(user, "automation:publish");
+        if (denied) return denied;
+      }
 
       await assertReguaChannelsExist(user.organizationId, input.canal);
       if (ativa) {

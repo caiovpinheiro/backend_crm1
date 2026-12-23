@@ -303,6 +303,10 @@ export interface V2ProductPolicy {
   sendCard?: boolean;
   /** Opção de preço (canal) do produto que o agente usa. Vazio = preço de tabela. */
   priceChannel?: string;
+  /** Só o gateway usa. Opções de preço que o agente pode apresentar depois da oferta inicial (`priceChannel`), na ordem. Ausente = nenhuma. */
+  priceAlternatives?: string[];
+  /** Só o gateway usa. Desconto máximo (%) que o agente pode apresentar. Nulo ou ausente = sem limite; valor ilegível vira 0 (falha fechada). Só o nível do agente é lido. */
+  priceMaxDiscountPercent?: number | null;
 }
 
 /**
@@ -950,6 +954,8 @@ export interface V2AgentConfig {
   responseBehavior: "objective" | "balanced" | "natural" | "creative";
   /** Tom de voz / persona. */
   tone: string;
+  /** Objetivo do agente (texto livre, opcional). Só o gateway usa. */
+  objective?: string;
   /** Regras globais. */
   globalRules: string[];
   /** Variáveis fixas da empresa (@Nome, @Link etc). */

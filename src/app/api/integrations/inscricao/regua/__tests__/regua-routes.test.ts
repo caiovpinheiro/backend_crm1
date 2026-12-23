@@ -366,6 +366,8 @@ beforeEach(() => {
 type RouteCase = {
   name: string;
   permission: string;
+  /** Rotas que ligam/desligam pedem mais esta. */
+  also?: string;
   okStatus: number;
   call: (auth: Auth, automationId: string) => Promise<Response>;
 };
@@ -392,6 +394,7 @@ const ROUTES: RouteCase[] = [
   {
     name: "POST /automacoes/:id/estado",
     permission: "automation:edit",
+    also: "automation:publish",
     okStatus: 200,
     call: (a, id) => postEstado(send(`${BASE}/automacoes/${id}/estado`, "POST", a, { ativa: true }), params(id)),
   },
@@ -416,6 +419,7 @@ const ROUTES: RouteCase[] = [
   {
     name: "POST /unica/:id/rotas/:chave/estado",
     permission: "automation:edit",
+    also: "automation:publish",
     okStatus: 200,
     call: (a, id) =>
       postRotaEstado(send(`${BASE}/unica/${id}/rotas/prova/estado`, "POST", a, { ligada: true }), rotaParams(id, "prova")),
@@ -457,7 +461,7 @@ describe.each(ROUTES)("$name", (route) => {
   });
 
   it("a permissão exata basta", async () => {
-    world.permissions.set(USER_A_SEM_PERMISSAO.id, [route.permission]);
+    world.permissions.set(USER_A_SEM_PERMISSAO.id, [route.permission, ...(route.also ? [route.also] : [])]);
     const res = await route.call({ token: TOKEN_A_SEM_PERMISSAO }, String((route.name.includes("/unica") ? addUnica({ active: false }) : addAutomation()).id));
     expect(res.status).toBe(route.okStatus);
   });
@@ -465,6 +469,39 @@ describe.each(ROUTES)("$name", (route) => {
   it("token de usuário ADMIN passa", async () => {
     const res = await route.call({ token: TOKEN_ADMIN }, String((route.name.includes("/unica") ? addUnica({ active: false }) : addAutomation()).id));
     expect(res.status).toBe(route.okStatus);
+  });
+});
+
+describe.each(ROUTES.filter((r) => r.also))("$name liga/desliga", (route) => {
+  it("sem a segunda permissão → 403 e o estado não muda", async () => {
+    world.permissions.set(USER_A_SEM_PERMISSAO.id, [route.permission]);
+    const id = String((route.name.includes("/unica") ? addUnica({ active: false }) : addAutomation()).id);
+    const res = await route.call({ token: TOKEN_A_SEM_PERMISSAO }, id);
+    expect(res.status).toBe(403);
+    expect((await res.json()).required).toBe(route.also);
+    expect(automationRow(id)?.active).toBe(false);
+  });
+});
+
+describe("automação da régua: `ativa` no corpo exige automation:publish só quando muda", () => {
+  const token = TOKEN_A_SEM_PERMISSAO;
+
+  it("criar ligada → 403; criar desligada passa", async () => {
+    world.permissions.set(USER_A_SEM_PERMISSAO.id, ["automation:create"]);
+    const on = await postAutomacao(send(`${BASE}/automacoes`, "POST", { token }, { ...BODY, ativa: true }));
+    expect(on.status).toBe(403);
+    expect(h.createAutomation).not.toHaveBeenCalled();
+    expect((await postAutomacao(send(`${BASE}/automacoes`, "POST", { token }, { ...BODY, ativa: false }))).status).toBe(201);
+  });
+
+  it("regravar mudando o estado → 403; com o mesmo estado passa", async () => {
+    world.permissions.set(USER_A_SEM_PERMISSAO.id, ["automation:edit"]);
+    const id = String(addAutomation({ active: false }).id);
+    const put = (ativa: boolean) =>
+      putAutomacao(send(`${BASE}/automacoes/${id}`, "PUT", { token }, { ...BODY, ativa }), params(id));
+    expect((await put(true)).status).toBe(403);
+    expect(h.updateAutomation).not.toHaveBeenCalled();
+    expect((await put(false)).status).toBe(200);
   });
 });
 

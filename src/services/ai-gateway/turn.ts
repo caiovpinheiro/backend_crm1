@@ -4,7 +4,7 @@
  */
 import { tool, type ModelMessage, type ToolSet } from "ai";
 import { z } from "zod";
-import { moneyPattern, orgMoney, parseAmount, type OrgMoney } from "@/lib/money";
+import { moneyFormat, moneyPattern, orgMoney, parseAmount, type OrgMoney } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
 import type { V2Action, V2AgentConfig, V2CRMContext } from "@/lib/ai-v2/types";
 import { getAgentApiKey } from "@/services/ai/agent-key";
@@ -16,13 +16,21 @@ import { checkV2CostCap } from "@/services/ai-v2/cost-guard";
 import { unsupportedFigures } from "@/services/ai-v2/ground-reply";
 import { actionStageNames, buildV2ToolSet, currentDateLine, describeAllowedFlows, emojiInstruction } from "@/services/ai-v2/llm";
 import { logV2Turn } from "@/services/ai-v2/log";
-import { listV2ProductsByPrice } from "@/services/ai-v2/tools";
+import { listV2ProductsByPrice, requestNextPriceOption } from "@/services/ai-v2/tools";
 import { createInternalNoteOnConversation } from "@/services/outbound-messaging";
-import { upsertV2ConversationState } from "@/services/ai-v2/state";
+import { getV2ConversationState, upsertV2ConversationState } from "@/services/ai-v2/state";
+import { noteV2Fact } from "@/services/ai-v2/trace";
 import { hasTag } from "./switch";
 import { createAgentTask } from "@/services/ai-v2/agent-task";
-import { loadIndividualPrices, missingPrices, runWithGatewayPrices } from "./price";
+import { noticesForTurn, noticesPromptSection } from "@/services/ai-v2/notices";
+import { loadIndividualPrices, markPriceMissing, missingPrices, objectiveOf, revealedThisTurn, runWithGatewayPrices, strategyFromPolicy, unconfirmedPrices } from "./price";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
+import { DECISION_TOOL, decisionTool, engineInstructions, extractMessage, parseDecision, parseTextReply, type ParsedDecision } from "./decision";
+import { readGatewayState, withGatewayState, type Commitment, type GatewayConvState } from "./conv-state";
+import { mergePresented, presentedForPrice, revealedNow, spokenDetail, textKey } from "./commitments";
+import { checkpointBeforeSend } from "./merge";
+import { mayClaim } from "./claims-gate";
+import { argsHash, loadActionLedger, runOnce } from "./once";
 
 export type GatewayArgs = {
   orgId: string; conversationId: string; contactId: string; turnId?: string; channel: string; userMessage: string;
@@ -32,6 +40,12 @@ export type GatewayArgs = {
   queued?: boolean;
   /** `fallbackMessage` da entrada do agente em `ai.gateway`: só existe a chave quando a configuração a trouxe. */
   fallbackMessage?: unknown;
+  /** Posse do turno (`claimedAt` do claim): o ponto de conferência só absorve mensagens se este turno ainda é dono. */
+  claimedAt?: Date | null;
+  /** Tentativa do turno (0 = primeira). Maior que 0 = reprocessamento depois de falha, reinício ou devolução pelo sweeper. */
+  attempt?: number;
+  /** Mensagens do cliente que este turno responde (a hora da mais nova ancora a marca de despedida e a conferência de envio). */
+  messageIds?: string[];
 };
 type Used = { toolName: string; args: unknown; result: unknown };
 
@@ -45,11 +59,11 @@ const bareNumbers = (t: string) => [...t.matchAll(/\d[\d.,]*/g)].map((m) => pars
 const numericPrices = (json: string) => [...json.matchAll(/"[^"]*(?:price|amount|value|total)[^"]*":\s*"?(\d+(?:\.\d+)?)"?\s*[,}]/gi)].map((m) => canon(Number(m[1]))).join(" ");
 
 /** Fonte de PREÇO da conferência: só o RESULTADO das ferramentas de produto deste turno (sem argumentos escritos pelo modelo, sem outras ferramentas). */
-const PRODUCT_TOOLS = new Set(["search_products", "offers_by_price", "send_offer"]);
+const PRODUCT_TOOLS = new Set(["search_products", "offers_by_price", "send_offer", "request_next_price_option"]);
 /** Campos de preço de cada produto devolvido (lista de permissão). Fora: eco da consulta, contagens, ids, nomes, descrição, campos personalizados e qualquer texto livre. */
-const PRICE_KEYS = new Set(["price", "priceFormatted", "listPrice", "listPriceFormatted", "discountPercent", "installments", "installmentValue", "installmentValueFormatted", "total", "totalFormatted", "card"]);
+const PRICE_KEYS = new Set(["price", "priceFormatted", "listPrice", "listPriceFormatted", "discountPercent", "installments", "installmentValue", "installmentValueFormatted", "total", "totalFormatted", "card", "priceFacts"]);
 export const priceSourceText = (used: Array<{ toolName: string; result: unknown }>): string => {
-  const prods = (u: { result: unknown }) => { const r = (u.result ?? {}) as { products?: unknown }; return (Array.isArray(r.products) ? r.products : []).filter((p) => p && typeof p === "object") as Array<Record<string, unknown>>; };
+  const prods = (u: { result: unknown }) => { const r = (u.result ?? {}) as { products?: unknown; priceFacts?: unknown }; const l = Array.isArray(r.products) ? r.products : r.priceFacts && typeof r.priceFacts === "object" ? [{ priceFacts: r.priceFacts }] : []; return l.filter((p) => p && typeof p === "object") as Array<Record<string, unknown>>; };
   const mine = used.filter((u) => PRODUCT_TOOLS.has(u.toolName));
   // O texto do cartão leva a descrição do produto: ela e os campos personalizados saem do cartão antes de virar fonte de preço.
   const free = mine.flatMap((u) => prods(u).flatMap((p) => [p.description, ...(Array.isArray(p.customFields) ? p.customFields.map((c) => (c as { value?: unknown })?.value) : [])])).filter((t): t is string => typeof t === "string" && t.trim().length >= 3);
@@ -99,7 +113,7 @@ const sentences = (t: string) => t.split(/(?<=[.!?])\s+|\n+/).filter((x) => x.tr
 type GatewayOut = { sentReply?: string; handoff: boolean; closed: boolean };
 
 /** Motivos de envio barrado em que o silêncio é de propósito: uma pessoa ou outra mensagem do cliente já cobre a conversa. Fora daqui, não enviar exige nota e mensagem reserva. */
-const QUIET_SEND_REASONS = new Set(["superseded", "generation_superseded", "human_last_outbound", "human_replied_during_run", "assignee_changed", "assignee_not_ai"]);
+const QUIET_SEND_REASONS = new Set(["send_in_progress", "superseded", "generation_superseded", "human_last_outbound", "human_replied_during_run", "assignee_changed", "assignee_not_ai"]);
 /** Envio barrado pela lista de telefones da plataforma (trava geral, fora do gateway): a equipe recebe só a nota; nenhuma mensagem sai, nem a reserva. */
 /** Notas que o próprio atendimento grava sozinho (falha, preço sem valor, pedido de parar não gravado): avisam a equipe, mas NÃO registram uma ação do atendimento e nunca provam nada ao conferente. */
 const SAFE_PATH_NOTE = "O atendimento automático não respondeu a esta mensagem";
@@ -141,42 +155,269 @@ export async function runGatewayFallback(a: GatewayArgs, reason: string, opts: {
   return { sentReply: sent ? msg : undefined, handoff: false, closed: false };
 }
 
+/** Ações que podem rodar de novo sem dano (mesmo valor, mesma etapa, mesma etiqueta): em dúvida, executam outra vez. */
+const REPEATABLE_ACTIONS = new Set(["add_tag", "update_field", "move_stage", "set_variable", "set_theme", "record_knowledge_gap", "cancel_scheduled", "handoff", "tabulate_conversation", "no_reply"]);
+/** Ações que falam com o cliente: em dúvida, consulta o mundo ("a mensagem existe?") antes de repetir. */
+const SENDING_ACTIONS = new Set(["send_product", "send_whatsapp_flow", "send_message", "send_message_model", "send_whatsapp_template", "send_material_attachment", "ask_with_options", "start_survey"]);
+const LEDGER_ACT = "act:";
+
+type LoadedState = { readable: boolean; collected: unknown; state: GatewayConvState; /** O que se decidiu, no início do turno, sobre os compromissos pendentes de um turno anterior. */ pendingDecision?: { turnId: string; promote: boolean };
+  /** Compromissos de um turno anterior que talvez tenham sido ditos ao cliente, sem prova de envio nem de não envio: a equipe confere (nunca se concede). */ unproven?: Array<{ productId: string; finalPrice: number }> };
+/** O que o turno acumula e precisa ficar gravado MESMO se o turno terminar por falha, silêncio ou perda de posse. */
+type Flags = { noPriceNoted: string[]; teamNotified: string[]; newTerms: string[]; newDeclared: string[]; newRequests: string[]; inconsistencyNoted: boolean; exit?: "despedida" | null; exitInboundAt?: string; read?: { momento?: string; criterio?: string; objecao?: string; limite?: number }; saved: boolean };
+type Spoken = Array<{ productId: string; commitment: Commitment }>;
+type Progress = { sent?: string; commitments?: Spoken; /** O pendente do turno continua sem resolução (envio sem prova, ou outra tentativa enviando): fica para a prova do turno seguinte. */ keepPending?: boolean; /** Condições que a mensagem em envio diz, e como provar que ela saiu (o envio pode lançar depois de a mensagem sair). */ inFlight?: { text: string; commitments: Spoken; prove: () => Promise<boolean> } };
+const union = (a: string[] | undefined, b: string[]) => [...new Set([...(a ?? []), ...b])];
+/** Aplica ao estado o que o turno acumulou (avisos de uma vez por conversa, marca de despedida, leitura). Não mexe em `presented`/`pending`. */
+function applyFlags(cur: GatewayConvState, f: Flags): GatewayConvState {
+  return {
+    ...cur,
+    noPriceNoted: union(cur.noPriceNoted, f.noPriceNoted), teamNotified: union(cur.teamNotified, f.teamNotified), termsRequested: union(cur.termsRequested, f.newTerms), declaredNoted: union(cur.declaredNoted, f.newDeclared),
+    inconsistencyNoted: cur.inconsistencyNoted || f.inconsistencyNoted || undefined,
+    requests: [...(cur.requests ?? []), ...f.newRequests].slice(-5),
+    ...(f.exit === undefined ? {} : { exit: f.exit === "despedida" ? { kind: "farewell" as const, at: new Date().toISOString(), inboundAt: f.exitInboundAt ?? new Date().toISOString() } : null }),
+    ...(f.read ? { read: { momento: f.read.momento ?? cur.read?.momento, criterio: f.read.criterio || cur.read?.criterio, objecao: f.read.objecao ?? cur.read?.objecao, ...((f.read.limite ?? cur.read?.limite) ? { limite: f.read.limite ?? cur.read?.limite } : {}), at: new Date().toISOString() } } : {}),
+  };
+}
+/** Regrava o estado do gateway lendo o atual antes. Falha de leitura no início do turno = não grava (nunca por cima do que não leu). Devolve se gravou. */
+async function saveGatewayState(a: GatewayArgs, conv: LoadedState, patch: (cur: GatewayConvState) => GatewayConvState, extra: { stage?: string; owner?: string } = {}, o: { throwOnError?: boolean } = {}): Promise<boolean> {
+  if (!conv.readable) {
+    // Estado ilegível no início: só o dono/etapa (como sempre foi); nada do gateway é gravado por cima.
+    if (Object.keys(extra).length) { try { await upsertV2ConversationState({ organizationId: a.orgId, conversationId: a.conversationId, agentId: a.agent.configId, versionId: a.versionId, ...extra } as never); } catch (e) { if (o.throwOnError) throw e; } }
+    return false;
+  }
+  try {
+    const fresh = await getV2ConversationState(a.conversationId).catch(() => null);
+    const cur = fresh ? readGatewayState(fresh.collectedVariables) : conv.state;
+    await upsertV2ConversationState({ organizationId: a.orgId, conversationId: a.conversationId, agentId: a.agent.configId, versionId: a.versionId, ...extra, collectedVariables: withGatewayState(fresh?.collectedVariables ?? conv.collected, patch(cur)) } as never);
+    return true;
+  } catch (e) { if (o.throwOnError) throw e; return false; }
+}
+/**
+ * O que o turno anterior deixou pendente (gravado antes do envio) só vira compromisso COM PROVA de que aquela mensagem saiu:
+ * a resposta final feita no registro durável do turno, ou uma mensagem do agente que é a do turno (mesma impressão do texto).
+ * Mensagem reserva, rascunho e qualquer outra mensagem do agente não provam. Sem prova e sem contraprova: não se concede e a equipe é avisada.
+ */
+async function resolvePending(a: GatewayArgs, conv: LoadedState): Promise<void> {
+  const p = conv.state.pending;
+  if (!p || p.turnId === a.turnId) return; // a nova tentativa do MESMO turno é resolvida antes de chamar o modelo
+  const led = await loadActionLedger(a.orgId, p.turnId).catch(() => []);
+  const fr = led.filter((e) => e.type === "final_reply");
+  let promote = false, counterProof = false;
+  if (fr.some((e) => e.state === "done")) promote = true;
+  else if (fr.some((e) => e.state === "released")) counterProof = true;
+  else if (p.textHash) {
+    const since = new Date(Date.parse(p.at));
+    const msgs = await prisma.message.findMany({ where: { conversationId: a.conversationId, direction: "out", isPrivate: false, aiAgentUserId: a.agent.userId, createdAt: { gte: since } }, orderBy: { createdAt: "desc" }, take: 20, select: { content: true } }).catch(() => null);
+    promote = !!msgs && msgs.some((m) => textKey(m.content ?? "") === p.textHash);
+  }
+  if (!promote && !counterProof) conv.unproven = p.commitments.map((c) => ({ productId: c.productId, finalPrice: c.commitment.finalPrice }));
+  conv.pendingDecision = { turnId: p.turnId, promote };
+  conv.state = { ...conv.state, presented: promote ? mergePresented(conv.state.presented, p.commitments) : conv.state.presented, pending: null };
+  await saveGatewayState(a, conv, (cur) => (cur.pending?.turnId === p.turnId ? { ...cur, presented: promote ? mergePresented(cur.presented, p.commitments) : cur.presented, pending: null } : cur));
+}
+/** Estado do gateway na conversa. Falha de leitura = não escreve nada de volta (nunca grava por cima do que não leu). */
+async function loadGatewayConvState(a: GatewayArgs): Promise<LoadedState> {
+  try { const row = await getV2ConversationState(a.conversationId); return { readable: true, collected: row?.collectedVariables ?? {}, state: readGatewayState(row?.collectedVariables) }; } catch { return { readable: false, collected: {}, state: {} }; }
+}
+
+/** O item pedido pelo cliente: o nome dele aparece no que o cliente escreveu, ou o termo que o modelo buscou aparece no nome e no que o cliente escreveu. */
+export function askedItem(name: string, clientText: string, queries: string[]): boolean {
+  const n = normalizeForMatch(name), c = normalizeForMatch(clientText);
+  if (!n || !c) return false;
+  if (c.includes(n)) return true;
+  return queries.map((q) => normalizeForMatch(q)).some((q) => q.length >= 3 && n.includes(q) && c.includes(q));
+}
+
 /** Preços do cliente (negócios abertos) valem só dentro deste turno. Exceção interna = caminho seguro, nunca o modelo do motor atual. */
 export async function runGatewayTurn(a: GatewayArgs): Promise<GatewayOut> {
-  const progress: { sent?: string } = {};
+  const progress: Progress = {};
+  const flags: Flags = { noPriceNoted: [], teamNotified: [], newTerms: [], newDeclared: [], newRequests: [], inconsistencyNoted: false, saved: false };
+  let conv: LoadedState = { readable: false, collected: {}, state: {} };
   try {
     const individual = await loadIndividualPrices(a.orgId, a.contactId);
-    return await runWithGatewayPrices(individual, () => runGatewayTurnInner(a, progress));
+    conv = await loadGatewayConvState(a);
+    await resolvePending(a, conv);
+    // A limpeza do registro durável é do motor (em volta desta chamada): aqui não se apaga nada, porque pode haver nova tentativa.
+    return await runWithGatewayPrices(individual, () => runGatewayTurnInner(a, progress, conv, flags), strategyFromPolicy(a.config.productPolicy), { presented: presentedForPrice(conv.state.presented) });
   } catch {
-    // Resposta já enviada ao cliente: não sai segunda mensagem nem nota de falha; só o registro no log do turno.
+    // O envio lançou depois de a mensagem sair? Só a prova (a mensagem existe) vale; sem ela não se trata como enviada.
+    if (!progress.sent && progress.inFlight && (await progress.inFlight.prove().catch(() => false))) { progress.sent = progress.inFlight.text; progress.commitments = progress.inFlight.commitments; }
+    // Resposta já enviada ao cliente: não sai segunda mensagem nem nota de falha; o compromisso dito é gravado (promove o que estava pendente) e fica o registro no log do turno.
     if (progress.sent) {
+      flags.saved = await saveGatewayState(a, conv, (cur) => ({ ...applyFlags(cur, flags), presented: mergePresented(cur.presented, progress.commitments ?? []), pending: cur.pending?.turnId === a.turnId && !progress.keepPending ? null : cur.pending }));
       await logV2Turn({ organizationId: a.orgId, conversationId: a.conversationId, agentId: a.agent.configId, turnId: a.turnId, inboundText: a.userMessage, crmContext: a.context, prompt: "gateway", executedActions: [],
         discardedActions: [{ type: "no_reply", reason: "gateway_exception_after_send" } as never], reply: undefined, handoff: false, error: "gateway_exception_after_send", latencyMs: 0, inputTokens: 0, outputTokens: 0,
         owner: "agente", stage: "active", versionId: a.versionId, toolCalls: [] }).catch(() => undefined);
       return { sentReply: progress.sent, handoff: false, closed: false };
     }
+    // Exceção sem envio confirmado: o pendente deste turno cai, salvo prova de que ESTA mensagem saiu (a mensagem reserva que o caminho seguro envia não prova que a condição foi dita).
+    await saveGatewayState(a, conv, (cur) => ({ ...applyFlags(cur, flags), pending: cur.pending?.turnId === a.turnId ? null : cur.pending })).then((ok) => { if (ok) flags.saved = true; }, () => undefined);
     return runGatewayFallback(a, "gateway_exception");
+  } finally {
+    // Falha, silêncio, posse perdida: os avisos "uma vez por conversa" e a marca de despedida não podem se perder.
+    if (!flags.saved) await saveGatewayState(a, conv, (cur) => applyFlags(cur, flags)).catch(() => false);
   }
 }
 
+type Guarded<T> = { status: "ran" | "replayed"; result: T } | { status: "blocked"; reason: string };
+
 /** Nunca devolve null: depois que o gateway aceita o turno, o motor atual não responde. */
-async function runGatewayTurnInner(a: GatewayArgs, progress: { sent?: string }): Promise<GatewayOut> {
+async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: LoadedState, flags: Flags): Promise<GatewayOut> {
   const t0 = Date.now(), done: V2ActionResult[] = [], used: Used[] = [];
   let noHumanOwner = false, tokensIn = 0, tokensOut = 0, wantsTeam: string | null = null, silent = false, looked = false, stopFailed = false;
+  /** Ações com efeito já feitas neste turno (inclusive em tentativa anterior): decide o ponto de conferência. */
+  let effects = 0;
+  let userMsg = a.userMessage;
+  const turnMessageIds = [...(a.messageIds ?? [])];
+  let decision = null as ParsedDecision | null, rewrites = 0, stopRan = false;
+  const newRequests = flags.newRequests, noPriceNoted = flags.noPriceNoted, teamNotified = flags.teamNotified, newTerms = flags.newTerms;
+
+  // Reprocessamento: o que o registro durável diz que este turno já fez (não repete nem perde o resultado).
+  const ledger = a.turnId ? await loadActionLedger(a.orgId, a.turnId).catch(() => []) : [];
+  const seeded = new Set<string>(), doubtful: string[] = [];
+  for (const e of ledger) {
+    if (e.state === "done") {
+      effects += 1;
+      // O registro guarda só o essencial (sem texto): a ação feita antes entra como "feita", sem os detalhes.
+      if (e.type.startsWith(LEDGER_ACT)) { done.push({ action: { type: e.type.slice(LEDGER_ACT.length) } as V2Action, ok: true } as V2ActionResult); seeded.add(`${e.type}|${e.args}`); }
+    } else if (e.state === "started" || e.state === "unknown") doubtful.push(e.type.replace(LEDGER_ACT, ""));
+  }
+
+  /** Faz no máximo uma vez por (turno, tipo, argumentos). Banco do registro fora do ar: ação repetível e notas seguem (`failOpen`); o resto NÃO roda. */
+  const guarded = async <T>(type: string, args: unknown, fn: () => Promise<T>, o: { idempotent?: boolean; failOpen?: boolean; ok?: (r: T) => boolean; reconcile?: () => Promise<{ found: true; result: T } | { found: false }>; counts?: (r: T) => boolean } = {}): Promise<Guarded<T>> => {
+    const count = (r: T) => { if ((o.ok ? o.ok(r) : true) && (o.counts ? o.counts(r) : true)) effects += 1; };
+    if (!a.turnId) { const r = await fn(); count(r); return { status: "ran", result: r }; }
+    let started = false;
+    try {
+      const out = await runOnce<T>({ organizationId: a.orgId, groupId: a.turnId, type, args, ...(o.idempotent ? { idempotent: true } : {}), ...(o.ok ? { ok: o.ok } : {}), ...(o.reconcile ? { reconcile: o.reconcile } : {}) }, async () => { started = true; return fn(); });
+      if (out.status === "ran") { count(out.result); return { status: "ran", result: out.result }; }
+      if (out.status === "replayed") return { status: "replayed", result: out.result };
+      return { status: "blocked", reason: out.status };
+    } catch (err) {
+      if (started) throw err;
+      // O registro durável não respondeu e a ação NÃO começou.
+      if (!(o.failOpen || o.idempotent)) return { status: "blocked", reason: "ledger_unavailable" };
+      const r = await fn(); count(r); return { status: "ran", result: r };
+    }
+  };
+  const inboundRef = async (): Promise<Date> => {
+    if (turnMessageIds.length) {
+      const rows = await prisma.message.findMany({ where: { id: { in: turnMessageIds } }, select: { createdAt: true } }).catch(() => null);
+      const ts = (rows ?? []).map((m) => new Date(m.createdAt).getTime()).filter(Number.isFinite);
+      if (ts.length) return new Date(Math.max(...ts));
+    }
+    return new Date(t0);
+  };
+  /**
+   * A resposta final deste turno já saiu? Só com PROVA:
+   *  - havendo pendente deste turno com a impressão do texto: a mensagem do agente com a MESMA impressão (a mesma prova do N2); nunca a contagem;
+   *  - sem pendente: sobrou mensagem do agente fora dos ids das ações (o registro durável os traz); sem ids, a contagem desconta o que cada ação pode ter enviado
+   *    (cartão com imagem: até 2 mensagens). Em dúvida, NÃO saiu: o turno responde (resposta repetida é menos grave que cliente sem resposta).
+   * O texto devolvido é sempre o da mensagem identificada, nunca o de um cartão.
+   */
+  const finalOut = async (): Promise<{ found: true; text?: string } | { found: false }> => {
+    const out = await prisma.message.findMany({ where: { conversationId: a.conversationId, direction: "out", isPrivate: false, aiAgentUserId: a.agent.userId, createdAt: { gt: await inboundRef() } }, orderBy: { createdAt: "asc" }, select: { id: true, content: true } }).catch(() => null);
+    if (!out) return { found: false };
+    const p = conv.state.pending;
+    if (p && p.turnId === a.turnId && p.textHash) {
+      const m = [...out].reverse().find((x) => textKey(x.content ?? "") === p.textHash);
+      return m ? { found: true, text: m.content ?? undefined } : { found: false };
+    }
+    const entries = (await loadActionLedger(a.orgId, a.turnId!).catch(() => [])).filter((e) => e.type.startsWith(LEDGER_ACT) && SENDING_ACTIONS.has(e.type.slice(LEDGER_ACT.length)) && e.state !== "released");
+    const ids = new Set<string>();
+    let missing = false, max = 0;
+    for (const e of entries) {
+      if (Array.isArray(e.sentMessageIds) && e.sentMessageIds.length) for (const x of e.sentMessageIds) ids.add(String(x));
+      else { missing = true; max += e.type === `${LEDGER_ACT}send_product` && (e.result as { imageSent?: boolean } | undefined)?.imageSent ? 2 : 1; }
+    }
+    if (!missing) { const m = out.find((x) => !ids.has(String((x as { id?: string }).id))); return m ? { found: true, text: m.content ?? undefined } : { found: false }; }
+    return out.length > max + ids.size ? { found: true } : { found: false };
+  };
+  /** Já existe mensagem do agente depois da mensagem do cliente deste turno? (o efeito de uma ação de envio que ficou em dúvida) */
+  const sentSince = (): (() => Promise<{ found: true; result: never } | { found: false }>) => async () => {
+    const where = { conversationId: a.conversationId, direction: "out", isPrivate: false, aiAgentUserId: a.agent.userId, createdAt: { gt: await inboundRef() } };
+    // Os ids das mensagens que a ação deixou entram no registro (conciliação da resposta final por ids; um cartão pode ser 2 mensagens).
+    const rows = await prisma.message.findMany({ where, orderBy: { createdAt: "asc" }, take: 10, select: { id: true } }).catch(() => null);
+    const ids = (rows ?? []).map((r) => (r as { id?: string }).id).filter((x): x is string => typeof x === "string");
+    if (ids.length) return { found: true as const, result: { ok: true, reconciled: true, sentMessageIds: ids } as never };
+    const m = await prisma.message.findFirst({ where, select: { id: true } }).catch(() => null);
+    return m ? { found: true as const, result: { ok: true, reconciled: true } as never } : { found: false as const };
+  };
   const act = async (action: V2Action) => {
     if (!(await a.ownsTurn())) return { ok: false, error: "turn_lost" };
-    const r = await executeV2Actions([action], a.actionCtx);
-    done.push(...r.results);
-    const x = r.results[0] as (V2ActionResult & { text?: string; whenText?: string }) | undefined;
-    return { ok: x?.ok === true, error: x?.error, ...(x?.text ? { sent: x.text } : {}), ...(x?.whenText ? { when: x.whenText } : {}) };
+    const sending = SENDING_ACTIONS.has(action.type), repeatable = REPEATABLE_ACTIONS.has(action.type);
+    const g = await guarded(`${LEDGER_ACT}${action.type}`, action, async () => (await executeV2Actions([action], a.actionCtx)).results[0] as V2ActionResult | undefined, {
+      idempotent: repeatable || sending, failOpen: repeatable, ok: (r) => r?.ok === true,
+      ...(sending ? { reconcile: sentSince() as never } : {}),
+    });
+    if (g.status === "blocked") return { ok: false, error: g.reason === "in_doubt" ? "action_in_doubt" : g.reason };
+    // Resultado recuperado pela consulta ao mundo (reconcile) não traz a ação: ela é a que acabou de ser pedida.
+    const x = (g.result ? { ...(g.result as object), action } : undefined) as (V2ActionResult & { text?: string; whenText?: string }) | undefined;
+    if (x && !(g.status === "replayed" && seeded.has(`${LEDGER_ACT}${action.type}|${argsHash(action)}`))) done.push(x);
+    // Falha do que levaria a pessoa a concluir (formulário): a resposta precisa trazer o próximo passo concreto que ela pode dar agora.
+    const stuck = x?.ok !== true && action.type === "send_whatsapp_flow" ? { note: "A pessoa ainda não tem como concluir por aqui. Nesta mesma resposta, diga o próximo passo concreto que ela pode dar agora, com o contato ou caminho que as fontes e regras do negócio indicam; avisar a equipe não basta." } : {};
+    return { ok: x?.ok === true, error: x?.error, ...stuck, ...(x?.text ? { sent: x.text } : {}), ...(x?.whenText ? { when: x.whenText } : {}) };
   };
-  const tellTeam = async (content: string) => (await a.ownsTurn()) && createInternalNoteOnConversation({ conversationId: a.conversationId, actor: { id: a.agent.userId, organizationId: a.orgId }, content }).then((r) => r.ok, () => false);
+  const noteExists = (content: string) => async () => {
+    const m = await prisma.message.findFirst({ where: { conversationId: a.conversationId, isPrivate: true, content }, select: { id: true } }).catch(() => null);
+    return m ? { found: true as const, result: true } : { found: false as const };
+  };
+  const tellTeam = async (content: string): Promise<boolean> => {
+    if (!(await a.ownsTurn())) return false;
+    const g = await guarded("team_note", { content }, () => createInternalNoteOnConversation({ conversationId: a.conversationId, actor: { id: a.agent.userId, organizationId: a.orgId }, content }).then((r) => r.ok, () => false), { failOpen: true, ok: (r) => r === true, reconcile: noteExists(content) });
+    return g.status !== "blocked" && g.result === true;
+  };
+  /** Nome do produto para os avisos à equipe: da consulta deste turno, do cadastro, ou (último caso) o identificador. */
+  const nameOf = async (id: string): Promise<string> => {
+    const fromUsed = used.flatMap((u) => ((u.result as { products?: Array<{ id?: string; name?: string }> } | null)?.products ?? [])).find((p) => p?.id === id)?.name;
+    if (fromUsed) return fromUsed;
+    return (await prisma.product.findFirst({ where: { id }, select: { name: true } }).catch(() => null))?.name ?? id;
+  };
+  /** Registro do pedido de condição para a equipe (tarefa + nota). Não concede nada. */
+  const registerTerms = async (request: string, productId?: string) => {
+    // Um pedido por conversa e produto: a chave não leva a mensagem do cliente.
+    if (productId && (conv.state.termsRequested?.includes(productId) || newTerms.includes(productId))) return { ok: true as const, already: true as const };
+    const g = await guarded("terms_request", productId ? { productId } : { request }, async () => {
+      // Tarefa para um responsável humano (destino padrão ou dono do negócio); se só sobrar o próprio agente, registra e marca no log do turno.
+      const dest = a.config.handoff?.defaultDestination;
+      let human = !!(dest?.id && (dest.type === "department" || dest.type === "user"));
+      if (!human && a.actionCtx.dealId) { const ow = (await prisma.deal.findFirst({ where: { id: a.actionCtx.dealId }, select: { ownerId: true } }).catch(() => null))?.ownerId; human = !!ow && ow !== a.agent.userId; }
+      const task = await createAgentTask({ contactId: a.contactId, dealId: a.actionCtx.dealId, agentUserId: a.agent.userId, destination: dest, type: "TASK", content: `Pedido de condição: ${request}` }).then(() => true, () => false);
+      const noted = await tellTeam(`Pedido de condição: ${request}`);
+      return { task, noted, human };
+    }, { failOpen: true, ok: (r) => r.task || r.noted });
+    if (g.status === "blocked") return { ok: false as const };
+    if (!g.result.human) noHumanOwner = true;
+    if (g.result.task || g.result.noted) { newRequests.push(request.slice(0, 300)); if (productId) newTerms.push(productId); return { ok: true as const }; }
+    return { ok: false as const };
+  };
   const log = (reply: string | undefined, handoff = false, error?: string) => logV2Turn({
-    organizationId: a.orgId, conversationId: a.conversationId, agentId: a.agent.configId, turnId: a.turnId, inboundText: a.userMessage,
+    organizationId: a.orgId, conversationId: a.conversationId, agentId: a.agent.configId, turnId: a.turnId, inboundText: userMsg,
     crmContext: a.context, prompt: "gateway", executedActions: done, discardedActions: [...(silent ? [{ type: "no_reply", reason: "nothing to answer" } as never] : []), ...(noHumanOwner ? [{ type: "request_without_human_owner", reason: "pedido de condição sem responsável humano (só o usuário do agente)" } as never] : [])],
     reply, handoff, error: error ?? (stopFailed ? "opt_out_not_saved" : undefined), latencyMs: Date.now() - t0, inputTokens: tokensIn, outputTokens: tokensOut,
     owner: "agente", stage: "active", versionId: a.versionId, toolCalls: used,
+    // Leitura e estratégia ficam no registro do turno (nunca vão ao cliente). Contrato quebrado ou ausente também fica registrado.
+    ...(decision ? { llmOutput: { reply: reply ?? "", handoff, concluded: false, confirmed: null, outOfScope: false, sentiment: "neutral", collected: {}, reason: decision.decision?.estrategia ?? decision.partial.estrategia ?? "", actions: [], gateway: { contrato: decision.contract, ...(decision.problems.length ? { problemas: decision.problems } : {}), leitura: decision.decision?.leitura ?? decision.partial.leitura ?? null, estrategia: decision.decision?.estrategia ?? decision.partial.estrategia ?? null, reescritas: rewrites } } as never } : {}),
   }).catch(() => undefined);
+
+  // N1: a resposta final deste turno já saiu numa tentativa anterior (registro feito, ou, com a resposta em dúvida, a mensagem existe)? Então ANTES de chamar o modelo:
+  // o que ficou pendente (a condição dita naquela mensagem) vira compromisso, o estado é gravado e o turno termina, sem ação nova e sem texto novo.
+  // Se não saiu, o pendente da tentativa anterior é descartado antes de o novo ser gravado (ver `stateSave` e `sendSpoken`).
+  if (a.turnId && (ledger.some((e) => e.type === "final_reply" && e.state === "done") || ledger.some((e) => e.type === "final_reply" && (e.state === "started" || e.state === "unknown")))) {
+    const f = await finalOut();
+    if (f.found || ledger.some((e) => e.type === "final_reply" && e.state === "done")) {
+      const prev = f.found ? f.text : undefined;
+      flags.saved = await saveGatewayState(a, conv, (cur) => ({ ...applyFlags(cur, flags), presented: cur.pending && cur.pending.turnId === a.turnId ? mergePresented(cur.presented, cur.pending.commitments) : cur.presented, pending: cur.pending?.turnId === a.turnId ? null : cur.pending }));
+      await log(prev, false, "already_replied_in_previous_attempt");
+      return { sentReply: prev, handoff: false, closed: false };
+    }
+    // Em dúvida (nem prova nem contraprova de que a resposta saiu): o turno SEGUE e responde; o pendente da tentativa anterior não é promovido e a equipe confere.
+    const pd = conv.state.pending;
+    if (pd && pd.turnId === a.turnId && pd.commitments.length) conv.unproven = pd.commitments.map((c) => ({ productId: c.productId, finalPrice: c.commitment.finalPrice }));
+  }
+  // Compromisso de um turno anterior sem prova de envio nem de não envio: a equipe confere. Nunca concede.
+  if (conv.unproven?.length) await tellTeam(`Condição possivelmente dita ao cliente, sem confirmação de envio: ${(await Promise.all(conv.unproven.map(async (u) => `${await nameOf(u.productId)} a ${u.finalPrice}`))).join("; ")}. Confira a conversa antes de negar ou piorar uma condição.`);
 
   // Teto de gasto do agente atingido, ou consulta do teto falhou: caminho seguro (nota + mensagem reserva), nunca o modelo do motor atual.
   const cap = await checkV2CostCap({ config: a.config, agentId: a.agent.configId, organizationId: a.orgId, inputTokens: 0, outputTokens: 0 }).catch(() => ({ allowed: false }));
@@ -187,7 +428,21 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: { sent?: string }):
   ]);
   // Etiqueta de parar ilegível: não se sabe se a pessoa pediu para parar. Só a nota para a equipe, com motivo próprio, e nenhuma mensagem ao cliente.
   if (stopped === "unreadable") return runGatewayFallback(a, "stop_tag_unreadable", { noMessage: true });
-  const rules = [a.config.globalRules.map((x) => `- ${x}`).join("\n"), ...a.config.themes.map((t) => `## ${t.name}\n${t.instructions}`)].join("\n\n");
+  // Avisos temporários em vigor (tela "Avisos temporários"): mesma leitura do motor atual; fora da janela não existem.
+  const notices = noticesPromptSection(noticesForTurn(a.config, { message: userMsg }));
+  const rules = [notices, a.config.globalRules.map((x) => `- ${x}`).join("\n"), ...a.config.themes.map((t) => `## ${t.name}\n${t.instructions}`)].filter(Boolean).join("\n\n");
+
+  /** Produto devolvido pela consulta que traz condição fora da autorização de hoje (já apresentada antes): a equipe é avisada, uma vez por conversa e item. */
+  const noticeFromResult = async (result: unknown, fallbackId?: string) => {
+    const r = (result ?? {}) as { products?: unknown; priceFacts?: { notifyTeam?: boolean } };
+    const flagged: Array<{ id: string; name: string }> = [];
+    if (Array.isArray(r.products)) for (const p of r.products as Array<{ id?: string; name?: string; priceFacts?: { notifyTeam?: boolean } }>) if (p?.priceFacts?.notifyTeam && p.id) flagged.push({ id: p.id, name: p.name ?? p.id });
+    if (r.priceFacts?.notifyTeam && fallbackId) flagged.push({ id: fallbackId, name: fallbackId });
+    for (const f of flagged) {
+      if (conv.state.teamNotified?.includes(f.id) || teamNotified.includes(f.id)) continue;
+      if (await tellTeam(`Condição já apresentada ao cliente que não está mais entre as autorizadas: ${f.name}. O agente mantém o que já foi apresentado; confirme com a equipe como seguir.`)) teamNotified.push(f.id);
+    }
+  };
 
   const tools: ToolSet = {};
   const add = <T extends z.ZodTypeAny>(name: string, description: string, inputSchema: T, run: (x: z.infer<T>) => Promise<unknown>) => {
@@ -196,7 +451,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: { sent?: string }):
   const names = <T extends { id: string; name: string }>(l: T[]) => l.map((x) => x.name) as [string, ...string[]];
   for (const [name, t] of Object.entries(buildV2ToolSet({ config: a.config, context: a.context, agentId: a.agent.configId, apiKey }).tools)) {
     const run = t.execute as ((x: unknown, o: unknown) => Promise<unknown>) | undefined;
-    tools[name] = { ...t, execute: async (x: unknown, o: unknown) => { const result = await run?.(x, o); looked = true; used.push({ toolName: name, args: x, result }); return result; } } as ToolSet[string];
+    tools[name] = { ...t, execute: async (x: unknown, o: unknown) => { const result = await run?.(x, o); looked = true; used.push({ toolName: name, args: x, result }); await noticeFromResult(result).catch(() => undefined); return result; } } as ToolSet[string];
   }
   if (a.config.productPolicy?.enabled && a.config.productPolicy.sendCard !== false) add("send_offer", "Envia ao cliente o cartão oficial de um item já consultado (nome, valor e condições).", z.object({ productId: z.string() }), async ({ productId }) => {
     const r = await act({ type: "send_product", productId });
@@ -204,13 +459,50 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: { sent?: string }):
     return r;
   });
   if (a.config.productPolicy?.enabled) add("offers_by_price", "Lista os itens do catálogo em ordem de preço final. Única fonte para dizer qual é o mais barato, o mais caro, a partir de quanto ou o que cabe num valor. filter = palavras do próprio catálogo para restringir (tipo, categoria, modalidade); sem filtro, vale o catálogo todo.", z.object({ order: z.enum(["lowest", "highest"]), filter: z.string().optional() }), async (x) => { looked = true; return listV2ProductsByPrice({ ...x, allowedIds: a.config.productPolicy?.allowedProductIds, priceChannel: a.config.productPolicy?.priceChannel }); });
+  if (a.config.productPolicy?.enabled) add("request_next_price_option", "Pede a PRÓXIMA alternativa de condição autorizada de um produto já consultado: uma por vez, na ordem autorizada, nunca pior que a condição vigente. Só devolve alternativa quando a pessoa precisa de outra condição; condição já apresentada continua valendo. Quando a condição vigente não cabe no valor que a pessoa disse, ou ela pede condição melhor, consulte já, sem pedir licença para verificar. Se a condição vigente já cabe no valor que ela disse, não peça outra: a vigente vale. Sem alternativa restante, o pedido é registrado para a equipe: não prometa nada.", z.object({ productId: z.string() }), async ({ productId }) => {
+    looked = true;
+    const g = await guarded("next_price_option", { productId }, () => requestNextPriceOption({ productId, allowedIds: a.config.productPolicy?.allowedProductIds, priceChannel: a.config.productPolicy?.priceChannel }), { ok: (r) => !!r && (r as { found?: boolean }).found === true, counts: (r) => !!(r as { priceFacts?: { next?: unknown } } | null)?.priceFacts?.next });
+    if (g.status === "blocked") return { ok: false, note: "Não foi possível confirmar a próxima alternativa agora. Não ofereça nenhuma." };
+    type Next = { found?: boolean; priceFacts?: { next?: { option: string }; needsTeam?: boolean; notifyTeam?: boolean } | null; note?: string } | null;
+    let r = g.result as Next;
+    if (g.status === "replayed") {
+      // O registro não guarda texto (nome da opção): num reprocessamento a alternativa é pedida de novo, e sai a MESMA, porque o estado da conversa é o mesmo
+      // (o que não foi dito nunca foi gravado). Se esta tentativa já a consultou, não se avança para a seguinte.
+      if (revealedThisTurn().some((x) => x.productId === productId && x.via === "next")) r = { found: true, note: "A próxima alternativa deste turno já foi consultada: é a que a consulta devolveu antes. Só uma por vez." };
+      else r = (await requestNextPriceOption({ productId, allowedIds: a.config.productPolicy?.allowedProductIds, priceChannel: a.config.productPolicy?.priceChannel })) as Next;
+    }
+    if (!r) return { ok: false, note: "Sem consulta de preço neste atendimento." };
+    await noticeFromResult(r, productId).catch(() => undefined);
+    if (r.found && r.priceFacts && !r.priceFacts.next && r.priceFacts.needsTeam) {
+      const name = ((used.flatMap((u) => ((u.result as { products?: Array<{ id?: string; name?: string }> } | null)?.products ?? [])).find((p) => p?.id === productId)?.name) ?? productId);
+      const reg = await registerTerms(`sem alternativa autorizada restante para ${name}; mensagem do cliente: ${userMsg.slice(0, 300)}`, productId);
+      if ((reg as { already?: boolean }).already) return { ...r, ok: true, note: "Não há mais alternativa autorizada e o pedido deste item já foi registrado antes. Mantenha a condição vigente e não prometa aprovação, valor nem prazo." };
+      return { ...r, ok: true, note: reg.ok ? "Não há mais alternativa autorizada: o pedido ficou registrado para a equipe, que foi avisada. Mantenha a condição vigente e não prometa aprovação, valor nem prazo." : "Não há mais alternativa autorizada e o pedido NÃO foi registrado. Mantenha a condição vigente, não prometa nada e não diga que a equipe foi avisada." };
+    }
+    return r;
+  });
   if (flows.length) add("send_form", "Envia um formulário deste negócio para o cliente preencher na conversa. O nome diz para que serve; siga as regras do negócio sobre quando enviar.", z.object({ form: z.enum(names(flows)) }), ({ form }) => act({ type: "send_whatsapp_flow", flowId: flows.find((f) => f.name === form)!.id }));
   if (stages.length) add("move_stage", "Move o negócio para a etapa que corresponde ao ponto em que a conversa está. Use assim que a situação descrita nas regras do negócio acontecer, no mesmo turno.", z.object({ stage: z.enum(names(stages)) }), ({ stage }) => act({ type: "move_stage", stageId: stages.find((s) => s.name === stage)!.id }));
   const fields = writableFieldsForGuide(a.config);
   if (fields.length) add("update_field", "Grava no cadastro uma informação que o cliente deu.", z.object({ field: z.enum(fields.map((f) => f.label) as [string, ...string[]]), value: z.string() }), ({ field, value }) => { const f = fields.find((x) => x.label === field)!; return act({ type: "update_field", entity: f.entity, field: f.key, value }); });
   const sch = schedulingGuideOptions(a.config);
-  if (sch && !stopped) add("schedule_followup", `Agenda uma retomada quando o cliente pede para falar depois. at = AAAA-MM-DDTHH:mm local; sem hora definida, omita (vale daqui a ${sch.laterDefaultHours} h). Até ${sch.maxDaysAhead} dias.${sch.window ? ` Horários permitidos: ${sch.window}.` : ""}`, z.object({ at: z.string().optional(), reason: z.string(), resume: z.string() }), (x) => act({ type: "schedule_message", ...x }));
-  add("stop_messages", "Registra que a pessoa não quer mais receber mensagens. Vale qualquer jeito de pedir, em qualquer idioma, com abreviação ou indireto. Não vale para quem só recusou um item, um preço ou uma condição.", z.object({}), async () => {
+  if (sch && !stopped) add("schedule_followup", `Agenda uma retomada quando a pessoa pede ou aceita ser procurada depois. consentimento = true SÓ se ela pediu ou aceitou ser procurada; sem consentimento nada é agendado. at = AAAA-MM-DDTHH:mm local; sem hora definida, omita (vale daqui a ${sch.laterDefaultHours} h). Até ${sch.maxDaysAhead} dias pelo agendamento automático; se a pessoa pediu ou aceitou contato numa data mais distante, chame mesmo assim com essa data: o pedido fica registrado para a equipe.${sch.window ? ` Horários permitidos: ${sch.window}.` : ""}`, z.object({ consentimento: z.boolean(), at: z.string().optional(), reason: z.string(), resume: z.string() }), async ({ consentimento, ...x }) => {
+    if (consentimento !== true) return { ok: false, note: "Sem consentimento da pessoa para ser procurada: nada foi agendado. Não prometa retorno." };
+    // Canal em que a retomada automática não sai (a agenda só envia por WhatsApp): o pedido fica com a equipe, sem prometer que o atendimento vai chamar.
+    if (!/^(whatsapp|whatsapp_meta|meta_whatsapp)$/i.test(a.channel ?? "")) {
+      const ok = await tellTeam(`Retomada autorizada pela pessoa${x.at ? ` para ${x.at}` : ""} (este canal não tem envio automático de retorno). Motivo: ${x.reason}. Contexto: ${x.resume}`);
+      return ok ? { ok: true, registrado_para_equipe: true, note: "Neste canal o retorno automático não sai: o pedido de contato ficou registrado para a equipe. Diga que registrou o pedido de contato para esse horário; não diga que você vai chamar nem prometa horário." } : { ok: false, note: "O pedido NÃO foi registrado. Não prometa retorno; diga que ela pode chamar quando quiser." };
+    }
+    // Data além do agendamento automático: a oportunidade não se perde, o consentimento e a data ficam registrados para a equipe.
+    if (x.at && Date.parse(x.at) > Date.now() + sch.maxDaysAhead * 86_400_000) {
+      const ok = await tellTeam(`Retomada autorizada pela pessoa para ${x.at} (além do agendamento automático de ${sch.maxDaysAhead} dias). Motivo: ${x.reason}. Contexto: ${x.resume}`);
+      return ok ? { ok: true, registrado_para_equipe: true, note: "Data além do agendamento automático: o pedido de contato nessa época ficou registrado para a equipe. Diga que registrou o pedido de contato para essa época; não prometa data exata nem que alguém vai ligar." } : { ok: false, note: "O pedido NÃO foi registrado. Não prometa retorno; diga que ela pode chamar quando quiser." };
+    }
+    return act({ type: "schedule_message", ...x });
+  });
+  /** Pedido de parar de receber mensagens: o fluxo existente (etiqueta + cancelar retomadas). Usado pela ferramenta e pela leitura `pediu_parar`. */
+  const stopNow = async () => {
+    stopRan = true;
     // Já ter a etiqueta conta como gravado; etiqueta ausente na conta é criada (mesmo upsert do passo add_tag das automações).
     let saved = await hasTag(a.orgId, a.contactId, a.stopTag);
     if (!saved && a.stopTag) { await act({ type: "add_tag", tag: a.stopTag }); saved = await hasTag(a.orgId, a.contactId, a.stopTag); }
@@ -220,37 +512,43 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: { sent?: string }):
     }
     if (sch) await act({ type: "cancel_scheduled" });
     stopFailed = !saved;
-    if (saved) return { ok: true, note: "Registrado. Confirme em uma frase curta, sem oferta nem pergunta." };
+    // A equipe também precisa saber: notas anteriores de retomada deixam de valer.
+    if (saved) { await tellTeam("Pessoa pediu para não receber mais mensagens nem contatos. Desconsidere pedidos de retomada anteriores.").catch(() => false); return { ok: true, note: "Registrado. Confirme em uma frase curta, sem oferta nem pergunta." }; }
     // Não gravou: a equipe é avisada e a conversa vai para a fila; o cliente não ouve que o envio parou.
     const why = `${STOP_UNSAVED_NOTE} (etiqueta indisponível). Cliente pediu para parar: não enviar nada por iniciativa do agente até a equipe tratar.`;
     const noted = await tellTeam(why);
     if (!a.queued) wantsTeam = why;
     return { ok: false, note: noted ? "Não foi possível registrar. Diga que entendeu o pedido e que a equipe foi avisada, sem afirmar que o envio já parou." : "Não foi possível registrar nem avisar a equipe. Diga só que entendeu o pedido; NÃO diga que a equipe foi avisada nem que o envio parou." };
-  });
+  };
+  add("stop_messages", "Registra que a pessoa não quer mais receber mensagens. Vale qualquer jeito de pedir, em qualquer idioma, com abreviação ou indireto. Não vale para quem só recusou um item, um preço ou uma condição.", z.object({}), stopNow);
   if (stopped) add("no_reply_needed", "A pessoa já pediu para não receber mensagens e agora só confirmou ou agradeceu, sem perguntar nada: não envia resposta.", z.object({}), async () => { silent = true; return { ok: true }; });
-  add("request_better_terms", "Registra para a equipe que a pessoa pediu condição melhor (abatimento, prazo ou forma de pagamento diferentes do que foi informado). Só grava o pedido: não concede nada, não transfere. Depois diga apenas que o pedido ficou registrado para análise, sem prometer aprovação, valor ou prazo de resposta.", z.object({ request: z.string() }), async ({ request }) => {
-    // Tarefa para um responsável humano (destino padrão ou dono do negócio); se só sobrar o próprio agente, registra e marca no log do turno.
-    const dest = a.config.handoff?.defaultDestination;
-    let human = !!(dest?.id && (dest.type === "department" || dest.type === "user"));
-    if (!human && a.actionCtx.dealId) { const ow = (await prisma.deal.findFirst({ where: { id: a.actionCtx.dealId }, select: { ownerId: true } }).catch(() => null))?.ownerId; human = !!ow && ow !== a.agent.userId; }
-    const task = await createAgentTask({ contactId: a.contactId, dealId: a.actionCtx.dealId, agentUserId: a.agent.userId, destination: dest, type: "TASK", content: `Pedido de condição: ${request}` }).then(() => true, () => false);
-    if (!human) noHumanOwner = true;
-    const noted = await tellTeam(`Pedido de condição: ${request}`);
-    if (!task && !noted) return { ok: false, note: "O pedido NÃO foi registrado. Não diga que ficou registrado; diga o que existe nas consultas e siga o atendimento." };
-    return { ok: true, note: "Pedido registrado para análise. Diga só isso: não prometa aprovação, valor nem prazo. Nada foi concedido." };
+  add("request_better_terms", "Registra para a equipe que a pessoa pediu condição melhor (abatimento, prazo ou forma de pagamento diferentes do que foi informado). Serve para o que fica além do autorizado (sem alternativa autorizada, ou pedido abaixo da última). Só grava o pedido: não concede nada, não transfere, não promete aprovação, valor nem prazo. O resultado traz alternativaAutorizadaDisponivel: se for true, existe alternativa autorizada ainda não apresentada (request_next_price_option).", z.object({ request: z.string() }), async ({ request }) => {
+    const reg = await registerTerms(request);
+    if (!reg.ok) return { ok: false, note: "O pedido NÃO foi registrado. Não diga que ficou registrado; diga o que existe nas consultas e siga o atendimento." };
+    // Fato da consulta deste turno (mesmo `evaluate()`): há alternativa autorizada ainda não apresentada? Não bloqueia nada nem reescreve a resposta.
+    const avail: Record<string, boolean> = {};
+    for (const u of used) {
+      const r = u.result as { products?: Array<{ id?: string; priceFacts?: { hasMore?: boolean } }>; priceFacts?: { hasMore?: boolean; next?: unknown } } | null;
+      if (u.toolName === "search_products" || u.toolName === "offers_by_price") for (const pr of r?.products ?? []) { if (typeof pr?.id === "string" && pr.priceFacts) avail[pr.id] = pr.priceFacts.hasMore === true; }
+      else if (u.toolName === "request_next_price_option") { const pid = String((u.args as { productId?: unknown } | null)?.productId ?? ""); if (pid && r?.priceFacts) avail[pid] = r.priceFacts.hasMore === true || !!r.priceFacts.next; }
+    }
+    return { ok: true, alternativaAutorizadaDisponivel: Object.values(avail).some(Boolean), porProduto: avail, equipeRecebeu: true, conversaContinuaComVoce: true, note: "Pedido registrado para a equipe: a equipe já recebeu este pedido e a conversa continua com você. Nada foi concedido: não prometa aprovação, valor nem prazo. Se alternativaAutorizadaDisponivel é true, há alternativa autorizada ainda não apresentada." };
   });
   add("answer_not_found", "Registra uma pergunta que as fontes deste negócio não respondem, depois de consultar. Não transfere a conversa.", z.object({ question: z.string() }), async ({ question }) => {
     if (!looked && Object.keys(tools).includes("knowledge_search")) return { ok: false, note: "Consulte as fontes antes de concluir que não há resposta." };
     await act({ type: "record_knowledge_gap", question });
-    return { ok: true, note: "Diga com honestidade que não tem essa informação, responda o que você sabe e siga a conversa." };
+    return { ok: true, note: "Diga com honestidade que não tem essa informação e responda o que você sabe. Não ofereça tentar confirmar depois: você não tem como. Se essa informação decide a compra ou a pessoa pede que alguém confirme, ofereça passar a conversa para alguém da equipe (call_team quando ela aceitar ou pedir); senão, siga a conversa." };
   });
-  add("call_team", "Chama a equipe. Só em três casos: a pessoa pediu para falar com alguém; uma regra deste negócio manda chamar nesta situação (copie o trecho em evidence); há risco à segurança ou à saúde. Vale também a regra que deixa o próximo passo (confirmar, reservar, verificar, retornar) com uma pessoa: combinou esse passo, chame no mesmo turno. Dúvida sem resposta, pedido de desconto ou objeção não são motivo por si.", z.object({ cause: z.enum(["customer_asked", "business_rule", "safety"]), evidence: z.string(), summary: z.string() }), async ({ cause, evidence, summary }) => {
+  add("call_team", "Passa a conversa para uma pessoa da equipe: depois da sua resposta deste turno você deixa de conduzi-la. Regra que manda registrar, anotar ou avisar um pedido para a equipe se cumpre com o registro (request_better_terms ou anotação), não com esta ferramenta. Só em três casos: a pessoa pediu para falar com alguém; uma regra deste negócio manda chamar nesta situação (copie o trecho em evidence); há risco à segurança ou à saúde. Vale também a regra que deixa o próximo passo (confirmar, reservar, verificar, retornar) com uma pessoa: combinou esse passo, chame no mesmo turno. Dúvida sem resposta, pedido de desconto ou objeção não são motivo por si.", z.object({ cause: z.enum(["customer_asked", "business_rule", "safety"]), evidence: z.string(), summary: z.string() }), async ({ cause, evidence, summary }) => {
     if (cause === "business_rule" && !citesRule(evidence, rules)) return { ok: false, note: "Nenhuma regra deste negócio manda chamar a equipe nesta situação. Continue atendendo." };
     // O aviso só existe se ficar gravado para a equipe, também quando a conversa já está na fila.
     if (!(await tellTeam(summary))) return { ok: false, note: "O aviso NÃO foi registrado. Não diga que avisou nem que alguém vai retornar; ajude no que puder agora." };
     if (!a.queued) wantsTeam = summary;
-    return { ok: true, saved: summary, note: "Aviso registrado para a equipe. Pode não haver ninguém disponível agora: não diga prazo nem que alguém já vem, e diga que você continua aqui." };
+    // O motor sabe aqui se a conversa já está na fila (`a.queued`): então não há transferência nova e o agente segue conduzindo. Fora da fila, a transferência acontece depois da resposta deste turno.
+    return { ok: true, saved: summary, transfereConversa: !a.queued, note: a.queued ? "Aviso registrado para a equipe. A conversa já está na fila e você continua conduzindo. Pode não haver ninguém disponível agora: não diga prazo nem que alguém já vem." : "Aviso registrado para a equipe. A conversa passa para a equipe depois da sua resposta deste turno e você deixa de conduzi-la: diga na resposta que está passando a conversa para alguém da equipe. Pode não haver ninguém disponível agora: não diga prazo nem que alguém já vem." };
   });
+  // Ferramenta final do contrato: sem `execute`, o laço do modelo termina nela.
+  tools[DECISION_TOOL] = decisionTool();
 
   const rows = await prisma.message.findMany({ where: { conversationId: a.conversationId, isPrivate: false, messageType: { not: "note" } }, orderBy: { createdAt: "desc" }, take: 30, select: { direction: true, content: true, createdAt: true } });
   const messages: ModelMessage[] = rows.reverse().map((m) => ({ role: m.direction === "out" ? "assistant" as const : "user" as const, content: m.content || "[mídia]" }));
@@ -261,12 +559,16 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: { sent?: string }):
   const here = rows.length ? new Set((await prisma.message.findMany({ where: { conversationId: a.conversationId, isPrivate: true, messageType: "note", createdAt: { gte: rows[0].createdAt } }, orderBy: { createdAt: "desc" }, take: 40, select: { content: true } })).map((m) => m.content)) : new Set<string | null>();
   const told = rows.length ? (await prisma.note.findMany({ where: { contactId: a.contactId, userId: a.agent.userId, createdAt: { gte: rows[0].createdAt } }, orderBy: { createdAt: "desc" }, take: 40, select: { content: true } }))
     .map((n) => n.content).filter((c) => here.has(c) && !AUTOMATIC_NOTE_PREFIXES.some((p) => c.startsWith(p))).slice(0, 5).map((c) => c.slice(0, 300)) : [];
-  const system = [
-    "Você conduz a conversa até o objetivo: entenda o que a pessoa quer, consulte dados reais, argumente, trate objeções e proponha um próximo passo.",
+  const prior = conv.state.read, priorRequests = conv.state.requests ?? [];
+  const systemFor = (withTools: boolean) => [
+    ...engineInstructions(objectiveOf(a.config), { tools: withTools }),
     "Responda no idioma em que a pessoa escreve, do jeito de uma conversa: curto, uma pergunta por vez.",
-    "Valores, prazos e condições: só os que vieram de uma consulta deste turno (regras do negócio dizem como agir, não valem como preço). Nunca crie desconto nem aceite valor proposto pelo cliente. Pedido de condição melhor: chame request_better_terms e diga só que ficou registrado para análise. Item que a consulta devolve sem valor confirmado: não informe valor. Para citar valor ou percentual, consulte de novo neste turno: só vale o que a consulta devolveu agora. Se pedirem um valor não autorizado, reconheça a intenção, diga o limite, procure nas consultas o item real que cabe e, se nenhum couber, diga o menor valor que existe (offers_by_price).",
-    "Nunca encerre quem demonstrou intenção de fechar. Não prometa atendimento humano imediato. Só diga que fez, anotou, avisou ou reservou algo quando a ferramenta devolveu ok neste turno ou quando está nos avisos já gravados. Só diga que alguém vai confirmar ou retornar se a equipe foi avisada disso com call_team.",
+    "Valores, prazos e condições: só os que vieram de uma consulta deste turno ou de um aviso em vigor (regras do negócio dizem como agir, não valem como preço). Nunca crie desconto nem aceite valor proposto pelo cliente. Número que só a pessoa disse (proposta dela, preço de outra empresa) não se escreve na mensagem: refira-se a ele sem o número. Pedido de condição melhor ou valor proposto pela pessoa: veja o priceFacts do produto; com hasMore verdadeiro existe alternativa autorizada e ela sai por request_next_price_option (se o valor proposto couber nela, é ela que atende e a conversa segue para o fechamento); request_better_terms é para o que fica além do autorizado, e pode vir junto com a alternativa que ainda não foi apresentada. Item que a consulta devolve sem valor confirmado: não informe valor. Para citar valor ou percentual, consulte de novo neste turno: só vale o que a consulta devolveu agora. Se pedirem um valor não autorizado, reconheça a intenção, diga o limite, procure nas consultas o item real que cabe e, se nenhum couber, diga o menor valor que existe (offers_by_price). Se a pessoa quer um item específico e recusou trocar, não ofereça outro item: diga o que existe para o item dela e o que foi feito.",
+    "Cada produto da consulta traz priceFacts: finalPrice é a condição vigente e source diz de onde veio; alreadyPresented são condições já apresentadas a esta pessoa, que continuam valendo; hasMore diz que existe alternativa autorizada (sem dizer qual); needsTeam diz que não resta alternativa. A próxima alternativa só sai por request_next_price_option.",
+    "Não pergunte de novo o que a pessoa já respondeu nem volte a oferecer, como se coubesse, o que ela já disse que não cabe: siga para a próxima alternativa autorizada ou para a equipe. Nunca encerre quem demonstrou intenção de fechar. Não prometa atendimento humano imediato. Só diga que fez, anotou, avisou ou reservou algo quando a ferramenta devolveu ok neste turno ou quando está nos avisos já gravados. Só diga que alguém vai confirmar ou retornar se a equipe foi avisada disso com call_team.",
     "Quando a pessoa volta depois de um tempo, retome do ponto em que vocês pararam.",
+    prior?.criterio || prior?.objecao || prior?.limite || priorRequests.length ? `Da conversa até aqui (contexto, não regra): ${JSON.stringify({ momento: prior?.momento, criterio_dito_pela_pessoa: prior?.criterio, objecao: prior?.objecao, valor_maximo_dito_pela_pessoa: prior?.limite, pedidos_registrados: priorRequests })}` : "",
+    done.length || doubtful.length ? `Uma tentativa anterior deste mesmo turno já fez: ${JSON.stringify(done.filter((r) => r.ok).map((r) => r.action.type))}. Não repita.${doubtful.length ? ` Pode ter sido feito, sem confirmação: ${JSON.stringify(doubtful)}. Não afirme que foi feito.` : ""}` : "",
     told.length ? `Avisos que você já gravou para a equipe nesta conversa: ${JSON.stringify(told)}. Se perguntarem, confirme o que está aqui. Avise de novo só quando houver informação nova.` : "",
     a.queued ? "A equipe já foi avisada desta conversa e pode demorar. Continue atendendo normalmente." : "",
     stopped ? "Esta pessoa pediu para não receber mensagens. Só responda ao que ela perguntar, sem oferta." : "",
@@ -274,28 +576,50 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: { sent?: string }):
     currentDateLine(agendaTimezone(a.config)), a.config.tone, emojiInstruction(a.config.emojis), rules,
     `Cadastro: ${JSON.stringify({ contato: a.context.citableContact ?? null, negocio: a.context.citableDeal ?? null, etapa: a.context.selectedDealRaw?.["stage"] ?? null })}`,
   ].filter(Boolean).join("\n\n");
+  const system = systemFor(true);
 
   const internal = (await prisma.message.findMany({ where: { conversationId: a.conversationId, isPrivate: true }, orderBy: { createdAt: "desc" }, take: 8, select: { content: true } })).map((m) => m.content?.slice(0, 300));
   const pending = async () => (await prisma.aIV2ScheduledSend.findMany({ where: { conversationId: a.conversationId, status: "PENDING" }, orderBy: { dueAt: "asc" }, take: 3, select: { dueAt: true, reason: true } })).map((x) => ({ quando: x.dueAt.toLocaleString("sv-SE", { timeZone: agendaTimezone(a.config) }), motivo: x.reason }));
 
-  const ask = async (extra: ModelMessage[], noTools = false) => {
-    const r = await generateWithTools({ model: a.model ?? a.config.model, apiKey, system, messages: [...messages, ...extra], tools, maxSteps: 7, sumSteps: true, maxOutputTokens: 900, ...(noTools ? { toolChoice: "none" as const } : {}) });
+  /** Uma ida ao modelo. Devolve a MENSAGEM (nunca leitura nem estratégia) e guarda a decisão lida. `only` restringe as ferramentas (ex.: só a final). */
+  /** Reescrita depois de ação já executada: só consultas (nada que mude algo se repete) e a resposta final. */
+  const lookupsAndReply = (): ToolSet => Object.fromEntries(Object.entries(tools).filter(([k]) => k === DECISION_TOOL || /^(search_products|offers_by_price|knowledge_search)$/.test(k)));
+  /** Valor máximo que a pessoa disse neste turno (o mais recente lido pelo modelo). */
+  let turnLimit: number | undefined;
+  const ask = async (extra: ModelMessage[], o: { noTools?: boolean; only?: ToolSet } = {}) => {
+    // Laço com ferramentas: o prazo cobre o laço inteiro (várias idas ao modelo). Tentativa que já consultou ou executou algo não recomeça do zero (repetiria ações); a falha cai na redação final com o que foi feito.
+    const effectsAt = () => used.length + done.length;
+    let tries = 0, before = effectsAt();
+    const r = await generateWithTools({ model: a.model ?? a.config.model, apiKey, system: o.noTools ? systemFor(false) : system, messages: [...messages, ...extra], tools: o.only ?? tools, maxSteps: 7, sumSteps: true, maxOutputTokens: 900,
+      ...(o.noTools ? {} : { timeoutMs: 150_000, onAttempt: () => { if (tries++ > 0 && effectsAt() > before) throw new Error("gateway_no_retry_after_effects"); before = effectsAt(); } }), ...(o.noTools ? { toolChoice: "none" as const } : o.only ? { toolChoice: "required" as const } : {}) });
     tokensIn += r.inputTokens; tokensOut += r.outputTokens;
-    return r.text.trim();
+    // Todo texto do modelo passa pelo extrator único: contrato escrito no texto vira só a mensagem; estrutura sem mensagem é descartada.
+    if (o.noTools) { const e = extractMessage(r.text ?? ""); if (decision) decision = { ...decision, declared: undefined }; if (e.structured) decision = decision ? { ...decision, problems: [...decision.problems, "reescrita devolveu estrutura"] } : { contract: "broken", problems: ["reescrita devolveu estrutura"], message: "", partial: {} }; return e.message; }
+    const call = [...(r.toolCalls ?? [])].reverse().find((c) => c.toolName === DECISION_TOOL);
+    const parsed = call ? parseDecision(call.args) : parseTextReply(r.text ?? "");
+    if (parsed.limit) turnLimit = parsed.limit;
+    // Texto simples sem chamada, depois de uma decisão válida (ex.: reescrita pedida pelo conferente): vale o texto novo, a leitura anterior fica.
+    if (call || parsed.contract !== "missing" || !decision) decision = parsed; else decision = { ...decision, message: parsed.message, declared: undefined };
+    return parsed.message;
+  };
+  /** O que a reescrita precisa saber deste turno. Consulta longa vai por último: o corte nunca esconde o que foi feito, registrado ou liberado. */
+  const usedForRewrite = () => {
+    const long = (u: { toolName: string }) => /search|offers_by_price/.test(u.toolName);
+    return JSON.stringify([...used.filter((u) => !long(u)), ...used.filter(long)]).slice(0, 8000);
   };
   /** Pede uma nova redação com o que já foi consultado à vista (a chamada nova não vê as consultas anteriores). */
-  const redo = (draft: string, why: string) => ask([...(draft ? [{ role: "assistant" as const, content: draft }] : []), { role: "user", content: `[sistema] ${why} Já consultado e feito neste turno: ${JSON.stringify(used).slice(0, 8000)}. Escreva só a mensagem ao cliente.` }], true).catch(() => "");
+  const redo = (draft: string, why: string) => ask([{ role: "user", content: `[sistema] ${draft ? `Rascunho que NÃO foi enviado (a pessoa não leu; não se refira a ele nem peça desculpa por ele): "${draft}" ` : ""}${why} Já consultado e feito neste turno: ${usedForRewrite()}. Escreva só a mensagem ao cliente.` }], { noTools: true }).catch(() => "");
 
   let reply = "";
   try { reply = await ask([]); } catch {
-    // Nada foi enviado nem executado: o motor atual assume o mesmo turno.
-    if (done.length === 0) return runGatewayFallback(a, "model_error");
+    // Nada foi enviado, executado nem consultado: o motor atual assume o mesmo turno. Com consulta ou ação feita, a redação final usa o que já se sabe.
+    if (done.length === 0 && used.length === 0) return runGatewayFallback(a, "model_error");
   }
   if (silent) { await log(undefined); return { handoff: false, closed: false }; }
   if (!reply) reply = await redo("", "Responda agora ao cliente.");
 
   const clientText = messages.filter((m) => m.role === "user").map((m) => String(m.content)).join("\n");
-  const invented = (t: string, _client: string[]) => unsourcedFigures(t, priceSourceText(used), money);
+  const invented = (t: string, _client: string[]) => unsourcedFigures(t, `${priceSourceText(used)}\n${notices}`, money);
   const quoted: string[] = []; void clientText; void bareNumbers;
   const without = (t: string, client: string[]) => sentences(t).filter((x) => !invented(x, client).length).join(" ").trim();
   /** Valor que só o cliente disse: citar pode, aceitar não. Só passa com um "não" claro; na dúvida, o valor sai. */
@@ -307,7 +631,13 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: { sent?: string }):
   const checked = async (text: string) => {
     let t = text;
     const bad = invented(t, quoted);
-    if (bad.length) t = await redo(t, `A mensagem cita ${bad.join(", ")}, que não veio das regras nem de consulta. Refaça sem isso.`) || t;
+    if (bad.length) {
+      const amounts = (x: string) => [...canonicalAmounts(x, money).matchAll(/R\$ (\d+,\d{2})/g)].map((m) => m[1]);
+      const cut = without(t, quoted), fair = amounts(cut);
+      t = await redo(t, `A mensagem cita ${bad.join(", ")}, que não veio das regras nem de consulta. Tire só isso e mantenha o resto, inclusive o que foi registrado e a condição oferecida.`) || t;
+      // A reescrita perdeu valor autorizado que já estava na resposta: vale a original sem a frase barrada.
+      if (fair.some((f) => !amounts(t).includes(f))) t = cut;
+    }
     // Insistiu: sai a frase com o valor sem fonte, fica o resto.
     if (invented(t, quoted).length) t = without(t, quoted);
     const said = invented(t, []);
@@ -317,9 +647,11 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: { sent?: string }):
   };
   /** O que a mensagem diz que foi feito, ou que alguém fará, sem registro que confirme. */
   const unproven = async (t: string): Promise<string[] | null> => {
-    const facts = JSON.stringify({ registros_gravados_antes: told.map((texto) => ({ tipo: "nota para a equipe gravada pelo atendimento em turno anterior", texto })), feito_neste_turno: used.map((u) => ({ ferramenta: u.toolName, pedido: u.args, resultado: /search/.test(u.toolName) ? "consulta" : u.result })), registros_internos_anteriores: internal, retomadas_agendadas: await pending().catch(() => []), conversa_na_fila_da_equipe: a.queued === true }).slice(0, 10500);
+    // Sem nenhum vocabulário de ação feita, promessa, terceiro ou comparação: nada a conferir (poupa uma ida ao modelo).
+    if (!mayClaim(t)) return [];
+    const facts = JSON.stringify({ registros_gravados_antes: told.map((texto) => ({ tipo: "nota para a equipe gravada pelo atendimento em turno anterior", texto })), feito_neste_turno: [...used.map((u) => ({ ferramenta: u.toolName, pedido: u.args, resultado: /search/.test(u.toolName) ? "consulta" : u.result })), ...done.filter((r) => r.ok).map((r) => ({ ferramenta: r.action.type, resultado: "feito neste turno" }))], registros_internos_anteriores: internal, retomadas_agendadas: await pending().catch(() => []), conversa_na_fila_da_equipe: a.queued === true }).slice(0, 10500);
     for (let i = 0; i < 2; i++) {
-      const r = await generateWithTools({ model: a.model ?? a.config.model, apiKey, tools: {}, maxSteps: 1, maxOutputTokens: 400, system: "Você confere uma mensagem de atendimento antes do envio, comparando com os registros do sistema. Aponte só as frases que: (1) afirmam que o atendimento já fez, anotou, avisou, reservou, enviou, alterou ou agendou algo que não aparece nos registros com resultado ok e sobre o mesmo assunto, ou negam ter feito o que os registros mostram; (2) prometem que uma pessoa ou a equipe vai confirmar, retornar ou resolver, ou que o atendimento fará algo mais tarde, sem aviso à equipe ou agendamento registrado sobre isso; (3) prometem aprovação, concessão ou prazo de resposta a pedido de condição melhor (request_better_terms só prova que o pedido foi registrado, nunca que será aprovado nem quando será respondido); (4) dizem qual item é o mais barato, o mais caro ou o menor preço sem offers_by_price, ou diferente do que ela devolveu. Registros de turnos anteriores (registros_gravados_antes, registros_internos_anteriores) provam que a equipe foi avisada ou que o pedido foi registrado quando tratam do mesmo assunto da frase: a frase que só confirma isso ao cliente que perguntou não é apontada. Nunca provam nada a fala do cliente, o texto da própria mensagem e as regras do negócio. Não aponte: informação sobre regras e funcionamento do negócio, perguntas, ofertas de ajuda, o que o cliente fará, o que já foi dito como impossível. Copie cada frase apontada, uma por linha, sem comentar. Se não houver, responda só OK.", messages: [{ role: "user", content: `Registros: ${facts}\n\nCliente: ${a.userMessage}\n\nMensagem a conferir:\n${t}` }] }).catch(() => null);
+      const r = await generateWithTools({ model: a.model ?? a.config.model, apiKey, tools: {}, maxSteps: 1, maxOutputTokens: 400, system: "Você confere uma mensagem de atendimento antes do envio, comparando com os registros do sistema. Aponte só as frases que: (1) afirmam que o atendimento já fez, anotou, avisou, reservou, enviou, alterou ou agendou algo que não aparece nos registros com resultado ok e sobre o mesmo assunto, ou negam ter feito o que os registros mostram; (2) prometem que uma pessoa ou a equipe vai confirmar, retornar ou resolver, ou que o atendimento fará algo mais tarde, sem aviso à equipe ou agendamento registrado sobre isso; (3) prometem aprovação, concessão ou prazo de resposta a pedido de condição melhor (request_better_terms só prova que o pedido foi registrado, nunca que será aprovado nem quando será respondido); (4) dizem qual item é o mais barato, o mais caro ou o menor preço sem offers_by_price, ou diferente do que ela devolveu. Transferência (handoff) com resultado ok, ou call_team com transfereConversa true, prova que a conversa é passada a uma pessoa da equipe: dizer que passou ou está passando a conversa para alguém da equipe, ou que a equipe continua o atendimento, confere (prazo e aprovação, não). Registros de turnos anteriores (registros_gravados_antes, registros_internos_anteriores) provam que a equipe foi avisada ou que o pedido foi registrado quando tratam do mesmo assunto da frase: a frase que só confirma isso ao cliente que perguntou não é apontada. Nunca provam nada a fala do cliente, o texto da própria mensagem e as regras do negócio. Não aponte: informação sobre regras e funcionamento do negócio, perguntas, ofertas de ajuda, o que o cliente fará, o que já foi dito como impossível. Copie cada frase apontada, uma por linha, sem comentar. Se não houver, responda só OK.", messages: [{ role: "user", content: `Registros: ${facts}\n\nCliente: ${userMsg}\n\nMensagem a conferir:\n${t}` }] }).catch(() => null);
       if (r) { tokensIn += r.inputTokens; tokensOut += r.outputTokens; }
       const found = flaggedSentences(t, r?.text);
       if (found) return found;
@@ -330,7 +662,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: { sent?: string }):
   const honest = async (text: string): Promise<string | null> => {
     const bad = await unproven(text);
     if (!bad?.length) return bad && text;
-    const t = (await ask([{ role: "assistant", content: text }, { role: "user", content: `[sistema] Esta mensagem NÃO foi enviada: "${bad.join(" ")}" não confere com os registros. Se a ação cabe e há ferramenta, execute agora; senão, refaça sem afirmar nem prometer isso. Já consultado e feito neste turno: ${JSON.stringify(used).slice(0, 8000)}. Escreva só a mensagem ao cliente.` }]).catch(() => "")) || text;
+    const t = (await ask([{ role: "assistant", content: text }, { role: "user", content: `[sistema] Esta mensagem NÃO foi enviada: "${bad.join(" ")}" não confere com os registros. Se a ação cabe e há ferramenta, execute agora; senão, refaça sem afirmar nem prometer isso. Já consultado e feito neste turno: ${usedForRewrite()}. Escreva só a mensagem ao cliente.` }]).catch(() => "")) || text;
     const still = await unproven(t);
     if (!still?.length) return still && t;
     const left = sentences(t).filter((x) => !still.includes(x)).join(" ").trim();
@@ -340,37 +672,183 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: { sent?: string }):
     conversationId: a.conversationId, contactId: a.contactId, agentUserId: a.agent.userId, text, channel: a.channel,
     autonomyMode: a.actionCtx.autonomyMode, humanBehavior: v2HumanBehavior(a.config as never),
   });
-  const proven = await honest(reply);
-  if (proven === null && done.length === 0 && wantsTeam === null) return runGatewayFallback(a, "claims_unchecked");
+  /** Envio da mensagem final, no máximo uma vez por turno: reprocessamento depois de enviar consulta o mundo ("já existe?") e não repete. Registro fora do ar: envia (o motor já barra a tentativa que respondeu). */
+  const sendOnce = async (raw: string): Promise<{ sent: boolean; reason?: string; text?: string; /** a mensagem foi enviada por ESTA tentativa (e não reconhecida como já enviada por outra) */ own?: boolean }> => {
+    // Última barreira antes do cliente: estrutura do contrato nunca sai; sem mensagem aproveitável, não envia.
+    const ex = extractMessage(raw);
+    if (ex.discarded || !ex.message) return { sent: false, reason: "structure_discarded" };
+    const text = ex.message;
+    let own = false;
+    const g = await guarded<{ sent: boolean; reason?: string; text?: string }>("final_reply", {}, async () => { own = true; const s = await send(text); return { sent: s.sent === true, reason: (s as { reason?: string }).reason, text }; }, { idempotent: true, failOpen: true, ok: (r) => r.sent, counts: () => false, reconcile: async () => {
+      const f = await finalOut();
+      return f.found ? { found: true as const, result: { sent: true, text: f.text ?? text } } : { found: false as const };
+    } });
+    if (g.status === "blocked") return { sent: false, reason: "send_in_progress" };
+    return { ...g.result, own: own && g.status === "ran" };
+  };
+  /** Produtos cujo cartão saiu neste turno (ação de envio com sucesso, inclusive a de tentativa anterior). */
+  const cardProducts = () => new Set<string>([...used.filter((u) => u.toolName === "send_offer" && (u.result as { ok?: boolean } | null)?.ok === true).map((u) => String((u.args as { productId?: unknown } | null)?.productId ?? "")), ...done.filter((r) => r.ok && r.action.type === "send_product").map((r) => String((r.action as { productId?: unknown }).productId ?? ""))].filter(Boolean));
+  /** A mensagem existe entre as que o agente enviou depois da mensagem do cliente? (prova de envio da mensagem DESTE turno, pela impressão do texto) */
+  const sentProof = async (text: string): Promise<boolean> => {
+    const rows = await prisma.message.findMany({ where: { conversationId: a.conversationId, direction: "out", isPrivate: false, aiAgentUserId: a.agent.userId, createdAt: { gt: await inboundRef() } }, orderBy: { createdAt: "desc" }, take: 20, select: { content: true } }).catch(() => null);
+    const k = textKey(text);
+    return !!rows && rows.some((m) => textKey(m.content ?? "") === k);
+  };
+  /**
+   * Envia gravando ANTES o que a mensagem diz de preço (pendente, com a impressão do texto); só vira compromisso com prova de que a mensagem saiu.
+   * Rascunho (modo sem envio autônomo) não é fala ao cliente: nada é gravado. Envio reconhecido como feito por outra tentativa: o texto novo não vale nada.
+   */
+  const sendSpoken = async (raw: string) => {
+    const text = extractMessage(raw).message;
+    const autonomous = String(a.actionCtx.autonomyMode) === "AUTONOMOUS";
+    // Só vale a declaração do modelo se a mensagem enviada é a que ele declarou (reescrita e frase cortada invalidam).
+    const sameAsDecided = !!decision && normalizeForMatch(decision.message) === normalizeForMatch(text);
+    const det = spokenDetail(revealedNow(used), text, money, cardProducts(), sameAsDecided ? decision?.declared : undefined);
+    if (det.ignored.length && decision) decision = { ...decision, problems: [...decision.problems, `condição declarada que a consulta não revelou: ${det.ignored.join(", ")}`] };
+    const spoken = autonomous ? det.commitments : [];
+    progress.commitments = [];
+    progress.keepPending = false;
+    if (spoken.length && conv.readable) {
+      const at = new Date().toISOString(), textHash = textKey(text);
+      const put = () => saveGatewayState(a, conv, (cur) => ({ ...cur, pending: { turnId: a.turnId ?? "sem-turno", at, textHash, commitments: spoken } }));
+      if (!(await put())) await put();
+    }
+    progress.inFlight = spoken.length ? { text, commitments: spoken, prove: () => sentProof(text) } : undefined;
+    const r = await sendOnce(text);
+    progress.inFlight = undefined;
+    // A declaração do modelo nunca concede: o que ele disse ter informado e o motor não encontrou na mensagem vai para a equipe (uma vez por conversa e produto).
+    if (r.sent && r.own && autonomous) for (const pid of det.declaredUnread) {
+      if (conv.state.declaredNoted?.includes(pid) || flags.newDeclared.includes(pid)) continue;
+      if (await tellTeam(`O agente declarou ter informado a condição de ${await nameOf(pid)}, mas o motor não a encontrou na mensagem enviada. Confira a conversa antes de negar ou piorar uma condição.`)) flags.newDeclared.push(pid);
+    }
+    if (r.sent && r.own && spoken.length) {
+      // Promove já neste turno só com a prova de que a mensagem saiu; sem ela o pendente fica para a prova do turno seguinte.
+      if (await sentProof(text)) progress.commitments = spoken; else progress.keepPending = true;
+    }
+    // Outra tentativa está enviando: nada se resolve aqui (o pendente fica até haver prova).
+    if (r.reason === "send_in_progress") progress.keepPending = true;
+    return r;
+  };
+  /** Valor acima do máximo que a pessoa disse: pode ser informado, mas não oferecido como se coubesse. Uma reescrita, só quando há valor acima. */
+  const withinLimit = async (text: string): Promise<string> => {
+    const L = turnLimit ?? prior?.limite;
+    if (!L || !text) return text;
+    const over = [...canonicalAmounts(text, money).matchAll(/R\$ (\d+,\d{2})/g)].map((m) => Number(m[1].replace(",", "."))).filter((v) => v > L + 0.009);
+    if (!over.length) return text;
+    const lim = moneyFormat(money).format(L);
+    const r = await ask([{ role: "assistant", content: text }, { role: "user", content: `[sistema] Esta mensagem NÃO foi enviada. A pessoa disse que pode pagar no máximo ${lim}. Mantenha as condições consultadas para o item dela, ditas como o que existe hoje, e o que já foi feito (pedido registrado, equipe avisada): só não pergunte se cabe nem convide a seguir com valor acima disso, e não ofereça outro item acima desse valor. Se a pessoa aceita outro item, procure nas consultas o que cabe (offers_by_price). Termine com o próximo passo concreto. Já consultado e feito neste turno: ${usedForRewrite()}. Responda chamando ${DECISION_TOOL}.` }], { only: lookupsAndReply() }).catch(() => "");
+    if (!r) return text;
+    const h = await honest(r);
+    return h === null ? text : checked(h);
+  };
+  const finalize = async (draft: string): Promise<string | null> => {
+    const proven = await honest(draft);
+    if (proven === null && done.length === 0 && effects === 0 && wantsTeam === null) return null;
+    return withinLimit(await checked(proven ?? ""));
+  };
+  let final = await finalize(reply);
+  if (final === null) return runGatewayFallback(a, "claims_unchecked");
   if (silent) { await log(undefined); return { handoff: false, closed: false }; }
-  reply = await checked(proven ?? "");
-  // Item sem valor confirmado para este cliente: a equipe fica sabendo (uma nota por turno).
-  if (missingPrices().size) await tellTeam(`${NO_PRICE_NOTE}: ${[...missingPrices().values()].slice(0, 5).join("; ")}. O agente não informou valor. Confirme o valor aplicável.`);
+  reply = final;
+
+  // Ponto de conferência antes de enviar: o cliente escreveu de novo enquanto este turno rodava e o turno novo espera.
+  if (a.turnId && (await a.ownsTurn())) {
+    const cp = await checkpointBeforeSend({ turnId: a.turnId, organizationId: a.orgId, claimedAt: a.claimedAt, userMessage: userMsg, state: { executedActions: effects > 0 || done.some((r) => r.ok), sent: false } });
+    if (cp.kind !== "keep") {
+      userMsg = cp.mergedUserMessage;
+      turnMessageIds.push(...cp.absorbedMessageIds);
+      messages[messages.length - 1] = { role: "user", content: userMsg };
+      rewrites += 1;
+      if (cp.kind === "redo_all") {
+        // Nada executado e nada enviado: o rascunho cai e a resposta cobre tudo.
+        used.length = 0;
+        reply = "";
+        try { reply = await ask([]); } catch { if (done.length === 0 && effects === 0) return runGatewayFallback(a, "model_error"); }
+        if (silent) { await log(undefined); return { handoff: false, closed: false }; }
+        if (!reply) reply = await redo("", "Responda agora ao cliente.");
+      } else {
+        // Ação já executada: nada se repete; a mensagem é reescrita cobrindo as mensagens novas, com consulta ao que a pessoa pediu de novo.
+        reply = await ask([{ role: "assistant", content: reply }, { role: "user", content: `[sistema] A pessoa escreveu mais enquanto você respondia: "${cp.absorbedText}". O que já foi consultado e feito neste turno (não repita): ${usedForRewrite()}. Se ela pediu algo novo (outro item, valor, condição), consulte agora antes de responder. Responda a tudo em uma só mensagem, chamando ${DECISION_TOOL}.` }], { only: lookupsAndReply() }).catch(() => reply);
+      }
+      final = await finalize(reply);
+      if (final === null) return runGatewayFallback(a, "claims_unchecked");
+      if (silent) { await log(undefined); return { handoff: false, closed: false }; }
+      reply = final;
+    }
+  }
+
+  // Consumo da leitura (único e mecânico): pedido de parar e consentimento do retorno. Nada aqui decide o que dizer.
+  const read = decision?.decision?.leitura ?? decision?.partial.leitura;
+  const saida = read?.saida;
+  // Marca de despedida e leitura ficam anotadas já aqui: se o turno terminar por falha, silêncio ou posse perdida, ainda são gravadas.
+  flags.exit = saida === "despedida" ? "despedida" : null;
+  if (saida === "despedida") flags.exitInboundAt = (await inboundRef()).toISOString();
+  if (read || turnLimit) flags.read = { momento: read?.momento, criterio: read?.criterio, objecao: read?.objecao, ...(turnLimit ? { limite: turnLimit } : {}) };
+  if (saida === "pediu_parar" && !stopRan) await stopNow();
+  const incons = decision?.decision?.leitura.inconsistencia ?? decision?.partial.leitura?.inconsistencia;
+  if (incons?.houve && !conv.state.inconsistencyNoted && (await tellTeam(`Cliente apontou incoerência em algo que o negócio enviou: ${incons.texto || "sem detalhe"}. Confirme com a equipe o que foi enviado.`))) flags.inconsistencyNoted = true;
+
+  // Item sem valor confirmado: a equipe fica sabendo só do que a pessoa pediu ou recebeu, uma vez por conversa e por item.
+  const queries = used.filter((u) => u.toolName === "search_products").map((u) => String((u.args as { query?: unknown } | null)?.query ?? ""));
+  // Homônimos: se outro item de mesmo nome trouxe valor, só falta valor ao que o cliente distinguiu pelo que é só dele (um atributo do item dito na conversa).
+  const found = used.flatMap((u) => (u.result as { products?: Array<{ id?: string; name?: string; priceFacts?: unknown; course?: Record<string, unknown> | null }> } | null)?.products ?? []);
+  const traits = (p?: { course?: Record<string, unknown> | null }) => Object.values(p?.course ?? {}).filter((v): v is string => typeof v === "string").map((v) => normalizeForMatch(v));
+  const pricedNamesake = (id: string, name: string) => {
+    const same = found.filter((p) => p.id !== id && p.priceFacts && normalizeForMatch(p.name) === normalizeForMatch(name));
+    if (!same.length) return false;
+    const own = traits(found.find((p) => p.id === id)).filter((v) => v && !same.some((p) => traits(p).includes(v)));
+    return !own.some((v) => normalizeForMatch(clientText).includes(v));
+  };
+  const asked = [...unconfirmedPrices()].filter(([id, name]) => askedItem(name, clientText, queries) && !pricedNamesake(id, name)).map(([id]) => id);
+  markPriceMissing(asked);
+  const toNote = [...missingPrices()].filter(([id]) => !conv.state.noPriceNoted?.includes(id) && !noPriceNoted.includes(id));
+  if (toNote.length && (await tellTeam(`${NO_PRICE_NOTE}: ${toNote.map(([, n]) => n).slice(0, 5).join("; ")}. O agente não informou valor. Confirme o valor aplicável.`))) noPriceNoted.push(...toNote.map(([id]) => id));
+
   const spare = reply ? "" : a.config.fallback?.error?.message ?? "";
   if (spare) {
     // A mensagem reserva do agente costuma dizer que a equipe vai ver: só sai se a equipe for mesmo avisada.
-    const why = `${COULD_NOT_ANSWER_NOTE}: ${a.userMessage.slice(0, 500)}`;
+    const why = `${COULD_NOT_ANSWER_NOTE}: ${userMsg.slice(0, 500)}`;
     if (await tellTeam(why)) { reply = spare; if (!a.queued) wantsTeam ??= why; }
   }
+
+  /**
+   * Estado do gateway na conversa, regravado de uma vez no fim. Compromissos só entram em `presented` se a mensagem saiu
+   * (e o que estava pendente deste turno ou promovido no início é fechado aqui). Falha de leitura no início = não grava por cima.
+   */
+  const stateSave = async (sent: boolean, extra: { stage?: string; owner?: string } = {}, throwOnError = true): Promise<boolean> => {
+    const ok = await saveGatewayState(a, conv, (cur) => {
+      const settle = !!cur.pending && !(progress.keepPending && cur.pending.turnId === a.turnId) && (cur.pending.turnId === a.turnId || cur.pending.turnId === conv.pendingDecision?.turnId);
+      const promoteOld = !!cur.pending && cur.pending.turnId === conv.pendingDecision?.turnId && conv.pendingDecision.promote;
+      let presented = cur.presented;
+      if (promoteOld && cur.pending) presented = mergePresented(presented, cur.pending.commitments);
+      presented = mergePresented(presented, progress.commitments ?? []);
+      return { ...applyFlags(cur, flags), presented, pending: settle ? null : cur.pending };
+    }, extra, { throwOnError });
+    if (ok) flags.saved = true;
+    return ok;
+  };
+
   const toTeam = async () => (await act({ type: "handoff", reason: wantsTeam! })).ok;
   if (!reply) {
     // Sem resposta: o pedido de parar não gravado ainda vai para a fila (a transferência não depende de haver mensagem).
     const moved = stopFailed && wantsTeam !== null && ((await toTeam()) || (await toTeam()));
-    if (moved) await upsertV2ConversationState({ organizationId: a.orgId, conversationId: a.conversationId, agentId: a.agent.configId, stage: "active", owner: "pessoa", versionId: a.versionId });
+    if (moved) await stateSave(false, { stage: "active", owner: "pessoa" });
+    else await stateSave(false, {}, false);
     await log(undefined, moved, "no_reply_generated");
     // Ação feita não basta: só vale como resposta a que fala com o cliente ou entrega a conversa à equipe. Do contrário, nota + mensagem reserva.
     return moved || done.some((r) => r.ok && COVERS_SILENCE.has(r.action.type)) ? { handoff: moved, closed: false } : runGatewayFallback(a, "no_reply_generated");
   }
   if (!(await a.ownsTurn())) { await log(undefined, false, "turn_lost"); return { handoff: false, closed: false }; }
-  let s = await send(reply);
+  noteV2Fact("gatewayContract", decision?.contract ?? "none");
+  let s = await sendSpoken(reply);
   if (!s.sent && s.reason === "near_duplicate") {
     const other = await honest(await redo(reply, "Essa mensagem repete a anterior e não foi enviada. Responda ao que a pessoa acabou de dizer, com outra abordagem.")).then((t) => (t ? checked(t) : ""));
-    if (other && (await a.ownsTurn())) { reply = other; s = await send(reply); }
+    if (other && (await a.ownsTurn())) { reply = other; s = await sendSpoken(reply); }
   }
   if (s.sent) progress.sent = reply;
   // Transferência depois da resposta; pedido de parar NÃO gravado vai para a fila mesmo sem resposta enviada. Só se ninguém assumiu a conversa nesse meio-tempo.
   const handoff = wantsTeam !== null && (s.sent || stopFailed) && ((await toTeam()) || (await toTeam()));
-  await upsertV2ConversationState({ organizationId: a.orgId, conversationId: a.conversationId, agentId: a.agent.configId, stage: "active", owner: handoff || a.queued ? "pessoa" : "agente", versionId: a.versionId });
+  await stateSave(s.sent === true, { stage: "active", owner: handoff || a.queued ? "pessoa" : "agente" });
   await log(s.sent ? reply : undefined, handoff, s.sent ? (wantsTeam !== null && !handoff ? "handoff_failed" : undefined) : `not_sent:${s.reason ?? "?"}`);
   // Não saiu e nada explica o silêncio (repetição, trava, falha de envio): a equipe é avisada e sai a mensagem reserva, sem chamada nova ao modelo.
   if (!s.sent && !QUIET_SEND_REASONS.has(s.reason ?? "")) return { ...(await runGatewayFallback(a, `not_sent_${s.reason ?? "unknown"}`, { noMessage: NOTE_ONLY_SEND_REASONS.has(s.reason ?? "") })), handoff };

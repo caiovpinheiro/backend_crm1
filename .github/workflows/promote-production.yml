@@ -47,6 +47,11 @@ on:
         description: "SHA do commit do main a colocar em produção (o do merge do PR aprovado)"
         required: true
         type: string
+      liberar_trava:
+        description: "Só se o commit tiver .github/release-hold: o código da trava, que o dono informa para liberar essa versão"
+        required: false
+        type: string
+        default: ""
 
 # Uma promoção por vez; uma segunda espera a primeira terminar.
 concurrency:
@@ -80,6 +85,12 @@ jobs:
         env:
           INPUT_SHA: ${{ inputs.sha }}
         run: bash .github/scripts/verify-sha-on-main.sh
+
+      - name: Trava de liberação (versão travada para produção)
+        env:
+          SHA: ${{ steps.sha.outputs.sha }}
+          RELEASE_INPUT: ${{ inputs.liberar_trava }}
+        run: bash .github/scripts/verify-release-hold.sh
 
       - name: Evidência de DEV (run verde para este SHA)
         id: devrun

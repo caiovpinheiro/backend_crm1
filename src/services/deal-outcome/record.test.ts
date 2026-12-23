@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ deal: { findUnique: vi.fn() } }));
+const mocks = vi.hoisted(() => ({ deal: { findUnique: vi.fn(), findMany: vi.fn() } }));
 vi.mock("@/lib/prisma-base", () => ({ prismaBase: mocks }));
 vi.mock("@/lib/conversation-last-message", () => ({
   NON_CHAT_MESSAGE_TYPES: ["note", "ai_draft", "ai_summary", "whatsapp_call", "whatsapp_call_recording"],
@@ -15,6 +15,7 @@ import {
   noteDealEventForOutcome,
   noteDealStatusForOutcome,
   recordDealOutcome,
+  recordDealOutcomesBatch,
   resetDealOutcomeQueueForTest,
 } from "./record";
 
@@ -254,6 +255,7 @@ describe("noteDealEventForOutcome", () => {
   beforeEach(() => {
     resetDealOutcomeQueueForTest();
     mocks.deal.findUnique.mockReset().mockResolvedValue(null);
+    mocks.deal.findMany.mockReset().mockResolvedValue([]);
   });
 
   it("só reage a STATUS_CHANGED para WON/LOST com origem diferente", async () => {
@@ -272,10 +274,12 @@ describe("noteDealEventForOutcome", () => {
   it("origem: bulk (dica), automation (meta.automationId) ou status_changed (individual)", async () => {
     const createMany = vi.fn().mockResolvedValue({ count: 1 });
     Object.assign(mocks, { dealConversationOutcome: { createMany } });
-    mocks.deal.findUnique.mockResolvedValue({
-      organizationId: "org1", contactId: null, stageId: "st1", ownerId: null, dealRole: null,
-      status: "WON", closedAt: T, stage: { pipelineId: "pl1" },
-    });
+    mocks.deal.findMany.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) =>
+      where.id.in.map((id) => ({
+        id, organizationId: "org1", contactId: null, stageId: "st1", ownerId: null, dealRole: null,
+        status: "WON", closedAt: T, stage: { pipelineId: "pl1" },
+      })),
+    );
     noteDealEventForOutcome("d1", "STATUS_CHANGED", { from: "OPEN", to: "WON" }, "bulk");
     noteDealEventForOutcome("d2", "STATUS_CHANGED", { from: "OPEN", to: "WON", automationId: "a1" });
     noteDealEventForOutcome("d3", "STATUS_CHANGED", { from: "OPEN", to: "WON" });
@@ -285,25 +289,127 @@ describe("noteDealEventForOutcome", () => {
     noteDealEventForOutcome("d7", "STATUS_CHANGED", { from: "OPEN", to: "WON" }, undefined, "HUMAN");
     noteDealEventForOutcome("d8", "STATUS_CHANGED", { from: "OPEN", to: "WON" }, "bulk", "INTEGRATION");
     await new Promise((r) => setTimeout(r, 60));
-    expect(createMany.mock.calls.map((c) => c[0].data[0].source)).toEqual([
+    // Enfileirados juntos: um INSERT só, na ordem do pedido.
+    expect(createMany).toHaveBeenCalledTimes(1);
+    expect(createMany.mock.calls[0]![0].data.map((r: { source: string }) => r.source)).toEqual([
       "bulk", "automation", "status_changed", "integration", "automation", "ai", "status_changed", "bulk",
     ]);
   });
 
-  it("lote grande roda com concorrência limitada", async () => {
+  it("lote grande vai em blocos de 50, um por vez", async () => {
     let live = 0;
     let peak = 0;
-    mocks.deal.findUnique.mockImplementation(async () => {
+    mocks.deal.findMany.mockReset().mockImplementation(async () => {
       live++;
       peak = Math.max(peak, live);
       await new Promise((r) => setTimeout(r, 2));
       live--;
-      return null;
+      return [];
     });
-    for (let i = 0; i < 20; i++) enqueueDealOutcome({ dealId: `d${i}`, outcome: "WON" });
-    await new Promise((r) => setTimeout(r, 120));
-    expect(mocks.deal.findUnique).toHaveBeenCalledTimes(20);
+    for (let i = 0; i < 120; i++) enqueueDealOutcome({ dealId: `d${i}`, outcome: "WON" });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(mocks.deal.findMany.mock.calls.map((c) => c[0].where.id.in.length)).toEqual([50, 50, 20]);
     expect(peak).toBe(1);
+    expect(mocks.deal.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("um negócio só segue o caminho individual", async () => {
+    mocks.deal.findMany.mockReset();
+    enqueueDealOutcome({ dealId: "d1", outcome: "WON" });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(mocks.deal.findUnique).toHaveBeenCalledTimes(1);
+    expect(mocks.deal.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("recordDealOutcomesBatch", () => {
+  /** Cada negócio tem contato, conversa encerrada na janela, IA primeiro e pessoa por último. */
+  function batchDb(n: number) {
+    const calls: string[] = [];
+    const at = (iso: string) => new Date(iso);
+    const ids = Array.from({ length: n }, (_, i) => i);
+    const track = <T,>(name: string, value: T) =>
+      vi.fn(async (..._args: unknown[]) => {
+        calls.push(name);
+        return value;
+      });
+    const createMany = track("outcome.createMany", { count: n });
+    const $queryRaw = vi.fn(async (query: { sql: string }) => {
+      if (query.sql.includes("activity_events")) {
+        calls.push("raw.activity_events");
+        return ids.filter((i) => i % 2 === 0).map((i) => ({ messageId: `last${i}`, actorUserId: "u7" }));
+      }
+      calls.push("raw.messages");
+      return ids.flatMap((i) => [
+        { dealId: `d${i}`, authorType: "human", aiAgentUserId: null, total: 2, firstId: `h${i}`, firstAt: at("2026-12-03T00:00:00Z"), lastId: `last${i}`, lastAt: at("2026-12-07T00:00:00Z") },
+        { dealId: `d${i}`, authorType: "bot", aiAgentUserId: "ag1", total: 4, firstId: `a${i}`, firstAt: at("2026-12-01T00:01:00Z"), lastId: `b${i}`, lastAt: at("2026-12-06T00:00:00Z") },
+      ]);
+    });
+    const db = {
+      $queryRaw,
+      deal: {
+        findMany: track("deal.findMany", ids.map((i) => ({
+          id: `d${i}`, organizationId: "org1", contactId: `ct${i}`, stageId: "st1", ownerId: "u9", dealRole: "COMMERCIAL",
+          status: "WON", closedAt: T, stage: { pipelineId: "pl1" },
+        }))),
+        findUnique: track("deal.findUnique", null),
+      },
+      conversation: {
+        findMany: track("conversation.findMany", ids.map((i) => ({
+          id: `cv${i}`, contactId: `ct${i}`, channel: "whatsapp", channelId: "ch1", departmentId: "dp1", status: "RESOLVED",
+          assignedToId: i % 4 === 1 ? "u2" : "ia9", createdAt: at("2026-12-01T00:00:00Z"), closedAt: at("2026-12-08T00:00:00Z"),
+          updatedAt: at("2026-12-08T00:00:00Z"), firstInboundAt: at("2026-12-01T00:00:00Z"),
+        }))),
+      },
+      user: { findMany: track("user.findMany", [{ id: "u2" }]) },
+      dealConversationOutcome: { createMany },
+    };
+    return { db: db as never, calls, createMany, inputs: ids.map((i) => ({ dealId: `d${i}`, outcome: "WON" as const, source: "bulk" })) };
+  }
+
+  it("o número de comandos não cresce com o número de negócios", async () => {
+    const small = batchDb(5);
+    const big = batchDb(50);
+    await recordDealOutcomesBatch(small.inputs, small.db);
+    await recordDealOutcomesBatch(big.inputs, big.db);
+    expect(big.calls).toEqual(small.calls);
+    expect(big.calls).toEqual([
+      "deal.findMany", "conversation.findMany", "raw.messages", "raw.activity_events", "user.findMany", "outcome.createMany",
+    ]);
+  });
+
+  it("mesma linha do um a um: IA primeiro, pessoa por último, id do evento ou do responsável", async () => {
+    const { db, createMany, inputs } = batchDb(4);
+    await recordDealOutcomesBatch(inputs, db);
+    const rows = (createMany.mock.calls[0]![0] as { data: Record<string, unknown>[] }).data;
+    expect(rows[0]).toMatchObject({
+      organizationId: "org1", dealId: "d0", conversationId: "cv0", linkReason: "closed_in_window", source: "bulk",
+      firstAttendantKind: "ai", firstAttendantId: "ag1", firstAttendantIdSource: null, firstAttendantAt: new Date("2026-12-01T00:01:00Z"),
+      lastAttendantKind: "human", lastAttendantId: "u7", lastAttendantIdSource: "event", lastAttendantAt: new Date("2026-12-07T00:00:00Z"),
+      aiOutCount: 4, humanOutCount: 2, botOutCount: 0, attendanceKind: "ai_then_human",
+    });
+    expect(rows[1]).toMatchObject({ lastAttendantId: "u2", lastAttendantIdSource: "assignee" });
+    // Responsável é agente de IA: sem vínculo confiável.
+    expect(rows[3]).toMatchObject({ lastAttendantId: null, lastAttendantIdSource: null });
+  });
+
+  it("sumiu, reaberto ou sem closedAt fica de fora; falha do bloco refaz um a um e não lança", async () => {
+    const off = batchDb(3);
+    (off.db as unknown as { deal: { findMany: unknown } }).deal.findMany = vi.fn().mockResolvedValue([
+      { id: "d0", organizationId: "org1", contactId: null, stageId: "st1", ownerId: null, dealRole: null, status: "OPEN", closedAt: null, stage: null },
+      { id: "d1", organizationId: "org1", contactId: null, stageId: "st1", ownerId: null, dealRole: null, status: "WON", closedAt: null, stage: null },
+    ]);
+    await recordDealOutcomesBatch(off.inputs, off.db);
+    expect(off.createMany).not.toHaveBeenCalled();
+
+    const broken = batchDb(3);
+    broken.createMany.mockRejectedValueOnce(new Error("boom"));
+    await expect(recordDealOutcomesBatch(broken.inputs, broken.db)).resolves.toBeUndefined();
+    expect(broken.calls.filter((c) => c === "deal.findUnique")).toHaveLength(3);
+
+    const disabled = batchDb(3);
+    await recordDealOutcomesBatch(disabled.inputs, disabled.db, { DEAL_OUTCOME_ATTRIBUTION: "0" } as unknown as NodeJS.ProcessEnv);
+    expect(disabled.calls).toEqual([]);
   });
 });
 
@@ -312,6 +418,8 @@ describe("noteDealStatusForOutcome", () => {
     resetDealOutcomeQueueForTest();
     mocks.deal.findUnique.mockReset();
     mocks.deal.findUnique.mockResolvedValue(null);
+    mocks.deal.findMany.mockReset();
+    mocks.deal.findMany.mockResolvedValue([]);
   });
 
   it("só enfileira quando o status vira WON/LOST", async () => {
@@ -326,7 +434,7 @@ describe("noteDealStatusForOutcome", () => {
     noteDealStatusForOutcome("f", null, "WON", "update_deal");
     noteDealStatusForOutcome("g", undefined, "LOST", "automation_move_stage");
     await new Promise((r) => setTimeout(r, 10));
-    expect(mocks.deal.findUnique).toHaveBeenCalledTimes(2);
+    expect(mocks.deal.findMany.mock.calls.map((c) => c[0].where.id.in)).toEqual([["d", "e"]]);
   });
 });
 

@@ -29,6 +29,7 @@ import { ServerTiming } from "@/lib/server-timing";
 import { timedJson } from "@/lib/server-timing-response";
 import { orgSettingSpec } from "@/services/startup-cache";
 import { PROACTIVE_RELEASE_GUARDED_KEYS } from "@/lib/proactive-release";
+import { coversLedger, isLedgerKey } from "@/services/ai-gateway/ledger-prefix";
 import { PROACTIVE_HOLD_MAX_HOURS_KEY, PROACTIVE_SENDS_STOPPED_KEY } from "@/lib/proactive-send-guard";
 
 const log = getLogger("api/settings/org");
@@ -70,6 +71,11 @@ function guardedKeyResponse(key: string): NextResponse | null {
   );
 }
 
+/** Registro durável de ações do gateway: interno, nunca lido nem escrito por esta rota. */
+function ledgerKeyResponse(): NextResponse {
+  return NextResponse.json({ message: "Chave reservada ao sistema.", code: "RESERVED_SETTING" }, { status: 403 });
+}
+
 function isMemberReadable(target: string): boolean {
   return MEMBER_READABLE_PREFIXES.some(
     (p) => target === p || target.startsWith(p),
@@ -96,6 +102,8 @@ export async function GET(request: Request) {
       }
     }
 
+    if ((key && isLedgerKey(key.trim())) || (prefix && isLedgerKey(prefix.trim()))) return ledgerKeyResponse();
+
     try {
       // Cache por org + query, com ETag/304 (`services/startup-cache.ts`).
       const spec = key
@@ -103,6 +111,11 @@ export async function GET(request: Request) {
         : prefix
           ? orgSettingSpec(session.user, { prefix })
           : null;
+      // Prefixo mais amplo que cobre o registro (ex.: "ai."): mesma resposta e mesmo cache, sem as linhas do registro.
+      if (spec && !key && prefix && coversLedger(prefix.trim())) {
+        const load = spec.load;
+        return await respondWithCachedJson(request, { ...spec, load: async () => Object.fromEntries(Object.entries((await load()) as Record<string, string>).filter(([k]) => !isLedgerKey(k))) }, timing);
+      }
       if (spec) return await respondWithCachedJson(request, spec, timing);
       if (key) {
         const value = await timing.time("query", () => getOrgSetting(key));
@@ -110,7 +123,7 @@ export async function GET(request: Request) {
       }
       if (prefix) {
         const map = await timing.time("query", () => getOrgSettingsByPrefix(prefix));
-        return timedJson(timing, Object.fromEntries(map));
+        return timedJson(timing, Object.fromEntries([...map].filter(([k]) => !isLedgerKey(k))));
       }
       return NextResponse.json(
         { message: "Informe `?key=` ou `?prefix=`." },
@@ -144,6 +157,7 @@ export async function PUT(request: Request) {
     if (!key) {
       return NextResponse.json({ message: "key é obrigatório." }, { status: 400 });
     }
+    if (isLedgerKey(key)) return ledgerKeyResponse();
     const guarded = guardedKeyResponse(key);
     if (guarded) return guarded;
 
@@ -171,6 +185,7 @@ export async function DELETE(request: Request) {
     if (!key) {
       return NextResponse.json({ message: "key é obrigatório." }, { status: 400 });
     }
+    if (isLedgerKey(key.trim())) return ledgerKeyResponse();
     const guarded = guardedKeyResponse(key.trim());
     if (guarded) return guarded;
 

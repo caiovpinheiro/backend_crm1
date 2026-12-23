@@ -563,6 +563,26 @@
    "acao": "manter",
    "justificativa": "manter: serve ao diagnóstico do gestor. Não deve ser promovido a sinal de decisão sem validação.",
    "entregaFutura": "Nenhuma necessária"
+  },
+  {
+   "campo": "themes[].productPolicy.priceAlternatives",
+   "escopo": "config",
+   "tipo": "parcial",
+   "motivo": "O schema aceita o campo também por assunto, mas o gateway lê só o do nível do agente (strategyFromPolicy(config.productPolicy)): o valor posto no assunto é ignorado.",
+   "evidencia": "src/services/ai-gateway/turn.ts: strategyFromPolicy(a.config.productPolicy); a leitura do mesmo nome por assunto não existe.",
+   "acao": "manter",
+   "justificativa": "manter: o campo vale no nível do agente. A tela não deve oferecê-lo por assunto até o gateway ler por assunto.",
+   "entregaFutura": "Decisão do dono: ler por assunto ou deixar só no agente (e rejeitar no assunto)"
+  },
+  {
+   "campo": "themes[].productPolicy.priceMaxDiscountPercent",
+   "escopo": "config",
+   "tipo": "parcial",
+   "motivo": "O schema aceita o campo também por assunto, mas o gateway lê só o do nível do agente (strategyFromPolicy(config.productPolicy)): o valor posto no assunto é ignorado.",
+   "evidencia": "src/services/ai-gateway/turn.ts: strategyFromPolicy(a.config.productPolicy); a leitura do mesmo nome por assunto não existe.",
+   "acao": "manter",
+   "justificativa": "manter: o campo vale no nível do agente. A tela não deve oferecê-lo por assunto até o gateway ler por assunto.",
+   "entregaFutura": "Decisão do dono: ler por assunto ou deixar só no agente (e rejeitar no assunto)"
   }
  ]
 }

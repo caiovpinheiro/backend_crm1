@@ -64,6 +64,8 @@ export type AgendaKind = "scheduled" | "followup";
 
 export type AgendaOutcome =
   | "client_replied"
+  /** Só o gateway: o cliente se despediu e não escreveu de novo; passo de régua não sai. */
+  | "client_departed"
   | "human"
   | "other_agent"
   | "stage_changed"
@@ -188,7 +190,9 @@ export function normalizeSchedule(args: {
   if (requested.getTime() < args.now.getTime() - HOUR) return { ok: false, why: "past" };
   const base = requested.getTime() < minAt ? new Date(minAt) : requested;
   if (base.getTime() > args.now.getTime() + (sch.maxDaysAhead ?? 7) * DAY) return { ok: false, why: "too_far" };
-  const dueAt = nextAllowedSlot(base, args.config.autoSend?.sendWindow, tz);
+  // Horário pedido pela pessoa vale como pedido (decisão do dono, 22/12): a
+  // janela de envio só ajusta o "mais tarde" sem horário.
+  const dueAt = raw ? base : nextAllowedSlot(base, args.config.autoSend?.sendWindow, tz);
   if (dueAt.getTime() > args.now.getTime() + ((sch.maxDaysAhead ?? 7) + 1) * DAY) return { ok: false, why: "too_far" };
   return { ok: true, dueAt, requestedAt: requested, adjusted: Math.abs(dueAt.getTime() - requested.getTime()) >= MINUTE };
 }
@@ -318,7 +322,8 @@ export function planFollowUp(args: {
   const sentMine = mine.filter((r) => r.status === "SENT" && r.sentVia !== "action" && (r.stepIndex ?? 0) < steps.length);
   if (sentMine.length === 0) return { action: "none", why: "nothing_sent" };
   const lastSent = Math.max(...sentMine.map((r) => (r.sentAt ? new Date(r.sentAt).getTime() : args.anchorAt.getTime())));
-  const due = lastSent + (onEnd.after ?? ON_END_DEFAULT_AFTER_MIN) * MINUTE;
+  const lastStepAt = args.anchorAt.getTime() + steps[steps.length - 1].after * MINUTE;
+  const due = Math.max(lastSent, lastStepAt) + (onEnd.after ?? ON_END_DEFAULT_AFTER_MIN) * MINUTE;
   if (due + AGENDA_LATE_GRACE_MS < args.now.getTime()) return { action: "skip", stepIndex: steps.length, end: true };
   return {
     action: "plan",
@@ -355,6 +360,8 @@ export type AgendaSnapshot = {
   humanOutboundAfterAgent: boolean;
   /** A conversa está com outro agente de IA. */
   assignedToOtherAi?: boolean;
+  /** Só o gateway grava a marca: o cliente se despediu e não escreveu depois. Passo de régua que envia mensagem não sai. Ausente = como sempre. */
+  departed?: boolean;
   deal: { status: string | null; stageId: string | null } | null;
   dealStageIdAtCreate: string | null;
   stopOnStageChange: boolean;
@@ -379,6 +386,7 @@ export function decideAgendaSend(s: AgendaSnapshot): AgendaDecision {
   if (!conv) return { action: "cancel", outcome: "conversation_missing" };
   if (!s.agentActive || !s.configured) return { action: "cancel", outcome: "agent_off" };
   if (s.optedOut) return { action: "cancel", outcome: "opt_out" };
+  if (s.kind === "followup" && s.departed === true) return { action: "cancel", outcome: "client_departed" };
   const replied = s.kind === "followup"
     ? s.inboundSinceCreated.length > 0
     : s.inboundSinceCreated.some((t) => !isCourtesyOnly(t));
@@ -405,7 +413,8 @@ export function decideAgendaSend(s: AgendaSnapshot): AgendaDecision {
   if (s.sentLast24h >= s.maxPerDay) return { action: "cancel", outcome: "daily_cap" };
   // Automações e campanhas também falaram com o cliente hoje: somadas, batem
   // o teto. O passo não morre — fica para o dia seguinte.
-  if (s.sentLast24h + (s.automationSentLast24h ?? 0) >= s.maxPerDay) {
+  // Retorno combinado com a pessoa tem prioridade sobre automações e janela.
+  if (s.kind !== "scheduled" && s.sentLast24h + (s.automationSentLast24h ?? 0) >= s.maxPerDay) {
     // Adiar tem prazo: passo criado há mais de AUTOMATION_DEFER_MAX_DAYS
     // desiste (automação que fala todo dia não segura o passo para sempre).
     if (s.now.getTime() - s.createdAt.getTime() > AUTOMATION_DEFER_MAX_DAYS * 24 * 60 * 60 * 1000) {
@@ -413,7 +422,7 @@ export function decideAgendaSend(s: AgendaSnapshot): AgendaDecision {
     }
     return { action: "reschedule", at: nextAllowedSlot(new Date(s.now.getTime() + 24 * 60 * 60 * 1000), s.window, s.timeZone) };
   }
-  const slot = nextAllowedSlot(s.now, s.window, s.timeZone);
+  const slot = s.kind === "scheduled" ? s.now : nextAllowedSlot(s.now, s.window, s.timeZone);
   if (slot.getTime() > s.now.getTime()) return { action: "reschedule", at: slot };
   if (conv.channelKind === "baileys" || withinWhatsAppWindow(conv.lastInboundAt, s.now)) {
     return { action: "send", via: "text", reopen };

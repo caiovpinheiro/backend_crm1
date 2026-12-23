@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { withOrgContext } from "@/lib/auth-helpers";
 import { requirePermission } from "@/lib/authz";
 import { parseKommoBot } from "@/lib/kommo-bot-parser";
-import { createAutomation, updateAutomation } from "@/services/automations";
+import { createAutomation, remapStepRefsInValue, updateAutomation } from "@/services/automations";
 import type { Prisma } from "@prisma/client";
 import { getLogger } from "@/lib/logger";
 
@@ -13,39 +13,6 @@ const log = getLogger("api/automations/import-kommo");
 // `createAutomation` / `updateAutomation` chamam `getOrgIdOrThrow()`
 // SINCRONO. Mesma classe de bug do POST /api/automations principal.
 // Migrado para withOrgContext.
-
-function remapIds(config: Record<string, unknown>, idMap: Map<string, string>): Record<string, unknown> {
-  const result = { ...config };
-
-  const stringFields = [
-    "_nextStepId", "_trueGotoStepId", "_falseGotoStepId",
-    "timeoutGotoStepId", "elseGotoStepId", "_answeredGotoStepId",
-    "targetStepId", "gotoStepId", "nextStepId", "receivedGotoStepId",
-    "failureGotoStepId",
-  ];
-
-  for (const field of stringFields) {
-    if (typeof result[field] === "string" && result[field] !== "") {
-      result[field] = idMap.get(result[field] as string) ?? result[field];
-    }
-  }
-
-  if (Array.isArray(result.buttons)) {
-    result.buttons = (result.buttons as { text: string; gotoStepId: string }[]).map((btn) => ({
-      ...btn,
-      gotoStepId: idMap.get(btn.gotoStepId) ?? btn.gotoStepId,
-    }));
-  }
-
-  if (Array.isArray(result._branches)) {
-    result._branches = (result._branches as { conditions: unknown[]; gotoStepId: string }[]).map((br) => ({
-      ...br,
-      gotoStepId: idMap.get(br.gotoStepId) ?? br.gotoStepId,
-    }));
-  }
-
-  return result;
-}
 
 type ParsedImport = {
   name: string;
@@ -184,7 +151,7 @@ export async function POST(request: Request) {
         return {
           id: s.id,
           type: s.type,
-          config: remapIds(cfg, idMap) as Prisma.InputJsonValue,
+          config: remapStepRefsInValue(cfg, idMap) as Prisma.InputJsonValue,
         };
       });
 

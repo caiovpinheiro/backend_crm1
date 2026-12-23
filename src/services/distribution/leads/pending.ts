@@ -97,6 +97,13 @@ export async function drainLeadsPending(): Promise<number> {
       ...(scope ? { onlyUserIds, pendingScope: scope } : {}),
     });
 
+    // Agente de IA conduz a conversa (proteção ligada): o item espera, sem contar
+    // tentativa e sem travar os demais da fila.
+    if (result.reason === "AI_ATTENDING_PROTECTED") {
+      waitingOnScope.push(next.id);
+      continue;
+    }
+
     if (result.reason !== "ASSIGNED" && result.reason !== "DONO_PRESERVADO") {
       await prisma.distributionLeadsPending.update({
         where: { id: next.id },

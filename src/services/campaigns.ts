@@ -170,6 +170,9 @@ export type CreateCampaignInput = {
   sendRate?: number;
   scheduledAt?: Date;
   createdById: string;
+  /** Reenvio dos erros de outra campanha (ver `campaign-retry.ts`). */
+  retryOfCampaignId?: string | null;
+  retryTagId?: string | null;
 };
 
 export async function createCampaign(input: CreateCampaignInput) {
@@ -194,6 +197,8 @@ export async function createCampaign(input: CreateCampaignInput) {
       sendRate: resolveCampaignSendRate(input.sendRate),
       scheduledAt: input.scheduledAt ?? null,
       createdById: input.createdById,
+      retryOfCampaignId: input.retryOfCampaignId ?? null,
+      retryTagId: input.retryTagId ?? null,
     }),
   });
 }

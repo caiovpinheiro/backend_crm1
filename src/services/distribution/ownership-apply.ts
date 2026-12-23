@@ -25,6 +25,7 @@ import { getOrgIdOrThrow } from "@/lib/request-context";
 import { runLogEvent } from "@/services/activity-log";
 import { isReplaySandboxActive, recordBlockedEffect } from "@/services/ai/replay-sandbox";
 import { assignOwnerToContactClusterTx, invalidateBoardsForPipelines } from "@/services/deals";
+import { guardAutomaticOwnershipChange, type IfAiAttending, type OwnershipOrigin } from "@/services/ai/ownership-protection";
 import type { OwnershipMode, OwnershipPlan } from "./ownership-mode";
 
 type OwnerRef = { id: string; name: string | null; type: string } | null;
@@ -37,6 +38,8 @@ const replaceableDealOwner = { OR: [{ ownerId: null }, { owner: { type: "AI" as 
 export type OwnershipAssignResult =
   | { status: "assigned"; conversationChanged: boolean }
   | { status: "kept_human"; humanUserId: string | null }
+  /** Proteção `ai.ownershipProtection`: um agente de IA conduz a conversa e a origem é automática. */
+  | { status: "kept_ai"; agentUserId: string | null }
   | { status: "skipped" };
 
 export type OwnershipEventMeta = { origin: string; ownership: OwnershipMode; plan: OwnershipPlan; conversationId: string };
@@ -171,8 +174,24 @@ export async function assignWithOwnership(args: {
   dealId?: string | null;
   /** Origem gravada nos eventos (ex.: "ai_handoff"). */
   origin: string;
+  /** Quem pediu a troca para a proteção do agente de IA. Ausente: `ai_handoff` = agente; o resto = sistema. */
+  ownershipOrigin?: OwnershipOrigin;
+  /** Passo da automação com `take`: tira do agente de propósito. */
+  ifAiAttending?: IfAiAttending;
 }): Promise<OwnershipAssignResult> {
   const organizationId = getOrgIdOrThrow();
+
+  // Segunda checagem, no ponto em que a posse é trocada: o turno do agente pode
+  // ter começado depois da checagem de entrada do motor. Chave desligada ou
+  // origem autorizada = nenhuma consulta.
+  const aiGuard = await guardAutomaticOwnershipChange({
+    organizationId,
+    origin: args.ownershipOrigin ?? (args.origin === "ai_handoff" ? "ai_agent" : "system"),
+    ifAiAttending: args.ifAiAttending,
+    conversationId: args.conversationId,
+  });
+  if (aiGuard.blocked) return { status: "kept_ai", agentUserId: aiGuard.agentUserId };
+
   const meta: OwnershipEventMeta = { origin: args.origin, ownership: args.mode, plan: args.plan, conversationId: args.conversationId };
 
   const out = await prisma.$transaction(async (tx) => {

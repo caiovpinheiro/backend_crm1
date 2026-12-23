@@ -51,7 +51,14 @@ import {
   automationOptedIntoAiAttendance,
   START_FLOWS_WHILE_AI_ATTENDS_KEY,
   automationTalksToClient,
+  automationHandsOffConversation,
+  readStepIfAiAttending,
 } from "@/lib/automation-workflow";
+import {
+  AI_ATTENDING_PROTECTED,
+  AI_ATTENDING_PROTECTED_MESSAGE,
+  guardAutomaticOwnershipChange,
+} from "@/services/ai/ownership-protection";
 import { defaultDealTitleForContact } from "@/lib/display-name";
 import { getLogger } from "@/lib/logger";
 import { companyMessageVars, primaryCompanyForDeal, type DealCompanyDto } from "@/services/deal-companies";
@@ -2765,6 +2772,12 @@ type StepResult = {
   proactiveHeld?: boolean;
   /** Retido além da validade (ou sem contato para reter): descartado. */
   proactiveExpired?: boolean;
+  /**
+   * Passo que entregaria a conversa barrado pela proteção `ai.ownershipProtection`
+   * (agente de IA conduz): o fluxo desta execução PARA aqui, sem ramo "sem atendente"
+   * e sem os passos seguintes.
+   */
+  ownershipProtected?: boolean;
 };
 
 /** Nova leitura de um passo retido pelo kill switch de envio proativo. */
@@ -3276,6 +3289,19 @@ export async function executeStep(
       const targetDealId = rt.dealId ?? readString(cfg, "dealId");
       const targetContactId = rt.contactId ?? readString(cfg, "contactId");
 
+      // Agente de IA conduz a conversa (proteção ligada, sem `ifAiAttending: "take"`):
+      // não troca o responsável e o fluxo para aqui. Atribuir ao próprio agente não é troca.
+      const assignGuard = await guardAutomaticOwnershipChange({
+        origin: stepOwnershipOrigin(rt),
+        ifAiAttending: readStepIfAiAttending(cfg),
+        conversationId: rt.conversation?.id ?? null,
+        contactId: targetContactId ?? null,
+        dealId: targetDealId ?? null,
+      });
+      if (assignGuard.blocked && assignGuard.agentUserId !== ownerId) {
+        return { skipRemaining: true, ownershipProtected: true, note: assignGuard.message };
+      }
+
       // Snapshot do responsável ANTES da troca — vira `meta.from` do
       // OWNER_CHANGED. Sem isso a timeline não explicava atribuições
       // feitas por automação (o passo não registrava nenhum evento).
@@ -3432,6 +3458,17 @@ export async function executeStep(
     }
 
     case "restore_attendance": {
+      // Devolver o atendimento troca o responsável: com agente de IA conduzindo e
+      // proteção ligada (sem `ifAiAttending: "take"`), o fluxo para aqui.
+      const restoreGuard = await guardAutomaticOwnershipChange({
+        origin: stepOwnershipOrigin(rt),
+        ifAiAttending: readStepIfAiAttending(cfg),
+        conversationId: rt.conversation?.id ?? readString(rt.data, "conversationId") ?? null,
+        contactId: rt.contactId ?? null,
+      });
+      if (restoreGuard.blocked) {
+        return { skipRemaining: true, ownershipProtected: true, note: restoreGuard.message };
+      }
       const { runRestoreAttendance } = await import("@/services/automation-restore-attendance");
       const res = await runRestoreAttendance({
         config: cfg,
@@ -3491,7 +3528,7 @@ export async function executeStep(
           }
         }
 
-        const leadsResult = await executeLeadsDistribution({
+        const modeOutcome = await executeLeadsDistribution({
           dealId: rt.dealId ?? null,
           contactId: rt.contactId ?? null,
           conversationId,
@@ -3502,6 +3539,8 @@ export async function executeStep(
           occurrence,
           keepDealOwner,
           explicitStepMode: blockMode === "leads",
+          ifAiAttending: readStepIfAiAttending(cfg),
+          ownershipOrigin: stepOwnershipOrigin(rt),
         });
 
         // Avanço da occurrence: persistido DEPOIS do engine. Morte entre o
@@ -3533,14 +3572,19 @@ export async function executeStep(
           }
         }
 
-        if (leadsResult.success) {
+        // Agente de IA conduz a conversa (proteção ligada): o fluxo para aqui. Não é
+        // "sem atendente": nada de ramo "Não", nem passos seguintes (ex.: mover etapa).
+        if (modeOutcome.reason === AI_ATTENDING_PROTECTED) {
+          return { skipRemaining: true, ownershipProtected: true, note: AI_ATTENDING_PROTECTED_MESSAGE };
+        }
+        if (modeOutcome.success) {
           // ASSIGNED (ou corrida rara DONO_PRESERVADO) → saída SIM.
           return {};
         }
         // NO_ELIGIBLE_PARTICIPANT → saída NÃO. Sem fila de espera e sem
         // fallback para o smart.
         const elseStepId = readString(cfg, "elseStepId");
-        const note = distributionSkipNote("leads", leadsResult.reason);
+        const note = distributionSkipNote("leads", modeOutcome.reason);
         if (elseStepId) {
           return { skipRemaining: true, gotoStepId: elseStepId, note };
         }
@@ -3578,8 +3622,13 @@ export async function executeStep(
         // alguém elegível no departamento do passo.
         reassign: readStepReassign(cfg),
         reassignOnlyIfEligible: true,
+        ifAiAttending: readStepIfAiAttending(cfg),
+        ownershipOrigin: stepOwnershipOrigin(rt),
       });
 
+      if (result.reason === AI_ATTENDING_PROTECTED) {
+        return { skipRemaining: true, ownershipProtected: true, note: AI_ATTENDING_PROTECTED_MESSAGE };
+      }
       if (result.success) {
         // Saída SIM = fluxo linear (próximo passo).
         return {};
@@ -3598,6 +3647,9 @@ export async function executeStep(
     }
 
     case "transfer_to_ai_agent": {
+      // AUTORIZADO por desenho (proteção `ai.ownershipProtection`): é regra operacional
+      // explícita do admin, só entre agentes de IA; a conversa continua sob IA. Fora de
+      // `OWNERSHIP_HANDOFF_STEP_TYPES` e sem guarda de propósito (teste prova que passa).
       // Passo dedicado de handoff: transfere a conversa/contato/deal para
       // um agente de IA. Debaixo do capô é um assign_owner apontando pra
       // User.type=AI, mas a UI do passo mostra só agentes IA ativos e
@@ -6449,6 +6501,15 @@ async function humanizeBeforeStep(
 /** Campanha e execução manual: o operador escolheu disparar; retomada já estava rodando. */
 const AI_GATE_EXEMPT_EVENTS = new Set(["campaign_trigger", "manual", "continue"]);
 
+/**
+ * Quem pediu a troca de responsável feita por um passo. Execução manual é uma
+ * pessoa que acionou o fluxo na tela (origem autorizada); o resto é automação
+ * e fica sujeito à proteção do agente de IA que conduz a conversa.
+ */
+function stepOwnershipOrigin(rt: { event?: string | null }): "person" | "automation" {
+  return rt.event === "manual" ? "person" : "automation";
+}
+
 async function startFlowsWhileAiAttends(): Promise<boolean> {
   try {
     const { getOrgSettingBool } = await import("@/lib/org-settings");
@@ -6570,6 +6631,46 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
     });
     return;
   }
+  // Proteção da conversa conduzida por agente de IA (chave `ai.ownershipProtection`):
+  // fluxo cujo propósito é entregar a conversa (distribuir, atribuir, devolver) não
+  // inicia enquanto o agente a conduz, para não rodar os demais efeitos (etapa, tag,
+  // aviso) de uma entrega que não vai acontecer. Passo com `ifAiAttending: "take"`,
+  // campanha e execução manual não entram. Chave desligada = nenhuma consulta extra.
+  // Mesma resolução de alvo dos passos: a conversa informada no evento, senão as conversas
+  // abertas do contato/negócio que têm agente de IA (não a "primeira conversa de WhatsApp",
+  // que pode estar encerrada e deixaria passar um fluxo que entrega a conversa).
+  const explicitConvId =
+    typeof contextData.conversationId === "string" && contextData.conversationId.trim()
+      ? contextData.conversationId.trim()
+      : null;
+  if (
+    (explicitConvId || context.contactId || context.dealId) &&
+    !AI_GATE_EXEMPT_EVENTS.has(context.event) &&
+    automationHandsOffConversation(automation.steps)
+  ) {
+    const startGuard = await guardAutomaticOwnershipChange({
+      origin: "automation",
+      conversationId: explicitConvId,
+      contactId: context.contactId ?? null,
+      dealId: context.dealId ?? null,
+    });
+    if (startGuard.blocked) {
+      await logStep({
+        automationId,
+        contactId: context.contactId,
+        dealId: context.dealId,
+        status: "SKIPPED",
+        message: `Fluxo não iniciado (${startGuard.code}) — ${startGuard.message}`,
+        payload: {
+          ...inboundEventPayload(context.event, contextData),
+          code: startGuard.code,
+          conversationId: startGuard.conversationId,
+          reason: startGuard.reason,
+        },
+      });
+      return;
+    }
+  }
   const runMetaClient = await resolveAutomationMetaClient({
     automationId,
     conversationId: runConvIdForMeta,
@@ -6687,6 +6788,8 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
   // contexto recém-criado por pauseAwaitingReply precisa sobreviver ao
   // fim da execução — senão o clique/resposta do cliente cai no vazio.
   let pausedAtEnd = false;
+  // Passo de entrega barrado pela proteção do agente de IA: fim desta execução.
+  let stoppedByOwnershipProtection = false;
 
   while (current && iterations < MAX_ITER) {
     iterations++;
@@ -6758,6 +6861,22 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
           payload: cleanConfig,
         });
         pausedAtEnd = true;
+        break;
+      }
+      if (result.ownershipProtected) {
+        // O fluxo desta execução termina neste passo, com o motivo legível no log.
+        // Sem `pausedAtEnd`: o contexto é encerrado como em qualquer fim de fluxo.
+        await logStep({
+          automationId,
+          contactId: rt.contactId,
+          dealId: rt.dealId,
+          stepId: step.id,
+          stepType: step.type,
+          status: "SKIPPED",
+          message: `${stepLabel} — ${result.note ?? AI_ATTENDING_PROTECTED_MESSAGE}`,
+          payload: cleanConfig,
+        });
+        stoppedByOwnershipProtection = true;
         break;
       }
       if (result.setVariable) {
@@ -6934,9 +7053,11 @@ export async function runAutomationInline(payload: AutomationJobPayload): Promis
     contactId: rt.contactId,
     dealId: rt.dealId,
     status,
-    message: stepsFailed > 0
-      ? `Finalizada com erros (${automation.steps.length} passos)`
-      : `Finalizada com sucesso (${automation.steps.length} passos)`,
+    message: stoppedByOwnershipProtection
+      ? `Interrompida: conversa em atendimento por agente de IA (${automation.steps.length} passos)`
+      : stepsFailed > 0
+        ? `Finalizada com erros (${automation.steps.length} passos)`
+        : `Finalizada com sucesso (${automation.steps.length} passos)`,
     payload: inboundEventPayload(context.event, contextData),
     metaWebhookEventId,
   });
@@ -7250,6 +7371,18 @@ export async function continueFromStep(
         });
         contExecuted.push(step.id);
         if (!SILENT_STEP_TYPES.has(step.type)) contTalked = true;
+        break;
+      }
+      if (result.ownershipProtected) {
+        await logStep({
+          automationId,
+          contactId,
+          dealId: rt.dealId,
+          stepId: step.id,
+          stepType: step.type,
+          status: "SKIPPED",
+          message: `${stepLabel} — ${result.note ?? AI_ATTENDING_PROTECTED_MESSAGE}`,
+        });
         break;
       }
       contExecuted.push(step.id);

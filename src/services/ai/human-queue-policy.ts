@@ -263,20 +263,37 @@ const WEEKDAY_LABEL_PT = [
   "sábado",
 ];
 
+// Criar um Intl.DateTimeFormat custa ~0,2 ms; formatar com um pronto, quase
+// nada. Um par por fuso, reaproveitado (formatadores não guardam estado).
+const clockFormatters = new Map<
+  string,
+  { weekday: Intl.DateTimeFormat; time: Intl.DateTimeFormat }
+>();
+
+function clockFormattersFor(timezone: string) {
+  let f = clockFormatters.get(timezone);
+  if (!f) {
+    f = {
+      weekday: new Intl.DateTimeFormat("en-US", { timeZone: timezone, weekday: "short" }),
+      time: new Intl.DateTimeFormat("en-US", {
+        timeZone: timezone,
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }),
+    };
+    clockFormatters.set(timezone, f);
+  }
+  return f;
+}
+
 function clockIn(
   timezone: string,
   now = new Date(),
 ): { day: number; hour: number; minute: number } {
-  const weekday = new Intl.DateTimeFormat("en-US", {
-    timeZone: timezone,
-    weekday: "short",
-  }).format(now);
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: timezone,
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(now);
+  const fmt = clockFormattersFor(timezone);
+  const weekday = fmt.weekday.format(now);
+  const parts = fmt.time.formatToParts(now);
   const hour = Number(parts.find((p) => p.type === "hour")?.value ?? "0");
   const minute = Number(parts.find((p) => p.type === "minute")?.value ?? "0");
   return {

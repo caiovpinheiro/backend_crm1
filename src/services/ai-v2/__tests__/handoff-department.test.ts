@@ -67,6 +67,7 @@ describe("padrão (org): a distribuição da organização, como sempre", () => 
       contactId: "ct-1",
       dealId: "deal-1",
       triggerSource: "AI_AGENT",
+      ownershipOrigin: "ai_agent",
       departmentId: "dep-1",
       reassign: true,
       allowOrgWideFallback: false,

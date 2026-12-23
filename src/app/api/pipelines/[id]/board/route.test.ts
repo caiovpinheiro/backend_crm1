@@ -700,11 +700,12 @@ describe("board sintético 7×200 (benchmark local)", () => {
       POST(postReq({}), params()), { warm: false });
     expect(m.cards).toBe(STAGE_COUNT * 50);
     // etapas + janela (com os totais) + hidratação + produtos + prévia + avatar
+    // + extras D4 do card (entrada na etapa, automação em andamento)
     expect(m.pgLabels).toEqual({
       "stage.findMany": 1,
       "raw:ranked": 1,
       "deal.findMany(include)": 1,
-      "raw:other": 2,
+      "raw:other": 4,
       "user.findMany(avatar)": 1,
     });
   }, 60_000);
@@ -779,8 +780,8 @@ describe("board sintético 7×200 (benchmark local)", () => {
       expect(m.pgLabels["deal.groupBy"]).toBeUndefined();
       expect(m.pgLabels["raw:ranked"]).toBe(1);
       // Etapas + janela + hidratação + produtos + prévia + avatar + a lista dos
-      // "só encerradas" (a sonda fica em memória por 1 min).
-      expect(m.pgCalls).toBe(7);
+      // "só encerradas" (a sonda fica em memória por 1 min) + extras D4 do card.
+      expect(m.pgCalls).toBe(9);
     } finally {
       h.contactsPending = false;
       resetContactLastMessageReadyForTests();
