@@ -1609,6 +1609,8 @@ export class MetaWhatsAppClient {
         "name",
         "status",
         "category",
+        // Categoria pedida antes de a Meta reclassificar (ex.: UTILITY → MARKETING).
+        "previous_category",
         "sub_category",
         "language",
         "id",
