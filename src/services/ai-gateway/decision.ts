@@ -167,10 +167,35 @@ export function parseTextReply(raw: string): ParsedDecision {
   return { contract: "missing", problems: e.message ? ["o modelo não chamou a ferramenta de resposta"] : [], message: e.message, partial: {} };
 }
 
+const SENTENCES = (t: string) => t.split(/(?<=[.!?])\s+|\n+/).filter((x) => x.trim());
+/**
+ * Texto de abertura enviado ANTES de um cartão/oferta: curto, sem pergunta e sem números (valores e condições vêm só do cartão, que é a fonte).
+ * Devolve o motivo da recusa (texto para o modelo corrigir) ou null se serve.
+ */
+export function openingProblem(text: string): string | null {
+  const t = (text ?? "").trim();
+  if (!t) return "A abertura está vazia.";
+  if (t.length > 280) return "A abertura é longa demais: escreva uma ou duas frases curtas.";
+  if (/[?？]/.test(t)) return "A abertura não leva pergunta: a única pergunta do turno vai na mensagem final.";
+  if (/\d/.test(t)) return "A abertura não leva números nem valores: eles vêm no cartão.";
+  return null;
+}
+/** No máximo uma pergunta por mensagem: mantém a primeira frase com pergunta e descarta as seguintes frases com pergunta. */
+export function limitQuestions(text: string): string {
+  const parts = SENTENCES(text ?? "");
+  let seen = false;
+  const kept = parts.filter((x) => { if (!/[?？]\s*$/.test(x.trim()) && !/[?？]/.test(x)) return true; if (seen) return false; seen = true; return true; });
+  return kept.length === parts.length ? text : kept.join(" ").trim();
+}
+
 /** Instruções do motor para a conduta (texto universal; o objetivo vem da configuração do agente). */
 export function engineInstructions(objective?: string, o: { tools?: boolean } = {}): string[] {
   return [
     `Você conduz esta conversa a serviço do objetivo do negócio${objective ? `: ${objective}` : ""}. Antes de responder, leia a pessoa: em que momento ela está, o que mudou desde a sua última resposta e o que ela diz que pesa na decisão. Sua iniciativa segue a forma de conduzir definida pelo negócio nas regras e o sinal da pessoa: convide diretamente quem quer avançar, não repita o mesmo convite logo depois de recusado (siga pelo que pesa para a pessoa e volte a convidar quando surgir um motivo novo) e despeça-se, em uma frase, de quem se despede.`,
+    "Convite para avançar (inscrever, fechar, comprar): só quando a pessoa der sinal de interesse ou depois de você entender o que pesa na decisão dela. Antes disso, descubra o que pesa (valor, tempo, forma, confiança...) com UMA pergunta e sem convite; não convide em toda resposta. No máximo uma pergunta por turno, somando o texto de abertura de um cartão e a mensagem final.",
+    "Quando a pessoa contar o motivo ou a situação dela, ligue isso a um benefício concreto do que está sendo apresentado, usando só fatos que vieram de consulta, material ou regra do negócio. Sem fato disponível para sustentar o benefício, não afirme: pergunte.",
+    "Adiamento (vou pensar, depois eu chamo, agora não): UMA vez só, com leveza, pergunte o que ficou pendente OU proponha um momento concreto para retomar; se ela aceitar e houver a ferramenta schedule_followup, agende (consentimento true só com o aceite). Se ela recusar ou já tiver adiado antes, respeite e despeça-se em uma frase, sem nova pergunta nem convite. Quem pediu para parar não recebe nada disso.",
+    "Cartão ou oferta (send_offer): preencha `abertura` com uma ou duas frases curtas apresentando o item, sem pergunta e sem números; ela sai ANTES do cartão. A mensagem final vem depois do cartão: não repita a apresentação nem o que o cartão já diz, e leve nela a única pergunta do turno (ou nenhuma).",
     "Alternativas de condição: só as que a consulta autorizar, uma por vez (ferramenta request_next_price_option). Condição já apresentada continua valendo e nunca é negada nem piorada. Pedido além do autorizado: registre com request_better_terms, sem prometer.",
     "Quando não souber algo que uma consulta responde (valor, condição, item), consulte antes de responder, sem pedir licença; se nenhuma consulta responde, diga o que sabe e ofereça confirmar. Consultas e ações independentes entre si saem na mesma vez. Nunca afirme que uma condição é a melhor ou a maior, nem gratuidade, desconto ou prazo, se a consulta deste turno não trouxe isso.",
     ...(o.tools === false ? ["Nesta etapa não há ferramentas: escreva apenas a mensagem à pessoa, em texto simples, sem JSON, sem leitura, sem estratégia e sem estrutura."] : [

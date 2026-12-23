@@ -10,6 +10,7 @@
  *   termsRequested       produtos cujo pedido de condição à equipe já foi registrado (um por conversa e produto)
  *   noPriceNoted         produtos cuja nota "sem valor confirmado" já foi dada à equipe (uma vez por conversa e item)
  *   teamNotified         produtos cujo aviso de condição fora da autorização já foi dado (uma vez por conversa e item)
+ *   postponed            a pessoa já adiou a decisão (vou pensar/depois chamo): o retorno ou a pendência foi tratado uma vez e não se pergunta de novo
  *   inconsistencyNoted   o aviso de incoerência apontada pelo cliente já foi dado (uma vez por conversa)
  *   exit                 marca de despedida: bloqueia retomada automática nova até o cliente escrever de novo
  *   read                 última leitura útil para a continuidade (critério, objeção, momento)
@@ -32,6 +33,7 @@ export type GatewayConvState = {
   noPriceNoted?: string[];
   teamNotified?: string[];
   inconsistencyNoted?: boolean;
+  postponed?: boolean;
   exit?: ExitMark | null;
   read?: GatewayRead;
   requests?: string[];
@@ -66,6 +68,7 @@ export function readGatewayState(collectedVariables: unknown): GatewayConvState 
     ...(strs(raw.noPriceNoted).length ? { noPriceNoted: strs(raw.noPriceNoted) } : {}),
     ...(strs(raw.teamNotified).length ? { teamNotified: strs(raw.teamNotified) } : {}),
     ...(raw.inconsistencyNoted === true ? { inconsistencyNoted: true } : {}),
+    ...(raw.postponed === true ? { postponed: true } : {}),
     ...(e && e.kind === "farewell" && iso(e.at) && iso(e.inboundAt) ? { exit: { kind: "farewell" as const, at: e.at, inboundAt: e.inboundAt } } : {}),
     ...(read ? { read: { ...(typeof read.momento === "string" ? { momento: read.momento } : {}), ...(typeof read.criterio === "string" ? { criterio: read.criterio } : {}), ...(typeof read.objecao === "string" ? { objecao: read.objecao } : {}), ...(num(read.limite) && read.limite > 0 ? { limite: read.limite } : {}), ...(typeof read.at === "string" ? { at: read.at } : {}) } } : {}),
     ...(strs(raw.requests, 5).length ? { requests: strs(raw.requests, 5) } : {}),
