@@ -77,7 +77,7 @@ describe("resumo do atendimento — resultado e reserva", () => {
       "Transferido para a equipe",
       "transfer",
     );
-    expect(fb.motivo).toBe("Meu pedido não chegou");
+    expect(fb.motivo).toBe("Meu pedido não chegou"); // só texto: sem "Última fala"
     expect(fb.feito).toBe("Vou verificar o rastreio para você.");
     expect(fb.pendencia).toBe("Cliente escreveu por último, sem resposta");
     expect(fb.resultado).toBe("Transferido para a equipe");
@@ -90,5 +90,9 @@ describe("resumo do atendimento — resultado e reserva", () => {
     expect(p).toContain("Não invente fatos");
     expect(p).toContain("\"marcos\"");
     expect(summaryPrompt("minimal", "x")).toContain("no máximo 12 palavras");
+    // Só texto: a instrução enviada ao modelo não ganha a linha de áudio/correção.
+    expect(p).not.toContain("Áudio");
+    expect(p).not.toContain("vale a correção mais recente");
+    expect(summaryPrompt("detailed", "x", true)).toContain("vale a correção mais recente");
   });
 });
