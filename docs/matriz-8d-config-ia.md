@@ -350,9 +350,9 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `privacy.contactPlaceholderNames` | vivo | Sim | Sim | Sim | agenda-worker.ts, context.ts +1 (decisao) |
 | config | `emojis` | parcial | Sim | Parcial | Parcial | turn.ts, llm.ts (decisao/prompt) |
 | config | `bold` | vivo | Sim | Sim | Sim | engine.ts, llm.ts +1 (decisao/prompt) |
-| config | `notices[].id` | vivo | Sim | Sim | Sim | agenda.ts, engine.ts +4 (decisao/log/prompt) |
+| config | `notices[].id` | vivo | Sim | Sim | Sim | turn.ts, agenda.ts +5 (decisao/log/prompt) |
 | config | `notices[].title` | vivo | Sim | Sim | Sim | engine.ts, llm.ts +1 (decisao/prompt) |
-| config | `notices[].message` | vivo | Sim | Sim | Sim | engine.ts, llm.ts +2 (decisao/log/prompt) |
+| config | `notices[].message` | vivo | Sim | Sim | Sim | turn.ts, engine.ts +3 (decisao/log/prompt) |
 | config | `notices[].startsAt` | vivo | Sim | Sim | Sim | notices.ts, rules.ts (decisao) |
 | config | `notices[].endsAt` | vivo | Sim | Sim | Sim | notices.ts, rules.ts (decisao) |
 | config | `notices[].themeIds` | vivo | Sim | Sim | Sim | notices.ts (decisao) |
