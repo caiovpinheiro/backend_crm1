@@ -94,14 +94,15 @@ describe("pedido de retomada (schedule_message)", () => {
     expect(normalizeSchedule({ at: "amanhã cedo", now: NOW, config: cfg() })).toEqual({ ok: false, why: "invalid_at" });
   });
 
-  it("fora do horário permitido: vai para a próxima abertura e marca o ajuste", () => {
-    const r = normalizeSchedule({
-      at: "2026-11-26T06:00",
-      now: NOW,
-      config: cfg({ autoSend: { sendWindow: [{ day: 4, start: "08:00", end: "20:00" }] } }),
-    });
-    expect(r).toMatchObject({ ok: true, adjusted: true });
-    if (r.ok) expect(r.dueAt).toEqual(new Date("2026-11-26T11:00:00.000Z"));
+  it("horário pedido fora da janela de envio: vale o horário pedido (decisão do dono); sem horário, a janela ajusta", () => {
+    const window = cfg({ autoSend: { sendWindow: [{ day: 4, start: "08:00", end: "20:00" }] } });
+    const r = normalizeSchedule({ at: "2026-11-26T06:00", now: NOW, config: window });
+    expect(r).toMatchObject({ ok: true, adjusted: false });
+    if (r.ok) expect(r.dueAt).toEqual(new Date("2026-11-26T09:00:00.000Z"));
+    // "Mais tarde" sem horário (laterDefaultHours) segue a janela.
+    const later = normalizeSchedule({ now: new Date("2026-11-26T03:30:00.000Z"), config: window });
+    expect(later).toMatchObject({ ok: true, adjusted: true });
+    if (later.ok) expect(later.dueAt).toEqual(new Date("2026-11-26T11:00:00.000Z"));
   });
 
   it("\"daqui a 2 horas\": dentro da janela fica nas 2 h; depois da meia-noite vai para a abertura seguinte", () => {
@@ -110,10 +111,10 @@ describe("pedido de retomada (schedule_message)", () => {
     const day = normalizeSchedule({ at: "2026-11-25T17:00", now: NOW, config: cfg(window) });
     expect(day).toMatchObject({ ok: true, adjusted: false });
     if (day.ok) expect(day.dueAt).toEqual(ahead(2 * HOUR));
-    // 00:30 de quinta → 02:30 está fora da janela → 08:00.
+    // 00:30 de quinta → 02:30 pedido pela pessoa: fica às 02:30 (decisão do dono).
     const night = normalizeSchedule({ at: "2026-11-26T02:30", now: new Date("2026-11-26T03:30:00.000Z"), config: cfg(window) });
-    expect(night).toMatchObject({ ok: true, adjusted: true });
-    if (night.ok) expect(night.dueAt).toEqual(new Date("2026-11-26T11:00:00.000Z"));
+    expect(night).toMatchObject({ ok: true, adjusted: false });
+    if (night.ok) expect(night.dueAt).toEqual(new Date("2026-11-26T05:30:00.000Z"));
   });
 
   it("a resposta só promete o que ficou gravado", () => {
@@ -201,12 +202,14 @@ describe("decisão na hora do envio", () => {
   });
 
   it("automações somadas batem o teto: adia para o dia seguinte; só os envios da agenda no teto: cancela", () => {
-    const d = decideAgendaSend(baseSnap({ sentLast24h: 1, automationSentLast24h: 1 }));
+    const d = decideAgendaSend(baseSnap({ kind: "followup", sentLast24h: 1, automationSentLast24h: 1 }));
     expect(d.action).toBe("reschedule");
+    // Retorno combinado com a pessoa tem prioridade sobre automações.
+    expect(decideAgendaSend(baseSnap({ sentLast24h: 1, automationSentLast24h: 1 })).action).toBe("send");
     expect(d.action === "reschedule" && d.at.getTime()).toBeGreaterThanOrEqual(NOW.getTime() + 24 * HOUR);
     expect(decideAgendaSend(baseSnap({ sentLast24h: 0, automationSentLast24h: 1 })).action).toBe("send");
     // Adiar tem prazo: passo criado há mais de 10 dias desiste.
-    expect(decideAgendaSend(baseSnap({ sentLast24h: 1, automationSentLast24h: 1, createdAt: ago(11 * 24 * HOUR) }))).toEqual({ action: "cancel", outcome: "daily_cap" });
+    expect(decideAgendaSend(baseSnap({ kind: "followup", sentLast24h: 1, automationSentLast24h: 1, createdAt: ago(11 * 24 * HOUR) }))).toEqual({ action: "cancel", outcome: "daily_cap" });
   });
 
   it("retomada: \"ok, obrigado\" depois de agendar não cancela; no follow-up, qualquer resposta para", () => {
@@ -226,9 +229,10 @@ describe("decisão na hora do envio", () => {
     expect(d).toEqual({ action: "send", via: "template", reopen: true });
   });
 
-  it("fora do horário permitido: remarca, não envia", () => {
-    const d = decideAgendaSend(baseSnap({ now: new Date("2026-11-26T06:00:00.000Z"), window: [{ day: 4, start: "08:00", end: "20:00" }] }));
-    expect(d).toEqual({ action: "reschedule", at: new Date("2026-11-26T11:00:00.000Z") });
+  it("fora do horário permitido: o follow-up remarca; o retorno combinado sai no horário pedido", () => {
+    const night = { now: new Date("2026-11-26T06:00:00.000Z"), window: [{ day: 4, start: "08:00", end: "20:00" }] };
+    expect(decideAgendaSend(baseSnap({ ...night, kind: "followup" }))).toEqual({ action: "reschedule", at: new Date("2026-11-26T11:00:00.000Z") });
+    expect(decideAgendaSend(baseSnap(night)).action).toBe("send");
   });
 });
 
@@ -292,10 +296,14 @@ describe("régua de follow-up", () => {
       { stepIndex: 0, status: "SENT", anchorMessageId: "m-1", sequenceId: "seq-insc", sentVia: "text", sentAt: ago(3 * HOUR) },
       { stepIndex: 1, status: "SENT", anchorMessageId: "m-1", sequenceId: "seq-insc", sentVia: "template", sentAt: ago(30 * MIN) },
     ];
-    expect(plan(rows, ago(4 * HOUR))).toEqual({ action: "plan", stepIndex: 2, dueAt: ahead(30 * MIN), end: true });
+    expect(plan(rows, ago(25 * HOUR))).toEqual({ action: "plan", stepIndex: 2, dueAt: ahead(30 * MIN), end: true });
     const skipped = rows.map((r) => ({ ...r, status: "SKIPPED", outcome: "late" }));
-    expect(plan(skipped, ago(4 * HOUR))).toEqual({ action: "none", why: "nothing_sent" });
-    expect(plan([...rows, { stepIndex: 2, status: "SENT", anchorMessageId: "m-1", sequenceId: "seq-insc", sentVia: "action", sentAt: NOW }], ago(4 * HOUR))).toEqual({ action: "none", why: "finished" });
+    expect(plan(skipped, ago(25 * HOUR))).toEqual({ action: "none", why: "nothing_sent" });
+    expect(plan([...rows, { stepIndex: 2, status: "SENT", anchorMessageId: "m-1", sequenceId: "seq-insc", sentVia: "action", sentAt: NOW }], ago(25 * HOUR))).toEqual({ action: "none", why: "finished" });
+    // Último passo pulado sem modelo (fora das 24 h): o fim conta do horário
+    // desse passo, não do último enviado — antes vencia no passado e sumia.
+    const lastNoTemplate = [rows[0], { stepIndex: 1, status: "SKIPPED", outcome: "no_template", anchorMessageId: "m-1", sequenceId: "seq-insc" }];
+    expect(plan(lastNoTemplate, ago(24 * HOUR + 10 * MIN))).toEqual({ action: "plan", stepIndex: 2, dueAt: ahead(50 * MIN), end: true });
   });
 
   it("etapa mudou para outra régua: a nova começa na mesma âncora", () => {

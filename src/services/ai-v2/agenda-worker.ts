@@ -789,9 +789,10 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     : seq?.name ?? "";
   const step = !isEnd && seq ? steps[row.stepIndex ?? 0] : null;
 
-  const sendText = async (text: string) => {
+  const sendText = async (text: string): Promise<{ sent: boolean; reason?: string }> => {
     const { sendV2TextMessage, v2HumanBehavior } = await import("./actions");
-    return sendV2TextMessage({
+    // Falha do provedor vira rascunho: para a agenda é falha, não envio.
+    const r = await sendV2TextMessage({
       conversationId: row.conversationId,
       contactId: row.contactId,
       agentUserId: row.agentUserId,
@@ -802,6 +803,7 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
       // Responsável humano que ainda não falou não barra o passo.
       bypassAssignee: data.conv!.assigned_to_id !== row.agentUserId,
     });
+    return r.failed ? { sent: false, reason: r.failed } : r;
   };
   const turnLog = (reply: string | undefined, executed: Array<{ action: { type: string; [k: string]: unknown }; ok: boolean }>, extra: { handoff?: boolean; closed?: boolean; owner?: "agente" | "pessoa"; error?: string } = {}) =>
     logV2Turn({

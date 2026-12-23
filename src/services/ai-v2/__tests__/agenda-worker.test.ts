@@ -317,12 +317,20 @@ describe("worker da agenda", () => {
   });
 
   it("automações e campanhas contam no teto do dia: o passo fica para o dia seguinte, não é cancelado", async () => {
-    setDb({ sent24h: 1, automation: 1 });
+    // Vale para o follow-up; retorno combinado tem prioridade (decisão do dono).
+    setDb({ config: { ...mocks.db.config, followUpSequences: [{ id: "seq-1", name: "Inscrição", dealStages: ["st-1"], steps: [{ after: 60, message: "Oi" }] }] }, sent24h: 1, automation: 1, due: [dueRow({ kind: "followup", sequenceId: "seq-1", stepIndex: 0, anchorMessageId: "m-1" })] });
     await processAgendaV2(NOW);
     expect(mocks.sendText).not.toHaveBeenCalled();
     const resched = mocks.exec.find((e) => e.sql.includes(`SET "status" = 'PENDING', "dueAt" = $2`));
     expect(resched).toBeDefined();
     expect((resched!.params[1] as Date).getTime()).toBeGreaterThanOrEqual(NOW.getTime() + 24 * HOUR);
+  });
+
+  it("falha do provedor vira rascunho: para a agenda é falha (FAILED send_failed), não envio", async () => {
+    mocks.sendText.mockResolvedValueOnce({ sent: true, failed: "provider_failed" } as { sent: boolean; reason?: string });
+    await processAgendaV2(NOW);
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    expect(lastFinish()).toMatchObject({ status: "FAILED", outcome: "send_failed", lastError: "provider_failed" });
   });
 
   it("teto de envios automáticos em 24 h", async () => {
