@@ -25,7 +25,7 @@ import { createAgentTask } from "@/services/ai-v2/agent-task";
 import { noticesForTurn, noticesPromptSection } from "@/services/ai-v2/notices";
 import { loadIndividualPrices, markPriceMissing, missingPrices, objectiveOf, revealedThisTurn, runWithGatewayPrices, strategyFromPolicy, unconfirmedPrices } from "./price";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
-import { DECISION_TOOL, decisionTool, engineInstructions, extractMessage, parseDecision, parseTextReply, type ParsedDecision } from "./decision";
+import { DECISION_TOOL, decisionTool, engineInstructions, extractMessage, limitQuestions, openingProblem, parseDecision, parseTextReply, type ParsedDecision } from "./decision";
 import { readGatewayState, withGatewayState, type Commitment, type GatewayConvState } from "./conv-state";
 import { mergePresented, presentedForPrice, revealedNow, spokenDetail, textKey } from "./commitments";
 import { checkpointBeforeSend } from "./merge";
@@ -164,7 +164,7 @@ const LEDGER_ACT = "act:";
 type LoadedState = { readable: boolean; collected: unknown; state: GatewayConvState; /** O que se decidiu, no início do turno, sobre os compromissos pendentes de um turno anterior. */ pendingDecision?: { turnId: string; promote: boolean };
   /** Compromissos de um turno anterior que talvez tenham sido ditos ao cliente, sem prova de envio nem de não envio: a equipe confere (nunca se concede). */ unproven?: Array<{ productId: string; finalPrice: number }> };
 /** O que o turno acumula e precisa ficar gravado MESMO se o turno terminar por falha, silêncio ou perda de posse. */
-type Flags = { noPriceNoted: string[]; teamNotified: string[]; newTerms: string[]; newDeclared: string[]; newRequests: string[]; inconsistencyNoted: boolean; exit?: "despedida" | null; exitInboundAt?: string; read?: { momento?: string; criterio?: string; objecao?: string; limite?: number }; saved: boolean };
+type Flags = { noPriceNoted: string[]; teamNotified: string[]; newTerms: string[]; newDeclared: string[]; newRequests: string[]; inconsistencyNoted: boolean; postponed?: boolean; exit?: "despedida" | null; exitInboundAt?: string; read?: { momento?: string; criterio?: string; objecao?: string; limite?: number }; saved: boolean };
 type Spoken = Array<{ productId: string; commitment: Commitment }>;
 type Progress = { sent?: string; commitments?: Spoken; /** O pendente do turno continua sem resolução (envio sem prova, ou outra tentativa enviando): fica para a prova do turno seguinte. */ keepPending?: boolean; /** Condições que a mensagem em envio diz, e como provar que ela saiu (o envio pode lançar depois de a mensagem sair). */ inFlight?: { text: string; commitments: Spoken; prove: () => Promise<boolean> } };
 const union = (a: string[] | undefined, b: string[]) => [...new Set([...(a ?? []), ...b])];
@@ -174,6 +174,7 @@ function applyFlags(cur: GatewayConvState, f: Flags): GatewayConvState {
     ...cur,
     noPriceNoted: union(cur.noPriceNoted, f.noPriceNoted), teamNotified: union(cur.teamNotified, f.teamNotified), termsRequested: union(cur.termsRequested, f.newTerms), declaredNoted: union(cur.declaredNoted, f.newDeclared),
     inconsistencyNoted: cur.inconsistencyNoted || f.inconsistencyNoted || undefined,
+    postponed: cur.postponed || f.postponed || undefined,
     requests: [...(cur.requests ?? []), ...f.newRequests].slice(-5),
     ...(f.exit === undefined ? {} : { exit: f.exit === "despedida" ? { kind: "farewell" as const, at: new Date().toISOString(), inboundAt: f.exitInboundAt ?? new Date().toISOString() } : null }),
     ...(f.read ? { read: { momento: f.read.momento ?? cur.read?.momento, criterio: f.read.criterio || cur.read?.criterio, objecao: f.read.objecao ?? cur.read?.objecao, ...((f.read.limite ?? cur.read?.limite) ? { limite: f.read.limite ?? cur.read?.limite } : {}), at: new Date().toISOString() } } : {}),
@@ -444,7 +445,19 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     }
   };
 
+  const send = (text: string) => sendV2TextMessage({
+    conversationId: a.conversationId, contactId: a.contactId, agentUserId: a.agent.userId, text, channel: a.channel,
+    autonomyMode: a.actionCtx.autonomyMode, humanBehavior: v2HumanBehavior(a.config as never),
+  });
+  /** A mensagem existe entre as que o agente enviou depois da mensagem do cliente? (prova de envio da mensagem DESTE turno, pela impressão do texto) */
+  const sentProof = async (text: string): Promise<boolean> => {
+    const rows = await prisma.message.findMany({ where: { conversationId: a.conversationId, direction: "out", isPrivate: false, aiAgentUserId: a.agent.userId, createdAt: { gt: await inboundRef() } }, orderBy: { createdAt: "desc" }, take: 20, select: { content: true } }).catch(() => null);
+    const k = textKey(text);
+    return !!rows && rows.some((m) => textKey(m.content ?? "") === k);
+  };
   const tools: ToolSet = {};
+  /** A abertura (texto antes do cartão) deste turno já saiu: no máximo uma. */
+  let openingSent = false;
   const add = <T extends z.ZodTypeAny>(name: string, description: string, inputSchema: T, run: (x: z.infer<T>) => Promise<unknown>) => {
     tools[name] = tool({ description, inputSchema: inputSchema as z.ZodTypeAny, execute: async (x: unknown) => { const result = await run(x as z.infer<T>); used.push({ toolName: name, args: x, result }); return result; } });
   };
@@ -453,7 +466,18 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     const run = t.execute as ((x: unknown, o: unknown) => Promise<unknown>) | undefined;
     tools[name] = { ...t, execute: async (x: unknown, o: unknown) => { const result = await run?.(x, o); looked = true; used.push({ toolName: name, args: x, result }); await noticeFromResult(result).catch(() => undefined); return result; } } as ToolSet[string];
   }
-  if (a.config.productPolicy?.enabled && a.config.productPolicy.sendCard !== false) add("send_offer", "Envia ao cliente o cartão oficial de um item já consultado (nome, valor e condições).", z.object({ productId: z.string() }), async ({ productId }) => {
+  if (a.config.productPolicy?.enabled && a.config.productPolicy.sendCard !== false) add("send_offer", "Envia ao cliente o cartão oficial de um item já consultado (nome, valor e condições). `abertura` = uma ou duas frases curtas que apresentam o item e saem ANTES do cartão; sem pergunta e sem números (valores só no cartão). Preencha sempre.", z.object({ productId: z.string(), abertura: z.string().optional() }), async ({ productId, abertura }) => {
+    const opening = (abertura ?? "").trim();
+    if (opening) {
+      const bad = openingProblem(opening);
+      if (bad) return { ok: false, error: "opening_invalid", note: `${bad} Nada foi enviado; chame de novo com a abertura corrigida.` };
+      // Só abre se o cartão pode sair (item sem valor confirmado não envia cartão) e uma vez por turno.
+      if (!missingPrices().has(productId) && !openingSent && (await a.ownsTurn())) {
+        const g = await guarded(`${LEDGER_ACT}send_message`, { opening: opening, productId }, async () => ({ ok: (await send(opening)).sent === true }), { idempotent: true, ok: (r) => r?.ok === true, reconcile: async () => ((await sentProof(opening)) ? { found: true as const, result: { ok: true } } : { found: false as const }) });
+        if (g.status === "blocked") return { ok: false, error: "opening_blocked", note: "Não foi possível enviar a abertura agora; o cartão não foi enviado." };
+        openingSent = true;
+      }
+    }
     const r = await act({ type: "send_product", productId });
     if (!r.ok && missingPrices().has(productId)) return { ok: false, error: "no_confirmed_price", note: "Sem valor confirmado para este cliente: o cartão não é enviado. Não informe valor." };
     return r;
@@ -571,6 +595,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     done.length || doubtful.length ? `Uma tentativa anterior deste mesmo turno já fez: ${JSON.stringify(done.filter((r) => r.ok).map((r) => r.action.type))}. Não repita.${doubtful.length ? ` Pode ter sido feito, sem confirmação: ${JSON.stringify(doubtful)}. Não afirme que foi feito.` : ""}` : "",
     told.length ? `Avisos que você já gravou para a equipe nesta conversa: ${JSON.stringify(told)}. Se perguntarem, confirme o que está aqui. Avise de novo só quando houver informação nova.` : "",
     a.queued ? "A equipe já foi avisada desta conversa e pode demorar. Continue atendendo normalmente." : "",
+    conv.state.postponed ? "Esta pessoa já adiou a decisão antes e a pendência ou o retorno já foi tratado uma vez: não pergunte de novo sobre isso. Se adiar outra vez, respeite e despeça-se em uma frase, sem pergunta nem convite." : "",
     stopped ? "Esta pessoa pediu para não receber mensagens. Só responda ao que ela perguntar, sem oferta." : "",
     isOptOut(a.userMessage, a.config.autoSend?.optOutTerms) ? "A última mensagem traz um termo que este negócio trata como pedido para parar de receber mensagens. Se for isso, chame stop_messages; se ela só recusou um item ou uma condição, siga o atendimento." : "",
     currentDateLine(agendaTimezone(a.config)), a.config.tone, emojiInstruction(a.config.emojis), rules,
@@ -668,10 +693,6 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     const left = sentences(t).filter((x) => !still.includes(x)).join(" ").trim();
     return left || (await redo(t, "Nada disso foi feito. Diga com honestidade o que você não conseguiu fazer e o que pode fazer agora, sem prometer ação de ninguém."));
   };
-  const send = (text: string) => sendV2TextMessage({
-    conversationId: a.conversationId, contactId: a.contactId, agentUserId: a.agent.userId, text, channel: a.channel,
-    autonomyMode: a.actionCtx.autonomyMode, humanBehavior: v2HumanBehavior(a.config as never),
-  });
   /** Envio da mensagem final, no máximo uma vez por turno: reprocessamento depois de enviar consulta o mundo ("já existe?") e não repete. Registro fora do ar: envia (o motor já barra a tentativa que respondeu). */
   const sendOnce = async (raw: string): Promise<{ sent: boolean; reason?: string; text?: string; /** a mensagem foi enviada por ESTA tentativa (e não reconhecida como já enviada por outra) */ own?: boolean }> => {
     // Última barreira antes do cliente: estrutura do contrato nunca sai; sem mensagem aproveitável, não envia.
@@ -688,12 +709,6 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   };
   /** Produtos cujo cartão saiu neste turno (ação de envio com sucesso, inclusive a de tentativa anterior). */
   const cardProducts = () => new Set<string>([...used.filter((u) => u.toolName === "send_offer" && (u.result as { ok?: boolean } | null)?.ok === true).map((u) => String((u.args as { productId?: unknown } | null)?.productId ?? "")), ...done.filter((r) => r.ok && r.action.type === "send_product").map((r) => String((r.action as { productId?: unknown }).productId ?? ""))].filter(Boolean));
-  /** A mensagem existe entre as que o agente enviou depois da mensagem do cliente? (prova de envio da mensagem DESTE turno, pela impressão do texto) */
-  const sentProof = async (text: string): Promise<boolean> => {
-    const rows = await prisma.message.findMany({ where: { conversationId: a.conversationId, direction: "out", isPrivate: false, aiAgentUserId: a.agent.userId, createdAt: { gt: await inboundRef() } }, orderBy: { createdAt: "desc" }, take: 20, select: { content: true } }).catch(() => null);
-    const k = textKey(text);
-    return !!rows && rows.some((m) => textKey(m.content ?? "") === k);
-  };
   /**
    * Envia gravando ANTES o que a mensagem diz de preço (pendente, com a impressão do texto); só vira compromisso com prova de que a mensagem saiu.
    * Rascunho (modo sem envio autônomo) não é fala ao cliente: nada é gravado. Envio reconhecido como feito por outra tentativa: o texto novo não vale nada.
@@ -744,7 +759,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const finalize = async (draft: string): Promise<string | null> => {
     const proven = await honest(draft);
     if (proven === null && done.length === 0 && effects === 0 && wantsTeam === null) return null;
-    return withinLimit(await checked(proven ?? ""));
+    return limitQuestions(await withinLimit(await checked(proven ?? "")));
   };
   let final = await finalize(reply);
   if (final === null) return runGatewayFallback(a, "claims_unchecked");
@@ -783,6 +798,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   // Marca de despedida e leitura ficam anotadas já aqui: se o turno terminar por falha, silêncio ou posse perdida, ainda são gravadas.
   flags.exit = saida === "despedida" ? "despedida" : null;
   if (saida === "despedida") flags.exitInboundAt = (await inboundRef()).toISOString();
+  if (saida === "adiamento") flags.postponed = true;
   if (read || turnLimit) flags.read = { momento: read?.momento, criterio: read?.criterio, objecao: read?.objecao, ...(turnLimit ? { limite: turnLimit } : {}) };
   if (saida === "pediu_parar" && !stopRan) await stopNow();
   const incons = decision?.decision?.leitura.inconsistencia ?? decision?.partial.leitura?.inconsistencia;

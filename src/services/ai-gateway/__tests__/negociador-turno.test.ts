@@ -1220,3 +1220,57 @@ describe("o envio ajusta o texto depois do gateway (saudação do período, form
     expect(amountsIn(final, money)).toEqual(amountsIn(t, money));
   });
 });
+
+describe("ordem do cartão e adiamento (conduta comercial)", () => {
+  it("abertura sai ANTES do cartão; a mensagem final vem depois, com uma só pergunta", async () => {
+    script({ calls: [["search_products", { query: "Item a" }], ["send_offer", { productId: "a", abertura: "Separei as informações do Item a para você." }]], mensagem: "O que pesa mais na sua escolha? Você prefere decidir hoje? Ou depois?" });
+    await runGatewayTurn(inbound("quero saber do Item a"));
+    const card = w.sent.findIndex((t) => /Item a|De R\$/.test(t) && t !== "Separei as informações do Item a para você.");
+    const opening = w.sent.indexOf("Separei as informações do Item a para você.");
+    expect(opening).toBe(0);
+    expect(card).toBeGreaterThan(opening);
+    expect(w.sent.at(-1)).toBe("O que pesa mais na sua escolha?");
+    expect(w.sent.join(" ").match(/\?/g)).toHaveLength(1);
+    expect(w.actions.filter((x) => x.type === "send_product")).toHaveLength(1);
+  });
+  it("abertura com pergunta ou número é recusada: nada é enviado e o cartão não sai", async () => {
+    let r1: any, r2: any;
+    w.script.push(async ({ tools }) => {
+      await tools.search_products.execute({ query: "Item a" }, {});
+      r1 = await tools.send_offer.execute({ productId: "a", abertura: "Quer ver o Item a?" }, {});
+      r2 = await tools.send_offer.execute({ productId: "a", abertura: "O Item a sai por 100." }, {});
+      return say({ mensagem: "Posso ajudar em mais algo." })({ tools });
+    });
+    await runGatewayTurn(inbound("Item a"));
+    expect(r1).toMatchObject({ ok: false, error: "opening_invalid" });
+    expect(r2).toMatchObject({ ok: false, error: "opening_invalid" });
+    expect(w.actions.filter((x) => x.type === "send_product")).toEqual([]);
+  });
+  it("sem abertura o cartão continua saindo como antes", async () => {
+    script({ calls: [["send_offer", { productId: "a" }]], mensagem: "Enviei o cartão." });
+    await runGatewayTurn(inbound("manda o cartão do Item a"));
+    expect(w.actions.filter((x) => x.type === "send_product")).toHaveLength(1);
+  });
+  it("duas perguntas na mensagem final: sai só a primeira", async () => {
+    script({ mensagem: "Entendi. O que pesa mais para você? Quer fazer a inscrição agora?" });
+    await runGatewayTurn(inbound("estou pesquisando"));
+    expect(w.sent).toEqual(["Entendi. O que pesa mais para você?"]);
+  });
+  it("adiamento: a instrução de retomar sai uma vez; depois de adiar uma vez a conversa grava e o prompt manda respeitar", async () => {
+    w.scheduling = true;
+    script({ leitura: { saida: "adiamento", momento: "adiando" }, estrategia: "combinar_retorno", mensagem: "Sem pressa. O que ficou pendente para decidir?" });
+    await runGatewayTurn(inbound("agora não, vou pensar"));
+    expect(w.seen[0].system).toContain("Adiamento (vou pensar");
+    expect(w.seen[0].system).not.toContain("já adiou a decisão antes");
+    expect(readGatewayState(w.state?.collectedVariables).postponed).toBe(true);
+    script({ leitura: { saida: "adiamento", momento: "adiando" }, estrategia: "encerrar", mensagem: "Combinado, fico à disposição." });
+    await runGatewayTurn(inbound("vou pensar ainda"));
+    expect(w.seen.at(-1)!.system).toContain("já adiou a decisão antes");
+  });
+  it("aceitou o retorno: usa o agendamento existente e não conflita com o pedido de parar (sem ferramenta de agenda quando parou)", async () => {
+    w.scheduling = true; w.stopTagged = true;
+    script({ leitura: { saida: "adiamento", momento: "adiando" }, mensagem: "Tudo bem." });
+    await runGatewayTurn(inbound("depois eu chamo"));
+    expect(w.seen[0].toolNames).not.toContain("schedule_followup");
+  });
+});
