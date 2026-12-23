@@ -488,6 +488,11 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const sch = schedulingGuideOptions(a.config);
   if (sch && !stopped) add("schedule_followup", `Agenda uma retomada quando a pessoa pede ou aceita ser procurada depois. consentimento = true SÓ se ela pediu ou aceitou ser procurada; sem consentimento nada é agendado. at = AAAA-MM-DDTHH:mm local; sem hora definida, omita (vale daqui a ${sch.laterDefaultHours} h). Até ${sch.maxDaysAhead} dias pelo agendamento automático; se a pessoa pediu ou aceitou contato numa data mais distante, chame mesmo assim com essa data: o pedido fica registrado para a equipe.${sch.window ? ` Horários permitidos: ${sch.window}.` : ""}`, z.object({ consentimento: z.boolean(), at: z.string().optional(), reason: z.string(), resume: z.string() }), async ({ consentimento, ...x }) => {
     if (consentimento !== true) return { ok: false, note: "Sem consentimento da pessoa para ser procurada: nada foi agendado. Não prometa retorno." };
+    // Canal em que a retomada automática não sai (a agenda só envia por WhatsApp): o pedido fica com a equipe, sem prometer que o atendimento vai chamar.
+    if (!/^(whatsapp|whatsapp_meta|meta_whatsapp)$/i.test(a.channel ?? "")) {
+      const ok = await tellTeam(`Retomada autorizada pela pessoa${x.at ? ` para ${x.at}` : ""} (este canal não tem envio automático de retorno). Motivo: ${x.reason}. Contexto: ${x.resume}`);
+      return ok ? { ok: true, registrado_para_equipe: true, note: "Neste canal o retorno automático não sai: o pedido de contato ficou registrado para a equipe. Diga que registrou o pedido de contato para esse horário; não diga que você vai chamar nem prometa horário." } : { ok: false, note: "O pedido NÃO foi registrado. Não prometa retorno; diga que ela pode chamar quando quiser." };
+    }
     // Data além do agendamento automático: a oportunidade não se perde, o consentimento e a data ficam registrados para a equipe.
     if (x.at && Date.parse(x.at) > Date.now() + sch.maxDaysAhead * 86_400_000) {
       const ok = await tellTeam(`Retomada autorizada pela pessoa para ${x.at} (além do agendamento automático de ${sch.maxDaysAhead} dias). Motivo: ${x.reason}. Contexto: ${x.resume}`);
@@ -507,7 +512,8 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     }
     if (sch) await act({ type: "cancel_scheduled" });
     stopFailed = !saved;
-    if (saved) return { ok: true, note: "Registrado. Confirme em uma frase curta, sem oferta nem pergunta." };
+    // A equipe também precisa saber: notas anteriores de retomada deixam de valer.
+    if (saved) { await tellTeam("Pessoa pediu para não receber mais mensagens nem contatos. Desconsidere pedidos de retomada anteriores.").catch(() => false); return { ok: true, note: "Registrado. Confirme em uma frase curta, sem oferta nem pergunta." }; }
     // Não gravou: a equipe é avisada e a conversa vai para a fila; o cliente não ouve que o envio parou.
     const why = `${STOP_UNSAVED_NOTE} (etiqueta indisponível). Cliente pediu para parar: não enviar nada por iniciativa do agente até a equipe tratar.`;
     const noted = await tellTeam(why);

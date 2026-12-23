@@ -179,7 +179,7 @@ const inbound = (text: string, over: Record<string, unknown> = {}) => {
   const id = `i${++w.seq}`;
   w.history.push({ id, direction: "in", content: text, createdAt: new Date(w.clock += 1000), isPrivate: false });
   turnSeq += 1;
-  return { orgId: "org-1", conversationId: "c1", contactId: "p1", turnId: `turn-${turnSeq}`, channel: "meta", userMessage: text, messageIds: [id], attempt: 0, claimedAt: new Date(1),
+  return { orgId: "org-1", conversationId: "c1", contactId: "p1", turnId: `turn-${turnSeq}`, channel: (w as any).channel ?? "whatsapp", userMessage: text, messageIds: [id], attempt: 0, claimedAt: new Date(1),
     agent: { userId: "agente-1", configId: "cfg-1" }, config: CFG(), context: {}, actionCtx: { autonomyMode: "AUTONOMOUS", dealId: "d1" }, stopTag: "parar", ownsTurn: async () => !w.lost, ...over } as never;
 };
 const reset = () => {
@@ -542,6 +542,14 @@ describe("saída do cliente: despedida, adiamento, consentimento, parar", () => 
     expect(w.actions.filter((x) => x.type === "schedule_message")).toEqual([]);
     expect(w.notes.some((t) => t.includes("2099-01-15T10:00") && t.includes("Retomada autorizada"))).toBe(true);
     expect(w.sent.at(-1)).toBe("Registrei seu pedido de contato para janeiro.");
+  });
+  it("canal sem envio automático de retorno (site): nada é agendado, o pedido fica registrado para a equipe", async () => {
+    w.scheduling = true; (w as any).channel = "webchat";
+    script({ calls: [["schedule_followup", { consentimento: true, reason: "vai falar com o marido", resume: "retomar Item a", at: "2026-12-23T19:00" }]], leitura: { saida: "consentiu_retorno", momento: "adiando" }, estrategia: "combinar_retorno", mensagem: "Registrei seu pedido de contato para amanhã às 19h." });
+    await runGatewayTurn(inbound("pode me chamar amanhã às 19h"));
+    (w as any).channel = undefined;
+    expect(w.actions.filter((x) => x.type === "schedule_message")).toEqual([]);
+    expect(w.notes.some((t) => t.includes("este canal não tem envio automático"))).toBe(true);
   });
   it("A2: agendou com consentimento e a leitura diz despedida — o motor NÃO desfaz o retorno nem reescreve a mensagem", async () => {
     w.scheduling = true;
