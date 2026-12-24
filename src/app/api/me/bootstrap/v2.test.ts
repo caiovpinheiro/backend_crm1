@@ -262,6 +262,7 @@ vi.mock("@/services/user-preferences", () => ({
   },
   getDashboardPreferences: async () => ({ blocks: [] }),
   getAppearancePreferences: async () => ({ theme: "light" }),
+  getAsidesPreferences: async () => null,
 }));
 vi.mock("@/services/email-accounts", () => ({
   resolveEmailAccess: async () => ({ canViewShared: true, canViewOwn: true }),

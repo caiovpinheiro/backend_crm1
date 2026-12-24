@@ -1341,6 +1341,8 @@
     "src/app/api/integrations/inscricao/negocios/__tests__/anexos-routes.test.ts",
     "src/app/api/integrations/inscricao/negocios/__tests__/documentos-routes.test.ts",
     "src/app/api/pipelines/[id]/board/route.test.ts",
+    "src/app/api/profile/preferences/asides/route.test.ts",
+    "src/app/api/profile/preferences/route.test.ts",
     "src/app/api/public/webchat/__tests__/routes.test.ts",
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
     "src/lib/conversation-access.test.ts",
@@ -1693,6 +1695,7 @@
     "src/app/api/integrations/inscricao/negocios/__tests__/documentos-routes.test.ts",
     "src/app/api/me/bootstrap/v2.test.ts",
     "src/app/api/pipelines/[id]/board/route.test.ts",
+    "src/app/api/profile/preferences/asides/route.test.ts",
     "src/app/api/public/webchat/__tests__/routes.test.ts",
     "src/lib/ai-v2/__tests__/field-mask.test.ts",
     "src/lib/entity-presence.test.ts",
@@ -4271,6 +4274,8 @@
    ],
    "testes": [
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
+    "src/app/api/profile/preferences/asides/route.test.ts",
+    "src/app/api/profile/preferences/route.test.ts",
     "src/lib/outbound-guard.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
@@ -4309,7 +4314,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/custom-fields/route.test.ts, src/lib/outbound-guard.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/custom-fields/route.test.ts, src/app/api/profile/preferences/asides/route.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -12987,6 +12992,7 @@
     "src/app/api/pipelines/[id]/board/route.test.ts",
     "src/app/api/presence/beat/route.test.ts",
     "src/app/api/product-messages/__tests__/buttons.test.ts",
+    "src/app/api/profile/preferences/asides/route.test.ts",
     "src/app/api/public/webchat/__tests__/routes.test.ts",
     "src/app/api/scheduled-messages/route.cache.test.ts",
     "src/app/api/scheduled-messages/route.test.ts",
@@ -13584,6 +13590,7 @@
     "src/app/api/pipelines/[id]/board/route.etag.test.ts",
     "src/app/api/pipelines/[id]/board/route.test.ts",
     "src/app/api/presence/beat/route.test.ts",
+    "src/app/api/profile/preferences/asides/route.test.ts",
     "src/app/api/public/webchat/__tests__/routes.test.ts",
     "src/app/api/scheduled-messages/route.cache.test.ts",
     "src/app/api/sse/messages/route.test.ts",
@@ -14196,6 +14203,8 @@
    ],
    "testes": [
     "src/app/api/deals/[id]/custom-fields/route.test.ts",
+    "src/app/api/profile/preferences/asides/route.test.ts",
+    "src/app/api/profile/preferences/route.test.ts",
     "src/lib/outbound-guard.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
@@ -14234,7 +14243,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/custom-fields/route.test.ts, src/lib/outbound-guard.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/app/api/deals/[id]/custom-fields/route.test.ts, src/app/api/profile/preferences/asides/route.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -19493,6 +19502,7 @@
    "testes": [
     "src/app/api/me/bootstrap/v2.test.ts",
     "src/app/api/profile/preferences/appearance/route.test.ts",
+    "src/app/api/profile/preferences/route.test.ts",
     "src/app/api/public/webchat/__tests__/routes.test.ts",
     "src/lib/webchat/__tests__/config.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",

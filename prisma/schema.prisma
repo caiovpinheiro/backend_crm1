@@ -777,6 +777,8 @@ model UserPreference {
   dashboard Json?
   /// { theme: "light" | "dark" | null } — tema UI (paridade browser/APK).
   appearance Json?
+  /// { items: [{ key, enabled, order }] } — ordem/visibilidade das secoes das laterais (negocio, Inbox, Flow).
+  asides    Json?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

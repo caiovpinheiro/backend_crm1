@@ -81,9 +81,11 @@ import { listRooms } from "@/services/team-chat";
 import {
   computeAvailableKeys,
   getAppearancePreferences,
+  getAsidesPreferences,
   getDashboardPreferences,
   getSidebarPreferenceBundle,
   type AppearancePreferences,
+  type AsidesPreferences,
   type DashboardPreferences,
   type SidebarPreferences,
 } from "@/services/user-preferences";
@@ -124,6 +126,7 @@ export type BootstrapPreferences = {
   roleSidebar: SidebarPreferences | null;
   dashboard: DashboardPreferences;
   appearance: AppearancePreferences;
+  asides: AsidesPreferences | null;
   availableKeys: string[];
 };
 
@@ -316,16 +319,18 @@ async function loadPreferences(
     (key) => can(ctx, key),
     (slug) => activeSlugs.has(slug),
   );
-  const [sidebarBundle, dashboard, appearance] = await Promise.all([
+  const [sidebarBundle, dashboard, appearance, asides] = await Promise.all([
     getSidebarPreferenceBundle(user.id, availableKeys),
     getDashboardPreferences(user.id),
     getAppearancePreferences(user.id),
+    getAsidesPreferences(user.id),
   ]);
   return {
     sidebar: sidebarBundle.sidebar,
     roleSidebar: sidebarBundle.roleSidebar,
     dashboard,
     appearance,
+    asides,
     availableKeys: [...availableKeys],
   };
 }
