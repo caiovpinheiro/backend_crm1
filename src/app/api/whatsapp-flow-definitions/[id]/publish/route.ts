@@ -34,8 +34,10 @@ export async function POST(_request: Request, context: RouteContext) {
       const out = await publishFlowDefinition(flow.id, resolved.client);
       return NextResponse.json(out, { status: 200 });
     } catch (e: unknown) {
-      const extra = e as Error & { validationErrors?: unknown[] };
+      const extra = e as Error & { validationErrors?: unknown[]; metaFlowId?: string };
       const validationErrors = extra.validationErrors ?? [];
+      // Criou na Meta e não publicou: o id já está gravado no rascunho.
+      const metaFlowId = typeof extra.metaFlowId === "string" ? extra.metaFlowId : undefined;
       const message = isMetaGraphError(e)
         ? e.toPersistedString()
         : e instanceof Error
@@ -45,6 +47,7 @@ export async function POST(_request: Request, context: RouteContext) {
         {
           message,
           validationErrors,
+          ...(metaFlowId ? { metaFlowId } : {}),
         },
         { status: 502 },
       );

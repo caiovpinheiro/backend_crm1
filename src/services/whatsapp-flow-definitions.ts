@@ -13,6 +13,35 @@ import {
   normalizeFlowMatchKey,
 } from "@/lib/meta-whatsapp/parse-flow-response";
 import { parseWaFlowJsonToCrmScreens } from "@/lib/meta-whatsapp/parse-wa-flow-json";
+import { coerceOrgBool, getOrgSetting, getOrgSettingFor } from "@/lib/org-settings";
+
+/**
+ * Chave por organização: formulário em rascunho na Meta (DRAFT com
+ * `metaFlowId`) pode ser escolhido e enviado (agente, envio manual,
+ * automação) com `mode: "draft"` na mensagem interativa. Serve para conta de
+ * teste da Meta, que não publica formulário. Ausente ou "false" = só
+ * publicados, como sempre.
+ */
+export const FLOW_DRAFT_SEND_KEY = "whatsapp.flows.allowDraftSend";
+
+/** Lê a chave; org explícita em worker/webhook, senão a do contexto. Erro = desligada. */
+export async function flowDraftSendAllowed(organizationId?: string | null): Promise<boolean> {
+  try {
+    const raw = organizationId
+      ? await getOrgSettingFor(organizationId, FLOW_DRAFT_SEND_KEY)
+      : await getOrgSetting(FLOW_DRAFT_SEND_KEY);
+    return coerceOrgBool(raw, false);
+  } catch {
+    return false;
+  }
+}
+
+/** Filtro de status do que pode ser enviado: publicado, e rascunho na Meta se a chave permite. */
+export function flowSendableStatusWhere(allowDraft: boolean) {
+  return allowDraft
+    ? { OR: [{ status: "PUBLISHED" as const }, { status: "DRAFT" as const, metaFlowId: { not: null } }] }
+    : { status: "PUBLISHED" as const };
+}
 
 /** Gera 8 chars base64url (6 bytes de entropia = 48 bits). */
 function generateShortId(): string {
@@ -102,14 +131,17 @@ export async function listFlowDefinitions() {
 
 /**
  * Flows publicados com `metaFlowId` — catálogo do node, do `/` e do agente.
+ * Com `whatsapp.flows.allowDraftSend` ligada, entram também os rascunhos que
+ * já estão na Meta (`status: "DRAFT"`, enviados com `mode: "draft"`).
  * `hiddenAt` preenchido sai da lista. `includeHidden` só para resolver um
  * flow que a configuração já escolheu (o envio não depende desta lista).
  */
 export async function listPublishedFlowDefinitions(opts?: { includeHidden?: boolean }) {
   await ensureWhatsappFlowHiddenAtColumn();
+  const allowDraft = await flowDraftSendAllowed();
   const rows = await prisma.whatsappFlowDefinition.findMany({
     where: {
-      status: "PUBLISHED",
+      ...flowSendableStatusWhere(allowDraft),
       ...(opts?.includeHidden ? {} : { hiddenAt: null }),
     },
     orderBy: { name: "asc" },
@@ -119,6 +151,7 @@ export async function listPublishedFlowDefinitions(opts?: { includeHidden?: bool
       name: true,
       metaFlowId: true,
       publishedAt: true,
+      status: true,
     },
   });
   return rows.filter((r) => Boolean(r.metaFlowId?.trim()));
@@ -138,18 +171,33 @@ export async function setFlowDefinitionHidden(id: string, hidden: boolean): Prom
   });
 }
 
-/** Resolve um flow publicado pronto para envio de sessão (`interactive.type=flow`). */
-export async function getPublishedFlowForSend(idOrShortId: string) {
+/**
+ * Resolve um flow pronto para envio de sessão (`interactive.type=flow`).
+ * Publicado: `mode` ausente (como sempre). Rascunho na Meta, só com
+ * `whatsapp.flows.allowDraftSend` ligada: `mode: "draft"` — quem envia
+ * repassa ao `sendInteractiveFlow`.
+ */
+export async function getPublishedFlowForSend(idOrShortId: string): Promise<{
+  id: string;
+  name: string;
+  metaFlowId: string;
+  mode?: "draft";
+} | null> {
+  const allowDraft = await flowDraftSendAllowed();
   const flow = await prisma.whatsappFlowDefinition.findFirst({
     where: {
-      OR: [{ id: idOrShortId }, { shortId: idOrShortId }],
-      status: "PUBLISHED",
+      AND: [{ OR: [{ id: idOrShortId }, { shortId: idOrShortId }] }, flowSendableStatusWhere(allowDraft)],
     },
-    select: { id: true, name: true, metaFlowId: true },
+    select: { id: true, name: true, metaFlowId: true, status: true },
   });
   const metaFlowId = flow?.metaFlowId?.trim() || "";
   if (!flow || !metaFlowId) return null;
-  return { id: flow.id, name: flow.name, metaFlowId };
+  return {
+    id: flow.id,
+    name: flow.name,
+    metaFlowId,
+    ...(flow.status === "DRAFT" ? { mode: "draft" as const } : {}),
+  };
 }
 
 /**
@@ -257,7 +305,8 @@ export async function updatePublishedFlowMappings(
     },
   });
   if (!existing) throw new Error("Flow não encontrado.");
-  if (existing.status !== "PUBLISHED") {
+  // Rascunho já na Meta (importado ou vinculado) também: a estrutura vem da Meta.
+  if (existing.status !== "PUBLISHED" && !(existing.status === "DRAFT" && existing.metaFlowId?.trim())) {
     throw new Error("Mapeamento editável só em flows publicados. Use o editor de rascunho.");
   }
 
@@ -393,6 +442,14 @@ export type MetaCreateFlowResponse = {
   validation_errors?: unknown[];
 };
 
+/**
+ * Publica o rascunho na Meta em dois passos: cria o flow (sem publicar) e
+ * grava o `metaFlowId` na hora, depois publica. Se a publicação falha (Flow
+ * JSON com erro, conta de teste que não publica…), a definição fica DRAFT
+ * com o `metaFlowId` — o id não se perde, nova tentativa publica o mesmo
+ * flow (não cria outro) e, com `whatsapp.flows.allowDraftSend`, o rascunho
+ * pode ser enviado.
+ */
 export async function publishFlowDefinition(
   id: string,
   metaClient: MetaWhatsAppClient,
@@ -401,6 +458,12 @@ export async function publishFlowDefinition(
   if (!full) throw new Error("Flow não encontrado.");
   if (full.status !== "DRAFT") {
     throw new Error("Flow já publicado ou arquivado.");
+  }
+
+  const existingMetaFlowId = full.metaFlowId?.trim() || null;
+  if (existingMetaFlowId) {
+    await publishExistingOnMeta(id, existingMetaFlowId, metaClient);
+    return { metaFlowId: existingMetaFlowId, validationErrors: [] };
   }
 
   const screens: CrmFlowScreenInput[] = full.screens.map((s) => ({
@@ -424,7 +487,7 @@ export async function publishFlowDefinition(
       name,
       categories,
       flow_json: flowJson,
-      publish: true,
+      publish: false,
     })) as MetaCreateFlowResponse;
   }
 
@@ -453,17 +516,40 @@ export async function publishFlowDefinition(
     throw err;
   }
 
+  // O flow já existe na Meta: grava o id antes de tentar publicar.
   await prisma.whatsappFlowDefinition.update({
     where: { id },
-    data: {
-      status: "PUBLISHED",
-      metaFlowId,
-      publishedAt: new Date(),
-      metaJsonVersion: WA_FLOW_JSON_VERSION,
-    },
+    data: { metaFlowId, metaJsonVersion: WA_FLOW_JSON_VERSION },
   });
 
+  if (validationErrors.length) {
+    const err = new Error(
+      "A Meta criou o Flow em rascunho, mas o Flow JSON tem erros e não pode ser publicado. Veja validation_errors.",
+    );
+    Object.assign(err, { validationErrors, metaFlowId });
+    throw err;
+  }
+
+  await publishExistingOnMeta(id, metaFlowId, metaClient);
   return { metaFlowId, validationErrors };
+}
+
+/** Publica na Meta um flow que já tem id; falhou = continua DRAFT (o id fica gravado). */
+async function publishExistingOnMeta(
+  id: string,
+  metaFlowId: string,
+  metaClient: MetaWhatsAppClient,
+): Promise<void> {
+  try {
+    await metaClient.publishFlow(metaFlowId);
+  } catch (e) {
+    if (e instanceof Error) Object.assign(e, { metaFlowId });
+    throw e;
+  }
+  await prisma.whatsappFlowDefinition.update({
+    where: { id },
+    data: { status: "PUBLISHED", publishedAt: new Date() },
+  });
 }
 
 const flowDefinitionInclude = {
@@ -520,8 +606,11 @@ export async function resolveFlowDefinitionForInbound(params: {
   flowToken?: string | null;
   responseKeys: string[];
 }) {
+  // Rascunho enviado com `mode: "draft"` responde pelo mesmo caminho: entra
+  // no conjunto quando a chave da org permite enviá-lo.
+  const allowDraft = await flowDraftSendAllowed(params.organizationId);
   const published = await prisma.whatsappFlowDefinition.findMany({
-    where: { organizationId: params.organizationId, status: "PUBLISHED" },
+    where: { organizationId: params.organizationId, ...flowSendableStatusWhere(allowDraft) },
     include: flowDefinitionInclude,
   });
 
@@ -850,6 +939,85 @@ export async function importFlowFromMeta(
   });
 
   return { id: created.shortId ?? created.id, created: true };
+}
+
+/** Erro de vínculo com status HTTP sugerido (404 sem definição, 409 conflito). */
+export class FlowLinkError extends Error {
+  constructor(
+    message: string,
+    readonly status: 400 | 404 | 409,
+  ) {
+    super(message);
+    this.name = "FlowLinkError";
+  }
+}
+
+/**
+ * Liga um flow que já existe na Meta (rascunho ou publicado) a uma definição
+ * do CRM em rascunho que ainda não tem `metaFlowId` — o caso do flow criado
+ * na Meta cujo id se perdeu. Grava o `metaFlowId`, segue o status da Meta
+ * (DRAFT continua DRAFT; os demais viram PUBLISHED, como na importação) e
+ * refaz telas/campos pelo FLOW_JSON da Meta mantendo os mapeamentos por
+ * chave ou rótulo (`syncFlowFieldsFromMeta`), para a resposta casar.
+ * Mesmo id já ligado a esta definição = sem mudança.
+ */
+export async function linkFlowDefinitionToMeta(
+  organizationId: string,
+  definitionIdOrShortId: string,
+  metaFlowId: string,
+  metaClient: MetaWhatsAppClient,
+): Promise<{ id: string; linked: boolean }> {
+  const flowId = metaFlowId.trim();
+  if (!flowId) throw new FlowLinkError("metaFlowId é obrigatório.", 400);
+  const def = await prisma.whatsappFlowDefinition.findFirst({
+    where: {
+      organizationId,
+      OR: [{ id: definitionIdOrShortId }, { shortId: definitionIdOrShortId }],
+    },
+    select: { id: true, shortId: true, status: true, metaFlowId: true },
+  });
+  if (!def) throw new FlowLinkError("Formulário não encontrado.", 404);
+  const publicId = def.shortId ?? def.id;
+  const current = def.metaFlowId?.trim() || null;
+  if (current === flowId) return { id: publicId, linked: false };
+  if (current) {
+    throw new FlowLinkError("Este formulário já está ligado a outro flow da Meta.", 409);
+  }
+  if (def.status !== "DRAFT") {
+    throw new FlowLinkError("Só um formulário em rascunho pode ser ligado a um flow da Meta.", 409);
+  }
+  const taken = await prisma.whatsappFlowDefinition.findFirst({
+    where: { organizationId, metaFlowId: flowId, NOT: { id: def.id } },
+    select: { id: true },
+  });
+  if (taken) {
+    throw new FlowLinkError("Este flow da Meta já está ligado a outro formulário.", 409);
+  }
+
+  const detail = (await metaClient.getFlowById(flowId, "id,name,status")) as Record<string, unknown>;
+  const metaStatus =
+    typeof detail?.status === "string" ? detail.status.trim().toUpperCase() : "DRAFT";
+
+  await prisma.whatsappFlowDefinition.update({
+    where: { id: def.id },
+    data: { metaFlowId: flowId, metaJsonVersion: WA_FLOW_JSON_VERSION },
+  });
+  try {
+    await syncFlowFieldsFromMeta(def.id, metaClient);
+  } catch (e) {
+    // Sem as telas da Meta a resposta não casa: desfaz o vínculo.
+    await prisma.whatsappFlowDefinition
+      .update({ where: { id: def.id }, data: { metaFlowId: null } })
+      .catch(() => {});
+    throw e;
+  }
+  if (metaStatus !== "DRAFT") {
+    await prisma.whatsappFlowDefinition.update({
+      where: { id: def.id },
+      data: { status: "PUBLISHED", publishedAt: new Date() },
+    });
+  }
+  return { id: publicId, linked: true };
 }
 
 /**

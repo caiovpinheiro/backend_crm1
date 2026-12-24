@@ -1151,12 +1151,13 @@ export async function sendFlowToConversation(args: {
         organizationId: conv.organizationId ?? args.actor.organizationId ?? "",
         metaFlowId: flow.metaFlowId,
         target: metaClient,
+        draft: flow.mode === "draft",
       },
       (flowId) =>
         metaClient.sendInteractiveFlow(
           to,
           body,
-          { flowId, flowCta, flowToken, flowAction: "navigate" },
+          { flowId, flowCta, flowToken, flowAction: "navigate", mode: flow.mode },
           header ?? undefined,
           footer ?? undefined,
           recipient,

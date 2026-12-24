@@ -729,12 +729,17 @@ async function executeSendWhatsappFlowScoped(action: V2Action, ctx: V2ActionCont
     let externalId: string | null = null;
     try {
       const { result: res } = await sendFlowWithWabaFallback(
-        { organizationId: ctx.organizationId, metaFlowId: flow.metaFlowId, target: metaClient },
+        {
+          organizationId: ctx.organizationId,
+          metaFlowId: flow.metaFlowId,
+          target: metaClient,
+          draft: flow.mode === "draft",
+        },
         (flowId) =>
           metaClient.sendInteractiveFlow(
             target.to,
             body,
-            { flowId, flowCta, flowToken, flowAction: "navigate" },
+            { flowId, flowCta, flowToken, flowAction: "navigate", mode: flow.mode },
             undefined,
             undefined,
             target.recipient,

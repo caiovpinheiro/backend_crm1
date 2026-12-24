@@ -763,6 +763,8 @@ export class MetaWhatsAppClient {
       flowCta: string;
       flowToken: string;
       flowAction?: "navigate" | "data_exchange";
+      /** "draft" = envia o flow em rascunho (teste). Ausente = publicado, sem `mode`. */
+      mode?: "draft";
     },
     header?: string,
     footer?: string,
@@ -781,6 +783,7 @@ export class MetaWhatsAppClient {
           flow_id: params.flowId.trim(),
           flow_cta: cta,
           flow_action: params.flowAction ?? "navigate",
+          ...(params.mode === "draft" ? { mode: "draft" } : {}),
         },
       },
     };
