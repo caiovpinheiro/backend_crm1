@@ -27,7 +27,7 @@ const mocks = vi.hoisted(() => ({
   messageUpdate: vi.fn(async (_args: unknown) => ({})),
   flowScreenFindFirst: vi.fn(async (_args: unknown): Promise<{ title: string } | null> => null),
   userFindUnique: vi.fn(async (_args: unknown): Promise<{ name: string } | null> => null),
-  getFlow: vi.fn(async (_id: string): Promise<{ id: string; name: string; metaFlowId: string } | null> => null),
+  getFlow: vi.fn(async (_id: string): Promise<{ id: string; name: string; metaFlowId: string; mode?: "draft" } | null> => null),
   getTargets: vi.fn(async (_id: string): Promise<{ to: string; recipient: string } | null> => null),
   tplConfigFindFirst: vi.fn(async (_args: unknown): Promise<unknown> => null),
   metaClient: vi.fn((_cfg: unknown): Record<string, unknown> => ({ configured: false })),
@@ -417,6 +417,34 @@ describe("template e flow do WhatsApp", () => {
       }),
     });
     expect(String((mocks.messageCreate.mock.calls[0][0] as { data: { content: string } }).data.content)).not.toContain("templates_form");
+  });
+
+  it("send_whatsapp_flow: rascunho liberado pela org sai com mode draft", async () => {
+    const sendInteractiveFlow = vi.fn(async () => ({ messages: [{ id: "wamid.flow" }] }));
+    mocks.getFlow.mockResolvedValue({ id: "f-1", name: "Cadastro", metaFlowId: "meta-1", mode: "draft" });
+    mocks.conversationFindUnique.mockResolvedValue({
+      organizationId: "org-1",
+      channel: "whatsapp",
+      channelId: "ch-1",
+      contactId: "contact-1",
+      channelRef: { id: "ch-1", config: { token: "x" }, provider: "META_CLOUD_API" },
+    });
+    mocks.metaClient.mockReturnValue({ configured: true, sendInteractiveFlow });
+    mocks.getTargets.mockResolvedValue({ to: "5511999999999", recipient: "5511999999999" });
+    mocks.flowScreenFindFirst.mockResolvedValue({ title: "Finalize seu cadastro" });
+    mocks.userFindUnique.mockResolvedValue({ name: "Agente" });
+
+    const r = await run({ type: "send_whatsapp_flow", flowId: "f-1" }, ctx({ config: config({ allowedFlowIds: ["f-1"] }) }));
+
+    expect(r).toMatchObject({ ok: true, externalId: "wamid.flow" });
+    expect(sendInteractiveFlow).toHaveBeenCalledWith(
+      "5511999999999",
+      "Finalize seu cadastro",
+      expect.objectContaining({ flowId: "meta-1", mode: "draft" }),
+      undefined,
+      undefined,
+      "5511999999999",
+    );
   });
 
   it("send_whatsapp_flow: sem id, em modo sugestão ou flow não liberado para o agente falha antes de tocar na API", async () => {
