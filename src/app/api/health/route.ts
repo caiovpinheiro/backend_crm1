@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { isApiDraining } from "@/lib/api-shutdown";
+import { startRuntimeHeartbeat } from "@/lib/deploy-integrity/heartbeat";
 import {
   canSeeHealthDetail,
   getHealthSnapshot,
@@ -34,6 +35,9 @@ export async function GET(request: Request) {
   if (isApiDraining()) {
     return NextResponse.json({ status: "draining" }, { status: 503, headers: NO_STORE });
   }
+  // Declara versão e sinal de vida deste processo (api, api-public, mcp).
+  // Idempotente, best-effort; `RUNTIME_HEARTBEAT=0` desliga.
+  startRuntimeHeartbeat();
   const snapshot = await getHealthSnapshot();
   const status = snapshot.ok ? "ok" : "degraded";
   const httpStatus = snapshot.ok ? 200 : 503;
