@@ -29,7 +29,7 @@ type Entry = { klass: Klass; calls: number; origem: string };
 
 const MATRIX: Record<string, Entry> = {
   // ── Origens proativas protegidas ──
-  "src/services/ai-v2/actions.ts": { klass: "protegida", calls: 11, origem: "A2 fluxo e A3 modelo do agente (guardados); A1 texto e A4 anexo/produto reativos" },
+  "src/services/ai-v2/actions.ts": { klass: "protegida", calls: 12, origem: "A2 fluxo e A3 modelo do agente (guardados); A1 texto e A4 anexo/produto reativos (cartão com botões incluso)" },
   "src/services/ai-v2/agenda-worker.ts": { klass: "protegida", calls: 2, origem: "A5 (no despacho) e A7 régua/retomada" },
   "src/services/ai-v2/inactivity.ts": { klass: "protegida", calls: 1, origem: "A6 lembrete/encerramento por inatividade" },
   "src/services/automation-executor.ts": { klass: "protegida", calls: 17, origem: "B1 fora de mensagem recebida, manual, retomada por tempo; B2; B3; G1a (por passo)" },

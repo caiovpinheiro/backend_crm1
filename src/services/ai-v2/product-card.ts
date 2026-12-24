@@ -9,6 +9,7 @@
 import { resolveGatewayPrice } from "@/services/ai-gateway/price";
 import { moneyFormat, orgMoney } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
+import type { ProductMessageButton } from "@/services/product-message-buttons";
 
 /** Limite da legenda de imagem no WhatsApp. Acima disso o texto vai em mensagem própria. */
 export const PRODUCT_CARD_CAPTION_MAX = 1024;
@@ -18,6 +19,12 @@ export type V2ProductCard = {
   name: string;
   text: string;
   image: { url: string; mimeType: string | null; name: string | null } | null;
+  /**
+   * Botões do modelo de mensagem de produto (os mesmos do envio manual:
+   * `renderProductMessageForProduct`, "Ver grade curricular" só com grade
+   * cadastrada). Vazio quando o texto não veio do modelo.
+   */
+  buttons: ProductMessageButton[];
 };
 
 function fold(s: string): string {
@@ -131,13 +138,17 @@ export async function buildV2ProductCard(args: {
 
   // Texto do modelo de mensagem de produto da organização, quando existe.
   let text: string | null = null;
+  let buttons: ProductMessageButton[] = [];
   try {
     const { renderProductMessageForProduct } = await import("@/services/product-messages");
     // Gateway: nunca promoção inexistente ("de X por X") nem linha de variável vazia; o preço único sai uma vez, no lugar da linha omitida.
     const gatewayRender = gw !== undefined ? { gateway: { priceLine: moneyFormat(await orgMoney(args.organizationId)).format(policyFinalPrice(unitPrice, discount)) } } : {};
-    text = (await renderProductMessageForProduct({ productId: product.id, unitPrice, discount, ...gatewayRender })).text;
+    const rendered = await renderProductMessageForProduct({ productId: product.id, unitPrice, discount, ...gatewayRender });
+    text = rendered.text;
+    buttons = rendered.text?.trim() ? rendered.buttons ?? [] : [];
   } catch {
     text = null;
+    buttons = [];
   }
   if (!text?.trim()) {
     const finalPrice = policyFinalPrice(unitPrice, discount);
@@ -154,5 +165,6 @@ export async function buildV2ProductCard(args: {
     name: product.name,
     text: text.trim(),
     image: imageUrl ? { url: imageUrl, mimeType: product.imageMime ?? null, name: product.imageName ?? null } : null,
+    buttons,
   };
 }
