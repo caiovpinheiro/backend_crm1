@@ -1713,15 +1713,42 @@ export class MetaWhatsAppClient {
    * Cria flow (rascunho ou publicado). Corpo típico:
    * `{ name, categories: ["LEAD_GENERATION"], flow_json: "<string>", publish: true }`
    */
-  async createFlow(payload: Record<string, unknown>): Promise<unknown> {
+  async createFlow(
+    payload: Record<string, unknown>,
+    opts?: { timeoutMs?: number },
+  ): Promise<unknown> {
     const waba = this.wabaOrThrow();
     return this.graphFetch(`${waba}/flows`, {
       method: "POST",
       body: JSON.stringify(payload),
       // 1 tentativa / 45s: create+publish na Meta é lento. 3×20s estourava o
-      // proxy e o frontend só via HTML 502 («Erro ao publicar.»).
+      // proxy e o frontend só via HTML 502 («Erro ao publicar.»). Quem encadeia
+      // outras chamadas (publicação) passa um prazo menor.
       maxAttempts: 1,
-      signal: AbortSignal.timeout(45_000),
+      signal: AbortSignal.timeout(opts?.timeoutMs ?? 45_000),
+    });
+  }
+
+  /**
+   * Troca o FLOW_JSON de um flow em rascunho (`POST /{flow-id}/assets`).
+   * A Meta devolve `validation_errors` se o JSON novo tiver erro.
+   */
+  async updateFlowJson(
+    flowGraphId: string,
+    flowJson: string,
+    opts?: { timeoutMs?: number },
+  ): Promise<{ success?: boolean; validation_errors?: unknown[] }> {
+    const id = flowGraphId.trim();
+    if (!id) throw new Error("Meta: ID do Flow inválido.");
+    const form = new FormData();
+    form.append("name", "flow.json");
+    form.append("asset_type", "FLOW_JSON");
+    form.append("file", new Blob([flowJson], { type: "application/json" }), "flow.json");
+    return this.graphFetch(`${id}/assets`, {
+      method: "POST",
+      body: form,
+      maxAttempts: 1,
+      signal: AbortSignal.timeout(opts?.timeoutMs ?? GRAPH_TIMEOUT_MS),
     });
   }
 
@@ -1729,11 +1756,15 @@ export class MetaWhatsAppClient {
   async getFlowById(
     flowGraphId: string,
     fields = "id,name,status,categories,validation_errors,json_version,preview",
+    opts?: { timeoutMs?: number },
   ): Promise<unknown> {
     const id = flowGraphId.trim();
     if (!id) throw new Error("Meta: ID do Flow inválido.");
     const params = new URLSearchParams({ fields });
-    return this.graphFetch(`${id}?${params.toString()}`);
+    return this.graphFetch(
+      `${id}?${params.toString()}`,
+      opts?.timeoutMs ? { maxAttempts: 1, signal: AbortSignal.timeout(opts.timeoutMs) } : {},
+    );
   }
 
   /** Lista assets do flow (inclui FLOW_JSON com download_url). */
@@ -1769,10 +1800,14 @@ export class MetaWhatsAppClient {
   }
 
   /** Publica um flow em DRAFT (`POST /{flow-id}/publish`). */
-  async publishFlow(flowGraphId: string): Promise<unknown> {
+  async publishFlow(flowGraphId: string, opts?: { timeoutMs?: number }): Promise<unknown> {
     const id = flowGraphId.trim();
     if (!id) throw new Error("Meta: ID do Flow inválido.");
-    return this.graphFetch(`${id}/publish`, { method: "POST", maxAttempts: 1 });
+    return this.graphFetch(`${id}/publish`, {
+      method: "POST",
+      maxAttempts: 1,
+      ...(opts?.timeoutMs ? { signal: AbortSignal.timeout(opts.timeoutMs) } : {}),
+    });
   }
 
   /** Apaga flow em estado DRAFT. */

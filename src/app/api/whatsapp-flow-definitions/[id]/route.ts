@@ -49,9 +49,12 @@ export async function PUT(request: Request, context: RouteContext) {
       if (!existing) return NextResponse.json({ message: "Não encontrado." }, { status: 404 });
       // Usa o CUID real para as funções internas (param pode ser shortId)
       const cuid = existing.id;
-      if (existing.status === "PUBLISHED" || existing.metaFlowId?.trim()) {
+      if (existing.status === "PUBLISHED") {
         await updatePublishedFlowMappings(cuid, body);
       } else if (existing.status === "DRAFT") {
+        // Rascunho, com ou sem id na Meta: grava tudo (nome, telas,
+        // mapeamento). Estrutura mudada num rascunho já na Meta sobe na
+        // próxima publicação — nada é descartado.
         await replaceFlowDefinitionDraft(cuid, body);
       } else {
         return NextResponse.json(
