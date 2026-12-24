@@ -8,7 +8,7 @@ import { recordNoOrgChannel } from "@/lib/outbound-no-channel";
 import type { AIAgentAutonomy } from "@prisma/client";
 
 import { computeTypingDelayMs, typingDelayWithinBudget } from "@/lib/typing-delay";
-import { metaClientFromConfig } from "@/lib/meta-whatsapp/client";
+import { isDefinitiveMetaRejection, metaClientFromConfig } from "@/lib/meta-whatsapp/client";
 import { touchChatLastMessageAt } from "@/lib/conversation-last-message";
 import { prisma } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
@@ -125,7 +125,8 @@ function sleep(ms: number): Promise<void> {
 
 
 export type SendAgentMessageResult =
-  | { status: "sent"; messageId: string }
+  /** `interactive`: saiu como mensagem interativa (false = caiu no texto). `headerImage`: com imagem no cabeçalho. */
+  | { status: "sent"; messageId: string; interactive?: boolean; headerImage?: boolean }
   | { status: "draft"; messageId: string; reason?: string }
   | { status: "skipped"; reason: string };
 
@@ -152,6 +153,11 @@ export type AgentInteractiveMessage = {
   listButton: string;
   /** Conteúdo registrado na conversa. */
   displayContent: string;
+  /**
+   * Só botões: imagem do cabeçalho (cartão de produto). Mesma regra do envio
+   * manual (`resolveInteractiveHeaderImage`); indisponível → sem cabeçalho.
+   */
+  headerImageUrl?: string | null;
 };
 
 export type HumanBehaviorConfig = {
@@ -351,6 +357,7 @@ export async function sendAgentMessage(args: {
   const conv = await prisma.conversation.findUnique({
     where: { id: args.conversationId },
     select: {
+      organizationId: true,
       channelId: true,
       channelRef: { select: { id: true, config: true, provider: true } },
       waJid: true,
@@ -424,6 +431,7 @@ export async function sendAgentMessage(args: {
     let externalId: string | null = null;
     let sentInteractive = false;
     let leadSent = false;
+    let headerImageUrl: string | null = null;
     const iv = args.interactive;
     if (iv) {
       try {
@@ -431,18 +439,51 @@ export async function sendAgentMessage(args: {
           await metaClient.sendText(contact.phone, iv.leadText);
           leadSent = true;
         }
-        const send =
-          iv.kind === "buttons"
-            ? await metaClient.sendInteractiveButtons(
-                contact.phone,
-                iv.body,
-                iv.options.map((o) => ({ id: o.id, title: o.title })),
-              )
-            : await metaClient.sendInteractiveList(contact.phone, iv.body, iv.listButton, [
-                { rows: iv.options },
-              ]);
+        // Cabeçalho de imagem só com imagem do storage da organização (a IA
+        // não manda link externo); fora disso, botões sem cabeçalho.
+        let headerImage =
+          iv.kind === "buttons" && iv.headerImageUrl
+            ? await (await import("@/lib/meta-whatsapp/interactive-buttons")).resolveInteractiveHeaderImage({
+                metaClient,
+                headerImageUrl: iv.headerImageUrl,
+                organizationId: conv?.organizationId ?? getOrgIdOrNull(),
+                orgStorageOnly: true,
+              })
+            : null;
+        const buttonsOf = () => iv.options.map((o) => ({ id: o.id, title: o.title }));
+        let send: { messages?: Array<{ id: string }> };
+        if (iv.kind === "buttons") {
+          try {
+            send = await metaClient.sendInteractiveButtons(contact.phone, iv.body, buttonsOf(), headerImage ?? undefined);
+          } catch (err) {
+            // Recusa DEFINITIVA com cabeçalho de imagem (4xx claro: não houve envio):
+            // uma tentativa sem ele, para manter os botões. Erro ambíguo (tempo
+            // esgotado, 5xx, queda de conexão) não tenta de novo — a Meta pode já
+            // ter entregue a primeira e a trava não seguraria a segunda (conteúdo
+            // diferente); segue o caminho de antes (texto).
+            if (
+              !headerImage ||
+              !isDefinitiveMetaRejection(err) ||
+              isProactiveSendHeldError(err) ||
+              isOutboundGuardBlockedError(err)
+            ) {
+              throw err;
+            }
+            log.warn(
+              { conv: args.conversationId, err },
+              "[ai-send] botões com imagem no cabeçalho recusados. Tentando sem a imagem.",
+            );
+            headerImage = null;
+            send = await metaClient.sendInteractiveButtons(contact.phone, iv.body, buttonsOf());
+          }
+        } else {
+          send = await metaClient.sendInteractiveList(contact.phone, iv.body, iv.listButton, [
+            { rows: iv.options },
+          ]);
+        }
         externalId = send.messages?.[0]?.id ?? null;
         sentInteractive = true;
+        headerImageUrl = headerImage ? iv.headerImageUrl?.trim() || null : null;
       } catch (err) {
         // Kill switch (E0.1): retido não vira texto nem rascunho.
         if (isProactiveSendHeldError(err)) throw err;
@@ -486,6 +527,7 @@ export async function sendAgentMessage(args: {
         content: savedContent,
         direction: "out",
         messageType: sentInteractive ? "interactive" : "text",
+        ...(headerImageUrl ? { mediaUrl: headerImageUrl } : {}),
         authorType: "bot",
         aiAgentUserId: args.agentUserId,
         senderName: await aiSenderName(args.agentUserId),
@@ -515,7 +557,11 @@ export async function sendAgentMessage(args: {
       content: savedContent,
       timestamp: saved.createdAt,
     });
-    return { status: "sent", messageId: saved.id };
+    return {
+      status: "sent",
+      messageId: saved.id,
+      ...(iv ? { interactive: sentInteractive, headerImage: Boolean(headerImageUrl) } : {}),
+    };
   }
 
   // Baileys: cria Message e enfileira no worker de outbound.

@@ -45,7 +45,9 @@ import {
   withProactiveSendScope,
   type ProactiveOrigin,
 } from "@/lib/proactive-send-guard";
-import { PRODUCT_CARD_CAPTION_MAX, buildV2ProductCard } from "./product-card";
+import { PRODUCT_CARD_CAPTION_MAX, buildV2ProductCard, type V2ProductCard } from "./product-card";
+import { PRODUCT_BUTTON_LABEL_MAX, PRODUCT_MESSAGE_MAX_BUTTONS, buildButtonReplyId } from "@/services/product-message-buttons";
+import { INTERACTIVE_BUTTONS_BODY_MAX, interactiveButtonsDisplayContent } from "@/lib/meta-whatsapp/interactive-buttons";
 
 export type V2ActionResult = {
   action: V2Action;
@@ -785,9 +787,67 @@ const PRODUCT_CARD_IMAGE_WAIT_MS = 20_000;
 export const PRODUCT_CARD_REPEATED = "cartão já enviado há pouco";
 
 /**
+ * Negócio no id do botão quando o agente não tem negócio no turno. O clique
+ * (`handleProductButtonClick`) não acha esse id e usa o negócio aberto mais
+ * recente do contato, como já faz com negócio apagado.
+ */
+const PRODUCT_BUTTON_NO_DEAL = "nodeal";
+
+/** Conversa do WhatsApp pela Meta Cloud API (a única que manda botões de resposta). */
+async function isMetaCloudWhatsAppConversation(conversationId: string): Promise<boolean> {
+  const conv = await prisma.conversation
+    .findUnique({ where: { id: conversationId }, select: { channel: true, channelRef: { select: { provider: true } } } })
+    .catch(() => null);
+  return conv?.channel === "whatsapp" && conv.channelRef?.provider === "META_CLOUD_API";
+}
+
+/**
+ * Mensagem com botões do cartão, igual à do envio manual do produto
+ * (`POST /api/deals/:id/product-message`): botões do modelo de mensagem de
+ * produto, id `pm:<botão>:<produto>:<negócio>` (o clique é tratado pelo
+ * webhook em `handleProductButtonClick`, sem passar pela IA) e a imagem do
+ * produto no cabeçalho. `null` = segue o cartão de sempre (imagem + legenda
+ * ou texto): sem botão configurado, modo sugestão, conversa que não é do
+ * WhatsApp da Meta (QR, webchat, Instagram/Messenger) ou texto acima do
+ * limite do corpo. O canal é o real da conversa (`metaCloudWhatsApp`), não o
+ * `ctx.channel` do turno: o motor recebe "meta" para quase tudo, inclusive
+ * conversa de QR atribuída à IA pela caixa.
+ */
+export function productCardInteractive(
+  card: Pick<V2ProductCard, "productId" | "text" | "image" | "buttons">,
+  ctx: Pick<V2ActionContext, "autonomyMode" | "dealId"> & { metaCloudWhatsApp: boolean },
+): V2InteractivePayload | null {
+  if (ctx.autonomyMode !== "AUTONOMOUS") return null;
+  if (!ctx.metaCloudWhatsApp) return null;
+  const buttons = (card.buttons ?? [])
+    .filter((b) => b.label.trim() && b.id && !b.id.includes(":"))
+    .slice(0, PRODUCT_MESSAGE_MAX_BUTTONS);
+  if (buttons.length === 0) return null;
+  const body = toWhatsAppText(card.text).trim();
+  if (!body || body.length > INTERACTIVE_BUTTONS_BODY_MAX) return null;
+  const dealId = ctx.dealId && !ctx.dealId.includes(":") ? ctx.dealId : PRODUCT_BUTTON_NO_DEAL;
+  const options = buttons.map((b) => ({
+    id: buildButtonReplyId(b.id, card.productId, dealId),
+    title: b.label.trim().slice(0, PRODUCT_BUTTON_LABEL_MAX).trim(),
+  }));
+  return {
+    kind: "buttons",
+    body,
+    options,
+    listButton: "",
+    // Mesmo registro da conversa que o envio manual grava.
+    displayContent: interactiveButtonsDisplayContent(body, options.map((o) => o.title)),
+    ...(card.image?.url ? { headerImageUrl: card.image.url } : {}),
+  };
+}
+
+/**
  * Cartão do produto: imagem cadastrada com o texto na legenda (o texto do
  * modelo de mensagem de produto da organização). Sem imagem, ou quando ela
  * não pode sair, vai só o texto; legenda acima do limite vira imagem + texto.
+ * Com botões no modelo (ex.: "Ver grade curricular") e canal WhatsApp da Meta,
+ * vai uma mensagem só com os botões e a imagem no cabeçalho
+ * (`productCardInteractive`).
  */
 async function executeSendProduct(action: V2Action, ctx: V2ActionContext): Promise<V2ActionResult> {
   const productId = typeof action.productId === "string" ? action.productId : "";
@@ -802,6 +862,35 @@ async function executeSendProduct(action: V2Action, ctx: V2ActionContext): Promi
     const card = await buildV2ProductCard({ organizationId: orgId, productId, priceChannel: ctx.config.productPolicy?.priceChannel });
     if (!card) return { action, ok: false, error: "Product not found" };
     const text = card.text;
+
+    // Botões só em conversa do WhatsApp da Meta (mesma regra do envio manual).
+    const interactive =
+      card.buttons.length > 0 && ctx.autonomyMode === "AUTONOMOUS"
+        ? productCardInteractive(card, { ...ctx, metaCloudWhatsApp: await isMetaCloudWhatsAppConversation(ctx.conversationId) })
+        : null;
+    if (interactive) {
+      const sent = await sendV2TextMessage({
+        conversationId: ctx.conversationId,
+        contactId: ctx.contactId,
+        agentUserId: ctx.agentUserId,
+        text,
+        channel: ctx.channel,
+        autonomyMode: ctx.autonomyMode,
+        humanBehavior: v2HumanBehavior(ctx.config),
+        interactive,
+      });
+      if (!sent.sent) {
+        return { action, ok: false, productId, error: sent.reason === "near_duplicate" ? PRODUCT_CARD_REPEATED : (sent.reason ?? "não enviado") };
+      }
+      const labels = interactive.options.map((o) => o.title);
+      traceStep("mídia", sent.interactive === true
+        ? `Cartão de "${card.name}" com botões (${labels.join(", ")})${sent.headerImage ? " e a imagem no cabeçalho" : ""}`
+        : sent.interactive === false
+          ? `Cartão de "${card.name}" sem botões: o WhatsApp recusou a mensagem com botões e foi o texto`
+          : `Cartão de "${card.name}" sem botões: o envio não foi direto pelo WhatsApp da Meta (${sent.failed ? `falha: ${sent.failed}` : "rascunho ou outro canal"})`);
+      // `imageSent` conta a imagem em mensagem própria; no cabeçalho é a mesma mensagem.
+      return { action, ok: true, productId, text, imageSent: false, buttons: sent.interactive ? labels : [] };
+    }
 
     let imageSent = false;
     let captioned = false;
@@ -1177,7 +1266,7 @@ export async function sendV2TextMessage(args: {
    * última mensagem enviada foi de uma pessoa.
    */
   bypassAssignee?: boolean;
-}): Promise<{ sent: boolean; reason?: string; failed?: string }> {
+}): Promise<{ sent: boolean; reason?: string; failed?: string; interactive?: boolean; headerImage?: boolean }> {
   if (!args.text.trim()) return { sent: false, reason: "empty" };
   const text = toWhatsAppText(args.text);
   const iv = args.interactive;
@@ -1206,7 +1295,7 @@ export async function sendV2TextMessage(args: {
     // Envio que explodiu (envio retido de propósito não é falha). A falha segue igual.
     if (!isProactiveSendHeldError(err)) noteTurnError("send_failed", { terminal: true });
     throw err;
-  })) as { status?: string; reason?: string } | undefined;
+  })) as { status?: string; reason?: string; interactive?: boolean; headerImage?: boolean } | undefined;
   const preview = text.length > 90 ? `${text.slice(0, 90)}…` : text;
   if (result?.status === "skipped" && result.reason === "superseded") {
     traceStep("resposta", `Não enviada: o cliente mandou outra mensagem enquanto ele digitava — a próxima resposta cobre: "${preview}"`);
@@ -1230,5 +1319,8 @@ export async function sendV2TextMessage(args: {
   // Rascunho por falha do provedor: o cliente não recebeu. `sent` segue true
   // para o turno (a resposta ficou salva); quem envia sozinho olha `failed`.
   if (result?.status === "draft" && isSendFailureReason(result.reason)) return { sent: true, failed: result.reason };
-  return { sent: true };
+  return {
+    sent: true,
+    ...(result?.interactive !== undefined ? { interactive: result.interactive, headerImage: result.headerImage === true } : {}),
+  };
 }
