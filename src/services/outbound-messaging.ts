@@ -582,37 +582,17 @@ export async function sendInteractiveButtonsToConversation(args: {
   // Imagem de cabeçalho. Storage da org: lê e sobe na Meta (media id). Link https
   // externo que passa no filtro SSRF: vai como `image.link`. Storage de outra org
   // ou qualquer outra coisa: sem cabeçalho. Qualquer falha → sem cabeçalho.
-  let headerImage: { imageMediaId: string } | { imageLink: string } | null = null;
+  // Mesma regra do cartão de produto do agente de IA (helper compartilhado).
   const headerImageUrl = args.headerImageUrl?.trim() || null;
-  if (headerImageUrl) {
-    try {
-      const { readStoredMediaForSend, isStorageUrlOfOrg, isOrgOwnedStorageUrl } = await import(
-        "@/lib/storage/read-for-send"
-      );
-      if (isOrgOwnedStorageUrl(headerImageUrl)) {
-        if (!isStorageUrlOfOrg(headerImageUrl, conv.organizationId)) {
-          throw new Error("imagem não pertence à organização da conversa");
-        }
-        const stored = await readStoredMediaForSend(headerImageUrl);
-        if (!stored) throw new Error("arquivo não encontrado no storage");
-        const mediaId = await metaClient.uploadMedia(stored.buffer, stored.mimeType, stored.fileName);
-        headerImage = { imageMediaId: mediaId };
-      } else if (/^https:\/\//i.test(headerImageUrl)) {
-        const { assertSafeOutboundUrl } = await import("@/lib/safe-outbound-url");
-        await assertSafeOutboundUrl(headerImageUrl);
-        headerImage = { imageLink: headerImageUrl };
-      } else {
-        throw new Error("imagem do cabeçalho não é do storage da org nem link https");
-      }
-    } catch (e: unknown) {
-      headerImage = null;
-      log.warn({ err: e, headerImageUrl }, "[meta-send-interactive] imagem do cabeçalho indisponível; enviando sem cabeçalho");
-    }
-  }
+  const { resolveInteractiveHeaderImage, interactiveButtonsDisplayContent } = await import("@/lib/meta-whatsapp/interactive-buttons");
+  const headerImage = await resolveInteractiveHeaderImage({
+    metaClient,
+    headerImageUrl,
+    organizationId: conv.organizationId,
+  });
 
   const senderName = actorName(args.actor);
-  const btnLabels = buttons.map((b) => b.title).join(", ");
-  const displayContent = `${body}\n[Botões: ${btnLabels}]`;
+  const displayContent = interactiveButtonsDisplayContent(body, buttons.map((b) => b.title));
 
   // Persistir a Message ANTES do send falhar dá timeline confiável mesmo com
   // erro na Meta — igual a `sendTextToConversation`. O externalId é

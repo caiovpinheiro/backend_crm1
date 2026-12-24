@@ -15,6 +15,7 @@ import { NextResponse } from "next/server";
 import { authenticateApiRequest, runWithApiUserContext } from "@/lib/api-auth";
 import { getContactChannelSession, getConversationSession } from "@/lib/channel-session";
 import { pickDealSendConversation } from "@/lib/deal-send-conversation";
+import { INTERACTIVE_BUTTONS_BODY_MAX } from "@/lib/meta-whatsapp/interactive-buttons";
 import { prisma } from "@/lib/prisma";
 import { withRateLimit } from "@/lib/rate-limit";
 import { getConversationLite } from "@/services/conversations";
@@ -33,7 +34,7 @@ import {
 type Ctx = { params: Promise<{ id: string }> };
 
 /** Limite do corpo de mensagem interativa da Meta. */
-const MAX_INTERACTIVE_BODY = 1024;
+const MAX_INTERACTIVE_BODY = INTERACTIVE_BUTTONS_BODY_MAX;
 
 const SESSION_CLOSED_BODY = {
   message: "Sessão de 24h encerrada neste canal. Envie um template.",
