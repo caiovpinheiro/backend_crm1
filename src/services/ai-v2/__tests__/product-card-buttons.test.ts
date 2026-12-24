@@ -99,6 +99,8 @@ function ctx(overrides: Record<string, unknown> = {}) {
 }
 
 const sendMsg = sendAgentMessage as ReturnType<typeof vi.fn>;
+const findConv = prisma.conversation.findUnique as ReturnType<typeof vi.fn>;
+const META_CONV = { channel: "whatsapp", channelRef: { provider: "META_CLOUD_API" } };
 const sendMedia = sendAgentFollowUpMedia as ReturnType<typeof vi.fn>;
 
 describe("send_product com botões do modelo de mensagem de produto", () => {
@@ -106,6 +108,7 @@ describe("send_product com botões do modelo de mensagem de produto", () => {
     vi.clearAllMocks();
     sendMsg.mockResolvedValue({ status: "sent", messageId: "m1", interactive: true, headerImage: true });
     sendMedia.mockResolvedValue(1);
+    findConv.mockResolvedValue(META_CONV);
   });
 
   it("curso com botão de grade e imagem: uma mensagem com o botão e a imagem no cabeçalho", async () => {
@@ -184,11 +187,19 @@ describe("send_product com botões do modelo de mensagem de produto", () => {
     expect(sendMsg.mock.calls[0][0].interactive).toBeUndefined();
   });
 
-  it.each(["baileys", "webchat", "messaging"])("canal sem botões (%s): continua como hoje", async (channel) => {
+  // O turno chega como "meta" nesses casos (ex.: conversa de QR atribuída à IA
+  // pela caixa); quem decide é o canal real da conversa.
+  it.each([
+    ["WhatsApp por QR", { channel: "whatsapp", channelRef: { provider: "BAILEYS_MD" } }],
+    ["chat do site", { channel: "webchat", channelRef: { provider: "WEBCHAT" } }],
+    ["Instagram", { channel: "instagram", channelRef: { provider: "META_CLOUD_API" } }],
+    ["conversa sem canal", { channel: "whatsapp", channelRef: null }],
+  ])("conversa sem botões (%s) com o turno marcado como meta: continua como hoje", async (_name, conv) => {
+    findConv.mockResolvedValue(conv);
     (prisma.product.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue(product(true));
     h.render.mockResolvedValue(rendered("Curso de Teste", [GRADE]));
 
-    const res = await executeV2Actions([{ type: "send_product", productId: "p1" }], ctx({ channel }));
+    const res = await executeV2Actions([{ type: "send_product", productId: "p1" }], ctx({ channel: "meta" }));
 
     expect(res.results[0]).toMatchObject({ ok: true, imageSent: true });
     expect(sendMedia).toHaveBeenCalledTimes(1);
@@ -233,7 +244,7 @@ describe("send_product com botões do modelo de mensagem de produto", () => {
 
 describe("productCardInteractive", () => {
   const card = { productId: "p1", text: "Curso", image: null, buttons: [GRADE] };
-  const base = { channel: "meta", autonomyMode: "AUTONOMOUS" as const, dealId: "deal-1" };
+  const base = { metaCloudWhatsApp: true, autonomyMode: "AUTONOMOUS" as const, dealId: "deal-1" };
 
   it("sem negócio no turno: id que o clique entende (cai no negócio aberto do contato)", () => {
     const iv = productCardInteractive(card, { ...base, dealId: undefined });
@@ -251,6 +262,11 @@ describe("productCardInteractive", () => {
     expect(iv!.options).toHaveLength(3);
     expect(iv!.options.every((o) => o.title.length <= 20)).toBe(true);
     expect(iv!.options[1].title).toBe("Quero me matricular");
+  });
+
+  it("conversa que não é do WhatsApp da Meta ou modo sugestão: sem botões", () => {
+    expect(productCardInteractive(card, { ...base, metaCloudWhatsApp: false })).toBeNull();
+    expect(productCardInteractive(card, { ...base, autonomyMode: "DRAFT" })).toBeNull();
   });
 
   it("corpo exatamente no limite ainda vai com botões; um caractere a mais não", () => {

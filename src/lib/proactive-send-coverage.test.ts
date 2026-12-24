@@ -50,7 +50,7 @@ const MATRIX: Record<string, Entry> = {
 
   // ── Camadas de passagem ──
   "src/lib/send-whatsapp.ts": { klass: "camada", calls: 3, origem: "texto/mídia Meta ou Baileys; fila carimbada" },
-  "src/services/ai/send-agent-message.ts": { klass: "camada", calls: 6, origem: "texto do agente (Meta, Baileys, webchat)" },
+  "src/services/ai/send-agent-message.ts": { klass: "camada", calls: 7, origem: "texto do agente (Meta, Baileys, webchat; botões do cartão de produto com nova tentativa sem imagem)" },
   "src/services/ai/send-agent-media.ts": { klass: "camada", calls: 2, origem: "anexo do agente (fila meta-attach)" },
   "src/services/outbound-messaging.ts": { klass: "camada", calls: 5, origem: "envio de rota (humano ou API)" },
   "src/services/conversation-products.ts": { klass: "camada", calls: 2, origem: "catálogo (rota humana ou API)" },

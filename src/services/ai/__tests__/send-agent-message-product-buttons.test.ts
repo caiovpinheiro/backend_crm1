@@ -51,7 +51,7 @@ vi.mock("@/services/ai/replay-sandbox", () => ({
   isReplaySandboxActive: () => false,
   recordBlockedEffect: vi.fn(),
 }));
-vi.mock("@/lib/meta-whatsapp/interactive-header-image", () => ({ resolveInteractiveHeaderImage: h.resolveHeader }));
+vi.mock("@/lib/meta-whatsapp/interactive-buttons", () => ({ resolveInteractiveHeaderImage: h.resolveHeader }));
 
 import { sendAgentMessage } from "@/services/ai/send-agent-message";
 
@@ -101,7 +101,8 @@ describe("sendAgentMessage × cartão de produto com botões", () => {
     const res = await sendAgentMessage({ ...CARD });
 
     expect(res).toMatchObject({ status: "sent", interactive: true, headerImage: true });
-    expect(h.resolveHeader).toHaveBeenCalledWith(expect.objectContaining({ headerImageUrl: IMAGE, organizationId: "org-1" }));
+    // Só imagem do storage da organização (link externo fica sem cabeçalho).
+    expect(h.resolveHeader).toHaveBeenCalledWith(expect.objectContaining({ headerImageUrl: IMAGE, organizationId: "org-1", orgStorageOnly: true }));
     expect(sendInteractiveButtons).toHaveBeenCalledWith(
       "+5500000000000",
       "Curso de Teste",
@@ -128,7 +129,27 @@ describe("sendAgentMessage × cartão de produto com botões", () => {
     expect(h.messageCreate.mock.calls[0][0].data.mediaUrl).toBeUndefined();
   });
 
-  it("WhatsApp recusou os botões: vai o texto e o resultado diz que não foi interativo", async () => {
+  it("recusa com imagem no cabeçalho: tenta uma vez sem a imagem e mantém os botões", async () => {
+    const sendInteractiveButtons = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("mídia recusada"))
+      .mockResolvedValueOnce({ messages: [{ id: "wamid-4" }] });
+    const sendText = vi.fn();
+    h.metaClientFromConfig.mockReturnValue({ configured: true, sendText, sendInteractiveButtons });
+    h.resolveHeader.mockResolvedValue({ imageMediaId: "media-1" });
+
+    const res = await sendAgentMessage({ ...CARD });
+
+    expect(res).toMatchObject({ status: "sent", interactive: true, headerImage: false });
+    expect(sendInteractiveButtons).toHaveBeenCalledTimes(2);
+    expect(sendInteractiveButtons.mock.calls[0][3]).toEqual({ imageMediaId: "media-1" });
+    expect(sendInteractiveButtons.mock.calls[1][3]).toBeUndefined();
+    expect(sendText).not.toHaveBeenCalled();
+    expect(h.messageCreate.mock.calls[0][0].data).toMatchObject({ messageType: "interactive" });
+    expect(h.messageCreate.mock.calls[0][0].data.mediaUrl).toBeUndefined();
+  });
+
+  it("WhatsApp recusou os botões também sem a imagem: vai o texto e o resultado diz que não foi interativo", async () => {
     const sendInteractiveButtons = vi.fn(async () => { throw new Error("recusado"); });
     const sendText = vi.fn(async () => ({ messages: [{ id: "wamid-2" }] }));
     h.metaClientFromConfig.mockReturnValue({ configured: true, sendText, sendInteractiveButtons });
@@ -137,6 +158,7 @@ describe("sendAgentMessage × cartão de produto com botões", () => {
     const res = await sendAgentMessage({ ...CARD });
 
     expect(res).toMatchObject({ status: "sent", interactive: false, headerImage: false });
+    expect(sendInteractiveButtons).toHaveBeenCalledTimes(2);
     expect(sendText).toHaveBeenCalledWith("+5500000000000", "Curso de Teste");
     expect(h.messageCreate.mock.calls[0][0].data).toMatchObject({ messageType: "text", content: "Curso de Teste" });
   });

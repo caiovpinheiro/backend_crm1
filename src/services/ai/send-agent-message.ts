@@ -439,25 +439,37 @@ export async function sendAgentMessage(args: {
           await metaClient.sendText(contact.phone, iv.leadText);
           leadSent = true;
         }
-        const headerImage =
+        // Cabeçalho de imagem só com imagem do storage da organização (a IA
+        // não manda link externo); fora disso, botões sem cabeçalho.
+        let headerImage =
           iv.kind === "buttons" && iv.headerImageUrl
-            ? await (await import("@/lib/meta-whatsapp/interactive-header-image")).resolveInteractiveHeaderImage({
+            ? await (await import("@/lib/meta-whatsapp/interactive-buttons")).resolveInteractiveHeaderImage({
                 metaClient,
                 headerImageUrl: iv.headerImageUrl,
                 organizationId: conv?.organizationId ?? getOrgIdOrNull(),
+                orgStorageOnly: true,
               })
             : null;
-        const send =
-          iv.kind === "buttons"
-            ? await metaClient.sendInteractiveButtons(
-                contact.phone,
-                iv.body,
-                iv.options.map((o) => ({ id: o.id, title: o.title })),
-                headerImage ?? undefined,
-              )
-            : await metaClient.sendInteractiveList(contact.phone, iv.body, iv.listButton, [
-                { rows: iv.options },
-              ]);
+        const buttonsOf = () => iv.options.map((o) => ({ id: o.id, title: o.title }));
+        let send: { messages?: Array<{ id: string }> };
+        if (iv.kind === "buttons") {
+          try {
+            send = await metaClient.sendInteractiveButtons(contact.phone, iv.body, buttonsOf(), headerImage ?? undefined);
+          } catch (err) {
+            // Recusa com cabeçalho de imagem: uma tentativa sem ele, para manter os botões.
+            if (!headerImage || isProactiveSendHeldError(err) || isOutboundGuardBlockedError(err)) throw err;
+            log.warn(
+              { conv: args.conversationId, err },
+              "[ai-send] botões com imagem no cabeçalho recusados. Tentando sem a imagem.",
+            );
+            headerImage = null;
+            send = await metaClient.sendInteractiveButtons(contact.phone, iv.body, buttonsOf());
+          }
+        } else {
+          send = await metaClient.sendInteractiveList(contact.phone, iv.body, iv.listButton, [
+            { rows: iv.options },
+          ]);
+        }
         externalId = send.messages?.[0]?.id ?? null;
         sentInteractive = true;
         headerImageUrl = headerImage ? iv.headerImageUrl?.trim() || null : null;

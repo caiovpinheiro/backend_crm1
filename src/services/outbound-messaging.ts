@@ -584,7 +584,7 @@ export async function sendInteractiveButtonsToConversation(args: {
   // ou qualquer outra coisa: sem cabeçalho. Qualquer falha → sem cabeçalho.
   // Mesma regra do cartão de produto do agente de IA (helper compartilhado).
   const headerImageUrl = args.headerImageUrl?.trim() || null;
-  const { resolveInteractiveHeaderImage } = await import("@/lib/meta-whatsapp/interactive-header-image");
+  const { resolveInteractiveHeaderImage, interactiveButtonsDisplayContent } = await import("@/lib/meta-whatsapp/interactive-buttons");
   const headerImage = await resolveInteractiveHeaderImage({
     metaClient,
     headerImageUrl,
@@ -592,8 +592,7 @@ export async function sendInteractiveButtonsToConversation(args: {
   });
 
   const senderName = actorName(args.actor);
-  const btnLabels = buttons.map((b) => b.title).join(", ");
-  const displayContent = `${body}\n[Botões: ${btnLabels}]`;
+  const displayContent = interactiveButtonsDisplayContent(body, buttons.map((b) => b.title));
 
   // Persistir a Message ANTES do send falhar dá timeline confiável mesmo com
   // erro na Meta — igual a `sendTextToConversation`. O externalId é

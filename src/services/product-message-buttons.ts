@@ -16,8 +16,11 @@ export type ProductMessageButton = {
 
 export const GRADE_BUTTON_LABEL = "Ver grade curricular";
 
-const MAX_BUTTONS = 3;
-const MAX_LABEL = 20;
+/** Limites da Meta para botões de resposta: até 3 botões, rótulo até 20 caracteres. */
+export const PRODUCT_MESSAGE_MAX_BUTTONS = 3;
+export const PRODUCT_BUTTON_LABEL_MAX = 20;
+const MAX_BUTTONS = PRODUCT_MESSAGE_MAX_BUTTONS;
+const MAX_LABEL = PRODUCT_BUTTON_LABEL_MAX;
 const REPLY_PREFIX = "pm";
 const MAX_REPLY_ID = 256;
 /** Id de botão informado pelo cliente acima disso é regenerado (mantém o reply id curto). */
