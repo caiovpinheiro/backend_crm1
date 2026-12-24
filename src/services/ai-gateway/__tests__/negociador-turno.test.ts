@@ -1260,7 +1260,7 @@ describe("ordem do cartão e adiamento (conduta comercial)", () => {
     w.scheduling = true;
     script({ leitura: { saida: "adiamento", momento: "adiando" }, estrategia: "combinar_retorno", mensagem: "Sem pressa. O que ficou pendente para decidir?" });
     await runGatewayTurn(inbound("agora não, vou pensar"));
-    expect(w.seen[0].system).toContain("Adiamento (vou pensar");
+    expect(w.seen[0].system).toContain("Retorno combinado: só se a pessoa aceitar");
     expect(w.seen[0].system).not.toContain("já adiou a decisão antes");
     expect(readGatewayState(w.state?.collectedVariables).postponed).toBe(true);
     script({ leitura: { saida: "adiamento", momento: "adiando" }, estrategia: "encerrar", mensagem: "Combinado, fico à disposição." });
