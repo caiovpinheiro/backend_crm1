@@ -21,7 +21,10 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/webchat/s2s/callback", () => ({ notifyWebchatConversationStatus: h.notifyStatus }));
 
-vi.mock("@/lib/meta-whatsapp/client", () => ({ metaClientFromConfig: h.metaClientFromConfig }));
+vi.mock("@/lib/meta-whatsapp/client", async (orig) => ({
+  ...(await orig<typeof import("@/lib/meta-whatsapp/client")>()),
+  metaClientFromConfig: h.metaClientFromConfig,
+}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     conversation: { findUnique: h.conversationFindUnique, update: h.conversationUpdate },
@@ -129,10 +132,13 @@ describe("sendAgentMessage × cartão de produto com botões", () => {
     expect(h.messageCreate.mock.calls[0][0].data.mediaUrl).toBeUndefined();
   });
 
-  it("recusa com imagem no cabeçalho: tenta uma vez sem a imagem e mantém os botões", async () => {
+  /** Recusa definitiva da Graph (4xx com código claro): a mensagem não saiu. */
+  const rejected = () => Object.assign(new Error("mídia recusada"), { name: "MetaGraphError", httpStatus: 400, code: 131053 });
+
+  it("recusa definitiva com imagem no cabeçalho: tenta uma vez sem a imagem e mantém os botões", async () => {
     const sendInteractiveButtons = vi
       .fn()
-      .mockRejectedValueOnce(new Error("mídia recusada"))
+      .mockRejectedValueOnce(rejected())
       .mockResolvedValueOnce({ messages: [{ id: "wamid-4" }] });
     const sendText = vi.fn();
     h.metaClientFromConfig.mockReturnValue({ configured: true, sendText, sendInteractiveButtons });
@@ -149,8 +155,25 @@ describe("sendAgentMessage × cartão de produto com botões", () => {
     expect(h.messageCreate.mock.calls[0][0].data.mediaUrl).toBeUndefined();
   });
 
+  it.each([
+    ["tempo esgotado", Object.assign(new Error("timeout"), { name: "TimeoutError" })],
+    ["erro 5xx da Meta", Object.assign(new Error("indisponível"), { name: "MetaGraphError", httpStatus: 503, code: 2 })],
+    ["queda de conexão", Object.assign(new Error("socket hang up"), { code: "ECONNRESET" })],
+  ])("erro ambíguo com imagem (%s): não tenta de novo e segue o caminho de antes (texto)", async (_name, err) => {
+    const sendInteractiveButtons = vi.fn(async () => { throw err; });
+    const sendText = vi.fn(async () => ({ messages: [{ id: "wamid-5" }] }));
+    h.metaClientFromConfig.mockReturnValue({ configured: true, sendText, sendInteractiveButtons });
+    h.resolveHeader.mockResolvedValue({ imageMediaId: "media-1" });
+
+    const res = await sendAgentMessage({ ...CARD });
+
+    expect(sendInteractiveButtons).toHaveBeenCalledTimes(1);
+    expect(sendText).toHaveBeenCalledTimes(1);
+    expect(res).toMatchObject({ status: "sent", interactive: false });
+  });
+
   it("WhatsApp recusou os botões também sem a imagem: vai o texto e o resultado diz que não foi interativo", async () => {
-    const sendInteractiveButtons = vi.fn(async () => { throw new Error("recusado"); });
+    const sendInteractiveButtons = vi.fn(async () => { throw rejected(); });
     const sendText = vi.fn(async () => ({ messages: [{ id: "wamid-2" }] }));
     h.metaClientFromConfig.mockReturnValue({ configured: true, sendText, sendInteractiveButtons });
     h.resolveHeader.mockResolvedValue({ imageMediaId: "media-1" });

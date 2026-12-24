@@ -8,7 +8,7 @@ import { recordNoOrgChannel } from "@/lib/outbound-no-channel";
 import type { AIAgentAutonomy } from "@prisma/client";
 
 import { computeTypingDelayMs, typingDelayWithinBudget } from "@/lib/typing-delay";
-import { metaClientFromConfig } from "@/lib/meta-whatsapp/client";
+import { isDefinitiveMetaRejection, metaClientFromConfig } from "@/lib/meta-whatsapp/client";
 import { touchChatLastMessageAt } from "@/lib/conversation-last-message";
 import { prisma } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
@@ -456,8 +456,19 @@ export async function sendAgentMessage(args: {
           try {
             send = await metaClient.sendInteractiveButtons(contact.phone, iv.body, buttonsOf(), headerImage ?? undefined);
           } catch (err) {
-            // Recusa com cabeçalho de imagem: uma tentativa sem ele, para manter os botões.
-            if (!headerImage || isProactiveSendHeldError(err) || isOutboundGuardBlockedError(err)) throw err;
+            // Recusa DEFINITIVA com cabeçalho de imagem (4xx claro: não houve envio):
+            // uma tentativa sem ele, para manter os botões. Erro ambíguo (tempo
+            // esgotado, 5xx, queda de conexão) não tenta de novo — a Meta pode já
+            // ter entregue a primeira e a trava não seguraria a segunda (conteúdo
+            // diferente); segue o caminho de antes (texto).
+            if (
+              !headerImage ||
+              !isDefinitiveMetaRejection(err) ||
+              isProactiveSendHeldError(err) ||
+              isOutboundGuardBlockedError(err)
+            ) {
+              throw err;
+            }
             log.warn(
               { conv: args.conversationId, err },
               "[ai-send] botões com imagem no cabeçalho recusados. Tentando sem a imagem.",
