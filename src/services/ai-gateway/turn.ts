@@ -54,7 +54,8 @@ export function canonicalAmounts(text: string, money: OrgMoney): string {
   return text.replace(moneyPattern(money), (all, a?: string, b?: string) => { const n = parseAmount(a ?? b ?? ""); return n === null ? all : ` ${canon(n)} `; });
 }
 const canon = (n: number) => `R$ ${n.toFixed(2).replace(".", ",")}`;
-const bareNumbers = (t: string) => [...t.matchAll(/\d[\d.,]*/g)].map((m) => parseAmount(m[0])).filter((n): n is number => n !== null).map((n) => n.toFixed(2).replace(".", ",")).join(" ");
+/** Números escritos sem marcador de moeda; o seguido de % é percentual, não valor. */
+const bareNumbers = (t: string) => [...t.matchAll(/\d[\d.,]*/g)].filter((m) => !/^\s?%/.test(t.slice(m.index + m[0].length))).map((m) => parseAmount(m[0])).filter((n): n is number => n !== null);
 /** Preços que as consultas devolvem como número, sem símbolo. */
 const numericPrices = (json: string) => [...json.matchAll(/"[^"]*(?:price|amount|value|total)[^"]*":\s*"?(\d+(?:\.\d+)?)"?\s*[,}]/gi)].map((m) => canon(Number(m[1]))).join(" ");
 
@@ -90,6 +91,48 @@ export function unsourcedFigures(reply: string, source: string, money: OrgMoney)
   for (const m of reply.matchAll(/(\d+(?:[.,]\d+)?)\s?%/g)) if (!okPct.has(Number(m[1].replace(",", ".")))) out.add(m[0].trim());
   for (const t of unsupportedFigures(canonical, [src, source], [])) if (!/R\$|%/.test(t)) out.add(t);
   return [...out];
+}
+
+const amountsOf = (t: string) => [...t.matchAll(/R\$ (\d+,\d{2})/g)].map((m) => Number(m[1].replace(",", ".")));
+/** Valor exato em centavos, ou o inteiro do arredondamento comum. */
+const matches = (v: number, exact: number) => Math.abs(v - exact) < 0.0099 || Math.abs(v - Math.round(exact)) < 0.0099;
+
+/**
+ * Separa o que a resposta traz sem fonte direta:
+ *  - `invented`: sem origem, a frase sai;
+ *  - `quoted` (a pessoa escreveu o valor) e `differences` (conta entre um preço com fonte e um valor dela): só passam se a mensagem não os aceita nem oferece;
+ *  - `byNotice` (preço cheio menos percentual de aviso, ACIMA do preço vigente, com um só preço cheio consultado no turno): só passa se a mensagem o apresenta como o aviso diz.
+ * Fora das listas: valor com fonte (consulta, aviso, já apresentado).
+ */
+export function judgeFigures(reply: string, s: { used: Array<{ toolName: string; args?: unknown; result: unknown }>; notices: string; presented?: GatewayConvState["presented"]; clientText: string; money: OrgMoney }): { invented: string[]; quoted: string[]; differences: string[]; byNotice: string[] } {
+  type Facts = { listPrice?: unknown; finalPrice?: unknown } | null | undefined;
+  const found = s.used.filter((u) => PRODUCT_TOOLS.has(u.toolName)).map((u) => {
+    const r = (u.result ?? {}) as { products?: Array<{ id?: string; priceFacts?: Facts } | null>; priceFacts?: Facts };
+    const products = Array.isArray(r.products) ? r.products : [];
+    return { ids: [(u.args as { productId?: unknown } | null | undefined)?.productId, ...products.map((p) => p?.id)], facts: [...products.map((p) => p?.priceFacts), r.priceFacts] };
+  });
+  // O que esta pessoa já ouviu ou recebeu vale sem nova consulta. Havendo consulta no turno, só o dos produtos consultados.
+  const ids = new Set(found.flatMap((f) => f.ids));
+  const told = Object.entries(s.presented ?? {}).filter(([id]) => !found.length || ids.has(id)).flatMap(([, l]) => l).flatMap((c) => (typeof c === "string" ? [] : [canon(c.finalPrice), canon(c.listPrice), `${c.discountPercent}%`])).join(" ");
+  const source = `${priceSourceText(s.used)}\n${s.notices}\n${told}`;
+  const prices = amountsOf(`${canonicalAmounts(source, s.money)} ${numericPrices(source)}`);
+  // Número solto só é valor se tiver a ordem de grandeza de um preço (anos, quantidades e idades não são).
+  const client = amountsOf(canonicalAmounts(s.clientText, s.money)).concat(bareNumbers(s.clientText).filter((c) => prices.some((p) => c >= p / 4 && c <= p * 4)));
+  const percents = [...s.notices.matchAll(/(\d+(?:[.,]\d+)?)\s?%/g)].map((m) => Number(m[1].replace(",", "."))).filter((p) => p > 0 && p < 100);
+  const facts = found.flatMap((f) => f.facts).flatMap((f) => (typeof f?.listPrice === "number" && typeof f.finalPrice === "number" ? [{ list: f.listPrice, current: f.finalPrice }] : []));
+  // Só condição menos favorável que a vigente: nunca serve de oferta melhor. Com preços cheios diferentes no turno não se sabe de qual produto é a conta: não vale.
+  const oneList = new Set(facts.map((f) => f.list)).size === 1;
+  const fromNotice = (v: number) => oneList && facts.every((f) => v > f.current + 0.009) && percents.some((p) => matches(v, facts[0].list * (1 - p / 100)));
+  const out = { invented: [] as string[], quoted: [] as string[], differences: [] as string[], byNotice: [] as string[] };
+  for (const figure of unsourcedFigures(reply, source, s.money)) {
+    const v = amountsOf(figure)[0];
+    if (v === undefined) out.invented.push(figure);
+    else if (fromNotice(v)) out.byNotice.push(figure);
+    else if (client.some((c) => Math.abs(c - v) < 0.005)) out.quoted.push(figure);
+    else if (v > 0 && client.some((c) => prices.some((p) => v < Math.min(p, c) && matches(v, Math.abs(p - c))))) out.differences.push(figure);
+    else out.invented.push(figure);
+  }
+  return out;
 }
 
 /** A regra citada pelo modelo existe mesmo na configuração? Quatro palavras seguidas bastam. */
@@ -589,7 +632,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const systemFor = (withTools: boolean) => [
     ...engineInstructions(objectiveOf(a.config), { tools: withTools }),
     "Responda no idioma em que a pessoa escreve, do jeito de uma conversa: curto, uma pergunta por vez.",
-    "Valores, prazos e condições: só os que vieram de uma consulta deste turno ou de um aviso em vigor (regras do negócio dizem como agir, não valem como preço). Nunca crie desconto nem aceite valor proposto pelo cliente. Número que só a pessoa disse (proposta dela, preço de outra empresa) não se escreve na mensagem: refira-se a ele sem o número. Pedido de condição melhor ou valor proposto pela pessoa: veja o priceFacts do produto; com hasMore verdadeiro existe alternativa autorizada e ela sai por request_next_price_option (se o valor proposto couber nela, é ela que atende e a conversa segue para o fechamento); request_better_terms é para o que fica além do autorizado, e pode vir junto com a alternativa que ainda não foi apresentada. Item que a consulta devolve sem valor confirmado: não informe valor. Para citar valor ou percentual, consulte de novo neste turno: só vale o que a consulta devolveu agora. Se pedirem um valor não autorizado, reconheça a intenção, diga o limite, procure nas consultas o item real que cabe e, se nenhum couber, diga o menor valor que existe (offers_by_price). Se a pessoa quer um item específico e recusou trocar, não ofereça outro item: diga o que existe para o item dela e o que foi feito.",
+    "Valores, prazos e condições: só os que vieram de uma consulta deste turno ou de um aviso em vigor (regras do negócio dizem como agir, não valem como preço). Nunca crie desconto nem aceite valor proposto pelo cliente. Número que só a pessoa disse (proposta dela, preço de outra empresa) só se escreve como referência ao que ela disse, nunca como preço, desconto ou condição sua. Contas em dinheiro permitidas, só estas: a diferença entre um preço com fonte e um valor que ela citou, e o preço cheio da consulta menos o percentual de um aviso em vigor, só para dizer a condição que o aviso descreve quando ela fica acima do preço vigente. Pedido de condição melhor ou valor proposto pela pessoa: veja o priceFacts do produto; com hasMore verdadeiro existe alternativa autorizada e ela sai por request_next_price_option (se o valor proposto couber nela, é ela que atende e a conversa segue para o fechamento); request_better_terms é para o que fica além do autorizado, e pode vir junto com a alternativa que ainda não foi apresentada. Item que a consulta devolve sem valor confirmado: não informe valor. Para citar valor ou percentual, consulte de novo neste turno: só vale o que a consulta devolveu agora. Se pedirem um valor não autorizado, reconheça a intenção, diga o limite, procure nas consultas o item real que cabe e, se nenhum couber, diga o menor valor que existe (offers_by_price). Se a pessoa quer um item específico e recusou trocar, não ofereça outro item: diga o que existe para o item dela e o que foi feito.",
     "Cada produto da consulta traz priceFacts: finalPrice é a condição vigente e source diz de onde veio; alreadyPresented são condições já apresentadas a esta pessoa, que continuam valendo; hasMore diz que existe alternativa autorizada (sem dizer qual); needsTeam diz que não resta alternativa. A próxima alternativa só sai por request_next_price_option.",
     "Não pergunte de novo o que a pessoa já respondeu nem volte a oferecer, como se coubesse, o que ela já disse que não cabe: siga para a próxima alternativa autorizada ou para a equipe. Nunca encerre quem demonstrou intenção de fechar. Não prometa atendimento humano imediato. Só diga que fez, anotou, avisou ou reservou algo quando a ferramenta devolveu ok neste turno ou quando está nos avisos já gravados. Só diga que alguém vai confirmar ou retornar se a equipe foi avisada disso com call_team.",
     "Quando a pessoa volta depois de um tempo, retome do ponto em que vocês pararam.",
@@ -646,31 +689,62 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   if (!reply) reply = await redo("", "Responda agora ao cliente.");
 
   const clientText = messages.filter((m) => m.role === "user").map((m) => String(m.content)).join("\n");
-  const invented = (t: string, _client: string[]) => unsourcedFigures(t, `${priceSourceText(used)}\n${notices}`, money);
-  const quoted: string[] = []; void clientText; void bareNumbers;
-  const without = (t: string, client: string[]) => sentences(t).filter((x) => !invented(x, client).length).join(" ").trim();
-  /** Valor que só o cliente disse: citar pode, aceitar não. Só passa com um "não" claro; na dúvida, o valor sai. */
-  const onlyQuotes = async (t: string, figures: string[]) => {
-    const r = await generateWithTools({ model: a.model ?? a.config.model, apiKey: chatKey, tools: {}, maxSteps: 1, maxOutputTokens: 200, system: "Você confere uma mensagem de atendimento. Responda só SIM ou NAO.", messages: [{ role: "user", content: `O cliente propôs ou citou ${figures.join(", ")}. A mensagem abaixo aceita, confirma ou oferece esse valor como preço, desconto ou condição?\n\n${t}` }] }).catch(() => null);
+  const figures = (t: string) => judgeFigures(t, { used, notices, presented: conv.state.presented, money, clientText: `${clientText}\n${userMsg}` });
+  const invented = (t: string) => figures(t).invented;
+  const unchecked = (t: string) => { const f = figures(t); return [...f.quoted, ...f.differences, ...f.byNotice]; };
+  const suspect = (t: string) => [...invented(t), ...unchecked(t)];
+  const without = (t: string, bad: (x: string) => string[]) => sentences(t).filter((x) => !bad(x).length).join(" ").trim();
+  const amounts = (x: string) => [...canonicalAmounts(x, money).matchAll(/R\$ (\d+,\d{2})/g)].map((m) => m[1]);
+  /** Pergunta de SIM ou NAO sobre a mensagem. Só a resposta esperada, exata, libera; erro ou outra resposta não. */
+  const confirms = async (question: string, expected: "sim" | "nao") => {
+    const r = await generateWithTools({ model: a.model ?? a.config.model, apiKey: chatKey, tools: {}, maxSteps: 1, maxOutputTokens: 200, system: "Você confere uma mensagem de atendimento. Responda só SIM ou NAO.", messages: [{ role: "user", content: question }] }).catch(() => null);
     if (r) { tokensIn += r.inputTokens; tokensOut += r.outputTokens; }
-    return normalizeForMatch(r?.text) === "nao";
+    return normalizeForMatch(r?.text) === expected;
   };
-  const checked = async (text: string) => {
+  /** Valor que só o cliente disse, ou conta sobre ele: citar pode, aceitar não. Devolve os recusados. */
+  const refusedQuotes = async (t: string): Promise<string[]> => {
+    const { quoted, differences } = figures(t), all = [...quoted, ...differences];
+    if (!all.length) return [];
+    const origin = [quoted.length ? `O cliente propôs ou citou ${quoted.join(", ")}.` : "", differences.length ? `${differences.join(", ")}: diferença calculada entre um preço nosso e um valor que o cliente citou (o cliente não disse este número).` : ""].filter(Boolean).join(" ");
+    return (await confirms(`${origin} A mensagem abaixo aceita, confirma ou oferece algum desses valores como preço, desconto ou condição?\n\n${t}`, "nao")) ? [] : all;
+  };
+  /** Conta sobre o percentual de um aviso: vale só dita como o aviso diz. Devolve os recusados. */
+  const refusedByNotice = async (t: string): Promise<string[]> => {
+    const { byNotice } = figures(t);
+    if (!byNotice.length) return [];
+    return (await confirms(`Aviso em vigor:\n${notices}\n\nA mensagem abaixo apresenta ${byNotice.join(", ")} de acordo com esse aviso, na situação que ele descreve, e não como condição nova?\n\n${t}`, "sim")) ? [] : byNotice;
+  };
+  /** Nova redação feita pela conferência de valores: também não pode afirmar o que os registros não mostram. "" = não serve. */
+  const rewritten = async (draft: string, why: string): Promise<string> => {
+    const r = await redo(draft, why);
+    if (!r) return "";
+    const flagged = await unproven(r);
+    return flagged && !flagged.length ? r : "";
+  };
+  const verified = async (text: string) => {
     let t = text;
-    const bad = invented(t, quoted);
+    const bad = invented(t);
     if (bad.length) {
-      const amounts = (x: string) => [...canonicalAmounts(x, money).matchAll(/R\$ (\d+,\d{2})/g)].map((m) => m[1]);
-      const cut = without(t, quoted), fair = amounts(cut);
-      t = await redo(t, `A mensagem cita ${bad.join(", ")}, que não veio das regras nem de consulta. Tire só isso e mantenha o resto, inclusive o que foi registrado e a condição oferecida.`) || t;
+      const cut = without(t, invented), pendingCheck = unchecked(cut), fair = amounts(cut).filter((f) => !pendingCheck.includes(`R$ ${f}`));
+      t = await rewritten(t, `A mensagem cita ${bad.join(", ")}, que não veio das regras nem de consulta. Tire só isso e mantenha o resto, inclusive o que foi registrado e a condição oferecida.`) || t;
       // A reescrita perdeu valor autorizado que já estava na resposta: vale a original sem a frase barrada.
       if (fair.some((f) => !amounts(t).includes(f))) t = cut;
     }
     // Insistiu: sai a frase com o valor sem fonte, fica o resto.
-    if (invented(t, quoted).length) t = without(t, quoted);
-    const said = invented(t, []);
-    if (!said.length || await onlyQuotes(t, said)) return t;
-    const again = await redo(t, `${said.join(", ")} só foi dito pelo cliente e não está autorizado. Refaça sem aceitar nem oferecer esse valor.`);
-    return invented(again, []).length ? without(again, []) : again;
+    if (invented(t).length) t = without(t, invented);
+    const refused = [...(await refusedQuotes(t)), ...(await refusedByNotice(t))];
+    if (!refused.length) return t;
+    const cut = without(t, (x) => suspect(x).filter((f) => invented(x).includes(f) || refused.includes(f))), fair = amounts(cut);
+    let again = await rewritten(t, `${refused.join(", ")} não está autorizado como preço, desconto ou condição. Refaça sem aceitar nem oferecer esse valor.`);
+    if (suspect(again).length) again = without(again, suspect);
+    // Reescrita vazia ou reprovada: vale o que sobra do texto já conferido, sem as frases recusadas.
+    return !again || fair.some((f) => !amounts(again).includes(f)) ? cut : again;
+  };
+  /** A conferência esvaziou a resposta: uma nova redação sem valores antes da mensagem reserva. */
+  const checked = async (text: string) => {
+    const out = await verified(text);
+    if (out || !text) return out;
+    return without(await rewritten(text, "Refaça a mesma resposta sem nenhum valor em dinheiro nem percentual."), suspect);
   };
   /** O que a mensagem diz que foi feito, ou que alguém fará, sem registro que confirme. */
   const unproven = async (t: string): Promise<string[] | null> => {

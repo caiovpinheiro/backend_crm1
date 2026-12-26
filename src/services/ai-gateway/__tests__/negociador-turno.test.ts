@@ -16,7 +16,7 @@ const h = vi.hoisted(() => {
     state: null as null | { collectedVariables: Record<string, unknown>; owner?: string },
     script: [] as Array<(c: { tools: any; kind: string; messages: any[] }) => Promise<any>>, seen: [] as Array<{ kind: string; toolNames: string[]; lastUser: string; system: string }>,
     individual: new Map<string, any>(), checkpoints: [] as any[], stopTagged: false, scheduling: false,
-    products: [] as any[], stateFail: { skip: 0, n: 0 }, lost: false, cardMsgs: 1, realMerge: false, waitingTurn: null as string | null, rewriteSend: false,
+    products: [] as any[], stateFail: { skip: 0, n: 0 }, lost: false, cardMsgs: 1, realMerge: false, waitingTurn: null as string | null, rewriteSend: false, quoteVerdict: "NAO", noticeVerdict: "SIM", claimVerdict: "OK", asks: [] as string[],
   };
   class Uniq extends Error { code = "P2002"; }
   const idk = (o: string, k: string) => `${o}|${k}`;
@@ -136,8 +136,8 @@ vi.mock("@/services/ai/provider", () => ({
     if (w.dead) throw new Crash("morto");
     ((w as any).modelKeys ??= []).push(args.apiKey);
     const sys = String(args.system);
-    if (sys.startsWith("Você confere uma mensagem de atendimento antes do envio")) { w.trips.check++; return { text: "OK", inputTokens: 1, outputTokens: 1, toolCalls: [] }; }
-    if (sys.startsWith("Você confere uma mensagem de atendimento.")) return { text: "NAO", inputTokens: 1, outputTokens: 1, toolCalls: [] };
+    if (sys.startsWith("Você confere uma mensagem de atendimento antes do envio")) { w.trips.check++; return { text: w.claimVerdict, inputTokens: 1, outputTokens: 1, toolCalls: [] }; }
+    if (sys.startsWith("Você confere uma mensagem de atendimento.")) { const q = String(args.messages[0].content); w.asks.push(q); return { text: q.startsWith("Aviso em vigor") ? w.noticeVerdict : w.quoteVerdict, inputTokens: 1, outputTokens: 1, toolCalls: [] }; }
     const kind = args.toolChoice === "none" ? "redo" : args.toolChoice === "required" ? "replyOnly" : "main";
     w.trips[kind as "main"]++;
     w.seen.push({ kind, toolNames: Object.keys(args.tools ?? {}), lastUser: String(args.messages.at(-1)?.content ?? ""), system: sys });
@@ -184,7 +184,7 @@ const inbound = (text: string, over: Record<string, unknown> = {}) => {
     agent: { userId: "agente-1", configId: "cfg-1" }, config: CFG(), context: {}, actionCtx: { autonomyMode: "AUTONOMOUS", dealId: "d1" }, stopTag: "parar", ownsTurn: async () => !w.lost, ...over } as never;
 };
 const reset = () => {
-  Object.assign(w, { stateFail: { skip: 0, n: 0 }, lost: false, cardMsgs: 1, realMerge: false, waitingTurn: null, rewriteSend: false, clock: 1_000_000, seq: 0, history: [], sent: [], notes: [], tasks: [], actions: [], logs: [], trips: { main: 0, redo: 0, replyOnly: 0, check: 0 }, dead: false, crashAt: "", state: { collectedVariables: {} }, script: [], seen: [], individual: new Map(), checkpoints: [], stopTagged: false, scheduling: false, products: [ROW("a", "Item a"), ROW("z", "Item z", [{ channel: "Zeta", price: 1000, discountPercent: 5 }, { channel: "Eta", price: 1000, discountPercent: 8 }])] });
+  Object.assign(w, { stateFail: { skip: 0, n: 0 }, lost: false, cardMsgs: 1, realMerge: false, waitingTurn: null, rewriteSend: false, quoteVerdict: "NAO", noticeVerdict: "SIM", claimVerdict: "OK", asks: [], clock: 1_000_000, seq: 0, history: [], sent: [], notes: [], tasks: [], actions: [], logs: [], trips: { main: 0, redo: 0, replyOnly: 0, check: 0 }, dead: false, crashAt: "", state: { collectedVariables: {} }, script: [], seen: [], individual: new Map(), checkpoints: [], stopTagged: false, scheduling: false, products: [ROW("a", "Item a"), ROW("z", "Item z", [{ channel: "Zeta", price: 1000, discountPercent: 5 }, { channel: "Eta", price: 1000, discountPercent: 8 }])] });
   w.ledger.clear(); turnSeq = 0;
 };
 /** `presented` do estado, reduzido ao nome da opção de cada compromisso (o valor está em `gwv`). */
@@ -371,8 +371,8 @@ describe("negociação progressiva no turno (oferta inicial → alternativas, um
   it("reescrita por valor sem fonte: consulta longa não esconde a alternativa liberada nem o pedido registrado neste turno", async () => {
     w.products[0].description = "x".repeat(9000);
     let asked = "", asSaid = true;
-    script({ calls: [["search_products", { query: "Item a" }], ["request_next_price_option", { productId: "a" }], ["request_better_terms", { request: "fecho por R$ 700,00" }]], estrategia: "registrar_pedido", mensagem: "R$ 700,00 eu não consigo. Registrei seu pedido; consigo R$ 900,00." });
-    w.script.push(async ({ messages }) => { asked = String(messages.at(-1).content); asSaid = messages.some((m: any) => m.role === "assistant" && String(m.content).includes("700,00")); return { text: "Esse valor eu não consigo. Registrei seu pedido; consigo R$ 900,00.", toolCalls: [], inputTokens: 1, outputTokens: 1 }; });
+    script({ calls: [["search_products", { query: "Item a" }], ["request_next_price_option", { productId: "a" }], ["request_better_terms", { request: "fecho por R$ 700,00" }]], estrategia: "registrar_pedido", mensagem: "R$ 750,00 eu não consigo. Registrei seu pedido; consigo R$ 900,00." });
+    w.script.push(async ({ messages }) => { asked = String(messages.at(-1).content); asSaid = messages.some((m: any) => m.role === "assistant" && String(m.content).includes("750,00")); return { text: "Esse valor eu não consigo. Registrei seu pedido; consigo R$ 900,00.", toolCalls: [], inputTokens: 1, outputTokens: 1 }; });
     await runGatewayTurn(inbound("se fizer por R$ 700,00 eu fecho"));
     // O rascunho barrado nunca aparece como fala do atendimento: o cliente não o leu.
     expect(asSaid).toBe(false);
@@ -383,11 +383,113 @@ describe("negociação progressiva no turno (oferta inicial → alternativas, um
     expect(w.sent.at(-1)).toBe("Esse valor eu não consigo. Registrei seu pedido; consigo R$ 900,00.");
   });
 
-  it("reescrita que perde o valor autorizado: vale a resposta original sem a frase barrada, e o valor do cliente não sai", async () => {
-    script({ calls: [["search_products", { query: "Item a" }], ["request_next_price_option", { productId: "a" }]], estrategia: "apresentar_alternativa", mensagem: "R$ 700,00 eu não consigo. Consigo R$ 900,00. Quer seguir?" }, { text: "Preciso confirmar a condição. Posso verificar?" });
+  it("reescrita que perde o valor autorizado: vale a resposta original sem a frase barrada", async () => {
+    script({ calls: [["search_products", { query: "Item a" }], ["request_next_price_option", { productId: "a" }]], estrategia: "apresentar_alternativa", mensagem: "R$ 750,00 eu não consigo. Consigo R$ 900,00. Quer seguir?" }, { text: "Preciso confirmar a condição. Posso verificar?" });
     await runGatewayTurn(inbound("se fizer por R$ 700,00 eu fecho"));
     expect(w.sent.at(-1)).toBe("Consigo R$ 900,00. Quer seguir?");
     expect(w.seen.find((x) => x.kind === "main")!.system).toContain("Número que só a pessoa disse");
+  });
+
+  const QUOTE = { calls: [["search_products", { query: "Item a" }], ["request_next_price_option", { productId: "a" }]] as Array<[string, any]>, estrategia: "apresentar_alternativa" };
+
+  it("valor que a pessoa citou pode ser escrito como citação, depois da conferência que diz que não é aceite", async () => {
+    script({ ...QUOTE, mensagem: "Você falou em R$ 700,00; a diferença para cá é de R$ 200,00. Consigo R$ 900,00." });
+    await runGatewayTurn(inbound("vi por 700 em outro lugar"));
+    expect(w.sent).toEqual(["Você falou em R$ 700,00; a diferença para cá é de R$ 200,00. Consigo R$ 900,00."]);
+    expect(w.trips.redo).toBe(0);
+  });
+
+  it("valor que a pessoa citou oferecido como condição nossa não sai", async () => {
+    w.quoteVerdict = "SIM";
+    script({ ...QUOTE, mensagem: "Faço por R$ 700,00 pra você. Consigo R$ 900,00." }, { text: "Faço por R$ 700,00 pra você. Consigo R$ 900,00." });
+    await runGatewayTurn(inbound("vi por 700 em outro lugar"));
+    expect(w.sent).toEqual(["Consigo R$ 900,00."]);
+  });
+
+  it("valor do cliente aceito segundo o conferente: o valor autorizado fica, mesmo com a reescrita sem ele ou vazia", async () => {
+    w.quoteVerdict = "SIM";
+    script({ ...QUOTE, mensagem: "R$ 700,00 eu não consigo. Consigo R$ 900,00. Quer seguir?" }, { text: "Preciso confirmar a condição. Posso verificar?" });
+    await runGatewayTurn(inbound("se fizer por R$ 700,00 eu fecho"));
+    expect(w.sent.at(-1)).toBe("Consigo R$ 900,00. Quer seguir?");
+    reset();
+    w.quoteVerdict = "SIM";
+    script({ ...QUOTE, mensagem: "Faço por R$ 700,00. Consigo R$ 900,00. Quer seguir?" }, { text: "" });
+    const out = await runGatewayTurn(inbound("se fizer por R$ 700,00 eu fecho"));
+    expect(w.sent).toEqual(["Consigo R$ 900,00. Quer seguir?"]);
+    expect(out.handoff).toBe(false);
+  });
+
+  it("valor do cliente recusado e reescrita vazia ou reprovada: sai o resto do texto, sem reserva nem equipe", async () => {
+    for (const rewrite of ["", "Já avisei a equipe."]) {
+      reset();
+      w.quoteVerdict = "SIM";
+      w.claimVerdict = "Já avisei a equipe.";
+      script({ mensagem: "Faço por R$ 700,00. Posso ajudar em algo mais?" }, { text: rewrite });
+      const out = await runGatewayTurn(inbound("se fizer por R$ 700,00 eu fecho"));
+      expect(w.sent).toEqual(["Posso ajudar em algo mais?"]);
+      expect(out.handoff).toBe(false);
+    }
+  });
+
+  it("diferença calculada é apresentada ao conferente como conta, não como fala do cliente", async () => {
+    script({ ...QUOTE, mensagem: "A diferença é de R$ 200,00. Consigo R$ 900,00." });
+    await runGatewayTurn(inbound("vi por 700 em outro lugar"));
+    const ask = w.asks.find((q) => q.includes("R$ 200,00"))!;
+    expect(ask).toContain("diferença calculada");
+    expect(ask).not.toContain("propôs ou citou");
+  });
+
+  it("conta sobre percentual de aviso: só sai se o conferente disser SIM; abaixo do preço vigente nem chega a ele", async () => {
+    const config = { ...CFG(), notices: [{ id: "n", title: "Segundo período", message: "10% sobre o preço cheio. Ex-clientes: 20%.", startsAt: "2000-01-01T00:00:00Z", endsAt: "2999-01-01T00:00:00Z" }] };
+    w.individual = new Map([["a", { unitPrice: 1000, discount: 15, source: "adjusted" }]]);
+    const msg = { calls: [["search_products", { query: "Item a" }]] as Array<[string, any]>, mensagem: "Depois fica R$ 900,00. Posso ajudar?" };
+    script(msg);
+    await runGatewayTurn(inbound("e depois?", { config }));
+    expect(w.sent.at(-1)).toBe("Depois fica R$ 900,00. Posso ajudar?");
+    expect(w.asks.at(-1)).toContain("Ex-clientes");
+    w.noticeVerdict = "talvez";
+    script({ ...msg, mensagem: "Faço por R$ 900,00 agora. Posso ajudar?" }, { text: "Posso ajudar?" });
+    await runGatewayTurn(inbound("fecha?", { config }));
+    expect(w.sent.at(-1)).toBe("Posso ajudar?");
+    const asked = w.asks.length;
+    script({ ...msg, mensagem: "Fica R$ 800,00. Quer ver?" }, { text: "Quer ver as condições?" });
+    await runGatewayTurn(inbound("e agora?", { config }));
+    expect(w.sent.at(-1)).toBe("Quer ver as condições?");
+    expect(w.asks).toHaveLength(asked);
+  });
+
+  it("redação sem valores com promessa sem registro, ou sem conferência: vale a mensagem reserva", async () => {
+    for (const verdict of ["Já avisei a equipe e ela vai aprovar seu desconto.", ""]) {
+      reset();
+      w.claimVerdict = verdict;
+      script({ mensagem: "Fica R$ 555,00." }, { text: "Fica R$ 555,00." }, { text: "Já avisei a equipe e ela vai aprovar seu desconto." });
+      await runGatewayTurn(inbound("quanto fica?"));
+      expect(w.sent).toEqual(["Recebi sua mensagem e a equipe vai ver."]);
+    }
+  });
+
+  it("primeira reescrita com promessa sem registro é descartada: fica a original sem a frase barrada", async () => {
+    w.claimVerdict = "Já avisei a equipe.";
+    script({ mensagem: "Fica R$ 555,00. Posso ajudar?" }, { text: "Já avisei a equipe." });
+    await runGatewayTurn(inbound("quanto fica?"));
+    expect(w.sent).toEqual(["Posso ajudar?"]);
+  });
+
+  it("resposta que o verificador esvazia ganha uma redação sem valores, sem mensagem reserva nem equipe", async () => {
+    script({ mensagem: "Fica R$ 555,00." }, { text: "Fica R$ 555,00." }, { text: "Posso te mostrar as condições deste item?" });
+    const out = await runGatewayTurn(inbound("quanto fica?"));
+    expect(w.sent).toEqual(["Posso te mostrar as condições deste item?"]);
+    expect(out.handoff).toBe(false);
+    expect(w.notes).toEqual([]);
+  });
+
+  it("preço já apresentado segue como fonte sem nova consulta", async () => {
+    script({ ...QUOTE, mensagem: "Consigo R$ 900,00." });
+    await runGatewayTurn(inbound("tá caro"));
+    script({ mensagem: "Continua R$ 900,00 para você." });
+    await runGatewayTurn(inbound("qual era mesmo?"));
+    expect(w.sent.at(-1)).toBe("Continua R$ 900,00 para você.");
+    expect(w.trips.redo).toBe(0);
   });
 });
 

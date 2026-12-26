@@ -1,0 +1,67 @@
+/** Verificador de valores: citação da pessoa, contas conferidas e preço já apresentado. Sem modelo. Valores sintéticos. */
+import { describe, expect, it } from "vitest";
+import { judgeFigures } from "../turn";
+
+const money = { currency: "BRL", locale: "pt-BR" } as never;
+const used = [{ toolName: "search_products", result: { products: [{ id: "a", priceFacts: { finalPrice: 164.84, listPrice: 193.93, discountPercent: 15 } }] } }];
+const notices = "- Segundo período: 10% sobre o preço cheio.";
+const presented = { a: [{ option: "Gama", finalPrice: 164.84, listPrice: 193.93, discountPercent: 15, at: "2026-01-01T00:00:00.000Z" }] };
+const judge = (reply: string, o: Partial<Parameters<typeof judgeFigures>[1]> = {}) => judgeFigures(reply, { used, notices, clientText: "vi por 159", money, ...o });
+const none = { invented: [], quoted: [], differences: [], byNotice: [] };
+const OK = none;
+
+describe("judgeFigures", () => {
+  it("valor que a pessoa escreveu não é inventado: vai para a conferência de citação (com ou sem símbolo na fala dela)", () => {
+    expect(judge("Você viu por R$ 159")).toEqual({ ...none, quoted: ["R$ 159,00"] });
+    expect(judge("Você viu por R$ 159", { clientText: "vi por R$ 159,00." })).toEqual({ ...none, quoted: ["R$ 159,00"] });
+    expect(judge("Faço por R$ 159 pra você")).toEqual({ ...none, quoted: ["R$ 159,00"] });
+    // Com marcador de moeda conta sempre, mesmo longe de qualquer preço.
+    expect(judge("Você citou R$ 10", { clientText: "tenho só R$ 10" }).quoted).toEqual(["R$ 10,00"]);
+  });
+  it("diferença entre preço com fonte e valor da pessoa, exata ou no inteiro arredondado: conta para conferência", () => {
+    expect(judge("A diferença é de R$ 5,84 por mês")).toEqual({ ...none, differences: ["R$ 5,84"] });
+    expect(judge("São menos de R$ 6 de diferença")).toEqual({ ...none, differences: ["R$ 6,00"] });
+    expect(judge("A diferença é de R$ 5,84", { used: [], notices: "", presented })).toEqual({ ...none, differences: ["R$ 5,84"] });
+    expect(judge("A diferença é de R$ 5,83").invented).toEqual(["R$ 5,83"]);
+    expect(judge("A diferença é de R$ 5,84", { clientText: "quero saber" }).invented).toEqual(["R$ 5,84"]);
+  });
+  it("preço cheio menos percentual de aviso: só acima do preço vigente, e para conferência", () => {
+    expect(judge("Do segundo período em diante fica R$ 174,54")).toEqual({ ...none, byNotice: ["R$ 174,54"] });
+    expect(judge("Do segundo período em diante fica R$ 174,54", { notices: "" }).invented).toEqual(["R$ 174,54"]);
+    expect(judge("Fica R$ 183,07", { notices: "- Reajuste de 5,6% na faixa." })).toEqual({ ...none, byNotice: ["R$ 183,07"] });
+    expect(judge("Fica R$ 155,14", { notices: "- Ex-alunos: 20%." }).invented).toEqual(["R$ 155,14"]);
+    expect(judge("Fica R$ 96,97", { notices: "- Restam 50% das vagas." }).invented).toEqual(["R$ 96,97"]);
+  });
+  it("conta de aviso não vale com preços cheios diferentes no turno, nem abaixo do vigente de algum deles", () => {
+    const two = (listPrice: number, finalPrice: number) => [{ toolName: "search_products", result: { products: [{ id: "a", priceFacts: { listPrice: 193.93, finalPrice: 164.84 } }, { id: "b", priceFacts: { listPrice, finalPrice } }] } }];
+    expect(judge("O A fica R$ 139,50", { used: two(155, 130) }).invented).toEqual(["R$ 139,50"]);
+    expect(judge("Fica R$ 174,54", { used: two(193.93, 180) }).invented).toEqual(["R$ 174,54"]);
+    expect(judge("Fica R$ 174,54", { used: two(193.93, 150) }).byNotice).toEqual(["R$ 174,54"]);
+  });
+  it("número solto que não é valor, percentual e diferença impossível não liberam nada", () => {
+    const blocked = (clientText: string, reply: string, figures: string[]) => expect(judge(reply, { clientText })).toEqual({ ...none, invented: figures });
+    blocked("tenho 10 anos de experiência", "Fica R$ 154,84", ["R$ 154,84"]);
+    blocked("tenho 2 filhos", "Fica R$ 162,84", ["R$ 162,84"]);
+    blocked("fiz 25 questões", "Fica R$ 139,84. Paga R$ 25.", ["R$ 139,84", "R$ 25,00"]);
+    blocked("formei em 2023", "São R$ 2.023", ["R$ 2023,00"]);
+    blocked("faz 20%?", "R$ 20 de desconto", ["R$ 20,00"]);
+    blocked("faz 50 %?", "R$ 50 de desconto", ["R$ 50,00"]);
+    blocked("vi por 165", "Matrícula R$ 0,00", ["R$ 0,00"]);
+  });
+  it("preço apresentado: só o dos produtos consultados no turno; sem consulta, todos", () => {
+    const two = { ...presented, b: [{ option: null, finalPrice: 321, listPrice: 321, discountPercent: 0, at: "2026-01-01T00:00:00.000Z" }] };
+    expect(judge("R$ 321", { presented: two }).invented).toEqual(["R$ 321,00"]);
+    expect(judge("R$ 321", { used: [], presented: two })).toEqual(OK);
+  });
+  it("percentual sobre preço já com desconto, valor sem request_next_price_option e valor que ninguém disse: barrados", () => {
+    expect(judge("Fica R$ 148,36").invented).toEqual(["R$ 148,36"]);
+    expect(judge("Consigo R$ 155,14").invented).toEqual(["R$ 155,14"]);
+    expect(judge("R$ 120").invented).toEqual(["R$ 120,00"]);
+    expect(judge("Tem 30% de desconto", { clientText: "faz 30%?" }).invented).toEqual(["30%"]);
+  });
+  it("preço já apresentado é fonte sem consulta no turno", () => {
+    expect(judge("R$ 164,84", { used: [], notices: "", presented })).toEqual(OK);
+    expect(judge("De R$ 193,93 com 15%: R$ 164,84", { used: [], notices: "", presented })).toEqual(OK);
+    expect(judge("R$ 164,84", { used: [], notices: "" }).invented).toEqual(["R$ 164,84"]);
+  });
+});
