@@ -431,12 +431,61 @@ describe("negociação progressiva no turno (oferta inicial → alternativas, um
     }
   });
 
+  // Rascunhos vistos na bancada (dados sintéticos): busca com vários preços cheios, alternativa liberada e valor de outro lugar citado.
+  const bench = () => {
+    const row = (id: string, name: string, list: number) => ({ ...ROW(id, name, [{ channel: "Delta", price: list, discountPercent: 15 }, { channel: "Gama", price: list, discountPercent: 20 }]), price: list });
+    w.products = [row("a", "Logística", 193.93), row("b", "Logística Reversa", 250), row("c", "Logística Portuária", 310)];
+    w.state = { collectedVariables: { gateway: { presented: { a: [{ option: "Delta", finalPrice: 164.84, listPrice: 193.93, discountPercent: 15, at: "2026-01-01T00:00:00.000Z" }] } } } };
+    return { ...CFG(), notices: [{ id: "n", title: "Condição", message: "15% no primeiro período, 10% do segundo em diante; reajuste entre 5,6% e 15%.", startsAt: "2000-01-01T00:00:00Z", endsAt: "2999-01-01T00:00:00Z" }] };
+  };
+  const SEARCH: [string, any] = ["search_products", { query: "Logística" }];
+  const NEXT: [string, any] = ["request_next_price_option", { productId: "a" }];
+
+  it("valor de aviso do produto já apresentado sai mesmo com a busca trazendo vários preços cheios", async () => {
+    const config = bench();
+    const draft = "A partir do segundo semestre, fica em R$ 174,54 por mês, com 10% de desconto sobre a mensalidade cheia. Quer seguir com a inscrição? 😊";
+    script({ calls: [SEARCH], mensagem: draft });
+    await runGatewayTurn(inbound("mas vai pra quanto?", { config }));
+    expect(w.sent).toEqual([draft]);
+    expect(w.asks).toHaveLength(1);
+    expect(w.asks[0]).toContain("Conta: R$ 174,54, calculado sobre o preço cheio R$ 193,93 de Logística.");
+  });
+
+  const DRAFT = "Você viu por R$ 159 na Uninove; a condição que te passei aqui ficava R$ 5,84 a mais por mês. Consigo te oferecer Logística por R$ 155,14 ao mês, R$ 3,86 a menos que o valor que você viu 😊 Quer seguir com a inscrição?";
+  const REDO = "Na Uninove você viu por R$ 159, né? Aqui consigo uma condição de R$ 155,14 por mês, R$ 3,86 a menos 😊\n\nQuer seguir com a inscrição?";
+
+  it("citação mais alternativa autorizada, conferente NAO: sai a mensagem inteira, com o contexto entregue ao conferente", async () => {
+    const config = bench();
+    script({ calls: [SEARCH, NEXT], mensagem: DRAFT });
+    await runGatewayTurn(inbound("vi na uninove por 159", { config }));
+    expect(w.sent).toEqual([DRAFT]);
+    expect(w.asks[0]).toContain("Preço nosso com fonte: R$ 155,14.");
+    expect(w.asks[0]).toContain("aceita, confirma ou oferece");
+    expect(w.asks[0]).toContain("Valor citado pela pessoa: R$ 159,00.");
+    expect(w.asks[0]).toContain("valor citado pela pessoa: R$ 5,84, R$ 3,86.");
+  });
+
+  it("conferente SIM: a alternativa liberada chega à pessoa e o valor citado não (redação dirigida ou o mínimo)", async () => {
+    for (const directed of ["Consigo Logística por R$ 155,14 ao mês. Quer seguir?", REDO, ""]) {
+      reset();
+      const config = bench();
+      w.quoteVerdict = "SIM";
+      script({ calls: [SEARCH, NEXT], mensagem: DRAFT }, { text: REDO }, { text: directed });
+      const out = await runGatewayTurn(inbound("vi na uninove por 159", { config }));
+      expect(w.sent).toHaveLength(1);
+      expect(w.sent[0]).toContain("155,14");
+      expect(w.sent[0]).not.toContain("159");
+      expect(out.handoff).toBe(false);
+    }
+    expect(w.sent[0].replace(/\u00a0/g, " ")).toBe("Logística: R$ 155,14\n\nQuer seguir com a inscrição?");
+  });
+
   it("diferença calculada é apresentada ao conferente como conta, não como fala do cliente", async () => {
     script({ ...QUOTE, mensagem: "A diferença é de R$ 200,00. Consigo R$ 900,00." });
     await runGatewayTurn(inbound("vi por 700 em outro lugar"));
     const ask = w.asks.find((q) => q.includes("R$ 200,00"))!;
-    expect(ask).toContain("diferença calculada");
-    expect(ask).not.toContain("propôs ou citou");
+    expect(ask).toContain("Diferença calculada");
+    expect(ask).not.toContain("Valor citado pela pessoa: R$ 200,00");
   });
 
   it("conta sobre percentual de aviso: só sai se o conferente disser SIM; abaixo do preço vigente nem chega a ele", async () => {

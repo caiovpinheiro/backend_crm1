@@ -6,7 +6,7 @@ const money = { currency: "BRL", locale: "pt-BR" } as never;
 const used = [{ toolName: "search_products", result: { products: [{ id: "a", priceFacts: { finalPrice: 164.84, listPrice: 193.93, discountPercent: 15 } }] } }];
 const notices = "- Segundo período: 10% sobre o preço cheio.";
 const presented = { a: [{ option: "Gama", finalPrice: 164.84, listPrice: 193.93, discountPercent: 15, at: "2026-01-01T00:00:00.000Z" }] };
-const judge = (reply: string, o: Partial<Parameters<typeof judgeFigures>[1]> = {}) => judgeFigures(reply, { used, notices, clientText: "vi por 159", money, ...o });
+const judge = (reply: string, o: Partial<Parameters<typeof judgeFigures>[1]> = {}) => { const { bases: _, ...lists } = judgeFigures(reply, { used, notices, clientText: "vi por 159", money, ...o }); return lists; };
 const none = { invented: [], quoted: [], differences: [], byNotice: [] };
 const OK = none;
 
@@ -37,6 +37,18 @@ describe("judgeFigures", () => {
     expect(judge("O A fica R$ 139,50", { used: two(155, 130) }).invented).toEqual(["R$ 139,50"]);
     expect(judge("Fica R$ 174,54", { used: two(193.93, 180) }).invented).toEqual(["R$ 174,54"]);
     expect(judge("Fica R$ 174,54", { used: two(193.93, 150) }).byNotice).toEqual(["R$ 174,54"]);
+  });
+  it("já apresentado: a conta vale por produto apresentado, entre o vigente e o cheio dele, mesmo com outros cheios na busca", () => {
+    const many = [{ toolName: "search_products", result: { products: [{ id: "a", priceFacts: { listPrice: 193.93, finalPrice: 164.84 } }, { id: "b", priceFacts: { listPrice: 250, finalPrice: 212.5 } }, { id: "c", priceFacts: { listPrice: 310, finalPrice: 263.5 } }] } }];
+    expect(judge("Depois fica R$ 174,54", { used: many, presented }).byNotice).toEqual(["R$ 174,54"]);
+    // Conta sobre o cheio de produto não apresentado não vale.
+    expect(judge("Depois fica R$ 225", { used: many, presented }).invented).toEqual(["R$ 225,00"]);
+    expect(judge("Depois fica R$ 174,54", { used: [], presented }).byNotice).toEqual(["R$ 174,54"]);
+  });
+  it("apresentado fora dos consultados: vale o cheio único do consultado; a conta leva produto e cheio", () => {
+    const other = [{ toolName: "search_products", result: { products: [{ id: "c", priceFacts: { listPrice: 310, finalPrice: 263.5 } }] } }];
+    expect(judge("C depois fica R$ 279", { used: other, presented }).byNotice).toEqual(["R$ 279,00"]);
+    expect(judgeFigures("C depois fica R$ 279", { used: other, notices, presented, clientText: "", money }).bases).toEqual([{ figure: "R$ 279,00", id: "c", list: 310 }]);
   });
   it("número solto que não é valor, percentual e diferença impossível não liberam nada", () => {
     const blocked = (clientText: string, reply: string, figures: string[]) => expect(judge(reply, { clientText })).toEqual({ ...none, invented: figures });

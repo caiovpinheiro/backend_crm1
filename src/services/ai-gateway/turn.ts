@@ -101,15 +101,16 @@ const matches = (v: number, exact: number) => Math.abs(v - exact) < 0.0099 || Ma
  * Separa o que a resposta traz sem fonte direta:
  *  - `invented`: sem origem, a frase sai;
  *  - `quoted` (a pessoa escreveu o valor) e `differences` (conta entre um preço com fonte e um valor dela): só passam se a mensagem não os aceita nem oferece;
- *  - `byNotice` (preço cheio menos percentual de aviso, ACIMA do preço vigente, com um só preço cheio consultado no turno): só passa se a mensagem o apresenta como o aviso diz.
+ *  - `byNotice` (preço cheio menos percentual de aviso, de um produto já apresentado, entre o preço vigente e o cheio dele; nenhum apresentado entre os consultados: um só preço cheio consultado): só passa se a mensagem o apresenta como o aviso diz.
  * Fora das listas: valor com fonte (consulta, aviso, já apresentado).
  */
-export function judgeFigures(reply: string, s: { used: Array<{ toolName: string; args?: unknown; result: unknown }>; notices: string; presented?: GatewayConvState["presented"]; clientText: string; money: OrgMoney }): { invented: string[]; quoted: string[]; differences: string[]; byNotice: string[] } {
+export function judgeFigures(reply: string, s: { used: Array<{ toolName: string; args?: unknown; result: unknown }>; notices: string; presented?: GatewayConvState["presented"]; clientText: string; money: OrgMoney }): { invented: string[]; quoted: string[]; differences: string[]; byNotice: string[]; bases: Array<{ figure: string; id: unknown; list: number }> } {
   type Facts = { listPrice?: unknown; finalPrice?: unknown } | null | undefined;
   const found = s.used.filter((u) => PRODUCT_TOOLS.has(u.toolName)).map((u) => {
     const r = (u.result ?? {}) as { products?: Array<{ id?: string; priceFacts?: Facts } | null>; priceFacts?: Facts };
     const products = Array.isArray(r.products) ? r.products : [];
-    return { ids: [(u.args as { productId?: unknown } | null | undefined)?.productId, ...products.map((p) => p?.id)], facts: [...products.map((p) => p?.priceFacts), r.priceFacts] };
+    const asked = (u.args as { productId?: unknown } | null | undefined)?.productId;
+    return { ids: [asked, ...products.map((p) => p?.id)], facts: [...products.map((p) => ({ id: p?.id as unknown, f: p?.priceFacts })), { id: asked, f: r.priceFacts }] };
   });
   // O que esta pessoa já ouviu ou recebeu vale sem nova consulta. Havendo consulta no turno, só o dos produtos consultados.
   const ids = new Set(found.flatMap((f) => f.ids));
@@ -119,15 +120,23 @@ export function judgeFigures(reply: string, s: { used: Array<{ toolName: string;
   // Número solto só é valor se tiver a ordem de grandeza de um preço (anos, quantidades e idades não são).
   const client = amountsOf(canonicalAmounts(s.clientText, s.money)).concat(bareNumbers(s.clientText).filter((c) => prices.some((p) => c >= p / 4 && c <= p * 4)));
   const percents = [...s.notices.matchAll(/(\d+(?:[.,]\d+)?)\s?%/g)].map((m) => Number(m[1].replace(",", "."))).filter((p) => p > 0 && p < 100);
-  const facts = found.flatMap((f) => f.facts).flatMap((f) => (typeof f?.listPrice === "number" && typeof f.finalPrice === "number" ? [{ list: f.listPrice, current: f.finalPrice }] : []));
-  // Só condição menos favorável que a vigente: nunca serve de oferta melhor. Com preços cheios diferentes no turno não se sabe de qual produto é a conta: não vale.
+  const facts = found.flatMap((f) => f.facts).flatMap(({ id, f }) => (typeof f?.listPrice === "number" && typeof f.finalPrice === "number" ? [{ id, list: f.listPrice, current: f.finalPrice }] : []));
+  // Só condição menos favorável que a vigente: nunca serve de oferta melhor.
+  const under = (v: number, b: { list: number; current: number }) => v > b.current + 0.009 && v < b.list && percents.some((p) => matches(v, b.list * (1 - p / 100)));
+  const shown = Object.entries(s.presented ?? {});
+  // Já houve apresentação: a conta é de cada produto apresentado (e consultado, quando há consulta), sobre o cheio dele.
+  const own = shown.filter(([id]) => !found.length || ids.has(id)).flatMap(([id, l]) => {
+    const base = facts.find((f) => f.id === id) ?? l.flatMap((c) => (typeof c === "string" ? [] : [{ id: id as unknown, list: c.listPrice, current: c.finalPrice }])).sort((x, y) => x.current - y.current)[0];
+    return base ? [base] : [];
+  });
+  // Nenhum apresentado entre os consultados: com preços cheios diferentes no turno não se sabe de qual produto é a conta, e ela não vale.
   const oneList = new Set(facts.map((f) => f.list)).size === 1;
-  const fromNotice = (v: number) => oneList && facts.every((f) => v > f.current + 0.009) && percents.some((p) => matches(v, facts[0].list * (1 - p / 100)));
-  const out = { invented: [] as string[], quoted: [] as string[], differences: [] as string[], byNotice: [] as string[] };
+  const basesOf = (v: number) => (own.length ? own.filter((b) => under(v, b)) : oneList && facts.every((f) => under(v, f)) ? facts : []);
+  const out = { invented: [] as string[], quoted: [] as string[], differences: [] as string[], byNotice: [] as string[], bases: [] as Array<{ figure: string; id: unknown; list: number }> };
   for (const figure of unsourcedFigures(reply, source, s.money)) {
     const v = amountsOf(figure)[0];
     if (v === undefined) out.invented.push(figure);
-    else if (fromNotice(v)) out.byNotice.push(figure);
+    else if (basesOf(v).length) { out.byNotice.push(figure); out.bases.push(...basesOf(v).map((b) => ({ figure, id: b.id, list: b.list }))); }
     else if (client.some((c) => Math.abs(c - v) < 0.005)) out.quoted.push(figure);
     else if (v > 0 && client.some((c) => prices.some((p) => v < Math.min(p, c) && matches(v, Math.abs(p - c))))) out.differences.push(figure);
     else out.invented.push(figure);
@@ -705,14 +714,20 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const refusedQuotes = async (t: string): Promise<string[]> => {
     const { quoted, differences } = figures(t), all = [...quoted, ...differences];
     if (!all.length) return [];
-    const origin = [quoted.length ? `O cliente propôs ou citou ${quoted.join(", ")}.` : "", differences.length ? `${differences.join(", ")}: diferença calculada entre um preço nosso e um valor que o cliente citou (o cliente não disse este número).` : ""].filter(Boolean).join(" ");
-    return (await confirms(`${origin} A mensagem abaixo aceita, confirma ou oferece algum desses valores como preço, desconto ou condição?\n\n${t}`, "nao")) ? [] : all;
+    const ours = amounts(t).map((f) => `R$ ${f}`).filter((f) => !suspect(t).includes(f));
+    const origin = [
+      ours.length ? `Preço nosso com fonte: ${[...new Set(ours)].join(", ")}.` : "",
+      quoted.length ? `Valor citado pela pessoa: ${quoted.join(", ")}.` : "",
+      differences.length ? `Diferença calculada entre um preço nosso e um valor citado pela pessoa: ${differences.join(", ")}.` : "",
+    ].filter(Boolean).join(" ");
+    return (await confirms(`${origin}\n\nA mensagem abaixo aceita, confirma ou oferece ${all.join(", ")} como preço, desconto ou condição nossa? Citar o valor que a pessoa viu, para comparar com o nosso preço, não é oferecê-lo.\n\n${t}`, "nao")) ? [] : all;
   };
   /** Conta sobre o percentual de um aviso: vale só dita como o aviso diz. Devolve os recusados. */
   const refusedByNotice = async (t: string): Promise<string[]> => {
-    const { byNotice } = figures(t);
+    const { byNotice, bases } = figures(t);
     if (!byNotice.length) return [];
-    return (await confirms(`Aviso em vigor:\n${notices}\n\nA mensagem abaixo apresenta ${byNotice.join(", ")} de acordo com esse aviso, na situação que ele descreve, e não como condição nova?\n\n${t}`, "sim")) ? [] : byNotice;
+    const sums = [...new Set(await Promise.all(bases.map(async (b) => `${b.figure}, calculado sobre o preço cheio ${canon(b.list)} de ${await nameOf(String(b.id))}.`)))];
+    return (await confirms(`Aviso em vigor:\n${notices}\n\nConta: ${sums.join(" ")}\n\nA mensagem abaixo apresenta ${byNotice.join(", ")} de acordo com esse aviso, na situação que ele descreve e para o item da conta, e não como condição nova?\n\n${t}`, "sim")) ? [] : byNotice;
   };
   /** Nova redação feita pela conferência de valores: também não pode afirmar o que os registros não mostram. "" = não serve. */
   const rewritten = async (draft: string, why: string): Promise<string> => {
@@ -740,10 +755,25 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     // Reescrita vazia ou reprovada: vale o que sobra do texto já conferido, sem as frases recusadas.
     return !again || fair.some((f) => !amounts(again).includes(f)) ? cut : again;
   };
-  /** A conferência esvaziou a resposta: uma nova redação sem valores antes da mensagem reserva. */
+  /** Alternativas liberadas neste turno: ditas no rascunho, não podem sumir na conferência (a alternativa já foi consumida). */
+  const granted = () => used.flatMap((u) => {
+    const price = u.toolName === "request_next_price_option" ? (u.result as { priceFacts?: { next?: { finalPrice?: unknown } } } | null)?.priceFacts?.next?.finalPrice : undefined;
+    return typeof price === "number" ? [{ productId: String((u.args as { productId?: unknown } | null)?.productId ?? ""), price }] : [];
+  });
   const checked = async (text: string) => {
     const out = await verified(text);
+    const said = amounts(text), owed = granted().filter((g) => said.includes(g.price.toFixed(2).replace(".", ",")));
+    const lacking = (t: string) => owed.filter((g) => !amounts(t).includes(g.price.toFixed(2).replace(".", ",")));
+    if (lacking(out).length) {
+      const keep = owed.map((g) => moneyFormat(money).format(g.price)).join(", "), drop = suspect(text);
+      const again = await rewritten(text, `Diga a condição autorizada ${keep}, que precisa chegar à pessoa. Não escreva ${drop.length ? drop.join(", ") : "nenhum outro valor"}.`);
+      if (again && !lacking(again).length && !suspect(again).length) return again;
+      // Ainda faltou: o mínimo, sem frase pronta (nome do item e valor), antes do que sobrou.
+      const lines = await Promise.all(lacking(out).map(async (g) => `${await nameOf(g.productId)}: ${moneyFormat(money).format(g.price)}`));
+      return [...lines, out].filter(Boolean).join("\n\n");
+    }
     if (out || !text) return out;
+    // A conferência esvaziou a resposta: uma nova redação sem valores antes da mensagem reserva.
     return without(await rewritten(text, "Refaça a mesma resposta sem nenhum valor em dinheiro nem percentual."), suspect);
   };
   /** O que a mensagem diz que foi feito, ou que alguém fará, sem registro que confirme. */
