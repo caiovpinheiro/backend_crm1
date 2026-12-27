@@ -605,7 +605,7 @@ async function isWithinMetaWindow(
 
 // ── Dispatch worker ──────────────────────────────────────
 
-async function handleDispatch(payload: CampaignDispatchPayload) {
+export async function handleDispatch(payload: CampaignDispatchPayload) {
   const { campaignId, cursor } = payload;
   log.info({ campaignId, cursor: cursor ?? null }, "[campaign-dispatch] Processing campaign");
 
@@ -625,6 +625,18 @@ async function handleDispatch(payload: CampaignDispatchPayload) {
       { campaignId, status: campaign.status },
       "[campaign-dispatch] Campaign status não processável, skipping",
     );
+    return;
+  }
+
+  // Sem segmento e sem filtros não há público escolhido (ex.: segmento apagado
+  // depois do agendamento). `buildContactWhere({})` devolveria todos os contatos
+  // com telefone. Filtro `{}` gravado é a escolha explícita de "todos" e passa.
+  if (!campaign.segment && campaign.filters === null) {
+    log.error({ campaignId }, "[campaign-dispatch] Campanha sem segmento e sem filtros — envio bloqueado");
+    await prisma.campaign.update({
+      where: { id: campaignId },
+      data: { status: "FAILED", completedAt: new Date() },
+    });
     return;
   }
 
