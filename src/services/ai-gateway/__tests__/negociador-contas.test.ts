@@ -1,5 +1,6 @@
 /** Verificador de valores: citação da pessoa, contas conferidas e preço já apresentado. Sem modelo. Valores sintéticos. */
 import { describe, expect, it } from "vitest";
+import { deriveRevealed } from "../commitments";
 import { judgeFigures } from "../turn";
 
 const money = { currency: "BRL", locale: "pt-BR" } as never;
@@ -92,5 +93,24 @@ describe("judgeFigures", () => {
     expect(judge("R$ 164,84", { used: [], notices: "", presented })).toEqual(OK);
     expect(judge("De R$ 193,93 com 15%: R$ 164,84", { used: [], notices: "", presented })).toEqual(OK);
     expect(judge("R$ 164,84", { used: [], notices: "" }).invented).toEqual(["R$ 164,84"]);
+  });
+});
+
+describe("deriveRevealed: condição do cartão com consulta repetida no turno", () => {
+  const search = (finalPrice: number, replay?: boolean) => ({ toolName: "search_products", args: { query: "a" }, result: { products: [{ id: "a", priceFacts: { finalPrice, listPrice: 1000, discountPercent: 0 } }] }, ...(replay ? { replay } : {}) });
+  const next = (finalPrice: number) => ({ toolName: "request_next_price_option", args: { productId: "a" }, result: { priceFacts: { next: { option: "Gama", finalPrice, listPrice: 1000, discountPercent: 15 } } } });
+  const offer = { toolName: "send_offer", args: { productId: "a" }, result: { ok: true } };
+  const card = (used: Parameters<typeof deriveRevealed>[0]) => deriveRevealed(used, "t").filter((r) => r.via === "card").map((r) => r.commitment.finalPrice);
+
+  it("repetição depois da alternativa não passa por consulta mais recente", () => {
+    expect(card([next(850), search(950, true), offer])).toEqual([850]);
+    expect(card([search(900), next(850), search(950, true), offer])).toEqual([850]);
+  });
+  it("repetição é o que vale quando o turno não tem mais nada do item", () => {
+    expect(card([search(950, true), offer])).toEqual([950]);
+    expect(card([search(950, true), next(850), offer])).toEqual([850]);
+  });
+  it("consulta nova com valor maior continua valendo (cadastro mudou no meio do turno)", () => {
+    expect(card([search(950), search(1000), offer])).toEqual([1000]);
   });
 });
