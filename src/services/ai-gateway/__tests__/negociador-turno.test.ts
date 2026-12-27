@@ -205,7 +205,7 @@ describe("contrato de decisão: formato", () => {
     expect(w.sent.join(" ")).not.toMatch(/comparando|dar_espaco|momento|o que pesa/);
     expect(lastLog().llmOutput.gateway).toMatchObject({ contrato: "ok", estrategia: "dar_espaco", leitura: { momento: "comparando", objecao: "preco", criterio: "o que pesa é o valor" } });
     expect(w.seen[0].toolNames).toContain("reply");
-    expect(w.seen[0].system).toContain("a serviço do objetivo do negócio: ajudar a pessoa a decidir");
+    expect(w.seen[0].system).toContain("Objetivo deste atendimento: ajudar a pessoa a decidir");
     expect(w.seen[0].system).not.toContain("proponha um próximo passo");
   });
   it("mesmo número de idas ao modelo que o formato antigo (texto simples): 1 principal; sem afirmação de ação, sem conferência", async () => {
@@ -1438,16 +1438,19 @@ describe("ordem do cartão e adiamento (conduta comercial)", () => {
     await runGatewayTurn(inbound("estou pesquisando"));
     expect(w.sent).toEqual(["Entendi. O que pesa mais para você?"]);
   });
-  it("adiamento: a instrução de retomar sai uma vez; depois de adiar uma vez a conversa grava e o prompt manda respeitar", async () => {
+  it("adiamento: o motor não dita conduta de venda, mantém os trilhos, grava a marca e depois só informa o fato", async () => {
     w.scheduling = true;
     script({ leitura: { saida: "adiamento", momento: "adiando" }, estrategia: "combinar_retorno", mensagem: "Sem pressa. O que ficou pendente para decidir?" });
     await runGatewayTurn(inbound("agora não, vou pensar"));
-    expect(w.seen[0].system).toContain("Adiamento (vou pensar");
-    expect(w.seen[0].system).not.toContain("já adiou a decisão antes");
+    const first = w.seen[0].system;
+    for (const conduta of ["Adiamento (vou pensar", "descubra o que pesa", "não convide em toda resposta", "diga que confirma"]) expect(first).not.toContain(conduta);
+    for (const trilho of ["Outra condição de preço", "Benefício ou característica: só com fonte", "Valor, desconto, gratuidade, condição ou prazo: só com consulta deste turno ou aviso em vigor", "diga que não tem essa informação e registre (answer_not_found)", "Retorno combinado (schedule_followup, se houver)"]) expect(first).toContain(trilho);
+    expect(first).not.toContain("já adiou a decisão antes");
     expect(readGatewayState(w.state?.collectedVariables).postponed).toBe(true);
     script({ leitura: { saida: "adiamento", momento: "adiando" }, estrategia: "encerrar", mensagem: "Combinado, fico à disposição." });
     await runGatewayTurn(inbound("vou pensar ainda"));
-    expect(w.seen.at(-1)!.system).toContain("já adiou a decisão antes");
+    expect(w.seen.at(-1)!.system).toContain("já adiou a decisão antes nesta conversa");
+    expect(w.seen.at(-1)!.system).not.toContain("despeça-se");
   });
   it("aceitou o retorno: usa o agendamento existente e não conflita com o pedido de parar (sem ferramenta de agenda quando parou)", async () => {
     w.scheduling = true; w.stopTagged = true;
