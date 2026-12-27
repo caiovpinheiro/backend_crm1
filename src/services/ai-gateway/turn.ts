@@ -33,6 +33,16 @@ import { checkpointBeforeSend } from "./merge";
 import { mayClaim } from "./claims-gate";
 import { argsHash, loadActionLedger, runOnce } from "./once";
 
+/**
+ * O guia do perfil foi escrito para o motor atual e pode pedir o que este motor não permite
+ * (prometer retorno sem registrar, oferecer várias condições de uma vez). Fica dito que, no conflito, valem as outras instruções.
+ */
+export const PROFILE_PRECEDENCE = "Onde este jeito de conversar pedir algo que as outras instruções não permitem (por exemplo, prometer um retorno sem registrar ou oferecer várias condições de uma vez), valem as outras instruções.";
+function profileBlock(config: Parameters<typeof profilePromptSection>[0]): string {
+  const guide = profilePromptSection(config);
+  return guide ? `${guide}\n${PROFILE_PRECEDENCE}` : "";
+}
+
 export type GatewayArgs = {
   orgId: string; conversationId: string; contactId: string; turnId?: string; channel: string; userMessage: string;
   agent: { userId: string; configId: string }; config: V2AgentConfig; context: V2CRMContext; actionCtx: V2ActionContext;
@@ -659,7 +669,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     isOptOut(a.userMessage, a.config.autoSend?.optOutTerms) ? "A última mensagem traz um termo que este negócio trata como pedido para parar de receber mensagens. Se for isso, chame stop_messages; se ela só recusou um item ou uma condição, siga o atendimento." : "",
     currentDateLine(agendaTimezone(a.config)), a.config.tone, emojiInstruction(a.config.emojis), rules,
     // Jeito de conversar do perfil do agente: como no motor atual, vem depois das regras globais. Sem perfil, "" (some no filtro).
-    profilePromptSection(a.config),
+    profileBlock(a.config),
     `Cadastro: ${JSON.stringify({ contato: a.context.citableContact ?? null, negocio: a.context.citableDeal ?? null, etapa: a.context.selectedDealRaw?.["stage"] ?? null })}`,
   ].filter(Boolean).join("\n\n");
   const system = systemFor(true);

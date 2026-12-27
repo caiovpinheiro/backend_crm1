@@ -156,7 +156,7 @@ vi.mock("@/services/ai/provider", () => ({
   },
 }));
 
-import { runGatewayTurn } from "../turn";
+import { PROFILE_PRECEDENCE, runGatewayTurn } from "../turn";
 import { runWithV2Trace, takeV2Facts } from "@/services/ai-v2/trace";
 import { profilePromptSection } from "@/services/ai-v2/conversation-profile";
 import { engineInstructions } from "../decision";
@@ -1597,7 +1597,7 @@ describe("guia do perfil de conversa no texto de sistema", () => {
   it("perfil personalizado: o bloco entra depois das regras e o resto fica igual", async () => {
     const base = await systemWith({});
     const system = await systemWith({ conversationProfile: "proprio", profileLabel: "Meu jeito", profileGuide: GUIDE });
-    const block = `# Jeito de conversar (Meu jeito)\n${GUIDE}`;
+    const block = `# Jeito de conversar (Meu jeito)\n${GUIDE}\n${PROFILE_PRECEDENCE}`;
     expect(system).toBe(base.replace("- Regra do negócio.", `- Regra do negócio.\n\n${block}`));
     expect(system.indexOf(block)).toBeGreaterThan(system.indexOf("- Regra do negócio."));
   });
@@ -1609,5 +1609,12 @@ describe("guia do perfil de conversa no texto de sistema", () => {
   });
   it("perfil embutido usa o mesmo bloco do motor atual", async () => {
     expect(await systemWith({ conversationProfile: "sales" })).toContain(profilePromptSection({ conversationProfile: "sales" } as never));
+  });
+  it("com guia, diz que no conflito valem as outras instruções; sem guia, não diz", async () => {
+    for (const profile of ["sales", "collections", "aftercare"]) {
+      expect(await systemWith({ conversationProfile: profile })).toContain(`${profilePromptSection({ conversationProfile: profile } as never)}\n${PROFILE_PRECEDENCE}`);
+    }
+    expect(await systemWith({})).not.toContain(PROFILE_PRECEDENCE);
+    expect(await systemWith({ conversationProfile: "support" })).not.toContain(PROFILE_PRECEDENCE);
   });
 });
