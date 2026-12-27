@@ -157,6 +157,7 @@ vi.mock("@/services/ai/provider", () => ({
 }));
 
 import { runGatewayTurn } from "../turn";
+import { runWithV2Trace, takeV2Facts } from "@/services/ai-v2/trace";
 import { profilePromptSection } from "@/services/ai-v2/conversation-profile";
 import { engineInstructions } from "../decision";
 import { exitMarkActive, readGatewayState } from "../conv-state";
@@ -1406,15 +1407,14 @@ describe("o envio ajusta o texto depois do gateway (saudação do período, form
 });
 
 describe("ordem do cartão e adiamento (conduta comercial)", () => {
-  it("abertura sai ANTES do cartão; a mensagem final vem depois, com uma só pergunta", async () => {
+  it("abertura sai ANTES do cartão; a mensagem final vem depois, como o modelo escreveu", async () => {
     script({ calls: [["search_products", { query: "Item a" }], ["send_offer", { productId: "a", abertura: "Separei as informações do Item a para você." }]], mensagem: "O que pesa mais na sua escolha? Você prefere decidir hoje? Ou depois?" });
     await runGatewayTurn(inbound("quero saber do Item a"));
     const card = w.sent.findIndex((t) => /Item a|De R\$/.test(t) && t !== "Separei as informações do Item a para você.");
     const opening = w.sent.indexOf("Separei as informações do Item a para você.");
     expect(opening).toBe(0);
     expect(card).toBeGreaterThan(opening);
-    expect(w.sent.at(-1)).toBe("O que pesa mais na sua escolha?");
-    expect(w.sent.join(" ").match(/\?/g)).toHaveLength(1);
+    expect(w.sent.at(-1)).toBe("O que pesa mais na sua escolha? Você prefere decidir hoje? Ou depois?");
     expect(w.actions.filter((x) => x.type === "send_product")).toHaveLength(1);
   });
   it("abertura com pergunta ou número é recusada: nada é enviado e o cartão não sai", async () => {
@@ -1435,10 +1435,25 @@ describe("ordem do cartão e adiamento (conduta comercial)", () => {
     await runGatewayTurn(inbound("manda o cartão do Item a"));
     expect(w.actions.filter((x) => x.type === "send_product")).toHaveLength(1);
   });
-  it("duas perguntas na mensagem final: sai só a primeira", async () => {
-    script({ mensagem: "Entendi. O que pesa mais para você? Quer fazer a inscrição agora?" });
-    await runGatewayTurn(inbound("estou pesquisando"));
-    expect(w.sent).toEqual(["Entendi. O que pesa mais para você?"]);
+  const factsOf = (text: string) => runWithV2Trace(async () => { await runGatewayTurn(inbound(text)); return takeV2Facts(); });
+  it("duas perguntas na mensagem final: sai como o modelo escreveu e a contagem fica no registro do turno", async () => {
+    const mensagem = "Entendi. O que pesa mais para você? Quer seguir agora?";
+    script({ mensagem });
+    const facts = await factsOf("estou pesquisando");
+    expect(w.sent).toEqual([mensagem]);
+    expect(facts?.gatewayQuestions).toBe(2);
+  });
+  it("cumprimento com pergunta antes da apresentação: nada é apagado", async () => {
+    const mensagem = "Olá, tudo bem? Sou a assistente do atendimento e posso ajudar com o seu pedido. Para qual dia você precisa?";
+    script({ mensagem });
+    const facts = await factsOf("oi");
+    expect(w.sent).toEqual([mensagem]);
+    expect(facts?.gatewayQuestions).toBe(2);
+  });
+  it("uma pergunta só: nada é anotado", async () => {
+    script({ mensagem: "Entendi. Para qual dia você precisa?" });
+    const facts = await factsOf("oi");
+    expect(facts).not.toHaveProperty("gatewayQuestions");
   });
   it("adiamento: o motor não dita conduta de venda, mantém os trilhos, grava a marca e depois só informa o fato", async () => {
     w.scheduling = true;

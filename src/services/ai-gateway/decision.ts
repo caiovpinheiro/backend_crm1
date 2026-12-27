@@ -180,12 +180,12 @@ export function openingProblem(text: string): string | null {
   if (/\d/.test(t)) return "A abertura não leva números nem valores: eles vêm no cartão.";
   return null;
 }
-/** No máximo uma pergunta por mensagem: mantém a primeira frase com pergunta e descarta as seguintes frases com pergunta. */
-export function limitQuestions(text: string): string {
-  const parts = SENTENCES(text ?? "");
-  let seen = false;
-  const kept = parts.filter((x) => { if (!/[?？]\s*$/.test(x.trim()) && !/[?？]/.test(x)) return true; if (seen) return false; seen = true; return true; });
-  return kept.length === parts.length ? text : kept.join(" ").trim();
+/**
+ * Quantas frases da mensagem levam pergunta. Só mede, para o registro do turno: o texto enviado é o que o modelo escreveu.
+ * Cortar aqui não sabe qual pergunta importa e já apagou o conteúdo da resposta.
+ */
+export function countQuestions(text: string): number {
+  return SENTENCES(text ?? "").filter((x) => /[?？]/.test(x)).length;
 }
 
 /** Instruções do motor para a conduta (texto universal; o objetivo vem da configuração do agente). */

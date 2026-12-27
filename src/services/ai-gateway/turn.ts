@@ -26,7 +26,7 @@ import { createAgentTask } from "@/services/ai-v2/agent-task";
 import { noticesForTurn, noticesPromptSection } from "@/services/ai-v2/notices";
 import { loadIndividualPrices, markPriceMissing, missingPrices, objectiveOf, revealedThisTurn, runWithGatewayPrices, strategyFromPolicy, unconfirmedPrices } from "./price";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
-import { DECISION_TOOL, decisionTool, engineInstructions, extractMessage, limitQuestions, openingProblem, parseDecision, parseTextReply, type ParsedDecision } from "./decision";
+import { DECISION_TOOL, decisionTool, engineInstructions, countQuestions, extractMessage, openingProblem, parseDecision, parseTextReply, type ParsedDecision } from "./decision";
 import { readGatewayState, withGatewayState, type Commitment, type GatewayConvState } from "./conv-state";
 import { mergePresented, presentedForPrice, revealedNow, spokenDetail, textKey } from "./commitments";
 import { checkpointBeforeSend } from "./merge";
@@ -894,7 +894,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const finalize = async (draft: string): Promise<string | null> => {
     const proven = await honest(draft);
     if (proven === null && done.length === 0 && effects === 0 && wantsTeam === null) return null;
-    return limitQuestions(await withinLimit(await checked(proven ?? "")));
+    return withinLimit(await checked(proven ?? ""));
   };
   let final = await finalize(reply);
   if (final === null) return runGatewayFallback(a, "claims_unchecked");
@@ -1016,6 +1016,9 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     if (other && (await a.ownsTurn())) { reply = other; s = await sendSpoken(reply); }
   }
   if (s.sent) progress.sent = reply;
+  // Mais de uma pergunta na mensagem que saiu: só fica no registro do turno (o texto não é alterado).
+  const questions = s.sent ? countQuestions(reply) : 0;
+  if (questions > 1) noteV2Fact("gatewayQuestions", questions);
   // Transferência depois da resposta; pedido de parar NÃO gravado vai para a fila mesmo sem resposta enviada. Só se ninguém assumiu a conversa nesse meio-tempo.
   const handoff = wantsTeam !== null && (s.sent || stopFailed) && ((await toTeam()) || (await toTeam()));
   await stateSave(s.sent === true, { stage: "active", owner: handoff || a.queued ? "pessoa" : "agente" });
