@@ -157,6 +157,7 @@ vi.mock("@/services/ai/provider", () => ({
 }));
 
 import { runGatewayTurn } from "../turn";
+import { profilePromptSection } from "@/services/ai-v2/conversation-profile";
 import { engineInstructions } from "../decision";
 import { exitMarkActive, readGatewayState } from "../conv-state";
 import { loadActionLedger, runOnce } from "../once";
@@ -1567,5 +1568,31 @@ describe("mensagem final vazia e resposta cortada", () => {
   it("a frase de mensagem vazia não aparece na etapa sem ferramentas", () => {
     expect(engineInstructions("x").join(" ")).toContain("pode ficar vazia");
     expect(engineInstructions("x", { tools: false }).join(" ")).not.toContain("pode ficar vazia");
+  });
+});
+
+describe("guia do perfil de conversa no texto de sistema", () => {
+  const GUIDE = "Escute primeiro.\nFeche cada resposta com o próximo passo.";
+  const systemWith = async (cfg: Record<string, unknown>) => {
+    reset();
+    script({ mensagem: "Certo." });
+    await runGatewayTurn(inbound("oi", { config: { ...CFG(), tone: "Tom direto.", globalRules: ["Regra do negócio."], ...cfg } }));
+    return w.seen[0].system;
+  };
+  it("perfil personalizado: o bloco entra depois das regras e o resto fica igual", async () => {
+    const base = await systemWith({});
+    const system = await systemWith({ conversationProfile: "proprio", profileLabel: "Meu jeito", profileGuide: GUIDE });
+    const block = `# Jeito de conversar (Meu jeito)\n${GUIDE}`;
+    expect(system).toBe(base.replace("- Regra do negócio.", `- Regra do negócio.\n\n${block}`));
+    expect(system.indexOf(block)).toBeGreaterThan(system.indexOf("- Regra do negócio."));
+  });
+  it("sem perfil, perfil base ou personalizado sem guia: texto de sistema idêntico", async () => {
+    const base = await systemWith({});
+    expect(base).not.toContain("# Jeito de conversar");
+    expect(await systemWith({ conversationProfile: "support" })).toBe(base);
+    expect(await systemWith({ conversationProfile: "proprio", profileGuide: "   " })).toBe(base);
+  });
+  it("perfil embutido usa o mesmo bloco do motor atual", async () => {
+    expect(await systemWith({ conversationProfile: "sales" })).toContain(profilePromptSection({ conversationProfile: "sales" } as never));
   });
 });

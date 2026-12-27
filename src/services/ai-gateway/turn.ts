@@ -14,6 +14,7 @@ import { executeV2Actions, sendV2TextMessage, v2HumanBehavior, type V2ActionCont
 import { agendaTimezone, isOptOut, normalizeForMatch } from "@/services/ai-v2/agenda";
 import { checkV2CostCap } from "@/services/ai-v2/cost-guard";
 import { unsupportedFigures } from "@/services/ai-v2/ground-reply";
+import { profilePromptSection } from "@/services/ai-v2/conversation-profile";
 import { actionStageNames, buildV2ToolSet, currentDateLine, describeAllowedFlows, emojiInstruction } from "@/services/ai-v2/llm";
 import { logV2Turn } from "@/services/ai-v2/log";
 import { listV2ProductsByPrice, requestNextPriceOption } from "@/services/ai-v2/tools";
@@ -657,6 +658,8 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     stopped ? "Esta pessoa pediu para não receber mensagens. Só responda ao que ela perguntar, sem oferta." : "",
     isOptOut(a.userMessage, a.config.autoSend?.optOutTerms) ? "A última mensagem traz um termo que este negócio trata como pedido para parar de receber mensagens. Se for isso, chame stop_messages; se ela só recusou um item ou uma condição, siga o atendimento." : "",
     currentDateLine(agendaTimezone(a.config)), a.config.tone, emojiInstruction(a.config.emojis), rules,
+    // Jeito de conversar do perfil do agente: como no motor atual, vem depois das regras globais. Sem perfil, "" (some no filtro).
+    profilePromptSection(a.config),
     `Cadastro: ${JSON.stringify({ contato: a.context.citableContact ?? null, negocio: a.context.citableDeal ?? null, etapa: a.context.selectedDealRaw?.["stage"] ?? null })}`,
   ].filter(Boolean).join("\n\n");
   const system = systemFor(true);
