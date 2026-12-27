@@ -193,7 +193,7 @@ export function engineInstructions(objective?: string, o: { tools?: boolean } = 
   return [
     // Só trilho e trava: como conversar e vender é do negócio (tom e regras do agente).
     ...(objective ? [`Objetivo deste atendimento: ${objective}`] : []),
-    "Cartão (send_offer): `abertura` sai ANTES do cartão, sem pergunta e sem números; a mensagem final vem depois dele e não repete o que o cartão já mostra. No máximo uma pergunta por resposta.",
+    `Cartão (send_offer): \`abertura\` sai ANTES do cartão, sem pergunta e sem números; a mensagem final vem depois dele e não repete o que o cartão já mostra${o.tools === false ? "" : "; se não há nada a acrescentar ao cartão, ela pode ficar vazia"}. No máximo uma pergunta por resposta.`,
     "Outra condição de preço: só a que a consulta autorizar, uma por vez (request_next_price_option). Condição já apresentada continua valendo. Pedido além do autorizado: registre com request_better_terms, sem prometer.",
     "Benefício ou característica: só com fonte (consulta, material ou regra do negócio). Valor, desconto, gratuidade, condição ou prazo: só com consulta deste turno ou aviso em vigor. Se uma consulta responde, consulte sem pedir licença; consultas e ações independentes entre si saem na mesma vez. Se nada responde, diga que não tem essa informação e registre (answer_not_found); só diga que alguém vai confirmar se a equipe foi avisada. Nunca afirme que uma condição é a melhor ou a maior.",
     "Retorno combinado (schedule_followup, se houver): só com o aceite da pessoa.",

@@ -322,6 +322,8 @@ type Guarded<T> = { status: "ran" | "replayed"; result: T } | { status: "blocked
 async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: LoadedState, flags: Flags): Promise<GatewayOut> {
   const t0 = Date.now(), done: V2ActionResult[] = [], used: Used[] = [];
   let noHumanOwner = false, tokensIn = 0, tokensOut = 0, wantsTeam: string | null = null, silent = false, looked = false, stopFailed = false;
+  /** O modelo decidiu não escrever nada depois de um cartão que saiu neste turno: o cartão é a resposta. */
+  let cardOnly = false;
   /** Ações com efeito já feitas neste turno (inclusive em tentativa anterior): decide o ponto de conferência. */
   let effects = 0;
   let userMsg = a.userMessage;
@@ -450,7 +452,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   };
   const log = (reply: string | undefined, handoff = false, error?: string) => logV2Turn({
     organizationId: a.orgId, conversationId: a.conversationId, agentId: a.agent.configId, turnId: a.turnId, inboundText: userMsg,
-    crmContext: a.context, prompt: "gateway", executedActions: done, discardedActions: [...(silent ? [{ type: "no_reply", reason: "nothing to answer" } as never] : []), ...(noHumanOwner ? [{ type: "request_without_human_owner", reason: "pedido de condição sem responsável humano (só o usuário do agente)" } as never] : [])],
+    crmContext: a.context, prompt: "gateway", executedActions: done, discardedActions: [...(silent ? [{ type: "no_reply", reason: "nothing to answer" } as never] : []), ...(cardOnly ? [{ type: "no_reply", reason: "card_only" } as never] : []), ...(noHumanOwner ? [{ type: "request_without_human_owner", reason: "pedido de condição sem responsável humano (só o usuário do agente)" } as never] : [])],
     reply, handoff, error: error ?? (stopFailed ? "opt_out_not_saved" : undefined), latencyMs: Date.now() - t0, inputTokens: tokensIn, outputTokens: tokensOut,
     owner: "agente", stage: "active", versionId: a.versionId, toolCalls: used,
     // Leitura e estratégia ficam no registro do turno (nunca vão ao cliente). Contrato quebrado ou ausente também fica registrado.
@@ -667,6 +669,10 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const lookupsAndReply = (): ToolSet => Object.fromEntries(Object.entries(tools).filter(([k]) => k === DECISION_TOOL || /^(search_products|offers_by_price|knowledge_search)$/.test(k)));
   /** Valor máximo que a pessoa disse neste turno (o mais recente lido pelo modelo). */
   let turnLimit: number | undefined;
+  /** A última ida ao modelo parou no limite de tamanho: o texto dela está cortado e não vai a ninguém. */
+  let truncated = false;
+  /** Silêncio com prova positiva: a última ida chamou a ferramenta final com `mensagem` de texto e vazia, sem outro problema de contrato e sem texto fora dela. */
+  let choseSilence = false;
   const ask = async (extra: ModelMessage[], o: { noTools?: boolean; only?: ToolSet; main?: boolean } = {}) => {
     // Laço com ferramentas: o prazo cobre o laço inteiro (várias idas ao modelo). Tentativa que já consultou ou executou algo não recomeça do zero (repetiria ações); a falha cai na redação final com o que foi feito.
     const effectsAt = () => used.length + done.length;
@@ -676,13 +682,19 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
       ...(o.main && a.config.reasoningEffort ? { reasoningEffort: a.config.reasoningEffort } : {}),
       ...(o.noTools ? {} : { timeoutMs: 150_000, onAttempt: () => { if (tries++ > 0 && effectsAt() > before) throw new Error("gateway_no_retry_after_effects"); before = effectsAt(); } }), ...(o.noTools ? { toolChoice: "none" as const } : o.only ? { toolChoice: "required" as const } : {}) });
     tokensIn += r.inputTokens; tokensOut += r.outputTokens;
+    truncated = r.finishReason === "length";
+    choseSilence = false;
     // Todo texto do modelo passa pelo extrator único: contrato escrito no texto vira só a mensagem; estrutura sem mensagem é descartada.
-    if (o.noTools) { const e = extractMessage(r.text ?? ""); if (decision) decision = { ...decision, declared: undefined }; if (e.structured) decision = decision ? { ...decision, problems: [...decision.problems, "reescrita devolveu estrutura"] } : { contract: "broken", problems: ["reescrita devolveu estrutura"], message: "", partial: {} }; return e.message; }
+    if (o.noTools) { const e = extractMessage(r.text ?? ""); if (decision) decision = { ...decision, declared: undefined }; if (e.structured) decision = decision ? { ...decision, problems: [...decision.problems, "reescrita devolveu estrutura"] } : { contract: "broken", problems: ["reescrita devolveu estrutura"], message: "", partial: {} }; return truncated ? "" : e.message; }
     const call = [...(r.toolCalls ?? [])].reverse().find((c) => c.toolName === DECISION_TOOL);
     const parsed = call ? parseDecision(call.args) : parseTextReply(r.text ?? "");
     if (parsed.limit) turnLimit = parsed.limit;
+    const said = (call?.args as { mensagem?: unknown } | null | undefined)?.mensagem;
+    choseSilence = !truncated && typeof said === "string" && !said.trim() && !(r.text ?? "").trim() && parsed.problems.length === 1 && parsed.problems[0] === "mensagem vazia";
     // Texto simples sem chamada, depois de uma decisão válida (ex.: reescrita pedida pelo conferente): vale o texto novo, a leitura anterior fica.
     if (call || parsed.contract !== "missing" || !decision) decision = parsed; else decision = { ...decision, message: parsed.message, declared: undefined };
+    // Resposta cortada vale como vazia; a leitura da pessoa continua valendo.
+    if (truncated) { decision = { ...decision, message: "", declared: undefined, problems: [...decision.problems, "resposta cortada pelo limite de tamanho"] }; return ""; }
     return parsed.message;
   };
   /** O que a reescrita precisa saber deste turno. Consulta longa vai por último: o corte nunca esconde o que foi feito, registrado ou liberado. */
@@ -693,13 +705,22 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   /** Pede uma nova redação com o que já foi consultado à vista (a chamada nova não vê as consultas anteriores). */
   const redo = (draft: string, why: string) => ask([{ role: "user", content: `[sistema] ${draft ? `Rascunho que NÃO foi enviado (a pessoa não leu; não se refira a ele nem peça desculpa por ele): "${draft}" ` : ""}${why} Já consultado e feito neste turno: ${usedForRewrite()}. Escreva só a mensagem ao cliente.` }], { noTools: true }).catch(() => "");
 
+  /** Pede a resposta que faltou; se a anterior foi cortada, pede uma mais curta. */
+  const answerNow = () => redo("", truncated ? "A redação anterior passou do tamanho permitido e não foi enviada. Responda agora ao cliente com uma mensagem mais curta." : "Responda agora ao cliente.");
+  /** Depois do cartão, algo neste turno ainda pede texto: ação que não deu certo, pergunta sem fonte, pedido de condição registrado, ou alternativa de preço pedida depois dele. */
+  const owesText = () => done.some((r) => !r.ok)
+    || used.some((u) => u.toolName === "answer_not_found" || u.toolName === "request_better_terms" || (u.toolName !== "send_offer" && (u.result as { ok?: boolean } | null)?.ok === false))
+    || used.slice(used.findIndex((u) => u.toolName === "send_offer") + 1).some((u) => u.toolName === "request_next_price_option");
+
   let reply = "";
   try { reply = await ask([], { main: true }); } catch {
     // Nada foi enviado, executado nem consultado: o motor atual assume o mesmo turno. Com consulta ou ação feita, a redação final usa o que já se sabe.
     if (done.length === 0 && used.length === 0) return runGatewayFallback(a, "model_error");
   }
   if (silent) { await log(undefined); return { handoff: false, closed: false }; }
-  if (!reply) reply = await redo("", "Responda agora ao cliente.");
+  // Silêncio depois de um cartão enviado, só quando o modelo o escolheu: não se pede outra redação. Pedido de parar e pedido de pessoa seguem com resposta.
+  cardOnly = !reply && choseSilence && !stopRan && !used.some((u) => u.toolName === "call_team") && (decision?.decision?.leitura ?? decision?.partial.leitura)?.saida !== "pediu_parar" && done.some((r) => r.ok && r.action.type === "send_product") && !owesText();
+  if (!reply && !cardOnly) reply = await answerNow();
 
   const clientText = messages.filter((m) => m.role === "user").map((m) => String(m.content)).join("\n");
   const figures = (t: string) => judgeFigures(t, { used, notices, presented: conv.state.presented, money, clientText: `${clientText}\n${userMsg}` });
@@ -891,10 +912,14 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
         reply = "";
         try { reply = await ask([], { main: true }); } catch { if (done.length === 0 && effects === 0) return runGatewayFallback(a, "model_error"); }
         if (silent) { await log(undefined); return { handoff: false, closed: false }; }
-        if (!reply) reply = await redo("", "Responda agora ao cliente.");
+        if (!reply) reply = await answerNow();
       } else {
         // Ação já executada: nada se repete; a mensagem é reescrita cobrindo as mensagens novas, com consulta ao que a pessoa pediu de novo.
-        reply = await ask([{ role: "assistant", content: reply }, { role: "user", content: `[sistema] A pessoa escreveu mais enquanto você respondia: "${cp.absorbedText}". O que já foi consultado e feito neste turno (não repita): ${usedForRewrite()}. Se ela pediu algo novo (outro item, valor, condição), consulte agora antes de responder. Responda a tudo em uma só mensagem, chamando ${DECISION_TOOL}.` }], { only: lookupsAndReply(), main: true }).catch(() => reply);
+        const afterCard = cardOnly;
+        cardOnly = false;
+        reply = await ask([...(reply ? [{ role: "assistant" as const, content: reply }] : []), { role: "user", content: `[sistema] A pessoa escreveu mais enquanto você respondia: "${cp.absorbedText}". O que já foi consultado e feito neste turno (não repita): ${usedForRewrite()}. Se ela pediu algo novo (outro item, valor, condição), consulte agora antes de responder. Responda a tudo em uma só mensagem, chamando ${DECISION_TOOL}.` }], { only: lookupsAndReply(), main: true }).catch(() => reply);
+        // Mensagem nova da pessoa pede resposta; e redação cortada não serve.
+        if (!reply && (afterCard || truncated)) reply = await answerNow();
       }
       final = await finalize(reply);
       if (final === null) return runGatewayFallback(a, "claims_unchecked");
@@ -931,13 +956,6 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const toNote = [...missingPrices()].filter(([id]) => !conv.state.noPriceNoted?.includes(id) && !noPriceNoted.includes(id));
   if (toNote.length && (await tellTeam(`${NO_PRICE_NOTE}: ${toNote.map(([, n]) => n).slice(0, 5).join("; ")}. O agente não informou valor. Confirme o valor aplicável.`))) noPriceNoted.push(...toNote.map(([id]) => id));
 
-  const spare = reply ? "" : a.config.fallback?.error?.message ?? "";
-  if (spare) {
-    // A mensagem reserva do agente costuma dizer que a equipe vai ver: só sai se a equipe for mesmo avisada.
-    const why = `${COULD_NOT_ANSWER_NOTE}: ${userMsg.slice(0, 500)}`;
-    if (await tellTeam(why)) { reply = spare; if (!a.queued) wantsTeam ??= why; }
-  }
-
   /**
    * Estado do gateway na conversa, regravado de uma vez no fim. Compromissos só entram em `presented` se a mensagem saiu
    * (e o que estava pendente deste turno ou promovido no início é fechado aqui). Falha de leitura no início = não grava por cima.
@@ -956,6 +974,28 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   };
 
   const toTeam = async () => (await act({ type: "handoff", reason: wantsTeam! })).ok;
+  if (cardOnly && !reply) {
+    const owns = await a.ownsTurn();
+    // O cartão já está com a pessoa: a condição dele é gravada como apresentada, sem texto, sem mensagem reserva e sem nota de falha.
+    if (String(a.actionCtx.autonomyMode) === "AUTONOMOUS") progress.commitments = spokenDetail(revealedNow(used), "", money, cardProducts()).commitments;
+    const save = () => stateSave(true, owns ? { stage: "active", owner: a.queued ? "pessoa" : "agente" } : {}, false);
+    // Gravação que falha duas vezes não pode passar calada: o registro do turno leva o motivo.
+    const saved = (await save()) || (await save());
+    // Vazio escolhido não é contrato quebrado: o motivo (`card_only`) já vai no registro.
+    if (decision) decision = { ...decision, contract: "ok", problems: [] };
+    noteV2Fact("gatewayContract", decision?.contract ?? "none");
+    await log(undefined, false, !owns ? "turn_lost" : saved ? undefined : "state_not_saved");
+    return { handoff: false, closed: false };
+  }
+  cardOnly = false;
+
+  const spare = reply ? "" : a.config.fallback?.error?.message ?? "";
+  if (spare) {
+    // A mensagem reserva do agente costuma dizer que a equipe vai ver: só sai se a equipe for mesmo avisada.
+    const why = `${COULD_NOT_ANSWER_NOTE}: ${userMsg.slice(0, 500)}`;
+    if (await tellTeam(why)) { reply = spare; if (!a.queued) wantsTeam ??= why; }
+  }
+
   if (!reply) {
     // Sem resposta: o pedido de parar não gravado ainda vai para a fila (a transferência não depende de haver mensagem).
     const moved = stopFailed && wantsTeam !== null && ((await toTeam()) || (await toTeam()));

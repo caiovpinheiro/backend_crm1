@@ -157,19 +157,20 @@ vi.mock("@/services/ai/provider", () => ({
 }));
 
 import { runGatewayTurn } from "../turn";
+import { engineInstructions } from "../decision";
 import { exitMarkActive, readGatewayState } from "../conv-state";
 import { loadActionLedger, runOnce } from "../once";
 import { textKey } from "../commitments";
 
 // ───────── roteiro do modelo ─────────
 const LEIT = { momento: "avaliando", mudou: { houve: false, texto: "" }, criterio: "", objecao: "nenhuma", sinal_compra: "nenhum", saida: "nenhuma", inconsistencia: { houve: false, texto: "" }, falta_saber: "", confianca: "alta" };
-type Say = { calls?: Array<[string, any]>; leitura?: Record<string, any>; estrategia?: string; mensagem?: string; raw?: any; text?: string };
+type Say = { calls?: Array<[string, any]>; leitura?: Record<string, any>; estrategia?: string; mensagem?: string; raw?: any; text?: string; finishReason?: string; loose?: string };
 /** Um passo do modelo: executa as ferramentas pedidas (como o laço real) e devolve a ferramenta final (ou texto). */
 const say = (s: Say) => async ({ tools }: { tools: any }) => {
   for (const [name, targs] of s.calls ?? []) await tools[name].execute(targs, {});
-  if (s.text !== undefined) return { text: s.text, inputTokens: 1, outputTokens: 1, toolCalls: [] };
+  if (s.text !== undefined) return { text: s.text, finishReason: s.finishReason, inputTokens: 1, outputTokens: 1, toolCalls: [] };
   const args = s.raw ?? { leitura: { ...LEIT, ...(s.leitura ?? {}) }, estrategia: s.estrategia ?? "informar", mensagem: s.mensagem ?? "ok" };
-  return { text: "", inputTokens: 1, outputTokens: 1, toolCalls: [{ toolName: "reply", args, result: undefined }] };
+  return { text: s.loose ?? "", finishReason: s.finishReason, inputTokens: 1, outputTokens: 1, toolCalls: [{ toolName: "reply", args, result: undefined }] };
 };
 const script = (...s: Say[]) => { w.script.push(...s.map(say)); };
 
@@ -1457,5 +1458,114 @@ describe("ordem do cartão e adiamento (conduta comercial)", () => {
     script({ leitura: { saida: "adiamento", momento: "adiando" }, mensagem: "Tudo bem." });
     await runGatewayTurn(inbound("depois eu chamo"));
     expect(w.seen[0].toolNames).not.toContain("schedule_followup");
+  });
+});
+
+describe("mensagem final vazia e resposta cortada", () => {
+  const CARD: Say = { calls: [["search_products", { query: "Item a" }], ["send_offer", { productId: "a" }]], mensagem: "" };
+
+  it("cartão enviado + mensagem vazia: não pede redação, nada sai depois do cartão e o cartão fica gravado como apresentado", async () => {
+    script(CARD);
+    const out = await runGatewayTurn(inbound("quero ver o item a"));
+    expect(w.trips).toMatchObject({ main: 1, redo: 0, replyOnly: 0 });
+    expect(w.sent).toHaveLength(1);
+    expect(w.sent[0]).toContain("Item a");
+    expect(out).toEqual({ handoff: false, closed: false });
+    expect(gwv()?.a).toHaveLength(1);
+    expect(w.notes).toEqual([]);
+    expect(lastLog().reply).toBeUndefined();
+    expect(lastLog().error).toBeUndefined();
+    expect(lastLog().discardedActions).toContainEqual({ type: "no_reply", reason: "card_only" });
+    expect(lastLog().llmOutput.gateway.contrato).toBe("ok");
+    expect(lastLog().llmOutput.gateway.problemas).toBeUndefined();
+  });
+
+  it("mensagem vazia sem cartão: continua pedindo a redação", async () => {
+    script({ mensagem: "" }, { text: "Posso ajudar com isso." });
+    await runGatewayTurn(inbound("oi"));
+    expect(w.trips).toMatchObject({ main: 1, redo: 1 });
+    expect(w.seen[1].lastUser).toContain("Responda agora ao cliente.");
+    expect(w.sent).toEqual(["Posso ajudar com isso."]);
+  });
+
+  it("cartão + vazio, mas a pessoa escreveu mais: a mensagem nova é respondida", async () => {
+    w.checkpoints = [merged("tem outro?", "rewrite")];
+    script(CARD, { mensagem: "" }, { text: "Há também o item z." });
+    await runGatewayTurn(inbound("quero ver o item a"));
+    expect(w.trips).toMatchObject({ main: 1, replyOnly: 1, redo: 1 });
+    expect(w.sent.at(-1)).toBe("Há também o item z.");
+  });
+
+  it("cartão + vazio com pedido de parar ou de pessoa: segue pedindo a resposta, como antes", async () => {
+    script({ ...CARD, leitura: { saida: "pediu_parar" } }, { text: "Certo, anotado." });
+    await runGatewayTurn(inbound("não me chame mais"));
+    expect(w.trips.redo).toBe(1);
+    reset();
+    script({ ...CARD, calls: [...CARD.calls!, ["call_team", { cause: "customer_asked", evidence: "", summary: "pediu uma pessoa" }]] }, { text: "Vou passar a conversa para alguém da equipe." });
+    const out = await runGatewayTurn(inbound("quero falar com uma pessoa"));
+    expect(w.trips.redo).toBe(1);
+    expect(out.handoff).toBe(true);
+  });
+
+  it.each([["ferramenta final", { mensagem: "O valor dele fica em", finishReason: "length" }], ["texto solto", { text: "O valor dele fica em", finishReason: "length" }]] as Array<[string, Say]>)("resposta cortada pelo limite (%s): o trecho não sai e há nova redação", async (_n, first) => {
+    script(first, { text: "Posso explicar como funciona." });
+    await runGatewayTurn(inbound("como funciona?"));
+    expect(w.trips).toMatchObject({ main: 1, redo: 1 });
+    expect(w.seen[1].lastUser).not.toContain("O valor dele fica em");
+    expect(w.seen[1].lastUser).toContain("mensagem mais curta");
+    expect(w.sent).toEqual(["Posso explicar como funciona."]);
+  });
+
+  it("cartão + resposta cortada não conta como silêncio: pede a redação", async () => {
+    script({ ...CARD, mensagem: "Esse aqui é", finishReason: "length" }, { text: "Qualquer dúvida, é só falar." });
+    await runGatewayTurn(inbound("quero ver o item a"));
+    expect(w.trips.redo).toBe(1);
+    expect(w.sent.at(-1)).toBe("Qualquer dúvida, é só falar.");
+  });
+
+  it.each([
+    ["passos esgotados sem a ferramenta final", { text: "", finishReason: "tool-calls" }],
+    ["argumentos ilegíveis", { raw: '{"mensa' }],
+    ["ferramenta final sem o campo mensagem", { raw: { leitura: LEIT, estrategia: "informar" } }],
+    ["texto solto junto da mensagem vazia", { loose: "Atendemos nesse dia." }],
+    ["filtro de conteúdo", { text: "", finishReason: "content-filter" }],
+    ["vazio de uma ida cortada pelo limite", { mensagem: "", finishReason: "length" }],
+    ["contrato quebrado escrito em texto", { text: '{"leitura": {"momento": ' }],
+  ] as Array<[string, Say]>)("cartão + falha do modelo (%s) não é silêncio: pede a redação", async (_n, end) => {
+    script({ ...CARD, ...end }, { text: "Sobre a sua pergunta: sim." });
+    await runGatewayTurn(inbound("quero ver o item a. atende nesse dia?"));
+    expect(w.trips.redo).toBe(1);
+    expect(w.sent.at(-1)).toBe("Sobre a sua pergunta: sim.");
+  });
+
+  it.each([
+    ["ação que falhou", ["send_offer", { productId: "inexistente" }]],
+    ["pergunta sem fonte", ["answer_not_found", { question: "atende nesse dia?" }]],
+    ["alternativa pedida depois do cartão", ["request_next_price_option", { productId: "a" }]],
+  ] as Array<[string, [string, any]]>)("cartão + %s + mensagem vazia: a pessoa recebe texto", async (_n, extra) => {
+    script({ ...CARD, calls: [...CARD.calls!, extra] }, { text: "Explico o que ficou pendente." });
+    await runGatewayTurn(inbound("quero ver o item a"));
+    expect(w.trips.redo).toBe(1);
+    expect(w.sent.at(-1)).toBe("Explico o que ficou pendente.");
+  });
+
+  it("pedido de pessoa com a conversa já na fila + cartão + mensagem vazia: não silencia", async () => {
+    script({ ...CARD, calls: [...CARD.calls!, ["call_team", { cause: "customer_asked", evidence: "", summary: "pediu uma pessoa" }]] }, { text: "A equipe já foi avisada." });
+    await runGatewayTurn(inbound("quero falar com uma pessoa", { queued: true }));
+    expect(w.trips.redo).toBe(1);
+    expect(w.sent.at(-1)).toBe("A equipe já foi avisada.");
+  });
+
+  it("registro de parar pela ferramenta + cartão + mensagem vazia: não silencia", async () => {
+    script({ ...CARD, calls: [...CARD.calls!, ["stop_messages", {}]] }, { text: "Certo, anotado." });
+    w.stopTagged = true; // o pedido grava: o resultado da ferramenta é ok
+    await runGatewayTurn(inbound("não quero mais mensagens"));
+    expect(w.trips.redo).toBe(1);
+    expect(w.sent.at(-1)).toBe("Certo, anotado.");
+  });
+
+  it("a frase de mensagem vazia não aparece na etapa sem ferramentas", () => {
+    expect(engineInstructions("x").join(" ")).toContain("pode ficar vazia");
+    expect(engineInstructions("x", { tools: false }).join(" ")).not.toContain("pode ficar vazia");
   });
 });
