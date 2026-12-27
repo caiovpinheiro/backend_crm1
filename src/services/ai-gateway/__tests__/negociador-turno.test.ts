@@ -16,7 +16,7 @@ const h = vi.hoisted(() => {
     state: null as null | { collectedVariables: Record<string, unknown>; owner?: string },
     script: [] as Array<(c: { tools: any; kind: string; messages: any[] }) => Promise<any>>, seen: [] as Array<{ kind: string; toolNames: string[]; lastUser: string; system: string }>,
     individual: new Map<string, any>(), checkpoints: [] as any[], stopTagged: false, scheduling: false,
-    products: [] as any[], stateFail: { skip: 0, n: 0 }, lost: false, cardMsgs: 1, realMerge: false, governed: false, toolResults: [] as any[], waitingTurn: null as string | null, rewriteSend: false, quoteVerdict: "NAO", noticeVerdict: "SIM", claimVerdict: "OK", asks: [] as string[],
+    products: [] as any[], stateFail: { skip: 0, n: 0 }, lost: false, cardMsgs: 1, cardFails: false, realMerge: false, governed: false, toolResults: [] as any[], waitingTurn: null as string | null, rewriteSend: false, quoteVerdict: "NAO", noticeVerdict: "SIM", claimVerdict: "OK", asks: [] as string[],
   };
   class Uniq extends Error { code = "P2002"; }
   const idk = (o: string, k: string) => `${o}|${k}`;
@@ -119,7 +119,7 @@ vi.mock("@/services/ai-v2/actions", async () => {
         if (w.dead) throw new Crash("morto");
         w.actions.push(action);
         if (action.type === "send_product") {
-          const card = await buildV2ProductCard({ organizationId: "org-1", productId: action.productId, priceChannel: "Delta" });
+          const card = w.cardFails ? null : await buildV2ProductCard({ organizationId: "org-1", productId: action.productId, priceChannel: "Delta" });
           if (!card) { out.push({ action, ok: false, error: "no_card" }); continue; }
           w.sent.push(card.text ?? ""); const before = w.history.length; push(card.text ?? ""); if (w.cardMsgs === 2) push(`legenda ${card.text ?? ""}`.slice(0, 40));
           const ids = w.history.slice(before).map((m) => m.id);
@@ -199,7 +199,7 @@ const inbound = (text: string, over: Record<string, unknown> = {}) => {
     agent: { userId: "agente-1", configId: "cfg-1" }, config: CFG(), context: {}, actionCtx: { autonomyMode: "AUTONOMOUS", dealId: "d1" }, stopTag: "parar", ownsTurn: async () => !w.lost, ...over } as never;
 };
 const reset = () => {
-  Object.assign(w, { stateFail: { skip: 0, n: 0 }, lost: false, cardMsgs: 1, realMerge: false, governed: false, toolResults: [], waitingTurn: null, rewriteSend: false, quoteVerdict: "NAO", noticeVerdict: "SIM", claimVerdict: "OK", asks: [], clock: 1_000_000, seq: 0, history: [], sent: [], notes: [], tasks: [], actions: [], logs: [], trips: { main: 0, redo: 0, replyOnly: 0, check: 0 }, dead: false, crashAt: "", state: { collectedVariables: {} }, script: [], seen: [], individual: new Map(), checkpoints: [], stopTagged: false, scheduling: false, products: [ROW("a", "Item a"), ROW("z", "Item z", [{ channel: "Zeta", price: 1000, discountPercent: 5 }, { channel: "Eta", price: 1000, discountPercent: 8 }])] });
+  Object.assign(w, { stateFail: { skip: 0, n: 0 }, lost: false, cardMsgs: 1, cardFails: false, realMerge: false, governed: false, toolResults: [], waitingTurn: null, rewriteSend: false, quoteVerdict: "NAO", noticeVerdict: "SIM", claimVerdict: "OK", asks: [], clock: 1_000_000, seq: 0, history: [], sent: [], notes: [], tasks: [], actions: [], logs: [], trips: { main: 0, redo: 0, replyOnly: 0, check: 0 }, dead: false, crashAt: "", state: { collectedVariables: {} }, script: [], seen: [], individual: new Map(), checkpoints: [], stopTagged: false, scheduling: false, products: [ROW("a", "Item a"), ROW("z", "Item z", [{ channel: "Zeta", price: 1000, discountPercent: 5 }, { channel: "Eta", price: 1000, discountPercent: 8 }])] });
   w.ledger.clear(); turnSeq = 0;
 };
 /** `presented` do estado, reduzido ao nome da opção de cada compromisso (o valor está em `gwv`). */
@@ -645,6 +645,69 @@ describe("consulta repetida na mesma resposta (mensagem nova no meio do turno)",
   it("valor que a consulta não devolveu continua barrado", async () => {
     await ask("O Item a sai por R$ 640,00.");
     expect(w.sent.join(" ")).not.toContain("640");
+  });
+});
+
+describe("conta do aviso no mesmo turno em que o cartão sai", () => {
+  const row = (id: string, list: number) => ({ ...ROW(id, `Item ${id}`, [{ channel: "Delta", price: list, discountPercent: 15 }]), price: list });
+  // Item a: cheio 163,47, vigente 138,95; com o percentual do aviso, 147,12. Item b: cheio 193,93, vigente 164,84; com o aviso, 174,54.
+  const bench = (before = false) => {
+    w.products = [row("a", 163.47), row("b", 193.93), row("c", 310)];
+    if (before) w.state = { collectedVariables: { gateway: { presented: { b: [{ option: "Delta", finalPrice: 164.84, listPrice: 193.93, discountPercent: 15, at: "2026-01-01T00:00:00.000Z" }] } } } };
+    return { ...CFG(), notices: [{ id: "n", title: "Condição", message: "15% no primeiro período, 10% do segundo em diante.", startsAt: "2000-01-01T00:00:00Z", endsAt: "2999-01-01T00:00:00Z" }] };
+  };
+  const turn = async (figure: string, before: boolean) => {
+    const config = bench(before);
+    const draft = `Do segundo período em diante fica ${figure}, com 10% sobre o preço cheio. Quer seguir?`;
+    script({ calls: [["search_products", { query: "Item" }], ["send_offer", { productId: "a" }]], mensagem: draft }, { text: "Quer seguir?" });
+    await runGatewayTurn(inbound("e depois?", { config }));
+    expect(w.actions.filter((x) => x.type === "send_product")).toHaveLength(1);
+    return draft;
+  };
+
+  it("vários itens na busca, nenhum apresentado antes: a conta é do item do cartão", async () => {
+    const draft = await turn("R$ 147,12", false);
+    expect(w.sent.at(-1)).toBe(draft);
+    expect(w.asks).toHaveLength(1);
+    expect(w.asks[0]).toContain("Conta: R$ 147,12, calculado sobre o preço cheio R$ 163,47 de Item a.");
+  });
+
+  it("outro item já apresentado antes: o do cartão vale como base", async () => {
+    const draft = await turn("R$ 147,12", true);
+    expect(w.sent.at(-1)).toBe(draft);
+    expect(w.asks[0]).toContain("Conta: R$ 147,12, calculado sobre o preço cheio R$ 163,47 de Item a.");
+  });
+
+  it("valor calculado sobre o preço cheio de outro item da busca, nunca apresentado, continua barrado", async () => {
+    await turn("R$ 174,54", false);
+    expect(w.sent.join(" ")).not.toContain("174,54");
+    expect(w.asks).toEqual([]);
+  });
+
+  it("item apresentado antes continua valendo como base, e a conferência recebe o nome dele", async () => {
+    await turn("R$ 174,54", true);
+    expect(w.asks).toHaveLength(1);
+    expect(w.asks[0]).toContain("Conta: R$ 174,54, calculado sobre o preço cheio R$ 193,93 de Item b.");
+  });
+
+  it("valor que não é o cheio menos o percentual do aviso continua barrado", async () => {
+    await turn("R$ 150,00", false);
+    expect(w.sent.join(" ")).not.toContain("150,00");
+    expect(w.asks).toEqual([]);
+  });
+
+  it("cartão que não saiu não identifica o item: continua barrado com preços cheios diferentes", async () => {
+    w.cardFails = true;
+    await turn("R$ 147,12", false);
+    expect(w.sent.join(" ")).not.toContain("147,12");
+    expect(w.asks).toEqual([]);
+  });
+
+  it("conferente NAO: a conta do item do cartão continua barrada", async () => {
+    w.noticeVerdict = "NAO";
+    await turn("R$ 147,12", false);
+    expect(w.asks).toHaveLength(1);
+    expect(w.sent.join(" ")).not.toContain("147,12");
   });
 });
 

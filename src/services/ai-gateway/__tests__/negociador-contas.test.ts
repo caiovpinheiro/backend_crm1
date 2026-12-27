@@ -54,6 +54,14 @@ describe("judgeFigures", () => {
     expect(judge("Depois fica R$ 225", { used: many, presented }).invented).toEqual(["R$ 225,00"]);
     expect(judge("Depois fica R$ 174,54", { used: [], presented }).byNotice).toEqual(["R$ 174,54"]);
   });
+  it("cartão do turno: os itens dos cartões contam como apresentados, junto com os de antes; sem preço cheio conhecido, nada muda", () => {
+    const many = [{ toolName: "search_products", result: { products: [{ id: "a", priceFacts: { listPrice: 193.93, finalPrice: 164.84 } }, { id: "b", priceFacts: { listPrice: 250, finalPrice: 212.5 } }, { id: "c", priceFacts: { listPrice: 310, finalPrice: 263.5 } }] } }];
+    const two = { used: many, presented, cards: new Set(["b", "c"]) };
+    expect(judge("Depois fica R$ 225", two).byNotice).toEqual(["R$ 225,00"]);
+    expect(judge("Depois fica R$ 279", two).byNotice).toEqual(["R$ 279,00"]);
+    expect(judge("Depois fica R$ 174,54", two).byNotice).toEqual(["R$ 174,54"]);
+    expect(judge("Depois fica R$ 174,54", { used: many, presented, cards: new Set(["x"]) }).byNotice).toEqual(["R$ 174,54"]);
+  });
   it("apresentado fora dos consultados: vale o cheio único do consultado; a conta leva produto e cheio", () => {
     const other = [{ toolName: "search_products", result: { products: [{ id: "c", priceFacts: { listPrice: 310, finalPrice: 263.5 } }] } }];
     expect(judge("C depois fica R$ 279", { used: other, presented }).byNotice).toEqual(["R$ 279,00"]);

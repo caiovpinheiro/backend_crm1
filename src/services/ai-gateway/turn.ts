@@ -113,10 +113,10 @@ const matches = (v: number, exact: number) => Math.abs(v - exact) < 0.0099 || Ma
  * Separa o que a resposta traz sem fonte direta:
  *  - `invented`: sem origem, a frase sai;
  *  - `quoted` (a pessoa escreveu o valor) e `differences` (conta entre um preço com fonte e um valor dela): só passam se a mensagem não os aceita nem oferece; `accounts` traz toda conta que justifica cada diferença (o sentido é price contra client);
- *  - `byNotice` (preço cheio menos percentual de aviso, de um produto já apresentado, entre o preço vigente e o cheio dele; nenhum apresentado entre os consultados: um só preço cheio consultado): só passa se a mensagem o apresenta como o aviso diz.
+ *  - `byNotice` (preço cheio menos percentual de aviso, de um produto já apresentado, entre o preço vigente e o cheio dele; nenhum apresentado entre os consultados: um só preço cheio consultado): só passa se a mensagem o apresenta como o aviso diz. Cartão enviado neste turno (`cards`) conta como produto apresentado.
  * Fora das listas: valor com fonte (consulta, aviso, já apresentado).
  */
-export function judgeFigures(reply: string, s: { used: Array<{ toolName: string; args?: unknown; result: unknown }>; notices: string; presented?: GatewayConvState["presented"]; clientText: string; money: OrgMoney }): { invented: string[]; quoted: string[]; differences: string[]; byNotice: string[]; bases: Array<{ figure: string; id: unknown; list: number }>; accounts: Array<{ figure: string; price: number; client: number }> } {
+export function judgeFigures(reply: string, s: { used: Array<{ toolName: string; args?: unknown; result: unknown }>; notices: string; presented?: GatewayConvState["presented"]; cards?: ReadonlySet<string>; clientText: string; money: OrgMoney }): { invented: string[]; quoted: string[]; differences: string[]; byNotice: string[]; bases: Array<{ figure: string; id: unknown; list: number }>; accounts: Array<{ figure: string; price: number; client: number }> } {
   type Facts = { listPrice?: unknown; finalPrice?: unknown } | null | undefined;
   const found = s.used.filter((u) => PRODUCT_TOOLS.has(u.toolName)).map((u) => {
     const r = (u.result ?? {}) as { products?: Array<{ id?: string; priceFacts?: Facts } | null>; priceFacts?: Facts };
@@ -137,10 +137,13 @@ export function judgeFigures(reply: string, s: { used: Array<{ toolName: string;
   const under = (v: number, b: { list: number; current: number }) => v > b.current + 0.009 && v < b.list && percents.some((p) => matches(v, b.list * (1 - p / 100)));
   const shown = Object.entries(s.presented ?? {});
   // Já houve apresentação: a conta é de cada produto apresentado (e consultado, quando há consulta), sobre o cheio dele.
-  const own = shown.filter(([id]) => !found.length || ids.has(id)).flatMap(([id, l]) => {
+  const heard = shown.filter(([id]) => !found.length || ids.has(id)).flatMap(([id, l]) => {
     const base = facts.find((f) => f.id === id) ?? l.flatMap((c) => (typeof c === "string" ? [] : [{ id: id as unknown, list: c.listPrice, current: c.finalPrice }])).sort((x, y) => x.current - y.current)[0];
     return base ? [base] : [];
   });
+  // `presented` só é gravado no fim do turno: o item do cartão que acabou de sair entra pela consulta do turno (ou, sem ela, pelo que já ouviu).
+  const carded = [...(s.cards ?? [])].flatMap((id) => { const b = facts.find((f) => f.id === id) ?? heard.find((h) => h.id === id); return b ? [b] : []; });
+  const own = [...carded, ...heard.filter((h) => !carded.some((c) => c.id === h.id))];
   // Nenhum apresentado entre os consultados: com preços cheios diferentes no turno não se sabe de qual produto é a conta, e ela não vale.
   const oneList = new Set(facts.map((f) => f.list)).size === 1;
   const basesOf = (v: number) => (own.length ? own.filter((b) => under(v, b)) : oneList && facts.every((f) => under(v, f)) ? facts : []);
@@ -739,7 +742,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   if (!reply && !cardOnly) reply = await answerNow();
 
   const clientText = messages.filter((m) => m.role === "user").map((m) => String(m.content)).join("\n");
-  const figures = (t: string) => judgeFigures(t, { used, notices, presented: conv.state.presented, money, clientText: `${clientText}\n${userMsg}` });
+  const figures = (t: string) => judgeFigures(t, { used, notices, presented: conv.state.presented, cards: cardProducts(), money, clientText: `${clientText}\n${userMsg}` });
   const invented = (t: string) => figures(t).invented;
   const unchecked = (t: string) => { const f = figures(t); return [...f.quoted, ...f.differences, ...f.byNotice]; };
   const suspect = (t: string) => [...invented(t), ...unchecked(t)];
