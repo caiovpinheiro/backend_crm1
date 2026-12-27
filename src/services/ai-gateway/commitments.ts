@@ -45,7 +45,7 @@ function fromFacts(f: unknown, at: string, option: string | null): Commitment | 
   return o && num(o.finalPrice) ? { option, finalPrice: o.finalPrice, listPrice: num(o.listPrice) ? o.listPrice : o.finalPrice, discountPercent: num(o.discountPercent) ? o.discountPercent : 0, at } : null;
 }
 
-/** Derivado do resultado das ferramentas, na ordem em que o modelo as viu. Consulta repetida (`replay`) nunca é mais recente que o que o turno já tem do item: só vale quando não há outro. */
+/** Derivado do resultado das ferramentas, na ordem em que o modelo as viu. Consulta repetida (`replay`) é resultado antigo: não define a condição do cartão (o cartão do turno grava a própria, em price.ts). */
 export function deriveRevealed(used: UsedLike[], at = new Date().toISOString()): Revealed[] {
   const out: Revealed[] = [];
   const latest = new Map<string, Commitment>();
@@ -53,7 +53,7 @@ export function deriveRevealed(used: UsedLike[], at = new Date().toISOString()):
     const r = asObj(u.result);
     if (!r) continue;
     if (u.toolName === "search_products" && Array.isArray(r.products)) {
-      for (const p of r.products) { const po = asObj(p); const c = po ? fromFacts(po.priceFacts, at, null) : null; if (po && typeof po.id === "string" && c) { out.push({ productId: po.id, commitment: c, via: "facts" }); if (!(u.replay && latest.has(po.id))) latest.set(po.id, c); } }
+      for (const p of r.products) { const po = asObj(p); const c = po ? fromFacts(po.priceFacts, at, null) : null; if (po && typeof po.id === "string" && c) { out.push({ productId: po.id, commitment: c, via: "facts" }); if (!u.replay) latest.set(po.id, c); } }
     } else if (u.toolName === "request_next_price_option") {
       const pid = String(asObj(u.args)?.productId ?? ""), pf = asObj(r.priceFacts), nx = pf ? asObj(pf.next) : null;
       const c = nx && typeof nx.option === "string" ? fromFacts(nx, at, nx.option) : null;

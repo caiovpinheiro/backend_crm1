@@ -106,8 +106,8 @@ describe("deriveRevealed: condição do cartão com consulta repetida no turno",
     expect(card([next(850), search(950, true), offer])).toEqual([850]);
     expect(card([search(900), next(850), search(950, true), offer])).toEqual([850]);
   });
-  it("repetição é o que vale quando o turno não tem mais nada do item", () => {
-    expect(card([search(950, true), offer])).toEqual([950]);
+  it("repetição sozinha não define a condição do cartão: o valor é o que o próprio cartão grava", () => {
+    expect(card([search(950, true), offer])).toEqual([]);
     expect(card([search(950, true), next(850), offer])).toEqual([850]);
   });
   it("consulta nova com valor maior continua valendo (cadastro mudou no meio do turno)", () => {
