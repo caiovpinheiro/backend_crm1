@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { auth } from "@/lib/auth";
-import { getSegmentById, updateSegment, deleteSegment } from "@/services/segments";
+import { getSegmentById, updateSegment, deleteSegment, SegmentInUseError } from "@/services/segments";
 import { getLogger } from "@/lib/logger";
 
 const log = getLogger("api/segments/[id]");
@@ -66,9 +66,14 @@ export async function DELETE(
       return NextResponse.json({ message: "Não autorizado." }, { status: 401 });
     }
     const { id } = await params;
-    await deleteSegment(id);
+    if (!(await deleteSegment(id))) {
+      return NextResponse.json({ message: "Segmento não encontrado." }, { status: 404 });
+    }
     return NextResponse.json({ ok: true });
   } catch (e: unknown) {
+    if (e instanceof SegmentInUseError) {
+      return NextResponse.json({ message: e.message }, { status: 409 });
+    }
     log.error({ err: e }, "DELETE falhou");
     return NextResponse.json(
       { message: e instanceof Error ? e.message : "Erro ao excluir segmento." },
