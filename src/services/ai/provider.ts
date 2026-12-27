@@ -85,16 +85,17 @@ const REASONING_HEADROOM = 4000;
  * gastam tokens pensando (sem folga, a resposta saía vazia); Claude não tem
  * modo JSON sem esquema (o prompt já exige JSON e quem chama extrai).
  */
-function modelCallOptions(modelName: string, args: { temperature?: number; maxOutputTokens?: number; jsonMode?: boolean }) {
+function modelCallOptions(modelName: string, args: { temperature?: number; maxOutputTokens?: number; jsonMode?: boolean; reasoningEffort?: GenerateArgs["reasoningEffort"] }) {
   const info = v2ModelCaps(modelName);
   const isClaude = modelName.startsWith("claude-");
   const reasoning = info?.reasoning ?? false;
   const temperature = info && !info.temperature ? undefined : (args.temperature ?? 0.7);
   const maxOutputTokens = reasoning && args.maxOutputTokens ? args.maxOutputTokens + REASONING_HEADROOM : args.maxOutputTokens;
+  const effort = args.reasoningEffort ?? "low";
   const providerOptions = reasoning
     ? isClaude
-      ? { anthropic: { effort: "low" } }
-      : { openai: { reasoningEffort: "low", forceReasoning: true } }
+      ? { anthropic: { effort } }
+      : { openai: { reasoningEffort: effort, forceReasoning: true } }
     : undefined;
   return { temperature, maxOutputTokens, jsonMode: args.jsonMode && !isClaude, providerOptions };
 }
@@ -153,6 +154,8 @@ export type GenerateArgs = {
   /// Modo JSON da API: a resposta final é sempre um objeto JSON válido
   /// (o formato dos campos continua validado por quem chama).
   jsonMode?: boolean;
+  /// Esforço de raciocínio, só em modelos que raciocinam. Ausente = "low".
+  reasoningEffort?: "low" | "medium" | "high";
   /// Limite por tentativa (ms). Padrão: AI_LLM_TIMEOUT_MS (60 s).
   timeoutMs?: number;
   /// Tentativas (incluindo a primeira). Padrão: AI_LLM_MAX_ATTEMPTS.

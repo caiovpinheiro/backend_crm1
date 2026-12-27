@@ -667,11 +667,13 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const lookupsAndReply = (): ToolSet => Object.fromEntries(Object.entries(tools).filter(([k]) => k === DECISION_TOOL || /^(search_products|offers_by_price|knowledge_search)$/.test(k)));
   /** Valor máximo que a pessoa disse neste turno (o mais recente lido pelo modelo). */
   let turnLimit: number | undefined;
-  const ask = async (extra: ModelMessage[], o: { noTools?: boolean; only?: ToolSet } = {}) => {
+  const ask = async (extra: ModelMessage[], o: { noTools?: boolean; only?: ToolSet; main?: boolean } = {}) => {
     // Laço com ferramentas: o prazo cobre o laço inteiro (várias idas ao modelo). Tentativa que já consultou ou executou algo não recomeça do zero (repetiria ações); a falha cai na redação final com o que foi feito.
     const effectsAt = () => used.length + done.length;
     let tries = 0, before = effectsAt();
     const r = await generateWithTools({ model: a.model ?? a.config.model, apiKey: chatKey, system: o.noTools ? systemFor(false) : system, messages: [...messages, ...extra], tools: o.only ?? tools, maxSteps: 7, sumSteps: true, maxOutputTokens: 900,
+      // Só a conversa com a pessoa usa o esforço do agente; reescritas e conferências ficam no padrão do provedor de chamadas.
+      ...(o.main && a.config.reasoningEffort ? { reasoningEffort: a.config.reasoningEffort } : {}),
       ...(o.noTools ? {} : { timeoutMs: 150_000, onAttempt: () => { if (tries++ > 0 && effectsAt() > before) throw new Error("gateway_no_retry_after_effects"); before = effectsAt(); } }), ...(o.noTools ? { toolChoice: "none" as const } : o.only ? { toolChoice: "required" as const } : {}) });
     tokensIn += r.inputTokens; tokensOut += r.outputTokens;
     // Todo texto do modelo passa pelo extrator único: contrato escrito no texto vira só a mensagem; estrutura sem mensagem é descartada.
@@ -692,7 +694,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const redo = (draft: string, why: string) => ask([{ role: "user", content: `[sistema] ${draft ? `Rascunho que NÃO foi enviado (a pessoa não leu; não se refira a ele nem peça desculpa por ele): "${draft}" ` : ""}${why} Já consultado e feito neste turno: ${usedForRewrite()}. Escreva só a mensagem ao cliente.` }], { noTools: true }).catch(() => "");
 
   let reply = "";
-  try { reply = await ask([]); } catch {
+  try { reply = await ask([], { main: true }); } catch {
     // Nada foi enviado, executado nem consultado: o motor atual assume o mesmo turno. Com consulta ou ação feita, a redação final usa o que já se sabe.
     if (done.length === 0 && used.length === 0) return runGatewayFallback(a, "model_error");
   }
@@ -887,12 +889,12 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
         // Nada executado e nada enviado: o rascunho cai e a resposta cobre tudo.
         used.length = 0;
         reply = "";
-        try { reply = await ask([]); } catch { if (done.length === 0 && effects === 0) return runGatewayFallback(a, "model_error"); }
+        try { reply = await ask([], { main: true }); } catch { if (done.length === 0 && effects === 0) return runGatewayFallback(a, "model_error"); }
         if (silent) { await log(undefined); return { handoff: false, closed: false }; }
         if (!reply) reply = await redo("", "Responda agora ao cliente.");
       } else {
         // Ação já executada: nada se repete; a mensagem é reescrita cobrindo as mensagens novas, com consulta ao que a pessoa pediu de novo.
-        reply = await ask([{ role: "assistant", content: reply }, { role: "user", content: `[sistema] A pessoa escreveu mais enquanto você respondia: "${cp.absorbedText}". O que já foi consultado e feito neste turno (não repita): ${usedForRewrite()}. Se ela pediu algo novo (outro item, valor, condição), consulte agora antes de responder. Responda a tudo em uma só mensagem, chamando ${DECISION_TOOL}.` }], { only: lookupsAndReply() }).catch(() => reply);
+        reply = await ask([{ role: "assistant", content: reply }, { role: "user", content: `[sistema] A pessoa escreveu mais enquanto você respondia: "${cp.absorbedText}". O que já foi consultado e feito neste turno (não repita): ${usedForRewrite()}. Se ela pediu algo novo (outro item, valor, condição), consulte agora antes de responder. Responda a tudo em uma só mensagem, chamando ${DECISION_TOOL}.` }], { only: lookupsAndReply(), main: true }).catch(() => reply);
       }
       final = await finalize(reply);
       if (final === null) return runGatewayFallback(a, "claims_unchecked");

@@ -1018,6 +1018,11 @@ export interface V2AgentConfig {
   /** Tamanho preferido das respostas. */
   responseLength?: "short" | "medium" | "long";
   /**
+   * Esforço de raciocínio da chamada principal do turno no gateway, em modelos
+   * que raciocinam. Ausente = "low". Chamadas auxiliares ficam sempre em "low".
+   */
+  reasoningEffort?: "low" | "medium" | "high";
+  /**
    * Privacidade do contato. `greetingFirstNameOnly` (padrão ligado; só `false`
    * explícito desliga): saudações, mensagens com @nome e os dados que o modelo
    * pode citar usam só o primeiro nome. E-mail, telefone e CPF do contato que o
