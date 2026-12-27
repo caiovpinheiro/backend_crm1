@@ -648,6 +648,64 @@ describe("consulta repetida na mesma resposta (mensagem nova no meio do turno)",
   });
 });
 
+describe("a condição gravada é a do cartão, mesmo com a consulta repetida depois da próxima alternativa", () => {
+  const search: [string, any] = ["search_products", { query: "Item a" }];
+  const next: [string, any] = ["request_next_price_option", { productId: "a" }];
+  const offer: [string, any] = ["send_offer", { productId: "a" }];
+  // Vigente 950; a próxima alternativa autorizada é 850.
+  const bench = () => {
+    w.governed = true;
+    w.products = [ROW("a", "Item a", [{ channel: "Delta", price: 1000, discountPercent: 5 }, { channel: "Gama", price: 1000, discountPercent: 15 }])];
+  };
+  /** O cartão saiu com 850, é isso que fica gravado, e a consulta do turno seguinte devolve 850. */
+  const expectCardPrice = async () => {
+    expect(w.actions.filter((x) => x.type === "send_product")).toHaveLength(1);
+    expect(w.sent.filter((t) => t.includes("850,00"))).toHaveLength(1);
+    expect(w.sent.join(" ")).not.toContain("950,00");
+    expect(gwv()?.a?.map((c: any) => c.finalPrice)).toEqual([850]);
+    w.toolResults.length = 0;
+    script({ calls: [search], mensagem: "Certo." });
+    await runGatewayTurn(inbound("quanto era mesmo?"));
+    expect(w.toolResults.at(-1).products[0].priceFacts).toMatchObject({ finalPrice: 850, source: "presented" });
+  };
+
+  it("consulta, próxima alternativa, consulta repetida e cartão na mesma ida", async () => {
+    bench();
+    script({ calls: [search, next, search, offer], mensagem: "Enviei a proposta. Quer seguir?" });
+    await runGatewayTurn(inbound("tem condição melhor?"));
+    expect(w.toolResults[1]).toMatchObject({ alreadyAttempted: true });
+    await expectCardPrice();
+  });
+
+  it("a conferência devolve o rascunho: a nova ida repete a consulta e envia o cartão", async () => {
+    bench();
+    w.claimVerdict = "Enviei o cartão do Item a.";
+    script({ calls: [search, next], mensagem: "Enviei o cartão do Item a." });
+    w.script.push(async (c: any) => { w.claimVerdict = "OK"; return say({ calls: [search, offer], mensagem: "Enviei o cartão do Item a. Quer seguir?" })(c); });
+    await runGatewayTurn(inbound("tem condição melhor?"));
+    expect(w.toolResults[1]).toMatchObject({ alreadyAttempted: true });
+    await expectCardPrice();
+  });
+
+  // Refazer do zero depois de liberar a alternativa não acontece: a alternativa liberada conta como efeito.
+  it("com o ponto de conferência real, a alternativa já liberada leva a reescrita, não a refazer do zero", async () => {
+    bench();
+    w.realMerge = true;
+    w.waitingTurn = "e como funciona?";
+    script({ calls: [search, next], mensagem: "Vou te enviar." }, { mensagem: "Funciona assim." });
+    await runGatewayTurn(inbound("tem condição melhor?"));
+    expect(w.seen.at(-1)!.lastUser).toContain("A pessoa escreveu mais enquanto você respondia");
+  });
+
+  it("cartão de condição já apresentada em turno anterior não duplica o compromisso", async () => {
+    bench();
+    w.state = { collectedVariables: { gateway: { presented: { a: [{ option: "Gama", finalPrice: 850, listPrice: 1000, discountPercent: 15, at: "2026-01-01T00:00:00.000Z" }] } } } };
+    script({ calls: [search, offer], mensagem: "Enviei a proposta. Quer seguir?" });
+    await runGatewayTurn(inbound("manda o cartão"));
+    await expectCardPrice();
+  });
+});
+
 describe("conta do aviso no mesmo turno em que o cartão sai", () => {
   const row = (id: string, list: number) => ({ ...ROW(id, `Item ${id}`, [{ channel: "Delta", price: list, discountPercent: 15 }]), price: list });
   // Item a: cheio 163,47, vigente 138,95; com o percentual do aviso, 147,12. Item b: cheio 193,93, vigente 164,84; com o aviso, 174,54.
@@ -656,12 +714,12 @@ describe("conta do aviso no mesmo turno em que o cartão sai", () => {
     if (before) w.state = { collectedVariables: { gateway: { presented: { b: [{ option: "Delta", finalPrice: 164.84, listPrice: 193.93, discountPercent: 15, at: "2026-01-01T00:00:00.000Z" }] } } } };
     return { ...CFG(), notices: [{ id: "n", title: "Condição", message: "15% no primeiro período, 10% do segundo em diante.", startsAt: "2000-01-01T00:00:00Z", endsAt: "2999-01-01T00:00:00Z" }] };
   };
-  const turn = async (figure: string, before: boolean) => {
-    const config = bench(before);
-    const draft = `Do segundo período em diante fica ${figure}, com 10% sobre o preço cheio. Quer seguir?`;
-    script({ calls: [["search_products", { query: "Item" }], ["send_offer", { productId: "a" }]], mensagem: draft }, { text: "Quer seguir?" });
+  const turn = async (figure: string, before: boolean, o: { message?: string; cards?: string[] } = {}) => {
+    const config = bench(before), cards = o.cards ?? ["a"];
+    const draft = o.message ?? `Do segundo período em diante fica ${figure}, com 10% sobre o preço cheio. Quer seguir?`;
+    script({ calls: [["search_products", { query: "Item" }], ...cards.map((productId): [string, any] => ["send_offer", { productId }])], mensagem: draft }, { text: "Quer seguir?" });
     await runGatewayTurn(inbound("e depois?", { config }));
-    expect(w.actions.filter((x) => x.type === "send_product")).toHaveLength(1);
+    expect(w.actions.filter((x) => x.type === "send_product")).toHaveLength(cards.length);
     return draft;
   };
 
@@ -685,9 +743,28 @@ describe("conta do aviso no mesmo turno em que o cartão sai", () => {
   });
 
   it("item apresentado antes continua valendo como base, e a conferência recebe o nome dele", async () => {
-    await turn("R$ 174,54", true);
+    const draft = await turn("R$ 174,54", true, { message: "No Item b, do segundo período em diante fica R$ 174,54, com 10% sobre o preço cheio. Quer seguir?" });
+    expect(w.sent.at(-1)).toBe(draft);
     expect(w.asks).toHaveLength(1);
     expect(w.asks[0]).toContain("Conta: R$ 174,54, calculado sobre o preço cheio R$ 193,93 de Item b.");
+  });
+
+  it("valor de um item dito de outro, conferente NAO: barrado", async () => {
+    w.noticeVerdict = "NAO";
+    await turn("R$ 147,12", true, { message: "O Item b depois fica R$ 147,12. Quer seguir?" });
+    expect(w.asks).toHaveLength(1);
+    expect(w.asks[0]).toContain("Conta: R$ 147,12, calculado sobre o preço cheio R$ 163,47 de Item a.");
+    expect(w.sent.join(" ")).not.toContain("147,12");
+  });
+
+  it("dois cartões no mesmo turno: a conta de cada item tem a sua base", async () => {
+    const draft = await turn("", false, { cards: ["a", "b"], message: "Depois o Item a fica R$ 147,12 e o Item b R$ 174,54. Quer seguir?" });
+    expect(w.sent.at(-1)).toBe(draft);
+    expect(w.asks).toHaveLength(1);
+    expect(w.asks[0]).toContain("R$ 147,12, calculado sobre o preço cheio R$ 163,47 de Item a.");
+    expect(w.asks[0]).toContain("R$ 174,54, calculado sobre o preço cheio R$ 193,93 de Item b.");
+    expect(gwv()?.a?.map((c: any) => c.finalPrice)).toEqual([138.95]);
+    expect(gwv()?.b?.map((c: any) => c.finalPrice)).toEqual([164.84]);
   });
 
   it("valor que não é o cheio menos o percentual do aviso continua barrado", async () => {

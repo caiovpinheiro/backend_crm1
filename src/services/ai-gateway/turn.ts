@@ -539,8 +539,8 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   for (const [name, t] of Object.entries(buildV2ToolSet({ config: a.config, context: a.context, agentId: a.agent.configId, apiKey }).tools)) {
     const run = t.execute as ((x: unknown, o: unknown) => Promise<unknown>) | undefined;
     tools[name] = { ...t, execute: async (x: unknown, o: unknown) => { const result = await run?.(x, o); looked = true;
-      // O modelo recebe o aviso de repetição; a conferência lê o resultado em si (depois de refazer o turno, `used` só tem a repetição).
-      const real = unwrapReplay(result); used.push({ toolName: name, args: x, result: real }); await noticeFromResult(real).catch(() => undefined); return result; } } as ToolSet[string];
+      // O modelo recebe o aviso de repetição. Depois de refazer o turno `used` só tem a repetição, e a conferência precisa do resultado em si; se o original ainda está em `used`, a repetição fica embrulhada para não passar por consulta mais recente.
+      const real = unwrapReplay(result); used.push({ toolName: name, args: x, result: used.some((u) => u.result === real) ? result : real }); await noticeFromResult(real).catch(() => undefined); return result; } } as ToolSet[string];
   }
   if (a.config.productPolicy?.enabled && a.config.productPolicy.sendCard !== false) add("send_offer", "Envia ao cliente o cartão oficial de um item já consultado (nome, valor e condições). `abertura` = uma ou duas frases curtas que apresentam o item e saem ANTES do cartão; sem pergunta e sem números (valores só no cartão). Preencha sempre.", z.object({ productId: z.string(), abertura: z.string().optional() }), async ({ productId, abertura }) => {
     const opening = (abertura ?? "").trim();
