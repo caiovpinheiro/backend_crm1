@@ -461,6 +461,7 @@ describe("negociação progressiva no turno (oferta inicial → alternativas, um
     expect(w.sent).toEqual([DRAFT]);
     expect(w.asks[0]).toContain("Preço nosso com fonte: R$ 155,14.");
     expect(w.asks[0]).toContain("aceita, confirma ou oferece");
+    expect(w.asks[0]).toContain("é comparação, não desconto");
     expect(w.asks[0]).toContain("Valor citado pela pessoa: R$ 159,00.");
     expect(w.asks[0]).toContain("valor citado pela pessoa: R$ 5,84, R$ 3,86.");
   });

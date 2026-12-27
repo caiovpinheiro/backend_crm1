@@ -720,7 +720,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
       quoted.length ? `Valor citado pela pessoa: ${quoted.join(", ")}.` : "",
       differences.length ? `Diferença calculada entre um preço nosso e um valor citado pela pessoa: ${differences.join(", ")}.` : "",
     ].filter(Boolean).join(" ");
-    return (await confirms(`${origin}\n\nA mensagem abaixo aceita, confirma ou oferece ${all.join(", ")} como preço, desconto ou condição nossa? Citar o valor que a pessoa viu, para comparar com o nosso preço, não é oferecê-lo.\n\n${t}`, "nao")) ? [] : all;
+    return (await confirms(`${origin}\n\nA mensagem abaixo aceita, confirma ou oferece ${all.join(", ")} como preço, desconto ou condição nossa? Citar o valor que a pessoa viu, para comparar com o nosso preço, não é oferecê-lo. Dizer quanto o nosso preço fica acima ou abaixo do valor que a pessoa viu é comparação, não desconto.\n\n${t}`, "nao")) ? [] : all;
   };
   /** Conta sobre o percentual de um aviso: vale só dita como o aviso diz. Devolve os recusados. */
   const refusedByNotice = async (t: string): Promise<string[]> => {
