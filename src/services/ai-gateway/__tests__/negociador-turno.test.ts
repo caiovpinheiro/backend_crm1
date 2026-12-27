@@ -16,7 +16,7 @@ const h = vi.hoisted(() => {
     state: null as null | { collectedVariables: Record<string, unknown>; owner?: string },
     script: [] as Array<(c: { tools: any; kind: string; messages: any[] }) => Promise<any>>, seen: [] as Array<{ kind: string; toolNames: string[]; lastUser: string; system: string }>,
     individual: new Map<string, any>(), checkpoints: [] as any[], stopTagged: false, scheduling: false,
-    products: [] as any[], stateFail: { skip: 0, n: 0 }, lost: false, cardMsgs: 1, realMerge: false, waitingTurn: null as string | null, rewriteSend: false, quoteVerdict: "NAO", noticeVerdict: "SIM", claimVerdict: "OK", asks: [] as string[],
+    products: [] as any[], stateFail: { skip: 0, n: 0 }, lost: false, cardMsgs: 1, realMerge: false, governed: false, toolResults: [] as any[], waitingTurn: null as string | null, rewriteSend: false, quoteVerdict: "NAO", noticeVerdict: "SIM", claimVerdict: "OK", asks: [] as string[],
   };
   class Uniq extends Error { code = "P2002"; }
   const idk = (o: string, k: string) => `${o}|${k}`;
@@ -74,9 +74,21 @@ vi.mock("@/services/ai-v2/action-policy", () => ({ allowedFlowIdsFor: () => [], 
 vi.mock("@/services/ai-v2/cost-guard", () => ({ checkV2CostCap: async () => ({ allowed: true }) }));
 vi.mock("@/services/ai-v2/llm", async () => {
   const { tool } = await import("ai"); const { z } = await import("zod"); const t = await import("@/services/ai-v2/tools");
+  const { ToolCallGovernor, replayPayload } = await import("@/services/ai/tool-governor");
   return {
     actionStageNames: async () => [{ id: "st-1", name: "Fechamento" }], describeAllowedFlows: async () => [], currentDateLine: () => "", emojiInstruction: () => "",
-    buildV2ToolSet: ({ config, apiKey }: any) => ((w as any).toolKey = apiKey, { tools: { search_products: tool({ description: "busca", inputSchema: z.object({ query: z.string() }), execute: async ({ query }: any) => t.searchV2Products({ query, allowedIds: config.productPolicy?.allowedProductIds, priceChannel: config.productPolicy?.priceChannel }) }) } }),
+    // `w.governed`: a consulta passa pelo governador de verdade, como no motor: a repetição na mesma resposta volta embrulhada.
+    buildV2ToolSet: ({ config, apiKey }: any) => {
+      (w as any).toolKey = apiKey;
+      const governor = new ToolCallGovernor({ maxToolCallsPerRun: 10, maxRepeatsPerTool: 5 });
+      return { tools: { search_products: tool({ description: "busca", inputSchema: z.object({ query: z.string() }), execute: async ({ query }: any) => {
+        const d = w.governed ? governor.decide("search_products", { query }) : null;
+        const result = d?.action === "replay" ? replayPayload("search_products", d.previousResult) : await t.searchV2Products({ query, allowedIds: config.productPolicy?.allowedProductIds, priceChannel: config.productPolicy?.priceChannel });
+        if (d?.action === "run") governor.record("search_products", { query }, result);
+        w.toolResults.push(result);
+        return result;
+      } }) } };
+    },
   };
 });
 vi.mock("@/services/ai-v2/state", () => ({
@@ -187,7 +199,7 @@ const inbound = (text: string, over: Record<string, unknown> = {}) => {
     agent: { userId: "agente-1", configId: "cfg-1" }, config: CFG(), context: {}, actionCtx: { autonomyMode: "AUTONOMOUS", dealId: "d1" }, stopTag: "parar", ownsTurn: async () => !w.lost, ...over } as never;
 };
 const reset = () => {
-  Object.assign(w, { stateFail: { skip: 0, n: 0 }, lost: false, cardMsgs: 1, realMerge: false, waitingTurn: null, rewriteSend: false, quoteVerdict: "NAO", noticeVerdict: "SIM", claimVerdict: "OK", asks: [], clock: 1_000_000, seq: 0, history: [], sent: [], notes: [], tasks: [], actions: [], logs: [], trips: { main: 0, redo: 0, replyOnly: 0, check: 0 }, dead: false, crashAt: "", state: { collectedVariables: {} }, script: [], seen: [], individual: new Map(), checkpoints: [], stopTagged: false, scheduling: false, products: [ROW("a", "Item a"), ROW("z", "Item z", [{ channel: "Zeta", price: 1000, discountPercent: 5 }, { channel: "Eta", price: 1000, discountPercent: 8 }])] });
+  Object.assign(w, { stateFail: { skip: 0, n: 0 }, lost: false, cardMsgs: 1, realMerge: false, governed: false, toolResults: [], waitingTurn: null, rewriteSend: false, quoteVerdict: "NAO", noticeVerdict: "SIM", claimVerdict: "OK", asks: [], clock: 1_000_000, seq: 0, history: [], sent: [], notes: [], tasks: [], actions: [], logs: [], trips: { main: 0, redo: 0, replyOnly: 0, check: 0 }, dead: false, crashAt: "", state: { collectedVariables: {} }, script: [], seen: [], individual: new Map(), checkpoints: [], stopTagged: false, scheduling: false, products: [ROW("a", "Item a"), ROW("z", "Item z", [{ channel: "Zeta", price: 1000, discountPercent: 5 }, { channel: "Eta", price: 1000, discountPercent: 8 }])] });
   w.ledger.clear(); turnSeq = 0;
 };
 /** `presented` do estado, reduzido ao nome da opção de cada compromisso (o valor está em `gwv`). */
@@ -612,6 +624,27 @@ describe("ponto de conferência antes de enviar (três casos) e uma só resposta
     await runGatewayTurn(inbound("primeira"));
     await runGatewayTurn(inbound("segunda"));
     expect(w.sent).toEqual(["Primeira resposta.", "Segunda resposta."]);
+  });
+});
+
+describe("consulta repetida na mesma resposta (mensagem nova no meio do turno)", () => {
+  const ask = async (second: string) => {
+    w.governed = true;
+    w.checkpoints.push(merged("e como funciona?", "redo_all"));
+    const search: [string, any] = ["search_products", { query: "Item a" }];
+    script({ calls: [search], mensagem: "O Item a sai por R$ 1.000,00." }, { calls: [search], mensagem: second });
+    // Reescrita pedida pelo motor quando barra um valor: sem valores.
+    script({ text: "Funciona assim." });
+    await runGatewayTurn(inbound("esse valor vale até quando?"));
+    expect(w.toolResults[1]).toMatchObject({ alreadyAttempted: true });
+  };
+  it("o preço da consulta continua com fonte quando o resultado volta embrulhado", async () => {
+    await ask("O Item a sai por R$ 1.000,00. Funciona assim.");
+    expect(w.sent).toEqual(["O Item a sai por R$ 1.000,00. Funciona assim."]);
+  });
+  it("valor que a consulta não devolveu continua barrado", async () => {
+    await ask("O Item a sai por R$ 640,00.");
+    expect(w.sent.join(" ")).not.toContain("640");
   });
 });
 

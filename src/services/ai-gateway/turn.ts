@@ -15,6 +15,7 @@ import { agendaTimezone, isOptOut, normalizeForMatch } from "@/services/ai-v2/ag
 import { checkV2CostCap } from "@/services/ai-v2/cost-guard";
 import { unsupportedFigures } from "@/services/ai-v2/ground-reply";
 import { profilePromptSection } from "@/services/ai-v2/conversation-profile";
+import { unwrapReplay } from "@/services/ai/tool-governor";
 import { actionStageNames, buildV2ToolSet, currentDateLine, describeAllowedFlows, emojiInstruction } from "@/services/ai-v2/llm";
 import { logV2Turn } from "@/services/ai-v2/log";
 import { listV2ProductsByPrice, requestNextPriceOption } from "@/services/ai-v2/tools";
@@ -534,7 +535,9 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const names = <T extends { id: string; name: string }>(l: T[]) => l.map((x) => x.name) as [string, ...string[]];
   for (const [name, t] of Object.entries(buildV2ToolSet({ config: a.config, context: a.context, agentId: a.agent.configId, apiKey }).tools)) {
     const run = t.execute as ((x: unknown, o: unknown) => Promise<unknown>) | undefined;
-    tools[name] = { ...t, execute: async (x: unknown, o: unknown) => { const result = await run?.(x, o); looked = true; used.push({ toolName: name, args: x, result }); await noticeFromResult(result).catch(() => undefined); return result; } } as ToolSet[string];
+    tools[name] = { ...t, execute: async (x: unknown, o: unknown) => { const result = await run?.(x, o); looked = true;
+      // O modelo recebe o aviso de repetição; a conferência lê o resultado em si (depois de refazer o turno, `used` só tem a repetição).
+      const real = unwrapReplay(result); used.push({ toolName: name, args: x, result: real }); await noticeFromResult(real).catch(() => undefined); return result; } } as ToolSet[string];
   }
   if (a.config.productPolicy?.enabled && a.config.productPolicy.sendCard !== false) add("send_offer", "Envia ao cliente o cartão oficial de um item já consultado (nome, valor e condições). `abertura` = uma ou duas frases curtas que apresentam o item e saem ANTES do cartão; sem pergunta e sem números (valores só no cartão). Preencha sempre.", z.object({ productId: z.string(), abertura: z.string().optional() }), async ({ productId, abertura }) => {
     const opening = (abertura ?? "").trim();
