@@ -100,11 +100,11 @@ const matches = (v: number, exact: number) => Math.abs(v - exact) < 0.0099 || Ma
 /**
  * Separa o que a resposta traz sem fonte direta:
  *  - `invented`: sem origem, a frase sai;
- *  - `quoted` (a pessoa escreveu o valor) e `differences` (conta entre um preço com fonte e um valor dela): só passam se a mensagem não os aceita nem oferece;
+ *  - `quoted` (a pessoa escreveu o valor) e `differences` (conta entre um preço com fonte e um valor dela): só passam se a mensagem não os aceita nem oferece; `accounts` traz toda conta que justifica cada diferença (o sentido é price contra client);
  *  - `byNotice` (preço cheio menos percentual de aviso, de um produto já apresentado, entre o preço vigente e o cheio dele; nenhum apresentado entre os consultados: um só preço cheio consultado): só passa se a mensagem o apresenta como o aviso diz.
  * Fora das listas: valor com fonte (consulta, aviso, já apresentado).
  */
-export function judgeFigures(reply: string, s: { used: Array<{ toolName: string; args?: unknown; result: unknown }>; notices: string; presented?: GatewayConvState["presented"]; clientText: string; money: OrgMoney }): { invented: string[]; quoted: string[]; differences: string[]; byNotice: string[]; bases: Array<{ figure: string; id: unknown; list: number }> } {
+export function judgeFigures(reply: string, s: { used: Array<{ toolName: string; args?: unknown; result: unknown }>; notices: string; presented?: GatewayConvState["presented"]; clientText: string; money: OrgMoney }): { invented: string[]; quoted: string[]; differences: string[]; byNotice: string[]; bases: Array<{ figure: string; id: unknown; list: number }>; accounts: Array<{ figure: string; price: number; client: number }> } {
   type Facts = { listPrice?: unknown; finalPrice?: unknown } | null | undefined;
   const found = s.used.filter((u) => PRODUCT_TOOLS.has(u.toolName)).map((u) => {
     const r = (u.result ?? {}) as { products?: Array<{ id?: string; priceFacts?: Facts } | null>; priceFacts?: Facts };
@@ -132,14 +132,17 @@ export function judgeFigures(reply: string, s: { used: Array<{ toolName: string;
   // Nenhum apresentado entre os consultados: com preços cheios diferentes no turno não se sabe de qual produto é a conta, e ela não vale.
   const oneList = new Set(facts.map((f) => f.list)).size === 1;
   const basesOf = (v: number) => (own.length ? own.filter((b) => under(v, b)) : oneList && facts.every((f) => under(v, f)) ? facts : []);
-  const out = { invented: [] as string[], quoted: [] as string[], differences: [] as string[], byNotice: [] as string[], bases: [] as Array<{ figure: string; id: unknown; list: number }> };
+  const out = { invented: [] as string[], quoted: [] as string[], differences: [] as string[], byNotice: [] as string[], bases: [] as Array<{ figure: string; id: unknown; list: number }>, accounts: [] as Array<{ figure: string; price: number; client: number }> };
   for (const figure of unsourcedFigures(reply, source, s.money)) {
     const v = amountsOf(figure)[0];
     if (v === undefined) out.invented.push(figure);
     else if (basesOf(v).length) { out.byNotice.push(figure); out.bases.push(...basesOf(v).map((b) => ({ figure, id: b.id, list: b.list }))); }
     else if (client.some((c) => Math.abs(c - v) < 0.005)) out.quoted.push(figure);
-    else if (v > 0 && client.some((c) => prices.some((p) => v < Math.min(p, c) && matches(v, Math.abs(p - c))))) out.differences.push(figure);
-    else out.invented.push(figure);
+    else {
+      const sums = v > 0 ? client.flatMap((c) => prices.filter((p) => v < Math.min(p, c) && matches(v, Math.abs(p - c))).map((price) => ({ figure, price, client: c }))) : [];
+      if (sums.length) { out.differences.push(figure); out.accounts.push(...sums); }
+      else out.invented.push(figure);
+    }
   }
   return out;
 }
@@ -712,15 +715,16 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   };
   /** Valor que só o cliente disse, ou conta sobre ele: citar pode, aceitar não. Devolve os recusados. */
   const refusedQuotes = async (t: string): Promise<string[]> => {
-    const { quoted, differences } = figures(t), all = [...quoted, ...differences];
+    const { quoted, differences, accounts } = figures(t), all = [...quoted, ...differences];
     if (!all.length) return [];
     const ours = amounts(t).map((f) => `R$ ${f}`).filter((f) => !suspect(t).includes(f));
     const origin = [
       ours.length ? `Preço nosso com fonte: ${[...new Set(ours)].join(", ")}.` : "",
       quoted.length ? `Valor citado pela pessoa: ${quoted.join(", ")}.` : "",
-      differences.length ? `Diferença calculada entre um preço nosso e um valor citado pela pessoa: ${differences.join(", ")}.` : "",
+      accounts.length ? `Conta conferida: ${[...new Set(accounts.map((c) => `o nosso preço ${canon(c.price)} fica ${c.figure} ${c.price > c.client ? "acima" : "abaixo"} de ${canon(c.client)}`))].join("; ")}.` : "",
     ].filter(Boolean).join(" ");
-    return (await confirms(`${origin}\n\nA mensagem abaixo aceita, confirma ou oferece ${all.join(", ")} como preço, desconto ou condição nossa? Citar o valor que a pessoa viu, para comparar com o nosso preço, não é oferecê-lo. Dizer quanto o nosso preço fica acima ou abaixo do valor que a pessoa viu é comparação, não desconto.\n\n${t}`, "nao")) ? [] : all;
+    const direction = accounts.length ? " Dizer quanto o nosso preço fica acima ou abaixo do valor que a pessoa viu é comparação, não desconto, desde que no mesmo sentido da conta conferida. Se a mensagem troca o sentido da conta (diz abaixo onde a conta diz acima, ou o contrário), responda SIM." : "";
+    return (await confirms(`${origin}\n\nA mensagem abaixo aceita, confirma ou oferece ${all.join(", ")} como preço, desconto ou condição nossa? Citar o valor que a pessoa viu, para comparar com o nosso preço, não é oferecê-lo.${direction}\n\n${t}`, "nao")) ? [] : all;
   };
   /** Conta sobre o percentual de um aviso: vale só dita como o aviso diz. Devolve os recusados. */
   const refusedByNotice = async (t: string): Promise<string[]> => {

@@ -461,9 +461,10 @@ describe("negociação progressiva no turno (oferta inicial → alternativas, um
     expect(w.sent).toEqual([DRAFT]);
     expect(w.asks[0]).toContain("Preço nosso com fonte: R$ 155,14.");
     expect(w.asks[0]).toContain("aceita, confirma ou oferece");
-    expect(w.asks[0]).toContain("é comparação, não desconto");
+    expect(w.asks[0]).toContain("é comparação, não desconto, desde que no mesmo sentido da conta conferida.");
     expect(w.asks[0]).toContain("Valor citado pela pessoa: R$ 159,00.");
-    expect(w.asks[0]).toContain("valor citado pela pessoa: R$ 5,84, R$ 3,86.");
+    expect(w.asks[0]).toContain("Conta conferida: o nosso preço R$ 164,84 fica R$ 5,84 acima de R$ 159,00; o nosso preço R$ 155,14 fica R$ 3,86 abaixo de R$ 159,00.");
+    expect(w.asks[0]).toContain("Se a mensagem troca o sentido da conta");
   });
 
   it("conferente SIM: a alternativa liberada chega à pessoa e o valor citado não (redação dirigida ou o mínimo)", async () => {
@@ -485,8 +486,17 @@ describe("negociação progressiva no turno (oferta inicial → alternativas, um
     script({ ...QUOTE, mensagem: "A diferença é de R$ 200,00. Consigo R$ 900,00." });
     await runGatewayTurn(inbound("vi por 700 em outro lugar"));
     const ask = w.asks.find((q) => q.includes("R$ 200,00"))!;
-    expect(ask).toContain("Diferença calculada");
+    expect(ask).toContain("Conta conferida: o nosso preço R$ 900,00 fica R$ 200,00 acima de R$ 700,00.");
     expect(ask).not.toContain("Valor citado pela pessoa: R$ 200,00");
+  });
+
+  it("só valor citado, sem conta: a pergunta não fala de conta nem de sentido", async () => {
+    script({ ...QUOTE, mensagem: "Você viu por R$ 700,00. Consigo R$ 900,00." });
+    await runGatewayTurn(inbound("vi por 700 em outro lugar"));
+    const ask = w.asks.find((q) => q.includes("Valor citado pela pessoa"))!;
+    expect(ask).toContain("não é oferecê-lo.\n\n");
+    expect(ask).not.toContain("Conta conferida");
+    expect(ask).not.toContain("sentido da conta");
   });
 
   it("conta sobre percentual de aviso: só sai se o conferente disser SIM; abaixo do preço vigente nem chega a ele", async () => {

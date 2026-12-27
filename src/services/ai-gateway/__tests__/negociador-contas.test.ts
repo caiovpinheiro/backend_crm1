@@ -6,7 +6,7 @@ const money = { currency: "BRL", locale: "pt-BR" } as never;
 const used = [{ toolName: "search_products", result: { products: [{ id: "a", priceFacts: { finalPrice: 164.84, listPrice: 193.93, discountPercent: 15 } }] } }];
 const notices = "- Segundo período: 10% sobre o preço cheio.";
 const presented = { a: [{ option: "Gama", finalPrice: 164.84, listPrice: 193.93, discountPercent: 15, at: "2026-01-01T00:00:00.000Z" }] };
-const judge = (reply: string, o: Partial<Parameters<typeof judgeFigures>[1]> = {}) => { const { bases: _, ...lists } = judgeFigures(reply, { used, notices, clientText: "vi por 159", money, ...o }); return lists; };
+const judge = (reply: string, o: Partial<Parameters<typeof judgeFigures>[1]> = {}) => { const { bases: _, accounts: __, ...lists } = judgeFigures(reply, { used, notices, clientText: "vi por 159", money, ...o }); return lists; };
 const none = { invented: [], quoted: [], differences: [], byNotice: [] };
 const OK = none;
 
@@ -24,6 +24,15 @@ describe("judgeFigures", () => {
     expect(judge("A diferença é de R$ 5,84", { used: [], notices: "", presented })).toEqual({ ...none, differences: ["R$ 5,84"] });
     expect(judge("A diferença é de R$ 5,83").invented).toEqual(["R$ 5,83"]);
     expect(judge("A diferença é de R$ 5,84", { clientText: "quero saber" }).invented).toEqual(["R$ 5,84"]);
+  });
+  it("cada diferença leva a conta que a justifica, com o sentido; casando com dois preços, leva as duas", () => {
+    const accounts = (reply: string, result: Parameters<typeof judgeFigures>[1]["used"] = used) => judgeFigures(reply, { used: result, notices, clientText: "vi por 159", money }).accounts;
+    const two = [{ toolName: "search_products", result: { products: [{ id: "a", priceFacts: { finalPrice: 164.84 } }, { id: "b", priceFacts: { finalPrice: 155.14 } }] } }];
+    // price > client = acima; price < client = abaixo.
+    expect(accounts("Diferença de R$ 5,84 e de R$ 3,86", two)).toEqual([{ figure: "R$ 5,84", price: 164.84, client: 159 }, { figure: "R$ 3,86", price: 155.14, client: 159 }]);
+    const both = [{ toolName: "search_products", result: { products: [{ id: "a", priceFacts: { finalPrice: 164.84 } }, { id: "b", priceFacts: { finalPrice: 153.16 } }] } }];
+    expect(accounts("A diferença é de R$ 5,84", both)).toEqual([{ figure: "R$ 5,84", price: 164.84, client: 159 }, { figure: "R$ 5,84", price: 153.16, client: 159 }]);
+    expect(accounts("A diferença é de R$ 5,83")).toEqual([]);
   });
   it("preço cheio menos percentual de aviso: só acima do preço vigente, e para conferência", () => {
     expect(judge("Do segundo período em diante fica R$ 174,54")).toEqual({ ...none, byNotice: ["R$ 174,54"] });
