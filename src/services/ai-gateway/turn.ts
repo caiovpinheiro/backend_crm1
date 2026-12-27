@@ -772,7 +772,10 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     const { byNotice, bases } = figures(t);
     if (!byNotice.length) return [];
     const sums = [...new Set(await Promise.all(bases.map(async (b) => `${b.figure}, calculado sobre o preço cheio ${canon(b.list)} de ${await nameOf(String(b.id))}.`)))];
-    return (await confirms(`Aviso em vigor:\n${notices}\n\nConta: ${sums.join(" ")}\n\nA mensagem abaixo apresenta ${byNotice.join(", ")} de acordo com esse aviso, na situação que ele descreve e para o item da conta, e não como condição nova?\n\n${t}`, "sim")) ? [] : byNotice;
+    // O conferente não vê os cartões: sem isto, a conta do item que acabou de sair passaria por conta de outro sem ele saber.
+    const sentNow = await Promise.all([...cardProducts()].map(nameOf));
+    const carded = sentNow.length ? `Itens com cartão enviado neste turno: ${sentNow.join(", ")}. Se a conta for de um item que não está nessa lista, só responda SIM se a mensagem deixar claro de qual item é o valor.\n\n` : "";
+    return (await confirms(`Aviso em vigor:\n${notices}\n\nConta: ${sums.join(" ")}\n\n${carded}A mensagem abaixo apresenta ${byNotice.join(", ")} de acordo com esse aviso, na situação que ele descreve e para o item da conta, e não como condição nova?\n\n${t}`, "sim")) ? [] : byNotice;
   };
   /** Nova redação feita pela conferência de valores: também não pode afirmar o que os registros não mostram. "" = não serve. */
   const rewritten = async (draft: string, why: string): Promise<string> => {

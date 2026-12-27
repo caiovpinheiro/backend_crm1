@@ -173,6 +173,7 @@ import { runWithV2Trace, takeV2Facts } from "@/services/ai-v2/trace";
 import { profilePromptSection } from "@/services/ai-v2/conversation-profile";
 import { engineInstructions } from "../decision";
 import { exitMarkActive, readGatewayState } from "../conv-state";
+import { noticesForTurn, noticesPromptSection } from "@/services/ai-v2/notices";
 import { loadActionLedger, runOnce } from "../once";
 import { textKey } from "../commitments";
 
@@ -709,13 +710,13 @@ describe("a condição gravada é a do cartão, mesmo com a consulta repetida de
 describe("conta do aviso no mesmo turno em que o cartão sai", () => {
   const row = (id: string, list: number) => ({ ...ROW(id, `Item ${id}`, [{ channel: "Delta", price: list, discountPercent: 15 }]), price: list });
   // Item a: cheio 163,47, vigente 138,95; com o percentual do aviso, 147,12. Item b: cheio 193,93, vigente 164,84; com o aviso, 174,54.
-  const bench = (before = false) => {
-    w.products = [row("a", 163.47), row("b", 193.93), row("c", 310)];
-    if (before) w.state = { collectedVariables: { gateway: { presented: { b: [{ option: "Delta", finalPrice: 164.84, listPrice: 193.93, discountPercent: 15, at: "2026-01-01T00:00:00.000Z" }] } } } };
+  const bench = (before = false, listB = 193.93) => {
+    w.products = [row("a", 163.47), row("b", listB), row("c", 310)];
+    if (before) w.state = { collectedVariables: { gateway: { presented: { b: [{ option: "Delta", finalPrice: listB === 163.47 ? 138.95 : 164.84, listPrice: listB, discountPercent: 15, at: "2026-01-01T00:00:00.000Z" }] } } } };
     return { ...CFG(), notices: [{ id: "n", title: "Condição", message: "15% no primeiro período, 10% do segundo em diante.", startsAt: "2000-01-01T00:00:00Z", endsAt: "2999-01-01T00:00:00Z" }] };
   };
-  const turn = async (figure: string, before: boolean, o: { message?: string; cards?: string[] } = {}) => {
-    const config = bench(before), cards = o.cards ?? ["a"];
+  const turn = async (figure: string, before: boolean, o: { message?: string; cards?: string[]; listB?: number } = {}) => {
+    const config = bench(before, o.listB), cards = o.cards ?? ["a"];
     const draft = o.message ?? `Do segundo período em diante fica ${figure}, com 10% sobre o preço cheio. Quer seguir?`;
     script({ calls: [["search_products", { query: "Item" }], ...cards.map((productId): [string, any] => ["send_offer", { productId }])], mensagem: draft }, { text: "Quer seguir?" });
     await runGatewayTurn(inbound("e depois?", { config }));
@@ -778,6 +779,40 @@ describe("conta do aviso no mesmo turno em que o cartão sai", () => {
     await turn("R$ 147,12", false);
     expect(w.sent.join(" ")).not.toContain("147,12");
     expect(w.asks).toEqual([]);
+  });
+
+  const CARD_A = "Itens com cartão enviado neste turno: Item a. Se a conta for de um item que não está nessa lista, só responda SIM se a mensagem deixar claro de qual item é o valor.";
+
+  it("conta do item do cartão atribuída a outro item: a conferência sabe qual cartão saiu; NAO barra", async () => {
+    w.noticeVerdict = "NAO";
+    await turn("R$ 147,12", true, { message: "No Item b, do segundo período em diante fica R$ 147,12. Quer seguir?" });
+    expect(w.asks).toHaveLength(1);
+    expect(w.asks[0]).toContain(`\n\n${CARD_A}\n\nA mensagem abaixo apresenta`);
+    expect(w.sent.join(" ")).not.toContain("147,12");
+  });
+
+  it("conta do item do cartão dita do próprio item, conferente SIM: sai", async () => {
+    const draft = await turn("R$ 147,12", true, { message: "No Item a, do segundo período em diante fica R$ 147,12. Quer seguir?" });
+    expect(w.sent.at(-1)).toBe(draft);
+    expect(w.asks).toHaveLength(1);
+    expect(w.asks[0]).toContain(CARD_A);
+  });
+
+  it("sem cartão no turno (não pedido ou com falha): a pergunta é exatamente a de sempre", async () => {
+    const message = "No Item b, do segundo período em diante fica R$ 174,54. Quer seguir?";
+    const expected = `Aviso em vigor:\n${noticesPromptSection(noticesForTurn(bench() as never, { message: "e depois?" }))}\n\nConta: R$ 174,54, calculado sobre o preço cheio R$ 193,93 de Item b.\n\nA mensagem abaixo apresenta R$ 174,54 de acordo com esse aviso, na situação que ele descreve e para o item da conta, e não como condição nova?\n\n${message}`;
+    await turn("R$ 174,54", true, { message, cards: [] });
+    expect(w.asks).toEqual([expected]);
+    reset();
+    w.cardFails = true;
+    await turn("R$ 174,54", true, { message });
+    expect(w.asks).toEqual([expected]);
+  });
+
+  it("mesmo preço cheio, cartão de um e fala sobre o outro já apresentado: a conta leva os dois itens", async () => {
+    await turn("R$ 147,12", true, { listB: 163.47, message: "No Item b, do segundo período em diante fica R$ 147,12. Quer seguir?" });
+    expect(w.asks).toHaveLength(1);
+    expect(w.asks[0]).toContain("Conta: R$ 147,12, calculado sobre o preço cheio R$ 163,47 de Item a. R$ 147,12, calculado sobre o preço cheio R$ 163,47 de Item b.");
   });
 
   it("conferente NAO: a conta do item do cartão continua barrada", async () => {
