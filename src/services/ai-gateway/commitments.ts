@@ -45,7 +45,7 @@ function fromFacts(f: unknown, at: string, option: string | null): Commitment | 
   return o && num(o.finalPrice) ? { option, finalPrice: o.finalPrice, listPrice: num(o.listPrice) ? o.listPrice : o.finalPrice, discountPercent: num(o.discountPercent) ? o.discountPercent : 0, at } : null;
 }
 
-/** Derivado do resultado das ferramentas, na ordem em que o modelo as viu. Consulta repetida (`replay`) é resultado antigo: não define a condição do cartão (o cartão do turno grava a própria, em price.ts). */
+/** Derivado do resultado das ferramentas, na ordem em que o modelo as viu. Consulta repetida (`replay`) é resultado antigo: não define a condição do cartão (o cartão do turno grava a própria, em price.ts; ali, cartão de condição já apresentada não é gravado de novo, então um turno refeito do zero depois de liberar a alternativa ficaria sem registro: hoje não acontece, porque alternativa liberada leva a reescrita). */
 export function deriveRevealed(used: UsedLike[], at = new Date().toISOString()): Revealed[] {
   const out: Revealed[] = [];
   const latest = new Map<string, Commitment>();

@@ -625,11 +625,11 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   add("request_better_terms", "Registra para a equipe que a pessoa pediu condição melhor (abatimento, prazo ou forma de pagamento diferentes do que foi informado). Serve para o que fica além do autorizado (sem alternativa autorizada, ou pedido abaixo da última). Só grava o pedido: não concede nada, não transfere, não promete aprovação, valor nem prazo. O resultado traz alternativaAutorizadaDisponivel: se for true, existe alternativa autorizada ainda não apresentada (request_next_price_option).", z.object({ request: z.string() }), async ({ request }) => {
     const reg = await registerTerms(request);
     if (!reg.ok) return { ok: false, note: "O pedido NÃO foi registrado. Não diga que ficou registrado; diga o que existe nas consultas e siga o atendimento." };
-    // Fato da consulta deste turno (mesmo `evaluate()`): há alternativa autorizada ainda não apresentada? Não bloqueia nada nem reescreve a resposta.
+    // Fato da consulta deste turno (mesmo `evaluate()`): há alternativa autorizada ainda não apresentada? Não bloqueia nada nem reescreve a resposta. Consulta repetida (`replay`) é resultado antigo: não vale sobre o que o turno já sabe do item.
     const avail: Record<string, boolean> = {};
     for (const u of used) {
       const r = u.result as { products?: Array<{ id?: string; priceFacts?: { hasMore?: boolean } }>; priceFacts?: { hasMore?: boolean; next?: unknown } } | null;
-      if (u.toolName === "search_products" || u.toolName === "offers_by_price") for (const pr of r?.products ?? []) { if (typeof pr?.id === "string" && pr.priceFacts) avail[pr.id] = pr.priceFacts.hasMore === true; }
+      if (u.toolName === "search_products" || u.toolName === "offers_by_price") for (const pr of r?.products ?? []) { if (typeof pr?.id === "string" && pr.priceFacts && !(u.replay && pr.id in avail)) avail[pr.id] = pr.priceFacts.hasMore === true; }
       else if (u.toolName === "request_next_price_option") { const pid = String((u.args as { productId?: unknown } | null)?.productId ?? ""); if (pid && r?.priceFacts) avail[pid] = r.priceFacts.hasMore === true || !!r.priceFacts.next; }
     }
     return { ok: true, alternativaAutorizadaDisponivel: Object.values(avail).some(Boolean), porProduto: avail, equipeRecebeu: true, conversaContinuaComVoce: true, note: "Pedido registrado para a equipe: a equipe já recebeu este pedido e a conversa continua com você. Nada foi concedido: não prometa aprovação, valor nem prazo. Se alternativaAutorizadaDisponivel é true, há alternativa autorizada ainda não apresentada." };

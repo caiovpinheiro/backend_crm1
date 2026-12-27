@@ -713,6 +713,24 @@ describe("a condição gravada é a do cartão, mesmo com a consulta repetida de
     await expectCardPrice();
   });
 
+  it("turno refeito, alternativa, outra busca, consulta original repetida e pedido à equipe: a repetição não ressuscita alternativa já usada", async () => {
+    bench();
+    w.realMerge = true;
+    w.waitingTurn = "e como funciona?";
+    let res: any;
+    script({ calls: [search], mensagem: "Vou ver." });
+    w.script.push(async ({ tools }: { tools: any }) => {
+      await tools.request_next_price_option.execute({ productId: "a" }, {});
+      await tools.search_products.execute({ query: "Item" }, {});
+      await tools.search_products.execute(search[1], {});
+      res = await tools.request_better_terms.execute({ request: "pediu um valor menor" }, {});
+      return say({ mensagem: "Registrei seu pedido com a equipe." })({ tools });
+    });
+    await runGatewayTurn(inbound("tem condição melhor?"));
+    expect(w.toolResults.at(-1)).toMatchObject({ alreadyAttempted: true });
+    expect(res).toMatchObject({ ok: true, alternativaAutorizadaDisponivel: false, porProduto: { a: false } });
+  });
+
   it("cartão de condição já apresentada em turno anterior não duplica o compromisso", async () => {
     bench();
     w.state = { collectedVariables: { gateway: { presented: { a: [{ option: "Gama", finalPrice: 850, listPrice: 1000, discountPercent: 15, at: "2026-01-01T00:00:00.000Z" }] } } } };
