@@ -186,7 +186,19 @@ export async function listMessageVariables(args: {
   return vars;
 }
 
-const VAR_RE = /\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g;
+/** `{{parcelas}}` ou com conta: `{{-1(parcelas)}}`, `{{+1(parcelas)}}`. */
+const VAR_RE = /\{\{\s*(?:([+-])\s*(\d+)\s*\(\s*([a-zA-Z0-9_.]+)\s*\)|([a-zA-Z0-9_.]+))\s*\}\}/g;
+
+/** Soma ou subtrai do valor ("12" - 1 → "11"; "164,70" + 1 → "165,70"). Sem número → vazio. */
+function shiftValue(value: string, sign: string, amount: string): string {
+  const raw = value.trim();
+  if (!/^\d+([.,]\d+)?$/.test(raw)) return "";
+  const result = Number(raw.replace(",", ".")) + (sign === "-" ? -1 : 1) * Number(amount);
+  const decimals = raw.split(/[.,]/)[1]?.length ?? 0;
+  const text = result.toFixed(decimals);
+  return raw.includes(",") ? text.replace(".", ",") : text;
+}
+
 /** `{{#chave}}…{{/chave}}` (só se a variável tem valor) e `{{^chave}}…{{/chave}}` (só se está vazia). Resolve de dentro para fora (o miolo não tem outra abertura). */
 const BLOCK_RE = /\{\{\s*([#^])\s*([a-zA-Z0-9_.]+)\s*\}\}((?:(?!\{\{\s*[#^])[\s\S])*?)\{\{\s*\/\s*([a-zA-Z0-9_.]+)\s*\}\}/;
 const BLOCK_TAG_LINE_RE = /^[ \t]*(\{\{\s*[#^/][^{}]*\}\})[ \t]*\r?\n/gm;
@@ -224,9 +236,12 @@ export type RenderProductMessageOptions = {
 export function renderProductMessage(content: string, values: Record<string, string>, options?: RenderProductMessageOptions): string {
   // Blocos só no gateway: fora dele o texto sai byte a byte como sempre (etiqueta `{{#x}}` fica literal, como antes).
   const text = options?.gateway ? applyBlocks(content, values) : content;
-  const sub = (line: string) => line.replace(VAR_RE, (_, raw: string) => values[raw.toLowerCase()] ?? "");
+  const sub = (line: string) => line.replace(VAR_RE, (_, sign?: string, amount?: string, mathKey?: string, key?: string) =>
+    sign && amount && mathKey
+      ? shiftValue(values[mathKey.toLowerCase()] ?? "", sign, amount)
+      : values[(key ?? "").toLowerCase()] ?? "");
   if (!options?.gateway) return sub(text);
-  const used = (line: string) => [...line.matchAll(VAR_RE)].map((m) => m[1].toLowerCase());
+  const used = (line: string) => [...line.matchAll(VAR_RE)].map((m) => (m[3] ?? m[4]).toLowerCase());
   const noDiscount = (values.preco ?? "") === (values.preco_promocional ?? "");
   const lines = text.split("\n");
   const isPair = (l: string) => { const u = used(l); return noDiscount && u.includes("preco") && u.includes("preco_promocional"); };
