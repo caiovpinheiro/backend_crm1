@@ -727,6 +727,9 @@ export const v2AgentConfigSchema = z.object({
     })
     .optional(),
   responseLength: z.enum(["short", "medium", "long"]).optional().default("medium"),
+  // Esforço de raciocínio da chamada principal do turno (só gateway e só em
+  // modelos que raciocinam). Ausente = "low". Sem default de propósito.
+  reasoningEffort: z.enum(["low", "medium", "high"]).optional(),
   /** Privacidade do contato nas mensagens. Ausente = primeiro nome apenas (padrão). */
   privacy: z.object({
     greetingFirstNameOnly: z.boolean().optional().catch(undefined),

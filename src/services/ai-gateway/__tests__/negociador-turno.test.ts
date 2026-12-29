@@ -16,7 +16,7 @@ const h = vi.hoisted(() => {
     state: null as null | { collectedVariables: Record<string, unknown>; owner?: string },
     script: [] as Array<(c: { tools: any; kind: string; messages: any[] }) => Promise<any>>, seen: [] as Array<{ kind: string; toolNames: string[]; lastUser: string; system: string }>,
     individual: new Map<string, any>(), checkpoints: [] as any[], stopTagged: false, scheduling: false,
-    products: [] as any[], stateFail: { skip: 0, n: 0 }, lost: false, cardMsgs: 1, realMerge: false, waitingTurn: null as string | null, rewriteSend: false,
+    products: [] as any[], stateFail: { skip: 0, n: 0 }, lost: false, cardMsgs: 1, cardFails: false, realMerge: false, governed: false, toolResults: [] as any[], waitingTurn: null as string | null, rewriteSend: false, quoteVerdict: "NAO", noticeVerdict: "SIM", claimVerdict: "OK", asks: [] as string[],
   };
   class Uniq extends Error { code = "P2002"; }
   const idk = (o: string, k: string) => `${o}|${k}`;
@@ -74,9 +74,21 @@ vi.mock("@/services/ai-v2/action-policy", () => ({ allowedFlowIdsFor: () => [], 
 vi.mock("@/services/ai-v2/cost-guard", () => ({ checkV2CostCap: async () => ({ allowed: true }) }));
 vi.mock("@/services/ai-v2/llm", async () => {
   const { tool } = await import("ai"); const { z } = await import("zod"); const t = await import("@/services/ai-v2/tools");
+  const { ToolCallGovernor, replayPayload } = await import("@/services/ai/tool-governor");
   return {
     actionStageNames: async () => [{ id: "st-1", name: "Fechamento" }], describeAllowedFlows: async () => [], currentDateLine: () => "", emojiInstruction: () => "",
-    buildV2ToolSet: ({ config, apiKey }: any) => ((w as any).toolKey = apiKey, { tools: { search_products: tool({ description: "busca", inputSchema: z.object({ query: z.string() }), execute: async ({ query }: any) => t.searchV2Products({ query, allowedIds: config.productPolicy?.allowedProductIds, priceChannel: config.productPolicy?.priceChannel }) }) } }),
+    // `w.governed`: a consulta passa pelo governador de verdade, como no motor: a repetição na mesma resposta volta embrulhada.
+    buildV2ToolSet: ({ config, apiKey }: any) => {
+      (w as any).toolKey = apiKey;
+      const governor = new ToolCallGovernor({ maxToolCallsPerRun: 10, maxRepeatsPerTool: 5 });
+      return { tools: { search_products: tool({ description: "busca", inputSchema: z.object({ query: z.string() }), execute: async ({ query }: any) => {
+        const d = w.governed ? governor.decide("search_products", { query }) : null;
+        const result = d?.action === "replay" ? replayPayload("search_products", d.previousResult) : await t.searchV2Products({ query, allowedIds: config.productPolicy?.allowedProductIds, priceChannel: config.productPolicy?.priceChannel });
+        if (d?.action === "run") governor.record("search_products", { query }, result);
+        w.toolResults.push(result);
+        return result;
+      } }) } };
+    },
   };
 });
 vi.mock("@/services/ai-v2/state", () => ({
@@ -107,7 +119,7 @@ vi.mock("@/services/ai-v2/actions", async () => {
         if (w.dead) throw new Crash("morto");
         w.actions.push(action);
         if (action.type === "send_product") {
-          const card = await buildV2ProductCard({ organizationId: "org-1", productId: action.productId, priceChannel: "Delta" });
+          const card = w.cardFails ? null : await buildV2ProductCard({ organizationId: "org-1", productId: action.productId, priceChannel: "Delta" });
           if (!card) { out.push({ action, ok: false, error: "no_card" }); continue; }
           w.sent.push(card.text ?? ""); const before = w.history.length; push(card.text ?? ""); if (w.cardMsgs === 2) push(`legenda ${card.text ?? ""}`.slice(0, 40));
           const ids = w.history.slice(before).map((m) => m.id);
@@ -136,8 +148,8 @@ vi.mock("@/services/ai/provider", () => ({
     if (w.dead) throw new Crash("morto");
     ((w as any).modelKeys ??= []).push(args.apiKey);
     const sys = String(args.system);
-    if (sys.startsWith("Você confere uma mensagem de atendimento antes do envio")) { w.trips.check++; return { text: "OK", inputTokens: 1, outputTokens: 1, toolCalls: [] }; }
-    if (sys.startsWith("Você confere uma mensagem de atendimento.")) return { text: "NAO", inputTokens: 1, outputTokens: 1, toolCalls: [] };
+    if (sys.startsWith("Você confere uma mensagem de atendimento antes do envio")) { w.trips.check++; return { text: w.claimVerdict, inputTokens: 1, outputTokens: 1, toolCalls: [] }; }
+    if (sys.startsWith("Você confere uma mensagem de atendimento.")) { const q = String(args.messages[0].content); w.asks.push(q); return { text: q.startsWith("Aviso em vigor") ? w.noticeVerdict : w.quoteVerdict, inputTokens: 1, outputTokens: 1, toolCalls: [] }; }
     const kind = args.toolChoice === "none" ? "redo" : args.toolChoice === "required" ? "replyOnly" : "main";
     w.trips[kind as "main"]++;
     w.seen.push({ kind, toolNames: Object.keys(args.tools ?? {}), lastUser: String(args.messages.at(-1)?.content ?? ""), system: sys });
@@ -156,20 +168,24 @@ vi.mock("@/services/ai/provider", () => ({
   },
 }));
 
-import { runGatewayTurn } from "../turn";
+import { PROFILE_PRECEDENCE, runGatewayTurn } from "../turn";
+import { runWithV2Trace, takeV2Facts } from "@/services/ai-v2/trace";
+import { profilePromptSection } from "@/services/ai-v2/conversation-profile";
+import { engineInstructions } from "../decision";
 import { exitMarkActive, readGatewayState } from "../conv-state";
+import { noticesForTurn, noticesPromptSection } from "@/services/ai-v2/notices";
 import { loadActionLedger, runOnce } from "../once";
 import { textKey } from "../commitments";
 
 // ───────── roteiro do modelo ─────────
 const LEIT = { momento: "avaliando", mudou: { houve: false, texto: "" }, criterio: "", objecao: "nenhuma", sinal_compra: "nenhum", saida: "nenhuma", inconsistencia: { houve: false, texto: "" }, falta_saber: "", confianca: "alta" };
-type Say = { calls?: Array<[string, any]>; leitura?: Record<string, any>; estrategia?: string; mensagem?: string; raw?: any; text?: string };
+type Say = { calls?: Array<[string, any]>; leitura?: Record<string, any>; estrategia?: string; mensagem?: string; raw?: any; text?: string; finishReason?: string; loose?: string };
 /** Um passo do modelo: executa as ferramentas pedidas (como o laço real) e devolve a ferramenta final (ou texto). */
 const say = (s: Say) => async ({ tools }: { tools: any }) => {
   for (const [name, targs] of s.calls ?? []) await tools[name].execute(targs, {});
-  if (s.text !== undefined) return { text: s.text, inputTokens: 1, outputTokens: 1, toolCalls: [] };
+  if (s.text !== undefined) return { text: s.text, finishReason: s.finishReason, inputTokens: 1, outputTokens: 1, toolCalls: [] };
   const args = s.raw ?? { leitura: { ...LEIT, ...(s.leitura ?? {}) }, estrategia: s.estrategia ?? "informar", mensagem: s.mensagem ?? "ok" };
-  return { text: "", inputTokens: 1, outputTokens: 1, toolCalls: [{ toolName: "reply", args, result: undefined }] };
+  return { text: s.loose ?? "", finishReason: s.finishReason, inputTokens: 1, outputTokens: 1, toolCalls: [{ toolName: "reply", args, result: undefined }] };
 };
 const script = (...s: Say[]) => { w.script.push(...s.map(say)); };
 
@@ -184,7 +200,7 @@ const inbound = (text: string, over: Record<string, unknown> = {}) => {
     agent: { userId: "agente-1", configId: "cfg-1" }, config: CFG(), context: {}, actionCtx: { autonomyMode: "AUTONOMOUS", dealId: "d1" }, stopTag: "parar", ownsTurn: async () => !w.lost, ...over } as never;
 };
 const reset = () => {
-  Object.assign(w, { stateFail: { skip: 0, n: 0 }, lost: false, cardMsgs: 1, realMerge: false, waitingTurn: null, rewriteSend: false, clock: 1_000_000, seq: 0, history: [], sent: [], notes: [], tasks: [], actions: [], logs: [], trips: { main: 0, redo: 0, replyOnly: 0, check: 0 }, dead: false, crashAt: "", state: { collectedVariables: {} }, script: [], seen: [], individual: new Map(), checkpoints: [], stopTagged: false, scheduling: false, products: [ROW("a", "Item a"), ROW("z", "Item z", [{ channel: "Zeta", price: 1000, discountPercent: 5 }, { channel: "Eta", price: 1000, discountPercent: 8 }])] });
+  Object.assign(w, { stateFail: { skip: 0, n: 0 }, lost: false, cardMsgs: 1, cardFails: false, realMerge: false, governed: false, toolResults: [], waitingTurn: null, rewriteSend: false, quoteVerdict: "NAO", noticeVerdict: "SIM", claimVerdict: "OK", asks: [], clock: 1_000_000, seq: 0, history: [], sent: [], notes: [], tasks: [], actions: [], logs: [], trips: { main: 0, redo: 0, replyOnly: 0, check: 0 }, dead: false, crashAt: "", state: { collectedVariables: {} }, script: [], seen: [], individual: new Map(), checkpoints: [], stopTagged: false, scheduling: false, products: [ROW("a", "Item a"), ROW("z", "Item z", [{ channel: "Zeta", price: 1000, discountPercent: 5 }, { channel: "Eta", price: 1000, discountPercent: 8 }])] });
   w.ledger.clear(); turnSeq = 0;
 };
 /** `presented` do estado, reduzido ao nome da opção de cada compromisso (o valor está em `gwv`). */
@@ -205,7 +221,7 @@ describe("contrato de decisão: formato", () => {
     expect(w.sent.join(" ")).not.toMatch(/comparando|dar_espaco|momento|o que pesa/);
     expect(lastLog().llmOutput.gateway).toMatchObject({ contrato: "ok", estrategia: "dar_espaco", leitura: { momento: "comparando", objecao: "preco", criterio: "o que pesa é o valor" } });
     expect(w.seen[0].toolNames).toContain("reply");
-    expect(w.seen[0].system).toContain("a serviço do objetivo do negócio: ajudar a pessoa a decidir");
+    expect(w.seen[0].system).toContain("Objetivo deste atendimento: ajudar a pessoa a decidir");
     expect(w.seen[0].system).not.toContain("proponha um próximo passo");
   });
   it("mesmo número de idas ao modelo que o formato antigo (texto simples): 1 principal; sem afirmação de ação, sem conferência", async () => {
@@ -371,8 +387,8 @@ describe("negociação progressiva no turno (oferta inicial → alternativas, um
   it("reescrita por valor sem fonte: consulta longa não esconde a alternativa liberada nem o pedido registrado neste turno", async () => {
     w.products[0].description = "x".repeat(9000);
     let asked = "", asSaid = true;
-    script({ calls: [["search_products", { query: "Item a" }], ["request_next_price_option", { productId: "a" }], ["request_better_terms", { request: "fecho por R$ 700,00" }]], estrategia: "registrar_pedido", mensagem: "R$ 700,00 eu não consigo. Registrei seu pedido; consigo R$ 900,00." });
-    w.script.push(async ({ messages }) => { asked = String(messages.at(-1).content); asSaid = messages.some((m: any) => m.role === "assistant" && String(m.content).includes("700,00")); return { text: "Esse valor eu não consigo. Registrei seu pedido; consigo R$ 900,00.", toolCalls: [], inputTokens: 1, outputTokens: 1 }; });
+    script({ calls: [["search_products", { query: "Item a" }], ["request_next_price_option", { productId: "a" }], ["request_better_terms", { request: "fecho por R$ 700,00" }]], estrategia: "registrar_pedido", mensagem: "R$ 750,00 eu não consigo. Registrei seu pedido; consigo R$ 900,00." });
+    w.script.push(async ({ messages }) => { asked = String(messages.at(-1).content); asSaid = messages.some((m: any) => m.role === "assistant" && String(m.content).includes("750,00")); return { text: "Esse valor eu não consigo. Registrei seu pedido; consigo R$ 900,00.", toolCalls: [], inputTokens: 1, outputTokens: 1 }; });
     await runGatewayTurn(inbound("se fizer por R$ 700,00 eu fecho"));
     // O rascunho barrado nunca aparece como fala do atendimento: o cliente não o leu.
     expect(asSaid).toBe(false);
@@ -383,11 +399,173 @@ describe("negociação progressiva no turno (oferta inicial → alternativas, um
     expect(w.sent.at(-1)).toBe("Esse valor eu não consigo. Registrei seu pedido; consigo R$ 900,00.");
   });
 
-  it("reescrita que perde o valor autorizado: vale a resposta original sem a frase barrada, e o valor do cliente não sai", async () => {
-    script({ calls: [["search_products", { query: "Item a" }], ["request_next_price_option", { productId: "a" }]], estrategia: "apresentar_alternativa", mensagem: "R$ 700,00 eu não consigo. Consigo R$ 900,00. Quer seguir?" }, { text: "Preciso confirmar a condição. Posso verificar?" });
+  it("reescrita que perde o valor autorizado: vale a resposta original sem a frase barrada", async () => {
+    script({ calls: [["search_products", { query: "Item a" }], ["request_next_price_option", { productId: "a" }]], estrategia: "apresentar_alternativa", mensagem: "R$ 750,00 eu não consigo. Consigo R$ 900,00. Quer seguir?" }, { text: "Preciso confirmar a condição. Posso verificar?" });
     await runGatewayTurn(inbound("se fizer por R$ 700,00 eu fecho"));
     expect(w.sent.at(-1)).toBe("Consigo R$ 900,00. Quer seguir?");
     expect(w.seen.find((x) => x.kind === "main")!.system).toContain("Número que só a pessoa disse");
+  });
+
+  const QUOTE = { calls: [["search_products", { query: "Item a" }], ["request_next_price_option", { productId: "a" }]] as Array<[string, any]>, estrategia: "apresentar_alternativa" };
+
+  it("valor que a pessoa citou pode ser escrito como citação, depois da conferência que diz que não é aceite", async () => {
+    script({ ...QUOTE, mensagem: "Você falou em R$ 700,00; a diferença para cá é de R$ 200,00. Consigo R$ 900,00." });
+    await runGatewayTurn(inbound("vi por 700 em outro lugar"));
+    expect(w.sent).toEqual(["Você falou em R$ 700,00; a diferença para cá é de R$ 200,00. Consigo R$ 900,00."]);
+    expect(w.trips.redo).toBe(0);
+  });
+
+  it("valor que a pessoa citou oferecido como condição nossa não sai", async () => {
+    w.quoteVerdict = "SIM";
+    script({ ...QUOTE, mensagem: "Faço por R$ 700,00 pra você. Consigo R$ 900,00." }, { text: "Faço por R$ 700,00 pra você. Consigo R$ 900,00." });
+    await runGatewayTurn(inbound("vi por 700 em outro lugar"));
+    expect(w.sent).toEqual(["Consigo R$ 900,00."]);
+  });
+
+  it("valor do cliente aceito segundo o conferente: o valor autorizado fica, mesmo com a reescrita sem ele ou vazia", async () => {
+    w.quoteVerdict = "SIM";
+    script({ ...QUOTE, mensagem: "R$ 700,00 eu não consigo. Consigo R$ 900,00. Quer seguir?" }, { text: "Preciso confirmar a condição. Posso verificar?" });
+    await runGatewayTurn(inbound("se fizer por R$ 700,00 eu fecho"));
+    expect(w.sent.at(-1)).toBe("Consigo R$ 900,00. Quer seguir?");
+    reset();
+    w.quoteVerdict = "SIM";
+    script({ ...QUOTE, mensagem: "Faço por R$ 700,00. Consigo R$ 900,00. Quer seguir?" }, { text: "" });
+    const out = await runGatewayTurn(inbound("se fizer por R$ 700,00 eu fecho"));
+    expect(w.sent).toEqual(["Consigo R$ 900,00. Quer seguir?"]);
+    expect(out.handoff).toBe(false);
+  });
+
+  it("valor do cliente recusado e reescrita vazia ou reprovada: sai o resto do texto, sem reserva nem equipe", async () => {
+    for (const rewrite of ["", "Já avisei a equipe."]) {
+      reset();
+      w.quoteVerdict = "SIM";
+      w.claimVerdict = "Já avisei a equipe.";
+      script({ mensagem: "Faço por R$ 700,00. Posso ajudar em algo mais?" }, { text: rewrite });
+      const out = await runGatewayTurn(inbound("se fizer por R$ 700,00 eu fecho"));
+      expect(w.sent).toEqual(["Posso ajudar em algo mais?"]);
+      expect(out.handoff).toBe(false);
+    }
+  });
+
+  // Rascunhos vistos na bancada (dados sintéticos): busca com vários preços cheios, alternativa liberada e valor de outro lugar citado.
+  const bench = () => {
+    const row = (id: string, name: string, list: number) => ({ ...ROW(id, name, [{ channel: "Delta", price: list, discountPercent: 15 }, { channel: "Gama", price: list, discountPercent: 20 }]), price: list });
+    w.products = [row("a", "Logística", 193.93), row("b", "Logística Reversa", 250), row("c", "Logística Portuária", 310)];
+    w.state = { collectedVariables: { gateway: { presented: { a: [{ option: "Delta", finalPrice: 164.84, listPrice: 193.93, discountPercent: 15, at: "2026-01-01T00:00:00.000Z" }] } } } };
+    return { ...CFG(), notices: [{ id: "n", title: "Condição", message: "15% no primeiro período, 10% do segundo em diante; reajuste entre 5,6% e 15%.", startsAt: "2000-01-01T00:00:00Z", endsAt: "2999-01-01T00:00:00Z" }] };
+  };
+  const SEARCH: [string, any] = ["search_products", { query: "Logística" }];
+  const NEXT: [string, any] = ["request_next_price_option", { productId: "a" }];
+
+  it("valor de aviso do produto já apresentado sai mesmo com a busca trazendo vários preços cheios", async () => {
+    const config = bench();
+    const draft = "A partir do segundo semestre, fica em R$ 174,54 por mês, com 10% de desconto sobre a mensalidade cheia. Quer seguir com a inscrição? 😊";
+    script({ calls: [SEARCH], mensagem: draft });
+    await runGatewayTurn(inbound("mas vai pra quanto?", { config }));
+    expect(w.sent).toEqual([draft]);
+    expect(w.asks).toHaveLength(1);
+    expect(w.asks[0]).toContain("Conta: R$ 174,54, calculado sobre o preço cheio R$ 193,93 de Logística.");
+  });
+
+  const DRAFT = "Você viu por R$ 159 na Uninove; a condição que te passei aqui ficava R$ 5,84 a mais por mês. Consigo te oferecer Logística por R$ 155,14 ao mês, R$ 3,86 a menos que o valor que você viu 😊 Quer seguir com a inscrição?";
+  const REDO = "Na Uninove você viu por R$ 159, né? Aqui consigo uma condição de R$ 155,14 por mês, R$ 3,86 a menos 😊\n\nQuer seguir com a inscrição?";
+
+  it("citação mais alternativa autorizada, conferente NAO: sai a mensagem inteira, com o contexto entregue ao conferente", async () => {
+    const config = bench();
+    script({ calls: [SEARCH, NEXT], mensagem: DRAFT });
+    await runGatewayTurn(inbound("vi na uninove por 159", { config }));
+    expect(w.sent).toEqual([DRAFT]);
+    expect(w.asks[0]).toContain("Preço nosso com fonte: R$ 155,14.");
+    expect(w.asks[0]).toContain("aceita, confirma ou oferece");
+    expect(w.asks[0]).toContain("é comparação, não desconto, desde que no mesmo sentido da conta conferida.");
+    expect(w.asks[0]).toContain("Valor citado pela pessoa: R$ 159,00.");
+    expect(w.asks[0]).toContain("Conta conferida: o nosso preço R$ 164,84 fica R$ 5,84 acima de R$ 159,00; o nosso preço R$ 155,14 fica R$ 3,86 abaixo de R$ 159,00.");
+    expect(w.asks[0]).toContain("Se a mensagem troca o sentido da conta");
+  });
+
+  it("conferente SIM: a alternativa liberada chega à pessoa e o valor citado não (redação dirigida ou o mínimo)", async () => {
+    for (const directed of ["Consigo Logística por R$ 155,14 ao mês. Quer seguir?", REDO, ""]) {
+      reset();
+      const config = bench();
+      w.quoteVerdict = "SIM";
+      script({ calls: [SEARCH, NEXT], mensagem: DRAFT }, { text: REDO }, { text: directed });
+      const out = await runGatewayTurn(inbound("vi na uninove por 159", { config }));
+      expect(w.sent).toHaveLength(1);
+      expect(w.sent[0]).toContain("155,14");
+      expect(w.sent[0]).not.toContain("159");
+      expect(out.handoff).toBe(false);
+    }
+    expect(w.sent[0].replace(/\u00a0/g, " ")).toBe("Logística: R$ 155,14\n\nQuer seguir com a inscrição?");
+  });
+
+  it("diferença calculada é apresentada ao conferente como conta, não como fala do cliente", async () => {
+    script({ ...QUOTE, mensagem: "A diferença é de R$ 200,00. Consigo R$ 900,00." });
+    await runGatewayTurn(inbound("vi por 700 em outro lugar"));
+    const ask = w.asks.find((q) => q.includes("R$ 200,00"))!;
+    expect(ask).toContain("Conta conferida: o nosso preço R$ 900,00 fica R$ 200,00 acima de R$ 700,00.");
+    expect(ask).not.toContain("Valor citado pela pessoa: R$ 200,00");
+  });
+
+  it("só valor citado, sem conta: a pergunta não fala de conta nem de sentido", async () => {
+    script({ ...QUOTE, mensagem: "Você viu por R$ 700,00. Consigo R$ 900,00." });
+    await runGatewayTurn(inbound("vi por 700 em outro lugar"));
+    const ask = w.asks.find((q) => q.includes("Valor citado pela pessoa"))!;
+    expect(ask).toContain("não é oferecê-lo.\n\n");
+    expect(ask).not.toContain("Conta conferida");
+    expect(ask).not.toContain("sentido da conta");
+  });
+
+  it("conta sobre percentual de aviso: só sai se o conferente disser SIM; abaixo do preço vigente nem chega a ele", async () => {
+    const config = { ...CFG(), notices: [{ id: "n", title: "Segundo período", message: "10% sobre o preço cheio. Ex-clientes: 20%.", startsAt: "2000-01-01T00:00:00Z", endsAt: "2999-01-01T00:00:00Z" }] };
+    w.individual = new Map([["a", { unitPrice: 1000, discount: 15, source: "adjusted" }]]);
+    const msg = { calls: [["search_products", { query: "Item a" }]] as Array<[string, any]>, mensagem: "Depois fica R$ 900,00. Posso ajudar?" };
+    script(msg);
+    await runGatewayTurn(inbound("e depois?", { config }));
+    expect(w.sent.at(-1)).toBe("Depois fica R$ 900,00. Posso ajudar?");
+    expect(w.asks.at(-1)).toContain("Ex-clientes");
+    w.noticeVerdict = "talvez";
+    script({ ...msg, mensagem: "Faço por R$ 900,00 agora. Posso ajudar?" }, { text: "Posso ajudar?" });
+    await runGatewayTurn(inbound("fecha?", { config }));
+    expect(w.sent.at(-1)).toBe("Posso ajudar?");
+    const asked = w.asks.length;
+    script({ ...msg, mensagem: "Fica R$ 800,00. Quer ver?" }, { text: "Quer ver as condições?" });
+    await runGatewayTurn(inbound("e agora?", { config }));
+    expect(w.sent.at(-1)).toBe("Quer ver as condições?");
+    expect(w.asks).toHaveLength(asked);
+  });
+
+  it("redação sem valores com promessa sem registro, ou sem conferência: vale a mensagem reserva", async () => {
+    for (const verdict of ["Já avisei a equipe e ela vai aprovar seu desconto.", ""]) {
+      reset();
+      w.claimVerdict = verdict;
+      script({ mensagem: "Fica R$ 555,00." }, { text: "Fica R$ 555,00." }, { text: "Já avisei a equipe e ela vai aprovar seu desconto." });
+      await runGatewayTurn(inbound("quanto fica?"));
+      expect(w.sent).toEqual(["Recebi sua mensagem e a equipe vai ver."]);
+    }
+  });
+
+  it("primeira reescrita com promessa sem registro é descartada: fica a original sem a frase barrada", async () => {
+    w.claimVerdict = "Já avisei a equipe.";
+    script({ mensagem: "Fica R$ 555,00. Posso ajudar?" }, { text: "Já avisei a equipe." });
+    await runGatewayTurn(inbound("quanto fica?"));
+    expect(w.sent).toEqual(["Posso ajudar?"]);
+  });
+
+  it("resposta que o verificador esvazia ganha uma redação sem valores, sem mensagem reserva nem equipe", async () => {
+    script({ mensagem: "Fica R$ 555,00." }, { text: "Fica R$ 555,00." }, { text: "Posso te mostrar as condições deste item?" });
+    const out = await runGatewayTurn(inbound("quanto fica?"));
+    expect(w.sent).toEqual(["Posso te mostrar as condições deste item?"]);
+    expect(out.handoff).toBe(false);
+    expect(w.notes).toEqual([]);
+  });
+
+  it("preço já apresentado segue como fonte sem nova consulta", async () => {
+    script({ ...QUOTE, mensagem: "Consigo R$ 900,00." });
+    await runGatewayTurn(inbound("tá caro"));
+    script({ mensagem: "Continua R$ 900,00 para você." });
+    await runGatewayTurn(inbound("qual era mesmo?"));
+    expect(w.sent.at(-1)).toBe("Continua R$ 900,00 para você.");
+    expect(w.trips.redo).toBe(0);
   });
 });
 
@@ -447,6 +625,234 @@ describe("ponto de conferência antes de enviar (três casos) e uma só resposta
     await runGatewayTurn(inbound("primeira"));
     await runGatewayTurn(inbound("segunda"));
     expect(w.sent).toEqual(["Primeira resposta.", "Segunda resposta."]);
+  });
+});
+
+describe("consulta repetida na mesma resposta (mensagem nova no meio do turno)", () => {
+  const ask = async (second: string) => {
+    w.governed = true;
+    w.checkpoints.push(merged("e como funciona?", "redo_all"));
+    const search: [string, any] = ["search_products", { query: "Item a" }];
+    script({ calls: [search], mensagem: "O Item a sai por R$ 1.000,00." }, { calls: [search], mensagem: second });
+    // Reescrita pedida pelo motor quando barra um valor: sem valores.
+    script({ text: "Funciona assim." });
+    await runGatewayTurn(inbound("esse valor vale até quando?"));
+    expect(w.toolResults[1]).toMatchObject({ alreadyAttempted: true });
+  };
+  it("o preço da consulta continua com fonte quando o resultado volta embrulhado", async () => {
+    await ask("O Item a sai por R$ 1.000,00. Funciona assim.");
+    expect(w.sent).toEqual(["O Item a sai por R$ 1.000,00. Funciona assim."]);
+  });
+  it("valor que a consulta não devolveu continua barrado", async () => {
+    await ask("O Item a sai por R$ 640,00.");
+    expect(w.sent.join(" ")).not.toContain("640");
+  });
+});
+
+describe("a condição gravada é a do cartão, mesmo com a consulta repetida depois da próxima alternativa", () => {
+  const search: [string, any] = ["search_products", { query: "Item a" }];
+  const next: [string, any] = ["request_next_price_option", { productId: "a" }];
+  const offer: [string, any] = ["send_offer", { productId: "a" }];
+  // Vigente 950; a próxima alternativa autorizada é 850.
+  const bench = () => {
+    w.governed = true;
+    w.products = [ROW("a", "Item a", [{ channel: "Delta", price: 1000, discountPercent: 5 }, { channel: "Gama", price: 1000, discountPercent: 15 }])];
+  };
+  /** O cartão saiu com 850, é isso que fica gravado, e a consulta do turno seguinte devolve 850. */
+  const expectCardPrice = async () => {
+    expect(w.actions.filter((x) => x.type === "send_product")).toHaveLength(1);
+    expect(w.sent.filter((t) => t.includes("850,00"))).toHaveLength(1);
+    expect(w.sent.join(" ")).not.toContain("950,00");
+    expect(gwv()?.a?.map((c: any) => c.finalPrice)).toEqual([850]);
+    w.toolResults.length = 0;
+    script({ calls: [search], mensagem: "Certo." });
+    await runGatewayTurn(inbound("quanto era mesmo?"));
+    expect(w.toolResults.at(-1).products[0].priceFacts).toMatchObject({ finalPrice: 850, source: "presented" });
+  };
+
+  it("consulta, próxima alternativa, consulta repetida e cartão na mesma ida", async () => {
+    bench();
+    script({ calls: [search, next, search, offer], mensagem: "Enviei a proposta. Quer seguir?" });
+    await runGatewayTurn(inbound("tem condição melhor?"));
+    expect(w.toolResults[1]).toMatchObject({ alreadyAttempted: true });
+    await expectCardPrice();
+  });
+
+  it("a conferência devolve o rascunho: a nova ida repete a consulta e envia o cartão", async () => {
+    bench();
+    w.claimVerdict = "Enviei o cartão do Item a.";
+    script({ calls: [search, next], mensagem: "Enviei o cartão do Item a." });
+    w.script.push(async (c: any) => { w.claimVerdict = "OK"; return say({ calls: [search, offer], mensagem: "Enviei o cartão do Item a. Quer seguir?" })(c); });
+    await runGatewayTurn(inbound("tem condição melhor?"));
+    expect(w.toolResults[1]).toMatchObject({ alreadyAttempted: true });
+    await expectCardPrice();
+  });
+
+  // Refazer do zero depois de liberar a alternativa não acontece: a alternativa liberada conta como efeito.
+  it("com o ponto de conferência real, a alternativa já liberada leva a reescrita, não a refazer do zero", async () => {
+    bench();
+    w.realMerge = true;
+    w.waitingTurn = "e como funciona?";
+    script({ calls: [search, next], mensagem: "Vou te enviar." }, { mensagem: "Funciona assim." });
+    await runGatewayTurn(inbound("tem condição melhor?"));
+    expect(w.seen.at(-1)!.lastUser).toContain("A pessoa escreveu mais enquanto você respondia");
+  });
+
+  // Refazer do zero ANTES da alternativa: a consulta original já não está na lista do turno e a repetição entra depois da alternativa.
+  it.each<[string, [string, any]]>([
+    ["outra busca", ["search_products", { query: "Item" }]],
+    ["ordem de preço", ["offers_by_price", { order: "lowest" }]],
+  ])("turno refeito, %s, alternativa, consulta original repetida e cartão: grava o valor do cartão", async (_, other) => {
+    bench();
+    w.realMerge = true;
+    w.waitingTurn = "e como funciona?";
+    script({ calls: [search], mensagem: "Vou ver." }, { calls: [other, next, search, offer], mensagem: "Enviei a proposta. Quer seguir?" });
+    await runGatewayTurn(inbound("tem condição melhor?"));
+    expect(w.seen.at(-1)!.lastUser).toContain("e como funciona?");
+    expect(w.toolResults.at(-1)).toMatchObject({ alreadyAttempted: true });
+    await expectCardPrice();
+  });
+
+  it("turno refeito, alternativa, outra busca, consulta original repetida e pedido à equipe: a repetição não ressuscita alternativa já usada", async () => {
+    bench();
+    w.realMerge = true;
+    w.waitingTurn = "e como funciona?";
+    let res: any;
+    script({ calls: [search], mensagem: "Vou ver." });
+    w.script.push(async ({ tools }: { tools: any }) => {
+      await tools.request_next_price_option.execute({ productId: "a" }, {});
+      await tools.search_products.execute({ query: "Item" }, {});
+      await tools.search_products.execute(search[1], {});
+      res = await tools.request_better_terms.execute({ request: "pediu um valor menor" }, {});
+      return say({ mensagem: "Registrei seu pedido com a equipe." })({ tools });
+    });
+    await runGatewayTurn(inbound("tem condição melhor?"));
+    expect(w.toolResults.at(-1)).toMatchObject({ alreadyAttempted: true });
+    expect(res).toMatchObject({ ok: true, alternativaAutorizadaDisponivel: false, porProduto: { a: false } });
+  });
+
+  it("cartão de condição já apresentada em turno anterior não duplica o compromisso", async () => {
+    bench();
+    w.state = { collectedVariables: { gateway: { presented: { a: [{ option: "Gama", finalPrice: 850, listPrice: 1000, discountPercent: 15, at: "2026-01-01T00:00:00.000Z" }] } } } };
+    script({ calls: [search, offer], mensagem: "Enviei a proposta. Quer seguir?" });
+    await runGatewayTurn(inbound("manda o cartão"));
+    await expectCardPrice();
+  });
+});
+
+describe("conta do aviso no mesmo turno em que o cartão sai", () => {
+  const row = (id: string, list: number) => ({ ...ROW(id, `Item ${id}`, [{ channel: "Delta", price: list, discountPercent: 15 }]), price: list });
+  // Item a: cheio 163,47, vigente 138,95; com o percentual do aviso, 147,12. Item b: cheio 193,93, vigente 164,84; com o aviso, 174,54.
+  const bench = (before = false, listB = 193.93) => {
+    w.products = [row("a", 163.47), row("b", listB), row("c", 310)];
+    if (before) w.state = { collectedVariables: { gateway: { presented: { b: [{ option: "Delta", finalPrice: listB === 163.47 ? 138.95 : 164.84, listPrice: listB, discountPercent: 15, at: "2026-01-01T00:00:00.000Z" }] } } } };
+    return { ...CFG(), notices: [{ id: "n", title: "Condição", message: "15% no primeiro período, 10% do segundo em diante.", startsAt: "2000-01-01T00:00:00Z", endsAt: "2999-01-01T00:00:00Z" }] };
+  };
+  const turn = async (figure: string, before: boolean, o: { message?: string; cards?: string[]; listB?: number } = {}) => {
+    const config = bench(before, o.listB), cards = o.cards ?? ["a"];
+    const draft = o.message ?? `Do segundo período em diante fica ${figure}, com 10% sobre o preço cheio. Quer seguir?`;
+    script({ calls: [["search_products", { query: "Item" }], ...cards.map((productId): [string, any] => ["send_offer", { productId }])], mensagem: draft }, { text: "Quer seguir?" });
+    await runGatewayTurn(inbound("e depois?", { config }));
+    expect(w.actions.filter((x) => x.type === "send_product")).toHaveLength(cards.length);
+    return draft;
+  };
+
+  it("vários itens na busca, nenhum apresentado antes: a conta é do item do cartão", async () => {
+    const draft = await turn("R$ 147,12", false);
+    expect(w.sent.at(-1)).toBe(draft);
+    expect(w.asks).toHaveLength(1);
+    expect(w.asks[0]).toContain("Conta: R$ 147,12, calculado sobre o preço cheio R$ 163,47 de Item a.");
+  });
+
+  it("outro item já apresentado antes: o do cartão vale como base", async () => {
+    const draft = await turn("R$ 147,12", true);
+    expect(w.sent.at(-1)).toBe(draft);
+    expect(w.asks[0]).toContain("Conta: R$ 147,12, calculado sobre o preço cheio R$ 163,47 de Item a.");
+  });
+
+  it("valor calculado sobre o preço cheio de outro item da busca, nunca apresentado, continua barrado", async () => {
+    await turn("R$ 174,54", false);
+    expect(w.sent.join(" ")).not.toContain("174,54");
+    expect(w.asks).toEqual([]);
+  });
+
+  it("item apresentado antes continua valendo como base, e a conferência recebe o nome dele", async () => {
+    const draft = await turn("R$ 174,54", true, { message: "No Item b, do segundo período em diante fica R$ 174,54, com 10% sobre o preço cheio. Quer seguir?" });
+    expect(w.sent.at(-1)).toBe(draft);
+    expect(w.asks).toHaveLength(1);
+    expect(w.asks[0]).toContain("Conta: R$ 174,54, calculado sobre o preço cheio R$ 193,93 de Item b.");
+  });
+
+  it("valor de um item dito de outro, conferente NAO: barrado", async () => {
+    w.noticeVerdict = "NAO";
+    await turn("R$ 147,12", true, { message: "O Item b depois fica R$ 147,12. Quer seguir?" });
+    expect(w.asks).toHaveLength(1);
+    expect(w.asks[0]).toContain("Conta: R$ 147,12, calculado sobre o preço cheio R$ 163,47 de Item a.");
+    expect(w.sent.join(" ")).not.toContain("147,12");
+  });
+
+  it("dois cartões no mesmo turno: a conta de cada item tem a sua base", async () => {
+    const draft = await turn("", false, { cards: ["a", "b"], message: "Depois o Item a fica R$ 147,12 e o Item b R$ 174,54. Quer seguir?" });
+    expect(w.sent.at(-1)).toBe(draft);
+    expect(w.asks).toHaveLength(1);
+    expect(w.asks[0]).toContain("R$ 147,12, calculado sobre o preço cheio R$ 163,47 de Item a.");
+    expect(w.asks[0]).toContain("R$ 174,54, calculado sobre o preço cheio R$ 193,93 de Item b.");
+    expect(gwv()?.a?.map((c: any) => c.finalPrice)).toEqual([138.95]);
+    expect(gwv()?.b?.map((c: any) => c.finalPrice)).toEqual([164.84]);
+  });
+
+  it("valor que não é o cheio menos o percentual do aviso continua barrado", async () => {
+    await turn("R$ 150,00", false);
+    expect(w.sent.join(" ")).not.toContain("150,00");
+    expect(w.asks).toEqual([]);
+  });
+
+  it("cartão que não saiu não identifica o item: continua barrado com preços cheios diferentes", async () => {
+    w.cardFails = true;
+    await turn("R$ 147,12", false);
+    expect(w.sent.join(" ")).not.toContain("147,12");
+    expect(w.asks).toEqual([]);
+  });
+
+  const CARD_A = "Itens com cartão enviado neste turno: Item a. Se a conta for de um item que não está nessa lista, só responda SIM se a mensagem deixar claro de qual item é o valor.";
+
+  it("conta do item do cartão atribuída a outro item: a conferência sabe qual cartão saiu; NAO barra", async () => {
+    w.noticeVerdict = "NAO";
+    await turn("R$ 147,12", true, { message: "No Item b, do segundo período em diante fica R$ 147,12. Quer seguir?" });
+    expect(w.asks).toHaveLength(1);
+    expect(w.asks[0]).toContain(`\n\n${CARD_A}\n\nA mensagem abaixo apresenta`);
+    expect(w.sent.join(" ")).not.toContain("147,12");
+  });
+
+  it("conta do item do cartão dita do próprio item, conferente SIM: sai", async () => {
+    const draft = await turn("R$ 147,12", true, { message: "No Item a, do segundo período em diante fica R$ 147,12. Quer seguir?" });
+    expect(w.sent.at(-1)).toBe(draft);
+    expect(w.asks).toHaveLength(1);
+    expect(w.asks[0]).toContain(CARD_A);
+  });
+
+  it("sem cartão no turno (não pedido ou com falha): a pergunta é exatamente a de sempre", async () => {
+    const message = "No Item b, do segundo período em diante fica R$ 174,54. Quer seguir?";
+    const expected = `Aviso em vigor:\n${noticesPromptSection(noticesForTurn(bench() as never, { message: "e depois?" }))}\n\nConta: R$ 174,54, calculado sobre o preço cheio R$ 193,93 de Item b.\n\nA mensagem abaixo apresenta R$ 174,54 de acordo com esse aviso, na situação que ele descreve e para o item da conta, e não como condição nova?\n\n${message}`;
+    await turn("R$ 174,54", true, { message, cards: [] });
+    expect(w.asks).toEqual([expected]);
+    reset();
+    w.cardFails = true;
+    await turn("R$ 174,54", true, { message });
+    expect(w.asks).toEqual([expected]);
+  });
+
+  it("mesmo preço cheio, cartão de um e fala sobre o outro já apresentado: a conta leva os dois itens", async () => {
+    await turn("R$ 147,12", true, { listB: 163.47, message: "No Item b, do segundo período em diante fica R$ 147,12. Quer seguir?" });
+    expect(w.asks).toHaveLength(1);
+    expect(w.asks[0]).toContain("Conta: R$ 147,12, calculado sobre o preço cheio R$ 163,47 de Item a. R$ 147,12, calculado sobre o preço cheio R$ 163,47 de Item b.");
+  });
+
+  it("conferente NAO: a conta do item do cartão continua barrada", async () => {
+    w.noticeVerdict = "NAO";
+    await turn("R$ 147,12", false);
+    expect(w.asks).toHaveLength(1);
+    expect(w.sent.join(" ")).not.toContain("147,12");
   });
 });
 
@@ -1242,15 +1648,14 @@ describe("o envio ajusta o texto depois do gateway (saudação do período, form
 });
 
 describe("ordem do cartão e adiamento (conduta comercial)", () => {
-  it("abertura sai ANTES do cartão; a mensagem final vem depois, com uma só pergunta", async () => {
+  it("abertura sai ANTES do cartão; a mensagem final vem depois, como o modelo escreveu", async () => {
     script({ calls: [["search_products", { query: "Item a" }], ["send_offer", { productId: "a", abertura: "Separei as informações do Item a para você." }]], mensagem: "O que pesa mais na sua escolha? Você prefere decidir hoje? Ou depois?" });
     await runGatewayTurn(inbound("quero saber do Item a"));
     const card = w.sent.findIndex((t) => /Item a|De R\$/.test(t) && t !== "Separei as informações do Item a para você.");
     const opening = w.sent.indexOf("Separei as informações do Item a para você.");
     expect(opening).toBe(0);
     expect(card).toBeGreaterThan(opening);
-    expect(w.sent.at(-1)).toBe("O que pesa mais na sua escolha?");
-    expect(w.sent.join(" ").match(/\?/g)).toHaveLength(1);
+    expect(w.sent.at(-1)).toBe("O que pesa mais na sua escolha? Você prefere decidir hoje? Ou depois?");
     expect(w.actions.filter((x) => x.type === "send_product")).toHaveLength(1);
   });
   it("abertura com pergunta ou número é recusada: nada é enviado e o cartão não sai", async () => {
@@ -1271,26 +1676,186 @@ describe("ordem do cartão e adiamento (conduta comercial)", () => {
     await runGatewayTurn(inbound("manda o cartão do Item a"));
     expect(w.actions.filter((x) => x.type === "send_product")).toHaveLength(1);
   });
-  it("duas perguntas na mensagem final: sai só a primeira", async () => {
-    script({ mensagem: "Entendi. O que pesa mais para você? Quer fazer a inscrição agora?" });
-    await runGatewayTurn(inbound("estou pesquisando"));
-    expect(w.sent).toEqual(["Entendi. O que pesa mais para você?"]);
+  const factsOf = (text: string) => runWithV2Trace(async () => { await runGatewayTurn(inbound(text)); return takeV2Facts(); });
+  it("duas perguntas na mensagem final: sai como o modelo escreveu e a contagem fica no registro do turno", async () => {
+    const mensagem = "Entendi. O que pesa mais para você? Quer seguir agora?";
+    script({ mensagem });
+    const facts = await factsOf("estou pesquisando");
+    expect(w.sent).toEqual([mensagem]);
+    expect(facts?.gatewayQuestions).toBe(2);
   });
-  it("adiamento: a instrução de retomar sai uma vez; depois de adiar uma vez a conversa grava e o prompt manda respeitar", async () => {
+  it("cumprimento com pergunta antes da apresentação: nada é apagado", async () => {
+    const mensagem = "Olá, tudo bem? Sou a assistente do atendimento e posso ajudar com o seu pedido. Para qual dia você precisa?";
+    script({ mensagem });
+    const facts = await factsOf("oi");
+    expect(w.sent).toEqual([mensagem]);
+    expect(facts?.gatewayQuestions).toBe(2);
+  });
+  it("uma pergunta só: nada é anotado", async () => {
+    script({ mensagem: "Entendi. Para qual dia você precisa?" });
+    const facts = await factsOf("oi");
+    expect(facts).not.toHaveProperty("gatewayQuestions");
+  });
+  it("adiamento: o motor não dita conduta de venda, mantém os trilhos, grava a marca e depois só informa o fato", async () => {
     w.scheduling = true;
     script({ leitura: { saida: "adiamento", momento: "adiando" }, estrategia: "combinar_retorno", mensagem: "Sem pressa. O que ficou pendente para decidir?" });
     await runGatewayTurn(inbound("agora não, vou pensar"));
-    expect(w.seen[0].system).toContain("Adiamento (vou pensar");
-    expect(w.seen[0].system).not.toContain("já adiou a decisão antes");
+    const first = w.seen[0].system;
+    for (const conduta of ["Adiamento (vou pensar", "descubra o que pesa", "não convide em toda resposta", "diga que confirma"]) expect(first).not.toContain(conduta);
+    for (const trilho of ["Outra condição de preço", "Benefício ou característica: só com fonte", "Valor, desconto, gratuidade, condição ou prazo: só com consulta deste turno ou aviso em vigor", "diga que não tem essa informação e registre (answer_not_found)", "Retorno combinado (schedule_followup, se houver)"]) expect(first).toContain(trilho);
+    expect(first).not.toContain("já adiou a decisão antes");
     expect(readGatewayState(w.state?.collectedVariables).postponed).toBe(true);
     script({ leitura: { saida: "adiamento", momento: "adiando" }, estrategia: "encerrar", mensagem: "Combinado, fico à disposição." });
     await runGatewayTurn(inbound("vou pensar ainda"));
-    expect(w.seen.at(-1)!.system).toContain("já adiou a decisão antes");
+    expect(w.seen.at(-1)!.system).toContain("já adiou a decisão antes nesta conversa");
+    expect(w.seen.at(-1)!.system).not.toContain("despeça-se");
   });
   it("aceitou o retorno: usa o agendamento existente e não conflita com o pedido de parar (sem ferramenta de agenda quando parou)", async () => {
     w.scheduling = true; w.stopTagged = true;
     script({ leitura: { saida: "adiamento", momento: "adiando" }, mensagem: "Tudo bem." });
     await runGatewayTurn(inbound("depois eu chamo"));
     expect(w.seen[0].toolNames).not.toContain("schedule_followup");
+  });
+});
+
+describe("mensagem final vazia e resposta cortada", () => {
+  const CARD: Say = { calls: [["search_products", { query: "Item a" }], ["send_offer", { productId: "a" }]], mensagem: "" };
+
+  it("cartão enviado + mensagem vazia: não pede redação, nada sai depois do cartão e o cartão fica gravado como apresentado", async () => {
+    script(CARD);
+    const out = await runGatewayTurn(inbound("quero ver o item a"));
+    expect(w.trips).toMatchObject({ main: 1, redo: 0, replyOnly: 0 });
+    expect(w.sent).toHaveLength(1);
+    expect(w.sent[0]).toContain("Item a");
+    expect(out).toEqual({ handoff: false, closed: false });
+    expect(gwv()?.a).toHaveLength(1);
+    expect(w.notes).toEqual([]);
+    expect(lastLog().reply).toBeUndefined();
+    expect(lastLog().error).toBeUndefined();
+    expect(lastLog().discardedActions).toContainEqual({ type: "no_reply", reason: "card_only" });
+    expect(lastLog().llmOutput.gateway.contrato).toBe("ok");
+    expect(lastLog().llmOutput.gateway.problemas).toBeUndefined();
+  });
+
+  it("mensagem vazia sem cartão: continua pedindo a redação", async () => {
+    script({ mensagem: "" }, { text: "Posso ajudar com isso." });
+    await runGatewayTurn(inbound("oi"));
+    expect(w.trips).toMatchObject({ main: 1, redo: 1 });
+    expect(w.seen[1].lastUser).toContain("Responda agora ao cliente.");
+    expect(w.sent).toEqual(["Posso ajudar com isso."]);
+  });
+
+  it("cartão + vazio, mas a pessoa escreveu mais: a mensagem nova é respondida", async () => {
+    w.checkpoints = [merged("tem outro?", "rewrite")];
+    script(CARD, { mensagem: "" }, { text: "Há também o item z." });
+    await runGatewayTurn(inbound("quero ver o item a"));
+    expect(w.trips).toMatchObject({ main: 1, replyOnly: 1, redo: 1 });
+    expect(w.sent.at(-1)).toBe("Há também o item z.");
+  });
+
+  it("cartão + vazio com pedido de parar ou de pessoa: segue pedindo a resposta, como antes", async () => {
+    script({ ...CARD, leitura: { saida: "pediu_parar" } }, { text: "Certo, anotado." });
+    await runGatewayTurn(inbound("não me chame mais"));
+    expect(w.trips.redo).toBe(1);
+    reset();
+    script({ ...CARD, calls: [...CARD.calls!, ["call_team", { cause: "customer_asked", evidence: "", summary: "pediu uma pessoa" }]] }, { text: "Vou passar a conversa para alguém da equipe." });
+    const out = await runGatewayTurn(inbound("quero falar com uma pessoa"));
+    expect(w.trips.redo).toBe(1);
+    expect(out.handoff).toBe(true);
+  });
+
+  it.each([["ferramenta final", { mensagem: "O valor dele fica em", finishReason: "length" }], ["texto solto", { text: "O valor dele fica em", finishReason: "length" }]] as Array<[string, Say]>)("resposta cortada pelo limite (%s): o trecho não sai e há nova redação", async (_n, first) => {
+    script(first, { text: "Posso explicar como funciona." });
+    await runGatewayTurn(inbound("como funciona?"));
+    expect(w.trips).toMatchObject({ main: 1, redo: 1 });
+    expect(w.seen[1].lastUser).not.toContain("O valor dele fica em");
+    expect(w.seen[1].lastUser).toContain("mensagem mais curta");
+    expect(w.sent).toEqual(["Posso explicar como funciona."]);
+  });
+
+  it("cartão + resposta cortada não conta como silêncio: pede a redação", async () => {
+    script({ ...CARD, mensagem: "Esse aqui é", finishReason: "length" }, { text: "Qualquer dúvida, é só falar." });
+    await runGatewayTurn(inbound("quero ver o item a"));
+    expect(w.trips.redo).toBe(1);
+    expect(w.sent.at(-1)).toBe("Qualquer dúvida, é só falar.");
+  });
+
+  it.each([
+    ["passos esgotados sem a ferramenta final", { text: "", finishReason: "tool-calls" }],
+    ["argumentos ilegíveis", { raw: '{"mensa' }],
+    ["ferramenta final sem o campo mensagem", { raw: { leitura: LEIT, estrategia: "informar" } }],
+    ["texto solto junto da mensagem vazia", { loose: "Atendemos nesse dia." }],
+    ["filtro de conteúdo", { text: "", finishReason: "content-filter" }],
+    ["vazio de uma ida cortada pelo limite", { mensagem: "", finishReason: "length" }],
+    ["contrato quebrado escrito em texto", { text: '{"leitura": {"momento": ' }],
+  ] as Array<[string, Say]>)("cartão + falha do modelo (%s) não é silêncio: pede a redação", async (_n, end) => {
+    script({ ...CARD, ...end }, { text: "Sobre a sua pergunta: sim." });
+    await runGatewayTurn(inbound("quero ver o item a. atende nesse dia?"));
+    expect(w.trips.redo).toBe(1);
+    expect(w.sent.at(-1)).toBe("Sobre a sua pergunta: sim.");
+  });
+
+  it.each([
+    ["ação que falhou", ["send_offer", { productId: "inexistente" }]],
+    ["pergunta sem fonte", ["answer_not_found", { question: "atende nesse dia?" }]],
+    ["alternativa pedida depois do cartão", ["request_next_price_option", { productId: "a" }]],
+  ] as Array<[string, [string, any]]>)("cartão + %s + mensagem vazia: a pessoa recebe texto", async (_n, extra) => {
+    script({ ...CARD, calls: [...CARD.calls!, extra] }, { text: "Explico o que ficou pendente." });
+    await runGatewayTurn(inbound("quero ver o item a"));
+    expect(w.trips.redo).toBe(1);
+    expect(w.sent.at(-1)).toBe("Explico o que ficou pendente.");
+  });
+
+  it("pedido de pessoa com a conversa já na fila + cartão + mensagem vazia: não silencia", async () => {
+    script({ ...CARD, calls: [...CARD.calls!, ["call_team", { cause: "customer_asked", evidence: "", summary: "pediu uma pessoa" }]] }, { text: "A equipe já foi avisada." });
+    await runGatewayTurn(inbound("quero falar com uma pessoa", { queued: true }));
+    expect(w.trips.redo).toBe(1);
+    expect(w.sent.at(-1)).toBe("A equipe já foi avisada.");
+  });
+
+  it("registro de parar pela ferramenta + cartão + mensagem vazia: não silencia", async () => {
+    script({ ...CARD, calls: [...CARD.calls!, ["stop_messages", {}]] }, { text: "Certo, anotado." });
+    w.stopTagged = true; // o pedido grava: o resultado da ferramenta é ok
+    await runGatewayTurn(inbound("não quero mais mensagens"));
+    expect(w.trips.redo).toBe(1);
+    expect(w.sent.at(-1)).toBe("Certo, anotado.");
+  });
+
+  it("a frase de mensagem vazia não aparece na etapa sem ferramentas", () => {
+    expect(engineInstructions("x").join(" ")).toContain("pode ficar vazia");
+    expect(engineInstructions("x", { tools: false }).join(" ")).not.toContain("pode ficar vazia");
+  });
+});
+
+describe("guia do perfil de conversa no texto de sistema", () => {
+  const GUIDE = "Escute primeiro.\nFeche cada resposta com o próximo passo.";
+  const systemWith = async (cfg: Record<string, unknown>) => {
+    reset();
+    script({ mensagem: "Certo." });
+    await runGatewayTurn(inbound("oi", { config: { ...CFG(), tone: "Tom direto.", globalRules: ["Regra do negócio."], ...cfg } }));
+    return w.seen[0].system;
+  };
+  it("perfil personalizado: o bloco entra depois das regras e o resto fica igual", async () => {
+    const base = await systemWith({});
+    const system = await systemWith({ conversationProfile: "proprio", profileLabel: "Meu jeito", profileGuide: GUIDE });
+    const block = `# Jeito de conversar (Meu jeito)\n${GUIDE}\n${PROFILE_PRECEDENCE}`;
+    expect(system).toBe(base.replace("- Regra do negócio.", `- Regra do negócio.\n\n${block}`));
+    expect(system.indexOf(block)).toBeGreaterThan(system.indexOf("- Regra do negócio."));
+  });
+  it("sem perfil, perfil base ou personalizado sem guia: texto de sistema idêntico", async () => {
+    const base = await systemWith({});
+    expect(base).not.toContain("# Jeito de conversar");
+    expect(await systemWith({ conversationProfile: "support" })).toBe(base);
+    expect(await systemWith({ conversationProfile: "proprio", profileGuide: "   " })).toBe(base);
+  });
+  it("perfil embutido usa o mesmo bloco do motor atual", async () => {
+    expect(await systemWith({ conversationProfile: "sales" })).toContain(profilePromptSection({ conversationProfile: "sales" } as never));
+  });
+  it("com guia, diz que no conflito valem as outras instruções; sem guia, não diz", async () => {
+    for (const profile of ["sales", "collections", "aftercare"]) {
+      expect(await systemWith({ conversationProfile: profile })).toContain(`${profilePromptSection({ conversationProfile: profile } as never)}\n${PROFILE_PRECEDENCE}`);
+    }
+    expect(await systemWith({})).not.toContain(PROFILE_PRECEDENCE);
+    expect(await systemWith({ conversationProfile: "support" })).not.toContain(PROFILE_PRECEDENCE);
   });
 });
