@@ -69,14 +69,14 @@ vi.mock("@/lib/request-context", () => ({ getOrgIdOrThrow: () => "org-1", getOrg
 vi.mock("@/services/ai/retrieval", () => ({ retrieveAgentKnowledge: vi.fn() }));
 vi.mock("@/services/ai/message-models-retrieval", () => ({ retrieveRelevantMessageModels: vi.fn() }));
 vi.mock("@/lib/money", async (orig) => ({ ...(await orig<object>()), orgMoney: async () => ({ currency: "BRL", locale: "pt-BR" }), moneyFormat: () => ({ format: (n: number) => `R$ ${n.toFixed(2).replace(".", ",")}` }) }));
-vi.mock("@/services/ai/agent-key", () => ({ getAgentApiKey: async () => "k" }));
+vi.mock("@/services/ai/agent-key", () => ({ getAgentApiKey: async () => "k", getAgentChatKey: async (_id: string, model: string, openaiKey?: string) => (model.startsWith("claude-") ? "k-anthropic" : openaiKey ?? "k") }));
 vi.mock("@/services/ai-v2/action-policy", () => ({ allowedFlowIdsFor: () => [], schedulingGuideOptions: () => (w.scheduling ? { laterDefaultHours: 2, maxDaysAhead: 7, window: "" } : null), writableFieldsForGuide: () => [] }));
 vi.mock("@/services/ai-v2/cost-guard", () => ({ checkV2CostCap: async () => ({ allowed: true }) }));
 vi.mock("@/services/ai-v2/llm", async () => {
   const { tool } = await import("ai"); const { z } = await import("zod"); const t = await import("@/services/ai-v2/tools");
   return {
     actionStageNames: async () => [{ id: "st-1", name: "Fechamento" }], describeAllowedFlows: async () => [], currentDateLine: () => "", emojiInstruction: () => "",
-    buildV2ToolSet: ({ config }: any) => ({ tools: { search_products: tool({ description: "busca", inputSchema: z.object({ query: z.string() }), execute: async ({ query }: any) => t.searchV2Products({ query, allowedIds: config.productPolicy?.allowedProductIds, priceChannel: config.productPolicy?.priceChannel }) }) } }),
+    buildV2ToolSet: ({ config, apiKey }: any) => ((w as any).toolKey = apiKey, { tools: { search_products: tool({ description: "busca", inputSchema: z.object({ query: z.string() }), execute: async ({ query }: any) => t.searchV2Products({ query, allowedIds: config.productPolicy?.allowedProductIds, priceChannel: config.productPolicy?.priceChannel }) }) } }),
   };
 });
 vi.mock("@/services/ai-v2/state", () => ({
@@ -134,6 +134,7 @@ vi.mock("@/services/ai-v2/actions", async () => {
 vi.mock("@/services/ai/provider", () => ({
   generateWithTools: async (args: any) => {
     if (w.dead) throw new Crash("morto");
+    ((w as any).modelKeys ??= []).push(args.apiKey);
     const sys = String(args.system);
     if (sys.startsWith("Você confere uma mensagem de atendimento antes do envio")) { w.trips.check++; return { text: "OK", inputTokens: 1, outputTokens: 1, toolCalls: [] }; }
     if (sys.startsWith("Você confere uma mensagem de atendimento.")) return { text: "NAO", inputTokens: 1, outputTokens: 1, toolCalls: [] };
@@ -252,6 +253,25 @@ describe("contrato de decisão: formato", () => {
     expect(w.ledger.size).toBeGreaterThan(0);
     expect([...w.ledger.values()].some((r) => /Enviei o cart|manda o cart/.test(r.value))).toBe(false);
     expect(w.actions.filter((x) => x.type === "send_product")).toHaveLength(1);
+  });
+});
+
+describe("chave do modelo que responde", () => {
+  it("modelo Claude: a resposta e a conferência usam a chave da Anthropic; as ferramentas seguem com a da OpenAI", async () => {
+    (w as any).modelKeys = [];
+    script({ mensagem: "Anotei seu pedido e avisei a equipe." });
+    await runGatewayTurn(inbound("quero falar com alguém", { config: { ...CFG(), model: "claude-opus-5" } }));
+    expect(w.trips.check).toBeGreaterThanOrEqual(1);
+    expect((w as any).modelKeys.length).toBeGreaterThanOrEqual(2);
+    expect(new Set((w as any).modelKeys)).toEqual(new Set(["k-anthropic"]));
+    expect((w as any).toolKey).toBe("k");
+  });
+  it("modelo da OpenAI: tudo segue com a chave da OpenAI", async () => {
+    (w as any).modelKeys = [];
+    script({ mensagem: "Anotei seu pedido e avisei a equipe." });
+    await runGatewayTurn(inbound("quero falar com alguém"));
+    expect(new Set((w as any).modelKeys)).toEqual(new Set(["k"]));
+    expect((w as any).toolKey).toBe("k");
   });
 });
 

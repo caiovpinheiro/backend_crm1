@@ -34,7 +34,7 @@ vi.mock("@/lib/prisma", () => ({
 vi.mock("@/lib/prisma-base", () => ({ prismaBase: {} }));
 vi.mock("@/lib/prisma-helpers", () => ({ withOrgFromCtx: (x: unknown) => x }));
 vi.mock("@/lib/money", async (orig) => ({ ...(await orig<object>()), orgMoney: async () => ({ currency: "BRL", locale: "pt-BR" }) }));
-vi.mock("@/services/ai/agent-key", () => ({ getAgentApiKey: async () => "k" }));
+vi.mock("@/services/ai/agent-key", () => ({ getAgentApiKey: async () => "k", getAgentChatKey: async (_id: string, model: string, openaiKey?: string) => (model.startsWith("claude-") ? "k-anthropic" : openaiKey ?? "k") }));
 vi.mock("@/services/ai-v2/action-policy", () => ({ allowedFlowIdsFor: () => [], schedulingGuideOptions: () => null, writableFieldsForGuide: () => [] }));
 vi.mock("@/services/ai-v2/cost-guard", () => ({ checkV2CostCap: async () => ({ allowed: true }) }));
 vi.mock("@/services/ai-v2/llm", () => ({ actionStageNames: async () => [], buildV2ToolSet: () => ({ tools: {} }), currentDateLine: () => "", describeAllowedFlows: async () => [], emojiInstruction: () => "" }));
