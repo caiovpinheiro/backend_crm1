@@ -186,10 +186,23 @@ export async function listMessageVariables(args: {
   return vars;
 }
 
+/** `{{parcelas}}` ou com conta: `{{-1(parcelas)}}`, `{{+1(parcelas)}}`. */
+const VARIABLE_RE = /\{\{\s*(?:([+-])\s*(\d+)\s*\(\s*([a-zA-Z0-9_.]+)\s*\)|([a-zA-Z0-9_.]+))\s*\}\}/g;
+
+/** Soma ou subtrai do valor ("12" - 1 → "11"; "164,70" + 1 → "165,70"). Sem número → vazio. */
+function shiftValue(value: string, sign: string, amount: string): string {
+  const raw = value.trim();
+  if (!/^\d+([.,]\d+)?$/.test(raw)) return "";
+  const result = Number(raw.replace(",", ".")) + (sign === "-" ? -1 : 1) * Number(amount);
+  const decimals = raw.split(/[.,]/)[1]?.length ?? 0;
+  const text = result.toFixed(decimals);
+  return raw.includes(",") ? text.replace(".", ",") : text;
+}
+
 export function renderProductMessage(content: string, values: Record<string, string>): string {
-  return content.replace(/\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g, (_, raw: string) => {
-    const key = raw.toLowerCase();
-    return values[key] ?? "";
+  return content.replace(VARIABLE_RE, (_, sign?: string, amount?: string, mathKey?: string, key?: string) => {
+    if (sign && amount && mathKey) return shiftValue(values[mathKey.toLowerCase()] ?? "", sign, amount);
+    return values[(key ?? "").toLowerCase()] ?? "";
   });
 }
 
