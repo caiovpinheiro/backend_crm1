@@ -95,6 +95,26 @@ beforeEach(() => {
 });
 
 describe("sendAgentMessage × cartão de produto com botões", () => {
+  it("cartão de outro item não é repetição; o mesmo cartão de novo é", async () => {
+    const sendInteractiveButtons = vi.fn(async () => ({ messages: [{ id: "wamid-1" }] }));
+    h.metaClientFromConfig.mockReturnValue({ configured: true, sendText: vi.fn(), sendInteractiveButtons });
+    h.resolveHeader.mockResolvedValue(null);
+    const card = (months: number, price: string) =>
+      `Item de Teste\n\nModalidade • ${months} meses\n\nDescrição igual nos dois itens, com o mesmo texto de apresentação e o mesmo convite.\n\n12x de R$ ${price}\n\nQuer ver os detalhes ou seguir?`;
+    const send = (text: string, extra: Partial<Parameters<typeof sendAgentMessage>[0]> = {}) =>
+      sendAgentMessage({ ...CARD, text, interactive: { ...CARD.interactive!, body: text, displayContent: `${text}\n[Botões: Ver grade curricular]` }, ...extra });
+    // Gravado como o envio grava: o texto com a lista de botões no fim.
+    h.messageFindMany.mockResolvedValue([{ content: `${card(9, "214,72")}\n[Botões: Ver grade curricular]` }] as never);
+
+    // Sem a opção, o item irmão (outro prazo, outro valor) era barrado como repetido.
+    expect(await send(card(6, "223,67"))).toMatchObject({ status: "skipped", reason: "near_duplicate" });
+    expect(await send(card(6, "223,67"), { dedupeExact: true })).toMatchObject({ status: "sent" });
+    // O mesmo item com outro valor também é informação nova.
+    expect(await send(card(9, "199,00"), { dedupeExact: true })).toMatchObject({ status: "sent" });
+    // O mesmo cartão outra vez continua barrado.
+    expect(await send(card(9, "214,72"), { dedupeExact: true })).toMatchObject({ status: "skipped", reason: "near_duplicate" });
+  });
+
   it("botões com a imagem no cabeçalho, mesmo formato do envio manual; a imagem fica na mensagem gravada", async () => {
     const sendInteractiveButtons = vi.fn(async () => ({ messages: [{ id: "wamid-1" }] }));
     const sendText = vi.fn();

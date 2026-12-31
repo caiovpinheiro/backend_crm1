@@ -20485,6 +20485,7 @@
     "src/services/ai/__tests__/ownership-symmetry.test.ts",
     "src/services/ai/__tests__/send-agent-media.test.ts",
     "src/services/ai/__tests__/send-agent-message-meta-guard.test.ts",
+    "src/services/ai/__tests__/send-agent-message-product-buttons.test.ts",
     "src/services/ai/__tests__/send-agent-message-webchat.test.ts",
     "src/services/ai/__tests__/turn-manager.test.ts",
     "src/services/calls.webhook.test.ts",
