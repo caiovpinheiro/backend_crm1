@@ -961,6 +961,14 @@ describe("saída do cliente: despedida, adiamento, consentimento, parar", () => 
     expect(w.actions.filter((x) => x.type === "schedule_message")).toHaveLength(1);
     expect(w.actions.filter((x) => x.type === "cancel_scheduled")).toEqual([]);
   });
+  it.each(["meta", "baileys"])("consentiu_retorno pelo WhatsApp como o turno real chega (canal %s): o retorno é agendado, não vira só nota para a equipe", async (canal) => {
+    w.scheduling = true; (w as any).channel = canal;
+    script({ calls: [["schedule_followup", { consentimento: true, reason: "pediu retorno", resume: "retomar", at: "2026-12-20T10:00" }]], leitura: { saida: "consentiu_retorno", momento: "adiando" }, estrategia: "combinar_retorno", mensagem: "Combinado, falo com você." });
+    await runGatewayTurn(inbound("pode me chamar amanhã às 10"));
+    (w as any).channel = undefined;
+    expect(w.actions.filter((x) => x.type === "schedule_message")).toHaveLength(1);
+    expect(w.notes.some((t) => t.includes("este canal não tem envio automático"))).toBe(false);
+  });
   it("retorno autorizado além do agendamento automático: nada é agendado, o pedido fica registrado para a equipe", async () => {
     w.scheduling = true;
     script({ calls: [["schedule_followup", { consentimento: true, reason: "quer esperar arrumar emprego", resume: "retomar Item a", at: "2099-01-15T10:00" }]], leitura: { saida: "consentiu_retorno", momento: "adiando" }, estrategia: "combinar_retorno", mensagem: "Registrei seu pedido de contato para janeiro." });
