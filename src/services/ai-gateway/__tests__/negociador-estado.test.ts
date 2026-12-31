@@ -94,6 +94,9 @@ describe("C4: extrator único da mensagem (casos da contra-auditoria, expectativ
   });
   it("contrato puro e contrato aninhado em mensagem", () => {
     expect(extractMessage(obj("Oi!")).message).toBe("Oi!");
+    // Quebra de linha escapada duas vezes pelo modelo: vira quebra de verdade, tanto no texto solto quanto dentro do contrato.
+    expect(extractMessage("Fica com a gente.\\n\\nEnquanto isso, me manda o documento?").message).toBe("Fica com a gente.\n\nEnquanto isso, me manda o documento?");
+    expect(extractMessage(obj("Linha um.\\nLinha dois.")).message).toBe("Linha um.\nLinha dois.");
     expect(extractMessage(JSON.stringify({ mensagem: obj("Oi de novo!") })).message).toBe("Oi de novo!");
   });
   it("estrutura que não dá para extrair com segurança é descartada (resposta vazia), nunca enviada", () => {
