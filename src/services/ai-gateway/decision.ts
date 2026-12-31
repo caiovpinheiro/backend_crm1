@@ -151,7 +151,9 @@ export function extractMessage(raw: string): Extracted {
   }
   // Estrutura que não foi possível ler (JSON quebrado, chaves soltas): nada disso vai ao cliente.
   if (STRUCT_KEY.test(t)) return { message: "", structured: true, discarded: true };
-  return { message: t, structured: false, discarded: false };
+  // Quebra de linha escrita como texto (barra + n): o modelo às vezes escapa duas vezes o argumento da ferramenta e a pessoa
+  // recebia "\\n\\n" no meio da frase. Só aqui, no texto final: antes disso o escape ainda é do JSON que o extrator lê.
+  return { message: t.replace(/\\r/g, "").replace(/\\n/g, "\n").trim(), structured: false, discarded: false };
 }
 
 /**
