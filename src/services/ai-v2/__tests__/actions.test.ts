@@ -185,6 +185,8 @@ describe("executeV2Actions effect tools", () => {
     expect((await run(on)).results[0].ok).toBe(true);
     expect(customMocks.linkCard).toHaveBeenCalledTimes(1);
     expect(customMocks.linkCard.mock.calls[0][0]).toMatchObject({ dealId: "deal-1", productId: "p1", contactId: "contact-1", conversationId: "conv-1", messageId: "m1" });
+    // O cartão só é barrado como repetido quando é o mesmo texto: item irmão (outro prazo, outro valor) sai.
+    expect(send.mock.calls.at(-1)?.[0]).toMatchObject({ dedupeExact: true });
 
     // Rascunho (canal sem credencial, falha do provedor, modo sugestão) ou envio barrado: não grava.
     customMocks.linkCard.mockClear();

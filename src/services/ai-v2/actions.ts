@@ -905,6 +905,8 @@ async function executeSendProduct(action: V2Action, ctx: V2ActionContext): Promi
         autonomyMode: ctx.autonomyMode,
         humanBehavior: v2HumanBehavior(ctx.config),
         interactive,
+        // Cartão de outro item (ou do mesmo com outro valor) não é repetição.
+        dedupeExact: true,
       });
       if (!sent.sent) {
         return { action, ok: false, productId, error: sent.reason === "near_duplicate" ? PRODUCT_CARD_REPEATED : (sent.reason ?? "não enviado") };
@@ -964,6 +966,7 @@ async function executeSendProduct(action: V2Action, ctx: V2ActionContext): Promi
         channel: ctx.channel,
         autonomyMode: ctx.autonomyMode,
         humanBehavior: v2HumanBehavior(ctx.config),
+        dedupeExact: true,
       });
       if (!sent.sent && !imageSent) {
         return { action, ok: false, productId, error: sent.reason === "near_duplicate" ? PRODUCT_CARD_REPEATED : (sent.reason ?? "não enviado") };
@@ -1291,6 +1294,8 @@ export async function sendV2TextMessage(args: {
   bypassDuplicateGuard?: boolean;
   /** Trechos que a trava anti-repetição não conta (frases de fecho). */
   dedupeIgnore?: readonly string[];
+  /** A trava anti-repetição só barra texto igual (cartão de item do catálogo). */
+  dedupeExact?: boolean;
   /** Aviso de fila, com a conversa sem responsável. */
   queueNotice?: boolean;
   /**
@@ -1324,6 +1329,7 @@ export async function sendV2TextMessage(args: {
     ...(interactive ? { interactive } : {}),
     ...(args.bypassDuplicateGuard ? { bypassDuplicateGuard: true } : {}),
     ...(args.dedupeIgnore && args.dedupeIgnore.length > 0 ? { dedupeIgnore: args.dedupeIgnore } : {}),
+    ...(args.dedupeExact ? { dedupeExact: true } : {}),
   }).catch((err: unknown) => {
     // Envio que explodiu (envio retido de propósito não é falha). A falha segue igual.
     if (!isProactiveSendHeldError(err)) noteTurnError("send_failed", { terminal: true });
