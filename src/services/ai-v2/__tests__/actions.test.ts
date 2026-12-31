@@ -4,6 +4,7 @@ const customMocks = vi.hoisted(() => ({
   upsertDeal: vi.fn(async () => []),
   upsertContact: vi.fn(async () => []),
   findField: vi.fn(async () => ({ id: "cf-1" })),
+  linkCard: vi.fn(async (_o: Record<string, unknown>) => ({ added: true, removed: [] as string[], kept: [] as string[] })),
 }));
 
 import { executeV2Actions } from "../actions";
@@ -52,6 +53,8 @@ vi.mock("@/services/custom-fields", () => ({
 vi.mock("@/lib/sse-bus", () => ({
   sseBus: { publish: vi.fn() },
 }));
+
+vi.mock("@/services/ai-v2/card-deal-product", () => ({ linkSentCardToDeal: customMocks.linkCard }))
 
 vi.mock("../handoff", () => ({
   simpleHandoff: vi.fn().mockResolvedValue({ ok: true }),
@@ -160,6 +163,48 @@ describe("executeV2Actions effect tools", () => {
     );
     expect(notAllowed.results[0].ok).toBe(false);
     expect(prisma.product.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("send_product com linkDealProduct: só o cartão entregue de verdade grava o produto no negócio", async () => {
+    const product = { id: "p1", name: "Notebook Pro", price: 3500, description: null, customValues: [] };
+    const on = { config: { productPolicy: { enabled: true, sendCard: true, linkDealProduct: true } } as unknown as V2AgentConfig };
+    const send = sendAgentMessage as ReturnType<typeof vi.fn>;
+    const run = async (c: Record<string, unknown>) => {
+      (prisma.product.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue(product);
+      return executeV2Actions([{ type: "send_product", productId: "p1" }], ctx(c));
+    };
+
+    // Desligado (padrão): nada toca o negócio.
+    customMocks.linkCard.mockClear();
+    send.mockResolvedValueOnce({ status: "sent", messageId: "m1" });
+    await run({});
+    expect(customMocks.linkCard).not.toHaveBeenCalled();
+
+    // Ligado e enviado: grava, com o id da mensagem do cartão.
+    send.mockResolvedValueOnce({ status: "sent", messageId: "m1" });
+    expect((await run(on)).results[0].ok).toBe(true);
+    expect(customMocks.linkCard).toHaveBeenCalledTimes(1);
+    expect(customMocks.linkCard.mock.calls[0][0]).toMatchObject({ dealId: "deal-1", productId: "p1", contactId: "contact-1", conversationId: "conv-1", messageId: "m1" });
+
+    // Rascunho (canal sem credencial, falha do provedor, modo sugestão) ou envio barrado: não grava.
+    customMocks.linkCard.mockClear();
+    send.mockResolvedValueOnce({ status: "draft" });
+    await run(on);
+    send.mockResolvedValueOnce({ status: "draft", reason: "provider_failed" });
+    await run(on);
+    send.mockResolvedValueOnce({ status: "skipped", reason: "outbound_guard" });
+    await run(on);
+    send.mockResolvedValueOnce({ status: "sent", messageId: "m2" });
+    await run({ ...on, autonomyMode: "DRAFT" });
+    send.mockResolvedValueOnce({ status: "sent", messageId: "m3" });
+    await run({ ...on, dealId: "contact:contact-1" });
+    expect(customMocks.linkCard).not.toHaveBeenCalled();
+
+    // Cartão na legenda da imagem: grava, sem id de mensagem.
+    (prisma.product.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue({ ...product, imageUrl: "/api/storage/org-1/media/nb.png", imageMime: "image/png", imageName: "nb.png" });
+    await executeV2Actions([{ type: "send_product", productId: "p1" }], ctx(on));
+    expect(customMocks.linkCard).toHaveBeenCalledTimes(1);
+    expect(customMocks.linkCard.mock.calls[0][0]).toMatchObject({ productId: "p1", messageId: null });
   });
 
   it("handoff delega para simpleHandoff com destino específico", async () => {

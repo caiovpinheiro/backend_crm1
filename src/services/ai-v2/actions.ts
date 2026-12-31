@@ -864,7 +864,8 @@ async function linkCardToDeal(ctx: V2ActionContext, productId: string, messageId
     agentUserId: ctx.agentUserId,
     messageId: messageId ?? null,
   });
-  if (r) traceStep("ação", `Produto do cartão no negócio${r.added ? " (adicionado)" : " (já estava)"}${r.removed.length ? `; ${r.removed.length} outro(s) item(ns) do mesmo tipo retirado(s)` : ""}; gatilho "Produto enviado" disparado`);
+  if (r) traceStep("ação", `Produto do cartão no negócio${r.added ? " (adicionado)" : r.skipped ? " (não adicionado: sem valor de tabela)" : " (já estava)"}${r.removed.length ? `; ${r.removed.length} outro(s) item(ns) do mesmo tipo retirado(s)` : ""}${r.kept.length ? `; ${r.kept.length} item(ns) negociado(s) mantido(s)` : ""}; gatilho "Produto enviado" disparado`);
+  else traceStep("ação", "Produto do cartão não gravado no negócio (negócio fechado, de outro contato, ou falha)");
 }
 
 /**
@@ -914,7 +915,8 @@ async function executeSendProduct(action: V2Action, ctx: V2ActionContext): Promi
         : sent.interactive === false
           ? `Cartão de "${card.name}" sem botões: o WhatsApp recusou a mensagem com botões e foi o texto`
           : `Cartão de "${card.name}" sem botões: o envio não foi direto pelo WhatsApp da Meta (${sent.failed ? `falha: ${sent.failed}` : "rascunho ou outro canal"})`);
-      if (!sent.failed) await linkCardToDeal(ctx, productId, sent.messageId);
+      // Só com a mensagem enviada de verdade (rascunho e falha do provedor não têm id).
+      if (sent.messageId) await linkCardToDeal(ctx, productId, sent.messageId);
       // `imageSent` conta a imagem em mensagem própria; no cabeçalho é a mesma mensagem.
       return { action, ok: true, productId, text, imageSent: false, buttons: sent.interactive ? labels : [] };
     }
@@ -922,7 +924,6 @@ async function executeSendProduct(action: V2Action, ctx: V2ActionContext): Promi
     let imageSent = false;
     let captioned = false;
     let cardMessageId: string | undefined;
-    let cardFailed = false;
     if (card.image) {
       if (ctx.autonomyMode === "DRAFT") {
         traceStep("mídia", `Imagem de "${card.name}" não enviada (modo sugestão)`);
@@ -967,10 +968,10 @@ async function executeSendProduct(action: V2Action, ctx: V2ActionContext): Promi
       if (!sent.sent && !imageSent) {
         return { action, ok: false, productId, error: sent.reason === "near_duplicate" ? PRODUCT_CARD_REPEATED : (sent.reason ?? "não enviado") };
       }
-      cardMessageId = sent.failed ? undefined : sent.messageId;
-      cardFailed = !imageSent && Boolean(sent.failed);
+      cardMessageId = sent.messageId;
     }
-    if (!cardFailed) await linkCardToDeal(ctx, productId, cardMessageId);
+    // Só com o cartão entregue: o texto na legenda da imagem, ou a mensagem de texto enviada de verdade.
+    if (captioned || cardMessageId) await linkCardToDeal(ctx, productId, cardMessageId);
     return { action, ok: true, productId, text, imageSent };
   } catch (err) {
     return thrownFailure(action, err);
