@@ -307,6 +307,14 @@ export interface V2ProductPolicy {
   priceAlternatives?: string[];
   /** Só o gateway usa. Desconto máximo (%) que o agente pode apresentar. Nulo ou ausente = sem limite; valor ilegível vira 0 (falha fechada). Só o nível do agente é lido. */
   priceMaxDiscountPercent?: number | null;
+  /**
+   * Só o gateway usa, e só no nível do agente. Como a oferta inicial é escolhida em cada produto:
+   * "named" (padrão) = a opção de `priceChannel` ou, se o produto não a tem, a primeira de `priceStartOptions` que existir nele;
+   * "lowest" = a de menor valor final entre as opções que o agente pode usar (`priceChannel`, `priceStartOptions`, `priceAlternatives`) dentro do limite.
+   */
+  priceStart?: "named" | "lowest";
+  /** Só o gateway usa, e só no nível do agente. Outros nomes de oferta inicial, na ordem, para produtos que não têm a opção de `priceChannel`. */
+  priceStartOptions?: string[];
 }
 
 /**
