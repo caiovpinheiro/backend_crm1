@@ -11,7 +11,8 @@ const log = getLogger("product-sent-trigger");
  * `productId` só vale se o produto existe na org (prisma com escopo de org).
  */
 export async function markMessageProductSent(opts: {
-  messageId: string;
+  /** Sem id (cartão do agente que saiu como legenda de imagem), só o gatilho dispara: não há mensagem para marcar. */
+  messageId: string | null;
   productId: string | null | undefined;
   conversationId: string;
   contactId: string | null;
@@ -32,11 +33,13 @@ export async function markMessageProductSent(opts: {
     // `channelId` da própria mensagem: com ele no payload o executor trata o
     // disparo como preso ao canal (`resolveOutboundChannelId`) e o follow-up
     // sai pelo número da conversa, não pelo canal fixo do passo.
-    const marked = await prisma.message.update({
-      where: { id: messageId },
-      data: { productId: product.id },
-      select: { channelId: true },
-    });
+    const marked = messageId
+      ? await prisma.message.update({
+          where: { id: messageId },
+          data: { productId: product.id },
+          select: { channelId: true },
+        })
+      : null;
     const channelId = marked?.channelId ?? null;
 
     // Produto enviado = cupons do produto usados uma vez (só os LIMITED com
@@ -65,7 +68,7 @@ export async function markMessageProductSent(opts: {
       data: {
         productId: product.id,
         productName: product.name,
-        messageId,
+        ...(messageId ? { messageId } : {}),
         conversationId,
         ...(channelId ? { channelId } : {}),
       },

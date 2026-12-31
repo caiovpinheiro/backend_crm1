@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 443 | 389 | 46 | 8 | 0 |
+| Configuração (`normalizeV2Config`) | 445 | 391 | 46 | 8 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -145,6 +145,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `themes[].productPolicy.priceChannel` | vivo | Sim | Sim | Sim | turn.ts, actions.ts +2 (decisao/prompt) |
 | config | `themes[].productPolicy.priceAlternatives` | parcial | Sim | Parcial | Parcial | price.ts (decisao) |
 | config | `themes[].productPolicy.priceMaxDiscountPercent` | parcial | Sim | Parcial | Parcial | price.ts (decisao) |
+| config | `themes[].productPolicy.linkDealProduct` | vivo | Sim | Sim | Sim | actions.ts (decisao) |
 | config | `themes[].productPolicy.priceStart` | parcial | Sim | Parcial | Parcial | price.ts (decisao) |
 | config | `themes[].productPolicy.priceStartOptions` | parcial | Sim | Parcial | Parcial | price.ts (decisao) |
 | config | `themes[].handoffDestination` | vivo | Sim | Sim | Sim | engine.ts, handoff-options.ts +3 (decisao/log) |
@@ -284,6 +285,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `productPolicy.priceChannel` | vivo | Sim | Sim | Sim | turn.ts, actions.ts +2 (decisao/prompt) |
 | config | `productPolicy.priceAlternatives` | vivo | Sim | Sim | Sim | price.ts (decisao) |
 | config | `productPolicy.priceMaxDiscountPercent` | vivo | Sim | Sim | Sim | price.ts (decisao) |
+| config | `productPolicy.linkDealProduct` | vivo | Sim | Sim | Sim | actions.ts (decisao) |
 | config | `productPolicy.priceStart` | vivo | Sim | Parcial | Sim | price.ts (decisao) |
 | config | `productPolicy.priceStartOptions` | vivo | Sim | Parcial | Sim | price.ts (decisao) |
 | config | `sentiment.enabled` | vivo | Sim | Sim | Sim | engine.ts, sentiment.ts (decisao) |

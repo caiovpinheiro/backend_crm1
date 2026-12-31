@@ -301,6 +301,11 @@ export interface V2ProductPolicy {
   actions?: string[];
   /** Libera a ação de enviar o cartão do produto (imagem + texto cadastrados). */
   sendCard?: boolean;
+  /**
+   * Cartão enviado pelo agente vale como o envio manual do produto: o item fica no negócio (curso: o último cartão
+   * enviado é o único curso do negócio) e o gatilho "Produto enviado" dispara. Ausente ou falso = não mexe no negócio.
+   */
+  linkDealProduct?: boolean;
   /** Opção de preço (canal) do produto que o agente usa. Vazio = preço de tabela. */
   priceChannel?: string;
   /** Só o gateway usa. Opções de preço que o agente pode apresentar depois da oferta inicial (`priceChannel`), na ordem. Ausente = nenhuma. */
