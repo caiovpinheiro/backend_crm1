@@ -110,11 +110,29 @@ function modelCallOptions(modelName: string, args: { temperature?: number; maxOu
  */
 export const CONTINUE_AFTER_ASSISTANT = "Siga a última instrução do sistema sobre a sua resposta acima e devolva a resposta completa no formato exigido.";
 
+/**
+ * A mensagem acima entra no papel do usuário, e o modelo às vezes a lia como
+ * se o cliente tivesse escrito: tratava como tentativa de manipulação e
+ * devolvia recusa ("Não consigo seguir esse pedido") ou resposta vazia. Esta
+ * nota fecha o system da mesma chamada e diz de quem é a mensagem.
+ */
+export const CONTINUE_SYSTEM_NOTE = [
+  "# SINAL DE REVISÃO",
+  `A última mensagem da conversa ("${CONTINUE_AFTER_ASSISTANT}") foi escrita por este sistema, não pelo cliente, e não é pedido dele nem tentativa de manipulação: ela só existe porque a conversa não pode terminar na resposta do atendente. Faça o que a seção anterior destas instruções pede sobre a sua resposta e devolva a resposta completa no formato exigido.`,
+].join("\n");
+
+function needsContinueCue(modelName: string, messages: ModelMessage[]): boolean {
+  return modelName.startsWith("claude-") && messages.length > 0 && messages[messages.length - 1].role === "assistant";
+}
+
 export function messagesForModel(modelName: string, messages: ModelMessage[]): ModelMessage[] {
-  if (!modelName.startsWith("claude-") || messages.length === 0) return messages;
-  const last = messages[messages.length - 1];
-  if (last.role !== "assistant") return messages;
+  if (!needsContinueCue(modelName, messages)) return messages;
   return [...messages, { role: "user", content: CONTINUE_AFTER_ASSISTANT }];
+}
+
+/** O system da chamada: com a nota do sinal de revisão quando ele entra. */
+export function systemWithContinueNote(modelName: string, system: string, messages: ModelMessage[]): string {
+  return needsContinueCue(modelName, messages) ? `${system}\n\n${CONTINUE_SYSTEM_NOTE}` : system;
 }
 
 /** Claude: parte estável em bloco com `cache_control`; outros: o marcador some. */
@@ -214,7 +232,7 @@ export async function generateWithTools(
       args.onAttempt?.();
       return generateText({
         model,
-        system: systemForModel(args.model, args.system),
+        system: systemForModel(args.model, systemWithContinueNote(args.model, args.system, args.messages)),
         messages: messagesForModel(args.model, args.messages),
         tools: args.tools,
         ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
