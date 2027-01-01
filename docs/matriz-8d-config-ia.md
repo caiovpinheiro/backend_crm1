@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 447 | 392 | 46 | 9 | 0 |
+| Configuração (`normalizeV2Config`) | 449 | 396 | 44 | 9 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -42,13 +42,11 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 | config | `survey.when` | morto | Momento da pesquisa nunca é lido. | **remover** | Não há agendamento de pesquisa; remover até existir. Decisão do dono. | Entrega de configuração (trilha A), junto com o validador |
 | config | `survey.askReason` | morto | Pedir o motivo da nota nunca é lido. | **remover** | Sem fluxo de segunda pergunta. Remover até existir. | Entrega de configuração (trilha A), junto com o validador |
 | config | `survey.maxFrequencyDays` | morto | A pesquisa pode repetir sem teto de frequência. | **ligar** | Teto de frequência protege o cliente de pesquisa repetida (proteção, P2). | Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada |
-| config | `productPolicy.maxItems` | morto | Quantidade máxima de produtos no cartão não é aplicada. (nível agente). | **ligar** | Opção de catálogo decorativa; ligar no cartão do produto. | Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada |
 | config | `productPolicy.showPrice` | morto | Exibir preço não é lido; o cartão sai igual. (nível agente). | **ligar** | Opção de catálogo decorativa; ligar no cartão do produto. | Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada |
 | config | `productPolicy.showConditions` | morto | Exibir condições não é lido. (nível agente). | **ligar** | Opção de catálogo decorativa; ligar no cartão do produto. | Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada |
 | config | `productPolicy.showImage` | morto | Exibir imagem não é lido. (nível agente). | **ligar** | Opção de catálogo decorativa; ligar no cartão do produto. | Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada |
 | config | `productPolicy.showLink` | morto | Exibir link não é lido. (nível agente). | **ligar** | Opção de catálogo decorativa; ligar no cartão do produto. | Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada |
 | config | `productPolicy.citableFields` | morto | Campos citáveis do produto não são lidos (nível agente). | **remover** | A citação é controlada por contextFields.permissions e grounding; este campo duplica. Remover. | Entrega de configuração (trilha A), junto com o validador |
-| config | `themes[].productPolicy.maxItems` | morto | Quantidade máxima de produtos no cartão não é aplicada. (nível assunto). | **ligar** | Opção de catálogo decorativa; ligar no cartão do produto. | Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada |
 | config | `themes[].productPolicy.showPrice` | morto | Exibir preço não é lido; o cartão sai igual. (nível assunto). | **ligar** | Opção de catálogo decorativa; ligar no cartão do produto. | Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada |
 | config | `themes[].productPolicy.showConditions` | morto | Exibir condições não é lido. (nível assunto). | **ligar** | Opção de catálogo decorativa; ligar no cartão do produto. | Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada |
 | config | `themes[].productPolicy.showImage` | morto | Exibir imagem não é lido. (nível assunto). | **ligar** | Opção de catálogo decorativa; ligar no cartão do produto. | Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada |
@@ -133,7 +131,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `themes[].knowledgeDocIds` | vivo | Sim | Sim | Sim | diagnose.ts, llm.ts +1 (decisao/log/prompt) |
 | config | `themes[].messageModelIds` | vivo | Sim | Sim | Sim | action-policy.ts (decisao) |
 | config | `themes[].productPolicy.enabled` | vivo | Sim | Sim | Sim | turn.ts, action-policy.ts +1 (decisao/prompt) |
-| config | `themes[].productPolicy.maxItems` | morto | Sim | Não | Não | nenhum |
+| config | `themes[].productPolicy.maxItems` | vivo | Sim | Sim | Sim | turn.ts (decisao) |
 | config | `themes[].productPolicy.showPrice` | morto | Sim | Não | Não | nenhum |
 | config | `themes[].productPolicy.showConditions` | morto | Sim | Não | Não | nenhum |
 | config | `themes[].productPolicy.showImage` | morto | Sim | Não | Não | nenhum |
@@ -274,7 +272,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `media.maxDurationSeconds` | morto | Sim | Não | Não | nenhum |
 | config | `media.maxSizeBytes` | morto | Sim | Não | Não | nenhum |
 | config | `productPolicy.enabled` | vivo | Sim | Sim | Sim | turn.ts, action-policy.ts +1 (decisao/prompt) |
-| config | `productPolicy.maxItems` | morto | Sim | Não | Não | nenhum |
+| config | `productPolicy.maxItems` | vivo | Sim | Sim | Sim | turn.ts (decisao) |
 | config | `productPolicy.showPrice` | morto | Sim | Não | Não | nenhum |
 | config | `productPolicy.showConditions` | morto | Sim | Não | Não | nenhum |
 | config | `productPolicy.showImage` | morto | Sim | Não | Não | nenhum |
@@ -443,6 +441,8 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `autoSend.sendWindow[].start` | vivo | Sim | Sim | Sim | action-policy.ts, agenda.ts (decisao) |
 | config | `autoSend.sendWindow[].end` | vivo | Sim | Sim | Sim | action-policy.ts, agenda.ts (decisao) |
 | config | `autoSend.maxPerDay` | vivo | Sim | Sim | Sim | agenda-worker.ts, agenda.ts (decisao) |
+| config | `autoSend.dailyCapCountsAutomations` | vivo | Sim | Sim | Sim | agenda-worker.ts (decisao) |
+| config | `autoSend.minGapMinutes` | vivo | Sim | Sim | Sim | agenda-worker.ts, agenda.ts (decisao) |
 | config | `autoSend.templates[].name` | vivo | Sim | Sim | Sim | route.ts, repair-template-media.ts +5 (decisao/prompt) |
 | config | `autoSend.templates[].language` | vivo | Sim | Sim | Sim | route.ts, agenda.ts (decisao) |
 | config | `autoSend.templates[].variables` | vivo | Sim | Sim | Sim | agenda.ts, llm.ts (decisao/prompt) |
