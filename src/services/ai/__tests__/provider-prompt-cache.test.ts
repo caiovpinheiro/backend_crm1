@@ -22,9 +22,9 @@ const mockFor = (provider: string) =>
     },
   });
 
-const holder = vi.hoisted(() => ({ override: null as unknown }));
+const holder = vi.hoisted(() => ({ override: null as unknown, anthropic: null as unknown }));
 vi.mock("@ai-sdk/openai", () => ({ createOpenAI: () => () => holder.override ?? mockFor("openai") }));
-vi.mock("@ai-sdk/anthropic", () => ({ createAnthropic: () => () => mockFor("anthropic") }));
+vi.mock("@ai-sdk/anthropic", () => ({ createAnthropic: () => () => holder.anthropic ?? mockFor("anthropic") }));
 
 import { generateWithTools } from "../provider";
 import { SYSTEM_CACHE_BREAK, stripSystemCacheBreak } from "../prompt-cache";
@@ -59,6 +59,44 @@ describe("cache de prompt", () => {
       expect(systems[0].content).toBe(stripSystemCacheBreak(system));
       expect(String(systems[0].content)).not.toContain("⁣");
     }
+  });
+});
+
+describe("cache entre as idas do mesmo turno", () => {
+  it("cacheSteps: cada ida marca só a última mensagem; sem ele, ou em modelo que não é Claude, nenhuma", async () => {
+    const { tool } = await import("ai");
+    const { z } = await import("zod");
+    const run = async (model: string, cacheSteps: boolean) => {
+      const prompts: Seen["prompt"][] = [];
+      let step = 0;
+      const mock = new MockLanguageModelV3({
+        doGenerate: async (options) => {
+          prompts.push(options.prompt as Seen["prompt"]);
+          step++;
+          return {
+            content: step < 3 ? [{ type: "tool-call", toolCallId: `t${step}`, toolName: "busca", input: "{}" }] : [{ type: "text", text: "ok" }],
+            finishReason: step < 3 ? { unified: "tool-calls", raw: "tool_use" } : { unified: "stop", raw: "stop" },
+            usage: { inputTokens: { total: 10, noCache: 1, cacheRead: 5, cacheWrite: 4 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
+            warnings: [],
+          } as any;
+        },
+      });
+      holder.override = mock;
+      holder.anthropic = mock;
+      try {
+        const r = await generateWithTools({ model, apiKey: `k-${step}-${model}-${cacheSteps}`, system, messages: [{ role: "user", content: "oi" }], tools: { busca: tool({ description: "b", inputSchema: z.object({}), execute: async () => ({ ok: true }) }) }, maxSteps: 5, cacheSteps });
+        return { r, prompts };
+      } finally {
+        holder.override = null;
+        holder.anthropic = null;
+      }
+    };
+    const marked = (p: Seen["prompt"]) => p.flatMap((m, i) => (m.role !== "system" && (m.providerOptions as any)?.anthropic?.cacheControl ? [i] : []));
+    const on = await run("claude-sonnet-5", true);
+    expect(on.prompts).toHaveLength(3);
+    for (const p of on.prompts) expect(marked(p)).toEqual([p.length - 1]);
+    expect(on.r.cacheWriteTokens).toBe(12);
+    for (const off of [await run("claude-sonnet-5", false), await run("gpt-4.1-mini", true)]) for (const p of off.prompts) expect(marked(p)).toEqual([]);
   });
 });
 

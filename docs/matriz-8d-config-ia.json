@@ -312,6 +312,7 @@
     "src/services/ai-gateway/__tests__/preco-compromisso.test.ts",
     "src/services/ai-gateway/__tests__/preco-consulta-cartao.test.ts",
     "src/services/ai-gateway/__tests__/preco-fatos.test.ts",
+    "src/services/ai-gateway/__tests__/prompt-cache.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
@@ -647,6 +648,7 @@
     "src/services/ai-gateway/__tests__/botao-do-cartao.test.ts",
     "src/services/ai-gateway/__tests__/esforco.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/prompt-cache.test.ts",
     "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/agents-list.test.ts",
@@ -799,6 +801,7 @@
     "src/services/ai-gateway/__tests__/botao-do-cartao.test.ts",
     "src/services/ai-gateway/__tests__/esforco.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/prompt-cache.test.ts",
     "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
@@ -903,6 +906,7 @@
    "testes": [
     "src/lib/ai-v2/__tests__/config-preco-objetivo.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/prompt-cache.test.ts",
     "src/services/ai-v2/__tests__/engine-gateway-reinicio-real.test.ts"
    ],
    "1_existencia": {
@@ -943,6 +947,7 @@
     "src/services/ai-gateway/__tests__/botao-do-cartao.test.ts",
     "src/services/ai-gateway/__tests__/esforco.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/prompt-cache.test.ts",
     "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-config-material.test.ts",
@@ -1730,6 +1735,7 @@
     "src/services/__tests__/painel-funnel-novos.test.ts",
     "src/services/ai-gateway/__tests__/esforco.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/prompt-cache.test.ts",
     "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
@@ -2557,6 +2563,7 @@
     "src/services/ai-gateway/__tests__/botao-do-cartao.test.ts",
     "src/services/ai-gateway/__tests__/esforco.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/prompt-cache.test.ts",
     "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
@@ -2657,6 +2664,7 @@
     "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/services/ai-gateway/__tests__/botao-do-cartao.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/prompt-cache.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
@@ -2744,6 +2752,7 @@
    "testes": [
     "src/app/api/ai-agents-v2/[id]/publish/route.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/prompt-cache.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
     "src/services/ai-v2/__tests__/conferencia-promete-equipe-parcial.test.ts",
@@ -2921,6 +2930,7 @@
     "prompt"
    ],
    "testes": [
+    "src/services/ai-gateway/__tests__/prompt-cache.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
@@ -2952,7 +2962,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-report.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-gateway/__tests__/prompt-cache.test.ts, src/services/ai-v2/__tests__/actions-report.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -5434,6 +5444,7 @@
     "src/services/ai-gateway/__tests__/botao-do-cartao.test.ts",
     "src/services/ai-gateway/__tests__/esforco.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/prompt-cache.test.ts",
     "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
@@ -10936,6 +10947,7 @@
     "src/services/ai-gateway/__tests__/botao-do-cartao.test.ts",
     "src/services/ai-gateway/__tests__/esforco.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/prompt-cache.test.ts",
     "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
@@ -11289,6 +11301,7 @@
    "tipo": "agregado",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/llm.ts"
    ],
@@ -11314,7 +11327,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -11355,6 +11368,7 @@
    "tipo": "valor",
    "situacao": "vivo",
    "leitores": [
+    "src/services/ai-gateway/turn.ts",
     "src/services/ai-v2/action-policy.ts",
     "src/services/ai-v2/llm.ts"
    ],
@@ -11380,7 +11394,7 @@
    },
    "5_influencia": {
     "status": "Sim",
-    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
+    "evidencia": "Lido em arquivo de decisão/execução (src/services/ai-gateway/turn.ts, src/services/ai-v2/action-policy.ts). Estático: o ramo exato não é provado."
    }
   },
   {
@@ -12347,6 +12361,7 @@
     "src/services/ai-gateway/__tests__/botao-do-cartao.test.ts",
     "src/services/ai-gateway/__tests__/esforco.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/prompt-cache.test.ts",
     "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/listen-extract.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts"
@@ -12408,6 +12423,7 @@
    "testes": [
     "src/services/ai-gateway/__tests__/negociador-contas.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/prompt-cache.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
@@ -12448,6 +12464,7 @@
    "testes": [
     "src/services/ai-gateway/__tests__/negociador-contas.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/prompt-cache.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
@@ -12519,6 +12536,7 @@
    ],
    "testes": [
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/prompt-cache.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
@@ -12530,7 +12548,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-gateway/__tests__/negociador-turno.test.ts, src/services/ai-v2/__tests__/config-validators.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-gateway/__tests__/negociador-turno.test.ts, src/services/ai-gateway/__tests__/prompt-cache.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -12551,6 +12569,7 @@
    ],
    "testes": [
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/prompt-cache.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
@@ -12562,7 +12581,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-gateway/__tests__/negociador-turno.test.ts, src/services/ai-v2/__tests__/config-validators.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-gateway/__tests__/negociador-turno.test.ts, src/services/ai-gateway/__tests__/prompt-cache.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -12583,6 +12602,7 @@
    ],
    "testes": [
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/prompt-cache.test.ts",
     "src/services/ai-v2/__tests__/config-validators.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
     "src/services/ai-v2/__tests__/llm.test.ts",
@@ -12594,7 +12614,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-gateway/__tests__/negociador-turno.test.ts, src/services/ai-v2/__tests__/config-validators.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-gateway/__tests__/negociador-turno.test.ts, src/services/ai-gateway/__tests__/prompt-cache.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -13367,6 +13387,7 @@
     "src/services/ai-gateway/__tests__/merge.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
     "src/services/ai-gateway/__tests__/preco-consulta-cartao.test.ts",
+    "src/services/ai-gateway/__tests__/prompt-cache.test.ts",
     "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
@@ -13524,6 +13545,7 @@
     "src/services/ai-gateway/__tests__/esforco.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
     "src/services/ai-gateway/__tests__/once.test.ts",
+    "src/services/ai-gateway/__tests__/prompt-cache.test.ts",
     "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
@@ -20677,6 +20699,7 @@
     "src/services/ai-gateway/__tests__/botao-do-cartao.test.ts",
     "src/services/ai-gateway/__tests__/esforco.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/prompt-cache.test.ts",
     "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",

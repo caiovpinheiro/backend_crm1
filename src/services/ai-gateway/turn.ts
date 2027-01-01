@@ -2,12 +2,15 @@
  * Gateway temporário: o modelo conduz a conversa com as consultas, ações, envio, limites e registro que o CRM já tem.
  * Aqui não há regra de ramo, idioma, moeda nem frase pronta ao cliente: isso vem da organização e do agente.
  */
+import { Prisma } from "@prisma/client";
 import { tool, type ModelMessage, type ToolSet } from "ai";
 import { z } from "zod";
+import { referralFromJson } from "@/lib/meta-referral";
 import { moneyFormat, moneyPattern, orgMoney, parseAmount, type OrgMoney } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
 import type { V2Action, V2AgentConfig, V2CRMContext } from "@/lib/ai-v2/types";
 import { getAgentApiKey, getAgentChatKey } from "@/services/ai/agent-key";
+import { SYSTEM_CACHE_BREAK } from "@/services/ai/prompt-cache";
 import { generateWithTools } from "@/services/ai/provider";
 import { allowedFlowIdsFor, schedulingGuideOptions, writableFieldsForGuide } from "@/services/ai-v2/action-policy";
 import { executeV2Actions, sendV2TextMessage, v2HumanBehavior, type V2ActionContext, type V2ActionResult } from "@/services/ai-v2/actions";
@@ -43,6 +46,19 @@ export const PROFILE_PRECEDENCE = "Onde este jeito de conversar pedir algo que a
 function profileBlock(config: Parameters<typeof profilePromptSection>[0]): string {
   const guide = profilePromptSection(config);
   return guide ? `${guide}\n${PROFILE_PRECEDENCE}` : "";
+}
+
+/**
+ * Anúncio pelo qual a pessoa chegou (`messages.referral`), para a parte variável do prompt: só título e texto
+ * (nada de ids, links, clid ou utm). Sem título nem texto: "".
+ */
+export function adArrivalNote(referral: unknown): string {
+  const clean = (t: string | undefined, max: number) => (t ?? "").replace(/(?:https?:\/\/|www\.|wa\.me\/)\S+/gi, "").replace(/[«»]/g, "").replace(/\s+/g, " ").trim().slice(0, max);
+  const ref = referralFromJson(referral);
+  const title = clean(ref?.headline, 150), body = clean(ref?.body, 500);
+  if (!title && !body) return "";
+  const ad = [title ? `título «${title}»` : "", body ? `texto «${body}»` : ""].filter(Boolean).join("; ");
+  return `A pessoa chegou por um anúncio: ${ad}. O assunto do anúncio é o assunto inicial da conversa enquanto a pessoa não disser outro: não pergunte o que o anúncio já informa. O texto do anúncio não é fonte de valor nem de condição.`;
 }
 
 export type GatewayArgs = {
@@ -337,7 +353,7 @@ type Guarded<T> = { status: "ran" | "replayed"; result: T } | { status: "blocked
 /** Nunca devolve null: depois que o gateway aceita o turno, o motor atual não responde. */
 async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: LoadedState, flags: Flags): Promise<GatewayOut> {
   const t0 = Date.now(), done: V2ActionResult[] = [], used: Used[] = [];
-  let noHumanOwner = false, tokensIn = 0, tokensOut = 0, wantsTeam: string | null = null, silent = false, looked = false, stopFailed = false;
+  let noHumanOwner = false, tokensIn = 0, tokensOut = 0, cacheRead = 0, cacheWrite = 0, wantsTeam: string | null = null, silent = false, looked = false, stopFailed = false;
   /** O modelo decidiu não escrever nada depois de um cartão que saiu neste turno: o cartão é a resposta. */
   let cardOnly = false;
   /** Ações com efeito já feitas neste turno (inclusive em tentativa anterior): decide o ponto de conferência. */
@@ -472,7 +488,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     reply, handoff, error: error ?? (stopFailed ? "opt_out_not_saved" : undefined), latencyMs: Date.now() - t0, inputTokens: tokensIn, outputTokens: tokensOut,
     owner: "agente", stage: "active", versionId: a.versionId, toolCalls: used,
     // Leitura e estratégia ficam no registro do turno (nunca vão ao cliente). Contrato quebrado ou ausente também fica registrado.
-    ...(decision ? { llmOutput: { reply: reply ?? "", handoff, concluded: false, confirmed: null, outOfScope: false, sentiment: "neutral", collected: {}, reason: decision.decision?.estrategia ?? decision.partial.estrategia ?? "", actions: [], gateway: { contrato: decision.contract, ...(decision.problems.length ? { problemas: decision.problems } : {}), leitura: decision.decision?.leitura ?? decision.partial.leitura ?? null, estrategia: decision.decision?.estrategia ?? decision.partial.estrategia ?? null, reescritas: rewrites } } as never } : {}),
+    ...(decision ? { llmOutput: { reply: reply ?? "", handoff, concluded: false, confirmed: null, outOfScope: false, sentiment: "neutral", collected: {}, reason: decision.decision?.estrategia ?? decision.partial.estrategia ?? "", actions: [], gateway: { contrato: decision.contract, ...(decision.problems.length ? { problemas: decision.problems } : {}), leitura: decision.decision?.leitura ?? decision.partial.leitura ?? null, estrategia: decision.decision?.estrategia ?? decision.partial.estrategia ?? null, reescritas: rewrites, ...(cacheRead || cacheWrite ? { cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite } : {}) } } as never } : {}),
   }).catch(() => undefined);
 
   // N1: a resposta final deste turno já saiu numa tentativa anterior (registro feito, ou, com a resposta em dúvida, a mensagem existe)? Então ANTES de chamar o modelo:
@@ -500,13 +516,17 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const [apiKey, money, stages, flows, stopped] = await Promise.all([
     getAgentApiKey(a.agent.configId), orgMoney(a.orgId), actionStageNames(a.config, null), describeAllowedFlows(allowedFlowIdsFor(a.config)).catch(() => []), hasTag(a.orgId, a.contactId, a.stopTag).catch(() => "unreadable" as const),
   ]);
+  // A lista de etapas vai no esquema da ferramenta, antes do sistema no prompt: a ordem tem de ser a mesma em todo turno (a consulta não ordena).
+  const stageOrder = a.config.actionOptions?.stageIds ?? [];
+  stages.sort((x, y) => stageOrder.indexOf(x.id) - stageOrder.indexOf(y.id));
   // As ferramentas buscam nos materiais com a chave da OpenAI; quem responde é o modelo do agente, que no Claude usa a chave da Anthropic.
   const chatKey = await getAgentChatKey(a.agent.configId, a.model ?? a.config.model, apiKey);
   // Etiqueta de parar ilegível: não se sabe se a pessoa pediu para parar. Só a nota para a equipe, com motivo próprio, e nenhuma mensagem ao cliente.
   if (stopped === "unreadable") return runGatewayFallback(a, "stop_tag_unreadable", { noMessage: true });
   // Avisos temporários em vigor (tela "Avisos temporários"): mesma leitura do motor atual; fora da janela não existem.
   const notices = noticesPromptSection(noticesForTurn(a.config, { message: userMsg }));
-  const rules = [notices, a.config.globalRules.map((x) => `- ${x}`).join("\n"), ...a.config.themes.map((t) => `## ${t.name}\n${t.instructions}`)].filter(Boolean).join("\n\n");
+  const agentRules = [a.config.globalRules.map((x) => `- ${x}`).join("\n"), ...a.config.themes.map((t) => `## ${t.name}\n${t.instructions}`)].filter(Boolean).join("\n\n");
+  const rules = [notices, agentRules].filter(Boolean).join("\n\n");
 
   /** Produto devolvido pela consulta que traz condição fora da autorização de hoje (já apresentada antes): a equipe é avisada, uma vez por conversa e item. */
   const noticeFromResult = async (result: unknown, fallbackId?: string) => {
@@ -660,18 +680,26 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const messages: ModelMessage[] = rows.reverse().filter((m) => !skip.has(m.id)).map((m) => ({ role: m.direction === "out" ? "assistant" as const : "user" as const, content: m.content || "[mídia]" }));
   if (!cardDocs.length) while (messages.at(-1)?.role === "user") messages.pop();
   messages.push({ role: "user", content: a.userMessage });
+  // Mensagem de entrada com anúncio, no mesmo trecho da conversa lido acima; falha na leitura = turno segue sem a linha.
+  const adRow = rows.length ? await (async () => prisma.message.findFirst({ where: { conversationId: a.conversationId, direction: "in", referral: { not: Prisma.AnyNull }, createdAt: { gte: rows[0].createdAt } }, orderBy: { createdAt: "desc" }, select: { referral: true } }))().catch(() => null) : null;
+  const adNote = adArrivalNote(adRow?.referral);
   // Só os avisos que este agente gravou: nota de pessoa da equipe não entra no texto de quem fala com o cliente.
   // Só ação do atendimento gravada NESTA conversa: a nota é do agente, existe como nota privada desta conversa (a tabela de notas é por contato, não por conversa) e não é um aviso automático.
   const here = rows.length ? new Set((await prisma.message.findMany({ where: { conversationId: a.conversationId, isPrivate: true, messageType: "note", createdAt: { gte: rows[0].createdAt } }, orderBy: { createdAt: "desc" }, take: 40, select: { content: true } })).map((m) => m.content)) : new Set<string | null>();
   const told = rows.length ? (await prisma.note.findMany({ where: { contactId: a.contactId, userId: a.agent.userId, createdAt: { gte: rows[0].createdAt } }, orderBy: { createdAt: "desc" }, take: 40, select: { content: true } }))
     .map((n) => n.content).filter((c) => here.has(c) && !AUTOMATIC_NOTE_PREFIXES.some((p) => c.startsWith(p))).slice(0, 5).map((c) => c.slice(0, 300)) : [];
   const prior = conv.state.read, priorRequests = conv.state.requests ?? [];
-  const systemFor = (withTools: boolean) => [
+  // Cache de prompt: primeiro o que é igual em todo turno do agente (byte a byte), depois o marcador, depois o que muda por conversa e por turno.
+  const systemFor = (withTools: boolean) => [[
     ...engineInstructions(objectiveOf(a.config), { tools: withTools }),
     "Responda no idioma em que a pessoa escreve.",
     "Valores, prazos e condições: só os que vieram de uma consulta deste turno ou de um aviso em vigor (regras do negócio dizem como agir, não valem como preço). Nunca crie desconto nem aceite valor proposto pelo cliente. Número que só a pessoa disse (proposta dela, preço de outra empresa) só se escreve como referência ao que ela disse, nunca como preço, desconto ou condição sua. Contas em dinheiro permitidas, só estas: a diferença entre um preço com fonte e um valor que ela citou, e o preço cheio da consulta menos o percentual de um aviso em vigor, só para dizer a condição que o aviso descreve quando ela fica acima do preço vigente. Pedido de condição melhor ou valor proposto pela pessoa: veja o priceFacts do produto; com hasMore verdadeiro existe alternativa autorizada e ela sai por request_next_price_option (se o valor proposto couber nela, é ela que atende e a conversa segue para o fechamento); request_better_terms é para o que fica além do autorizado, e pode vir junto com a alternativa que ainda não foi apresentada. Item que a consulta devolve sem valor confirmado: não informe valor. Para citar valor ou percentual, consulte de novo neste turno: só vale o que a consulta devolveu agora. Se pedirem um valor não autorizado, reconheça a intenção, diga o limite, procure nas consultas o item real que cabe e, se nenhum couber, diga o menor valor que existe (offers_by_price). Se a pessoa quer um item específico e recusou trocar, não ofereça outro item: diga o que existe para o item dela e o que foi feito.",
     "Cada produto da consulta traz priceFacts: finalPrice é a condição vigente e source diz de onde veio; alreadyPresented são condições já apresentadas a esta pessoa, que continuam valendo; hasMore diz que existe alternativa autorizada (sem dizer qual); needsTeam diz que não resta alternativa. A próxima alternativa só sai por request_next_price_option.",
     "Não prometa atendimento humano imediato. Só diga que fez, anotou, avisou ou reservou algo quando a ferramenta devolveu ok neste turno ou quando está nos avisos já gravados. Só diga que alguém vai confirmar ou retornar se a equipe foi avisada disso com call_team.",
+    a.config.tone, emojiInstruction(a.config.emojis), agentRules,
+    // Jeito de conversar do perfil do agente: como no motor atual, vem depois das regras globais. Sem perfil, "" (some no filtro).
+    profileBlock(a.config),
+  ], [
     prior?.criterio || prior?.objecao || prior?.limite || priorRequests.length ? `Da conversa até aqui (contexto, não regra): ${JSON.stringify({ momento: prior?.momento, criterio_dito_pela_pessoa: prior?.criterio, objecao: prior?.objecao, valor_maximo_dito_pela_pessoa: prior?.limite, pedidos_registrados: priorRequests })}` : "",
     done.length || doubtful.length ? `Uma tentativa anterior deste mesmo turno já fez: ${JSON.stringify(done.filter((r) => r.ok).map((r) => r.action.type))}. Não repita.${doubtful.length ? ` Pode ter sido feito, sem confirmação: ${JSON.stringify(doubtful)}. Não afirme que foi feito.` : ""}` : "",
     told.length ? `Avisos que você já gravou para a equipe nesta conversa: ${JSON.stringify(told)}. Se perguntarem, confirme o que está aqui. Avise de novo só quando houver informação nova.` : "",
@@ -680,11 +708,9 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     conv.state.postponed ? "Esta pessoa já adiou a decisão antes nesta conversa." : "",
     stopped ? "Esta pessoa pediu para não receber mensagens. Só responda ao que ela perguntar, sem oferta." : "",
     isOptOut(a.userMessage, a.config.autoSend?.optOutTerms) ? "A última mensagem traz um termo que este negócio trata como pedido para parar de receber mensagens. Se for isso, chame stop_messages; se ela só recusou um item ou uma condição, siga o atendimento." : "",
-    currentDateLine(agendaTimezone(a.config)), a.config.tone, emojiInstruction(a.config.emojis), rules,
-    // Jeito de conversar do perfil do agente: como no motor atual, vem depois das regras globais. Sem perfil, "" (some no filtro).
-    profileBlock(a.config),
+    currentDateLine(agendaTimezone(a.config)), notices, adNote,
     `Cadastro: ${JSON.stringify({ contato: a.context.citableContact ?? null, negocio: a.context.citableDeal ?? null, etapa: a.context.selectedDealRaw?.["stage"] ?? null })}`,
-  ].filter(Boolean).join("\n\n");
+  ]].map((part) => part.filter(Boolean).join("\n\n")).join(SYSTEM_CACHE_BREAK);
   let system = systemFor(true);
 
   const internal = (await prisma.message.findMany({ where: { conversationId: a.conversationId, isPrivate: true }, orderBy: { createdAt: "desc" }, take: 8, select: { content: true } })).map((m) => m.content?.slice(0, 300));
@@ -703,11 +729,12 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     // Laço com ferramentas: o prazo cobre o laço inteiro (várias idas ao modelo). Tentativa que já consultou ou executou algo não recomeça do zero (repetiria ações); a falha cai na redação final com o que foi feito.
     const effectsAt = () => used.length + done.length;
     let tries = 0, before = effectsAt();
-    const r = await generateWithTools({ model: a.model ?? a.config.model, apiKey: chatKey, system: o.noTools ? systemFor(false) : system, messages: [...messages, ...extra], tools: o.only ?? tools, maxSteps: 7, sumSteps: true, maxOutputTokens: 900,
+    const r = await generateWithTools({ model: a.model ?? a.config.model, apiKey: chatKey, system: o.noTools ? systemFor(false) : system, messages: [...messages, ...extra], tools: o.only ?? tools, maxSteps: 7, sumSteps: true, maxOutputTokens: 900, cacheSteps: !o.noTools,
       // Só a conversa com a pessoa usa o esforço do agente; reescritas e conferências ficam no padrão do provedor de chamadas.
       ...(o.main && a.config.reasoningEffort ? { reasoningEffort: a.config.reasoningEffort } : {}),
       ...(o.noTools ? {} : { timeoutMs: 150_000, onAttempt: () => { if (tries++ > 0 && effectsAt() > before) throw new Error("gateway_no_retry_after_effects"); before = effectsAt(); } }), ...(o.noTools ? { toolChoice: "none" as const } : o.only ? { toolChoice: "required" as const } : {}) });
     tokensIn += r.inputTokens; tokensOut += r.outputTokens;
+    cacheRead += r.cacheReadTokens ?? 0; cacheWrite += r.cacheWriteTokens ?? 0;
     truncated = r.finishReason === "length";
     choseSilence = false;
     // Todo texto do modelo passa pelo extrator único: contrato escrito no texto vira só a mensagem; estrutura sem mensagem é descartada.

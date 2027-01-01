@@ -331,7 +331,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `dailyTokenCap` | vivo | Sim | Sim | Sim | cost-guard.ts (decisao) |
 | config | `enabledTools` | vivo | Sim | Sim | Sim | action-policy.ts, diagnose.ts +1 (decisao/log/prompt) |
 | config | `actionOptions.tags` | vivo | Sim | Sim | Sim | action-policy.ts, llm.ts (decisao/prompt) |
-| config | `actionOptions.stageIds` | vivo | Sim | Sim | Sim | action-policy.ts, llm.ts (decisao/prompt) |
+| config | `actionOptions.stageIds` | vivo | Sim | Sim | Sim | turn.ts, action-policy.ts +1 (decisao/prompt) |
 | config | `toolGovernor.maxCallsPerTurn` | vivo | Sim | Sim | Parcial | llm.ts (prompt) |
 | config | `toolGovernor.maxRepeatsPerTool` | vivo | Sim | Sim | Parcial | llm.ts (prompt) |
 | config | `allowedKnowledgeDocIds` | vivo | Sim | Sim | Sim | diagnose.ts, themes.ts (decisao/log) |
