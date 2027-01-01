@@ -3556,6 +3556,57 @@ describe("processV2Turn — correções do motor", () => {
     expect(mocks.logTurn.mock.calls.at(-1)![0].discardedActions[0]).toMatchObject({ type: "no_reply" });
   });
 
+  describe("turno do clique no botão do cartão: o documento do sistema não é resposta do agente", () => {
+    const at = (s: number) => new Date(Date.UTC(2026, 0, 1, 10, 0, s));
+    const click = (id: string, s: number) => ({ id, direction: "in", messageType: "interactive", authorType: "human", content: "Ver arquivo", createdAt: at(s) });
+    const doc = (id: string, s: number, over: Record<string, unknown> = {}) => ({ id, direction: "out", messageType: "document", authorType: "bot", senderName: "Sistema", aiAgentUserId: null, content: "arquivo.pdf", createdAt: at(s), ...over });
+    /** Banco em memória com os filtros que as conferências usam. */
+    const store = (rows: Array<Record<string, any>>) => {
+      const match = (w: any) => rows.filter((m) =>
+        (!w.id?.in || w.id.in.includes(m.id)) && (!w.id?.notIn || !w.id.notIn.includes(m.id)) &&
+        (!w.direction || w.direction === m.direction) && (!w.createdAt?.gt || m.createdAt > w.createdAt.gt) &&
+        (!w.authorType?.in || w.authorType.in.includes(m.authorType)));
+      const desc = (l: typeof rows) => [...l].sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime());
+      mocks.messageFindMany.mockImplementation(async (q: any) => desc(match(q.where)).slice(0, q.take ?? 99));
+      mocks.messageFindFirst.mockImplementation((async (q: any) => desc(match(q.where))[0] ?? null) as never);
+    };
+    const go = (over: Record<string, unknown> = {}) => run("Ver arquivo", { messageType: "interactive", messageIds: ["c2"], turnId: "t-1", ...over });
+    beforeEach(() => {
+      mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: baseConfig(), active: true });
+      mocks.getState.mockResolvedValue(makeState("active"));
+      mocks.callLLM.mockResolvedValue(llmOut({ reply: "Quer seguir?" }));
+    });
+
+    it("responde; o clique não se repete no histórico e o envio entra como fato", async () => {
+      store([click("c2", 10), doc("d2", 12)]);
+      await go();
+      expect(mocks.sendText).toHaveBeenCalledTimes(1);
+      const llm = mocks.callLLM.mock.calls[0][0];
+      expect(llm.previousMessages).toEqual([]);
+      expect(llm.themeInstructions).toContain("arquivo.pdf");
+    });
+    it("nova tentativa depois de falha ainda responde; com fala do agente, pessoa ou documento de automação, não", async () => {
+      store([click("c2", 10), doc("d2", 12)]);
+      await go({ attempt: 1 });
+      expect(mocks.sendText).toHaveBeenCalledTimes(1);
+      for (const other of [
+        { id: "x", direction: "out", messageType: "text", authorType: "bot", aiAgentUserId: "ai-1", content: "Oi", createdAt: at(14) },
+        { id: "x", direction: "out", messageType: "text", authorType: "human", content: "Oi", createdAt: at(14) },
+        doc("x", 14, { senderName: "Automação" }),
+      ]) {
+        mocks.sendText.mockClear();
+        store([click("c2", 10), doc("d2", 12), other]);
+        await go({ attempt: 1 });
+        expect(mocks.sendText).not.toHaveBeenCalled();
+      }
+    });
+    it("segundo clique igual, sem fala do agente entre os dois, vira turno", async () => {
+      store([click("c1", 1), doc("d1", 3), click("c2", 10), doc("d2", 12)]);
+      await go();
+      expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("turno retomado por outro processo enquanto o modelo respondia: esta execução não envia", async () => {
     const config = baseConfig();
     mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });

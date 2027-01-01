@@ -14,7 +14,15 @@ describe("campos novos de estratégia de preço e objetivo", () => {
     expect("objective" in out).toBe(false);
     expect("priceAlternatives" in out.productPolicy).toBe(false);
     expect("priceMaxDiscountPercent" in out.productPolicy).toBe(false);
+    expect("replyAfterCardButton" in out.productPolicy).toBe(false);
     expect(out.productPolicy.priceChannel).toBe("Alfa");
+  });
+  it("resposta depois do botão do cartão: aceita ligado e desligado", () => {
+    for (const v of [true, false]) {
+      const c = base();
+      c.productPolicy = { enabled: true, sendCard: true, replyAfterCardButton: v };
+      expect((v2AgentConfigSchema.parse(c) as any).productPolicy.replyAfterCardButton).toBe(v);
+    }
   });
   it("tema sem os campos também continua válido", () => {
     const c = base();

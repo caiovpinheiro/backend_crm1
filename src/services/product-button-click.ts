@@ -29,6 +29,7 @@ import { runDistributionExecuteOrInline } from "@/lib/distribution-execute-queue
 import { departmentTransferDistributionInput } from "@/lib/transfer-distribution";
 import { executeManualDistribution } from "@/services/distribution";
 import { createDealEvent } from "@/services/deals";
+import { CARD_BUTTON_SENDER } from "@/services/ai-v2/card-button-reply";
 import {
   parseButtonReplyId,
   parseStoredButtons,
@@ -76,7 +77,7 @@ async function persistBotOutbound(args: {
       content: args.content,
       direction: "out",
       messageType: args.messageType,
-      senderName: "Sistema",
+      senderName: CARD_BUTTON_SENDER,
       authorType: "bot",
       externalId: args.externalId,
       ...(args.mediaUrl ? { mediaUrl: args.mediaUrl } : {}),

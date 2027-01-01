@@ -110,6 +110,8 @@ const productPolicySchema = z.object({
   priceMaxDiscountPercent: priceMaxDiscountSchema,
   /** Cartão enviado pelo agente vale como o envio manual do produto: o item fica no negócio e "Produto enviado" dispara. Ausente ou falso = não mexe no negócio. */
   linkDealProduct: z.boolean().optional(),
+  /** Só no nível do AGENTE (o do assunto é aceito mas não é lido). Depois que o botão do cartão envia o documento do produto, o agente responde ao clique. Ausente ou falso = o clique não vira turno do agente. */
+  replyAfterCardButton: z.boolean().optional(),
   /** Só o gateway usa, e só no nível do AGENTE. Escolha da oferta inicial em cada produto: "named" (padrão, pelo nome) ou "lowest" (menor valor entre as opções que o agente pode usar). */
   priceStart: z.enum(["named", "lowest"]).optional(),
   /** Só o gateway usa, e só no nível do AGENTE. Outros nomes de oferta inicial, na ordem, para produtos que não têm a opção de `priceChannel`. */

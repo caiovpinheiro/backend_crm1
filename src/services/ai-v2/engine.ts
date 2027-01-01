@@ -35,6 +35,7 @@ import { actionValueAllowed, allowedActionTypes, allowedFlowIdsFor, allowedMessa
 
 export { mentionsHumanRequest };
 import { guardV2Output } from "./output-guard";
+import { CARD_BUTTON_ROW_SELECT, cardButtonDocuments, cardButtonDocumentsNote, isCardButtonDocument, loadCardButtonDocuments } from "./card-button-reply";
 import { messageModelFilesOnly, messageModelModeFor } from "@/lib/ai-v2/message-model-mode";
 import { customSystemMessage, systemMessage } from "@/lib/ai-v2/system-messages";
 import { isDeferralText, isShortAckText } from "@/lib/ai-agents/tabulation-classify-policy";
@@ -392,6 +393,29 @@ async function gatewayLedgerEnd(orgId: string, input: V2TurnInput, ownsTurn: () 
 }
 
 /**
+ * Depois de `since` só saiu o documento que o botão do cartão enviou pelo
+ * clique deste turno: ele não é resposta do agente. Consultado só quando já
+ * se achou alguma saída.
+ */
+async function onlyCardDocumentSince(conversationId: string, messageIds: string[] | undefined, since: Date): Promise<boolean> {
+  const docs = await loadCardButtonDocuments(conversationId, messageIds);
+  if (docs.length === 0) return false;
+  const other = await prisma.message.findFirst({
+    where: {
+      conversationId,
+      direction: "out",
+      isPrivate: false,
+      authorType: { in: ["bot", "human"] },
+      messageType: { notIn: ["note", SUMMARY_MESSAGE_TYPE] },
+      createdAt: { gt: since },
+      id: { notIn: docs.map((d) => d.id!) },
+    },
+    select: { id: true },
+  });
+  return !other;
+}
+
+/**
  * As mensagens do turno chegaram antes da última resposta do agente: o
  * turno anterior (que rodava quando elas chegaram) já respondeu.
  */
@@ -422,7 +446,7 @@ async function arrivedBeforeLastReply(conversationId: string, messageIds: string
       },
       select: { id: true },
     });
-    return !!reply;
+    return !!reply && !(await onlyCardDocumentSince(conversationId, messageIds, last));
   } catch {
     return false;
   }
@@ -465,7 +489,7 @@ async function conversationMovedOn(conversationId: string, messageIds: string[] 
       },
       select: { id: true },
     });
-    return !!reply;
+    return !!reply && !(await onlyCardDocumentSince(conversationId, messageIds, new Date(first.createdAt)));
   } catch {
     return false;
   }
@@ -524,12 +548,14 @@ async function isRepeatedInteractiveReply(conversationId: string, text: string, 
     const db = prisma as unknown as {
       message: { findMany: (args: unknown) => Promise<Array<{ direction: string; content: string | null; messageType: string | null }>> };
     };
-    const rows = await db.message.findMany({
+    const recent = await db.message.findMany({
       where: { conversationId, isPrivate: false, ...(messageIds?.length ? { id: { notIn: messageIds } } : {}) },
       orderBy: { createdAt: "desc" },
       take: 3,
-      select: { direction: true, content: true, messageType: true },
+      select: CARD_BUTTON_ROW_SELECT,
     });
+    // O documento que o botão do cartão envia não é resposta do agente ao clique.
+    const rows = recent.filter((m) => !isCardButtonDocument(m));
     if (rows.length < 2 || rows[0].direction !== "out") return false;
     const prevIn = rows.find((r) => r.direction === "in");
     if (!prevIn || (prevIn.messageType ?? "").toLowerCase() !== "interactive") return false;
@@ -608,7 +634,7 @@ async function inboundAlreadyAnswered(conversationId: string, messageIds: string
       },
       select: { id: true },
     });
-    return !!reply;
+    return !!reply && !(await onlyCardDocumentSince(conversationId, messageIds, last));
   } catch {
     return false;
   }
@@ -3980,16 +4006,23 @@ async function callLLMWithTheme(
   const previousMessages: Array<{ role: "user" | "assistant"; content: string }> = [];
   // Carrega últimas mensagens do histórico
   try {
-    const rows = await (prisma as unknown as {
+    let rows = await (prisma as unknown as {
       message: {
-        findMany: (args: { where: Record<string, unknown>; orderBy: { createdAt: "desc" }; take: number; select: Record<string, boolean> }) => Promise<Array<{ id: string; direction: string; content: string; authorType: string; messageType: string; organizationId: string; templateConfigId: string | null; senderName: string | null }>>;
+        findMany: (args: { where: Record<string, unknown>; orderBy: { createdAt: "desc" }; take: number; select: Record<string, boolean> }) => Promise<Array<{ id: string; direction: string; content: string; authorType: string; messageType: string; organizationId: string; templateConfigId: string | null; senderName: string | null; aiAgentUserId?: string | null; createdAt?: Date }>>;
       };
     }).message.findMany({
       where: { conversationId: input.conversationId, messageType: { not: "note" }, isPrivate: false },
       orderBy: { createdAt: "desc" },
       take: 10,
-      select: { id: true, direction: true, content: true, authorType: true, messageType: true, organizationId: true, templateConfigId: true, senderName: true },
+      select: { ...CARD_BUTTON_ROW_SELECT, organizationId: true, templateConfigId: true },
     });
+    // Clique no botão do cartão: o documento já saiu depois dele. O clique vai só como mensagem atual e o envio, como fato.
+    const cardDocs = cardButtonDocuments(rows, input.messageIds);
+    if (cardDocs.length > 0) {
+      const skip = new Set([...cardDocs.map((d) => d.id), ...(input.messageIds ?? [])]);
+      rows = rows.filter((m) => !skip.has(m.id));
+      themeInstructions = [themeInstructions, cardButtonDocumentsNote(cardDocs)].filter(Boolean).join("\n");
+    }
     // Áudio/imagem já entendidos entram com o conteúdo, não com "[Áudio]".
     const mediaRows = rows.filter((m) => m.direction === "in" && understoodKindOf(m.messageType));
     const mediaTexts = mediaRows.length > 0 ? await getMediaTexts(mediaRows[0].organizationId, mediaRows.map((m) => m.id)) : new Map<string, string>();
