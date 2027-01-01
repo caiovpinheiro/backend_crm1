@@ -189,6 +189,7 @@ import { GET, POST } from "@/app/api/pipelines/[id]/board/route";
 import { POST as POST_COLUMNS } from "@/app/api/pipelines/[id]/board/columns/route";
 import { noteBoardCardWrite, resetBoardCardWritesForTests } from "@/lib/board-card-writes";
 import { BOARD_ETAG_SAFETY_BUCKET_MS, computeBoardEtag } from "@/lib/cache/board-etag";
+import { writeBrowserApiCorsHeaders } from "@/lib/browser-api-cors";
 import {
   invalidateBoardActivity,
   invalidateBoardData,
@@ -546,5 +547,81 @@ describe("último valor: ETag do corpo que saiu", () => {
     h.card = "org-b";
     h.session = { id: "u-manager", role: "MANAGER", org: "org-b" };
     expect(await cardOf(await getBoard())).toBe("org-b");
+  });
+});
+
+describe("X-Board-Stale: a tela sabe que há um quadro novo por vir", () => {
+  const flag = (res: Response) => res.headers.get("x-board-stale");
+  const methods = {
+    GET: (etag?: string) => getBoard({ query: "sort=lastInteraction&direction=desc", etag }),
+    POST: (etag?: string) => postBoard({ status: "OPEN", sort: "lastInteraction", direction: "desc" }, etag),
+  };
+  const message = async () => {
+    vi.setSystemTime(T0 + 1_000);
+    await invalidateBoardActivity("org-a", PIPE);
+  };
+
+  describe.each(Object.entries(methods))("%s", (_method, load) => {
+    it("200 fresco = 0 (calculado agora e vindo do cache) e 304 pelo ETag atual = 0", async () => {
+      const miss = await load();
+      expect([miss.status, flag(miss)]).toEqual([200, "0"]);
+      const hit = await load();
+      expect([hit.status, flag(hit)]).toEqual([200, "0"]);
+      const same = await load(etagOf(hit));
+      expect([same.status, flag(same)]).toEqual([304, "0"]);
+      expect(h.boardLoads).toBe(1);
+    });
+
+    it("200 vencido = 1; o seguinte = 200 com 0; e o 304 depois dele leva o 0 explícito", async () => {
+      await load();
+      await message();
+      const stale = await load();
+      expect([stale.status, flag(stale)]).toEqual([200, "1"]);
+      await vi.waitFor(async () => {
+        const next = await load(etagOf(stale));
+        expect([next.status, flag(next)]).toEqual([200, "0"]);
+        const same = await load(etagOf(next));
+        expect([same.status, flag(same)]).toEqual([304, "0"]);
+      });
+      expect(h.boardLoads).toBe(2);
+    });
+
+    it("304 pelo ETag do corpo vencido = 1; depois 200 com 0", async () => {
+      const first = etagOf(await load());
+      await message();
+      const same = await load(first);
+      expect([same.status, flag(same)]).toEqual([304, "1"]);
+      await vi.waitFor(async () => {
+        const next = await load(first);
+        expect([next.status, flag(next)]).toEqual([200, "0"]);
+      });
+    });
+  });
+
+  it("view=stages nunca é último valor: 0; colunas não levam o cabeçalho", async () => {
+    const etag = await computeBoardEtag({
+      orgId: "org-a",
+      pipelineId: PIPE,
+      kind: "stages",
+      variant: JSON.stringify({ sv: "*" }),
+      freshness: { activity: false, volatile: false },
+    });
+    expect(flag(await getBoard({ query: "view=stages", etag }))).toBe("0");
+    const columns = { status: "OPEN", columns: [{ stageId: "st1", cursor: "c1", limit: 30 }] };
+    expect(flag(await postColumns(columns))).toBeNull();
+  });
+
+  it("exposto entre origens, junto com os que já estavam", () => {
+    const res = new Response(null);
+    writeBrowserApiCorsHeaders({ headers: new Headers() }, res, "https://acme.exemplo.test");
+    expect(res.headers.get("access-control-expose-headers")!.split(", ")).toEqual([
+      "Content-Disposition",
+      "Content-Length",
+      "Content-Range",
+      "Accept-Ranges",
+      "X-Export-Total",
+      "ETag",
+      "X-Board-Stale",
+    ]);
   });
 });

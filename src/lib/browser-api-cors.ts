@@ -258,7 +258,9 @@ export function writeBrowserApiCorsHeaders(
     "Access-Control-Expose-Headers",
     // `ETag`: o frontend pode revalidar à mão (`If-None-Match`) as respostas
     // em cache da inicialização (`lib/cache/response-cache.ts`).
-    "Content-Disposition, Content-Length, Content-Range, Accept-Ranges, X-Export-Total, ETag",
+    // `X-Board-Stale`: a tela sabe que o quadro é o último valor e pede o novo
+    // (`lib/cache/board-etag.ts`).
+    "Content-Disposition, Content-Length, Content-Range, Accept-Ranges, X-Export-Total, ETag, X-Board-Stale",
   );
   res.headers.set("Access-Control-Max-Age", "86400");
 }

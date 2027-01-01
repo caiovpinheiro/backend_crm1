@@ -86,6 +86,8 @@ import { etagMatches, RESPONSE_CACHE_CONTROL, RESPONSE_CACHE_VARY } from "./resp
 
 /** Formato do corpo (ver `BOARD_BODY_FORMAT`): deploy que o muda invalida os ETags. */
 export const BOARD_ETAG_FORMAT = BOARD_BODY_FORMAT;
+/** `1` = o quadro devolvido é o último valor e há um novo por vir; `0` = não. */
+export const BOARD_STALE_HEADER = "X-Board-Stale";
 /** Balde de tempo de todo ETag do board: `isRotting`/atraso + rede de segurança. */
 export const BOARD_ETAG_SAFETY_BUCKET_MS = 15 * 60_000;
 /** Balde de tempo quando o filtro depende de dado sem escritor rastreado. */
