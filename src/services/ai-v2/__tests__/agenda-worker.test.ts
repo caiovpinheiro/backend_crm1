@@ -16,6 +16,7 @@ type Db = {
   automation?: number;
   deal: Record<string, unknown> | null;
   sent24h: number;
+  lastSentAt?: Date | null;
   templates: Array<Record<string, unknown>>;
   due: Array<Record<string, unknown>>;
   /** Agentes ativos com régua configurada (pré-filtro do planejamento). */
@@ -24,6 +25,8 @@ type Db = {
   recentIds?: string[];
   /** Candidatas devolvidas pela consulta do planejamento. */
   candidates?: () => unknown[];
+  /** Efeito das escritas no banco simulado (testes com linhas em memória). */
+  onExec?: (sql: string, params: unknown[]) => void;
 };
 
 const mocks = vi.hoisted(() => ({
@@ -57,7 +60,7 @@ function queryRaw(sql: string): unknown[] {
   if (sql.includes(`"authorType" = 'human'`)) return [{ n: d.human }];
   if (sql.includes(`"aiAgentUserId" IS NULL`)) return [{ n: d.automation ?? 0 }];
   if (sql.includes(`FROM "deals" WHERE "id"`)) return d.deal ? [d.deal] : [];
-  if (sql.includes(`COUNT(*)::int AS n FROM "ai_v2_scheduled_sends"`)) return [{ n: d.sent24h }];
+  if (sql.includes(`COUNT(*)::int AS n FROM "ai_v2_scheduled_sends"`)) return [{ n: d.sent24h, last_at: d.lastSentAt ?? null }];
   if (sql.includes(`FROM "whatsapp_template_configs"`)) return d.templates;
   if (sql.includes(`SELECT "id" FROM "messages"`)) return [{ id: "msg-new" }];
   return [];
@@ -69,6 +72,7 @@ vi.mock("@/lib/prisma-base", () => ({
     $queryRawUnsafe: vi.fn(async (sql: string) => queryRaw(sql)),
     $executeRawUnsafe: vi.fn(async (sql: string, ...params: unknown[]) => {
       mocks.exec.push({ sql, params });
+      mocks.db.onExec?.(sql, params);
       if (sql.includes(`SET "status" = 'SENDING'`)) {
         const id = String(params[0]);
         const n = mocks.claims.get(id) ?? 0;
@@ -97,7 +101,7 @@ vi.mock("../log", () => ({ logV2Turn: mocks.logTurn }));
 vi.mock("../state", () => ({ upsertV2ConversationState: mocks.upsertState }));
 vi.mock("../handoff", () => ({ simpleHandoff: mocks.handoff, leadsHandoffOption: () => undefined }));
 
-import { failStaleSending, processAgendaV2, resetAgendaPlanStateForTest, resetAgendaTableCheckForTest } from "../agenda-worker";
+import { failStaleSending, planFollowUpsV2, processAgendaV2, resetAgendaPlanStateForTest, resetAgendaTableCheckForTest } from "../agenda-worker";
 
 const NOW = new Date("2026-11-25T18:00:00.000Z");
 const HOUR = 3_600_000;
@@ -668,5 +672,109 @@ describe("worker da agenda — validade da retenção (E0.1, ajuste do dono)", (
     expect(await processAgendaV2(NOW)).toMatchObject({ cancelled: 1 });
     mocks.settingFindFirst.mockReset();
     mocks.settingFindFirst.mockImplementation(async () => null);
+  });
+});
+
+describe("worker da agenda — lembretes recomeçam quando a pessoa volta", () => {
+  type Row = { status: string; anchorAt: Date; anchorMessageId: string; stepIndex: number; outcome?: string };
+  const config = { ...CONFIG, followUpSequences: [{ id: "seq-1", name: "Retorno", dealStages: ["st-1"], steps: [{ after: 60, message: "Oi" }], onEnd: { action: "move_stage", stageId: "st-2" } }] };
+  const isOpen = (r: Row) => r.status === "PENDING" || r.status === "SENDING";
+
+  /**
+   * Linhas em memória com as duas regras do banco: conversa com linha aberta não
+   * é candidata e não aceita outra (índice único parcial). O UPDATE de
+   * cancelamento é aplicado quando o worker o manda.
+   */
+  function world(rows: Row[], lastInboundAt: Date) {
+    const candidate = {
+      conversation_id: "conv-1", organization_id: "org-1", contact_id: "ct-1", agent_user_id: "ai-1", agent_config_id: "agent-1",
+      simple_config: config, last_inbound_at: lastInboundAt, last_out_id: "m-new", last_out_at: ago(0), deal_id: "deal-1",
+      deal_stage_id: "st-1", stage_name: "Etapa", pipeline_name: "Funil",
+    };
+    setDb({
+      due: [],
+      followUpAgents: [{ userId: "ai-1", organizationId: "org-1", sequences: "h" }],
+      candidates: () => (rows.some(isOpen) ? [] : [candidate]),
+      onExec: (sql, params) => {
+        if (sql.includes(`c."lastInboundAt" > x."anchorAt"`)) {
+          for (const r of rows) if (r.status === "PENDING" && lastInboundAt > r.anchorAt) Object.assign(r, { status: "CANCELLED", outcome: "client_replied" });
+        }
+        if (sql.includes(`INSERT INTO "ai_v2_scheduled_sends"`) && !rows.some(isOpen)) {
+          rows.push({ status: String(params[13]), anchorMessageId: String(params[8]), anchorAt: params[9] as Date, stepIndex: Number(params[7]) });
+        }
+      },
+    });
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.exec.length = 0;
+    mocks.claims.clear();
+    resetAgendaTableCheckForTest();
+    resetAgendaPlanStateForTest();
+  });
+
+  it("cliente respondeu: a linha pendente da âncora antiga (inclusive o \"no fim\") é cancelada e a âncora nova é planejada na mesma passada", async () => {
+    const rows: Row[] = [{ status: "PENDING", anchorMessageId: "m-old", anchorAt: ago(5 * HOUR), stepIndex: 1 }];
+    world(rows, ago(HOUR));
+    expect(await planFollowUpsV2(NOW)).toBe(1);
+    expect(rows[0]).toMatchObject({ status: "CANCELLED", outcome: "client_replied" });
+    expect(rows[1]).toMatchObject({ status: "PENDING", anchorMessageId: "m-new", stepIndex: 0 });
+    const cancel = mocks.exec.find((e) => e.sql.includes(`c."lastInboundAt" > x."anchorAt"`))!;
+    expect(cancel.sql).toContain(`x."kind" = 'followup' AND x."status" = 'PENDING'`);
+  });
+
+  it("cliente não respondeu depois da âncora: a linha pendente segue e nada novo é planejado", async () => {
+    const rows: Row[] = [{ status: "PENDING", anchorMessageId: "m-old", anchorAt: ago(5 * HOUR), stepIndex: 1 }];
+    world(rows, ago(6 * HOUR));
+    expect(await planFollowUpsV2(NOW)).toBe(0);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].status).toBe("PENDING");
+  });
+});
+
+describe("worker da agenda — teto diário e espaço mínimo por agente", () => {
+  const followUp = (autoSend: Record<string, unknown>) => ({
+    ...CONFIG,
+    autoSend: { ...CONFIG.autoSend, ...autoSend },
+    followUpSequences: [{ id: "seq-1", name: "Retorno", dealStages: ["st-1"], steps: [{ after: 60, message: "Oi" }] }],
+  });
+  const row = () => dueRow({ kind: "followup", sequenceId: "seq-1", stepIndex: 0, anchorMessageId: "m-1" });
+  const rescheduled = () => mocks.exec.find((e) => e.sql.includes(`SET "status" = 'PENDING', "dueAt" = $2`));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.exec.length = 0;
+    mocks.claims.clear();
+    mocks.killSwitch = null;
+    resetAgendaTableCheckForTest();
+    resetAgendaPlanStateForTest();
+  });
+
+  it("dailyCapCountsAutomations=false: automações não contam no teto, o passo sai", async () => {
+    setDb({ config: followUp({ maxPerDay: 2, dailyCapCountsAutomations: false }), automation: 7, due: [row()] });
+    await processAgendaV2(NOW);
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+  });
+
+  it("dailyCapCountsAutomations=false: os envios da própria agenda continuam no teto", async () => {
+    setDb({ config: followUp({ maxPerDay: 2, dailyCapCountsAutomations: false }), sent24h: 2, due: [row()] });
+    await processAgendaV2(NOW);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(lastFinish()).toMatchObject({ status: "CANCELLED", outcome: "daily_cap" });
+  });
+
+  it("minGapMinutes: lembrete enviado há 2 min segura o seguinte até completar o espaço", async () => {
+    const last = new Date(NOW.getTime() - 2 * 60_000);
+    setDb({ config: followUp({ maxPerDay: 5, minGapMinutes: 30 }), due: [row()], lastSentAt: last, sent24h: 1 });
+    await processAgendaV2(NOW);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(rescheduled()!.params[1]).toEqual(new Date(last.getTime() + 30 * 60_000));
+  });
+
+  it("sem minGapMinutes: como antes, sai mesmo com um envio há 2 min", async () => {
+    setDb({ config: followUp({ maxPerDay: 5 }), due: [row()], lastSentAt: new Date(NOW.getTime() - 2 * 60_000), sent24h: 1 });
+    await processAgendaV2(NOW);
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
   });
 });

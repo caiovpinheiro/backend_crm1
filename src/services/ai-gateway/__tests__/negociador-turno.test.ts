@@ -1867,3 +1867,46 @@ describe("guia do perfil de conversa no texto de sistema", () => {
     expect(await systemWith({ conversationProfile: "support" })).not.toContain(PROFILE_PRECEDENCE);
   });
 });
+
+describe("limite de cartões por turno (productPolicy.maxItems)", () => {
+  const ids = ["a", "b", "c", "d", "e"];
+  const withCatalog = (maxItems?: number) => {
+    w.products = ids.map((id) => ROW(id, `Item ${id}`));
+    return inbound("me mostra as opções", { config: { ...CFG(), productPolicy: { ...CFG().productPolicy, ...(maxItems ? { maxItems } : {}) } } });
+  };
+  const sentCards = () => w.actions.filter((x) => x.type === "send_product").map((x) => x.productId);
+  const discarded = () => (lastLog().discardedActions as Array<{ type: string; productId?: string }>).filter((x) => x.type === "send_product").map((x) => x.productId);
+
+  it("cartões além do limite não saem e ficam em discardedActions; a resposta em texto segue", async () => {
+    script({ calls: ids.map((id) => ["send_offer", { productId: id }] as [string, unknown]), mensagem: "Veja estas opções." });
+    await runGatewayTurn(withCatalog(3));
+    expect(sentCards()).toEqual(["a", "b", "c"]);
+    expect(discarded()).toEqual(["d", "e"]);
+    expect(w.sent).toContain("Veja estas opções.");
+  });
+
+  it("chamadas simultâneas na mesma ida também respeitam o limite", async () => {
+    w.script.push(async ({ tools }) => {
+      await Promise.all(ids.map((id) => tools.send_offer.execute({ productId: id }, {})));
+      return say({ mensagem: "Veja estas opções." })({ tools });
+    });
+    await runGatewayTurn(withCatalog(2));
+    expect(sentCards()).toHaveLength(2);
+    expect(discarded()).toHaveLength(3);
+  });
+
+  it("cartão que não saiu não ocupa vaga", async () => {
+    w.cardFails = true;
+    script({ calls: ids.slice(0, 2).map((id) => ["send_offer", { productId: id }] as [string, unknown]), mensagem: "Não consegui enviar o cartão." });
+    await runGatewayTurn(withCatalog(1));
+    expect(sentCards()).toEqual(["a", "b"]);
+    expect(discarded()).toEqual([]);
+  });
+
+  it("sem maxItems na configuração: nada é limitado", async () => {
+    script({ calls: ids.map((id) => ["send_offer", { productId: id }] as [string, unknown]), mensagem: "Veja estas opções." });
+    await runGatewayTurn(withCatalog());
+    expect(sentCards()).toEqual(ids);
+    expect(discarded()).toEqual([]);
+  });
+});

@@ -378,6 +378,22 @@ async function listPlanCandidates(now: Date, agents: PlanAgent[], conversationId
   );
 }
 
+/**
+ * O cliente escreveu depois da âncora: o passo (ou o "no fim") ainda pendente
+ * dela não vale mais. Cancelado já nesta passada, e não só quando vencer:
+ * uma linha aberta por conversa barra o planejamento da âncora nova.
+ */
+async function cancelRepliedFollowUps(): Promise<number> {
+  // raw-sql-revisado: worker de sistema cross-tenant; só muda o estado de linhas PENDING da própria agenda, casando conversa e org, sem dado pessoal
+  return db.$executeRawUnsafe(
+    `UPDATE "ai_v2_scheduled_sends" x
+        SET "status" = 'CANCELLED', "outcome" = 'client_replied', "cancelledAt" = now(), "updatedAt" = now()
+       FROM "conversations" c
+      WHERE c."id" = x."conversationId" AND c."organizationId" = x."organizationId"
+        AND x."kind" = 'followup' AND x."status" = 'PENDING' AND c."lastInboundAt" > x."anchorAt"`,
+  );
+}
+
 type FollowUpRowDb = AgendaRowLite & { anchorAt: Date | null; sentMessageId: string | null };
 
 async function followUpRowsSince(conversationId: string, since: Date | null): Promise<FollowUpRowDb[]> {
@@ -433,6 +449,7 @@ async function insertFollowUpRow(c: PlanCandidate, seq: V2FollowUpSequence, anch
 }
 
 export async function planFollowUpsV2(now: Date): Promise<number> {
+  await cancelRepliedFollowUps().catch((err) => log.warn({ err: err instanceof Error ? err.message : err }, "[ai-v2 agenda] cancelamento de passos respondidos falhou"));
   const candidates = await nextPlanCandidates(now);
   let planned = 0;
   for (const c of candidates) {
@@ -558,8 +575,8 @@ async function loadSnapshotData(row: AgendaRow, optOutDays: number) {
         row.organizationId,
       )
     : [];
-  const [sent] = await db.$queryRawUnsafe<Array<{ n: number }>>(
-    `SELECT COUNT(*)::int AS n FROM "ai_v2_scheduled_sends"
+  const [sent] = await db.$queryRawUnsafe<Array<{ n: number; last_at?: Date | null }>>(
+    `SELECT MAX("sentAt") AS last_at, COUNT(*)::int AS n FROM "ai_v2_scheduled_sends"
       WHERE "conversationId" = $1 AND "status" = 'SENT' AND "sentVia" IN ('text','template') AND "sentAt" > $2`,
     row.conversationId,
     new Date(Date.now() - DAY_MS),
@@ -569,7 +586,7 @@ async function loadSnapshotData(row: AgendaRow, optOutDays: number) {
     row.agentId,
     row.organizationId,
   );
-  return { conv: conv ?? null, state: state ?? null, departed, inbound, humanCount: human?.n ?? 0, automationLast24h: automation?.n ?? 0, deal: deal ?? null, sentLast24h: sent?.n ?? 0, agent: agent ?? null };
+  return { conv: conv ?? null, state: state ?? null, departed, inbound, humanCount: human?.n ?? 0, automationLast24h: automation?.n ?? 0, deal: deal ?? null, sentLast24h: sent?.n ?? 0, lastSentAt: sent?.last_at ?? null, agent: agent ?? null };
 }
 
 /** Número dentro da lista de teste do agente (vazia = qualquer um). */
@@ -752,8 +769,11 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     departed: data.departed && !isEnd,
     // O "no fim" não conta no teto de envios.
     sentLast24h: isEnd ? 0 : data.sentLast24h,
-    automationSentLast24h: isEnd ? 0 : data.automationLast24h,
+    automationSentLast24h: isEnd || config?.autoSend?.dailyCapCountsAutomations === false ? 0 : data.automationLast24h,
     maxPerDay: config?.autoSend?.maxPerDay ?? 2,
+    // Só entre lembretes: o "no fim" já tem prazo próprio contado do último envio.
+    minGapMinutes: isEnd ? undefined : config?.autoSend?.minGapMinutes,
+    lastSentAt: data.lastSentAt,
     window: config?.autoSend?.sendWindow,
     timeZone: config ? agendaTimezone(config) : "America/Sao_Paulo",
   });
