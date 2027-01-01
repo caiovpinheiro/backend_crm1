@@ -4413,40 +4413,82 @@ function stagesAllowedByFilter<T extends { id: string }>(
 }
 
 /**
- * `last_at` (última interação) de cada candidato `c` do board, em SQL:
- * `contacts.lastMessageAt` pela PK e, SÓ quando a coluna está NULL, o
- * fallback em `conversations` — o `ct."lastMessageAt" IS NULL` dentro do
- * LATERAL vira filtro de uma vez por linha, então contato já preenchido não
- * toca em `conversations`. A última nota do negócio/contato
- * (`lastNoteLateralSql`) entra no GREATEST. Devolve os JOINs e a expressão.
+ * `last_at` (última interação) de cada linha da CTE `candidates` (precisa de
+ * `id` e `contactId`), buscado em CONJUNTO: uma leitura de `contacts`, uma de
+ * `conversations` (só contatos com `lastMessageAt` NULL) e uma de `notes`
+ * (por negócio ou contato). Antes eram até três buscas por candidato (~11 mil
+ * candidatos, ~111 mil páginas por chamada em produção, 01/01/2027).
+ *
+ * Duas formas são de propósito — não "simplificar":
+ *   - `= ANY(ARRAY(SELECT …))`, e não JOIN/IN: o índice recebe a lista
+ *     inteira e cada página dele é lida uma vez.
+ *   - `FULL JOIN`, e não LEFT: o Postgres só faz FULL JOIN por hash ou merge.
+ *     Com LEFT, um filtro de estimativa baixa leva a laço aninhado sobre as
+ *     CTEs (11 mil × 11 mil; passou de 60 s no teste). Sobram linhas sem
+ *     candidato (nota do mesmo contato em outro negócio): quem usa descarta
+ *     com `id IS NOT NULL` FORA da CTE `MATERIALIZED` que faz o JOIN — dentro
+ *     dela o filtro transforma o FULL em LEFT.
  */
-function boardLastInteractionSql(orgId: string): { joins: Prisma.Sql; lastAt: Prisma.Sql } {
+function boardLastInteractionSql(orgId: string): {
+  ctes: Prisma.Sql;
+  joins: Prisma.Sql;
+  lastAt: Prisma.Sql;
+} {
   return {
+    ctes: Prisma.sql`
+    cand_contacts AS MATERIALIZED (
+      SELECT ct.id, ct."lastMessageAt"
+      FROM contacts ct
+      WHERE ct."organizationId" = ${orgId}
+        AND ct.id = ANY(ARRAY(SELECT c."contactId" FROM candidates c))
+    ),
+    conv_last AS (
+      SELECT cv."contactId", MAX(COALESCE(cv."lastMessageAt", cv."updatedAt")) AS last_at
+      FROM conversations cv
+      WHERE cv."organizationId" = ${orgId}
+        AND cv."contactId" = ANY(ARRAY(
+          SELECT cc.id FROM cand_contacts cc WHERE cc."lastMessageAt" IS NULL
+        ))
+      GROUP BY cv."contactId"
+    ),
+    cand_notes AS MATERIALIZED (
+      SELECT n."dealId", n."contactId", n."createdAt"
+      FROM notes n
+      WHERE n."organizationId" = ${orgId}
+        AND (
+          n."dealId" = ANY(ARRAY(SELECT c.id FROM candidates c))
+          OR n."contactId" = ANY(ARRAY(SELECT c."contactId" FROM candidates c))
+        )
+    ),
+    deal_notes AS (
+      SELECT n."dealId", MAX(n."createdAt") AS last_at
+      FROM cand_notes n
+      WHERE n."dealId" IS NOT NULL
+      GROUP BY n."dealId"
+    ),
+    contact_notes AS (
+      SELECT n."contactId", MAX(n."createdAt") AS last_at
+      FROM cand_notes n
+      WHERE n."contactId" IS NOT NULL
+      GROUP BY n."contactId"
+    )`,
     joins: Prisma.sql`
-      LEFT JOIN contacts ct
-        ON ct.id = c."contactId" AND ct."organizationId" = ${orgId}
-      LEFT JOIN LATERAL (
-        SELECT MAX(COALESCE(cv."lastMessageAt", cv."updatedAt")) AS last_at
-        FROM conversations cv
-        WHERE ct.id IS NOT NULL
-          AND ct."lastMessageAt" IS NULL
-          AND cv."organizationId" = ${orgId}
-          AND cv."contactId" = c."contactId"
-      ) fb ON TRUE
-      ${lastNoteLateralSql(orgId, Prisma.raw("c.id"), Prisma.raw(`c."contactId"`))}`,
-    lastAt: Prisma.sql`GREATEST(COALESCE(ct."lastMessageAt", fb.last_at), nt.last_at)`,
+      FULL JOIN cand_contacts ct ON ct.id = c."contactId"
+      FULL JOIN conv_last fb ON fb."contactId" = c."contactId"
+      FULL JOIN deal_notes dn ON dn."dealId" = c.id
+      FULL JOIN contact_notes cn ON cn."contactId" = c."contactId"`,
+    lastAt: Prisma.sql`GREATEST(COALESCE(ct."lastMessageAt", fb.last_at), dn.last_at, cn.last_at)`,
   };
 }
 
 /**
- * `lastInteraction` em UMA consulta: candidatos por etapa (janela por
- * `updatedAt` até `scanCap`), última mensagem do contato desses candidatos
- * (`boardLastInteractionSql`: coluna pronta em `contacts`, fallback em
- * `conversations` só para quem está NULL) e segunda janela por etapa na
- * ordem final.
+ * `lastInteraction` em UMA consulta: candidatos por etapa (os `scanCap` mais
+ * recentes por `updatedAt`, com total e soma da etapa inteira), última
+ * interação deles em conjunto (`boardLastInteractionSql`) e janela por etapa
+ * na ordem final.
  *
- * Antes: `LEFT JOIN LATERAL (SELECT MAX(cv."updatedAt") …)` para todo
- * candidato (78–382 ms × ~14.800 em produção, 05/10).
+ * Candidatos por LATERAL, uma etapa de cada vez: a ordenação guarda só
+ * `scanCap` linhas em vez de ordenar o funil inteiro (que derramava em disco).
  */
 export function buildLastInteractionRankedSql(args: {
   orgId: string;
@@ -4459,28 +4501,29 @@ export function buildLastInteractionRankedSql(args: {
   const dir = args.direction === "desc" ? Prisma.raw("DESC") : Prisma.raw("ASC");
   const li = boardLastInteractionSql(args.orgId);
   return Prisma.sql`
-    WITH candidates AS (
-      SELECT
-        d.id,
-        d."stageId",
-        d."contactId",
-        d."position",
-        ROW_NUMBER() OVER (
-          PARTITION BY d."stageId"
-          ORDER BY d."updatedAt" DESC, d.id DESC
-        )::int AS scan_rn,
-        COUNT(*) OVER (PARTITION BY d."stageId")::int AS total,
-        SUM(d.value) OVER (PARTITION BY d."stageId") AS total_value
-      FROM deals d
-      WHERE d."organizationId" = ${args.orgId}
-        AND d."stageId" = ANY(${args.stageIds})
-        AND (${args.whereSql})
+    WITH candidates AS MATERIALIZED (
+      SELECT x.id, st.id AS "stageId", x."contactId", x."position", x.total, x.total_value
+      FROM unnest(${args.stageIds}::text[]) AS st(id)
+      CROSS JOIN LATERAL (
+        SELECT
+          d.id,
+          d."contactId",
+          d."position",
+          COUNT(*) OVER ()::int AS total,
+          SUM(d.value) OVER () AS total_value
+        FROM deals d
+        WHERE d."organizationId" = ${args.orgId}
+          AND d."stageId" = st.id
+          AND (${args.whereSql})
+        ORDER BY d."updatedAt" DESC, d.id DESC
+        LIMIT ${args.scanCap}
+      ) x
     ),
-    scored AS (
+    ${li.ctes},
+    scored AS MATERIALIZED (
       SELECT c.id, c."stageId", c."position", c.total, c.total_value, ${li.lastAt} AS last_at
       FROM candidates c
       ${li.joins}
-      WHERE c.scan_rn <= ${args.scanCap}
     ),
     ranked AS (
       SELECT
@@ -4494,6 +4537,7 @@ export function buildLastInteractionRankedSql(args: {
           ORDER BY s.last_at ${dir} NULLS LAST, s."position" ASC, s.id ASC
         )::int AS rn
       FROM scored s
+      WHERE s.id IS NOT NULL
     )
     SELECT r.id, r."stageId", r.rn, r.last_at, r.total, r.total_value
     FROM ranked r
@@ -5829,7 +5873,7 @@ export function buildLastInteractionColumnPageSql(args: {
         : Prisma.sql`(r.last_at > ${lastAt} OR (r.last_at = ${lastAt} AND ${afterPosition}) OR r.last_at IS NULL)`;
   const li = boardLastInteractionSql(args.orgId);
   return Prisma.sql`
-    WITH candidates AS (
+    WITH candidates AS MATERIALIZED (
       SELECT d.id, d."contactId", d."position"
       FROM deals d
       WHERE d."organizationId" = ${args.orgId}
@@ -5838,14 +5882,16 @@ export function buildLastInteractionColumnPageSql(args: {
       ORDER BY d."updatedAt" DESC, d.id DESC
       LIMIT ${args.scanCap}
     ),
-    ranked AS (
+    ${li.ctes},
+    scored AS MATERIALIZED (
       SELECT c.id, c."position", ${li.lastAt} AS last_at
       FROM candidates c
       ${li.joins}
     )
     SELECT r.id, r.last_at
-    FROM ranked r
-    WHERE ${keyset}
+    FROM scored r
+    WHERE r.id IS NOT NULL
+      AND ${keyset}
     ORDER BY r.last_at ${dir} NULLS LAST, r."position" ASC, r.id ASC
     LIMIT ${args.take}
   `;

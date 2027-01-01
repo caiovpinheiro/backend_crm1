@@ -457,9 +457,9 @@ function emulateRaw(call: unknown[]): unknown[] {
   const { text, values } = parseRawCall(call);
 
   if (text.includes("WITH candidates AS")) {
-    // lastInteraction: values = [org, stageIds, ...where, org(contato), org(lateral), scanCap, maxPerStage]
-    const stageIds = values[1] as string[];
-    const scanCap = values[values.length - 2] as number;
+    // lastInteraction: values = [stageIds, org, ...where, scanCap, org(contatos), org(conversas), org(notas), maxPerStage]
+    const stageIds = values[0] as string[];
+    const scanCap = values[values.length - 5] as number;
     const maxPerStage = values[values.length - 1] as number;
     const dir = /last_at DESC NULLS LAST/.test(text) ? "desc" : "asc";
     const matched = DEALS.filter((d) => stageIds.includes(d.stageId) && evalDealWhere(d, currentWhere));
@@ -1055,7 +1055,7 @@ describe("board: SQL gerado", () => {
     expect(sql.text).toContain("$4");
   });
 
-  it("consulta lastInteraction: LATERAL só sobre candidatos, direção como constante", () => {
+  it("consulta lastInteraction: última interação em conjunto, direção como constante", () => {
     const sql = buildLastInteractionRankedSql({
       orgId: "org-x",
       stageIds: ["s1"],
@@ -1065,21 +1065,28 @@ describe("board: SQL gerado", () => {
       maxPerStage: 100,
     });
     const text = sql.strings.join("?");
-    expect(text).toContain("LEFT JOIN LATERAL");
-    expect(text).toContain("WHERE c.scan_rn <= ?");
     expect(text).toContain("ORDER BY s.last_at DESC NULLS LAST");
-    // Total da etapa contado nos candidatos, antes do teto de varredura (K3).
-    expect(text).toMatch(/AS scan_rn,\s+COUNT\(\*\) OVER \(PARTITION BY d\."stageId"\)::int AS total/);
+    // Candidatos etapa a etapa; total e soma da etapa inteira, antes do teto (K3).
+    expect(text).toContain("CROSS JOIN LATERAL");
+    expect(text).toMatch(/COUNT\(\*\) OVER \(\)::int AS total,\s+SUM\(d\.value\) OVER \(\) AS total_value/);
+    expect(text).toContain('ORDER BY d."updatedAt" DESC, d.id DESC\n        LIMIT ?');
     expect(text).toContain('SELECT r.id, r."stageId", r.rn, r.last_at, r.total');
     // Coluna pronta do contato; `conversations` só para quem está NULL.
-    expect(text).toContain('LEFT JOIN contacts ct');
-    expect(text).toContain('GREATEST(COALESCE(ct."lastMessageAt", fb.last_at), nt.last_at) AS last_at');
-    expect(text).toContain("FROM notes n");
-    expect(text).toMatch(/FROM conversations cv\s+WHERE ct\.id IS NOT NULL\s+AND ct\."lastMessageAt" IS NULL/);
+    expect(text).toContain('SELECT cc.id FROM cand_contacts cc WHERE cc."lastMessageAt" IS NULL');
+    expect(text).toContain(
+      'GREATEST(COALESCE(ct."lastMessageAt", fb.last_at), dn.last_at, cn.last_at) AS last_at',
+    );
+    // Nada de busca por candidato nem de LEFT JOIN entre CTEs (laço aninhado).
+    expect(text).not.toContain("LEFT JOIN");
+    expect(text.match(/FULL JOIN/g)).toHaveLength(4);
+    // Organização como filtro em cada tabela lida.
+    for (const alias of ["d", "ct", "cv", "n"]) {
+      expect(text).toContain(`WHERE ${alias}."organizationId" = ?`);
+    }
     expect(text).toContain('MAX(COALESCE(cv."lastMessageAt", cv."updatedAt"))');
     expect(text).not.toContain('MAX(cv."updatedAt")');
     expect(text).not.toContain("org-x");
-    expect(sql.values).toEqual(["org-x", ["s1"], "OPEN", "org-x", "org-x", "org-x", "org-x", 2500, 100]);
+    expect(sql.values).toEqual([["s1"], "org-x", "OPEN", 2500, "org-x", "org-x", "org-x", 100]);
     const asc = buildLastInteractionRankedSql({
       orgId: "o",
       stageIds: ["s1"],
@@ -1143,7 +1150,7 @@ describe("board: contagem por etapa sem consulta à parte (K3)", () => {
       scanCap: 10,
       maxPerStage: 5,
     }).strings.join("?");
-    expect(li).toContain('SUM(d.value) OVER (PARTITION BY d."stageId") AS total_value');
+    expect(li).toContain("SUM(d.value) OVER () AS total_value");
     expect(li).toContain("r.total_value");
     const totals = buildBoardStageTotalsSql({ orgId: ORG, stageIds: ["s1"], whereSql: where })
       .strings.join("?");
@@ -1401,7 +1408,7 @@ describe("board: filtro de etapa (stageIds)", () => {
     const ranking = h.queryRaw.mock.calls
       .map((c) => parseRawCall(c))
       .find((c) => c.text.includes("WITH candidates AS"));
-    expect(ranking?.values[1]).toEqual(["s2"]);
+    expect(ranking?.values[0]).toEqual(["s2"]);
   });
 
   it("fallback por etapa: o stageId da etapa não sobrescreve o do filtro", async () => {
