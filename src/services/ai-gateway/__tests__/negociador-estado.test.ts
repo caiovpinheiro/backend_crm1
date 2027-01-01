@@ -25,6 +25,11 @@ describe("estado do gateway (collectedVariables.gateway)", () => {
     expect(exitMarkActive(exit, null)).toBe(true);
     expect(exitMarkActive(null, new Date())).toBe(false);
     expect(exitMarkActive(undefined, null)).toBe(false);
+    const space = { ...exit, kind: "space" as const };
+    expect(readGatewayState(withGatewayState({}, { exit: space })).exit).toEqual(space);
+    expect(exitMarkActive(space, new Date(t))).toBe(true);
+    expect(exitMarkActive(space, new Date(t + EXIT_MARK_TOLERANCE_MS + 1))).toBe(false);
+    expect(readGatewayState({ gateway: { exit: { ...exit, kind: "outro" } } }).exit).toBeUndefined();
   });
   it("cada turno regrava a marca: sem despedida a marca some", () => {
     const a = withGatewayState({}, { exit: { kind: "farewell", at: "2026-12-01T10:00:00.000Z", inboundAt: "2026-12-01T10:00:00.000Z" } });

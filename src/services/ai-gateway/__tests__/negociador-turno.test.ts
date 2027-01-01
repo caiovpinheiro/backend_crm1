@@ -930,6 +930,57 @@ describe("reprocessamento do mesmo turno (falha, reinício, devolução à fila)
   });
 });
 
+describe("espaço dado pelo agente (autoSend.holdAfterGivingSpace)", () => {
+  const ON = () => ({ config: { ...CFG(), autoSend: { holdAfterGivingSpace: true } } });
+  const mark = () => readGatewayState(w.state!.collectedVariables).exit;
+  const give = { estrategia: "dar_espaco", mensagem: "Fique à vontade." };
+
+  it("opção ausente ou false: nada é gravado (estado igual ao de antes)", async () => {
+    for (const over of [{}, { config: { ...CFG(), autoSend: { holdAfterGivingSpace: false } } }]) {
+      reset(); script(give);
+      await runGatewayTurn(inbound("calma", over));
+      expect(mark()).toBeUndefined();
+      expect((w.state!.collectedVariables as any).gateway.exit).toBeNull();
+    }
+  });
+  it("ligada + dar_espaco: marca `space` vale até a pessoa escrever e cai no turno seguinte", async () => {
+    script(give);
+    await runGatewayTurn(inbound("calma", ON()));
+    const exit = mark();
+    expect(exit?.kind).toBe("space");
+    const lastIn = w.history.filter((m) => m.direction === "in").at(-1)!.createdAt;
+    expect(exitMarkActive(exit, lastIn)).toBe(true);
+    expect(exitMarkActive(exit, new Date(lastIn.getTime() + 60_000))).toBe(false);
+    script({ mensagem: "Claro, me diga." });
+    await runGatewayTurn(inbound("tenho uma dúvida", ON()));
+    expect(mark()).toBeUndefined();
+  });
+  it("posse perdida: a marca fica gravada", async () => {
+    w.script.push(async ({ tools }) => { w.lost = true; return say(give)({ tools }); });
+    await runGatewayTurn(inbound("calma", ON()));
+    expect(w.sent).toEqual([]);
+    expect(mark()?.kind).toBe("space");
+  });
+  it("com transferência: sem marca", async () => {
+    script({ ...give, calls: [["call_team", { cause: "customer_asked", evidence: "pediu uma pessoa", summary: "Quer falar com uma pessoa." }]] });
+    await runGatewayTurn(inbound("quero uma pessoa", ON()));
+    expect(mark()).toBeUndefined();
+  });
+  it("com pedido de parar: sem marca; despedida continua `farewell`", async () => {
+    script({ ...give, leitura: { saida: "pediu_parar" } });
+    await runGatewayTurn(inbound("não mandem mais", ON()));
+    expect(mark()).toBeUndefined();
+    reset(); script({ ...give, leitura: { saida: "despedida" } });
+    await runGatewayTurn(inbound("tchau", ON()));
+    expect(mark()?.kind).toBe("farewell");
+  });
+  it("decisão inválida (contrato quebrado): sem marca", async () => {
+    script({ raw: { estrategia: "dar_espaco", mensagem: "Fique à vontade." } });
+    await runGatewayTurn(inbound("calma", ON()));
+    expect(mark()).toBeUndefined();
+  });
+});
+
 describe("saída do cliente: despedida, adiamento, consentimento, parar", () => {
   it("despedida grava a marca; ela vale até o cliente escrever de novo e cai no turno seguinte", async () => {
     script({ leitura: { momento: "saindo", saida: "despedida" }, estrategia: "encerrar", mensagem: "Boa pesquisa!" });

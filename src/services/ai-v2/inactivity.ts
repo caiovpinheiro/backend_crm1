@@ -516,7 +516,7 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
     // prazo, sem mensagem e sem mexer no negócio.
     const agendaHold = withAgenda && !row.post_close_asked && !!baseInactivity?.enabled
       && (row.agenda_open === true || row.last_out_is_agenda === true || (await followUpSequenceCovers(config, row.deal_id)));
-    // Cliente se despediu (marca do gateway): mesmo tratamento da agenda, sem lembrete, sem mensagem e sem mexer no negócio; o prazo de encerramento segue.
+    // Cliente se despediu, ou recebeu espaço do agente (marca do gateway): mesmo tratamento da agenda, sem lembrete, sem mensagem e sem mexer no negócio; o prazo de encerramento segue.
     const departed = row.gw_departed === true && !row.post_close_asked && !!baseInactivity?.enabled;
     const inactivity = (agendaHold || departed) && baseInactivity ? { ...baseInactivity, followUps: [], nudgeAfter: 0 } : baseInactivity;
     const idleConfig: V2AgentConfig = inactivity === config.inactivity ? config : { ...config, inactivity };
@@ -726,7 +726,7 @@ export async function processIdleV2(now: Date = new Date()): Promise<{ nudged: n
             });
             return;
           } else {
-            traceStep("inatividade", `Cliente sem responder há ${inactivity?.closeAfter} min → encerramento${agendaHold ? " sem mensagem (envio automático agendado ou régua de follow-up da etapa)" : departed ? " sem mensagem (o cliente se despediu)" : ""}`);
+            traceStep("inatividade", `Cliente sem responder há ${inactivity?.closeAfter} min → encerramento${agendaHold ? " sem mensagem (envio automático agendado ou régua de follow-up da etapa)" : departed ? ` sem mensagem (o cliente se despediu${config.autoSend?.holdAfterGivingSpace ? " ou recebeu espaço" : ""})` : ""}`);
             const closeText = !agendaHold && !departed && inactivity?.closeMessage?.trim() ? renderMessage(inactivity.closeMessage, vars, defaultFormatter()) : "";
             const canText = !!row.last_inbound_at && now.getTime() - new Date(row.last_inbound_at).getTime() < WINDOW_24H;
             if (closeText && canText && !reservation.textSent && (await send(closeText)).sent) {

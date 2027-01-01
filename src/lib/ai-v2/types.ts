@@ -175,6 +175,8 @@ export interface V2AutoSendConfig {
   dailyCapCountsAutomations?: boolean;
   /** Minutos mínimos entre dois lembretes da mesma conversa. Ausente: sem espaço mínimo. */
   minGapMinutes?: number;
+  /** `true`: quando o agente decide dar espaço à pessoa, lembretes e cutucada esperam ela escrever de novo (retorno combinado segue). Ausente: como antes. */
+  holdAfterGivingSpace?: boolean;
   /** Modelos candidatos fora das 24 h; o motor escolhe o mais adequado ao envio. */
   templates?: V2AutoSendTemplate[];
   /** Sem candidato: escolhe entre os modelos liberados para agente sem variáveis. Padrão: sim. */

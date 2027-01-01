@@ -12,14 +12,14 @@
  *   teamNotified         produtos cujo aviso de condição fora da autorização já foi dado (uma vez por conversa e item)
  *   postponed            a pessoa já adiou a decisão (vou pensar/depois chamo): o turno seguinte recebe esse fato; como agir é do negócio
  *   inconsistencyNoted   o aviso de incoerência apontada pelo cliente já foi dado (uma vez por conversa)
- *   exit                 marca de despedida: bloqueia retomada automática nova até o cliente escrever de novo
+ *   exit                 marca de despedida (`farewell`) ou de espaço dado pelo agente (`space`, só com a opção ligada): bloqueia retomada automática nova até o cliente escrever de novo
  *   read                 última leitura útil para a continuidade (critério, objeção, momento)
  *   requests             pedidos de condição registrados (os últimos)
  */
 
 export const GATEWAY_STATE_KEY = "gateway";
 
-export type ExitMark = { kind: "farewell"; /** Quando a marca foi gravada. */ at: string; /** Hora da última mensagem do cliente que o turno conhecia. A marca vale enquanto não houver mensagem mais nova. */ inboundAt: string };
+export type ExitMark = { kind: "farewell" | "space"; /** Quando a marca foi gravada. */ at: string; /** Hora da última mensagem do cliente que o turno conhecia. A marca vale enquanto não houver mensagem mais nova. */ inboundAt: string };
 export type GatewayRead = { momento?: string; criterio?: string; objecao?: string; /** valor máximo que a pessoa disse poder pagar */ limite?: number; at?: string };
 /** Condição que o cliente já ouviu ou recebeu. Vale pelo VALOR gravado, não pelo nome da opção (mesmo formato do adendo da espec). */
 export type Commitment = { option: string | null; finalPrice: number; listPrice: number; discountPercent: number; at: string };
@@ -42,6 +42,8 @@ export type GatewayConvState = {
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 const strs = (x: unknown, max = 200): string[] => (Array.isArray(x) ? x.filter((v): v is string => typeof v === "string" && v.trim().length > 0).slice(0, max) : []);
 const iso = (x: unknown): x is string => typeof x === "string" && /^\d{4}-\d{2}-\d{2}T/.test(x) && !Number.isNaN(Date.parse(x));
+
+const isExitKind = (x: unknown): x is ExitMark["kind"] => x === "farewell" || x === "space";
 
 const num = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 const isCommitment = (x: unknown): x is Commitment => isObj(x) && num(x.finalPrice) && num(x.listPrice) && num(x.discountPercent) && iso(x.at) && (x.option === null || typeof x.option === "string");
@@ -69,7 +71,7 @@ export function readGatewayState(collectedVariables: unknown): GatewayConvState 
     ...(strs(raw.teamNotified).length ? { teamNotified: strs(raw.teamNotified) } : {}),
     ...(raw.inconsistencyNoted === true ? { inconsistencyNoted: true } : {}),
     ...(raw.postponed === true ? { postponed: true } : {}),
-    ...(e && e.kind === "farewell" && iso(e.at) && iso(e.inboundAt) ? { exit: { kind: "farewell" as const, at: e.at, inboundAt: e.inboundAt } } : {}),
+    ...(e && isExitKind(e.kind) && iso(e.at) && iso(e.inboundAt) ? { exit: { kind: e.kind, at: e.at, inboundAt: e.inboundAt } } : {}),
     ...(read ? { read: { ...(typeof read.momento === "string" ? { momento: read.momento } : {}), ...(typeof read.criterio === "string" ? { criterio: read.criterio } : {}), ...(typeof read.objecao === "string" ? { objecao: read.objecao } : {}), ...(num(read.limite) && read.limite > 0 ? { limite: read.limite } : {}), ...(typeof read.at === "string" ? { at: read.at } : {}) } } : {}),
     ...(strs(raw.requests, 5).length ? { requests: strs(raw.requests, 5) } : {}),
   };
@@ -86,11 +88,11 @@ export function withGatewayState(collectedVariables: unknown, next: GatewayConvS
 export const EXIT_MARK_TOLERANCE_MS = 5000;
 
 /**
- * A marca de despedida ainda vale? Só enquanto o cliente não escreveu depois da mensagem que a gerou.
+ * A marca (despedida ou espaço) ainda vale? Só enquanto o cliente não escreveu depois da mensagem que a gerou.
  * `lastInboundAt` ausente = o cliente nunca escreveu (não há o que a derrube).
  */
 export function exitMarkActive(exit: ExitMark | null | undefined, lastInboundAt: Date | string | null | undefined): boolean {
-  if (!exit || exit.kind !== "farewell" || !iso(exit.inboundAt)) return false;
+  if (!exit || !isExitKind(exit.kind) || !iso(exit.inboundAt)) return false;
   if (!lastInboundAt) return true;
   const last = new Date(lastInboundAt).getTime();
   return Number.isFinite(last) ? last <= Date.parse(exit.inboundAt) + EXIT_MARK_TOLERANCE_MS : true;
@@ -102,7 +104,7 @@ export function exitMarkActive(exit: ExitMark | null | undefined, lastInboundAt:
  */
 export const exitMarkActiveSql = (s = "s", c = "c"): string => {
   const exit = `${s}."collectedVariables"->'${GATEWAY_STATE_KEY}'->'exit'`;
-  return `COALESCE((${exit}->>'kind' = 'farewell'
+  return `COALESCE((${exit}->>'kind' IN ('farewell', 'space')
     AND CASE WHEN ${exit}->>'inboundAt' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
              THEN (${c}."lastInboundAt" IS NULL OR ${c}."lastInboundAt" <= ((${exit}->>'inboundAt')::timestamptz + interval '${EXIT_MARK_TOLERANCE_MS / 1000} seconds'))
              ELSE false END), false)`;

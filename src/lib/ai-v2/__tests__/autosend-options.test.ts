@@ -9,6 +9,11 @@ describe("autoSend: teto sem automações e espaço mínimo", () => {
     const out = autoSend({});
     expect(out).not.toHaveProperty("dailyCapCountsAutomations");
     expect(out).not.toHaveProperty("minGapMinutes");
+    expect(out).not.toHaveProperty("holdAfterGivingSpace");
+  });
+
+  it("holdAfterGivingSpace: preservada quando enviada", () => {
+    expect(autoSend({ holdAfterGivingSpace: true })).toMatchObject({ holdAfterGivingSpace: true });
   });
 
   it("com as opções: são preservadas", () => {
