@@ -28,7 +28,15 @@ export async function loadExportNames(organizationId: string, agentId: string, c
     safe(p.distributionRule.findMany({ where: { organizationId }, select: { id: true, name: true } }), []),
     safe(p.aIAgentConfig.findMany({ where: { organizationId }, select: { id: true, engine: true, active: true, user: { select: { name: true } } } }), []),
     safe(p.messageTemplate.findMany({ where: { organizationId }, select: { id: true, name: true } }), []),
-    safe(p.whatsappFlowDefinition.findMany({ where: { organizationId, status: "PUBLISHED" }, select: { id: true, name: true } }), []),
+    safe(
+      import("@/services/whatsapp-flow-definitions").then(async ({ flowDraftSendAllowed, flowSendableStatusWhere }) =>
+        p.whatsappFlowDefinition.findMany({
+          where: { organizationId, ...flowSendableStatusWhere(await flowDraftSendAllowed(organizationId)) },
+          select: { id: true, name: true },
+        }),
+      ),
+      [],
+    ),
     safe(p.aIAgentKnowledgeDoc.findMany({ where: { organizationId, agentId, id: { in: docIds } }, select: { id: true, title: true, status: true, validUntil: true } }), []),
     safe(p.customField.findMany({ where: { organizationId }, select: { id: true, name: true, label: true } }), []),
     safe(p.pipeline.findMany({ where: { organizationId }, select: { name: true, stages: { select: { id: true, name: true } } } }), []),

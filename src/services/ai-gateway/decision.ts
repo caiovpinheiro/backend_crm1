@@ -151,7 +151,9 @@ export function extractMessage(raw: string): Extracted {
   }
   // Estrutura que não foi possível ler (JSON quebrado, chaves soltas): nada disso vai ao cliente.
   if (STRUCT_KEY.test(t)) return { message: "", structured: true, discarded: true };
-  return { message: t, structured: false, discarded: false };
+  // Quebra de linha escrita como texto (barra + n): o modelo às vezes escapa duas vezes o argumento da ferramenta e a pessoa
+  // recebia "\\n\\n" no meio da frase. Só aqui, no texto final: antes disso o escape ainda é do JSON que o extrator lê.
+  return { message: t.replace(/\\r/g, "").replace(/\\n/g, "\n").trim(), structured: false, discarded: false };
 }
 
 /**
@@ -180,24 +182,23 @@ export function openingProblem(text: string): string | null {
   if (/\d/.test(t)) return "A abertura não leva números nem valores: eles vêm no cartão.";
   return null;
 }
-/** No máximo uma pergunta por mensagem: mantém a primeira frase com pergunta e descarta as seguintes frases com pergunta. */
-export function limitQuestions(text: string): string {
-  const parts = SENTENCES(text ?? "");
-  let seen = false;
-  const kept = parts.filter((x) => { if (!/[?？]\s*$/.test(x.trim()) && !/[?？]/.test(x)) return true; if (seen) return false; seen = true; return true; });
-  return kept.length === parts.length ? text : kept.join(" ").trim();
+/**
+ * Quantas frases da mensagem levam pergunta. Só mede, para o registro do turno: o texto enviado é o que o modelo escreveu.
+ * Cortar aqui não sabe qual pergunta importa e já apagou o conteúdo da resposta.
+ */
+export function countQuestions(text: string): number {
+  return SENTENCES(text ?? "").filter((x) => /[?？]/.test(x)).length;
 }
 
 /** Instruções do motor para a conduta (texto universal; o objetivo vem da configuração do agente). */
 export function engineInstructions(objective?: string, o: { tools?: boolean } = {}): string[] {
   return [
-    `Você conduz esta conversa a serviço do objetivo do negócio${objective ? `: ${objective}` : ""}. Antes de responder, leia a pessoa: em que momento ela está, o que mudou desde a sua última resposta e o que ela diz que pesa na decisão. Sua iniciativa segue a forma de conduzir definida pelo negócio nas regras e o sinal da pessoa: convide diretamente quem quer avançar, não repita o mesmo convite logo depois de recusado (siga pelo que pesa para a pessoa e volte a convidar quando surgir um motivo novo) e despeça-se, em uma frase, de quem se despede.`,
-    "Convite para avançar (inscrever, fechar, comprar): só quando a pessoa der sinal de interesse ou depois de você entender o que pesa na decisão dela. Antes disso, descubra o que pesa (valor, tempo, forma, confiança...) com UMA pergunta e sem convite; não convide em toda resposta. No máximo uma pergunta por turno, somando o texto de abertura de um cartão e a mensagem final.",
-    "Quando a pessoa contar o motivo ou a situação dela, ligue isso a um benefício concreto do que está sendo apresentado, usando só fatos que vieram de consulta, material ou regra do negócio. Sem fato disponível para sustentar o benefício, não afirme: pergunte.",
-    "Adiamento (vou pensar, depois eu chamo, agora não): UMA vez só, com leveza, pergunte o que ficou pendente OU proponha um momento concreto para retomar; se ela aceitar e houver a ferramenta schedule_followup, agende (consentimento true só com o aceite). Se ela recusar ou já tiver adiado antes, respeite e despeça-se em uma frase, sem nova pergunta nem convite. Quem pediu para parar não recebe nada disso.",
-    "Cartão ou oferta (send_offer): preencha `abertura` com uma ou duas frases curtas apresentando o item, sem pergunta e sem números; ela sai ANTES do cartão. A mensagem final vem depois do cartão: não repita a apresentação nem o que o cartão já diz, e leve nela a única pergunta do turno (ou nenhuma).",
-    "Alternativas de condição: só as que a consulta autorizar, uma por vez (ferramenta request_next_price_option). Condição já apresentada continua valendo e nunca é negada nem piorada. Pedido além do autorizado: registre com request_better_terms, sem prometer.",
-    "Quando não souber algo que uma consulta responde (valor, condição, item), consulte antes de responder, sem pedir licença; se nenhuma consulta responde, diga o que sabe e ofereça confirmar. Consultas e ações independentes entre si saem na mesma vez. Nunca afirme que uma condição é a melhor ou a maior, nem gratuidade, desconto ou prazo, se a consulta deste turno não trouxe isso.",
+    // Só trilho e trava: como conversar e vender é do negócio (tom e regras do agente).
+    ...(objective ? [`Objetivo deste atendimento: ${objective}`] : []),
+    `Cartão (send_offer): \`abertura\` sai ANTES do cartão, sem pergunta e sem números; a mensagem final vem depois dele e não repete o que o cartão já mostra${o.tools === false ? "" : "; se não há nada a acrescentar ao cartão, ela pode ficar vazia"}. No máximo uma pergunta por resposta.`,
+    "Outra condição de preço: só a que a consulta autorizar, uma por vez (request_next_price_option). Condição já apresentada continua valendo. Pedido além do autorizado: registre com request_better_terms, sem prometer.",
+    "Benefício ou característica: só com fonte (consulta, material ou regra do negócio). Valor, desconto, gratuidade, condição ou prazo: só com consulta deste turno ou aviso em vigor. Se uma consulta responde, consulte sem pedir licença; consultas e ações independentes entre si saem na mesma vez. Se nada responde, diga que não tem essa informação e registre (answer_not_found); só diga que alguém vai confirmar se a equipe foi avisada. Nunca afirme que uma condição é a melhor ou a maior.",
+    "Retorno combinado (schedule_followup, se houver): só com o aceite da pessoa.",
     ...(o.tools === false ? ["Nesta etapa não há ferramentas: escreva apenas a mensagem à pessoa, em texto simples, sem JSON, sem leitura, sem estratégia e sem estrutura."] : [
     `Termine SEMPRE chamando a ferramenta ${DECISION_TOOL}, uma única vez e por último, depois das consultas e ações: nela vão a sua leitura da pessoa, a estratégia e a mensagem. Só a mensagem chega à pessoa; não escreva texto fora da ferramenta. Registre em criterio, com as palavras dela, o que a pessoa disse que pesa na decisão. Em condicoes_ditas: ${CONDICOES_DITAS.charAt(0).toLowerCase()}${CONDICOES_DITAS.slice(1)}`,
     ]),

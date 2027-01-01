@@ -1,4 +1,4 @@
-import type { DealStatus, LifecycleStage, Prisma } from "@prisma/client";
+import type { CampaignStatus, DealStatus, LifecycleStage, Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
@@ -53,8 +53,47 @@ export async function updateSegment(
   return prisma.segment.update({ where: { id }, data: patch });
 }
 
-export async function deleteSegment(id: string) {
-  return prisma.segment.delete({ where: { id } });
+/**
+ * Status em que a campanha ainda vai ler o segmento para montar o público.
+ * Depois disso (SENDING em diante) os destinatários já estão gravados.
+ */
+const SEGMENT_IN_USE_STATUSES: CampaignStatus[] = ["DRAFT", "SCHEDULED", "PROCESSING"];
+
+export class SegmentInUseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SegmentInUseError";
+  }
+}
+
+/**
+ * A FK da campanha é `onDelete: SetNull`: apagar um segmento em uso deixaria
+ * a campanha sem público. A condição vai no próprio delete para não haver
+ * janela entre conferir e apagar.
+ */
+export async function deleteSegment(id: string): Promise<boolean> {
+  const segment = await getSegmentById(id);
+  if (!segment) return false;
+
+  const { count } = await prisma.segment.deleteMany({
+    where: {
+      id: segment.id,
+      campaigns: { none: { status: { in: SEGMENT_IN_USE_STATUSES } } },
+    },
+  });
+  if (count > 0) return true;
+
+  const campaigns = await prisma.campaign.findMany({
+    where: { segmentId: segment.id, status: { in: SEGMENT_IN_USE_STATUSES } },
+    select: { name: true },
+    orderBy: { createdAt: "desc" },
+    take: 3,
+  });
+  if (campaigns.length === 0) return false;
+  const names = campaigns.map((c) => `"${c.name}"`).join(", ");
+  throw new SegmentInUseError(
+    `Este segmento está em uso por campanha em rascunho, agendada ou em preparo: ${names}. Troque o público ou cancele a campanha antes de excluir.`,
+  );
 }
 
 /**

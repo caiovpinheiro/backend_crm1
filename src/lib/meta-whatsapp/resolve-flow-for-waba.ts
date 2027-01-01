@@ -106,10 +106,19 @@ function isInvalidFlowParamError(err: unknown): boolean {
  * por outro flow de mesmo nome — e a resposta desse outro não voltava ao CRM.
  */
 export async function sendFlowWithWabaFallback<T>(
-  params: { organizationId: string; metaFlowId: string; target: MetaWhatsAppClient },
+  params: {
+    organizationId: string;
+    metaFlowId: string;
+    target: MetaWhatsAppClient;
+    /** Rascunho (`mode: "draft"`): sem procurar/clonar em outra WABA — o clone publicaria. */
+    draft?: boolean;
+  },
   send: (flowId: string) => Promise<T>,
   deps: ResolveFlowForWabaDeps = {},
 ): Promise<{ result: T; flowId: string }> {
+  if (params.draft) {
+    return { result: await send(params.metaFlowId), flowId: params.metaFlowId };
+  }
   try {
     return { result: await send(params.metaFlowId), flowId: params.metaFlowId };
   } catch (err) {

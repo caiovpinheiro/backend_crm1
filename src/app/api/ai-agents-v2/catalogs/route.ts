@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAuth, requirePermission, runInSessionContext } from "@/lib/auth-helpers";
 import { ensureWhatsappFlowHiddenAtColumn } from "@/lib/meta-whatsapp/ensure-hidden-at";
 import { listOrgModels } from "@/services/ai-v2/model-catalog";
+import { flowDraftSendAllowed, flowSendableStatusWhere } from "@/services/whatsapp-flow-definitions";
 import { getLogger } from "@/lib/logger";
 
 const log = getLogger("api/ai-agents-v2/catalogs");
@@ -19,6 +20,7 @@ export async function GET() {
 
   try {
     await ensureWhatsappFlowHiddenAtColumn();
+    const allowDraftFlows = await flowDraftSendAllowed(organizationId);
     const [
       departments,
       distributionRules,
@@ -60,8 +62,13 @@ export async function GET() {
       }),
       // Mesma consulta das mensagens prontas, no contexto da request.
       // Um import() solto perdia a org e o erro virava lista vazia.
+      // Rascunho já na Meta entra com `whatsapp.flows.allowDraftSend` ligada.
       p.whatsappFlowDefinition.findMany({
-        where: { organizationId, status: "PUBLISHED", hiddenAt: null },
+        where: {
+          organizationId,
+          hiddenAt: null,
+          ...flowSendableStatusWhere(allowDraftFlows),
+        },
         select: { id: true, name: true, metaFlowId: true },
         orderBy: { name: "asc" },
       }),

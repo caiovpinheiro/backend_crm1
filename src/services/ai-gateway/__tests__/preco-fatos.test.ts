@@ -5,7 +5,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: h.prisma }));
 vi.mock("@/lib/prisma-helpers", () => ({ withOrgFromCtx: <T,>(d: T) => d }));
 vi.mock("@/services/deals", () => ({ createDealEventsMany: vi.fn() }));
 
-import { buildIndividualPrices, classifyDealItem, effectiveDiscountLimit, gatewayPriceFacts, inGatewayPriceScope, loadIndividualPrices, markPriceMissing, missingPrices, revealNext, strategyFromPolicy, resolveGatewayPrice, runWithGatewayPrices, unconfirmedPrices } from "../price";
+import { buildIndividualPrices, classifyDealItem, effectiveDiscountLimit, gatewayPriceFacts, inGatewayPriceScope, loadIndividualPrices, markPriceMissing, missingPrices, revealNext, revealedThisTurn, strategyFromPolicy, resolveGatewayPrice, runWithGatewayPrices, unconfirmedPrices } from "../price";
 import * as sync from "@/services/deal-product-price-sync";
 
 // Produto sintético: tabela 1000, três cotas.
@@ -193,5 +193,58 @@ describe("carregador dos itens do negócio", () => {
 describe("compatibilidade do mapa montado à mão (testes antigos)", () => {
   it("entrada com source 'individual' continua valendo", async () => {
     await run(new Map<string, any>([["p", { unitPrice: 1000, discount: 15, source: "individual" }]]), () => expect(resolveGatewayPrice("p", "P", 1000, COTAS, "Alfa")).toMatchObject({ discount: 15, source: "individual" }));
+  });
+});
+
+describe("oferta inicial parametrizável (qualquer produto): por nome com lista, ou menor valor", () => {
+  // Dois produtos sintéticos com nomes de opção diferentes, como acontece em catálogos com mais de uma linha de produto.
+  const LINHA_A = [{ channel: "Alfa", price: 1000, discountPercent: 15 }, { channel: "Alfa mais", price: 1000, discountPercent: 20 }, { channel: "Especial", price: 1000, discountPercent: 25 }, { channel: "Cheio", price: 1000, discountPercent: 0 }];
+  const LINHA_B = [{ channel: "Beta dez", price: 500, discountPercent: 10 }, { channel: "Beta quinze", price: 500, discountPercent: 15 }, { channel: "Especial", price: 500, discountPercent: 25 }, { channel: "Cheio", price: 500, discountPercent: 0 }];
+  const fatos = (id: string, base: number, cotas: unknown, next = false) => gatewayPriceFacts({ productId: id, name: id, base, options: cotas, channel: "Alfa", next });
+
+  it("sem o parâmetro nada muda: produto sem a opção configurada segue sem valor", async () => {
+    await run(new Map(), () => {
+      expect(resolveGatewayPrice("a", "A", 1000, LINHA_A, "Alfa")).toMatchObject({ discount: 15, source: "strategy" });
+      expect(resolveGatewayPrice("b", "B", 500, LINHA_B, "Alfa")).toBeNull();
+    }, strategyFromPolicy({ priceAlternatives: ["Alfa mais"], priceMaxDiscountPercent: 20 }));
+  });
+
+  it("por nome com lista: cada produto parte do primeiro nome configurado que existe nele; a negociação segue as alternativas", async () => {
+    const strategy = strategyFromPolicy({ priceStartOptions: ["Beta dez"], priceAlternatives: ["Alfa mais", "Beta quinze"], priceMaxDiscountPercent: 20 });
+    await run(new Map(), () => {
+      expect(fatos("a", 1000, LINHA_A)).toMatchObject({ finalPrice: 850, source: "strategy", hasMore: true });
+      const b = fatos("b", 500, LINHA_B, true)!;
+      expect(b).toMatchObject({ finalPrice: 450, source: "strategy", needsTeam: false });
+      expect(b.next).toMatchObject({ option: "Beta quinze", finalPrice: 425 });
+      expect(missingPrices().size).toBe(0);
+    }, strategy);
+  });
+
+  it("menor valor: parte da opção mais barata entre as que o agente pode usar, dentro do limite; opção fora da lista nunca entra", async () => {
+    const strategy = strategyFromPolicy({ priceStart: "lowest", priceStartOptions: ["Beta dez"], priceAlternatives: ["Alfa mais", "Beta quinze", "Especial"], priceMaxDiscountPercent: 20 });
+    await run(new Map(), () => {
+      // "Especial" (25%) está na lista mas passa do limite de 20%: fica fora.
+      const a = fatos("a", 1000, LINHA_A, true)!;
+      expect(a).toMatchObject({ finalPrice: 800, discountPercent: 20, source: "strategy", hasMore: false, needsTeam: true });
+      expect(fatos("b", 500, LINHA_B)).toMatchObject({ finalPrice: 425, discountPercent: 15, source: "strategy", hasMore: false });
+    }, strategy);
+    // Sem limite, "Especial" só entra porque está na lista do agente; "Cheio" e qualquer outra opção do cadastro não entram.
+    await run(new Map(), () => expect(fatos("a", 1000, LINHA_A)).toMatchObject({ finalPrice: 750, source: "strategy" }),
+      strategyFromPolicy({ priceStart: "lowest", priceAlternatives: ["Especial"] }));
+    await run(new Map(), () => expect(fatos("a", 1000, LINHA_A)).toMatchObject({ finalPrice: 850, source: "strategy" }),
+      strategyFromPolicy({ priceStart: "lowest" }));
+  });
+
+  it("o valor revelado leva o nome da opção de fato usada no produto (vira compromisso com o nome certo)", async () => {
+    await run(new Map(), () => {
+      resolveGatewayPrice("b", "B", 500, LINHA_B, "Alfa", true, undefined, "card");
+      expect(revealedThisTurn()).toEqual([expect.objectContaining({ productId: "b", via: "card", commitment: expect.objectContaining({ option: "Beta dez", finalPrice: 450 }) })]);
+    }, strategyFromPolicy({ priceStartOptions: ["Beta dez"] }));
+  });
+
+  it("compromisso assumido numa opção de partida da lista continua autorizado", async () => {
+    await runWithGatewayPrices(new Map(), async () => {
+      expect(fatos("b", 500, LINHA_B)).toMatchObject({ finalPrice: 450, source: "presented", alreadyPresented: [expect.objectContaining({ option: "Beta dez", stillAuthorized: true })] });
+    }, strategyFromPolicy({ priceStartOptions: ["Beta dez"] }), { presented: { b: [{ option: "Beta dez", finalPrice: 450, listPrice: 500, discountPercent: 10, at: "" }] } });
   });
 });

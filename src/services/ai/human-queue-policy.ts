@@ -745,6 +745,22 @@ export function isNearDuplicateBotTextIgnoring(
 }
 
 /**
+ * True só quando os dois textos são o mesmo (sem contar pontuação, caixa e
+ * espaços), ou um contém o outro quase inteiro (o mesmo texto gravado com a
+ * lista de botões no fim). Não mede semelhança: números contam, e dois
+ * textos que diferem em prazo ou valor não são o mesmo.
+ */
+export function isSameBotText(candidate: string, existing: string): boolean {
+  const a = dedupeKey(candidate);
+  const b = dedupeKey(existing);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (!a.includes(b) && !b.includes(a)) return false;
+  const shorter = Math.min(a.length, b.length);
+  return shorter >= 40 && shorter / Math.max(a.length, b.length) >= 0.7;
+}
+
+/**
  * True se `candidate` é praticamente a mesma informação de `existing`
  * (template de fila/conexão ou overlap alto de tokens).
  */

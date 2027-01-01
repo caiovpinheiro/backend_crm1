@@ -729,12 +729,17 @@ async function executeSendWhatsappFlowScoped(action: V2Action, ctx: V2ActionCont
     let externalId: string | null = null;
     try {
       const { result: res } = await sendFlowWithWabaFallback(
-        { organizationId: ctx.organizationId, metaFlowId: flow.metaFlowId, target: metaClient },
+        {
+          organizationId: ctx.organizationId,
+          metaFlowId: flow.metaFlowId,
+          target: metaClient,
+          draft: flow.mode === "draft",
+        },
         (flowId) =>
           metaClient.sendInteractiveFlow(
             target.to,
             body,
-            { flowId, flowCta, flowToken, flowAction: "navigate" },
+            { flowId, flowCta, flowToken, flowAction: "navigate", mode: flow.mode },
             undefined,
             undefined,
             target.recipient,
@@ -842,6 +847,32 @@ export function productCardInteractive(
 }
 
 /**
+ * `productPolicy.linkDealProduct`: o cartão que o agente enviou de verdade (modo
+ * autônomo, conversa com negócio) vale como o envio manual do produto. Ver
+ * `linkSentCardToDeal`. Desligado por padrão.
+ */
+/**
+ * Sem `messageId`: o texto do cartão foi na legenda da imagem, ou o mesmo
+ * cartão já estava na conversa e o reenvio foi barrado como repetido.
+ */
+async function linkCardToDeal(ctx: V2ActionContext, productId: string, messageId?: string): Promise<void> {
+  if (ctx.config.productPolicy?.linkDealProduct !== true || ctx.autonomyMode !== "AUTONOMOUS") return;
+  if (!ctx.contactId || !ctx.conversationId || !ctx.dealId || ctx.dealId.includes(":")) return;
+  const { linkSentCardToDeal } = await import("@/services/ai-v2/card-deal-product");
+  const r = await linkSentCardToDeal({
+    organizationId: getOrgIdOrNull() ?? ctx.organizationId,
+    dealId: ctx.dealId,
+    productId,
+    contactId: ctx.contactId,
+    conversationId: ctx.conversationId,
+    agentUserId: ctx.agentUserId,
+    messageId: messageId ?? null,
+  });
+  if (r) traceStep("ação", `Produto do cartão no negócio${r.added ? " (adicionado)" : r.skipped ? " (não adicionado: sem valor de tabela)" : " (já estava)"}${r.removed.length ? `; ${r.removed.length} outro(s) item(ns) do mesmo tipo retirado(s)` : ""}${r.kept.length ? `; ${r.kept.length} item(ns) negociado(s) mantido(s)` : ""}; gatilho "Produto enviado" disparado`);
+  else traceStep("ação", "Produto do cartão não gravado no negócio (negócio fechado, de outro contato, ou falha)");
+}
+
+/**
  * Cartão do produto: imagem cadastrada com o texto na legenda (o texto do
  * modelo de mensagem de produto da organização). Sem imagem, ou quando ela
  * não pode sair, vai só o texto; legenda acima do limite vira imagem + texto.
@@ -878,8 +909,12 @@ async function executeSendProduct(action: V2Action, ctx: V2ActionContext): Promi
         autonomyMode: ctx.autonomyMode,
         humanBehavior: v2HumanBehavior(ctx.config),
         interactive,
+        // Cartão de outro item (ou do mesmo com outro valor) não é repetição.
+        dedupeExact: true,
       });
       if (!sent.sent) {
+        // O mesmo cartão já está na conversa há poucos minutos: pedi-lo de novo é a escolha do cliente por este item.
+        if (sent.reason === "near_duplicate") await linkCardToDeal(ctx, productId);
         return { action, ok: false, productId, error: sent.reason === "near_duplicate" ? PRODUCT_CARD_REPEATED : (sent.reason ?? "não enviado") };
       }
       const labels = interactive.options.map((o) => o.title);
@@ -888,12 +923,15 @@ async function executeSendProduct(action: V2Action, ctx: V2ActionContext): Promi
         : sent.interactive === false
           ? `Cartão de "${card.name}" sem botões: o WhatsApp recusou a mensagem com botões e foi o texto`
           : `Cartão de "${card.name}" sem botões: o envio não foi direto pelo WhatsApp da Meta (${sent.failed ? `falha: ${sent.failed}` : "rascunho ou outro canal"})`);
+      // Só com a mensagem enviada de verdade (rascunho e falha do provedor não têm id).
+      if (sent.messageId) await linkCardToDeal(ctx, productId, sent.messageId);
       // `imageSent` conta a imagem em mensagem própria; no cabeçalho é a mesma mensagem.
       return { action, ok: true, productId, text, imageSent: false, buttons: sent.interactive ? labels : [] };
     }
 
     let imageSent = false;
     let captioned = false;
+    let cardMessageId: string | undefined;
     if (card.image) {
       if (ctx.autonomyMode === "DRAFT") {
         traceStep("mídia", `Imagem de "${card.name}" não enviada (modo sugestão)`);
@@ -934,11 +972,16 @@ async function executeSendProduct(action: V2Action, ctx: V2ActionContext): Promi
         channel: ctx.channel,
         autonomyMode: ctx.autonomyMode,
         humanBehavior: v2HumanBehavior(ctx.config),
+        dedupeExact: true,
       });
       if (!sent.sent && !imageSent) {
+        if (sent.reason === "near_duplicate") await linkCardToDeal(ctx, productId);
         return { action, ok: false, productId, error: sent.reason === "near_duplicate" ? PRODUCT_CARD_REPEATED : (sent.reason ?? "não enviado") };
       }
+      cardMessageId = sent.messageId;
     }
+    // Só com o cartão entregue: o texto na legenda da imagem, ou a mensagem de texto enviada de verdade.
+    if (captioned || cardMessageId) await linkCardToDeal(ctx, productId, cardMessageId);
     return { action, ok: true, productId, text, imageSent };
   } catch (err) {
     return thrownFailure(action, err);
@@ -1258,6 +1301,8 @@ export async function sendV2TextMessage(args: {
   bypassDuplicateGuard?: boolean;
   /** Trechos que a trava anti-repetição não conta (frases de fecho). */
   dedupeIgnore?: readonly string[];
+  /** A trava anti-repetição só barra texto igual (cartão de item do catálogo). */
+  dedupeExact?: boolean;
   /** Aviso de fila, com a conversa sem responsável. */
   queueNotice?: boolean;
   /**
@@ -1266,7 +1311,7 @@ export async function sendV2TextMessage(args: {
    * última mensagem enviada foi de uma pessoa.
    */
   bypassAssignee?: boolean;
-}): Promise<{ sent: boolean; reason?: string; failed?: string; interactive?: boolean; headerImage?: boolean }> {
+}): Promise<{ sent: boolean; reason?: string; failed?: string; interactive?: boolean; headerImage?: boolean; messageId?: string }> {
   if (!args.text.trim()) return { sent: false, reason: "empty" };
   const text = toWhatsAppText(args.text);
   const iv = args.interactive;
@@ -1291,11 +1336,12 @@ export async function sendV2TextMessage(args: {
     ...(interactive ? { interactive } : {}),
     ...(args.bypassDuplicateGuard ? { bypassDuplicateGuard: true } : {}),
     ...(args.dedupeIgnore && args.dedupeIgnore.length > 0 ? { dedupeIgnore: args.dedupeIgnore } : {}),
+    ...(args.dedupeExact ? { dedupeExact: true } : {}),
   }).catch((err: unknown) => {
     // Envio que explodiu (envio retido de propósito não é falha). A falha segue igual.
     if (!isProactiveSendHeldError(err)) noteTurnError("send_failed", { terminal: true });
     throw err;
-  })) as { status?: string; reason?: string; interactive?: boolean; headerImage?: boolean } | undefined;
+  })) as { status?: string; reason?: string; interactive?: boolean; headerImage?: boolean; messageId?: string } | undefined;
   const preview = text.length > 90 ? `${text.slice(0, 90)}…` : text;
   if (result?.status === "skipped" && result.reason === "superseded") {
     traceStep("resposta", `Não enviada: o cliente mandou outra mensagem enquanto ele digitava — a próxima resposta cobre: "${preview}"`);
@@ -1321,6 +1367,7 @@ export async function sendV2TextMessage(args: {
   if (result?.status === "draft" && isSendFailureReason(result.reason)) return { sent: true, failed: result.reason };
   return {
     sent: true,
+    ...(result?.status === "sent" && typeof result.messageId === "string" ? { messageId: result.messageId } : {}),
     ...(result?.interactive !== undefined ? { interactive: result.interactive, headerImage: result.headerImage === true } : {}),
   };
 }

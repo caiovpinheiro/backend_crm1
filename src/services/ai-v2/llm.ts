@@ -1304,7 +1304,7 @@ export function businessDayNote(tz: string, now: Date = new Date()): string {
 export function emojiInstruction(level: V2AgentConfig["emojis"]): string {
   switch (level) {
     case "light":
-      return "Use poucos emojis (1 ou 2 por mensagem) para acolher ou destacar o principal, escolhidos conforme o conteúdo. Não use em reclamação, cobrança ou assunto delicado.";
+      return "Use poucos emojis (no máximo 1 ou 2 por mensagem, e nem toda mensagem precisa de emoji) para acolher ou destacar o principal, escolhidos conforme o conteúdo. Não use em reclamação, cobrança ou assunto delicado.";
     case "moderate":
       return "Use emojis para deixar a mensagem calorosa e fácil de ler, inclusive como marcadores de tópicos (por exemplo 📅 datas, 💰 valores, ✅ confirmações, 👉 próximo passo), até uns 4 por mensagem, variando conforme o conteúdo. Não use em reclamação, cobrança ou assunto delicado.";
     case "none":

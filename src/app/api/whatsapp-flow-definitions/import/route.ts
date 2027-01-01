@@ -3,8 +3,10 @@ import { NextResponse } from "next/server";
 import { withOrgContext } from "@/lib/auth-helpers";
 import { listMetaTemplatesClients } from "@/lib/meta-whatsapp/resolve-templates-client";
 import {
+  FlowLinkError,
   getFlowDefinitionById,
   importFlowFromMeta,
+  linkFlowDefinitionToMeta,
   resolveMetaFlowIdFromInput,
 } from "@/services/whatsapp-flow-definitions";
 
@@ -32,6 +34,9 @@ export async function POST(request: Request) {
     // `metaFlowId` aceita ID do flow OU ID de um template com botão de Flow.
     const inputId = typeof b.metaFlowId === "string" ? b.metaFlowId.replace(/\s+/g, "") : "";
     const channelId = typeof b.channelId === "string" ? b.channelId.trim() : "";
+    // Opcional: liga o flow da Meta a esta definição em rascunho (sem
+    // `metaFlowId`) em vez de criar uma nova.
+    const definitionId = typeof b.definitionId === "string" ? b.definitionId.trim() : "";
     if (!inputId) {
       return NextResponse.json({ message: "metaFlowId é obrigatório." }, { status: 400 });
     }
@@ -75,6 +80,17 @@ export async function POST(request: Request) {
         );
       }
 
+      if (definitionId) {
+        const linked = await linkFlowDefinitionToMeta(
+          session.user.organizationId!,
+          definitionId,
+          match.flowId,
+          match.client,
+        );
+        const row = await getFlowDefinitionById(linked.id);
+        return NextResponse.json({ id: linked.id, created: false, linked: linked.linked, flow: row });
+      }
+
       const result = await importFlowFromMeta(
         session.user.organizationId!,
         match.flowId,
@@ -87,6 +103,9 @@ export async function POST(request: Request) {
         flow: row,
       });
     } catch (e) {
+      if (e instanceof FlowLinkError) {
+        return NextResponse.json({ message: e.message }, { status: e.status });
+      }
       return NextResponse.json(
         { message: e instanceof Error ? e.message : "Erro ao importar flow." },
         { status: 400 },

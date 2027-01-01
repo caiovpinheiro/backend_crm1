@@ -7,13 +7,15 @@ import { z } from "zod";
 import { moneyFormat, moneyPattern, orgMoney, parseAmount, type OrgMoney } from "@/lib/money";
 import { prisma } from "@/lib/prisma";
 import type { V2Action, V2AgentConfig, V2CRMContext } from "@/lib/ai-v2/types";
-import { getAgentApiKey } from "@/services/ai/agent-key";
+import { getAgentApiKey, getAgentChatKey } from "@/services/ai/agent-key";
 import { generateWithTools } from "@/services/ai/provider";
 import { allowedFlowIdsFor, schedulingGuideOptions, writableFieldsForGuide } from "@/services/ai-v2/action-policy";
 import { executeV2Actions, sendV2TextMessage, v2HumanBehavior, type V2ActionContext, type V2ActionResult } from "@/services/ai-v2/actions";
 import { agendaTimezone, isOptOut, normalizeForMatch } from "@/services/ai-v2/agenda";
 import { checkV2CostCap } from "@/services/ai-v2/cost-guard";
 import { unsupportedFigures } from "@/services/ai-v2/ground-reply";
+import { profilePromptSection } from "@/services/ai-v2/conversation-profile";
+import { unwrapReplay } from "@/services/ai/tool-governor";
 import { actionStageNames, buildV2ToolSet, currentDateLine, describeAllowedFlows, emojiInstruction } from "@/services/ai-v2/llm";
 import { logV2Turn } from "@/services/ai-v2/log";
 import { listV2ProductsByPrice, requestNextPriceOption } from "@/services/ai-v2/tools";
@@ -25,12 +27,22 @@ import { createAgentTask } from "@/services/ai-v2/agent-task";
 import { noticesForTurn, noticesPromptSection } from "@/services/ai-v2/notices";
 import { loadIndividualPrices, markPriceMissing, missingPrices, objectiveOf, revealedThisTurn, runWithGatewayPrices, strategyFromPolicy, unconfirmedPrices } from "./price";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
-import { DECISION_TOOL, decisionTool, engineInstructions, extractMessage, limitQuestions, openingProblem, parseDecision, parseTextReply, type ParsedDecision } from "./decision";
+import { DECISION_TOOL, decisionTool, engineInstructions, countQuestions, extractMessage, openingProblem, parseDecision, parseTextReply, type ParsedDecision } from "./decision";
 import { readGatewayState, withGatewayState, type Commitment, type GatewayConvState } from "./conv-state";
 import { mergePresented, presentedForPrice, revealedNow, spokenDetail, textKey } from "./commitments";
 import { checkpointBeforeSend } from "./merge";
 import { mayClaim } from "./claims-gate";
 import { argsHash, loadActionLedger, runOnce } from "./once";
+
+/**
+ * O guia do perfil foi escrito para o motor atual e pode pedir o que este motor não permite
+ * (prometer retorno sem registrar, oferecer várias condições de uma vez). Fica dito que, no conflito, valem as outras instruções.
+ */
+export const PROFILE_PRECEDENCE = "Onde este jeito de conversar pedir algo que as outras instruções não permitem (por exemplo, prometer um retorno sem registrar ou oferecer várias condições de uma vez), valem as outras instruções.";
+function profileBlock(config: Parameters<typeof profilePromptSection>[0]): string {
+  const guide = profilePromptSection(config);
+  return guide ? `${guide}\n${PROFILE_PRECEDENCE}` : "";
+}
 
 export type GatewayArgs = {
   orgId: string; conversationId: string; contactId: string; turnId?: string; channel: string; userMessage: string;
@@ -47,14 +59,15 @@ export type GatewayArgs = {
   /** Mensagens do cliente que este turno responde (a hora da mais nova ancora a marca de despedida e a conferência de envio). */
   messageIds?: string[];
 };
-type Used = { toolName: string; args: unknown; result: unknown };
+type Used = { toolName: string; args: unknown; result: unknown; replay?: boolean };
 
 /** Valores na moeda da organização na forma que a checagem de valores do motor lê. */
 export function canonicalAmounts(text: string, money: OrgMoney): string {
   return text.replace(moneyPattern(money), (all, a?: string, b?: string) => { const n = parseAmount(a ?? b ?? ""); return n === null ? all : ` ${canon(n)} `; });
 }
 const canon = (n: number) => `R$ ${n.toFixed(2).replace(".", ",")}`;
-const bareNumbers = (t: string) => [...t.matchAll(/\d[\d.,]*/g)].map((m) => parseAmount(m[0])).filter((n): n is number => n !== null).map((n) => n.toFixed(2).replace(".", ",")).join(" ");
+/** Números escritos sem marcador de moeda; o seguido de % é percentual, não valor. */
+const bareNumbers = (t: string) => [...t.matchAll(/\d[\d.,]*/g)].filter((m) => !/^\s?%/.test(t.slice(m.index + m[0].length))).map((m) => parseAmount(m[0])).filter((n): n is number => n !== null);
 /** Preços que as consultas devolvem como número, sem símbolo. */
 const numericPrices = (json: string) => [...json.matchAll(/"[^"]*(?:price|amount|value|total)[^"]*":\s*"?(\d+(?:\.\d+)?)"?\s*[,}]/gi)].map((m) => canon(Number(m[1]))).join(" ");
 
@@ -90,6 +103,63 @@ export function unsourcedFigures(reply: string, source: string, money: OrgMoney)
   for (const m of reply.matchAll(/(\d+(?:[.,]\d+)?)\s?%/g)) if (!okPct.has(Number(m[1].replace(",", ".")))) out.add(m[0].trim());
   for (const t of unsupportedFigures(canonical, [src, source], [])) if (!/R\$|%/.test(t)) out.add(t);
   return [...out];
+}
+
+const amountsOf = (t: string) => [...t.matchAll(/R\$ (\d+,\d{2})/g)].map((m) => Number(m[1].replace(",", ".")));
+/** Valor exato em centavos, ou o inteiro do arredondamento comum. */
+const matches = (v: number, exact: number) => Math.abs(v - exact) < 0.0099 || Math.abs(v - Math.round(exact)) < 0.0099;
+
+/**
+ * Separa o que a resposta traz sem fonte direta:
+ *  - `invented`: sem origem, a frase sai;
+ *  - `quoted` (a pessoa escreveu o valor) e `differences` (conta entre um preço com fonte e um valor dela): só passam se a mensagem não os aceita nem oferece; `accounts` traz toda conta que justifica cada diferença (o sentido é price contra client);
+ *  - `byNotice` (preço cheio menos percentual de aviso, de um produto já apresentado, entre o preço vigente e o cheio dele; nenhum apresentado entre os consultados: um só preço cheio consultado): só passa se a mensagem o apresenta como o aviso diz. Cartão enviado neste turno (`cards`) conta como produto apresentado.
+ * Fora das listas: valor com fonte (consulta, aviso, já apresentado).
+ */
+export function judgeFigures(reply: string, s: { used: Array<{ toolName: string; args?: unknown; result: unknown }>; notices: string; presented?: GatewayConvState["presented"]; cards?: ReadonlySet<string>; clientText: string; money: OrgMoney }): { invented: string[]; quoted: string[]; differences: string[]; byNotice: string[]; bases: Array<{ figure: string; id: unknown; list: number }>; accounts: Array<{ figure: string; price: number; client: number }> } {
+  type Facts = { listPrice?: unknown; finalPrice?: unknown } | null | undefined;
+  const found = s.used.filter((u) => PRODUCT_TOOLS.has(u.toolName)).map((u) => {
+    const r = (u.result ?? {}) as { products?: Array<{ id?: string; priceFacts?: Facts } | null>; priceFacts?: Facts };
+    const products = Array.isArray(r.products) ? r.products : [];
+    const asked = (u.args as { productId?: unknown } | null | undefined)?.productId;
+    return { ids: [asked, ...products.map((p) => p?.id)], facts: [...products.map((p) => ({ id: p?.id as unknown, f: p?.priceFacts })), { id: asked, f: r.priceFacts }] };
+  });
+  // O que esta pessoa já ouviu ou recebeu vale sem nova consulta. Havendo consulta no turno, só o dos produtos consultados.
+  const ids = new Set(found.flatMap((f) => f.ids));
+  const told = Object.entries(s.presented ?? {}).filter(([id]) => !found.length || ids.has(id)).flatMap(([, l]) => l).flatMap((c) => (typeof c === "string" ? [] : [canon(c.finalPrice), canon(c.listPrice), `${c.discountPercent}%`])).join(" ");
+  const source = `${priceSourceText(s.used)}\n${s.notices}\n${told}`;
+  const prices = amountsOf(`${canonicalAmounts(source, s.money)} ${numericPrices(source)}`);
+  // Número solto só é valor se tiver a ordem de grandeza de um preço (anos, quantidades e idades não são).
+  const client = amountsOf(canonicalAmounts(s.clientText, s.money)).concat(bareNumbers(s.clientText).filter((c) => prices.some((p) => c >= p / 4 && c <= p * 4)));
+  const percents = [...s.notices.matchAll(/(\d+(?:[.,]\d+)?)\s?%/g)].map((m) => Number(m[1].replace(",", "."))).filter((p) => p > 0 && p < 100);
+  const facts = found.flatMap((f) => f.facts).flatMap(({ id, f }) => (typeof f?.listPrice === "number" && typeof f.finalPrice === "number" ? [{ id, list: f.listPrice, current: f.finalPrice }] : []));
+  // Só condição menos favorável que a vigente: nunca serve de oferta melhor.
+  const under = (v: number, b: { list: number; current: number }) => v > b.current + 0.009 && v < b.list && percents.some((p) => matches(v, b.list * (1 - p / 100)));
+  const shown = Object.entries(s.presented ?? {});
+  // Já houve apresentação: a conta é de cada produto apresentado (e consultado, quando há consulta), sobre o cheio dele.
+  const heard = shown.filter(([id]) => !found.length || ids.has(id)).flatMap(([id, l]) => {
+    const base = facts.find((f) => f.id === id) ?? l.flatMap((c) => (typeof c === "string" ? [] : [{ id: id as unknown, list: c.listPrice, current: c.finalPrice }])).sort((x, y) => x.current - y.current)[0];
+    return base ? [base] : [];
+  });
+  // `presented` só é gravado no fim do turno: o item do cartão que acabou de sair entra pela consulta do turno (ou, sem ela, pelo que já ouviu).
+  const carded = [...(s.cards ?? [])].flatMap((id) => { const b = facts.find((f) => f.id === id) ?? heard.find((h) => h.id === id); return b ? [b] : []; });
+  const own = [...carded, ...heard.filter((h) => !carded.some((c) => c.id === h.id))];
+  // Nenhum apresentado entre os consultados: com preços cheios diferentes no turno não se sabe de qual produto é a conta, e ela não vale.
+  const oneList = new Set(facts.map((f) => f.list)).size === 1;
+  const basesOf = (v: number) => (own.length ? own.filter((b) => under(v, b)) : oneList && facts.every((f) => under(v, f)) ? facts : []);
+  const out = { invented: [] as string[], quoted: [] as string[], differences: [] as string[], byNotice: [] as string[], bases: [] as Array<{ figure: string; id: unknown; list: number }>, accounts: [] as Array<{ figure: string; price: number; client: number }> };
+  for (const figure of unsourcedFigures(reply, source, s.money)) {
+    const v = amountsOf(figure)[0];
+    if (v === undefined) out.invented.push(figure);
+    else if (basesOf(v).length) { out.byNotice.push(figure); out.bases.push(...basesOf(v).map((b) => ({ figure, id: b.id, list: b.list }))); }
+    else if (client.some((c) => Math.abs(c - v) < 0.005)) out.quoted.push(figure);
+    else {
+      const sums = v > 0 ? client.flatMap((c) => prices.filter((p) => v < Math.min(p, c) && matches(v, Math.abs(p - c))).map((price) => ({ figure, price, client: c }))) : [];
+      if (sums.length) { out.differences.push(figure); out.accounts.push(...sums); }
+      else out.invented.push(figure);
+    }
+  }
+  return out;
 }
 
 /** A regra citada pelo modelo existe mesmo na configuração? Quatro palavras seguidas bastam. */
@@ -267,6 +337,8 @@ type Guarded<T> = { status: "ran" | "replayed"; result: T } | { status: "blocked
 async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: LoadedState, flags: Flags): Promise<GatewayOut> {
   const t0 = Date.now(), done: V2ActionResult[] = [], used: Used[] = [];
   let noHumanOwner = false, tokensIn = 0, tokensOut = 0, wantsTeam: string | null = null, silent = false, looked = false, stopFailed = false;
+  /** O modelo decidiu não escrever nada depois de um cartão que saiu neste turno: o cartão é a resposta. */
+  let cardOnly = false;
   /** Ações com efeito já feitas neste turno (inclusive em tentativa anterior): decide o ponto de conferência. */
   let effects = 0;
   let userMsg = a.userMessage;
@@ -395,7 +467,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   };
   const log = (reply: string | undefined, handoff = false, error?: string) => logV2Turn({
     organizationId: a.orgId, conversationId: a.conversationId, agentId: a.agent.configId, turnId: a.turnId, inboundText: userMsg,
-    crmContext: a.context, prompt: "gateway", executedActions: done, discardedActions: [...(silent ? [{ type: "no_reply", reason: "nothing to answer" } as never] : []), ...(noHumanOwner ? [{ type: "request_without_human_owner", reason: "pedido de condição sem responsável humano (só o usuário do agente)" } as never] : [])],
+    crmContext: a.context, prompt: "gateway", executedActions: done, discardedActions: [...(silent ? [{ type: "no_reply", reason: "nothing to answer" } as never] : []), ...(cardOnly ? [{ type: "no_reply", reason: "card_only" } as never] : []), ...(noHumanOwner ? [{ type: "request_without_human_owner", reason: "pedido de condição sem responsável humano (só o usuário do agente)" } as never] : [])],
     reply, handoff, error: error ?? (stopFailed ? "opt_out_not_saved" : undefined), latencyMs: Date.now() - t0, inputTokens: tokensIn, outputTokens: tokensOut,
     owner: "agente", stage: "active", versionId: a.versionId, toolCalls: used,
     // Leitura e estratégia ficam no registro do turno (nunca vão ao cliente). Contrato quebrado ou ausente também fica registrado.
@@ -427,6 +499,8 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const [apiKey, money, stages, flows, stopped] = await Promise.all([
     getAgentApiKey(a.agent.configId), orgMoney(a.orgId), actionStageNames(a.config, null), describeAllowedFlows(allowedFlowIdsFor(a.config)).catch(() => []), hasTag(a.orgId, a.contactId, a.stopTag).catch(() => "unreadable" as const),
   ]);
+  // As ferramentas buscam nos materiais com a chave da OpenAI; quem responde é o modelo do agente, que no Claude usa a chave da Anthropic.
+  const chatKey = await getAgentChatKey(a.agent.configId, a.model ?? a.config.model, apiKey);
   // Etiqueta de parar ilegível: não se sabe se a pessoa pediu para parar. Só a nota para a equipe, com motivo próprio, e nenhuma mensagem ao cliente.
   if (stopped === "unreadable") return runGatewayFallback(a, "stop_tag_unreadable", { noMessage: true });
   // Avisos temporários em vigor (tela "Avisos temporários"): mesma leitura do motor atual; fora da janela não existem.
@@ -464,7 +538,9 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const names = <T extends { id: string; name: string }>(l: T[]) => l.map((x) => x.name) as [string, ...string[]];
   for (const [name, t] of Object.entries(buildV2ToolSet({ config: a.config, context: a.context, agentId: a.agent.configId, apiKey }).tools)) {
     const run = t.execute as ((x: unknown, o: unknown) => Promise<unknown>) | undefined;
-    tools[name] = { ...t, execute: async (x: unknown, o: unknown) => { const result = await run?.(x, o); looked = true; used.push({ toolName: name, args: x, result }); await noticeFromResult(result).catch(() => undefined); return result; } } as ToolSet[string];
+    tools[name] = { ...t, execute: async (x: unknown, o: unknown) => { const result = await run?.(x, o); looked = true;
+      // O modelo recebe o aviso de repetição. Depois de refazer o turno `used` só tem a repetição, e a conferência precisa do resultado em si; se o original ainda está em `used`, a repetição fica embrulhada para não passar por consulta mais recente.
+      const real = unwrapReplay(result); const kept = used.some((u) => u.result === real); used.push({ toolName: name, args: x, result: kept ? result : real, ...(real !== result && !kept ? { replay: true } : {}) }); await noticeFromResult(real).catch(() => undefined); return result; } } as ToolSet[string];
   }
   if (a.config.productPolicy?.enabled && a.config.productPolicy.sendCard !== false) add("send_offer", "Envia ao cliente o cartão oficial de um item já consultado (nome, valor e condições). `abertura` = uma ou duas frases curtas que apresentam o item e saem ANTES do cartão; sem pergunta e sem números (valores só no cartão). Preencha sempre.", z.object({ productId: z.string(), abertura: z.string().optional() }), async ({ productId, abertura }) => {
     const opening = (abertura ?? "").trim();
@@ -513,7 +589,8 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   if (sch && !stopped) add("schedule_followup", `Agenda uma retomada quando a pessoa pede ou aceita ser procurada depois. consentimento = true SÓ se ela pediu ou aceitou ser procurada; sem consentimento nada é agendado. at = AAAA-MM-DDTHH:mm local; sem hora definida, omita (vale daqui a ${sch.laterDefaultHours} h). Até ${sch.maxDaysAhead} dias pelo agendamento automático; se a pessoa pediu ou aceitou contato numa data mais distante, chame mesmo assim com essa data: o pedido fica registrado para a equipe.${sch.window ? ` Horários permitidos: ${sch.window}.` : ""}`, z.object({ consentimento: z.boolean(), at: z.string().optional(), reason: z.string(), resume: z.string() }), async ({ consentimento, ...x }) => {
     if (consentimento !== true) return { ok: false, note: "Sem consentimento da pessoa para ser procurada: nada foi agendado. Não prometa retorno." };
     // Canal em que a retomada automática não sai (a agenda só envia por WhatsApp): o pedido fica com a equipe, sem prometer que o atendimento vai chamar.
-    if (!/^(whatsapp|whatsapp_meta|meta_whatsapp)$/i.test(a.channel ?? "")) {
+    // O turno chega com o nome da entrada ("meta" na API oficial, "baileys" no WhatsApp por QR), não com o nome do canal da conversa: os dois são WhatsApp e a agenda envia por eles.
+    if (!/^(meta|baileys|whatsapp|whatsapp_meta|meta_whatsapp)$/i.test(a.channel ?? "")) {
       const ok = await tellTeam(`Retomada autorizada pela pessoa${x.at ? ` para ${x.at}` : ""} (este canal não tem envio automático de retorno). Motivo: ${x.reason}. Contexto: ${x.resume}`);
       return ok ? { ok: true, registrado_para_equipe: true, note: "Neste canal o retorno automático não sai: o pedido de contato ficou registrado para a equipe. Diga que registrou o pedido de contato para esse horário; não diga que você vai chamar nem prometa horário." } : { ok: false, note: "O pedido NÃO foi registrado. Não prometa retorno; diga que ela pode chamar quando quiser." };
     }
@@ -549,11 +626,11 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   add("request_better_terms", "Registra para a equipe que a pessoa pediu condição melhor (abatimento, prazo ou forma de pagamento diferentes do que foi informado). Serve para o que fica além do autorizado (sem alternativa autorizada, ou pedido abaixo da última). Só grava o pedido: não concede nada, não transfere, não promete aprovação, valor nem prazo. O resultado traz alternativaAutorizadaDisponivel: se for true, existe alternativa autorizada ainda não apresentada (request_next_price_option).", z.object({ request: z.string() }), async ({ request }) => {
     const reg = await registerTerms(request);
     if (!reg.ok) return { ok: false, note: "O pedido NÃO foi registrado. Não diga que ficou registrado; diga o que existe nas consultas e siga o atendimento." };
-    // Fato da consulta deste turno (mesmo `evaluate()`): há alternativa autorizada ainda não apresentada? Não bloqueia nada nem reescreve a resposta.
+    // Fato da consulta deste turno (mesmo `evaluate()`): há alternativa autorizada ainda não apresentada? Não bloqueia nada nem reescreve a resposta. Consulta repetida (`replay`) é resultado antigo: não vale sobre o que o turno já sabe do item.
     const avail: Record<string, boolean> = {};
     for (const u of used) {
       const r = u.result as { products?: Array<{ id?: string; priceFacts?: { hasMore?: boolean } }>; priceFacts?: { hasMore?: boolean; next?: unknown } } | null;
-      if (u.toolName === "search_products" || u.toolName === "offers_by_price") for (const pr of r?.products ?? []) { if (typeof pr?.id === "string" && pr.priceFacts) avail[pr.id] = pr.priceFacts.hasMore === true; }
+      if (u.toolName === "search_products" || u.toolName === "offers_by_price") for (const pr of r?.products ?? []) { if (typeof pr?.id === "string" && pr.priceFacts && !(u.replay && pr.id in avail)) avail[pr.id] = pr.priceFacts.hasMore === true; }
       else if (u.toolName === "request_next_price_option") { const pid = String((u.args as { productId?: unknown } | null)?.productId ?? ""); if (pid && r?.priceFacts) avail[pid] = r.priceFacts.hasMore === true || !!r.priceFacts.next; }
     }
     return { ok: true, alternativaAutorizadaDisponivel: Object.values(avail).some(Boolean), porProduto: avail, equipeRecebeu: true, conversaContinuaComVoce: true, note: "Pedido registrado para a equipe: a equipe já recebeu este pedido e a conversa continua com você. Nada foi concedido: não prometa aprovação, valor nem prazo. Se alternativaAutorizadaDisponivel é true, há alternativa autorizada ainda não apresentada." };
@@ -586,19 +663,20 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const prior = conv.state.read, priorRequests = conv.state.requests ?? [];
   const systemFor = (withTools: boolean) => [
     ...engineInstructions(objectiveOf(a.config), { tools: withTools }),
-    "Responda no idioma em que a pessoa escreve, do jeito de uma conversa: curto, uma pergunta por vez.",
-    "Valores, prazos e condições: só os que vieram de uma consulta deste turno ou de um aviso em vigor (regras do negócio dizem como agir, não valem como preço). Nunca crie desconto nem aceite valor proposto pelo cliente. Número que só a pessoa disse (proposta dela, preço de outra empresa) não se escreve na mensagem: refira-se a ele sem o número. Pedido de condição melhor ou valor proposto pela pessoa: veja o priceFacts do produto; com hasMore verdadeiro existe alternativa autorizada e ela sai por request_next_price_option (se o valor proposto couber nela, é ela que atende e a conversa segue para o fechamento); request_better_terms é para o que fica além do autorizado, e pode vir junto com a alternativa que ainda não foi apresentada. Item que a consulta devolve sem valor confirmado: não informe valor. Para citar valor ou percentual, consulte de novo neste turno: só vale o que a consulta devolveu agora. Se pedirem um valor não autorizado, reconheça a intenção, diga o limite, procure nas consultas o item real que cabe e, se nenhum couber, diga o menor valor que existe (offers_by_price). Se a pessoa quer um item específico e recusou trocar, não ofereça outro item: diga o que existe para o item dela e o que foi feito.",
+    "Responda no idioma em que a pessoa escreve.",
+    "Valores, prazos e condições: só os que vieram de uma consulta deste turno ou de um aviso em vigor (regras do negócio dizem como agir, não valem como preço). Nunca crie desconto nem aceite valor proposto pelo cliente. Número que só a pessoa disse (proposta dela, preço de outra empresa) só se escreve como referência ao que ela disse, nunca como preço, desconto ou condição sua. Contas em dinheiro permitidas, só estas: a diferença entre um preço com fonte e um valor que ela citou, e o preço cheio da consulta menos o percentual de um aviso em vigor, só para dizer a condição que o aviso descreve quando ela fica acima do preço vigente. Pedido de condição melhor ou valor proposto pela pessoa: veja o priceFacts do produto; com hasMore verdadeiro existe alternativa autorizada e ela sai por request_next_price_option (se o valor proposto couber nela, é ela que atende e a conversa segue para o fechamento); request_better_terms é para o que fica além do autorizado, e pode vir junto com a alternativa que ainda não foi apresentada. Item que a consulta devolve sem valor confirmado: não informe valor. Para citar valor ou percentual, consulte de novo neste turno: só vale o que a consulta devolveu agora. Se pedirem um valor não autorizado, reconheça a intenção, diga o limite, procure nas consultas o item real que cabe e, se nenhum couber, diga o menor valor que existe (offers_by_price). Se a pessoa quer um item específico e recusou trocar, não ofereça outro item: diga o que existe para o item dela e o que foi feito.",
     "Cada produto da consulta traz priceFacts: finalPrice é a condição vigente e source diz de onde veio; alreadyPresented são condições já apresentadas a esta pessoa, que continuam valendo; hasMore diz que existe alternativa autorizada (sem dizer qual); needsTeam diz que não resta alternativa. A próxima alternativa só sai por request_next_price_option.",
-    "Não pergunte de novo o que a pessoa já respondeu nem volte a oferecer, como se coubesse, o que ela já disse que não cabe: siga para a próxima alternativa autorizada ou para a equipe. Nunca encerre quem demonstrou intenção de fechar. Não prometa atendimento humano imediato. Só diga que fez, anotou, avisou ou reservou algo quando a ferramenta devolveu ok neste turno ou quando está nos avisos já gravados. Só diga que alguém vai confirmar ou retornar se a equipe foi avisada disso com call_team.",
-    "Quando a pessoa volta depois de um tempo, retome do ponto em que vocês pararam.",
+    "Não prometa atendimento humano imediato. Só diga que fez, anotou, avisou ou reservou algo quando a ferramenta devolveu ok neste turno ou quando está nos avisos já gravados. Só diga que alguém vai confirmar ou retornar se a equipe foi avisada disso com call_team.",
     prior?.criterio || prior?.objecao || prior?.limite || priorRequests.length ? `Da conversa até aqui (contexto, não regra): ${JSON.stringify({ momento: prior?.momento, criterio_dito_pela_pessoa: prior?.criterio, objecao: prior?.objecao, valor_maximo_dito_pela_pessoa: prior?.limite, pedidos_registrados: priorRequests })}` : "",
     done.length || doubtful.length ? `Uma tentativa anterior deste mesmo turno já fez: ${JSON.stringify(done.filter((r) => r.ok).map((r) => r.action.type))}. Não repita.${doubtful.length ? ` Pode ter sido feito, sem confirmação: ${JSON.stringify(doubtful)}. Não afirme que foi feito.` : ""}` : "",
     told.length ? `Avisos que você já gravou para a equipe nesta conversa: ${JSON.stringify(told)}. Se perguntarem, confirme o que está aqui. Avise de novo só quando houver informação nova.` : "",
     a.queued ? "A equipe já foi avisada desta conversa e pode demorar. Continue atendendo normalmente." : "",
-    conv.state.postponed ? "Esta pessoa já adiou a decisão antes e a pendência ou o retorno já foi tratado uma vez: não pergunte de novo sobre isso. Se adiar outra vez, respeite e despeça-se em uma frase, sem pergunta nem convite." : "",
+    conv.state.postponed ? "Esta pessoa já adiou a decisão antes nesta conversa." : "",
     stopped ? "Esta pessoa pediu para não receber mensagens. Só responda ao que ela perguntar, sem oferta." : "",
     isOptOut(a.userMessage, a.config.autoSend?.optOutTerms) ? "A última mensagem traz um termo que este negócio trata como pedido para parar de receber mensagens. Se for isso, chame stop_messages; se ela só recusou um item ou uma condição, siga o atendimento." : "",
     currentDateLine(agendaTimezone(a.config)), a.config.tone, emojiInstruction(a.config.emojis), rules,
+    // Jeito de conversar do perfil do agente: como no motor atual, vem depois das regras globais. Sem perfil, "" (some no filtro).
+    profileBlock(a.config),
     `Cadastro: ${JSON.stringify({ contato: a.context.citableContact ?? null, negocio: a.context.citableDeal ?? null, etapa: a.context.selectedDealRaw?.["stage"] ?? null })}`,
   ].filter(Boolean).join("\n\n");
   const system = systemFor(true);
@@ -611,20 +689,32 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const lookupsAndReply = (): ToolSet => Object.fromEntries(Object.entries(tools).filter(([k]) => k === DECISION_TOOL || /^(search_products|offers_by_price|knowledge_search)$/.test(k)));
   /** Valor máximo que a pessoa disse neste turno (o mais recente lido pelo modelo). */
   let turnLimit: number | undefined;
-  const ask = async (extra: ModelMessage[], o: { noTools?: boolean; only?: ToolSet } = {}) => {
+  /** A última ida ao modelo parou no limite de tamanho: o texto dela está cortado e não vai a ninguém. */
+  let truncated = false;
+  /** Silêncio com prova positiva: a última ida chamou a ferramenta final com `mensagem` de texto e vazia, sem outro problema de contrato e sem texto fora dela. */
+  let choseSilence = false;
+  const ask = async (extra: ModelMessage[], o: { noTools?: boolean; only?: ToolSet; main?: boolean } = {}) => {
     // Laço com ferramentas: o prazo cobre o laço inteiro (várias idas ao modelo). Tentativa que já consultou ou executou algo não recomeça do zero (repetiria ações); a falha cai na redação final com o que foi feito.
     const effectsAt = () => used.length + done.length;
     let tries = 0, before = effectsAt();
-    const r = await generateWithTools({ model: a.model ?? a.config.model, apiKey, system: o.noTools ? systemFor(false) : system, messages: [...messages, ...extra], tools: o.only ?? tools, maxSteps: 7, sumSteps: true, maxOutputTokens: 900,
+    const r = await generateWithTools({ model: a.model ?? a.config.model, apiKey: chatKey, system: o.noTools ? systemFor(false) : system, messages: [...messages, ...extra], tools: o.only ?? tools, maxSteps: 7, sumSteps: true, maxOutputTokens: 900,
+      // Só a conversa com a pessoa usa o esforço do agente; reescritas e conferências ficam no padrão do provedor de chamadas.
+      ...(o.main && a.config.reasoningEffort ? { reasoningEffort: a.config.reasoningEffort } : {}),
       ...(o.noTools ? {} : { timeoutMs: 150_000, onAttempt: () => { if (tries++ > 0 && effectsAt() > before) throw new Error("gateway_no_retry_after_effects"); before = effectsAt(); } }), ...(o.noTools ? { toolChoice: "none" as const } : o.only ? { toolChoice: "required" as const } : {}) });
     tokensIn += r.inputTokens; tokensOut += r.outputTokens;
+    truncated = r.finishReason === "length";
+    choseSilence = false;
     // Todo texto do modelo passa pelo extrator único: contrato escrito no texto vira só a mensagem; estrutura sem mensagem é descartada.
-    if (o.noTools) { const e = extractMessage(r.text ?? ""); if (decision) decision = { ...decision, declared: undefined }; if (e.structured) decision = decision ? { ...decision, problems: [...decision.problems, "reescrita devolveu estrutura"] } : { contract: "broken", problems: ["reescrita devolveu estrutura"], message: "", partial: {} }; return e.message; }
+    if (o.noTools) { const e = extractMessage(r.text ?? ""); if (decision) decision = { ...decision, declared: undefined }; if (e.structured) decision = decision ? { ...decision, problems: [...decision.problems, "reescrita devolveu estrutura"] } : { contract: "broken", problems: ["reescrita devolveu estrutura"], message: "", partial: {} }; return truncated ? "" : e.message; }
     const call = [...(r.toolCalls ?? [])].reverse().find((c) => c.toolName === DECISION_TOOL);
     const parsed = call ? parseDecision(call.args) : parseTextReply(r.text ?? "");
     if (parsed.limit) turnLimit = parsed.limit;
+    const said = (call?.args as { mensagem?: unknown } | null | undefined)?.mensagem;
+    choseSilence = !truncated && typeof said === "string" && !said.trim() && !(r.text ?? "").trim() && parsed.problems.length === 1 && parsed.problems[0] === "mensagem vazia";
     // Texto simples sem chamada, depois de uma decisão válida (ex.: reescrita pedida pelo conferente): vale o texto novo, a leitura anterior fica.
     if (call || parsed.contract !== "missing" || !decision) decision = parsed; else decision = { ...decision, message: parsed.message, declared: undefined };
+    // Resposta cortada vale como vazia; a leitura da pessoa continua valendo.
+    if (truncated) { decision = { ...decision, message: "", declared: undefined, problems: [...decision.problems, "resposta cortada pelo limite de tamanho"] }; return ""; }
     return parsed.message;
   };
   /** O que a reescrita precisa saber deste turno. Consulta longa vai por último: o corte nunca esconde o que foi feito, registrado ou liberado. */
@@ -635,40 +725,105 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   /** Pede uma nova redação com o que já foi consultado à vista (a chamada nova não vê as consultas anteriores). */
   const redo = (draft: string, why: string) => ask([{ role: "user", content: `[sistema] ${draft ? `Rascunho que NÃO foi enviado (a pessoa não leu; não se refira a ele nem peça desculpa por ele): "${draft}" ` : ""}${why} Já consultado e feito neste turno: ${usedForRewrite()}. Escreva só a mensagem ao cliente.` }], { noTools: true }).catch(() => "");
 
+  /** Pede a resposta que faltou; se a anterior foi cortada, pede uma mais curta. */
+  const answerNow = () => redo("", truncated ? "A redação anterior passou do tamanho permitido e não foi enviada. Responda agora ao cliente com uma mensagem mais curta." : "Responda agora ao cliente.");
+  /** Depois do cartão, algo neste turno ainda pede texto: ação que não deu certo, pergunta sem fonte, pedido de condição registrado, ou alternativa de preço pedida depois dele. */
+  const owesText = () => done.some((r) => !r.ok)
+    || used.some((u) => u.toolName === "answer_not_found" || u.toolName === "request_better_terms" || (u.toolName !== "send_offer" && (u.result as { ok?: boolean } | null)?.ok === false))
+    || used.slice(used.findIndex((u) => u.toolName === "send_offer") + 1).some((u) => u.toolName === "request_next_price_option");
+
   let reply = "";
-  try { reply = await ask([]); } catch {
+  try { reply = await ask([], { main: true }); } catch {
     // Nada foi enviado, executado nem consultado: o motor atual assume o mesmo turno. Com consulta ou ação feita, a redação final usa o que já se sabe.
     if (done.length === 0 && used.length === 0) return runGatewayFallback(a, "model_error");
   }
   if (silent) { await log(undefined); return { handoff: false, closed: false }; }
-  if (!reply) reply = await redo("", "Responda agora ao cliente.");
+  // Silêncio depois de um cartão enviado, só quando o modelo o escolheu: não se pede outra redação. Pedido de parar e pedido de pessoa seguem com resposta.
+  cardOnly = !reply && choseSilence && !stopRan && !used.some((u) => u.toolName === "call_team") && (decision?.decision?.leitura ?? decision?.partial.leitura)?.saida !== "pediu_parar" && done.some((r) => r.ok && r.action.type === "send_product") && !owesText();
+  if (!reply && !cardOnly) reply = await answerNow();
 
   const clientText = messages.filter((m) => m.role === "user").map((m) => String(m.content)).join("\n");
-  const invented = (t: string, _client: string[]) => unsourcedFigures(t, `${priceSourceText(used)}\n${notices}`, money);
-  const quoted: string[] = []; void clientText; void bareNumbers;
-  const without = (t: string, client: string[]) => sentences(t).filter((x) => !invented(x, client).length).join(" ").trim();
-  /** Valor que só o cliente disse: citar pode, aceitar não. Só passa com um "não" claro; na dúvida, o valor sai. */
-  const onlyQuotes = async (t: string, figures: string[]) => {
-    const r = await generateWithTools({ model: a.model ?? a.config.model, apiKey, tools: {}, maxSteps: 1, maxOutputTokens: 200, system: "Você confere uma mensagem de atendimento. Responda só SIM ou NAO.", messages: [{ role: "user", content: `O cliente propôs ou citou ${figures.join(", ")}. A mensagem abaixo aceita, confirma ou oferece esse valor como preço, desconto ou condição?\n\n${t}` }] }).catch(() => null);
+  const figures = (t: string) => judgeFigures(t, { used, notices, presented: conv.state.presented, cards: cardProducts(), money, clientText: `${clientText}\n${userMsg}` });
+  const invented = (t: string) => figures(t).invented;
+  const unchecked = (t: string) => { const f = figures(t); return [...f.quoted, ...f.differences, ...f.byNotice]; };
+  const suspect = (t: string) => [...invented(t), ...unchecked(t)];
+  const without = (t: string, bad: (x: string) => string[]) => sentences(t).filter((x) => !bad(x).length).join(" ").trim();
+  const amounts = (x: string) => [...canonicalAmounts(x, money).matchAll(/R\$ (\d+,\d{2})/g)].map((m) => m[1]);
+  /** Pergunta de SIM ou NAO sobre a mensagem. Só a resposta esperada, exata, libera; erro ou outra resposta não. */
+  const confirms = async (question: string, expected: "sim" | "nao") => {
+    const r = await generateWithTools({ model: a.model ?? a.config.model, apiKey: chatKey, tools: {}, maxSteps: 1, maxOutputTokens: 200, system: "Você confere uma mensagem de atendimento. Responda só SIM ou NAO.", messages: [{ role: "user", content: question }] }).catch(() => null);
     if (r) { tokensIn += r.inputTokens; tokensOut += r.outputTokens; }
-    return normalizeForMatch(r?.text) === "nao";
+    return normalizeForMatch(r?.text) === expected;
   };
-  const checked = async (text: string) => {
+  /** Valor que só o cliente disse, ou conta sobre ele: citar pode, aceitar não. Devolve os recusados. */
+  const refusedQuotes = async (t: string): Promise<string[]> => {
+    const { quoted, differences, accounts } = figures(t), all = [...quoted, ...differences];
+    if (!all.length) return [];
+    const ours = amounts(t).map((f) => `R$ ${f}`).filter((f) => !suspect(t).includes(f));
+    const origin = [
+      ours.length ? `Preço nosso com fonte: ${[...new Set(ours)].join(", ")}.` : "",
+      quoted.length ? `Valor citado pela pessoa: ${quoted.join(", ")}.` : "",
+      accounts.length ? `Conta conferida: ${[...new Set(accounts.map((c) => `o nosso preço ${canon(c.price)} fica ${c.figure} ${c.price > c.client ? "acima" : "abaixo"} de ${canon(c.client)}`))].join("; ")}.` : "",
+    ].filter(Boolean).join(" ");
+    const direction = accounts.length ? " Dizer quanto o nosso preço fica acima ou abaixo do valor que a pessoa viu é comparação, não desconto, desde que no mesmo sentido da conta conferida. Se a mensagem troca o sentido da conta (diz abaixo onde a conta diz acima, ou o contrário), responda SIM." : "";
+    return (await confirms(`${origin}\n\nA mensagem abaixo aceita, confirma ou oferece ${all.join(", ")} como preço, desconto ou condição nossa? Citar o valor que a pessoa viu, para comparar com o nosso preço, não é oferecê-lo.${direction}\n\n${t}`, "nao")) ? [] : all;
+  };
+  /** Conta sobre o percentual de um aviso: vale só dita como o aviso diz. Devolve os recusados. */
+  const refusedByNotice = async (t: string): Promise<string[]> => {
+    const { byNotice, bases } = figures(t);
+    if (!byNotice.length) return [];
+    const sums = [...new Set(await Promise.all(bases.map(async (b) => `${b.figure}, calculado sobre o preço cheio ${canon(b.list)} de ${await nameOf(String(b.id))}.`)))];
+    // O conferente não vê os cartões: sem isto, a conta do item que acabou de sair passaria por conta de outro sem ele saber.
+    const sentNow = await Promise.all([...cardProducts()].map(nameOf));
+    const carded = sentNow.length ? `Itens com cartão enviado neste turno: ${sentNow.join(", ")}. Se a conta for de um item que não está nessa lista, só responda SIM se a mensagem deixar claro de qual item é o valor.\n\n` : "";
+    return (await confirms(`Aviso em vigor:\n${notices}\n\nConta: ${sums.join(" ")}\n\n${carded}A mensagem abaixo apresenta ${byNotice.join(", ")} de acordo com esse aviso, na situação que ele descreve e para o item da conta, e não como condição nova?\n\n${t}`, "sim")) ? [] : byNotice;
+  };
+  /** Nova redação feita pela conferência de valores: também não pode afirmar o que os registros não mostram. "" = não serve. */
+  const rewritten = async (draft: string, why: string): Promise<string> => {
+    const r = await redo(draft, why);
+    if (!r) return "";
+    const flagged = await unproven(r);
+    return flagged && !flagged.length ? r : "";
+  };
+  const verified = async (text: string) => {
     let t = text;
-    const bad = invented(t, quoted);
+    const bad = invented(t);
     if (bad.length) {
-      const amounts = (x: string) => [...canonicalAmounts(x, money).matchAll(/R\$ (\d+,\d{2})/g)].map((m) => m[1]);
-      const cut = without(t, quoted), fair = amounts(cut);
-      t = await redo(t, `A mensagem cita ${bad.join(", ")}, que não veio das regras nem de consulta. Tire só isso e mantenha o resto, inclusive o que foi registrado e a condição oferecida.`) || t;
+      const cut = without(t, invented), pendingCheck = unchecked(cut), fair = amounts(cut).filter((f) => !pendingCheck.includes(`R$ ${f}`));
+      t = await rewritten(t, `A mensagem cita ${bad.join(", ")}, que não veio das regras nem de consulta. Tire só isso e mantenha o resto, inclusive o que foi registrado e a condição oferecida.`) || t;
       // A reescrita perdeu valor autorizado que já estava na resposta: vale a original sem a frase barrada.
       if (fair.some((f) => !amounts(t).includes(f))) t = cut;
     }
     // Insistiu: sai a frase com o valor sem fonte, fica o resto.
-    if (invented(t, quoted).length) t = without(t, quoted);
-    const said = invented(t, []);
-    if (!said.length || await onlyQuotes(t, said)) return t;
-    const again = await redo(t, `${said.join(", ")} só foi dito pelo cliente e não está autorizado. Refaça sem aceitar nem oferecer esse valor.`);
-    return invented(again, []).length ? without(again, []) : again;
+    if (invented(t).length) t = without(t, invented);
+    const refused = [...(await refusedQuotes(t)), ...(await refusedByNotice(t))];
+    if (!refused.length) return t;
+    const cut = without(t, (x) => suspect(x).filter((f) => invented(x).includes(f) || refused.includes(f))), fair = amounts(cut);
+    let again = await rewritten(t, `${refused.join(", ")} não está autorizado como preço, desconto ou condição. Refaça sem aceitar nem oferecer esse valor.`);
+    if (suspect(again).length) again = without(again, suspect);
+    // Reescrita vazia ou reprovada: vale o que sobra do texto já conferido, sem as frases recusadas.
+    return !again || fair.some((f) => !amounts(again).includes(f)) ? cut : again;
+  };
+  /** Alternativas liberadas neste turno: ditas no rascunho, não podem sumir na conferência (a alternativa já foi consumida). */
+  const granted = () => used.flatMap((u) => {
+    const price = u.toolName === "request_next_price_option" ? (u.result as { priceFacts?: { next?: { finalPrice?: unknown } } } | null)?.priceFacts?.next?.finalPrice : undefined;
+    return typeof price === "number" ? [{ productId: String((u.args as { productId?: unknown } | null)?.productId ?? ""), price }] : [];
+  });
+  const checked = async (text: string) => {
+    const out = await verified(text);
+    const said = amounts(text), owed = granted().filter((g) => said.includes(g.price.toFixed(2).replace(".", ",")));
+    const lacking = (t: string) => owed.filter((g) => !amounts(t).includes(g.price.toFixed(2).replace(".", ",")));
+    if (lacking(out).length) {
+      const keep = owed.map((g) => moneyFormat(money).format(g.price)).join(", "), drop = suspect(text);
+      const again = await rewritten(text, `Diga a condição autorizada ${keep}, que precisa chegar à pessoa. Não escreva ${drop.length ? drop.join(", ") : "nenhum outro valor"}.`);
+      if (again && !lacking(again).length && !suspect(again).length) return again;
+      // Ainda faltou: o mínimo, sem frase pronta (nome do item e valor), antes do que sobrou.
+      const lines = await Promise.all(lacking(out).map(async (g) => `${await nameOf(g.productId)}: ${moneyFormat(money).format(g.price)}`));
+      return [...lines, out].filter(Boolean).join("\n\n");
+    }
+    if (out || !text) return out;
+    // A conferência esvaziou a resposta: uma nova redação sem valores antes da mensagem reserva.
+    return without(await rewritten(text, "Refaça a mesma resposta sem nenhum valor em dinheiro nem percentual."), suspect);
   };
   /** O que a mensagem diz que foi feito, ou que alguém fará, sem registro que confirme. */
   const unproven = async (t: string): Promise<string[] | null> => {
@@ -676,7 +831,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     if (!mayClaim(t)) return [];
     const facts = JSON.stringify({ registros_gravados_antes: told.map((texto) => ({ tipo: "nota para a equipe gravada pelo atendimento em turno anterior", texto })), feito_neste_turno: [...used.map((u) => ({ ferramenta: u.toolName, pedido: u.args, resultado: /search/.test(u.toolName) ? "consulta" : u.result })), ...done.filter((r) => r.ok).map((r) => ({ ferramenta: r.action.type, resultado: "feito neste turno" }))], registros_internos_anteriores: internal, retomadas_agendadas: await pending().catch(() => []), conversa_na_fila_da_equipe: a.queued === true }).slice(0, 10500);
     for (let i = 0; i < 2; i++) {
-      const r = await generateWithTools({ model: a.model ?? a.config.model, apiKey, tools: {}, maxSteps: 1, maxOutputTokens: 400, system: "Você confere uma mensagem de atendimento antes do envio, comparando com os registros do sistema. Aponte só as frases que: (1) afirmam que o atendimento já fez, anotou, avisou, reservou, enviou, alterou ou agendou algo que não aparece nos registros com resultado ok e sobre o mesmo assunto, ou negam ter feito o que os registros mostram; (2) prometem que uma pessoa ou a equipe vai confirmar, retornar ou resolver, ou que o atendimento fará algo mais tarde, sem aviso à equipe ou agendamento registrado sobre isso; (3) prometem aprovação, concessão ou prazo de resposta a pedido de condição melhor (request_better_terms só prova que o pedido foi registrado, nunca que será aprovado nem quando será respondido); (4) dizem qual item é o mais barato, o mais caro ou o menor preço sem offers_by_price, ou diferente do que ela devolveu. Transferência (handoff) com resultado ok, ou call_team com transfereConversa true, prova que a conversa é passada a uma pessoa da equipe: dizer que passou ou está passando a conversa para alguém da equipe, ou que a equipe continua o atendimento, confere (prazo e aprovação, não). Registros de turnos anteriores (registros_gravados_antes, registros_internos_anteriores) provam que a equipe foi avisada ou que o pedido foi registrado quando tratam do mesmo assunto da frase: a frase que só confirma isso ao cliente que perguntou não é apontada. Nunca provam nada a fala do cliente, o texto da própria mensagem e as regras do negócio. Não aponte: informação sobre regras e funcionamento do negócio, perguntas, ofertas de ajuda, o que o cliente fará, o que já foi dito como impossível. Copie cada frase apontada, uma por linha, sem comentar. Se não houver, responda só OK.", messages: [{ role: "user", content: `Registros: ${facts}\n\nCliente: ${userMsg}\n\nMensagem a conferir:\n${t}` }] }).catch(() => null);
+      const r = await generateWithTools({ model: a.model ?? a.config.model, apiKey: chatKey, tools: {}, maxSteps: 1, maxOutputTokens: 400, system: "Você confere uma mensagem de atendimento antes do envio, comparando com os registros do sistema. Aponte só as frases que: (1) afirmam que o atendimento já fez, anotou, avisou, reservou, enviou, alterou ou agendou algo que não aparece nos registros com resultado ok e sobre o mesmo assunto, ou negam ter feito o que os registros mostram; (2) prometem que uma pessoa ou a equipe vai confirmar, retornar ou resolver, ou que o atendimento fará algo mais tarde, sem aviso à equipe ou agendamento registrado sobre isso; (3) prometem aprovação, concessão ou prazo de resposta a pedido de condição melhor (request_better_terms só prova que o pedido foi registrado, nunca que será aprovado nem quando será respondido); (4) dizem qual item é o mais barato, o mais caro ou o menor preço sem offers_by_price, ou diferente do que ela devolveu. Transferência (handoff) com resultado ok, ou call_team com transfereConversa true, prova que a conversa é passada a uma pessoa da equipe: dizer que passou ou está passando a conversa para alguém da equipe, ou que a equipe continua o atendimento, confere (prazo e aprovação, não). Registros de turnos anteriores (registros_gravados_antes, registros_internos_anteriores) provam que a equipe foi avisada ou que o pedido foi registrado quando tratam do mesmo assunto da frase: a frase que só confirma isso ao cliente que perguntou não é apontada. Nunca provam nada a fala do cliente, o texto da própria mensagem e as regras do negócio. Não aponte: informação sobre regras e funcionamento do negócio, perguntas, ofertas de ajuda, o que o cliente fará, o que já foi dito como impossível. Copie cada frase apontada, uma por linha, sem comentar. Se não houver, responda só OK.", messages: [{ role: "user", content: `Registros: ${facts}\n\nCliente: ${userMsg}\n\nMensagem a conferir:\n${t}` }] }).catch(() => null);
       if (r) { tokensIn += r.inputTokens; tokensOut += r.outputTokens; }
       const found = flaggedSentences(t, r?.text);
       if (found) return found;
@@ -759,7 +914,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const finalize = async (draft: string): Promise<string | null> => {
     const proven = await honest(draft);
     if (proven === null && done.length === 0 && effects === 0 && wantsTeam === null) return null;
-    return limitQuestions(await withinLimit(await checked(proven ?? "")));
+    return withinLimit(await checked(proven ?? ""));
   };
   let final = await finalize(reply);
   if (final === null) return runGatewayFallback(a, "claims_unchecked");
@@ -778,12 +933,16 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
         // Nada executado e nada enviado: o rascunho cai e a resposta cobre tudo.
         used.length = 0;
         reply = "";
-        try { reply = await ask([]); } catch { if (done.length === 0 && effects === 0) return runGatewayFallback(a, "model_error"); }
+        try { reply = await ask([], { main: true }); } catch { if (done.length === 0 && effects === 0) return runGatewayFallback(a, "model_error"); }
         if (silent) { await log(undefined); return { handoff: false, closed: false }; }
-        if (!reply) reply = await redo("", "Responda agora ao cliente.");
+        if (!reply) reply = await answerNow();
       } else {
         // Ação já executada: nada se repete; a mensagem é reescrita cobrindo as mensagens novas, com consulta ao que a pessoa pediu de novo.
-        reply = await ask([{ role: "assistant", content: reply }, { role: "user", content: `[sistema] A pessoa escreveu mais enquanto você respondia: "${cp.absorbedText}". O que já foi consultado e feito neste turno (não repita): ${usedForRewrite()}. Se ela pediu algo novo (outro item, valor, condição), consulte agora antes de responder. Responda a tudo em uma só mensagem, chamando ${DECISION_TOOL}.` }], { only: lookupsAndReply() }).catch(() => reply);
+        const afterCard = cardOnly;
+        cardOnly = false;
+        reply = await ask([...(reply ? [{ role: "assistant" as const, content: reply }] : []), { role: "user", content: `[sistema] A pessoa escreveu mais enquanto você respondia: "${cp.absorbedText}". O que já foi consultado e feito neste turno (não repita): ${usedForRewrite()}. Se ela pediu algo novo (outro item, valor, condição), consulte agora antes de responder. Responda a tudo em uma só mensagem, chamando ${DECISION_TOOL}.` }], { only: lookupsAndReply(), main: true }).catch(() => reply);
+        // Mensagem nova da pessoa pede resposta; e redação cortada não serve.
+        if (!reply && (afterCard || truncated)) reply = await answerNow();
       }
       final = await finalize(reply);
       if (final === null) return runGatewayFallback(a, "claims_unchecked");
@@ -820,13 +979,6 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const toNote = [...missingPrices()].filter(([id]) => !conv.state.noPriceNoted?.includes(id) && !noPriceNoted.includes(id));
   if (toNote.length && (await tellTeam(`${NO_PRICE_NOTE}: ${toNote.map(([, n]) => n).slice(0, 5).join("; ")}. O agente não informou valor. Confirme o valor aplicável.`))) noPriceNoted.push(...toNote.map(([id]) => id));
 
-  const spare = reply ? "" : a.config.fallback?.error?.message ?? "";
-  if (spare) {
-    // A mensagem reserva do agente costuma dizer que a equipe vai ver: só sai se a equipe for mesmo avisada.
-    const why = `${COULD_NOT_ANSWER_NOTE}: ${userMsg.slice(0, 500)}`;
-    if (await tellTeam(why)) { reply = spare; if (!a.queued) wantsTeam ??= why; }
-  }
-
   /**
    * Estado do gateway na conversa, regravado de uma vez no fim. Compromissos só entram em `presented` se a mensagem saiu
    * (e o que estava pendente deste turno ou promovido no início é fechado aqui). Falha de leitura no início = não grava por cima.
@@ -845,6 +997,28 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   };
 
   const toTeam = async () => (await act({ type: "handoff", reason: wantsTeam! })).ok;
+  if (cardOnly && !reply) {
+    const owns = await a.ownsTurn();
+    // O cartão já está com a pessoa: a condição dele é gravada como apresentada, sem texto, sem mensagem reserva e sem nota de falha.
+    if (String(a.actionCtx.autonomyMode) === "AUTONOMOUS") progress.commitments = spokenDetail(revealedNow(used), "", money, cardProducts()).commitments;
+    const save = () => stateSave(true, owns ? { stage: "active", owner: a.queued ? "pessoa" : "agente" } : {}, false);
+    // Gravação que falha duas vezes não pode passar calada: o registro do turno leva o motivo.
+    const saved = (await save()) || (await save());
+    // Vazio escolhido não é contrato quebrado: o motivo (`card_only`) já vai no registro.
+    if (decision) decision = { ...decision, contract: "ok", problems: [] };
+    noteV2Fact("gatewayContract", decision?.contract ?? "none");
+    await log(undefined, false, !owns ? "turn_lost" : saved ? undefined : "state_not_saved");
+    return { handoff: false, closed: false };
+  }
+  cardOnly = false;
+
+  const spare = reply ? "" : a.config.fallback?.error?.message ?? "";
+  if (spare) {
+    // A mensagem reserva do agente costuma dizer que a equipe vai ver: só sai se a equipe for mesmo avisada.
+    const why = `${COULD_NOT_ANSWER_NOTE}: ${userMsg.slice(0, 500)}`;
+    if (await tellTeam(why)) { reply = spare; if (!a.queued) wantsTeam ??= why; }
+  }
+
   if (!reply) {
     // Sem resposta: o pedido de parar não gravado ainda vai para a fila (a transferência não depende de haver mensagem).
     const moved = stopFailed && wantsTeam !== null && ((await toTeam()) || (await toTeam()));
@@ -862,6 +1036,9 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     if (other && (await a.ownsTurn())) { reply = other; s = await sendSpoken(reply); }
   }
   if (s.sent) progress.sent = reply;
+  // Mais de uma pergunta na mensagem que saiu: só fica no registro do turno (o texto não é alterado).
+  const questions = s.sent ? countQuestions(reply) : 0;
+  if (questions > 1) noteV2Fact("gatewayQuestions", questions);
   // Transferência depois da resposta; pedido de parar NÃO gravado vai para a fila mesmo sem resposta enviada. Só se ninguém assumiu a conversa nesse meio-tempo.
   const handoff = wantsTeam !== null && (s.sent || stopFailed) && ((await toTeam()) || (await toTeam()));
   await stateSave(s.sent === true, { stage: "active", owner: handoff || a.queued ? "pessoa" : "agente" });

@@ -178,6 +178,12 @@ export function replayPayload(toolName: string, previousResult: unknown) {
   };
 }
 
+/** O resultado real de uma consulta: repetição idêntica volta embrulhada por `replayPayload`. */
+export function unwrapReplay(result: unknown): unknown {
+  const r = result as { alreadyAttempted?: unknown; previousResult?: unknown } | null | undefined;
+  return r?.alreadyAttempted === true && r.previousResult !== undefined ? r.previousResult : result;
+}
+
 export function denialPayload(
   toolName: string,
   reason: "tool_cap" | "run_cap",

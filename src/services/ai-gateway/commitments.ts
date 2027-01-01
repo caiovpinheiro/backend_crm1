@@ -14,7 +14,8 @@ import { rewriteMismatchedDaypartWish } from "@/lib/daypart-wish";
 const DAYPART_REF = new Date("2026-01-01T18:00:00Z"); // 15h em São Paulo: período da tarde
 
 export type Revealed = { productId: string; commitment: Commitment; via: "facts" | "next" | "card" };
-type UsedLike = { toolName: string; args: unknown; result: unknown };
+/** `replay`: resultado de uma consulta repetida no turno, devolvido de novo pelo governador; é o de quando a consulta foi feita, não o de agora. */
+type UsedLike = { toolName: string; args: unknown; result: unknown; replay?: boolean };
 
 const num = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 const asObj = (x: unknown): Record<string, unknown> | null => (x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, unknown>) : null);
@@ -44,7 +45,7 @@ function fromFacts(f: unknown, at: string, option: string | null): Commitment | 
   return o && num(o.finalPrice) ? { option, finalPrice: o.finalPrice, listPrice: num(o.listPrice) ? o.listPrice : o.finalPrice, discountPercent: num(o.discountPercent) ? o.discountPercent : 0, at } : null;
 }
 
-/** Derivado do resultado das ferramentas, na ordem em que o modelo as viu. */
+/** Derivado do resultado das ferramentas, na ordem em que o modelo as viu. Consulta repetida (`replay`) é resultado antigo: não define a condição do cartão (o cartão do turno grava a própria, em price.ts; ali, cartão de condição já apresentada não é gravado de novo, então um turno refeito do zero depois de liberar a alternativa ficaria sem registro: hoje não acontece, porque alternativa liberada leva a reescrita). */
 export function deriveRevealed(used: UsedLike[], at = new Date().toISOString()): Revealed[] {
   const out: Revealed[] = [];
   const latest = new Map<string, Commitment>();
@@ -52,7 +53,7 @@ export function deriveRevealed(used: UsedLike[], at = new Date().toISOString()):
     const r = asObj(u.result);
     if (!r) continue;
     if (u.toolName === "search_products" && Array.isArray(r.products)) {
-      for (const p of r.products) { const po = asObj(p); const c = po ? fromFacts(po.priceFacts, at, null) : null; if (po && typeof po.id === "string" && c) { out.push({ productId: po.id, commitment: c, via: "facts" }); latest.set(po.id, c); } }
+      for (const p of r.products) { const po = asObj(p); const c = po ? fromFacts(po.priceFacts, at, null) : null; if (po && typeof po.id === "string" && c) { out.push({ productId: po.id, commitment: c, via: "facts" }); if (!u.replay) latest.set(po.id, c); } }
     } else if (u.toolName === "request_next_price_option") {
       const pid = String(asObj(u.args)?.productId ?? ""), pf = asObj(r.priceFacts), nx = pf ? asObj(pf.next) : null;
       const c = nx && typeof nx.option === "string" ? fromFacts(nx, at, nx.option) : null;

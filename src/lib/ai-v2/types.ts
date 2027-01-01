@@ -301,12 +301,25 @@ export interface V2ProductPolicy {
   actions?: string[];
   /** Libera a ação de enviar o cartão do produto (imagem + texto cadastrados). */
   sendCard?: boolean;
+  /**
+   * Cartão enviado pelo agente vale como o envio manual do produto: o item fica no negócio (curso: o último cartão
+   * enviado é o único curso do negócio) e o gatilho "Produto enviado" dispara. Ausente ou falso = não mexe no negócio.
+   */
+  linkDealProduct?: boolean;
   /** Opção de preço (canal) do produto que o agente usa. Vazio = preço de tabela. */
   priceChannel?: string;
   /** Só o gateway usa. Opções de preço que o agente pode apresentar depois da oferta inicial (`priceChannel`), na ordem. Ausente = nenhuma. */
   priceAlternatives?: string[];
   /** Só o gateway usa. Desconto máximo (%) que o agente pode apresentar. Nulo ou ausente = sem limite; valor ilegível vira 0 (falha fechada). Só o nível do agente é lido. */
   priceMaxDiscountPercent?: number | null;
+  /**
+   * Só o gateway usa, e só no nível do agente. Como a oferta inicial é escolhida em cada produto:
+   * "named" (padrão) = a opção de `priceChannel` ou, se o produto não a tem, a primeira de `priceStartOptions` que existir nele;
+   * "lowest" = a de menor valor final entre as opções que o agente pode usar (`priceChannel`, `priceStartOptions`, `priceAlternatives`) dentro do limite.
+   */
+  priceStart?: "named" | "lowest";
+  /** Só o gateway usa, e só no nível do agente. Outros nomes de oferta inicial, na ordem, para produtos que não têm a opção de `priceChannel`. */
+  priceStartOptions?: string[];
 }
 
 /**
@@ -1017,6 +1030,11 @@ export interface V2AgentConfig {
   voice?: V2VoiceConfig;
   /** Tamanho preferido das respostas. */
   responseLength?: "short" | "medium" | "long";
+  /**
+   * Esforço de raciocínio da chamada principal do turno no gateway, em modelos
+   * que raciocinam. Ausente = "low". Chamadas auxiliares ficam sempre em "low".
+   */
+  reasoningEffort?: "low" | "medium" | "high";
   /**
    * Privacidade do contato. `greetingFirstNameOnly` (padrão ligado; só `false`
    * explícito desliga): saudações, mensagens com @nome e os dados que o modelo

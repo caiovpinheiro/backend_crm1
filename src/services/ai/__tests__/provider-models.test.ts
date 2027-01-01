@@ -34,6 +34,7 @@ vi.mock("@ai-sdk/anthropic", () => ({ createAnthropic: () => (model: string) => 
 import { generateWithTools } from "../provider";
 import { v2AuxModel, v2ModelProvider } from "@/lib/ai-v2/models";
 import { estimateCost } from "@/lib/ai-agents/pricing";
+import { normalizeV2Config, v2AgentConfigSchema } from "@/lib/ai-v2/config";
 
 const call = (model: string, extra: Record<string, unknown> = {}) =>
   generateWithTools({ model, apiKey: "k", system: "s", messages: [{ role: "user", content: "oi" }], temperature: 0.4, maxOutputTokens: 500, jsonMode: true, ...extra });
@@ -62,6 +63,31 @@ describe("modelos do agente v2", () => {
     expect(seen[0].temperature).toBeUndefined();
     expect(seen[0].providerOptions).toMatchObject({ anthropic: { effort: "low" } });
     expect(seen[1]).toMatchObject({ provider: "anthropic", temperature: 0.4, maxOutputTokens: 500 });
+  });
+
+  it("esforço: ausente envia exatamente as opções de sempre; configurado vale para GPT e Claude que raciocinam", async () => {
+    seen.length = 0;
+    await call("gpt-6-luna");
+    await call("claude-sonnet-5");
+    await call("gpt-6-luna", { reasoningEffort: "medium" });
+    await call("claude-sonnet-5", { reasoningEffort: "high" });
+    await call("gpt-4o-mini", { reasoningEffort: "high" });
+    expect(seen.map((s) => JSON.stringify(s.providerOptions))).toEqual([
+      '{"openai":{"reasoningEffort":"low","forceReasoning":true}}',
+      '{"anthropic":{"effort":"low"}}',
+      '{"openai":{"reasoningEffort":"medium","forceReasoning":true}}',
+      '{"anthropic":{"effort":"high"}}',
+      undefined,
+    ]);
+  });
+
+  it("configuração do agente: esforço é opcional, sem padrão, e valor inválido é rejeitado", () => {
+    const base = { name: "a", tone: "t" };
+    expect(normalizeV2Config(base)).not.toHaveProperty("reasoningEffort");
+    expect(normalizeV2Config({ ...base, reasoningEffort: "medium" }).reasoningEffort).toBe("medium");
+    for (const reasoningEffort of ["xhigh", "none", "", null]) {
+      expect(v2AgentConfigSchema.safeParse({ ...base, reasoningEffort }).success).toBe(false);
+    }
   });
 
   it("tarefas auxiliares ficam na OpenAI e os preços vêm da tabela", () => {

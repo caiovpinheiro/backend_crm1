@@ -213,6 +213,12 @@ export async function sendAgentMessage(args: {
    * de propósito em várias respostas).
    */
   dedupeIgnore?: readonly string[];
+  /**
+   * A trava anti-repetição só barra texto igual, não parecido. Para mensagem
+   * montada de dados (cartão de item do catálogo): dois itens irmãos têm o
+   * texto quase igual e são informações diferentes.
+   */
+  dedupeExact?: boolean;
   interactive?: AgentInteractiveMessage;
 }): Promise<SendAgentMessageResult> {
   const text = rewriteMismatchedDaypartWish(args.text.trim());
@@ -244,11 +250,13 @@ export async function sendAgentMessage(args: {
   // muito parecido nos últimos minutos (fila/conexão ou overlap alto).
   if (!args.bypassDuplicateGuard) {
     try {
-      const { isNearDuplicateBotText, isNearDuplicateBotTextIgnoring } =
+      const { isNearDuplicateBotText, isNearDuplicateBotTextIgnoring, isSameBotText } =
         await import("@/services/ai/human-queue-policy");
       const ignore = args.dedupeIgnore ?? [];
       const sameAs = (existing: string) =>
-        ignore.length > 0
+        args.dedupeExact
+          ? isSameBotText(text, existing)
+          : ignore.length > 0
           ? isNearDuplicateBotTextIgnoring(text, existing, ignore)
           : isNearDuplicateBotText(text, existing);
       const recentBot = await prisma.message.findMany({

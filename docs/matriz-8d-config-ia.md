@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 438 | 386 | 46 | 6 | 0 |
+| Configuração (`normalizeV2Config`) | 445 | 391 | 46 | 8 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -79,6 +79,8 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 | llm | `reason` | so_log | Só registro: trace e diagnóstico; não muda decisão. | **manter** | manter: serve ao diagnóstico do gestor. Não deve ser promovido a sinal de decisão sem validação. | Nenhuma necessária |
 | config | `themes[].productPolicy.priceAlternatives` | parcial | O schema aceita o campo também por assunto, mas o gateway lê só o do nível do agente (strategyFromPolicy(config.productPolicy)): o valor posto no assunto é ignorado. | **manter** | manter: o campo vale no nível do agente. A tela não deve oferecê-lo por assunto até o gateway ler por assunto. | Decisão do dono: ler por assunto ou deixar só no agente (e rejeitar no assunto) |
 | config | `themes[].productPolicy.priceMaxDiscountPercent` | parcial | O schema aceita o campo também por assunto, mas o gateway lê só o do nível do agente (strategyFromPolicy(config.productPolicy)): o valor posto no assunto é ignorado. | **manter** | manter: o campo vale no nível do agente. A tela não deve oferecê-lo por assunto até o gateway ler por assunto. | Decisão do dono: ler por assunto ou deixar só no agente (e rejeitar no assunto) |
+| config | `themes[].productPolicy.priceStart` | parcial | O schema aceita o campo também por assunto, mas o gateway lê só o do nível do agente (strategyFromPolicy(config.productPolicy)): o valor posto no assunto é ignorado. | **manter** | manter: o campo vale no nível do agente. A tela não deve oferecê-lo por assunto até o gateway ler por assunto. | Decisão do dono: ler por assunto ou deixar só no agente (e rejeitar no assunto) |
+| config | `themes[].productPolicy.priceStartOptions` | parcial | O schema aceita o campo também por assunto, mas o gateway lê só o do nível do agente (strategyFromPolicy(config.productPolicy)): o valor posto no assunto é ignorado. | **manter** | manter: o campo vale no nível do agente. A tela não deve oferecê-lo por assunto até o gateway ler por assunto. | Decisão do dono: ler por assunto ou deixar só no agente (e rejeitar no assunto) |
 
 ## Matriz por campo
 
@@ -86,7 +88,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 
 | Escopo | Campo | Situação | 1 | 2 | 5 | Leitores (papéis) |
 |---|---|---|---|---|---|---|
-| config | `name` | vivo | Sim | Sim | Sim | route.ts, route.ts +30 (decisao) |
+| config | `name` | vivo | Sim | Sim | Sim | route.ts, route.ts +31 (decisao) |
 | config | `flow` | vivo | Sim | Sim | Sim | engine.ts (decisao) |
 | config | `channelIds` | vivo | Sim | Sim | Sim | automation-workflow.ts, store.ts (decisao) |
 | config | `model` | vivo | Sim | Sim | Sim | route.ts, route.ts +17 (decisao/log/prompt) |
@@ -143,6 +145,9 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `themes[].productPolicy.priceChannel` | vivo | Sim | Sim | Sim | turn.ts, actions.ts +2 (decisao/prompt) |
 | config | `themes[].productPolicy.priceAlternatives` | parcial | Sim | Parcial | Parcial | price.ts (decisao) |
 | config | `themes[].productPolicy.priceMaxDiscountPercent` | parcial | Sim | Parcial | Parcial | price.ts (decisao) |
+| config | `themes[].productPolicy.linkDealProduct` | vivo | Sim | Sim | Sim | actions.ts (decisao) |
+| config | `themes[].productPolicy.priceStart` | parcial | Sim | Parcial | Parcial | price.ts (decisao) |
+| config | `themes[].productPolicy.priceStartOptions` | parcial | Sim | Parcial | Parcial | price.ts (decisao) |
 | config | `themes[].handoffDestination` | vivo | Sim | Sim | Sim | engine.ts, handoff-options.ts +3 (decisao/log) |
 | config | `themes[].directHandoff` | vivo | Sim | Sim | Sim | engine.ts, test-turn.ts +1 (decisao) |
 | config | `themes[].idle.followUps[].after` | vivo | Sim | Sim | Sim | inactivity.ts (decisao) |
@@ -280,6 +285,9 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `productPolicy.priceChannel` | vivo | Sim | Sim | Sim | turn.ts, actions.ts +2 (decisao/prompt) |
 | config | `productPolicy.priceAlternatives` | vivo | Sim | Sim | Sim | price.ts (decisao) |
 | config | `productPolicy.priceMaxDiscountPercent` | vivo | Sim | Sim | Sim | price.ts (decisao) |
+| config | `productPolicy.linkDealProduct` | vivo | Sim | Sim | Sim | actions.ts (decisao) |
+| config | `productPolicy.priceStart` | vivo | Sim | Parcial | Sim | price.ts (decisao) |
+| config | `productPolicy.priceStartOptions` | vivo | Sim | Parcial | Sim | price.ts (decisao) |
 | config | `sentiment.enabled` | vivo | Sim | Sim | Sim | engine.ts, sentiment.ts (decisao) |
 | config | `sentiment.threshold` | vivo | Sim | Sim | Sim | sentiment.ts (decisao) |
 | config | `sentiment.action` | parcial | Sim | Parcial | Parcial | engine.ts, test-turn.ts (decisao) |
@@ -346,6 +354,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `voice.maxPerConversation` | vivo | Sim | Parcial | Sim | voice.ts (decisao) |
 | config | `voice.dailyCharCap` | vivo | Sim | Sim | Sim | engine.ts, voice.ts (decisao) |
 | config | `responseLength` | vivo | Sim | Sim | Sim | diagnose.ts, llm.ts +1 (decisao/log/prompt) |
+| config | `reasoningEffort` | vivo | Sim | Sim | Sim | turn.ts (decisao) |
 | config | `privacy.greetingFirstNameOnly` | vivo | Sim | Sim | Sim | contact-privacy.ts (decisao) |
 | config | `privacy.contactPlaceholderNames` | vivo | Sim | Sim | Sim | agenda-worker.ts, context.ts +1 (decisao) |
 | config | `emojis` | parcial | Sim | Parcial | Parcial | turn.ts, llm.ts (decisao/prompt) |

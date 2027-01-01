@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { auth } from "@/lib/auth";
+import { requirePermissionForUser, requireStageScope } from "@/lib/authz/resource-policy";
 import { getOrgSettingBool } from "@/lib/org-settings";
 import { fireTrigger, notifyDealStageChanged } from "@/services/automation-triggers";
 import { createDealEvent, getDealById, markDealLost, markDealWon, reopenDeal } from "@/services/deals";
@@ -16,6 +17,19 @@ export async function PUT(request: Request, context: RouteContext) {
     if (!session?.user) {
       return NextResponse.json({ message: "Não autorizado." }, { status: 401 });
     }
+
+    // Mesmas permissões que o PUT /api/deals/:id cobra para trocar `status`:
+    // ver o negócio e editá-lo. Vale para ganho, perda e reabrir.
+    const user = session.user as {
+      id: string;
+      organizationId: string | null;
+      role?: string | null;
+      isSuperAdmin?: boolean;
+    };
+    const viewDenied = await requirePermissionForUser(user, "deal:view");
+    if (viewDenied) return viewDenied;
+    const editDenied = await requirePermissionForUser(user, "deal:edit");
+    if (editDenied) return editDenied;
 
     const { id } = await context.params;
     if (!id) {
@@ -45,11 +59,14 @@ export async function PUT(request: Request, context: RouteContext) {
     if (!existing) {
       return NextResponse.json({ message: "Negócio não encontrado." }, { status: 404 });
     }
+    // Etapa/funil que o papel não vê: 403, igual ao PUT /api/deals/:id.
+    const stageDenied = await requireStageScope(user, "view", existing.stage.id);
+    if (stageDenied) return stageDenied;
 
     const dealId = existing.id;
 
     try {
-      const uid = (session.user as { id: string }).id;
+      const uid = user.id;
       const fromStatus = existing.status;
 
       // Ganho/Perdido/Reabrir podem MOVER a etapa (estágio terminal

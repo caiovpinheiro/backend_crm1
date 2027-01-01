@@ -229,7 +229,7 @@ vi.mock("@/lib/request-context", () => ({ getOrgIdOrThrow: () => "org-1", getOrg
 vi.mock("@/services/ai/retrieval", () => ({ retrieveAgentKnowledge: vi.fn() }));
 vi.mock("@/services/ai/message-models-retrieval", () => ({ retrieveRelevantMessageModels: vi.fn() }));
 vi.mock("@/lib/money", async (orig) => ({ ...(await orig<object>()), orgMoney: async () => ({ currency: "BRL", locale: "pt-BR" }), moneyFormat: () => ({ format: (n: number) => `R$ ${n.toFixed(2).replace(".", ",")}` }) }));
-vi.mock("@/services/ai/agent-key", () => ({ getAgentApiKey: async () => "k" }));
+vi.mock("@/services/ai/agent-key", () => ({ getAgentApiKey: async () => "k", getAgentChatKey: async (_id: string, _model: string, openaiKey?: string) => openaiKey ?? "k" }));
 vi.mock("@/services/ai-v2/action-policy", () => ({ allowedFlowIdsFor: () => [], schedulingGuideOptions: () => null, writableFieldsForGuide: () => [] }));
 vi.mock("@/services/ai-v2/agent-task", () => ({ createAgentTask: async (x: any) => { if (W.dead) throw new Error("processo morto"); W.tasks.push(x.content); return {}; } }));
 vi.mock("@/services/outbound-messaging", () => ({ createInternalNoteOnConversation: async (x: any) => { if (W.dead) throw new Error("processo morto"); W.notes.push(x.content); W.history.push({ id: `n${++W.seq}`, direction: "out", content: x.content, createdAt: new Date(++W.clock), isPrivate: true }); return { ok: true }; } }));

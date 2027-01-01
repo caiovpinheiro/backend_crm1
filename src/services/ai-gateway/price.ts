@@ -5,7 +5,7 @@
  *   1. approved     item do negócio aberto com desconto aprovado (inerte hoje: ver `classifyDealItem`)
  *   2. adjusted     item cujo par preço/desconto não é o padrão e não bate com nenhuma cota do produto (ajuste individual)
  *   3. team_option  item cujo par bate com uma cota do produto (cota escolhida pela equipe para este cliente)
- *   4. strategy     oferta inicial configurada no agente (`productPolicy.priceChannel`)
+ *   4. strategy     oferta inicial configurada no agente (`productPolicy.priceChannel`, `priceStartOptions`, `priceStart`: ver `initialOption`)
  *   5. single       produto com uma cota só
  *   6. table        produto sem cotas: preço de tabela
  *   7. sem valor    várias cotas e nenhuma oferta inicial / conflito / falha de leitura: não informa valor
@@ -29,8 +29,12 @@ export type GatewayPrice = {
   /** Compromisso divergente do cadastro/da condição do negócio: a equipe precisa saber. */
   notifyTeam?: boolean;
 };
-/** Estratégia de preço do agente (config.productPolicy). Tudo opcional: ausente = só a oferta inicial, sem limite. */
-export type PriceStrategy = { alternatives?: string[]; maxDiscountPercent?: number | null };
+/**
+ * Estratégia de preço do agente (config.productPolicy). Tudo opcional: ausente = só a oferta inicial, sem limite.
+ * `start`: como a oferta inicial é escolhida em cada produto ("named", padrão = pelo nome; "lowest" = a de menor valor entre as que o agente pode usar).
+ * `startOptions`: outros nomes de oferta inicial, na ordem, para produtos que não têm a opção de `priceChannel`.
+ */
+export type PriceStrategy = { alternatives?: string[]; maxDiscountPercent?: number | null; start?: "named" | "lowest"; startOptions?: string[] };
 type Scope = {
   individual: Map<string, GatewayPrice | "conflict">;
   /** Sem valor confirmado e registrados para a equipe (item pedido ou enviado). */
@@ -126,7 +130,7 @@ export type NegotiationState = { presented?: Record<string /* productId */, Arra
 export type RevealedPrice = { productId: string; commitment: Commitment; via: "facts" | "next" | "card" };
 
 /** Estratégia a partir da política de produto do agente (campos opcionais; ausente = só a oferta inicial, sem limite). */
-export const strategyFromPolicy = (productPolicy: { priceAlternatives?: string[]; priceMaxDiscountPercent?: number | null } | undefined | null): PriceStrategy => ({ alternatives: productPolicy?.priceAlternatives, maxDiscountPercent: productPolicy?.priceMaxDiscountPercent });
+export const strategyFromPolicy = (productPolicy: { priceAlternatives?: string[]; priceMaxDiscountPercent?: number | null; priceStart?: "named" | "lowest"; priceStartOptions?: string[] } | undefined | null): PriceStrategy => ({ alternatives: productPolicy?.priceAlternatives, maxDiscountPercent: productPolicy?.priceMaxDiscountPercent, ...(productPolicy?.priceStart === "lowest" ? { start: "lowest" as const } : {}), ...(productPolicy?.priceStartOptions?.length ? { startOptions: productPolicy.priceStartOptions } : {}) });
 /** Objetivo do agente (texto livre da configuração) ou undefined. O turno do gateway o põe nas instruções. */
 export const objectiveOf = (config: { objective?: string } | undefined | null): string | undefined => config?.objective?.trim() || undefined;
 
@@ -146,7 +150,7 @@ function reveal(productId: string, commitment: Commitment, via: RevealedPrice["v
 /** Revela a condição vigente (valor mostrado ao modelo ou ao cliente). Compromisso já existente não é revelado de novo. */
 export function revealCurrent(productId: string, p: GatewayPrice, channel: string | null | undefined, via: "facts" | "card"): void {
   if (p.source === "presented") return;
-  const option = p.source === "strategy" ? (channel ?? "").trim() || null : null;
+  const option = p.source === "strategy" ? (p.option ?? channel ?? "").trim() || null : null;
   reveal(productId, asCommitment(option, { finalPrice: policyFinalPrice(p.unitPrice, p.discount), listPrice: p.unitPrice, discountPercent: p.discount }), via);
 }
 /** Produtos que ficaram sem valor confirmado e viram nota para a equipe neste turno (id -> nome): só item pedido ou enviado. */
@@ -169,13 +173,40 @@ export const effectiveDiscountLimit = (...limits: unknown[]): number | null => {
 };
 const overLimit = (discount: number, limit: number | null) => limit !== null && discount > limit + 1e-9;
 
-/** Oferta inicial/única/tabela do produto, já filtrada pelo limite. */
+const names = (xs: unknown): string[] => (Array.isArray(xs) ? xs.filter((x): x is string => typeof x === "string" && !!x.trim()) : []);
+/**
+ * Nome da oferta inicial DESTE produto, pela estratégia do agente (vale para qualquer produto: só olha as opções cadastradas nele).
+ * - "named" (padrão): o primeiro nome configurado que existe no produto (`channel`, depois `startOptions`, na ordem).
+ * - "lowest": entre os nomes que o agente pode usar (iniciais + alternativas) e que existem no produto dentro do limite, o de MENOR valor final;
+ *   empate fica com o primeiro da ordem configurada. Opção fora dessas listas nunca entra, por mais barata que seja.
+ * Nenhum nome configurado existe no produto: devolve `channel` como veio (o comportamento de sempre: uma opção só, tabela ou sem valor).
+ */
+function initialOption(strategy: PriceStrategy, base: number, options: unknown, channel: string | null | undefined, limit: number | null): string | null | undefined {
+  const starts = [...names([channel]), ...names(strategy.startOptions)];
+  const fact = (name: string) => { const p = pickStrictPrice(base, options, name); return p && p.source === "channel" ? { name, final: policyFinalPrice(p.unitPrice, p.discount), discount: p.discount } : null; };
+  if (strategy.start === "lowest") {
+    const seen = new Set<string>();
+    let best: { name: string; final: number } | null = null;
+    for (const n of [...starts, ...names(strategy.alternatives)]) {
+      if (seen.has(key(n))) continue;
+      seen.add(key(n));
+      const f = fact(n);
+      if (!f || !(f.final > 0) || overLimit(f.discount, limit)) continue;
+      if (!best || f.final < best.final - 1e-9) best = f;
+    }
+    return best ? best.name : channel;
+  }
+  return starts.find((n) => fact(n) !== null) ?? channel;
+}
+
+/** Oferta inicial/única/tabela do produto, já filtrada pelo limite. `channel` = nome já resolvido por `initialOption`. */
 function strategyPrice(base: number, options: unknown, channel: string | null | undefined, limit: number | null): GatewayPrice | null {
   const r = pickStrictPrice(base, options, channel);
   if (!r) return null;
-  const source: PriceSource = r.source === "table" ? "table" : (channel ?? "").trim() ? "strategy" : "single";
+  const named = r.source !== "table" && !!(channel ?? "").trim();
+  const source: PriceSource = r.source === "table" ? "table" : named ? "strategy" : "single";
   if (overLimit(r.discount, limit)) return null;
-  return { unitPrice: r.unitPrice, discount: r.discount, ...(r.installments ? { installments: r.installments } : {}), source };
+  return { unitPrice: r.unitPrice, discount: r.discount, ...(r.installments ? { installments: r.installments } : {}), source, ...(named ? { option: (channel as string).trim() } : {}) };
 }
 
 export type PriceOptionFact = { finalPrice: number; listPrice: number; discountPercent: number; installments?: number };
@@ -189,11 +220,12 @@ type Args = { productId: string; name: string; base: number; options: unknown; c
  * Compromisso vale pelo valor GRAVADO: opção renomeada/removida/com desconto reduzido não altera o que foi dito (e marca `notifyTeam`);
  * se o cadastro (ainda autorizado) passou a dar valor MELHOR, vale o melhor. Condição do negócio pior que um compromisso: vale o compromisso + `notifyTeam`.
  */
-function evaluate(s: Scope, a: Args, record: boolean): { price: GatewayPrice | null; commitments: Resolved[]; notify: boolean; limit: number | null } {
+function evaluate(s: Scope, a: Args, record: boolean): { price: GatewayPrice | null; commitments: Resolved[]; notify: boolean; limit: number | null; initial: string | null | undefined } {
   const limit = effectiveDiscountLimit(s.strategy.maxDiscountPercent, a.productMaxDiscountPercent);
   const opt = (name: string): PriceOptionFact | null => { const p = pickStrictPrice(a.base, a.options, name); return p && p.source === "channel" ? { finalPrice: policyFinalPrice(p.unitPrice, p.discount), listPrice: p.unitPrice, discountPercent: p.discount, ...(p.installments ? { installments: p.installments } : {}) } : null; };
-  const authorized = new Set((s.strategy.alternatives ?? []).filter((x) => typeof x === "string").map(key));
-  const initialKey = key(a.channel ?? "");
+  const authorized = new Set([...names(s.strategy.alternatives), ...names(s.strategy.startOptions)].map(key));
+  const initial = initialOption(s.strategy, a.base, a.options, a.channel, limit);
+  const initialKey = key(initial ?? "");
   let notify = false;
   const commitments: Resolved[] = [];
   for (const raw of s.presented.get(a.productId) ?? []) {
@@ -220,11 +252,11 @@ function evaluate(s: Scope, a: Args, record: boolean): { price: GatewayPrice | n
     if (policyFinalPrice(price.unitPrice, price.discount) !== best.finalPrice) { price.unitPrice = best.finalPrice; price.discount = 0; }
     if (conflicted) notify = true;
   } else if (team) price = team;
-  else if (!conflicted) price = strategyPrice(a.base, a.options, a.channel, limit);
+  else if (!conflicted) price = strategyPrice(a.base, a.options, initial, limit);
   if (price && !(policyFinalPrice(price.unitPrice, price.discount) > 0)) price = null;
   if (!price) (record ? s.missing : s.unconfirmed).set(a.productId, a.name);
   else if (notify) price = { ...price, notifyTeam: true };
-  return { price, commitments, notify, limit };
+  return { price, commitments, notify, limit, initial };
 }
 
 /**
@@ -263,12 +295,12 @@ export type PriceFacts = PriceOptionFact & {
 export function gatewayPriceFacts(args: Args & { next?: boolean; reveal?: boolean }): PriceFacts | null | undefined {
   const s = als.getStore();
   if (!s) return undefined;
-  const { price, commitments, limit } = evaluate(s, args, args.record ?? true);
+  const { price, commitments, limit, initial } = evaluate(s, args, args.record ?? true);
   if (!price) return null;
   if (args.reveal !== false) revealCurrent(args.productId, price, args.channel, "facts");
   const finalPrice = policyFinalPrice(price.unitPrice, price.discount);
   const opt = (name: string): PriceOptionFact | null => { const p = pickStrictPrice(args.base, args.options, name); return p && p.source === "channel" ? { finalPrice: policyFinalPrice(p.unitPrice, p.discount), listPrice: p.unitPrice, discountPercent: p.discount, ...(p.installments ? { installments: p.installments } : {}) } : null; };
-  const seen = new Set<string>([key(args.channel ?? ""), ...commitments.map((c) => key(c.option ?? ""))]);
+  const seen = new Set<string>([key(initial ?? ""), ...commitments.map((c) => key(c.option ?? ""))]);
   const candidates: Array<PriceOptionFact & { option: string }> = [];
   for (const alt of s.strategy.alternatives ?? []) {
     if (typeof alt !== "string" || !alt.trim() || seen.has(key(alt))) continue;

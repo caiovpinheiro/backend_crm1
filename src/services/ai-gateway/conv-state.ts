@@ -10,7 +10,7 @@
  *   termsRequested       produtos cujo pedido de condição à equipe já foi registrado (um por conversa e produto)
  *   noPriceNoted         produtos cuja nota "sem valor confirmado" já foi dada à equipe (uma vez por conversa e item)
  *   teamNotified         produtos cujo aviso de condição fora da autorização já foi dado (uma vez por conversa e item)
- *   postponed            a pessoa já adiou a decisão (vou pensar/depois chamo): o retorno ou a pendência foi tratado uma vez e não se pergunta de novo
+ *   postponed            a pessoa já adiou a decisão (vou pensar/depois chamo): o turno seguinte recebe esse fato; como agir é do negócio
  *   inconsistencyNoted   o aviso de incoerência apontada pelo cliente já foi dado (uma vez por conversa)
  *   exit                 marca de despedida: bloqueia retomada automática nova até o cliente escrever de novo
  *   read                 última leitura útil para a continuidade (critério, objeção, momento)

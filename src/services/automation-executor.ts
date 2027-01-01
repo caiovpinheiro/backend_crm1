@@ -5304,12 +5304,13 @@ export async function executeStep(
               organizationId: (await resolveRuntimeOrgId(rt)) ?? "",
               metaFlowId: flow.metaFlowId,
               target: flowMetaClient,
+              draft: flow.mode === "draft",
             },
             (flowId) =>
               flowMetaClient.sendInteractiveFlow(
                 to,
                 body,
-                { flowId, flowCta, flowToken, flowAction: "navigate" },
+                { flowId, flowCta, flowToken, flowAction: "navigate", mode: flow.mode },
                 header,
                 footer,
                 recipient,
