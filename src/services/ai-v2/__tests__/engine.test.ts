@@ -3570,9 +3570,12 @@ describe("processV2Turn — correções do motor", () => {
       mocks.messageFindMany.mockImplementation(async (q: any) => desc(match(q.where)).slice(0, q.take ?? 99));
       mocks.messageFindFirst.mockImplementation((async (q: any) => desc(match(q.where))[0] ?? null) as never);
     };
-    const go = (over: Record<string, unknown> = {}) => run("Ver arquivo", { messageType: "interactive", messageIds: ["c2"], turnId: "t-1", ...over });
+    const go = (over: Record<string, unknown> = {}, text = "Ver arquivo") => run(text, { messageType: "interactive", messageIds: ["c2"], turnId: "t-1", ...over });
+    const option = (on: boolean, over: Record<string, unknown> = {}) =>
+      mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: baseConfig({ ...(on ? { productPolicy: { enabled: true, replyAfterCardButton: true } } : {}), ...over } as unknown as Partial<V2AgentConfig>), active: true });
+    const text = (id: string, direction: "in" | "out", s: number, content: string) => ({ id, direction, messageType: "text", authorType: direction === "in" ? "human" : "bot", aiAgentUserId: direction === "in" ? null : "ai-1", content, createdAt: at(s) });
     beforeEach(() => {
-      mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: baseConfig(), active: true });
+      option(true);
       mocks.getState.mockResolvedValue(makeState("active"));
       mocks.callLLM.mockResolvedValue(llmOut({ reply: "Quer seguir?" }));
     });
@@ -3604,6 +3607,68 @@ describe("processV2Turn — correções do motor", () => {
       store([click("c1", 1), doc("d1", 3), click("c2", 10), doc("d2", 12)]);
       await go();
       expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    });
+    it("outra mensagem do cliente antes de o documento sair: só o documento não conta como resposta a ela; fala do agente, sim", async () => {
+      const rows = [click("c2", 10), text("m3", "in", 11, "quanto custa?"), doc("d2", 12)];
+      store(rows);
+      await go();
+      // O modelo roda; o envio ainda é decidido pela conferência de mensagem nova (o turno dela cobre).
+      expect(mocks.callLLM).toHaveBeenCalledTimes(1);
+      mocks.callLLM.mockClear();
+      store([...rows, text("r", "out", 13, "Custa dez.")]);
+      await go();
+      expect(mocks.callLLM).not.toHaveBeenCalled();
+    });
+    it("recebida de outro agente: o atalho com resposta fixa só cala se alguém falou além do documento", async () => {
+      const rules = [{ id: "r1", name: "Atalho", order: 0, conditions: [{ type: "keywords", values: ["ver arquivo"] }], actions: [{ type: "send_message", message: "Resposta fixa." }] }];
+      mocks.getState.mockResolvedValue({ ...makeState("active"), agentId: "agent-0" });
+      mocks.executeActions.mockImplementation(async (acts: unknown[]) => ({ results: acts.map((action) => ({ action, ok: true })) }));
+      const fixed = () => mocks.executeActions.mock.calls.flatMap((c) => c[0] as Array<{ type: string }>).filter((x) => x.type === "send_message").length;
+      option(true, { rules });
+      store([click("c2", 10), doc("d2", 12)]);
+      await go();
+      expect(fixed()).toBe(1);
+      mocks.executeActions.mockClear();
+      store([click("c2", 10), doc("d2", 12), text("r", "out", 13, "Já respondi.")]);
+      await go();
+      expect(fixed()).toBe(0);
+      // Opção desligada: o documento conta como sempre contou.
+      option(false, { rules });
+      store([click("c2", 10), doc("d2", 12)]);
+      await go();
+      expect(fixed()).toBe(0);
+    });
+
+    describe("opção desligada: tudo como antes", () => {
+      beforeEach(() => { option(false); });
+      const silent = () => { expect(mocks.callLLM).not.toHaveBeenCalled(); expect(mocks.sendText).not.toHaveBeenCalled(); };
+
+      it("(A) botão comum e, antes do turno, clique no cartão com documento: a conversa andou, não responde", async () => {
+        store([{ ...click("c2", 10), content: "Sim" }, click("pm", 11), doc("d", 12)]);
+        await go({}, "Sim");
+        silent();
+      });
+      it("(B) clique no cartão, \"Sim\", documento, \"Sim\" de novo: clique repetido, não responde", async () => {
+        store([click("pm", 1), { ...click("c1", 5), content: "Sim" }, doc("d", 7), { ...click("c2", 10), content: "Sim" }]);
+        await go({}, "Sim");
+        silent();
+      });
+      it("nova tentativa com documento depois do clique: não repete", async () => {
+        store([click("c2", 10), doc("d2", 12)]);
+        await go({ attempt: 1 });
+        silent();
+      });
+      it("histórico, contexto e campos lidos do banco são os de sempre", async () => {
+        store([text("p", "out", 5, "Quer ver?"), { ...click("c2", 10), content: "Sim" }, doc("d", 12)]);
+        await go({}, "Sim");
+        const llm = mocks.callLLM.mock.calls[0][0];
+        expect(llm.previousMessages.map((m: { content: string }) => m.content)).toEqual(["Quer ver?", "Sim", "arquivo.pdf"]);
+        expect(llm.themeInstructions ?? "").not.toContain("arquivo.pdf");
+        const selects = mocks.messageFindMany.mock.calls.map((c) => c[0] as { take?: number; select: Record<string, boolean> });
+        expect(selects.find((q) => q.take === 3)?.select).toEqual({ direction: true, content: true, messageType: true });
+        expect(selects.find((q) => q.take === 10)?.select).toEqual({ id: true, direction: true, content: true, authorType: true, messageType: true, organizationId: true, templateConfigId: true, senderName: true });
+        expect(selects.some((q) => q.take === 30)).toBe(false);
+      });
     });
   });
 

@@ -12,7 +12,7 @@ import { generateWithTools } from "@/services/ai/provider";
 import { allowedFlowIdsFor, schedulingGuideOptions, writableFieldsForGuide } from "@/services/ai-v2/action-policy";
 import { executeV2Actions, sendV2TextMessage, v2HumanBehavior, type V2ActionContext, type V2ActionResult } from "@/services/ai-v2/actions";
 import { agendaTimezone, isOptOut, normalizeForMatch } from "@/services/ai-v2/agenda";
-import { CARD_BUTTON_ROW_SELECT, cardButtonDocuments, cardButtonDocumentsNote, loadCardButtonDocuments } from "@/services/ai-v2/card-button-reply";
+import { CARD_BUTTON_ROW_SELECT, cardButtonDocuments, cardButtonDocumentsNote, loadCardButtonDocuments, repliesAfterCardButton } from "@/services/ai-v2/card-button-reply";
 import { checkV2CostCap } from "@/services/ai-v2/cost-guard";
 import { unsupportedFigures } from "@/services/ai-v2/ground-reply";
 import { profilePromptSection } from "@/services/ai-v2/conversation-profile";
@@ -652,9 +652,10 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   // Ferramenta final do contrato: sem `execute`, o laço do modelo termina nela.
   tools[DECISION_TOOL] = decisionTool();
 
-  const rows = await prisma.message.findMany({ where: { conversationId: a.conversationId, isPrivate: false, messageType: { not: "note" } }, orderBy: { createdAt: "desc" }, take: 30, select: CARD_BUTTON_ROW_SELECT });
+  const cardReply = repliesAfterCardButton(a.config);
+  const rows = await prisma.message.findMany({ where: { conversationId: a.conversationId, isPrivate: false, messageType: { not: "note" } }, orderBy: { createdAt: "desc" }, take: 30, select: { direction: true, content: true, createdAt: true, ...(cardReply ? CARD_BUTTON_ROW_SELECT : {}) } });
   // Clique no botão do cartão: o documento já saiu depois dele. O clique vai só como mensagem atual e o envio, como fato (`systemFor`).
-  let cardDocs: Array<{ id?: string; content?: string | null }> = cardButtonDocuments(rows, turnMessageIds);
+  let cardDocs: Array<{ id?: string; content?: string | null }> = cardReply ? cardButtonDocuments(rows, turnMessageIds) : [];
   const skip = new Set(cardDocs.length ? [...cardDocs.map((d) => d.id), ...turnMessageIds] : []);
   const messages: ModelMessage[] = rows.reverse().filter((m) => !skip.has(m.id)).map((m) => ({ role: m.direction === "out" ? "assistant" as const : "user" as const, content: m.content || "[mídia]" }));
   if (!cardDocs.length) while (messages.at(-1)?.role === "user") messages.pop();
@@ -933,7 +934,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
       userMsg = cp.mergedUserMessage;
       turnMessageIds.push(...cp.absorbedMessageIds);
       // O clique no botão do cartão pode ter chegado junto: o documento que ele enviou também é fato deste turno.
-      const absorbedDocs = await loadCardButtonDocuments(a.conversationId, cp.absorbedMessageIds);
+      const absorbedDocs = cardReply ? await loadCardButtonDocuments(a.conversationId, cp.absorbedMessageIds) : [];
       if (absorbedDocs.length) { cardDocs = [...cardDocs, ...absorbedDocs.filter((d) => !cardDocs.some((c) => c.id === d.id))]; system = systemFor(true); }
       messages[messages.length - 1] = { role: "user", content: userMsg };
       rewrites += 1;

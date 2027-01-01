@@ -569,7 +569,7 @@
    "escopo": "config",
    "tipo": "parcial",
    "motivo": "O schema aceita o campo também por assunto, mas só o do nível do agente é lido: o valor posto no assunto é ignorado.",
-   "evidencia": "src/services/ai-v2/card-button-reply.ts: agentRepliesAfterProductButton lê normalizeV2Config(...).productPolicy; não há leitura por assunto.",
+   "evidencia": "src/services/ai-v2/card-button-reply.ts: repliesAfterCardButton lê config.productPolicy; não há leitura por assunto.",
    "acao": "manter",
    "justificativa": "manter: o campo vale no nível do agente. A tela não deve oferecê-lo por assunto.",
    "entregaFutura": "Decisão do dono: ler por assunto ou deixar só no agente"

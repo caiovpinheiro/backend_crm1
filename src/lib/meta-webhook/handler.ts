@@ -3992,10 +3992,12 @@ export async function processMetaWebhookPayload(
                 }).catch((err) => log.warn("Falha ao distribuir após clique em botão de produto:", err));
               }
               // O envio do documento já terminou (await acima): o agente fala depois dele.
+              // Com automação do contato em espera, não: ela seguiria armada por trás
+              // da conversa (o clique não passa pelo salesbot). Na dúvida, não abre turno.
               if (
-                click?.handled &&
-                click.actionsRun.includes("grade") &&
-                (await agentRepliesAfterProductButton(conversation.id))
+                click?.documentSent &&
+                (await agentRepliesAfterProductButton(conversation.id)) &&
+                !(await contactHasPausedAutomation(contact.id).catch(() => true))
               ) {
                 log.info(
                   { event: "product_button_ai_turn", conversationId: conversation.id, messageId: msgCreated.id },

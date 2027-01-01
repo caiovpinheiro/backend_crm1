@@ -5,6 +5,14 @@
 import { normalizeV2Config } from "@/lib/ai-v2/config";
 import { prisma } from "@/lib/prisma";
 
+/**
+ * O agente que roda o turno liga a opção? Porta de tudo o que muda no turno por causa do
+ * documento do botão: desligada, consultas, decisões e histórico são os de sempre.
+ */
+export function repliesAfterCardButton(config: { productPolicy?: { replyAfterCardButton?: boolean } | null }): boolean {
+  return config.productPolicy?.replyAfterCardButton === true;
+}
+
 /** Remetente gravado no que o clique no botão envia sozinho (`product-button-click.ts`). */
 export const CARD_BUTTON_SENDER = "Sistema";
 
@@ -26,7 +34,7 @@ export async function agentRepliesAfterProductButton(conversationId: string): Pr
     });
     const agent = conv?.assignedTo?.type === "AI" ? conv.assignedTo.aiAgentConfig : null;
     if (!conv || conv.status === "RESOLVED" || !agent?.active || agent.engine !== "simple") return false;
-    return normalizeV2Config(agent.simpleConfig).productPolicy?.replyAfterCardButton === true;
+    return repliesAfterCardButton(normalizeV2Config(agent.simpleConfig));
   } catch {
     return false;
   }
@@ -53,7 +61,10 @@ export function isCardButtonDocument(m: MessageRow): boolean {
   return m.direction === "out" && m.messageType === "document" && m.authorType === "bot" && !m.aiAgentUserId && m.senderName === CARD_BUTTON_SENDER;
 }
 
-/** Documentos que o botão enviou em resposta a um clique que faz parte deste turno. */
+/**
+ * Documentos que o botão enviou depois de um clique que faz parte deste turno. A mensagem
+ * gravada não guarda o id do botão: qualquer clique do turno conta (por isso a porta é a opção do agente).
+ */
 export function cardButtonDocuments<T extends MessageRow>(rows: T[], messageIds: string[] | undefined): T[] {
   const at = (m: MessageRow) => new Date(m.createdAt ?? 0).getTime();
   const clicks = rows.filter((m) => m.direction === "in" && m.messageType === "interactive" && !!m.id && !!messageIds?.includes(m.id));

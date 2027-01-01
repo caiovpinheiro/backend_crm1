@@ -317,7 +317,7 @@ describe("webhook Meta — clique em botão de produto (pm:)", () => {
       mocks.handleProductButtonClick.mockImplementation(async () => {
         await new Promise((r) => setTimeout(r, 5));
         order.push("documento");
-        return { handled: true, actionsRun: ["grade"], errors: [] };
+        return { handled: true, actionsRun: ["grade"], errors: [], documentSent: true };
       });
       mocks.onInboundMessageForAi.mockImplementationOnce(() => { order.push("turno"); });
       await run();
@@ -337,9 +337,22 @@ describe("webhook Meta — clique em botão de produto (pm:)", () => {
     });
 
     it("desligada: skip product_button, agente não chamado", async () => {
-      click({ handled: true, actionsRun: ["grade"], errors: [] });
+      click({ handled: true, actionsRun: ["grade"], errors: [], documentSent: true });
       await run();
       expect(mocks.agentReplies).toHaveBeenCalledWith("conv-1");
+      expectSkipped();
+    });
+
+    it("ligada, com automação do contato em espera (ou sem conseguir saber): não abre turno", async () => {
+      mocks.agentReplies.mockResolvedValue(true);
+      click({ handled: true, actionsRun: ["grade"], errors: [], documentSent: true });
+      mocks.contactHasPausedAutomation.mockResolvedValue(true);
+      await run();
+      expect(mocks.contactHasPausedAutomation).toHaveBeenCalledWith("contact-1");
+      expectSkipped();
+      mocks.recordSkip.mockClear();
+      mocks.contactHasPausedAutomation.mockRejectedValue(new Error("banco"));
+      await run();
       expectSkipped();
     });
 
@@ -348,6 +361,7 @@ describe("webhook Meta — clique em botão de produto (pm:)", () => {
       for (const r of [
         { handled: true, actionsRun: ["move_queue", "add_tag"], errors: [] },
         { handled: true, actionsRun: [], errors: ["grade: falhou"] },
+        { handled: true, actionsRun: ["grade"], errors: [] }, // aviso de indisponível, sem documento
         { handled: false, actionsRun: [], errors: [] },
       ]) {
         mocks.recordSkip.mockClear();
