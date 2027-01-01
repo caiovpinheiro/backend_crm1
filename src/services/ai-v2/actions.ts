@@ -851,6 +851,10 @@ export function productCardInteractive(
  * autônomo, conversa com negócio) vale como o envio manual do produto. Ver
  * `linkSentCardToDeal`. Desligado por padrão.
  */
+/**
+ * Sem `messageId`: o texto do cartão foi na legenda da imagem, ou o mesmo
+ * cartão já estava na conversa e o reenvio foi barrado como repetido.
+ */
 async function linkCardToDeal(ctx: V2ActionContext, productId: string, messageId?: string): Promise<void> {
   if (ctx.config.productPolicy?.linkDealProduct !== true || ctx.autonomyMode !== "AUTONOMOUS") return;
   if (!ctx.contactId || !ctx.conversationId || !ctx.dealId || ctx.dealId.includes(":")) return;
@@ -909,6 +913,8 @@ async function executeSendProduct(action: V2Action, ctx: V2ActionContext): Promi
         dedupeExact: true,
       });
       if (!sent.sent) {
+        // O mesmo cartão já está na conversa há poucos minutos: pedi-lo de novo é a escolha do cliente por este item.
+        if (sent.reason === "near_duplicate") await linkCardToDeal(ctx, productId);
         return { action, ok: false, productId, error: sent.reason === "near_duplicate" ? PRODUCT_CARD_REPEATED : (sent.reason ?? "não enviado") };
       }
       const labels = interactive.options.map((o) => o.title);
@@ -969,6 +975,7 @@ async function executeSendProduct(action: V2Action, ctx: V2ActionContext): Promi
         dedupeExact: true,
       });
       if (!sent.sent && !imageSent) {
+        if (sent.reason === "near_duplicate") await linkCardToDeal(ctx, productId);
         return { action, ok: false, productId, error: sent.reason === "near_duplicate" ? PRODUCT_CARD_REPEATED : (sent.reason ?? "não enviado") };
       }
       cardMessageId = sent.messageId;

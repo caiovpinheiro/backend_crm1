@@ -303,7 +303,8 @@ describe.skipIf(!ENABLED)("E2.2b teste cruzado entre organizações (Postgres de
 
   it("G3 tools-tracking.ts:166 salesByCampaign com funil de B", async () => {
     const { salesByCampaign } = await import("@/lib/mcp/tools-tracking");
-    const range = { from: FROM, to: new Date("2027-01-01T00:00:00Z") };
+    // O negócio do controle nasce com a data de agora: o fim do intervalo não pode ser uma data fixa próxima.
+    const range = { from: FROM, to: new Date(Date.now() + 86_400_000) };
     const ctl = await asA(() => salesByCampaign(ids.orgA, range, ids.pipeA, {}));
     const total = (r: { byCampaign: Array<{ deals: number }> }) => r.byCampaign.reduce((s, x) => s + x.deals, 0);
     expect(total(ctl)).toBeGreaterThan(0); // controle positivo

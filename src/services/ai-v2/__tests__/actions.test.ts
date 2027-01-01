@@ -207,6 +207,19 @@ describe("executeV2Actions effect tools", () => {
     await executeV2Actions([{ type: "send_product", productId: "p1" }], ctx(on));
     expect(customMocks.linkCard).toHaveBeenCalledTimes(1);
     expect(customMocks.linkCard.mock.calls[0][0]).toMatchObject({ productId: "p1", messageId: null });
+
+    // O mesmo cartão barrado como repetido (já está na conversa): vale como a escolha do cliente e grava.
+    customMocks.linkCard.mockClear();
+    send.mockResolvedValueOnce({ status: "skipped", reason: "near_duplicate" });
+    const repeated = await run(on);
+    expect(repeated.results[0]).toMatchObject({ ok: false, error: "cartão já enviado há pouco" });
+    expect(customMocks.linkCard).toHaveBeenCalledTimes(1);
+    expect(customMocks.linkCard.mock.calls[0][0]).toMatchObject({ productId: "p1", messageId: null });
+    // Desligado: repetido não toca o negócio.
+    customMocks.linkCard.mockClear();
+    send.mockResolvedValueOnce({ status: "skipped", reason: "near_duplicate" });
+    await run({});
+    expect(customMocks.linkCard).not.toHaveBeenCalled();
   });
 
   it("handoff delega para simpleHandoff com destino específico", async () => {
