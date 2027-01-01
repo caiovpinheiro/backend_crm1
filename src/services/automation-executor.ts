@@ -1654,19 +1654,22 @@ function interpolateContextVariables(
 }
 
 /**
- * Conversa alvo do `transfer_to_ai_agent`: a do evento ou, sem ela, a
- * aberta mais recente do contato.
+ * Conversa alvo do `transfer_to_ai_agent`: a do evento, se está aberta; senão
+ * a aberta mais recente do contato. Gatilho de negócio (mudança de etapa, tag)
+ * não traz conversa, e a "mais recente" do contato pode ser um ticket já
+ * encerrado enquanto a pessoa escreve num ticket novo: o agente tem de receber
+ * o ticket aberto. Sem nenhuma aberta, fica a do evento, como antes.
  */
 async function resolveTransferConversationId(rt: RuntimeContext): Promise<string | null> {
-  const fromEvent = rt.conversation?.id;
-  if (fromEvent) return fromEvent;
-  if (!rt.contactId) return null;
+  const fromEvent = rt.conversation ?? null;
+  if (fromEvent && !fromEvent.isClosed) return fromEvent.id;
+  if (!rt.contactId) return fromEvent?.id ?? null;
   const conv = await prisma.conversation.findFirst({
     where: { contactId: rt.contactId, status: { not: "RESOLVED" } },
     orderBy: { updatedAt: "desc" },
     select: { id: true },
   });
-  return conv?.id ?? null;
+  return conv?.id ?? fromEvent?.id ?? null;
 }
 
 /**
