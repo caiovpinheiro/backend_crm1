@@ -371,6 +371,10 @@ export type AgendaSnapshot = {
   /** Mensagens de automação/campanha (robô que não é agente) nas últimas 24 h da conversa. */
   automationSentLast24h?: number;
   maxPerDay: number;
+  /** Espaço mínimo entre envios da agenda na conversa (`autoSend.minGapMinutes`). Ausente = sem espaço mínimo. */
+  minGapMinutes?: number;
+  /** Último envio (texto ou modelo) da agenda nesta conversa nas últimas 24 h. */
+  lastSentAt?: Date | null;
   window: V2BusinessHoursSlot[] | undefined;
   timeZone: string;
 };
@@ -422,7 +426,11 @@ export function decideAgendaSend(s: AgendaSnapshot): AgendaDecision {
     }
     return { action: "reschedule", at: nextAllowedSlot(new Date(s.now.getTime() + 24 * 60 * 60 * 1000), s.window, s.timeZone) };
   }
-  const slot = s.kind === "scheduled" ? s.now : nextAllowedSlot(s.now, s.window, s.timeZone);
+  // Passos acumulados (ex.: na abertura da janela): sai um, o seguinte espera o espaço mínimo.
+  const notBefore = s.minGapMinutes && s.lastSentAt
+    ? Math.max(s.now.getTime(), new Date(s.lastSentAt).getTime() + s.minGapMinutes * MINUTE)
+    : s.now.getTime();
+  const slot = s.kind === "scheduled" ? s.now : nextAllowedSlot(new Date(notBefore), s.window, s.timeZone);
   if (slot.getTime() > s.now.getTime()) return { action: "reschedule", at: slot };
   if (conv.channelKind === "baileys" || withinWhatsAppWindow(conv.lastInboundAt, s.now)) {
     return { action: "send", via: "text", reopen };

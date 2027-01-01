@@ -215,16 +215,6 @@
    "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
   },
   {
-   "campo": "productPolicy.maxItems",
-   "escopo": "config",
-   "tipo": "morto",
-   "motivo": "Quantidade máxima de produtos no cartão não é aplicada. (nível agente).",
-   "evidencia": "31_cadeias_interrompidas.md item 16; product-card.ts não lê a flag.",
-   "acao": "ligar",
-   "justificativa": "Opção de catálogo decorativa; ligar no cartão do produto.",
-   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
-  },
-  {
    "campo": "productPolicy.showPrice",
    "escopo": "config",
    "tipo": "morto",
@@ -273,16 +263,6 @@
    "acao": "remover",
    "justificativa": "A citação é controlada por contextFields.permissions e grounding; este campo duplica. Remover.",
    "entregaFutura": "Entrega de configuração (trilha A), junto com o validador"
-  },
-  {
-   "campo": "themes[].productPolicy.maxItems",
-   "escopo": "config",
-   "tipo": "morto",
-   "motivo": "Quantidade máxima de produtos no cartão não é aplicada. (nível assunto).",
-   "evidencia": "31_cadeias_interrompidas.md item 16; product-card.ts não lê a flag.",
-   "acao": "ligar",
-   "justificativa": "Opção de catálogo decorativa; ligar no cartão do produto.",
-   "entregaFutura": "Entrega de motor (trilha D), com corpus E1.0 sem diferença inesperada"
   },
   {
    "campo": "themes[].productPolicy.showPrice",

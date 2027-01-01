@@ -338,6 +338,8 @@ type Guarded<T> = { status: "ran" | "replayed"; result: T } | { status: "blocked
 async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: LoadedState, flags: Flags): Promise<GatewayOut> {
   const t0 = Date.now(), done: V2ActionResult[] = [], used: Used[] = [];
   let noHumanOwner = false, tokensIn = 0, tokensOut = 0, wantsTeam: string | null = null, silent = false, looked = false, stopFailed = false;
+  /** Cartões pedidos além de `productPolicy.maxItems` neste turno: não saem e ficam no registro. */
+  const overLimit: V2Action[] = [], cardIds = new Set<string>();
   /** O modelo decidiu não escrever nada depois de um cartão que saiu neste turno: o cartão é a resposta. */
   let cardOnly = false;
   /** Ações com efeito já feitas neste turno (inclusive em tentativa anterior): decide o ponto de conferência. */
@@ -468,7 +470,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   };
   const log = (reply: string | undefined, handoff = false, error?: string) => logV2Turn({
     organizationId: a.orgId, conversationId: a.conversationId, agentId: a.agent.configId, turnId: a.turnId, inboundText: userMsg,
-    crmContext: a.context, prompt: "gateway", executedActions: done, discardedActions: [...(silent ? [{ type: "no_reply", reason: "nothing to answer" } as never] : []), ...(cardOnly ? [{ type: "no_reply", reason: "card_only" } as never] : []), ...(noHumanOwner ? [{ type: "request_without_human_owner", reason: "pedido de condição sem responsável humano (só o usuário do agente)" } as never] : [])],
+    crmContext: a.context, prompt: "gateway", executedActions: done, discardedActions: [...(overLimit as never[]), ...(silent ? [{ type: "no_reply", reason: "nothing to answer" } as never] : []), ...(cardOnly ? [{ type: "no_reply", reason: "card_only" } as never] : []), ...(noHumanOwner ? [{ type: "request_without_human_owner", reason: "pedido de condição sem responsável humano (só o usuário do agente)" } as never] : [])],
     reply, handoff, error: error ?? (stopFailed ? "opt_out_not_saved" : undefined), latencyMs: Date.now() - t0, inputTokens: tokensIn, outputTokens: tokensOut,
     owner: "agente", stage: "active", versionId: a.versionId, toolCalls: used,
     // Leitura e estratégia ficam no registro do turno (nunca vão ao cliente). Contrato quebrado ou ausente também fica registrado.
@@ -544,18 +546,32 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
       const real = unwrapReplay(result); const kept = used.some((u) => u.result === real); used.push({ toolName: name, args: x, result: kept ? result : real, ...(real !== result && !kept ? { replay: true } : {}) }); await noticeFromResult(real).catch(() => undefined); return result; } } as ToolSet[string];
   }
   if (a.config.productPolicy?.enabled && a.config.productPolicy.sendCard !== false) add("send_offer", "Envia ao cliente o cartão oficial de um item já consultado (nome, valor e condições). `abertura` = uma ou duas frases curtas que apresentam o item e saem ANTES do cartão; sem pergunta e sem números (valores só no cartão). Preencha sempre.", z.object({ productId: z.string(), abertura: z.string().optional() }), async ({ productId, abertura }) => {
+    // A vaga é reservada antes de qualquer espera: o modelo pode chamar várias vezes na mesma ida.
+    const action: V2Action = { type: "send_product", productId };
+    const max = a.config.productPolicy?.maxItems;
+    const takesSlot = !cardIds.has(productId) && !seeded.has(`${LEDGER_ACT}send_product|${argsHash(action)}`);
+    // `seeded`: cartões que uma tentativa anterior deste turno já enviou.
+    if (max && takesSlot && cardIds.size + [...seeded].filter((k) => k.startsWith(`${LEDGER_ACT}send_product|`)).length >= max) {
+      overLimit.push(action);
+      return { ok: false, error: "card_limit", note: `Já saíram os ${max} cartões permitidos nesta resposta: este não foi enviado. Não diga que enviou.` };
+    }
+    if (takesSlot) cardIds.add(productId);
     const opening = (abertura ?? "").trim();
     if (opening) {
       const bad = openingProblem(opening);
+      if (bad && takesSlot) cardIds.delete(productId);
       if (bad) return { ok: false, error: "opening_invalid", note: `${bad} Nada foi enviado; chame de novo com a abertura corrigida.` };
       // Só abre se o cartão pode sair (item sem valor confirmado não envia cartão) e uma vez por turno.
       if (!missingPrices().has(productId) && !openingSent && (await a.ownsTurn())) {
         const g = await guarded(`${LEDGER_ACT}send_message`, { opening: opening, productId }, async () => ({ ok: (await send(opening)).sent === true }), { idempotent: true, ok: (r) => r?.ok === true, reconcile: async () => ((await sentProof(opening)) ? { found: true as const, result: { ok: true } } : { found: false as const }) });
+        if (g.status === "blocked" && takesSlot) cardIds.delete(productId);
         if (g.status === "blocked") return { ok: false, error: "opening_blocked", note: "Não foi possível enviar a abertura agora; o cartão não foi enviado." };
         openingSent = true;
       }
     }
-    const r = await act({ type: "send_product", productId });
+    const r = await act(action);
+    // Cartão que não saiu não ocupa vaga.
+    if (!r.ok && takesSlot) cardIds.delete(productId);
     if (!r.ok && missingPrices().has(productId)) return { ok: false, error: "no_confirmed_price", note: "Sem valor confirmado para este cliente: o cartão não é enviado. Não informe valor." };
     return r;
   });

@@ -171,6 +171,10 @@ export interface V2AutoSendConfig {
   sendWindow?: V2BusinessHoursSlot[];
   /** Envios automáticos por conversa em 24 h (as duas frentes somadas). */
   maxPerDay?: number;
+  /** `false`: o teto do dia conta só os envios da agenda (não robô/automação/campanha). Ausente ou `true`: conta todos. */
+  dailyCapCountsAutomations?: boolean;
+  /** Minutos mínimos entre dois lembretes da mesma conversa. Ausente: sem espaço mínimo. */
+  minGapMinutes?: number;
   /** Modelos candidatos fora das 24 h; o motor escolhe o mais adequado ao envio. */
   templates?: V2AutoSendTemplate[];
   /** Sem candidato: escolhe entre os modelos liberados para agente sem variáveis. Padrão: sim. */

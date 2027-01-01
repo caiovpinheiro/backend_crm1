@@ -212,6 +212,17 @@ describe("decisão na hora do envio", () => {
     expect(decideAgendaSend(baseSnap({ kind: "followup", sentLast24h: 1, automationSentLast24h: 1, createdAt: ago(11 * 24 * HOUR) }))).toEqual({ action: "cancel", outcome: "daily_cap" });
   });
 
+  it("espaço mínimo entre lembretes: adia até completar; retomada combinada não espera; fora da janela vai para a abertura", () => {
+    const lastSentAt = ago(5 * 60_000);
+    expect(decideAgendaSend(baseSnap({ kind: "followup", minGapMinutes: 60, lastSentAt }))).toEqual({ action: "reschedule", at: new Date(lastSentAt.getTime() + HOUR) });
+    expect(decideAgendaSend(baseSnap({ kind: "followup", minGapMinutes: 5, lastSentAt })).action).toBe("send");
+    expect(decideAgendaSend(baseSnap({ kind: "followup", lastSentAt })).action).toBe("send");
+    expect(decideAgendaSend(baseSnap({ kind: "scheduled", minGapMinutes: 60, lastSentAt })).action).toBe("send");
+    // 09:00–09:30 locais, agora 09:00: o espaço de 60 min cai fora da janela → próximo dia.
+    const morning = { now: new Date("2026-11-26T12:00:00.000Z"), window: [4, 5].map((day) => ({ day, start: "09:00", end: "09:30" })), timeZone: "America/Sao_Paulo" };
+    expect(decideAgendaSend(baseSnap({ ...morning, kind: "followup", minGapMinutes: 60, lastSentAt: morning.now }))).toEqual({ action: "reschedule", at: new Date("2026-11-27T12:00:00.000Z") });
+  });
+
   it("retomada: \"ok, obrigado\" depois de agendar não cancela; no follow-up, qualquer resposta para", () => {
     expect(decideAgendaSend(baseSnap({ inboundSinceCreated: ["ok, obrigado!"] })).action).toBe("send");
     expect(decideAgendaSend(baseSnap({ kind: "followup", inboundSinceCreated: ["ok"] }))).toEqual({ action: "cancel", outcome: "client_replied" });
