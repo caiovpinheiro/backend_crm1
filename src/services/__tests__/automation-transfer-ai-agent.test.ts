@@ -144,6 +144,32 @@ describe("transfer_to_ai_agent — só a conversa", () => {
     expect(h.enqueueTurn).toHaveBeenCalledWith("conv-1");
   });
 
+  it("conversa do evento já encerrada e o contato tem outra aberta: o agente recebe a aberta", async () => {
+    const closed = { id: "conv-velha", assignedToId: null, isClosed: true } as unknown as typeof baseRt.conversation;
+    await executeStep(
+      "transfer_to_ai_agent",
+      { agentUserId: "ai-1", ownership: "conversation_only", replyNow: true },
+      rt({ event: "stage_changed", conversation: closed }),
+    );
+    expect(h.convFindFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { contactId: "c1", status: { not: "RESOLVED" } } }));
+    expect(h.assignConversationOnly).toHaveBeenCalledWith({ conversationId: "conv-open", userId: "ai-1" });
+    expect(h.enqueueTurn).toHaveBeenCalledWith("conv-open");
+  });
+
+  it("conversa do evento encerrada e nenhuma aberta: fica a do evento, como antes", async () => {
+    h.convFindFirst.mockResolvedValue(null);
+    const closed = { id: "conv-velha", assignedToId: null, isClosed: true } as unknown as typeof baseRt.conversation;
+    await executeStep("transfer_to_ai_agent", { agentUserId: "ai-1", ownership: "conversation_only" }, rt({ conversation: closed }));
+    expect(h.assignConversationOnly).toHaveBeenCalledWith({ conversationId: "conv-velha", userId: "ai-1" });
+  });
+
+  it("conversa do evento aberta: não procura outra", async () => {
+    const open = { id: "conv-1", assignedToId: null, isClosed: false } as unknown as typeof baseRt.conversation;
+    await executeStep("transfer_to_ai_agent", { agentUserId: "ai-1", ownership: "conversation_only" }, rt({ conversation: open }));
+    expect(h.convFindFirst).not.toHaveBeenCalled();
+    expect(h.assignConversationOnly).toHaveBeenCalledWith({ conversationId: "conv-1", userId: "ai-1" });
+  });
+
   it("sem conversa resolvível: falha o passo (não cai para contato/negócio)", async () => {
     h.convFindFirst.mockResolvedValue(null);
     await expect(
