@@ -117,6 +117,13 @@ export function messagesForModel(modelName: string, messages: ModelMessage[]): M
   return [...messages, { role: "user", content: CONTINUE_AFTER_ASSISTANT }];
 }
 
+/** Marca de cache no fim das mensagens: a ida seguinte do mesmo laço lê do cache o que já foi enviado. */
+function markForCache(messages: ModelMessage[]): ModelMessage[] {
+  const last = messages.at(-1);
+  if (!last) return messages;
+  return [...messages.slice(0, -1), { ...last, providerOptions: { ...last.providerOptions, anthropic: { ...last.providerOptions?.anthropic, cacheControl: { type: "ephemeral" } } } } as ModelMessage];
+}
+
 /** Claude: parte estável em bloco com `cache_control`; outros: o marcador some. */
 export function systemForModel(modelName: string, system: string): string | SystemModelMessage[] {
   const at = system.indexOf(SYSTEM_CACHE_BREAK);
@@ -165,6 +172,8 @@ export type GenerateArgs = {
   stopToolsWhen?: () => boolean;
   /// Chamado no começo de cada tentativa (inclusive as do retry por tempo).
   onAttempt?: () => void;
+  /// Laço com várias idas: marca o cache também no fim das mensagens de cada ida (só quando o sistema já sai marcado).
+  cacheSteps?: boolean;
 };
 
 export type GenerateResult = {
@@ -173,6 +182,8 @@ export type GenerateResult = {
   outputTokens: number;
   /// Tokens de entrada lidos do cache de prompt (já contados em inputTokens).
   cacheReadTokens?: number;
+  /// Tokens de entrada gravados no cache de prompt (já contados em inputTokens).
+  cacheWriteTokens?: number;
   finishReason?: string;
   toolCalls: Array<{
     toolName: string;
@@ -209,12 +220,14 @@ export async function generateWithTools(
   //
   // O retry fica AQUI, antes de qualquer envio: o runner só recebe o texto
   // final, então retentar nunca duplica mensagem para o cliente.
+  const system = systemForModel(args.model, args.system);
+  const markSteps = !!args.cacheSteps && Array.isArray(system);
   const result = await callLlmWithRetry(
     (abortSignal) => {
       args.onAttempt?.();
       return generateText({
         model,
-        system: systemForModel(args.model, args.system),
+        system,
         messages: messagesForModel(args.model, args.messages),
         tools: args.tools,
         ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
@@ -224,8 +237,13 @@ export async function generateWithTools(
         abortSignal,
         maxRetries: 0,
         ...(args.toolChoice ? { toolChoice: args.toolChoice } : {}),
-        ...(args.stopToolsWhen
-          ? { prepareStep: () => (args.stopToolsWhen!() ? { toolChoice: "none" as const } : undefined) }
+        ...(args.stopToolsWhen || markSteps
+          ? {
+              prepareStep: ({ messages }: { messages: ModelMessage[] }) => {
+                const stop = args.stopToolsWhen?.() ? { toolChoice: "none" as const } : undefined;
+                return markSteps ? { ...stop, messages: markForCache(messages) } : stop;
+              },
+            }
           : {}),
       });
     },
@@ -262,6 +280,7 @@ export async function generateWithTools(
     inputTokens: (args.sumSteps ? (result.totalUsage ?? result.usage) : result.usage)?.inputTokens ?? 0,
     outputTokens: (args.sumSteps ? (result.totalUsage ?? result.usage) : result.usage)?.outputTokens ?? 0,
     ...(result.totalUsage?.inputTokenDetails?.cacheReadTokens ? { cacheReadTokens: result.totalUsage.inputTokenDetails.cacheReadTokens } : {}),
+    ...(result.totalUsage?.inputTokenDetails?.cacheWriteTokens ? { cacheWriteTokens: result.totalUsage.inputTokenDetails.cacheWriteTokens } : {}),
     finishReason: result.finishReason,
     toolCalls,
     steps: result.steps.length,
