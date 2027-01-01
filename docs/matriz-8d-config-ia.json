@@ -257,6 +257,7 @@
     "src/services/__tests__/automation-webchat-no-whatsapp.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
     "src/services/__tests__/board-column-pages.test.ts",
+    "src/services/__tests__/board-last-interaction-sql.integration.test.ts",
     "src/services/__tests__/board-single-query.test.ts",
     "src/services/__tests__/bulk-owner-batched.test.ts",
     "src/services/__tests__/bulk-resolve-status-batched.test.ts",
