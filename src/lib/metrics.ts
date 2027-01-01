@@ -224,7 +224,7 @@ function buildMetrics(registry: Registry): AppMetrics {
   });
   const overloadLevel = new Gauge({
     name: "crm_overload_level",
-    help: "Nível de sobrecarga do processo: 0 normal, 1 recusa acessórias, 2 também leituras pesadas.",
+    help: "Nível de sobrecarga do processo em vigor: 0 normal, 1 recusa acessórias e relatórios, 2 também leituras pesadas. Maior entre event loop e banco (este só com OVERLOAD_DB_POOL_ENFORCE=1).",
     registers: [registry],
   });
   // Aquecimento (OVERLOAD_WARMUP_MS): o nível é medido, mas nada é recusado.
@@ -237,6 +237,25 @@ function buildMetrics(registry: Registry): AppMetrics {
     name: "crm_overload_warmup_spared_total",
     help: "Chamadas que receberiam 503 de sobrecarga mas passaram por estar no aquecimento do processo.",
     labelNames: ["class"] as const,
+    registers: [registry],
+  });
+
+  // Sinal do banco (fila de espera por conexão do pool pg) da proteção de
+  // sobrecarga. Medido sempre; só recusa com OVERLOAD_DB_POOL_ENFORCE=1.
+  const overloadDbPoolLevel = new Gauge({
+    name: "crm_overload_db_pool_level",
+    help: "Nível do sinal do banco (espera por conexão): 0 normal, 1 relatório/acessórias, 2 também leituras pesadas. Independe de recusar ou só medir.",
+    registers: [registry],
+  });
+  const overloadDbPoolWaitingRatio = new Gauge({
+    name: "crm_overload_db_pool_waiting_ratio",
+    help: "Fração (0–1) da janela do sinal do banco com alguém esperando conexão no pool.",
+    registers: [registry],
+  });
+  const overloadDbPoolRejections = new Counter({
+    name: "crm_overload_db_pool_rejections_total",
+    help: "Chamadas que o sinal do banco recusa SOZINHO (o event loop não recusou), por classe. mode=measure: só mediu, passou; mode=enforce: recebeu 503.",
+    labelNames: ["class", "mode"] as const,
     registers: [registry],
   });
 
@@ -298,6 +317,9 @@ function buildMetrics(registry: Registry): AppMetrics {
       overloadLevel,
       overloadWarmup,
       warmupSpared: overloadWarmupSpared,
+      dbPoolLevel: overloadDbPoolLevel,
+      dbPoolWaitingRatio: overloadDbPoolWaitingRatio,
+      dbPoolRejections: overloadDbPoolRejections,
     },
     presenceBeats,
     activityOutbox: {
@@ -350,6 +372,9 @@ export type AppMetrics = {
     overloadLevel: Gauge;
     overloadWarmup: Gauge;
     warmupSpared: Counter<"class">;
+    dbPoolLevel: Gauge;
+    dbPoolWaitingRatio: Gauge;
+    dbPoolRejections: Counter<"class" | "mode">;
   };
   presenceBeats: Counter<"route" | "result">;
   activityOutbox: {
@@ -404,8 +429,13 @@ async function snapshotEventLoop(): Promise<void> {
     const snap = mod.getOverloadSnapshot();
     metrics.apiCost.eventLoopDelay.set({ quantile: "0.5" }, snap.p50Ms);
     metrics.apiCost.eventLoopDelay.set({ quantile: "0.99" }, snap.p99Ms);
-    metrics.apiCost.overloadLevel.set(snap.level);
+    // Nível EM VIGOR: maior entre event loop e banco (o do banco só entra
+    // quando OVERLOAD_DB_POOL_ENFORCE=1). Só medindo, é o do event loop.
+    metrics.apiCost.overloadLevel.set(mod.getEffectiveOverloadLevel());
     metrics.apiCost.overloadWarmup.set(mod.isOverloadWarmingUp() ? 1 : 0);
+    const db = mod.getDbPoolSnapshot();
+    metrics.apiCost.dbPoolLevel.set(db.level);
+    metrics.apiCost.dbPoolWaitingRatio.set(db.waitingRatio);
   } catch {
     // medidor indisponível — ok.
   }

@@ -281,3 +281,47 @@ describe("flag de busca para a classe de custo (x-crm-api-search)", () => {
     ).toBe("/api/contacts");
   });
 });
+
+describe("flag de contadores para a classe de custo (x-crm-api-counts)", () => {
+  const forwarded = (res: Response) => res.headers.get("x-middleware-request-x-crm-api-counts");
+
+  it("só `counts=1` exato marca 1; sem a query, ou com outro valor, não marca", async () => {
+    getToken.mockResolvedValue({ id: "user_1", isSuperAdmin: false });
+    expect(forwarded(await middleware(request("/api/conversations?counts=1")))).toBe("1");
+    expect(
+      forwarded(await middleware(request("/api/conversations?tab=abertas&counts=1&search=ana"))),
+    ).toBe("1");
+    for (const q of ["", "?counts=0", "?counts=", "?counts=true", "?counts=11", "?count=1"]) {
+      expect(forwarded(await middleware(request(`/api/conversations${q}`)))).toBeNull();
+    }
+  });
+
+  it("o cabeçalho que o cliente mandar é apagado e não vale (forjado com e sem a query)", async () => {
+    getToken.mockResolvedValue({ id: "user_1", isSuperAdmin: false });
+    const forged = { "x-crm-api-counts": "1" };
+    // Sem counts=1 na query: o 1 forjado some.
+    expect(
+      forwarded(await middleware(request("/api/conversations", { headers: forged }))),
+    ).toBeNull();
+    expect(
+      forwarded(await middleware(request("/api/contacts?counts=0", { headers: forged }))),
+    ).toBeNull();
+    // Com a query certa, quem marca é o middleware, nunca o valor do cliente.
+    expect(
+      forwarded(
+        await middleware(
+          request("/api/conversations?counts=1", { headers: { "x-crm-api-counts": "0" } }),
+        ),
+      ),
+    ).toBe("1");
+    // Os dois sinais são independentes.
+    const both = await middleware(request("/api/conversations?counts=1&search=ana"));
+    expect(forwarded(both)).toBe("1");
+    expect(both.headers.get("x-middleware-request-x-crm-api-search")).toBe("1");
+    expect(
+      (await middleware(request("/api/conversations?counts=1"))).headers.get(
+        "x-middleware-request-x-crm-api-search",
+      ),
+    ).toBeNull();
+  });
+});

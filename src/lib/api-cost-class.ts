@@ -12,9 +12,24 @@
  * - `cached_read` (b): leituras comuns (cacheadas / 304). Limite alto.
  * - `heavy_read` (c): leituras caras — board do funil, contato, negócio,
  *   histórico de mensagens, calling-context, agendadas e qualquer GET com
- *   busca (`?search=` / `?q=` não vazio). Token bucket por usuário.
+ *   busca (`?search=` / `?q=` não vazio) — inclusive `/api/deals?search=`, que
+ *   a busca do inbox e a do funil usam: quando ela falha a tela mostra
+ *   "Nenhum resultado", então não pode cair já no nível 1 de sobrecarga.
+ *   Token bucket por usuário.
  * - `accessory` (d): presença, ping, digitando, alertas, status de agente
  *   (leitura). Limite baixo; primeira a ser recusada sob sobrecarga.
+ * - `report_read` (e): leituras de RELATÓRIO, só GET/HEAD — a lista de
+ *   negócios SEM busca (`/api/deals`), `/api/painel/**`, `/api/analytics/**`,
+ *   `/api/dashboard` (exato), `/api/reports/**` e os contadores do inbox
+ *   (`/api/conversations?counts=1`).
+ *   Cota própria por usuário (fica fora de `heavy_read` de propósito: abrir o
+ *   histórico da conversa não pode gastar a cota de quem só abriu um painel,
+ *   nem o contrário) e recusada já no nível 1 de sobrecarga, junto da
+ *   `accessory`. A lista do inbox (`/api/conversations` sem `counts=1`), a busca
+ *   de negócios (`/api/deals?search=`), o negócio (`/api/deals/:id`),
+ *   `/api/dashboard/me` (fila do operador na tela inicial),
+ *   `/api/dashboard/layout/**`, o histórico de mensagens, a ficha do contato e
+ *   o board NÃO entram aqui.
  *
  * Fora do mapa
  * ────────────
@@ -29,15 +44,22 @@
  * Sem dependência de Node: o middleware (Edge) também pode importar.
  */
 
-export const API_COST_CLASSES = ["essential", "cached_read", "heavy_read", "accessory"] as const;
+export const API_COST_CLASSES = [
+  "essential",
+  "cached_read",
+  "heavy_read",
+  "accessory",
+  "report_read",
+] as const;
 export type ApiCostClass = (typeof API_COST_CLASSES)[number];
 
 /** Letra da classe no desenho original (a–d), para log e documentação. */
-export const API_COST_CLASS_LETTER: Record<ApiCostClass, "a" | "b" | "c" | "d"> = {
+export const API_COST_CLASS_LETTER: Record<ApiCostClass, "a" | "b" | "c" | "d" | "e"> = {
   essential: "a",
   cached_read: "b",
   heavy_read: "c",
   accessory: "d",
+  report_read: "e",
 };
 
 type Method = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -47,6 +69,16 @@ type Rule = {
   /** Casa o pathname inteiro (sem query). `:id` = um segmento. */
   pattern: RegExp;
   cls: ApiCostClass;
+  /**
+   * A regra só vale com `counts=1` na query (sinal `hasCounts` do
+   * middleware). O classificador recebe só o caminho; o resto vem por sinal.
+   */
+  whenCounts?: true;
+  /**
+   * A regra é pulada quando a chamada traz busca preenchida (`hasSearch`):
+   * a busca segue para a regra geral de busca (`heavy_read`).
+   */
+  whenNoSearch?: true;
   /** Por que está aqui (aparece nos testes e na revisão). */
   note: string;
 };
@@ -93,6 +125,21 @@ export const API_COST_RULES: readonly Rule[] = [
 
   // ── (b) leituras comuns explícitas ────────────────────────────────────
   { methods: READ, pattern: p("/api/me/live"), cls: "cached_read", note: "voláteis do shell (status do agente, não lidas) — fora do bootstrap v2" },
+  // Fila do operador na tela inicial: fica na classe de sempre (o escopo
+  // aprovado do `report_read` é só `/api/dashboard` exato).
+  { methods: READ, pattern: p("/api/dashboard/me"), cls: "cached_read", note: "fila do operador no dashboard (fora do report_read de propósito)" },
+
+  // ── (e) leituras de relatório (só GET/HEAD; escrita cai em essential) ──
+  // A lista de negócios só é `report_read` SEM busca. Com `?search=`/`?q=` a
+  // regra é pulada (`whenNoSearch`) e a chamada cai em `heavy_read`, como na
+  // main: a busca do inbox e a do funil usam essa rota e uma recusa vira
+  // "Nenhum resultado" na tela.
+  { methods: READ, pattern: p("/api/deals"), cls: "report_read", whenNoSearch: true, note: "lista de negócios sem busca" },
+  { methods: READ, pattern: p("/api/painel/**"), cls: "report_read", note: "painel (negócios, atendimento, equipe, insights)" },
+  { methods: READ, pattern: p("/api/analytics/**"), cls: "report_read", note: "análises" },
+  { methods: READ, pattern: p("/api/dashboard"), cls: "report_read", note: "dashboard comercial (agregações)" },
+  { methods: READ, pattern: p("/api/reports/**"), cls: "report_read", note: "relatórios" },
+  { methods: READ, pattern: p("/api/conversations"), cls: "report_read", whenCounts: true, note: "contadores das filas do inbox (?counts=1)" },
 
   // ── (c) leituras pesadas ──────────────────────────────────────────────
   { methods: READ, pattern: p("/api/pipelines/:id/board"), cls: "heavy_read", note: "board do funil" },
@@ -115,12 +162,21 @@ export function hasSearchParam(search: URLSearchParams | string | null | undefin
   return API_COST_SEARCH_PARAMS.some((k) => (params.get(k)?.trim() ?? "") !== "");
 }
 
+/** `true` se a query traz exatamente `counts=1` (a mesma leitura da rota). */
+export function hasCountsParam(search: URLSearchParams | string | null | undefined): boolean {
+  if (!search) return false;
+  const params = typeof search === "string" ? new URLSearchParams(search) : search;
+  return params.get("counts") === "1";
+}
+
 export type ApiCostRequest = {
   method?: string | null;
   /** Pathname (sem query). */
   path?: string | null;
   /** GET com `search`/`q` preenchido. */
   hasSearch?: boolean;
+  /** GET com `counts=1` (sinal do middleware; nunca o valor da query). */
+  hasCounts?: boolean;
 };
 
 /** Classe da chamada. Ver a regra de "fora do mapa" no topo. */
@@ -131,6 +187,8 @@ export function classifyApiRequest(req: ApiCostRequest): ApiCostClass {
   if (method === "OPTIONS") return "essential";
   for (const rule of API_COST_RULES) {
     if (rule.methods !== "*" && !rule.methods.includes(method as Method)) continue;
+    if (rule.whenCounts && !req.hasCounts) continue;
+    if (rule.whenNoSearch && req.hasSearch) continue;
     if (rule.pattern.test(path)) return rule.cls;
   }
   const isRead = method === "GET" || method === "HEAD";

@@ -8,3 +8,10 @@ export const CRM_REQUEST_ID_HEADER = "x-crm-request-id";
  * ver `api-cost-class.ts`). Só o flag — o termo buscado não viaja em header.
  */
 export const CRM_API_SEARCH_HEADER = "x-crm-api-search";
+/**
+ * "1" quando a query traz exatamente `counts=1` (contadores das filas do
+ * inbox, classe de custo `report_read`). Mesmo mecanismo do header de busca:
+ * o middleware apaga o que o cliente mandar e regrava o sinal; o valor da
+ * query nunca viaja.
+ */
+export const CRM_API_COUNTS_HEADER = "x-crm-api-counts";

@@ -3,6 +3,10 @@
  *
  * - Headers `x-crm-api-path`, `x-crm-http-method`, `x-crm-request-id` são
  *   injetados no middleware (Edge) para handlers Node lerem via `headers()`.
+ *   O mesmo vale para os sinais de classe de custo `x-crm-api-search` (busca
+ *   preenchida → `heavy_read`) e `x-crm-api-counts` (`counts=1` →
+ *   `report_read`): o middleware apaga o que o cliente mandar e regrava "1";
+ *   o valor da query nunca viaja.
  * - Falhas de auth em `authenticateApiRequest` e `requireAuth` geram
  *   `warn` estruturado (baixo volume) — ajuda a diagnosticar “nada funciona”.
  * - Conclusão de handlers em `withApiAuthContext` / `withOrgContext` gera
@@ -17,6 +21,7 @@ import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 
 import {
+  CRM_API_COUNTS_HEADER,
   CRM_API_PATH_HEADER,
   CRM_API_SEARCH_HEADER,
   CRM_HTTP_METHOD_HEADER,
@@ -58,6 +63,8 @@ export async function readApiAccessHeaders(): Promise<{
   requestId?: string;
   /** GET com `search`/`q` (classe de custo `heavy_read`). */
   hasSearch?: boolean;
+  /** GET com `counts=1` (classe de custo `report_read`; sinal do middleware). */
+  hasCounts?: boolean;
   /** Objeto da requisição — identifica a requisição sem confiar em header. */
   requestToken?: object;
 }> {
@@ -68,6 +75,7 @@ export async function readApiAccessHeaders(): Promise<{
       method: h.get(CRM_HTTP_METHOD_HEADER) ?? undefined,
       requestId: h.get(CRM_REQUEST_ID_HEADER) ?? undefined,
       hasSearch: h.get(CRM_API_SEARCH_HEADER) === "1",
+      hasCounts: h.get(CRM_API_COUNTS_HEADER) === "1",
       requestToken: h,
     };
   } catch {

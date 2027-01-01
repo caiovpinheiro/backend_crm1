@@ -7,7 +7,7 @@ import {
 } from "@/lib/api-public-access";
 import { auth } from "@/lib/auth";
 import { revokedReasonOf, sessionRevokedResponse } from "@/lib/auth/revoked-session";
-import { classifyApiRequest, hasSearchParam } from "@/lib/api-cost-class";
+import { classifyApiRequest, hasCountsParam, hasSearchParam } from "@/lib/api-cost-class";
 import { enforceApiCostLimits } from "@/lib/api-cost-limit";
 import { observeHttpRequest } from "@/lib/metrics";
 import { enforceOrgApiRateLimit } from "@/lib/org-rate-limit";
@@ -196,7 +196,8 @@ export async function authenticateApiRequest(
       label: sessionUser.name ?? sessionUser.email ?? sessionUser.id,
     },
   };
-  // Limite por classe de custo (mesma regra do `requireAuth`).
+  // Limite por classe de custo (mesma regra do `requireAuth`; busca e `counts=1`
+  // saem da URL da requisição em vez dos headers do middleware).
   let url: URL | null = null;
   try {
     url = new URL(request.url);
@@ -210,6 +211,7 @@ export async function authenticateApiRequest(
       method: request.method,
       path: url?.pathname,
       hasSearch: hasSearchParam(url?.searchParams),
+      hasCounts: hasCountsParam(url?.searchParams),
     }),
     method: request.method,
     path: url?.pathname,
