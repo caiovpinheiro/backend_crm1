@@ -29,6 +29,7 @@ import { runDistributionExecuteOrInline } from "@/lib/distribution-execute-queue
 import { departmentTransferDistributionInput } from "@/lib/transfer-distribution";
 import { executeManualDistribution } from "@/services/distribution";
 import { createDealEvent } from "@/services/deals";
+import { CARD_BUTTON_SENDER } from "@/services/ai-v2/card-button-reply";
 import {
   parseButtonReplyId,
   parseStoredButtons,
@@ -76,7 +77,7 @@ async function persistBotOutbound(args: {
       content: args.content,
       direction: "out",
       messageType: args.messageType,
-      senderName: "Sistema",
+      senderName: CARD_BUTTON_SENDER,
       authorType: "bot",
       externalId: args.externalId,
       ...(args.mediaUrl ? { mediaUrl: args.mediaUrl } : {}),
@@ -146,12 +147,19 @@ export async function handleProductButtonClick(args: {
   contactId: string;
   replyId: string;
   buttonTitle: string | null;
-}): Promise<{ handled: boolean; actionsRun: string[]; errors: string[] }> {
+}): Promise<{
+  handled: boolean;
+  actionsRun: string[];
+  errors: string[];
+  /** O documento do produto foi enviado (não o aviso de indisponível). Ausente = não foi. */
+  documentSent?: true;
+}> {
   const parsed = parseButtonReplyId(args.replyId);
   if (!parsed) return { handled: false, actionsRun: [], errors: [] };
 
   const actionsRun: string[] = [];
   const errors: string[] = [];
+  let documentSent = false;
   const { organizationId, conversationId, contactId } = args;
 
   // Template que contém o botão.
@@ -230,6 +238,7 @@ export async function handleProductButtonClick(args: {
         gradeUrl,
         fileName: product?.courseConfig?.gradeFileName ?? null,
       });
+      documentSent = true;
     });
   } else {
     for (const action of button.actions) {
@@ -252,7 +261,7 @@ export async function handleProductButtonClick(args: {
     }
   }
 
-  return { handled: true, actionsRun, errors };
+  return { handled: true, actionsRun, errors, ...(documentSent ? { documentSent: true as const } : {}) };
 }
 
 async function runCustomAction(

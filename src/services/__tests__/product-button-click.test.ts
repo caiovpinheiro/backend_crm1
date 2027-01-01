@@ -228,6 +228,7 @@ describe("handleProductButtonClick", () => {
     expect(m.sendText).not.toHaveBeenCalled();
     expect(r.actionsRun).toEqual(["grade"]);
     expect(r.errors).toEqual([]);
+    expect(r.documentSent).toBe(true);
   });
 
   it("grade sem grade: texto de indisponível como bot, sem marca humana", async () => {
@@ -244,6 +245,19 @@ describe("handleProductButtonClick", () => {
     expect(m.sendText).not.toHaveBeenCalled();
     expect(m.sendMediaById).not.toHaveBeenCalled();
     expect(r.errors).toEqual([]);
+    expect(r.documentSent).toBeUndefined();
+  });
+
+  it("grade: envio falhou, documentSent ausente", async () => {
+    setButtons([{ id: "b1", label: "Ver grade curricular", kind: "grade" }]);
+    m.productFindFirst.mockResolvedValue({
+      name: "Curso X",
+      courseConfig: { gradeUrl: "/api/storage/org1/automation-media/g.pdf", gradeFileName: "Grade.pdf" },
+    });
+    m.sendMediaById.mockRejectedValueOnce(new Error("meta"));
+    const r = await handleProductButtonClick({ ...base, replyId: "pm:b1:prod1:deal1" });
+    expect(r.errors).toHaveLength(1);
+    expect(r.documentSent).toBeUndefined();
   });
 
   it("grade de outra org: trata como indisponível", async () => {

@@ -33,6 +33,8 @@ const mocks = vi.hoisted(() => {
     touchInbound: vi.fn(),
     maybeDistribute: vi.fn(),
     emitConversationCreated: vi.fn(),
+    agentReplies: vi.fn(),
+    recordSkip: vi.fn(),
   };
 });
 
@@ -114,6 +116,8 @@ vi.mock("@/services/meta-ad-resolver", mocks.empty);
 vi.mock("@/services/ai/turn-manager", () => ({
   onInboundMessageForAi: mocks.onInboundMessageForAi,
 }));
+vi.mock("@/services/ai-v2/card-button-reply", () => ({ agentRepliesAfterProductButton: mocks.agentReplies }));
+vi.mock("@/services/ai-v2/inbound-skip", () => ({ recordAiInboundSkip: mocks.recordSkip }));
 vi.mock("@/services/post-close-return", () => ({
   resolvePostCloseInbound: async () => null,
   isReturnToHumanTicket: async () => false,
@@ -261,6 +265,7 @@ beforeEach(() => {
   mocks.fireTrigger.mockResolvedValue(undefined);
   mocks.ensureInboundAiAttendance.mockResolvedValue(undefined);
   mocks.maybeDistribute.mockResolvedValue(undefined);
+  mocks.agentReplies.mockResolvedValue(false);
 });
 
 describe("webhook Meta — clique em botão de produto (pm:)", () => {
@@ -295,6 +300,80 @@ describe("webhook Meta — clique em botão de produto (pm:)", () => {
     expect(mocks.processSalesbotMessage).not.toHaveBeenCalled();
     expect(mocks.fireTrigger).not.toHaveBeenCalledWith("message_received", expect.anything());
     expect(mocks.onInboundMessageForAi).not.toHaveBeenCalled();
+  });
+
+  describe("opção do agente: responder depois do documento do botão", () => {
+    const click = (r: unknown) => mocks.handleProductButtonClick.mockResolvedValue(r);
+    const run = () => processMetaWebhookPayload(interactiveBody("pm:b1:p1:d1"), { metaWebhookEventId: null });
+    const expectSkipped = () => {
+      expect(mocks.onInboundMessageForAi).not.toHaveBeenCalled();
+      expect(mocks.recordSkip).toHaveBeenCalledTimes(1);
+      expect(mocks.recordSkip.mock.calls[0][0]).toMatchObject({ messageId: "msg-1", reason: "product_button" });
+    };
+
+    it("ligada: depois do documento, o clique vira um turno do agente e nenhum skip é gravado", async () => {
+      const order: string[] = [];
+      mocks.agentReplies.mockResolvedValue(true);
+      mocks.handleProductButtonClick.mockImplementation(async () => {
+        await new Promise((r) => setTimeout(r, 5));
+        order.push("documento");
+        return { handled: true, actionsRun: ["grade"], errors: [], documentSent: true };
+      });
+      mocks.onInboundMessageForAi.mockImplementationOnce(() => { order.push("turno"); });
+      await run();
+      expect(order).toEqual(["documento", "turno"]);
+      expect(mocks.onInboundMessageForAi).toHaveBeenCalledTimes(1);
+      expect(mocks.onInboundMessageForAi).toHaveBeenCalledWith({
+        organizationId: "org-1",
+        conversationId: "conv-1",
+        contactId: "contact-1",
+        messageId: "msg-1",
+        userMessage: expect.stringContaining("Ver grade curricular"),
+        channel: "meta",
+      });
+      expect(mocks.recordSkip).not.toHaveBeenCalled();
+      expect(mocks.fireTrigger).not.toHaveBeenCalledWith("message_received", expect.anything());
+      expect(mocks.processSalesbotMessage).not.toHaveBeenCalled();
+    });
+
+    it("desligada: skip product_button, agente não chamado", async () => {
+      click({ handled: true, actionsRun: ["grade"], errors: [], documentSent: true });
+      await run();
+      expect(mocks.agentReplies).toHaveBeenCalledWith("conv-1");
+      expectSkipped();
+    });
+
+    it("ligada, com automação do contato em espera (ou sem conseguir saber): não abre turno", async () => {
+      mocks.agentReplies.mockResolvedValue(true);
+      click({ handled: true, actionsRun: ["grade"], errors: [], documentSent: true });
+      mocks.contactHasPausedAutomation.mockResolvedValue(true);
+      await run();
+      expect(mocks.contactHasPausedAutomation).toHaveBeenCalledWith("contact-1");
+      expectSkipped();
+      mocks.recordSkip.mockClear();
+      mocks.contactHasPausedAutomation.mockRejectedValue(new Error("banco"));
+      await run();
+      expectSkipped();
+    });
+
+    it("ligada, mas o botão é de ação customizada, o envio falhou ou o clique deu erro: comportamento de sempre", async () => {
+      mocks.agentReplies.mockResolvedValue(true);
+      for (const r of [
+        { handled: true, actionsRun: ["move_queue", "add_tag"], errors: [] },
+        { handled: true, actionsRun: [], errors: ["grade: falhou"] },
+        { handled: true, actionsRun: ["grade"], errors: [] }, // aviso de indisponível, sem documento
+        { handled: false, actionsRun: [], errors: [] },
+      ]) {
+        mocks.recordSkip.mockClear();
+        click(r);
+        await run();
+        expectSkipped();
+      }
+      mocks.recordSkip.mockClear();
+      mocks.handleProductButtonClick.mockRejectedValue(new Error("x"));
+      await run();
+      expectSkipped();
+    });
   });
 
   it("automação pausada em outro canal: não é retomada nem reaberta; clique vai ao ticket do canal que recebeu", async () => {

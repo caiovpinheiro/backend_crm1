@@ -12,6 +12,7 @@ import { generateWithTools } from "@/services/ai/provider";
 import { allowedFlowIdsFor, schedulingGuideOptions, writableFieldsForGuide } from "@/services/ai-v2/action-policy";
 import { executeV2Actions, sendV2TextMessage, v2HumanBehavior, type V2ActionContext, type V2ActionResult } from "@/services/ai-v2/actions";
 import { agendaTimezone, isOptOut, normalizeForMatch } from "@/services/ai-v2/agenda";
+import { CARD_BUTTON_ROW_SELECT, cardButtonDocuments, cardButtonDocumentsNote, loadCardButtonDocuments, repliesAfterCardButton } from "@/services/ai-v2/card-button-reply";
 import { checkV2CostCap } from "@/services/ai-v2/cost-guard";
 import { unsupportedFigures } from "@/services/ai-v2/ground-reply";
 import { profilePromptSection } from "@/services/ai-v2/conversation-profile";
@@ -651,9 +652,13 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   // Ferramenta final do contrato: sem `execute`, o laço do modelo termina nela.
   tools[DECISION_TOOL] = decisionTool();
 
-  const rows = await prisma.message.findMany({ where: { conversationId: a.conversationId, isPrivate: false, messageType: { not: "note" } }, orderBy: { createdAt: "desc" }, take: 30, select: { direction: true, content: true, createdAt: true } });
-  const messages: ModelMessage[] = rows.reverse().map((m) => ({ role: m.direction === "out" ? "assistant" as const : "user" as const, content: m.content || "[mídia]" }));
-  while (messages.at(-1)?.role === "user") messages.pop();
+  const cardReply = repliesAfterCardButton(a.config);
+  const rows = await prisma.message.findMany({ where: { conversationId: a.conversationId, isPrivate: false, messageType: { not: "note" } }, orderBy: { createdAt: "desc" }, take: 30, select: { direction: true, content: true, createdAt: true, ...(cardReply ? CARD_BUTTON_ROW_SELECT : {}) } });
+  // Clique no botão do cartão: o documento já saiu depois dele. O clique vai só como mensagem atual e o envio, como fato (`systemFor`).
+  let cardDocs: Array<{ id?: string; content?: string | null }> = cardReply ? cardButtonDocuments(rows, turnMessageIds) : [];
+  const skip = new Set(cardDocs.length ? [...cardDocs.map((d) => d.id), ...turnMessageIds] : []);
+  const messages: ModelMessage[] = rows.reverse().filter((m) => !skip.has(m.id)).map((m) => ({ role: m.direction === "out" ? "assistant" as const : "user" as const, content: m.content || "[mídia]" }));
+  if (!cardDocs.length) while (messages.at(-1)?.role === "user") messages.pop();
   messages.push({ role: "user", content: a.userMessage });
   // Só os avisos que este agente gravou: nota de pessoa da equipe não entra no texto de quem fala com o cliente.
   // Só ação do atendimento gravada NESTA conversa: a nota é do agente, existe como nota privada desta conversa (a tabela de notas é por contato, não por conversa) e não é um aviso automático.
@@ -670,6 +675,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     prior?.criterio || prior?.objecao || prior?.limite || priorRequests.length ? `Da conversa até aqui (contexto, não regra): ${JSON.stringify({ momento: prior?.momento, criterio_dito_pela_pessoa: prior?.criterio, objecao: prior?.objecao, valor_maximo_dito_pela_pessoa: prior?.limite, pedidos_registrados: priorRequests })}` : "",
     done.length || doubtful.length ? `Uma tentativa anterior deste mesmo turno já fez: ${JSON.stringify(done.filter((r) => r.ok).map((r) => r.action.type))}. Não repita.${doubtful.length ? ` Pode ter sido feito, sem confirmação: ${JSON.stringify(doubtful)}. Não afirme que foi feito.` : ""}` : "",
     told.length ? `Avisos que você já gravou para a equipe nesta conversa: ${JSON.stringify(told)}. Se perguntarem, confirme o que está aqui. Avise de novo só quando houver informação nova.` : "",
+    cardButtonDocumentsNote(cardDocs),
     a.queued ? "A equipe já foi avisada desta conversa e pode demorar. Continue atendendo normalmente." : "",
     conv.state.postponed ? "Esta pessoa já adiou a decisão antes nesta conversa." : "",
     stopped ? "Esta pessoa pediu para não receber mensagens. Só responda ao que ela perguntar, sem oferta." : "",
@@ -679,7 +685,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     profileBlock(a.config),
     `Cadastro: ${JSON.stringify({ contato: a.context.citableContact ?? null, negocio: a.context.citableDeal ?? null, etapa: a.context.selectedDealRaw?.["stage"] ?? null })}`,
   ].filter(Boolean).join("\n\n");
-  const system = systemFor(true);
+  let system = systemFor(true);
 
   const internal = (await prisma.message.findMany({ where: { conversationId: a.conversationId, isPrivate: true }, orderBy: { createdAt: "desc" }, take: 8, select: { content: true } })).map((m) => m.content?.slice(0, 300));
   const pending = async () => (await prisma.aIV2ScheduledSend.findMany({ where: { conversationId: a.conversationId, status: "PENDING" }, orderBy: { dueAt: "asc" }, take: 3, select: { dueAt: true, reason: true } })).map((x) => ({ quando: x.dueAt.toLocaleString("sv-SE", { timeZone: agendaTimezone(a.config) }), motivo: x.reason }));
@@ -829,7 +835,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const unproven = async (t: string): Promise<string[] | null> => {
     // Sem nenhum vocabulário de ação feita, promessa, terceiro ou comparação: nada a conferir (poupa uma ida ao modelo).
     if (!mayClaim(t)) return [];
-    const facts = JSON.stringify({ registros_gravados_antes: told.map((texto) => ({ tipo: "nota para a equipe gravada pelo atendimento em turno anterior", texto })), feito_neste_turno: [...used.map((u) => ({ ferramenta: u.toolName, pedido: u.args, resultado: /search/.test(u.toolName) ? "consulta" : u.result })), ...done.filter((r) => r.ok).map((r) => ({ ferramenta: r.action.type, resultado: "feito neste turno" }))], registros_internos_anteriores: internal, retomadas_agendadas: await pending().catch(() => []), conversa_na_fila_da_equipe: a.queued === true }).slice(0, 10500);
+    const facts = JSON.stringify({ registros_gravados_antes: told.map((texto) => ({ tipo: "nota para a equipe gravada pelo atendimento em turno anterior", texto })), feito_neste_turno: [...used.map((u) => ({ ferramenta: u.toolName, pedido: u.args, resultado: /search/.test(u.toolName) ? "consulta" : u.result })), ...done.filter((r) => r.ok).map((r) => ({ ferramenta: r.action.type, resultado: "feito neste turno" })), ...cardDocs.map((d) => ({ ferramenta: "envio de documento pelo sistema", pedido: d.content, resultado: "feito neste turno" }))], registros_internos_anteriores: internal, retomadas_agendadas: await pending().catch(() => []), conversa_na_fila_da_equipe: a.queued === true }).slice(0, 10500);
     for (let i = 0; i < 2; i++) {
       const r = await generateWithTools({ model: a.model ?? a.config.model, apiKey: chatKey, tools: {}, maxSteps: 1, maxOutputTokens: 400, system: "Você confere uma mensagem de atendimento antes do envio, comparando com os registros do sistema. Aponte só as frases que: (1) afirmam que o atendimento já fez, anotou, avisou, reservou, enviou, alterou ou agendou algo que não aparece nos registros com resultado ok e sobre o mesmo assunto, ou negam ter feito o que os registros mostram; (2) prometem que uma pessoa ou a equipe vai confirmar, retornar ou resolver, ou que o atendimento fará algo mais tarde, sem aviso à equipe ou agendamento registrado sobre isso; (3) prometem aprovação, concessão ou prazo de resposta a pedido de condição melhor (request_better_terms só prova que o pedido foi registrado, nunca que será aprovado nem quando será respondido); (4) dizem qual item é o mais barato, o mais caro ou o menor preço sem offers_by_price, ou diferente do que ela devolveu. Transferência (handoff) com resultado ok, ou call_team com transfereConversa true, prova que a conversa é passada a uma pessoa da equipe: dizer que passou ou está passando a conversa para alguém da equipe, ou que a equipe continua o atendimento, confere (prazo e aprovação, não). Registros de turnos anteriores (registros_gravados_antes, registros_internos_anteriores) provam que a equipe foi avisada ou que o pedido foi registrado quando tratam do mesmo assunto da frase: a frase que só confirma isso ao cliente que perguntou não é apontada. Nunca provam nada a fala do cliente, o texto da própria mensagem e as regras do negócio. Não aponte: informação sobre regras e funcionamento do negócio, perguntas, ofertas de ajuda, o que o cliente fará, o que já foi dito como impossível. Copie cada frase apontada, uma por linha, sem comentar. Se não houver, responda só OK.", messages: [{ role: "user", content: `Registros: ${facts}\n\nCliente: ${userMsg}\n\nMensagem a conferir:\n${t}` }] }).catch(() => null);
       if (r) { tokensIn += r.inputTokens; tokensOut += r.outputTokens; }
@@ -927,6 +933,9 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     if (cp.kind !== "keep") {
       userMsg = cp.mergedUserMessage;
       turnMessageIds.push(...cp.absorbedMessageIds);
+      // O clique no botão do cartão pode ter chegado junto: o documento que ele enviou também é fato deste turno.
+      const absorbedDocs = cardReply ? await loadCardButtonDocuments(a.conversationId, cp.absorbedMessageIds) : [];
+      if (absorbedDocs.length) { cardDocs = [...cardDocs, ...absorbedDocs.filter((d) => !cardDocs.some((c) => c.id === d.id))]; system = systemFor(true); }
       messages[messages.length - 1] = { role: "user", content: userMsg };
       rewrites += 1;
       if (cp.kind === "redo_all") {

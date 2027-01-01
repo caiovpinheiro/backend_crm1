@@ -306,6 +306,8 @@ export interface V2ProductPolicy {
    * enviado é o único curso do negócio) e o gatilho "Produto enviado" dispara. Ausente ou falso = não mexe no negócio.
    */
   linkDealProduct?: boolean;
+  /** Só no nível do agente. Depois que o botão do cartão envia o documento do produto, o agente responde ao clique. Ausente ou falso = o clique não vira turno do agente. */
+  replyAfterCardButton?: boolean;
   /** Opção de preço (canal) do produto que o agente usa. Vazio = preço de tabela. */
   priceChannel?: string;
   /** Só o gateway usa. Opções de preço que o agente pode apresentar depois da oferta inicial (`priceChannel`), na ordem. Ausente = nenhuma. */

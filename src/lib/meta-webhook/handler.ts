@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { recordAiInboundSkip } from "@/services/ai-v2/inbound-skip";
+import { agentRepliesAfterProductButton } from "@/services/ai-v2/card-button-reply";
 import { Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/prisma";
@@ -3958,7 +3959,9 @@ export async function processMetaWebhookPayload(
             // a mensagem já foi gravada, contada como não lida, publicada e
             // notificada acima. A ação do botão responde ao cliente; IA,
             // salesbot/automação pausada, `message_received` e o agente de IA
-            // não devem tratar o clique como mensagem nova.
+            // não devem tratar o clique como mensagem nova. Exceção opcional por
+            // agente (`productPolicy.replyAfterCardButton`): depois do documento,
+            // o clique vira turno do agente que já está com a conversa.
             if (isProductButtonClick) {
               const click = await handleProductButtonClick({
                 organizationId: conversation.organizationId,
@@ -3987,6 +3990,28 @@ export async function processMetaWebhookPayload(
                   assignedToId: conversation.assignedToId ?? null,
                   skipAiFirstAttendance: true,
                 }).catch((err) => log.warn("Falha ao distribuir após clique em botão de produto:", err));
+              }
+              // O envio do documento já terminou (await acima): o agente fala depois dele.
+              // Com automação do contato em espera, não: ela seguiria armada por trás
+              // da conversa (o clique não passa pelo salesbot). Na dúvida, não abre turno.
+              if (
+                click?.documentSent &&
+                (await agentRepliesAfterProductButton(conversation.id)) &&
+                !(await contactHasPausedAutomation(contact.id).catch(() => true))
+              ) {
+                log.info(
+                  { event: "product_button_ai_turn", conversationId: conversation.id, messageId: msgCreated.id },
+                  "[ai-turn] product_button_ai_turn",
+                );
+                void onInboundMessageForAi({
+                  organizationId: conversation.organizationId,
+                  conversationId: conversation.id,
+                  contactId: contact.id,
+                  messageId: msgCreated.id,
+                  userMessage: parsed.text,
+                  channel: "meta",
+                });
+                continue;
               }
               log.info(
                 {

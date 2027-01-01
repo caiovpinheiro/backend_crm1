@@ -35,6 +35,7 @@ import { actionValueAllowed, allowedActionTypes, allowedFlowIdsFor, allowedMessa
 
 export { mentionsHumanRequest };
 import { guardV2Output } from "./output-guard";
+import { CARD_BUTTON_ROW_SELECT, cardButtonDocuments, cardButtonDocumentsNote, isCardButtonDocument, loadCardButtonDocuments, repliesAfterCardButton } from "./card-button-reply";
 import { messageModelFilesOnly, messageModelModeFor } from "@/lib/ai-v2/message-model-mode";
 import { customSystemMessage, systemMessage } from "@/lib/ai-v2/system-messages";
 import { isDeferralText, isShortAckText } from "@/lib/ai-agents/tabulation-classify-policy";
@@ -392,10 +393,33 @@ async function gatewayLedgerEnd(orgId: string, input: V2TurnInput, ownsTurn: () 
 }
 
 /**
+ * Depois de `since` só saiu o documento que o botão do cartão enviou pelo
+ * clique deste turno: ele não é resposta do agente. Consultado só quando já
+ * se achou alguma saída e só com a opção do agente ligada (`cardReply`).
+ */
+async function onlyCardDocumentSince(conversationId: string, messageIds: string[] | undefined, since: Date): Promise<boolean> {
+  const docs = await loadCardButtonDocuments(conversationId, messageIds);
+  if (docs.length === 0) return false;
+  const other = await prisma.message.findFirst({
+    where: {
+      conversationId,
+      direction: "out",
+      isPrivate: false,
+      authorType: { in: ["bot", "human"] },
+      messageType: { notIn: ["note", SUMMARY_MESSAGE_TYPE] },
+      createdAt: { gt: since },
+      id: { notIn: docs.map((d) => d.id!) },
+    },
+    select: { id: true },
+  });
+  return !other;
+}
+
+/**
  * As mensagens do turno chegaram antes da última resposta do agente: o
  * turno anterior (que rodava quando elas chegaram) já respondeu.
  */
-async function arrivedBeforeLastReply(conversationId: string, messageIds: string[] | undefined): Promise<boolean> {
+async function arrivedBeforeLastReply(conversationId: string, messageIds: string[] | undefined, cardReply: boolean): Promise<boolean> {
   if (!messageIds?.length) return false;
   try {
     const db = prisma as unknown as {
@@ -422,7 +446,7 @@ async function arrivedBeforeLastReply(conversationId: string, messageIds: string
       },
       select: { id: true },
     });
-    return !!reply;
+    return !!reply && !(cardReply && (await onlyCardDocumentSince(conversationId, messageIds, last)));
   } catch {
     return false;
   }
@@ -434,7 +458,7 @@ async function arrivedBeforeLastReply(conversationId: string, messageIds: string
  * (ou reenfileirado) rodando depois do turno da mensagem seguinte:
  * responder a antiga agora manda a mesma resposta duas vezes.
  */
-async function conversationMovedOn(conversationId: string, messageIds: string[] | undefined): Promise<boolean> {
+async function conversationMovedOn(conversationId: string, messageIds: string[] | undefined, cardReply: boolean): Promise<boolean> {
   if (!messageIds?.length) return false;
   try {
     const db = prisma as unknown as {
@@ -465,7 +489,7 @@ async function conversationMovedOn(conversationId: string, messageIds: string[] 
       },
       select: { id: true },
     });
-    return !!reply;
+    return !!reply && !(cardReply && (await onlyCardDocumentSince(conversationId, messageIds, new Date(first.createdAt))));
   } catch {
     return false;
   }
@@ -515,7 +539,7 @@ export function isFlowFormReplyText(text: string): boolean {
  * respondeu ao primeiro clique: o segundo não vira turno. Antes o modelo
  * "confirmava de novo" e refazia a pergunta seguinte.
  */
-async function isRepeatedInteractiveReply(conversationId: string, text: string, messageIds: string[] | undefined): Promise<boolean> {
+async function isRepeatedInteractiveReply(conversationId: string, text: string, messageIds: string[] | undefined, cardReply: boolean): Promise<boolean> {
   // Resposta de formulário (Flow) nunca é clique duplo: reenviar o mesmo
   // formulário é resposta ao "preencha de novo" do agente (DNAWORK #82167,
   // CEP errado reenviado igual ficava sem resposta).
@@ -524,12 +548,14 @@ async function isRepeatedInteractiveReply(conversationId: string, text: string, 
     const db = prisma as unknown as {
       message: { findMany: (args: unknown) => Promise<Array<{ direction: string; content: string | null; messageType: string | null }>> };
     };
-    const rows = await db.message.findMany({
+    const recent = await db.message.findMany({
       where: { conversationId, isPrivate: false, ...(messageIds?.length ? { id: { notIn: messageIds } } : {}) },
       orderBy: { createdAt: "desc" },
       take: 3,
-      select: { direction: true, content: true, messageType: true },
+      select: cardReply ? CARD_BUTTON_ROW_SELECT : { direction: true, content: true, messageType: true },
     });
+    // O documento que o botão do cartão envia não é resposta do agente ao clique.
+    const rows = cardReply ? recent.filter((m) => !isCardButtonDocument(m)) : recent;
     if (rows.length < 2 || rows[0].direction !== "out") return false;
     const prevIn = rows.find((r) => r.direction === "in");
     if (!prevIn || (prevIn.messageType ?? "").toLowerCase() !== "interactive") return false;
@@ -583,7 +609,7 @@ export function shortcutTooNarrowFor(rule: { conditions?: Array<{ type: string }
   return words >= 35 && asks >= 2;
 }
 
-async function inboundAlreadyAnswered(conversationId: string, messageIds: string[] | undefined): Promise<boolean> {
+async function inboundAlreadyAnswered(conversationId: string, messageIds: string[] | undefined, cardReply: boolean): Promise<boolean> {
   if (!messageIds?.length) return false;
   try {
     const db = prisma as unknown as {
@@ -608,7 +634,7 @@ async function inboundAlreadyAnswered(conversationId: string, messageIds: string
       },
       select: { id: true },
     });
-    return !!reply;
+    return !!reply && !(cardReply && (await onlyCardDocumentSince(conversationId, messageIds, last)));
   } catch {
     return false;
   }
@@ -924,6 +950,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     return { handoff: false, closed: false, error: "Agent inactive" };
   }
   const config = agent.config;
+  const cardReply = repliesAfterCardButton(config);
   // Linhagem (E1.1): a versão publicada que ESTE turno carregou, do agente que
   // responde agora — nunca a do estado da conversa, que fica presa ao primeiro
   // agente depois de uma transferência e a conversas antigas. E o rótulo de
@@ -981,7 +1008,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // Nova tentativa do mesmo turno depois de uma falha: se a anterior já tinha
   // respondido (o erro veio depois do envio), não responde de novo — o
   // cliente recebia duas respostas, às vezes diferentes.
-  const retryAfterReply = (input.attempt ?? 0) > 0 && (await arrivedBeforeLastReply(input.conversationId, input.messageIds));
+  const retryAfterReply = (input.attempt ?? 0) > 0 && (await arrivedBeforeLastReply(input.conversationId, input.messageIds, cardReply));
   // Gateway: o turno que já fez algo tem registro durável. A nova tentativa vai ao gateway, que usa o registro para não repetir
   // ação e ainda entregar a resposta que faltou. Sem registro (ou sem gateway para este agente/telefone) vale a regra de sempre.
   const deferredToGateway = retryAfterReply && !!input.turnId && (await gatewayHasLedger(orgId, resolved!.agentConfigId, phone, input.turnId));
@@ -1090,7 +1117,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // Clique numa opção da pergunta que o agente acabou de mandar é resposta,
   // mesmo com o mesmo rótulo do clique anterior: o agente perguntou de novo
   // ("você escolheu as duas, qual delas?") e o cliente respondeu.
-  if (!chosenOption && (input.messageType ?? "").toLowerCase() === "interactive" && (await isRepeatedInteractiveReply(input.conversationId, input.userMessage, input.messageIds))) {
+  if (!chosenOption && (input.messageType ?? "").toLowerCase() === "interactive" && (await isRepeatedInteractiveReply(input.conversationId, input.userMessage, input.messageIds, cardReply))) {
     traceStep("opções", "Clique repetido na opção que acabou de ser respondida → sem novo turno");
     await logV2Turn({
       organizationId: orgId, conversationId: input.conversationId, agentId: resolved.agentConfigId, turnId: input.turnId,
@@ -1266,7 +1293,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     (!input.messageType || input.messageType === "text") &&
     isFillerMessage(input.userMessage) &&
     !deferredToGateway &&
-    (await arrivedBeforeLastReply(input.conversationId, input.messageIds))
+    (await arrivedBeforeLastReply(input.conversationId, input.messageIds, cardReply))
   ) {
     traceStep("entrada", "Mensagem sem pedido novo que chegou enquanto ele respondia a anterior → sem resposta (a resposta já cobriu)");
     await logV2Turn({
@@ -1282,7 +1309,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // Turno de uma mensagem antiga (copiado na transferência entre agentes ou
   // reenfileirado): o cliente já mandou outra depois e ela já foi
   // respondida. Responder a antiga agora duplica a resposta.
-  if (stage !== "closed" && (await conversationMovedOn(input.conversationId, input.messageIds))) {
+  if (stage !== "closed" && (await conversationMovedOn(input.conversationId, input.messageIds, cardReply))) {
     traceStep("entrada", "O cliente já mandou outra mensagem depois desta e ela já foi respondida → este turno não responde");
     await logV2Turn({
       organizationId: orgId, conversationId: input.conversationId, agentId: resolved.agentConfigId, turnId: input.turnId,
@@ -1897,7 +1924,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
       traceStep("regra", `Atalho "${rule.name ?? rule.id}" já respondeu nesta conversa → não repete; a mensagem segue para o agente`);
       counters.guidanceGiven = true;
       rule = null;
-    } else if (handedByAnotherAgent && (await inboundAlreadyAnswered(input.conversationId, input.messageIds))) {
+    } else if (handedByAnotherAgent && (await inboundAlreadyAnswered(input.conversationId, input.messageIds, cardReply))) {
       traceStep("regra", `Atalho "${rule.name ?? rule.id}" casou, mas o agente anterior já respondeu a esta mensagem → não repete; segue para o agente`);
       rule = null;
     }
@@ -3799,7 +3826,7 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
     // no primeiro turno sem ter respondido nada. O aviso do agente anterior
     // ("vou te passar para…") já cobriu — repetir soa como ninguém atender.
     // Se o anterior foi transparente (sem aviso), este aviso sai.
-    if (!opts.skipMessage && handedByAnotherAgent && !sentReply && (await inboundAlreadyAnswered(input.conversationId, input.messageIds))) {
+    if (!opts.skipMessage && handedByAnotherAgent && !sentReply && (await inboundAlreadyAnswered(input.conversationId, input.messageIds, cardReply))) {
       if (await previousAgentAnnouncedTransfer(input.conversationId, stateRow?.agentId)) {
         traceStep("transferência", "Transferência em cadeia logo após receber a conversa: o aviso do agente anterior já cobriu → sem novo aviso");
         opts = { ...opts, skipMessage: true };
@@ -3978,18 +4005,26 @@ async function callLLMWithTheme(
   }
 
   const previousMessages: Array<{ role: "user" | "assistant"; content: string }> = [];
+  const cardReply = repliesAfterCardButton(config);
   // Carrega últimas mensagens do histórico
   try {
-    const rows = await (prisma as unknown as {
+    let rows = await (prisma as unknown as {
       message: {
-        findMany: (args: { where: Record<string, unknown>; orderBy: { createdAt: "desc" }; take: number; select: Record<string, boolean> }) => Promise<Array<{ id: string; direction: string; content: string; authorType: string; messageType: string; organizationId: string; templateConfigId: string | null; senderName: string | null }>>;
+        findMany: (args: { where: Record<string, unknown>; orderBy: { createdAt: "desc" }; take: number; select: Record<string, boolean> }) => Promise<Array<{ id: string; direction: string; content: string; authorType: string; messageType: string; organizationId: string; templateConfigId: string | null; senderName: string | null; aiAgentUserId?: string | null; createdAt?: Date }>>;
       };
     }).message.findMany({
       where: { conversationId: input.conversationId, messageType: { not: "note" }, isPrivate: false },
       orderBy: { createdAt: "desc" },
       take: 10,
-      select: { id: true, direction: true, content: true, authorType: true, messageType: true, organizationId: true, templateConfigId: true, senderName: true },
+      select: { id: true, direction: true, content: true, authorType: true, messageType: true, organizationId: true, templateConfigId: true, senderName: true, ...(cardReply ? CARD_BUTTON_ROW_SELECT : {}) },
     });
+    // Clique no botão do cartão: o documento já saiu depois dele. O clique vai só como mensagem atual e o envio, como fato.
+    const cardDocs = cardReply ? cardButtonDocuments(rows, input.messageIds) : [];
+    if (cardDocs.length > 0) {
+      const skip = new Set([...cardDocs.map((d) => d.id), ...(input.messageIds ?? [])]);
+      rows = rows.filter((m) => !skip.has(m.id));
+      themeInstructions = [themeInstructions, cardButtonDocumentsNote(cardDocs)].filter(Boolean).join("\n");
+    }
     // Áudio/imagem já entendidos entram com o conteúdo, não com "[Áudio]".
     const mediaRows = rows.filter((m) => m.direction === "in" && understoodKindOf(m.messageType));
     const mediaTexts = mediaRows.length > 0 ? await getMediaTexts(mediaRows[0].organizationId, mediaRows.map((m) => m.id)) : new Map<string, string>();
@@ -4128,7 +4163,7 @@ async function handoffAndReply(
   // do aviso do anterior.
   let skipNotice = false;
   const receivedNow = !!stateRow && stateRow.agentId !== resolved.agentConfigId;
-  if (receivedNow && (await inboundAlreadyAnswered(input.conversationId, input.messageIds)) && (await previousAgentAnnouncedTransfer(input.conversationId, stateRow?.agentId))) {
+  if (receivedNow && (await inboundAlreadyAnswered(input.conversationId, input.messageIds, repliesAfterCardButton(config))) && (await previousAgentAnnouncedTransfer(input.conversationId, stateRow?.agentId))) {
     traceStep("transferência", "Transferência em cadeia logo após receber a conversa: o aviso do agente anterior já cobriu → sem novo aviso");
     skipNotice = true;
   } else if (fallbackDestination.type === "ai_agent" && fallbackDestination.id) {
