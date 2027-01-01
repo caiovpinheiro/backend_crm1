@@ -13,6 +13,7 @@
 
 import { Prisma } from "@prisma/client";
 
+import { withDistributionBoardWrites } from "@/lib/board-write-grouping";
 import { getConversationSession } from "@/lib/channel-session";
 import { isDistributionEnabled } from "./enabled";
 import { ASSIGN_OWNER_VIA, orgSwitchAppliesTo } from "./mode";
@@ -707,6 +708,11 @@ async function writeProtectedLogOnce(input: ExecuteDistributionInput): Promise<v
 export async function executeDistribution(
   rawInput: ExecuteDistributionInput,
 ): Promise<DistributionResult> {
+  // Pedido de uma pessoa (`MANUAL`) atualiza o board na hora; os demais agrupam.
+  return withDistributionBoardWrites(rawInput.triggerSource, () => runDistribution(rawInput));
+}
+
+async function runDistribution(rawInput: ExecuteDistributionInput): Promise<DistributionResult> {
   // Replay com handoff real: resolve quem SERIA escolhido, sem atribuir.
   // Um replay não pode colocar conversa de teste na fila de um consultor.
   if (isReplaySandboxActive()) {

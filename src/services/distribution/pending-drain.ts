@@ -8,6 +8,7 @@ import {
   enqueueDistributionDrain,
   isFreshDrainEnqueue,
 } from "@/lib/distribution-drain-queue";
+import { withGroupedBoardWrites } from "@/lib/board-write-grouping";
 import { metrics } from "@/lib/metrics";
 import { debugInfo, debugWarn } from "@/lib/debug-log";
 import { activeInboxQueueGuardWhere } from "@/lib/inbox-queue-membership";
@@ -410,17 +411,21 @@ export async function processPendingDistributionQueue(opts: {
           const requested = requestedSources.get(it.id);
           if (!requested) continue;
           const queuedOwnership = ownershipModes.get(it.id);
-          const result = await executeDistribution({
-            dealId: queuedOwnership?.dealId ?? null,
-            contactId: it.contactId,
-            conversationId: it.id,
-            distributionType: null,
-            triggerSource: requested,
-            departmentId: it.departmentId,
-            reassign: true,
-            allowOrgWideFallback: false,
-            ...(queuedOwnership ? { ownershipMode: queuedOwnership.mode } : {}),
-          });
+          // A drenagem é automática mesmo quando o pedido original foi de uma
+          // pessoa (`MANUAL`): o board agrupa a invalidação.
+          const result = await withGroupedBoardWrites(() =>
+            executeDistribution({
+              dealId: queuedOwnership?.dealId ?? null,
+              contactId: it.contactId,
+              conversationId: it.id,
+              distributionType: null,
+              triggerSource: requested,
+              departmentId: it.departmentId,
+              reassign: true,
+              allowOrgWideFallback: false,
+              ...(queuedOwnership ? { ownershipMode: queuedOwnership.mode } : {}),
+            }),
+          );
           debugWarn(
             "[DBG-e46688 retry] executeDistribution",
             () => JSON.stringify({

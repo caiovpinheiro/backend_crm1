@@ -31,6 +31,7 @@
 
 import { Prisma } from "@prisma/client";
 
+import { withDistributionBoardWrites } from "@/lib/board-write-grouping";
 import { getConversationSession } from "@/lib/channel-session";
 import { prisma, type ScopedTx } from "@/lib/prisma";
 import { getOrgIdOrThrow } from "@/lib/request-context";
@@ -547,7 +548,7 @@ export async function executeLeadsDistribution(
     | { kind: "DONO_PRESERVADO"; ownerId: string | null; ownerName: string | null };
 
   try {
-    txOutcome = await prisma.$transaction(async (tx) => {
+    txOutcome = await withDistributionBoardWrites(input.triggerSource, () => prisma.$transaction(async (tx) => {
       // Serializa o claim por organização (duas atribuições no mesmo instante).
       await tx.$executeRaw`
         SELECT pg_advisory_xact_lock(hashtextextended(${orgId + ":leads-rotation"}, 0))
@@ -732,7 +733,7 @@ export async function executeLeadsDistribution(
         pipelineId,
         fromOwnerId,
       };
-    });
+    }));
   } catch (e) {
     // Corrida no MESMO step (dois workers): a unique da execution decide.
     if (
@@ -803,7 +804,9 @@ export async function executeLeadsDistribution(
   const { slot, pipelineId, fromOwnerId, assignmentId } = txOutcome;
 
   if (pipelineId) {
-    await invalidateBoardsForPipelines([pipelineId]).catch(() => {});
+    await withDistributionBoardWrites(input.triggerSource, () =>
+      invalidateBoardsForPipelines([pipelineId]),
+    ).catch(() => {});
   }
 
   if (

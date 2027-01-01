@@ -1055,3 +1055,27 @@ describe("executeLeadsDistribution — modo de propriedade explícito (repasse d
     }
   });
 });
+
+describe("board: a troca de dono agrupa a invalidação, salvo pedido de uma pessoa", () => {
+  it.each([
+    ["AUTOMATION", true],
+    ["SYSTEM", true],
+    ["MANUAL", false],
+  ] as const)("origem %s → agrupa: %s", async (triggerSource, grouped) => {
+    const { isGroupedBoardWrite } = await import("@/lib/board-write-grouping");
+    const seen: boolean[] = [];
+    resetDb();
+    addParticipant("u1", 1);
+    addConversation("c1", "ct1", null);
+    assignOwnerToContactClusterTx.mockImplementationOnce(async () => {
+      seen.push(isGroupedBoardWrite()); // escrita, dentro da transação
+      return { contactId: "ct1", dealIds: ["d1"], fromOwnerId: null, pipelineIds: ["p1"], agentChangedDeals: [] };
+    });
+    invalidateBoardsForPipelines.mockImplementationOnce(async () => {
+      seen.push(isGroupedBoardWrite());
+    });
+    const r = await executeLeadsDistribution({ conversationId: "c1", contactId: "ct1", triggerSource });
+    expect(r.reason).toBe("ASSIGNED");
+    expect(seen).toEqual([grouped, grouped]);
+  });
+});

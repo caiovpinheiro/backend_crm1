@@ -9,6 +9,7 @@ import {
   boardEtagFreshness,
   boardEtagMatches,
   boardNotModified,
+  type BoardEtagInput,
   computeBoardEtag,
   withBoardEtag,
 } from "@/lib/cache/board-etag";
@@ -189,31 +190,30 @@ async function loadBoard(
   }
 
   const dealWhere = andDealWhere(visibility!.dealWhere, funnelDealWhere(authz));
-  const etag = await timing.time("etag", () =>
-    computeBoardEtag({
-      orgId,
+  const etagInput: BoardEtagInput = {
+    orgId,
+    pipelineId,
+    kind: "board",
+    variant: canonicalBoardVariant({
       pipelineId,
-      kind: "board",
-      variant: canonicalBoardVariant({
-        pipelineId,
-        visibilityWhere: dealWhere,
-        statusFilter: req.status,
-        advancedFilters: req.filters,
-        limitOptions: req.limit,
-        stageScope,
-      }),
-      freshness: boardEtagFreshness({
-        sortField: req.limit.sortField,
-        filters: canonicalBoardFilters(req.filters, pipelineId),
-      }),
+      visibilityWhere: dealWhere,
+      statusFilter: req.status,
+      advancedFilters: req.filters,
+      limitOptions: req.limit,
+      stageScope,
     }),
-  );
+    freshness: boardEtagFreshness({
+      sortField: req.limit.sortField,
+      filters: canonicalBoardFilters(req.filters, pipelineId),
+    }),
+  };
+  const etag = await timing.time("etag", () => computeBoardEtag(etagInput));
   if (boardEtagMatches(request, etag)) {
     log.debug({ method, pipelineId, timing: timing.toJSON() }, "[board] 304");
     return boardNotModified(request, etag, timing);
   }
 
-  const { json, source } = await getBoardJson(
+  const { json, source, stamp } = await getBoardJson(
     pipelineId,
     dealWhere,
     req.status,
@@ -222,9 +222,12 @@ async function loadBoard(
     {
       stageVisible: (stageId) => canViewStage(authz, stageId),
       stageScope,
+      volatile: etagInput.freshness.volatile,
       timing,
     },
   );
+  // Do corpo que está saindo, não do estado atual (pode ser o último valor).
+  const servedEtag = await computeBoardEtag({ ...etagInput, stamp });
 
   const fields = {
     method,
@@ -237,6 +240,11 @@ async function loadBoard(
   if (timing.totalMs() >= SLOW_BOARD_LOG_MS) log.info(fields, "[board] lento");
   else log.debug(fields, "[board] tempos");
 
+  // O cliente já tem exatamente este corpo (último valor ainda em recálculo).
+  if (boardEtagMatches(request, servedEtag)) {
+    return boardNotModified(request, servedEtag, timing);
+  }
+
   return withBoardEtag(
     request,
     new NextResponse(json, {
@@ -246,7 +254,7 @@ async function loadBoard(
         "Server-Timing": timing.header(),
       },
     }),
-    etag,
+    servedEtag,
   );
 }
 

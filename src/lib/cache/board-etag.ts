@@ -38,8 +38,8 @@
  * (cards, colunas, ordem por posição/criação) é o mesmo" — o cliente
  * reaproveita o corpo que tem e o merge `mergeBoardKeepingLiveActivity`
  * mantém a prévia mais nova que ele já aplicou. O valor em cache no servidor
- * pode ter a prévia de até 1 min atrás; quem recebe 200 recebe esse valor
- * (igual a hoje, com o TTL de 45 s).
+ * pode ser o último quadro calculado, devolvido enquanto o novo é feito por
+ * trás (`board-last-value.ts`).
  *
  * A ORDEM por última interação é a exceção: um card fora da página carregada
  * sobe para o topo no servidor e o evento não traz o card. Por isso, com
@@ -47,6 +47,14 @@
  * mesma que já purgava o valor em cache) entra no ETag: recarregar depois
  * de mensagens nesse funil devolve 200 com a ordem nova, no máximo 1 vez por
  * minuto; sem mensagem no funil, 304.
+ *
+ * ## O ETag de um 200 é o do corpo que saiu
+ *
+ * O ETag atual decide o 304 ANTES de ler o quadro. Se não casar, o corpo pode
+ * ser o último valor, calculado sob uma versão de atividade (ou um balde de
+ * tempo) anterior: o 200 leva o ETag recalculado com o carimbo desse corpo
+ * (`stamp`). O pedido seguinte volta com ele, não casa com o atual e recebe o
+ * quadro novo.
  *
  * ## Por que o 304 não toca no banco
  *
@@ -72,15 +80,12 @@ import { NextResponse } from "next/server";
 import { recordConditionalResponse } from "@/lib/metrics";
 import type { ServerTiming } from "@/lib/server-timing";
 
-import { boardVersionTag } from "./keys";
+import { BOARD_BODY_FORMAT, type BoardStamp } from "./board-last-value";
+import { boardVersionTag, boardVersionTagOf } from "./keys";
 import { etagMatches, RESPONSE_CACHE_CONTROL, RESPONSE_CACHE_VARY } from "./response-cache";
 
-/**
- * Sobe quando o formato do corpo muda (deploy invalida os ETags antigos).
- * b2: campos do card D4 (`stageEnteredAt`, `nextActivity`, `automationRun`) e
- * `totalValue` por etapa.
- */
-export const BOARD_ETAG_FORMAT = "b2";
+/** Formato do corpo (ver `BOARD_BODY_FORMAT`): deploy que o muda invalida os ETags. */
+export const BOARD_ETAG_FORMAT = BOARD_BODY_FORMAT;
 /** Balde de tempo de todo ETag do board: `isRotting`/atraso + rede de segurança. */
 export const BOARD_ETAG_SAFETY_BUCKET_MS = 15 * 60_000;
 /** Balde de tempo quando o filtro depende de dado sem escritor rastreado. */
@@ -159,16 +164,24 @@ export type BoardEtagInput = {
   /** Pedido canônico + perfil de visibilidade (ver o cabeçalho). */
   variant: string;
   freshness: BoardEtagFreshness;
+  /**
+   * Carimbo do corpo que vai sair (versões e hora em que ele começou a ser
+   * calculado). Com ele o ETag descreve ESSE corpo, não o estado atual: um
+   * último valor devolvido enquanto o novo é calculado sai com o ETag dele,
+   * e o pedido seguinte não recebe 304 em cima do quadro velho.
+   */
+  stamp?: BoardStamp;
   /** Só testes. */
   now?: number;
 };
 
 /** ETag fraco do board. Lê só versões no Redis (nunca o banco). */
 export async function computeBoardEtag(input: BoardEtagInput): Promise<string> {
-  const now = input.now ?? Date.now();
-  const versions = await boardVersionTag(input.orgId, input.pipelineId, {
-    activity: input.freshness.activity,
-  });
+  const now = input.now ?? input.stamp?.at ?? Date.now();
+  const { activity } = input.freshness;
+  const versions = input.stamp
+    ? boardVersionTagOf(input.stamp, { activity })
+    : await boardVersionTag(input.orgId, input.pipelineId, { activity });
   const buckets = [Math.floor(now / BOARD_ETAG_SAFETY_BUCKET_MS)];
   if (input.freshness.volatile) buckets.push(Math.floor(now / BOARD_ETAG_VOLATILE_BUCKET_MS));
   const hash = createHash("sha1")

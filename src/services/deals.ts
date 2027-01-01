@@ -35,8 +35,10 @@ import {
 } from "@/services/activity-log";
 import { getStageMetrics } from "@/services/analytics";
 import { enrichContactsWithUserAvatarFallback } from "@/lib/contact-avatar-fallback";
-import { cache, type TextCacheSource } from "@/lib/cache";
-import { boardDataKey, invalidateBoardData } from "@/lib/cache/keys";
+import { isGroupedBoardWrite } from "@/lib/board-write-grouping";
+import { cache, type TextSwrSource } from "@/lib/cache";
+import { wrapBoardLastValue, type BoardStamp } from "@/lib/cache/board-last-value";
+import { boardDataKey, invalidateBoardData, scheduleBoardInvalidation } from "@/lib/cache/keys";
 import type { ServerTiming } from "@/lib/server-timing";
 import {
   BOARD_MAX_PER_STAGE,
@@ -1284,6 +1286,12 @@ export async function findOpenDealForContactInPipeline(
   });
 }
 
+/** Na hora para ação de pessoa; agrupada em 15 s para escrita automática. */
+async function invalidateBoardByOrigin(orgId: string, pipelineId: string): Promise<void> {
+  if (isGroupedBoardWrite()) scheduleBoardInvalidation(orgId, pipelineId);
+  else await invalidateBoardData(orgId, pipelineId);
+}
+
 /**
  * Invalida o cache-aside do board dos pipelines afetados por uma escrita
  * manual (responsável, título, valor, criação/exclusão…).
@@ -1295,6 +1303,9 @@ export async function findOpenDealForContactInPipeline(
  * Awaited de propósito: o refetch do cliente sai logo após a resposta e
  * corria com o purge, reintroduzindo o card antigo por cima do update
  * otimista.
+ *
+ * Escrita automática (distribuição, automação, IA) agrupa em 15 s — ver
+ * `lib/board-write-grouping.ts`.
  */
 export async function invalidateBoardsForPipelines(
   pipelineIds: (string | null | undefined)[],
@@ -1303,7 +1314,7 @@ export async function invalidateBoardsForPipelines(
     const orgId = getOrgIdOrThrow();
     await Promise.all(
       Array.from(new Set(pipelineIds.filter(Boolean))).map((pipelineId) =>
-        invalidateBoardData(orgId, pipelineId as string),
+        invalidateBoardByOrigin(orgId, pipelineId as string),
       ),
     );
   } catch {
@@ -2957,6 +2968,7 @@ export type DealBoardChange = {
  *
  * - O cache é invalidado ANTES de publicar (o refetch que o evento provoca
  *   não pode ler o board antigo) e é aguardado: o HTTP só responde depois.
+ *   Escrita automática agrupa a invalidação em 15 s; o evento sai na hora.
  * - `rows`: linhas que o UPDATE já devolveu (evita reler); o que faltar sai
  *   numa única leitura para o lote.
  * - `extraPipelineIds`: funis a purgar além dos das linhas (origem de lote,
@@ -3005,7 +3017,9 @@ export async function syncBoardsAfterDealChanges(args: {
     if (toPipelineId) pipelines.add(toPipelineId);
   }
   try {
-    await Promise.all([...pipelines].map((pipelineId) => invalidateBoardData(orgId, pipelineId)));
+    await Promise.all(
+      [...pipelines].map((pipelineId) => invalidateBoardByOrigin(orgId, pipelineId)),
+    );
   } catch (err) {
     log.warn(
       { err: err instanceof Error ? err.message : String(err), orgId },
@@ -5061,8 +5075,12 @@ export async function getBoardData(
  *   Antes eram dois (o `set` do cache e o `NextResponse.json`).
  *
  * A variante é canônica (`board-cache-variant.ts`) e inclui `stageScope`,
- * porque o filtro `canViewStage` agora roda antes de guardar. Chave
- * própria (`…:json`): o fallback em memória guarda texto, não objeto.
+ * porque o filtro `canViewStage` agora roda antes de guardar.
+ *
+ * Último valor (`lib/cache/board-last-value.ts`): mudou só a atividade ou
+ * venceu o TTL, sai o último quadro e o novo é calculado por trás; mudou o
+ * card, quem pediu espera o quadro novo. `stamp` é do corpo devolvido — é
+ * dele que a rota tira o ETag.
  */
 export async function getBoardJson(
   pipelineId: string,
@@ -5075,9 +5093,11 @@ export async function getBoardJson(
     stageVisible?: (stageId: string) => boolean;
     /** Texto estável do recorte acima (`boardStageScope`) — entra na chave. */
     stageScope?: string;
+    /** Filtro sem escritor rastreado (`boardEtagFreshness`): não passa do TTL. */
+    volatile?: boolean;
     timing?: ServerTiming;
   } = {},
-): Promise<{ json: string; source: TextCacheSource }> {
+): Promise<{ json: string; source: TextSwrSource; stamp: BoardStamp }> {
   const orgId = getOrgIdOrThrow();
   const timing = opts.timing;
   const t0 = performance.now();
@@ -5089,32 +5109,34 @@ export async function getBoardJson(
     limitOptions,
     stageScope: opts.stageScope ?? null,
   });
-  const key = `${await boardDataKey(orgId, pipelineId, variant)}:json`;
   let loaderMs = 0;
-  const { text, source } = await cache.wrapText(key, BOARD_CACHE_TTL_SEC, async () => {
-    const l0 = performance.now();
-    try {
-      const board = await computeBoardData(
-        pipelineId,
-        visibilityWhere ?? null,
-        statusFilter,
-        advancedFilters,
-        limitOptions,
-        timing,
-      );
-      const visible = opts.stageVisible
-        ? board.filter((s) => opts.stageVisible!(s.id))
-        : board;
-      return timing
-        ? timing.timeSync("ser", () => JSON.stringify(visible))
-        : JSON.stringify(visible);
-    } finally {
-      loaderMs = performance.now() - l0;
-    }
-  });
+  const { json, source, stamp } = await wrapBoardLastValue(
+    { orgId, pipelineId, variant, ttlSec: BOARD_CACHE_TTL_SEC, volatile: opts.volatile ?? false },
+    async () => {
+      const l0 = performance.now();
+      try {
+        const board = await computeBoardData(
+          pipelineId,
+          visibilityWhere ?? null,
+          statusFilter,
+          advancedFilters,
+          limitOptions,
+          timing,
+        );
+        const visible = opts.stageVisible
+          ? board.filter((s) => opts.stageVisible!(s.id))
+          : board;
+        return timing
+          ? timing.timeSync("ser", () => JSON.stringify(visible))
+          : JSON.stringify(visible);
+      } finally {
+        loaderMs = performance.now() - l0;
+      }
+    },
+  );
   // `cache` = chave (versões no Redis) + GET + lock + gzip/SET, sem o loader.
   timing?.add("cache", performance.now() - t0 - loaderMs, source);
-  return { json: text, source };
+  return { json, source, stamp };
 }
 
 /**

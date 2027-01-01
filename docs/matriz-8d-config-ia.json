@@ -1826,6 +1826,7 @@
     "src/services/__tests__/automation-course-reload.test.ts",
     "src/services/__tests__/automation-move-stage-realtime.test.ts",
     "src/services/__tests__/automation-webhook-owner-refresh.test.ts",
+    "src/services/__tests__/board-write-grouping.test.ts",
     "src/services/__tests__/bulk-owner-batched.test.ts",
     "src/services/__tests__/bulk-resolve-status-batched.test.ts",
     "src/services/__tests__/deal-search-bench.test.ts",
@@ -2040,6 +2041,7 @@
    "testes": [
     "src/lib/__tests__/migrations-encoding.test.ts",
     "src/lib/ai-v2/first-attendance-ownership-config.test.ts",
+    "src/lib/cache/board-last-value.test.ts",
     "src/lib/cache/version-invalidation.test.ts",
     "src/lib/meta-webhook/__tests__/ai-automation-routing.test.ts",
     "src/lib/meta-webhook/__tests__/messaging-handler.test.ts",

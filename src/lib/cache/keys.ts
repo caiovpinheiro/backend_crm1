@@ -518,7 +518,9 @@ export async function invalidateStageMetrics(
 //   ordem por última interação do valor em cache; no ETag só entra quando a
 //   ordenação é `lastInteraction` ou o filtro depende de conversa.
 //
-// As variantes da versão anterior ficam no Redis até o TTL do board (45 s).
+// O board da rota guarda UM valor por variante com as versões dentro: mudou
+// só a atividade, devolve o último e recalcula por trás; mudou o card,
+// recalcula na hora (`board-last-value.ts`).
 // Escritores e onde chamam o bump: ver a tabela em `board-etag.ts`.
 
 function boardOrgVersion(orgId: string): string {
@@ -535,6 +537,34 @@ function boardActivityOrgVersion(orgId: string): string {
 
 function boardActivityPipelineVersion(orgId: string, pipelineId: string): string {
   return cacheVersionName("board_act", orgId, pipelineId);
+}
+
+/** Versões do board de um funil: org e funil, em texto (base 36). */
+export type BoardVersions = {
+  card: readonly string[];
+  activity: readonly string[];
+};
+
+/** Lê as quatro versões do board (card e atividade) de um funil. */
+export async function readBoardVersions(
+  orgId: string,
+  pipelineId: string,
+): Promise<BoardVersions> {
+  const [cardOrg, cardPipeline, actOrg, actPipeline] = await getCacheVersions(
+    boardOrgVersion(orgId),
+    boardPipelineVersion(orgId, pipelineId),
+    boardActivityOrgVersion(orgId),
+    boardActivityPipelineVersion(orgId, pipelineId),
+  );
+  return { card: [cardOrg!, cardPipeline!], activity: [actOrg!, actPipeline!] };
+}
+
+/** O mesmo texto de `boardVersionTag`, de versões já lidas. */
+export function boardVersionTagOf(
+  versions: BoardVersions,
+  opts: { activity: boolean },
+): string {
+  return [...versions.card, ...(opts.activity ? versions.activity : [])].join(".");
 }
 
 /**
@@ -564,6 +594,24 @@ export async function boardDataKey(
   const fp = createHash("sha1").update(variant).digest("hex").slice(0, 20);
   const versions = await boardVersionTag(orgId, pipelineId, { activity: true });
   return `board:${orgId}:${pipelineId}:v${versions}:${fp}`;
+}
+
+/**
+ * Chave do ÚLTIMO VALOR do board (`board-last-value.ts`): uma por variante,
+ * regravada a cada cálculo. As versões ficam DENTRO do valor, não na chave —
+ * é o que permite devolver o último quadro quando só a atividade mudou.
+ * Org, funil e variante (filtros, visibilidade, `stageScope`) continuam na
+ * chave; o formato do corpo também, para um deploy que o mude não devolver o
+ * corpo antigo.
+ */
+export function boardLastValueKey(
+  orgId: string,
+  pipelineId: string,
+  variant: string,
+  format: string,
+): string {
+  const fp = createHash("sha1").update(variant).digest("hex");
+  return `board:${orgId}:${pipelineId}:last:${format}:${fp}`;
 }
 
 /**

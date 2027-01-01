@@ -22,6 +22,12 @@
  *   - coalescida por org no processo: uma rajada (lote, importação) vira no
  *     máximo esses dois bumps por janela.
  *
+ * Escrita automática (automação, IA, distribuição — `board-write-grouping.ts`)
+ * não troca a versão a cada rajada: uma troca `BOARD_CARD_WRITE_BUMP_DELAY_MS`
+ * depois da escrita (passado o commit), agrupada em 15 s por org
+ * (`scheduleBoardInvalidation`). Sem isso, este bump por org anularia o
+ * agrupamento que os escritores de dono já fazem por funil.
+ *
  * Fica de fora o que escreve por `prismaBase` (webhooks/workers sem contexto
  * de org, ex.: nome do contato vindo do WhatsApp): o balde de 15 min do ETag
  * cobre. Mensagem (`Contact.lastMessageAt`, conversas, mensagens) não conta.
@@ -29,6 +35,7 @@
  * Sem import estático do cache: `prisma.ts` é importado por quase tudo e o
  * cache puxa Redis/métricas (ciclo/TDZ no `next build`, ver `prisma.ts`).
  */
+import { isGroupedBoardWrite } from "@/lib/board-write-grouping";
 import { getRequestContext } from "@/lib/request-context";
 
 /** Atraso do bump depois da escrita (passa do commit da transação). */
@@ -121,7 +128,8 @@ export function noteBoardCardWrite(model: string | undefined, operation: string,
     if (!model || !isBoardCardWrite(model, operation, args as Args)) return;
     const orgId = getRequestContext()?.organizationId;
     if (!orgId) return;
-    scheduleOrgBoardCardBump(orgId);
+    if (isGroupedBoardWrite()) scheduleGroupedOrgBoardCardBump(orgId);
+    else scheduleOrgBoardCardBump(orgId);
   } catch {
     /* nunca atrapalha a escrita */
   }
@@ -153,6 +161,24 @@ export function scheduleOrgBoardCardBump(orgId: string): void {
   pending.set(orgId, timer);
 }
 
+/** Separado de `pending`: escrita automática não pode segurar a de uma pessoa. */
+const pendingGrouped = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Escrita automática: uma troca depois do commit, agrupada em 15 s por org. */
+function scheduleGroupedOrgBoardCardBump(orgId: string): void {
+  if (pendingGrouped.has(orgId)) return;
+  const timer = setTimeout(() => {
+    pendingGrouped.delete(orgId);
+    void import("@/lib/cache/keys")
+      .then(({ scheduleBoardInvalidation }) => scheduleBoardInvalidation(orgId))
+      .catch(() => {
+        /* best-effort: o balde de 15 min do ETag cobre */
+      });
+  }, BOARD_CARD_WRITE_BUMP_DELAY_MS);
+  timer.unref?.();
+  pendingGrouped.set(orgId, timer);
+}
+
 /** Só testes: bumps agendados e ainda não executados. */
 export function pendingBoardCardBumpsForTests(): string[] {
   return [...pending.keys()];
@@ -162,4 +188,6 @@ export function pendingBoardCardBumpsForTests(): string[] {
 export function resetBoardCardWritesForTests(): void {
   for (const timer of pending.values()) clearTimeout(timer);
   pending.clear();
+  for (const timer of pendingGrouped.values()) clearTimeout(timer);
+  pendingGrouped.clear();
 }
