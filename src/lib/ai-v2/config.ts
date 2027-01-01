@@ -402,6 +402,13 @@ const schedulingSchema = z.object({
   stopOnStageChange: z.boolean().optional().default(false),
 }).optional();
 
+/**
+ * Menor prazo de um passo de follow-up (e do "no fim"), em minutos. O prazo é
+ * escolha de quem configura o agente; o piso é só a precisão do agendador,
+ * que roda a cada minuto.
+ */
+export const FOLLOW_UP_MIN_AFTER_MINUTES = 1;
+
 /** Réguas de follow-up por etapa: até 10, cada uma com até 5 passos. */
 const followUpSequencesSchema = z.preprocess(
   (v) => (Array.isArray(v) ? v.filter((s) => s && typeof s === "object").slice(0, 10) : undefined),
@@ -413,7 +420,7 @@ const followUpSequencesSchema = z.preprocess(
     steps: z.preprocess(
       (v) => (Array.isArray(v) ? v.filter((s) => s && typeof s === "object" && Number((s as { after?: unknown }).after) > 0).slice(0, 5) : []),
       z.array(z.object({
-        after: z.coerce.number().int().min(10).max(60 * 24 * 30),
+        after: z.coerce.number().int().min(FOLLOW_UP_MIN_AFTER_MINUTES).max(60 * 24 * 30),
         mode: z.enum(["fixed", "generated"]).optional().default("fixed"),
         message: optionalText,
         templates: autoSendTemplatesSchema,
@@ -422,7 +429,7 @@ const followUpSequencesSchema = z.preprocess(
     stopOnStageChange: z.boolean().optional().default(true),
     onEnd: z.object({
       action: z.enum(["none", "close", "handoff", "move_stage", "add_tag"]).optional().default("none"),
-      after: z.coerce.number().int().min(10).max(60 * 24 * 30).optional(),
+      after: z.coerce.number().int().min(FOLLOW_UP_MIN_AFTER_MINUTES).max(60 * 24 * 30).optional(),
       stageId: optionalText,
       tag: optionalText,
       destination: destinationSchema.optional(),
