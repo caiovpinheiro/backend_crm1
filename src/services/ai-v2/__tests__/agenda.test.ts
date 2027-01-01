@@ -265,6 +265,15 @@ describe("régua de follow-up", () => {
     expect(plan([], ago(10 * MIN))).toEqual({ action: "plan", stepIndex: 0, dueAt: ahead(20 * MIN), end: false });
   });
 
+  it("prazo curto (5 e 15 min): cada passo sai no seu minuto, contado da âncora", () => {
+    const seq: V2FollowUpSequence = { ...SEQ, steps: [{ after: 5, mode: "generated" }, { after: 15, mode: "generated" }], onEnd: { action: "none" } };
+    const p = (rows: Parameters<typeof planFollowUp>[0]["rows"], anchorAt: Date) =>
+      planFollowUp({ sequence: seq, anchorMessageId: "m-1", anchorAt, rows, now: NOW, window: undefined, timeZone: TZ });
+    expect(p([], ago(2 * MIN))).toEqual({ action: "plan", stepIndex: 0, dueAt: ahead(3 * MIN), end: false });
+    const sent = { stepIndex: 0, status: "SENT", anchorMessageId: "m-1", sequenceId: "seq-insc", sentVia: "text", sentAt: ago(1 * MIN) };
+    expect(p([sent], ago(6 * MIN))).toEqual({ action: "plan", stepIndex: 1, dueAt: ahead(9 * MIN), end: false });
+  });
+
   it("depois do passo enviado, o seguinte; com passo aberto, nada", () => {
     const sent = { stepIndex: 0, status: "SENT", anchorMessageId: "m-1", sequenceId: "seq-insc", sentVia: "text", sentAt: ago(5 * MIN) };
     expect(plan([sent], ago(25 * HOUR))).toMatchObject({ action: "plan", stepIndex: 1 });
