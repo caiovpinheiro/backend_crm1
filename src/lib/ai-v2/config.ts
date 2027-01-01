@@ -392,6 +392,7 @@ const autoSendSchema = z.object({
   // Sem padrão de propósito: ausente = como antes (automações contam; sem espaço mínimo).
   dailyCapCountsAutomations: z.boolean().optional(),
   minGapMinutes: z.coerce.number().int().min(1).max(24 * 60).optional(),
+  holdAfterGivingSpace: z.boolean().optional(),
   templates: autoSendTemplatesSchema,
   autoPickTemplates: z.boolean().optional().default(true),
   noTemplate: z.enum(["task", "handoff", "skip"]).optional().default("task"),

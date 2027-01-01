@@ -251,11 +251,11 @@ const LEDGER_ACT = "act:";
 type LoadedState = { readable: boolean; collected: unknown; state: GatewayConvState; /** O que se decidiu, no início do turno, sobre os compromissos pendentes de um turno anterior. */ pendingDecision?: { turnId: string; promote: boolean };
   /** Compromissos de um turno anterior que talvez tenham sido ditos ao cliente, sem prova de envio nem de não envio: a equipe confere (nunca se concede). */ unproven?: Array<{ productId: string; finalPrice: number }> };
 /** O que o turno acumula e precisa ficar gravado MESMO se o turno terminar por falha, silêncio ou perda de posse. */
-type Flags = { noPriceNoted: string[]; teamNotified: string[]; newTerms: string[]; newDeclared: string[]; newRequests: string[]; inconsistencyNoted: boolean; postponed?: boolean; exit?: "despedida" | null; exitInboundAt?: string; read?: { momento?: string; criterio?: string; objecao?: string; limite?: number }; saved: boolean };
+type Flags = { noPriceNoted: string[]; teamNotified: string[]; newTerms: string[]; newDeclared: string[]; newRequests: string[]; inconsistencyNoted: boolean; postponed?: boolean; exit?: "despedida" | "space" | null; exitInboundAt?: string; read?: { momento?: string; criterio?: string; objecao?: string; limite?: number }; saved: boolean };
 type Spoken = Array<{ productId: string; commitment: Commitment }>;
 type Progress = { sent?: string; commitments?: Spoken; /** O pendente do turno continua sem resolução (envio sem prova, ou outra tentativa enviando): fica para a prova do turno seguinte. */ keepPending?: boolean; /** Condições que a mensagem em envio diz, e como provar que ela saiu (o envio pode lançar depois de a mensagem sair). */ inFlight?: { text: string; commitments: Spoken; prove: () => Promise<boolean> } };
 const union = (a: string[] | undefined, b: string[]) => [...new Set([...(a ?? []), ...b])];
-/** Aplica ao estado o que o turno acumulou (avisos de uma vez por conversa, marca de despedida, leitura). Não mexe em `presented`/`pending`. */
+/** Aplica ao estado o que o turno acumulou (avisos de uma vez por conversa, marca de despedida ou de espaço, leitura). Não mexe em `presented`/`pending`. */
 function applyFlags(cur: GatewayConvState, f: Flags): GatewayConvState {
   return {
     ...cur,
@@ -263,7 +263,7 @@ function applyFlags(cur: GatewayConvState, f: Flags): GatewayConvState {
     inconsistencyNoted: cur.inconsistencyNoted || f.inconsistencyNoted || undefined,
     postponed: cur.postponed || f.postponed || undefined,
     requests: [...(cur.requests ?? []), ...f.newRequests].slice(-5),
-    ...(f.exit === undefined ? {} : { exit: f.exit === "despedida" ? { kind: "farewell" as const, at: new Date().toISOString(), inboundAt: f.exitInboundAt ?? new Date().toISOString() } : null }),
+    ...(f.exit === undefined ? {} : { exit: f.exit ? { kind: f.exit === "space" ? "space" as const : "farewell" as const, at: new Date().toISOString(), inboundAt: f.exitInboundAt ?? new Date().toISOString() } : null }),
     ...(f.read ? { read: { momento: f.read.momento ?? cur.read?.momento, criterio: f.read.criterio || cur.read?.criterio, objecao: f.read.objecao ?? cur.read?.objecao, ...((f.read.limite ?? cur.read?.limite) ? { limite: f.read.limite ?? cur.read?.limite } : {}), at: new Date().toISOString() } } : {}),
   };
 }
@@ -343,7 +343,7 @@ export async function runGatewayTurn(a: GatewayArgs): Promise<GatewayOut> {
     await saveGatewayState(a, conv, (cur) => ({ ...applyFlags(cur, flags), pending: cur.pending?.turnId === a.turnId ? null : cur.pending })).then((ok) => { if (ok) flags.saved = true; }, () => undefined);
     return runGatewayFallback(a, "gateway_exception");
   } finally {
-    // Falha, silêncio, posse perdida: os avisos "uma vez por conversa" e a marca de despedida não podem se perder.
+    // Falha, silêncio, posse perdida: os avisos "uma vez por conversa" e a marca de despedida/espaço não podem se perder.
     if (!flags.saved) await saveGatewayState(a, conv, (cur) => applyFlags(cur, flags)).catch(() => false);
   }
 }
@@ -1007,8 +1007,10 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const read = decision?.decision?.leitura ?? decision?.partial.leitura;
   const saida = read?.saida;
   // Marca de despedida e leitura ficam anotadas já aqui: se o turno terminar por falha, silêncio ou posse perdida, ainda são gravadas.
-  flags.exit = saida === "despedida" ? "despedida" : null;
-  if (saida === "despedida") flags.exitInboundAt = (await inboundRef()).toISOString();
+  // Espaço dado (opção do agente): só com decisão válida, sem transferência nem pedido de parar.
+  const gaveSpace = a.config.autoSend?.holdAfterGivingSpace === true && decision?.decision?.estrategia === "dar_espaco" && saida !== "pediu_parar" && !stopRan && wantsTeam === null;
+  flags.exit = saida === "despedida" ? "despedida" : gaveSpace ? "space" : null;
+  if (flags.exit) flags.exitInboundAt = (await inboundRef()).toISOString();
   if (saida === "adiamento") flags.postponed = true;
   if (read || turnLimit) flags.read = { momento: read?.momento, criterio: read?.criterio, objecao: read?.objecao, ...(turnLimit ? { limite: turnLimit } : {}) };
   if (saida === "pediu_parar" && !stopRan) await stopNow();
@@ -1068,7 +1070,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   if (spare) {
     // A mensagem reserva do agente costuma dizer que a equipe vai ver: só sai se a equipe for mesmo avisada.
     const why = `${COULD_NOT_ANSWER_NOTE}: ${userMsg.slice(0, 500)}`;
-    if (await tellTeam(why)) { reply = spare; if (!a.queued) wantsTeam ??= why; }
+    if (await tellTeam(why)) { reply = spare; if (!a.queued) wantsTeam ??= why; if (flags.exit === "space") flags.exit = null; }
   }
 
   if (!reply) {

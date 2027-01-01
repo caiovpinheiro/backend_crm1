@@ -245,6 +245,13 @@ describe("despedida e transferência que falhou não protegem", () => {
     expect(await evaluateAiResponsibility(CONV)).toMatchObject({ underAi: false, reason: "client_departed" });
   });
 
+  it("marca de espaço não tira a proteção: o agente segue conduzindo", async () => {
+    db.conversations.get(CONV)!.lastInboundAt = new Date(Date.now() - 60_000);
+    const cv = farewell(1);
+    db.states.set(CONV, { owner: "agente", stage: "open", humanActive: false, collectedVariables: { gateway: { exit: { ...cv.gateway.exit, kind: "space" } } } });
+    expect((await evaluateAiResponsibility(CONV)).underAi).toBe(true);
+  });
+
   it("o cliente escreve de novo e o agente responde: a marca cai e volta a proteger", async () => {
     db.states.set(CONV, { owner: "agente", stage: "open", humanActive: false, collectedVariables: farewell(10) });
     db.conversations.get(CONV)!.lastInboundAt = new Date(Date.now() - 60_000);

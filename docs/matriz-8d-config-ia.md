@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 449 | 396 | 44 | 9 | 0 |
+| Configuração (`normalizeV2Config`) | 450 | 397 | 44 | 9 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -443,6 +443,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `autoSend.maxPerDay` | vivo | Sim | Sim | Sim | agenda-worker.ts, agenda.ts (decisao) |
 | config | `autoSend.dailyCapCountsAutomations` | vivo | Sim | Sim | Sim | agenda-worker.ts (decisao) |
 | config | `autoSend.minGapMinutes` | vivo | Sim | Sim | Sim | agenda-worker.ts, agenda.ts (decisao) |
+| config | `autoSend.holdAfterGivingSpace` | vivo | Sim | Sim | Sim | turn.ts, inactivity.ts (decisao) |
 | config | `autoSend.templates[].name` | vivo | Sim | Sim | Sim | route.ts, repair-template-media.ts +5 (decisao/prompt) |
 | config | `autoSend.templates[].language` | vivo | Sim | Sim | Sim | route.ts, agenda.ts (decisao) |
 | config | `autoSend.templates[].variables` | vivo | Sim | Sim | Sim | agenda.ts, llm.ts (decisao/prompt) |

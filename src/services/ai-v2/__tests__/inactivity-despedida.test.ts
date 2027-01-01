@@ -45,7 +45,7 @@ describe("inatividade × despedida (marca do gateway)", () => {
     mocks.queryRaw.mockResolvedValue([]);
     await processIdleV2(NOW);
     expect(mocks.queryRaw.mock.calls.some((c) => String(c[0]).includes(exitMarkActiveSql("s", "c")))).toBe(true);
-    expect(exitMarkActiveSql()).toContain("'farewell'");
+    expect(exitMarkActiveSql()).toContain("IN ('farewell', 'space')");
     expect(exitMarkActiveSql()).toMatch(/COALESCE\(/);
   });
   it("com a marca: nenhum lembrete mesmo passado o prazo do lembrete", async () => {

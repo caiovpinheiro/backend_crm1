@@ -764,6 +764,28 @@ describe("worker da agenda — teto diário e espaço mínimo por agente", () =>
     expect(lastFinish()).toMatchObject({ status: "CANCELLED", outcome: "daily_cap" });
   });
 
+  const spaceState = (minutesBefore: number) => ({ owner: "agente", stage: "active", closeReason: null, gw_exit: { kind: "space", at: ago(minutesBefore * 60_000).toISOString(), inboundAt: ago(21 * HOUR).toISOString() } });
+
+  it("marca de espaço: lembrete pendente é cancelado (client_departed)", async () => {
+    setDb({ config: followUp({ maxPerDay: 5 }), state: spaceState(5), due: [row()] });
+    await processAgendaV2(NOW);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(lastFinish()).toMatchObject({ status: "CANCELLED", outcome: "client_departed" });
+  });
+
+  it("marca de espaço: o retorno combinado (scheduled) sai normalmente", async () => {
+    setDb({ state: spaceState(5), due: [dueRow()] });
+    await processAgendaV2(NOW);
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+  });
+
+  it("marca de espaço vencida (a pessoa escreveu depois): o lembrete volta a sair", async () => {
+    setDb({ config: followUp({ maxPerDay: 5 }), state: spaceState(5), due: [row()] });
+    mocks.db.conv = { ...mocks.db.conv!, last_inbound_at: ago(20.5 * HOUR) };
+    await processAgendaV2(NOW);
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+  });
+
   it("minGapMinutes: lembrete enviado há 2 min segura o seguinte até completar o espaço", async () => {
     const last = new Date(NOW.getTime() - 2 * 60_000);
     setDb({ config: followUp({ maxPerDay: 5, minGapMinutes: 30 }), due: [row()], lastSentAt: last, sent24h: 1 });

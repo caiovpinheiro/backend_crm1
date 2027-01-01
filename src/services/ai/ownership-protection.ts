@@ -218,7 +218,9 @@ export async function evaluateAiResponsibility(
   }
   // Cliente se despediu (marca do gateway) e não escreveu depois: o agente não está conduzindo.
   // Volta a valer sozinha quando o cliente escreve de novo (`exitMarkActive` olha `lastInboundAt`).
-  if (state && exitMarkActive(readGatewayState(state.collectedVariables).exit, conv.lastInboundAt)) {
+  // A marca de espaço (`space`) não entra aqui: a pessoa não saiu e o agente segue conduzindo.
+  const exit = state ? readGatewayState(state.collectedVariables).exit : null;
+  if (exit?.kind === "farewell" && exitMarkActive(exit, conv.lastInboundAt)) {
     return no("client_departed", agentUserId);
   }
 
