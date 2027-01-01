@@ -245,7 +245,7 @@ function emulateRaw(call: unknown[]): unknown[] {
     const take = values[values.length - 1] as number;
     const cursorId = values[values.length - 2] as string;
     const cursorPosition = values[values.length - 3] as number;
-    const nullCursor = /WHERE \(r\.last_at IS NULL AND/.test(text);
+    const nullCursor = /AND \(r\.last_at IS NULL AND/.test(text);
     const cursorLastAt = nullCursor ? null : (values[values.length - 4] as Date).getTime();
     const dir = /ORDER BY r\.last_at DESC NULLS LAST/.test(text) ? "desc" : "asc";
     const scanCap = values.find((v, i) => typeof v === "number" && i > 1) as number;
@@ -269,8 +269,9 @@ function emulateRaw(call: unknown[]): unknown[] {
 
   // Board em lastInteraction (todas as etapas, janela por etapa).
   if (text.includes("WITH candidates AS")) {
-    const stageIds = values[1] as string[];
-    const scanCap = values[values.length - 2] as number;
+    // values = [stageIds, org, ...where, scanCap, org(contatos), org(conversas), org(notas), maxPerStage]
+    const stageIds = values[0] as string[];
+    const scanCap = values[values.length - 5] as number;
     const maxPerStage = values[values.length - 1] as number;
     const dir = /last_at DESC NULLS LAST/.test(text) ? "desc" : "asc";
     return stageIds.flatMap((stageId) => {
@@ -878,11 +879,11 @@ describe("coluna por cursor — lastInteraction", () => {
     );
     expect(text).toMatch(/ORDER BY r\.last_at DESC NULLS LAST, r\."position" ASC, r\.id ASC\s+LIMIT \?/);
     // Última interação: coluna do contato; `conversations` só com a coluna NULL.
-    expect(text).toContain('GREATEST(COALESCE(ct."lastMessageAt", fb.last_at), nt.last_at) AS last_at');
+    expect(text).toContain('GREATEST(COALESCE(ct."lastMessageAt", fb.last_at), dn.last_at, cn.last_at) AS last_at');
     expect(text).toContain("FROM notes n");
-    expect(text).toMatch(/WHERE ct\.id IS NOT NULL\s+AND ct\."lastMessageAt" IS NULL/);
+    expect(text).toContain('SELECT cc.id FROM cand_contacts cc WHERE cc."lastMessageAt" IS NULL');
     expect(text).not.toContain('MAX(cv."updatedAt")');
-    expect(withLast.values).toEqual([ORG, "s1", "OPEN", 2500, ORG, ORG, ORG, ORG, at(7), at(7), 2, "d-x", 11]);
+    expect(withLast.values).toEqual([ORG, "s1", "OPEN", 2500, ORG, ORG, ORG, at(7), at(7), 2, "d-x", 11]);
     expect(text).not.toContain("d-x");
 
     const asc = buildLastInteractionColumnPageSql({
@@ -899,9 +900,9 @@ describe("coluna por cursor — lastInteraction", () => {
       cursor: { sort: "lastInteraction", direction: "desc", position: 3, id: "d-y", lastAt: null },
     });
     expect(nullCursor.strings.join("?")).toMatch(
-      /WHERE \(r\.last_at IS NULL AND \(r\."position", r\.id\) > \(\?::double precision, \?\)\)/,
+      /AND \(r\.last_at IS NULL AND \(r\."position", r\.id\) > \(\?::double precision, \?\)\)/,
     );
-    expect(nullCursor.values).toEqual([ORG, "s1", "OPEN", 2500, ORG, ORG, ORG, ORG, 3, "d-y", 11]);
+    expect(nullCursor.values).toEqual([ORG, "s1", "OPEN", 2500, ORG, ORG, ORG, 3, "d-y", 11]);
   });
 
   it("where que o SQL não traduz: board sai sem cursor (cliente usa offsetByStage) e a rota de página recusa", async () => {
@@ -922,7 +923,7 @@ describe("coluna por cursor — lastInteraction", () => {
     h.dealGroupBy.mockImplementation(async () => [{ stageId: "s1", _count: { _all: 12 } }]);
     h.queryRaw.mockImplementation(async (...call: unknown[]) => {
       const { text } = parseRawCall(call);
-      if (text.includes("FROM contacts ct")) return [];
+      if (text.includes("FROM contacts ct") && !text.includes("WITH candidates AS")) return [];
       return emulateRaw(call);
     });
     const board = await loadBoard(2, { sortField: "lastInteraction", sortDirection: "desc" }, visibility);
