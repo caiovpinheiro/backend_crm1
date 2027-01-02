@@ -1092,8 +1092,8 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const read = decision?.decision?.leitura ?? decision?.partial.leitura;
   const saida = read?.saida;
   // Marca de despedida e leitura ficam anotadas já aqui: se o turno terminar por falha, silêncio ou posse perdida, ainda são gravadas.
-  // Espaço dado (opção do agente): só com decisão válida, sem transferência nem pedido de parar.
-  const gaveSpace = a.config.autoSend?.holdAfterGivingSpace === true && decision?.decision?.estrategia === "dar_espaco" && saida !== "pediu_parar" && !stopRan && wantsTeam === null;
+  // Espaço dado (opção do agente): basta a estratégia válida (mesmo com decisão incompleta), sem transferência nem pedido de parar.
+  const gaveSpace = a.config.autoSend?.holdAfterGivingSpace === true && (decision?.decision?.estrategia ?? decision?.partial.estrategia) === "dar_espaco" && saida !== "pediu_parar" && !stopRan && wantsTeam === null;
   // Com a retomada ligada, recusa e encerramento lidos também valem como despedida (o retorno combinado não é tocado).
   const leaving = resume && saida !== "pediu_parar" && (read?.momento === "saindo" || (decision?.decision?.estrategia ?? decision?.partial.estrategia) === "encerrar");
   flags.exit = saida === "despedida" || leaving ? "despedida" : gaveSpace ? "space" : null;

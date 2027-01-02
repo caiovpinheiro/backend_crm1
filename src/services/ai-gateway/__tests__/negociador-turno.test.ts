@@ -975,9 +975,79 @@ describe("espaço dado pelo agente (autoSend.holdAfterGivingSpace)", () => {
     await runGatewayTurn(inbound("tchau", ON()));
     expect(mark()?.kind).toBe("farewell");
   });
-  it("decisão inválida (contrato quebrado): sem marca", async () => {
+  /** Decisão com campos ausentes: a validação a recusa, mas a estratégia continua legível na leitura parcial. */
+  const partialRaw = (omit: string[], over: Record<string, unknown> = {}, estrategia: string | undefined = "dar_espaco") => ({
+    leitura: Object.fromEntries(Object.entries({ ...LEIT, ...over }).filter(([k]) => !omit.includes(k))),
+    ...(estrategia ? { estrategia } : {}), mensagem: give.mensagem,
+  });
+  const gwState = () => readGatewayState(w.state!.collectedVariables);
+
+  it("decisão inválida (sem leitura) com dar_espaco: marca `space`, que cai quando a pessoa escreve", async () => {
     script({ raw: { estrategia: "dar_espaco", mensagem: "Fique à vontade." } });
     await runGatewayTurn(inbound("calma", ON()));
+    expect(lastLog().llmOutput.gateway.contrato).toBe("broken");
+    expect(mark()?.kind).toBe("space");
+    script({ mensagem: "Claro, me diga." });
+    await runGatewayTurn(inbound("tenho uma dúvida", ON()));
+    expect(mark()).toBeUndefined();
+  });
+  it.each([{ omit: ["inconsistencia"] }, { omit: ["mudou"] }, { omit: ["saida"] }, { omit: ["inconsistencia", "mudou", "saida"] }])("contrato quebrado sem $omit: marca `space`", async ({ omit }) => {
+    script({ raw: partialRaw(omit) });
+    await runGatewayTurn(inbound("calma", ON()));
+    expect(lastLog().llmOutput.gateway.contrato).toBe("broken");
+    expect(mark()?.kind).toBe("space");
+  });
+  it("contrato quebrado com adiamento: marca `space` e `postponed`", async () => {
+    script({ raw: partialRaw(["inconsistencia", "mudou"], { saida: "adiamento" }) });
+    await runGatewayTurn(inbound("depois vejo", ON()));
+    expect(mark()?.kind).toBe("space");
+    expect(gwState().postponed).toBe(true);
+  });
+  it("contrato quebrado e posse perdida: a marca fica gravada", async () => {
+    w.script.push(async ({ tools }) => { w.lost = true; return say({ raw: partialRaw(["mudou"]) })({ tools }); });
+    await runGatewayTurn(inbound("calma", ON()));
+    expect(w.sent).toEqual([]);
+    expect(mark()?.kind).toBe("space");
+  });
+  it("contrato quebrado com a opção ausente ou false: sem marca", async () => {
+    for (const over of [{}, { config: { ...CFG(), autoSend: { holdAfterGivingSpace: false } } }]) {
+      reset(); script({ raw: partialRaw(["mudou"]) });
+      await runGatewayTurn(inbound("calma", over));
+      expect(mark()).toBeUndefined();
+    }
+  });
+  it.each([["ausente", undefined], ["fora da lista", "inventada"], ["diferente", "informar"]])("contrato quebrado com estratégia %s: sem marca, mesmo com adiamento", async (_caso, estrategia) => {
+    script({ raw: { ...partialRaw(["mudou"], { saida: "adiamento" }, ""), ...(estrategia ? { estrategia } : {}) } });
+    await runGatewayTurn(inbound("depois vejo", ON()));
+    expect(mark()).toBeUndefined();
+  });
+  it("contrato quebrado com pedido de parar ou transferência: sem marca", async () => {
+    w.scheduling = true;
+    script({ raw: partialRaw(["mudou"], { saida: "pediu_parar" }) });
+    await runGatewayTurn(inbound("não mandem mais", ON()));
+    expect(w.actions.some((x) => x.type === "cancel_scheduled")).toBe(true);
+    expect(mark()).toBeUndefined();
+    reset(); script({ raw: partialRaw(["mudou"]), calls: [["call_team", { cause: "customer_asked", evidence: "pediu uma pessoa", summary: "Quer falar com uma pessoa." }]] });
+    await runGatewayTurn(inbound("quero uma pessoa", ON()));
+    expect(mark()).toBeUndefined();
+  });
+  it("contrato quebrado com despedida: `farewell` prevalece", async () => {
+    script({ raw: partialRaw(["mudou"], { saida: "despedida" }) });
+    await runGatewayTurn(inbound("tchau", ON()));
+    expect(mark()?.kind).toBe("farewell");
+  });
+  it("contrato quebrado: registro, idas ao modelo e mensagem enviada não mudam", async () => {
+    script({ raw: partialRaw(["inconsistencia"]) });
+    await runGatewayTurn(inbound("calma", ON()));
+    expect(lastLog().llmOutput.gateway.contrato).toBe("broken");
+    expect(lastLog().llmOutput.gateway.problemas.join(" ")).toMatch(/inconsistencia/);
+    expect(w.trips).toEqual({ main: 1, redo: 0, replyOnly: 0, check: 0 });
+    expect(w.sent).toEqual([give.mensagem]);
+  });
+  it("texto sem a ferramenta final: sem marca", async () => {
+    script({ text: give.mensagem });
+    await runGatewayTurn(inbound("calma", ON()));
+    expect(lastLog().llmOutput.gateway.contrato).toBe("missing");
     expect(mark()).toBeUndefined();
   });
 });
