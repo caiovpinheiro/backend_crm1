@@ -3649,6 +3649,24 @@ describe("processV2Turn — correções do motor", () => {
       expect(fixed()).toBe(0);
     });
 
+    it("toque que não gerou nada: não é descartado como clique repetido e o fato entra no contexto", async () => {
+      const note = "Botão do cartão sem resultado: a pessoa tocou no botão \"Ver arquivo\" do cartão e o documento não pôde ser entregue.";
+      const rows = [click("c1", 1), text("r", "out", 3, "Quer seguir?"), click("c2", 10)];
+      const withNote = (notes: string[]) => {
+        store(rows);
+        const base = mocks.messageFindMany.getMockImplementation()!;
+        mocks.messageFindMany.mockImplementation(async (q: any) =>
+          q.where.isPrivate === true && q.where.senderName ? notes.map((content) => ({ content })) : base(q));
+      };
+      withNote([]);
+      await go();
+      expect(mocks.callLLM).not.toHaveBeenCalled();
+      withNote([note]);
+      await go();
+      expect(mocks.callLLM).toHaveBeenCalledTimes(1);
+      expect(mocks.callLLM.mock.calls[0][0].themeInstructions).toContain("não pôde ser entregue");
+    });
+
     describe("opção desligada: tudo como antes", () => {
       beforeEach(() => { option(false); });
       const silent = () => { expect(mocks.callLLM).not.toHaveBeenCalled(); expect(mocks.sendText).not.toHaveBeenCalled(); };

@@ -105,7 +105,7 @@ import { metaErrorReason, isMetaNonConversationErrorCode } from "@/lib/meta-what
 import { removeRetryTagOnDelivery } from "@/services/campaign-retry";
 import { notifyInboundMessage } from "@/lib/web-push";
 import { parseButtonReplyId } from "@/services/product-message-buttons";
-import { handleProductButtonClick } from "@/services/product-button-click";
+import { handleProductButtonClick, noteCardButtonFailure } from "@/services/product-button-click";
 import {
   handleMessagingWebhookPost,
   processMessagingWebhookPayload,
@@ -3994,11 +3994,19 @@ export async function processMetaWebhookPayload(
               // O envio do documento já terminou (await acima): o agente fala depois dele.
               // Com automação do contato em espera, não: ela seguiria armada por trás
               // da conversa (o clique não passa pelo salesbot). Na dúvida, não abre turno.
+              // Toque sem documento, aviso nem ação também vira turno: a pessoa não fica sem resposta.
               if (
-                click?.documentSent &&
+                (click?.documentSent || click?.failure) &&
                 (await agentRepliesAfterProductButton(conversation.id)) &&
                 !(await contactHasPausedAutomation(contact.id).catch(() => true))
               ) {
+                if (click.failure) {
+                  await noteCardButtonFailure({
+                    organizationId: conversation.organizationId,
+                    conversationId: conversation.id,
+                    failure: click.failure,
+                  }).catch((err) => log.warn("Falha ao registrar toque sem resultado:", err));
+                }
                 log.info(
                   { event: "product_button_ai_turn", conversationId: conversation.id, messageId: msgCreated.id },
                   "[ai-turn] product_button_ai_turn",

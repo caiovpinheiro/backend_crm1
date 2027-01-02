@@ -4,12 +4,12 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ rows: [] as Array<Record<string, unknown>>, sent: [] as string[], main: [] as Array<{ system: string; messages: Array<{ role: string; content: string }> }>, facts: "", queries: [] as Array<Record<string, any>>, checkpoint: null as null | Record<string, unknown> }));
+const h = vi.hoisted(() => ({ rows: [] as Array<Record<string, unknown>>, sent: [] as string[], main: [] as Array<{ system: string; messages: Array<{ role: string; content: string }> }>, facts: "", queries: [] as Array<Record<string, any>>, checkpoint: null as null | Record<string, unknown>, note: "" }));
 
 vi.mock("../merge", () => ({ checkpointBeforeSend: async () => h.checkpoint ?? { kind: "keep", reason: "none_waiting", situation: "clean" } }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    message: { findMany: async (q: any) => { h.queries.push(q); return q.where.isPrivate === true ? [] : [...h.rows]; }, findFirst: async () => null },
+    message: { findMany: async (q: any) => { h.queries.push(q); if (q.where.isPrivate === true) return q.where.senderName && h.note ? [{ content: h.note }] : []; return [...h.rows]; }, findFirst: async () => null },
     note: { findMany: async () => [] },
     aIV2ScheduledSend: { findMany: async () => [] },
   },
@@ -64,6 +64,23 @@ describe("gateway: clique no botão do cartão", () => {
     expect(h.main[0].messages.map((m) => m.content)).toEqual(["Cartão", "Ver arquivo"]);
     expect(h.main[0].system).toContain("arquivo.pdf");
     expect(h.facts).toContain("envio de documento pelo sistema");
+  });
+  it("toque sem resultado: o fato da nota interna entra no contexto do agente", async () => {
+    h.rows = [click, card];
+    h.note = "Botão do cartão sem resultado: a pessoa tocou no botão \"Ver arquivo\" do cartão e o documento não pôde ser entregue.";
+    await runGatewayTurn(args());
+    expect(h.main[0].system).toContain("o documento não pôde ser entregue");
+    expect(h.main[0].system).toContain("não diga que enviou");
+    expect(h.main[0].messages.map((m) => m.content)).toEqual(["Cartão", "Ver arquivo"]);
+    h.note = "Botão do cartão sem resultado: a pessoa tocou no botão \"Ver arquivo\" do cartão e o envio do documento não foi confirmado.";
+    h.main = [];
+    await runGatewayTurn(args());
+    expect(h.main[0].system).toContain("não afirme que enviou nem que não chegou, e não prometa reenvio");
+    expect(h.main[0].system).not.toContain("Nada foi enviado");
+    h.note = "";
+    h.main = [];
+    await runGatewayTurn(args());
+    expect(h.main[0].system).not.toContain("o documento não pôde");
   });
   it("mensagem anterior do cliente ainda sem resposta continua no histórico", async () => {
     h.rows = [doc, click, { ...click, id: "antes", messageType: "text", content: "quanto custa?", createdAt: new Date(2500) }, card];

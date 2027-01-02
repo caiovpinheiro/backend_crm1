@@ -29,7 +29,8 @@ import { runDistributionExecuteOrInline } from "@/lib/distribution-execute-queue
 import { departmentTransferDistributionInput } from "@/lib/transfer-distribution";
 import { executeManualDistribution } from "@/services/distribution";
 import { createDealEvent } from "@/services/deals";
-import { CARD_BUTTON_SENDER } from "@/services/ai-v2/card-button-reply";
+import { CARD_BUTTON_SENDER, cardButtonFailureText } from "@/services/ai-v2/card-button-reply";
+import { isMetaTransientServiceCode } from "@/lib/meta-whatsapp/error-catalog";
 import {
   parseButtonReplyId,
   parseStoredButtons,
@@ -59,6 +60,60 @@ async function systemActor(organizationId: string): Promise<OutboundActor> {
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
+
+/** Motivo curto para o evento do negócio: código ou mensagem sem endereço, caminho, e-mail nem número longo. */
+function reasonOf(e: unknown): string {
+  const x = (e ?? {}) as { name?: string; code?: unknown; httpStatus?: unknown };
+  if (x.name === "MetaGraphError") return `meta_${String(x.code ?? "?")}_http_${String(x.httpStatus ?? "?")}`;
+  // Erro do banco traz a consulta (com valores) na mensagem: só o tipo e o código.
+  if (x.name?.startsWith("PrismaClient")) return `${x.name} ${typeof x.code === "string" ? x.code : ""}`.trim();
+  return errMsg(e)
+    .split("\n")[0]
+    .replace(/\([^)]*\)/g, "")
+    .replace(/\S*[/@]\S*/g, "…")
+    .replace(/\+?\d[\d\s().-]{4,}\d/g, "#")
+    .trim()
+    .slice(0, 100);
+}
+
+/** Falha de transporte em que a requisição nem saiu. */
+const NOT_SENT_NETWORK_CODES = new Set(["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "UND_ERR_CONNECT_TIMEOUT"]);
+/** Limite de taxa da Meta: recusou sem enviar e passa sozinho. */
+const RATE_LIMIT_CODES = new Set([4, 80007, 130429, 131056]);
+const RETRY_DELAY_MS = 1_000;
+
+function isNetworkBeforeSend(e: unknown): boolean {
+  const x = (e ?? {}) as { name?: string; causeCode?: string };
+  return x.name === "MetaGraphNetworkError" && NOT_SENT_NETWORK_CODES.has(x.causeCode ?? "");
+}
+
+/** Reenviar a mensagem só quando é certo que ela não saiu E o erro passa sozinho (senão arrisca cópia). */
+function isSafeResend(e: unknown): boolean {
+  const x = (e ?? {}) as { name?: string; code?: unknown };
+  return isNetworkBeforeSend(e) || (x.name === "MetaGraphError" && RATE_LIMIT_CODES.has(x.code as number));
+}
+
+/** O provedor (ou a trava de envio) garante que nada foi entregue? */
+function isSurelyNotSent(e: unknown): boolean {
+  const x = (e ?? {}) as { name?: string; code?: unknown; httpStatus?: number };
+  if (isNetworkBeforeSend(e) || x.code === "OUTBOUND_GUARD_BLOCKED") return true;
+  const status = x.httpStatus ?? 0;
+  return x.name === "MetaGraphError" && status >= 400 && status < 500 && status !== 408 && !isMetaTransientServiceCode(x.code as number);
+}
+
+async function retryOnce<T>(fn: () => Promise<T>, shouldRetry: (e: unknown) => boolean = () => true): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (!shouldRetry(e)) throw e;
+    log.warn({ err: e }, "product-button-click: falha no envio do documento, tentando de novo");
+    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+    return fn();
+  }
+}
+
+/** Onde o envio do documento parou, para o motivo gravado e para saber se algo pode ter chegado. */
+type SendProgress = { stage: "file" | "upload" | "send" | "record"; sent: boolean };
 
 type ConvLite = NonNullable<Awaited<ReturnType<typeof getConversationLite>>>;
 
@@ -121,24 +176,57 @@ async function sendGradeDocument(args: {
   conv: ConvLite;
   gradeUrl: string;
   fileName: string | null;
+  progress: SendProgress;
 }): Promise<void> {
-  const { conv, gradeUrl } = args;
+  const { conv, gradeUrl, progress } = args;
   const { client, target } = await metaTarget(conv);
 
-  let externalId: string | null;
   let fileName = args.fileName?.trim() || "grade-curricular.pdf";
+  let send: () => ReturnType<typeof client.sendDocument>;
   if (isOrgOwnedStorageUrl(gradeUrl)) {
-    const stored = await readStoredMediaForSend(gradeUrl);
-    if (!stored) throw new Error(`arquivo da grade não encontrado no storage (${gradeUrl})`);
-    if (!args.fileName?.trim()) fileName = stored.fileName;
-    const mediaId = await client.uploadMedia(stored.buffer, stored.mimeType, fileName);
-    const res = await client.sendMediaById(target.to, mediaId, "document", undefined, fileName, undefined, target.recipient);
-    externalId = res.messages?.[0]?.id ?? null;
+    // Ler o arquivo e subir para a Meta não manda nada à pessoa: qualquer falha pode repetir.
+    const mediaId = await retryOnce(async () => {
+      progress.stage = "file";
+      const stored = await readStoredMediaForSend(gradeUrl);
+      if (!stored) throw new Error(`arquivo da grade não encontrado no storage (${gradeUrl})`);
+      if (!args.fileName?.trim()) fileName = stored.fileName;
+      progress.stage = "upload";
+      return client.uploadMedia(stored.buffer, stored.mimeType, fileName);
+    });
+    send = () => client.sendMediaById(target.to, mediaId, "document", undefined, fileName, undefined, target.recipient);
   } else {
-    const res = await client.sendDocument(target.to, gradeUrl, fileName, undefined, target.recipient);
-    externalId = res.messages?.[0]?.id ?? null;
+    send = () => client.sendDocument(target.to, gradeUrl, fileName, undefined, target.recipient);
   }
+  progress.stage = "send";
+  const res = await retryOnce(send, isSafeResend);
+  progress.sent = true;
+  progress.stage = "record";
+  const externalId = res.messages?.[0]?.id ?? null;
   await persistBotOutbound({ conv, content: fileName, messageType: "document", externalId, mediaUrl: gradeUrl });
+}
+
+/** O toque não gerou documento, aviso nem ação: o que o agente precisa saber para continuar. */
+export type ButtonFailure = {
+  buttonLabel: string;
+  productName: string;
+  /** O botão era o de documento. */
+  document: boolean;
+  /** O envio foi tentado e o provedor não confirmou nem recusou. */
+  unconfirmed: boolean;
+};
+
+/** Grava o fato como nota interna da conversa: é de onde o turno do agente o lê. */
+export async function noteCardButtonFailure(args: {
+  organizationId: string;
+  conversationId: string;
+  failure: ButtonFailure;
+}): Promise<void> {
+  const r = await createInternalNoteOnConversation({
+    conversationId: args.conversationId,
+    actor: { ...(await systemActor(args.organizationId)), name: CARD_BUTTON_SENDER },
+    content: cardButtonFailureText(args.failure),
+  });
+  if (!r.ok) throw new Error(r.message);
 }
 
 export async function handleProductButtonClick(args: {
@@ -153,6 +241,8 @@ export async function handleProductButtonClick(args: {
   errors: string[];
   /** O documento do produto foi enviado (não o aviso de indisponível). Ausente = não foi. */
   documentSent?: true;
+  /** Nada chegou à pessoa e nenhuma ação rodou. Ausente nos demais casos. */
+  failure?: ButtonFailure;
 }> {
   const parsed = parseButtonReplyId(args.replyId);
   if (!parsed) return { handled: false, actionsRun: [], errors: [] };
@@ -160,6 +250,10 @@ export async function handleProductButtonClick(args: {
   const actionsRun: string[] = [];
   const errors: string[] = [];
   let documentSent = false;
+  /** Motivos curtos (sem dado pessoal) para o evento do negócio. */
+  const reasons: string[] = [];
+  const progress: SendProgress = { stage: "file", sent: false };
+  let lastSendSurelyFailed = false;
   const { organizationId, conversationId, contactId } = args;
 
   // Template que contém o botão.
@@ -176,6 +270,7 @@ export async function handleProductButtonClick(args: {
   } catch (e) {
     log.error({ err: e }, "product-button-click: falha ao buscar template");
     errors.push(`template: ${errMsg(e)}`);
+    reasons.push(`template: ${reasonOf(e)}`);
   }
   // Negócio: o do id; senão o aberto mais recente do contato; senão nenhum.
   let dealId: string | null = null;
@@ -194,6 +289,7 @@ export async function handleProductButtonClick(args: {
   } catch (e) {
     log.error({ err: e }, "product-button-click: falha ao resolver negócio");
     errors.push(`deal: ${errMsg(e)}`);
+    reasons.push(`deal: ${reasonOf(e)}`);
   }
 
   let product: {
@@ -215,13 +311,17 @@ export async function handleProductButtonClick(args: {
       await fn();
       actionsRun.push(label);
     } catch (e) {
+      lastSendSurelyFailed = isSurelyNotSent(e);
       log.error({ err: e, action: label }, "product-button-click: ação falhou");
       errors.push(`${label}: ${errMsg(e)}`);
+      const stage = label === "grade" && progress.stage !== "file" ? `:${progress.stage}` : "";
+      reasons.push(`${label}${stage}: ${reasonOf(e)}`);
     }
   };
 
   if (!button) {
-    // botão removido depois do envio: só registra o clique
+    // botão removido depois do envio: registra o clique e o motivo
+    reasons.push("button_not_found");
   } else if (button.kind === "grade") {
     await runAction("grade", async () => {
       const gradeUrl = product?.courseConfig?.gradeUrl?.trim() || null;
@@ -237,22 +337,30 @@ export async function handleProductButtonClick(args: {
         conv,
         gradeUrl,
         fileName: product?.courseConfig?.gradeFileName ?? null,
+        progress,
       });
       documentSent = true;
     });
   } else {
+    if (button.actions.length === 0) reasons.push("button_without_actions");
     for (const action of button.actions) {
       await runAction(action.type, () => runCustomAction(action, { organizationId, conversationId, contactId, dealId }));
     }
   }
 
+  const buttonLabel = button?.label ?? args.buttonTitle ?? "";
   if (dealId) {
     try {
       await createDealEvent(
         dealId,
         null,
         "PRODUCT_BUTTON_CLICKED",
-        { buttonLabel: button?.label ?? args.buttonTitle ?? "", productName, actions: actionsRun },
+        {
+          buttonLabel,
+          productName,
+          actions: actionsRun,
+          ...(reasons.length ? { reason: reasons.join("; ").slice(0, 200) } : {}),
+        },
         { type: "SYSTEM", label: "Sistema" },
       );
     } catch (e) {
@@ -261,7 +369,23 @@ export async function handleProductButtonClick(args: {
     }
   }
 
-  return { handled: true, actionsRun, errors, ...(documentSent ? { documentSent: true as const } : {}) };
+  const failure: ButtonFailure | undefined =
+    actionsRun.length === 0 && !progress.sent
+      ? {
+          buttonLabel,
+          productName,
+          document: button?.kind === "grade",
+          unconfirmed: progress.stage === "send" && !lastSendSurelyFailed,
+        }
+      : undefined;
+
+  return {
+    handled: true,
+    actionsRun,
+    errors,
+    ...(documentSent ? { documentSent: true as const } : {}),
+    ...(failure ? { failure } : {}),
+  };
 }
 
 async function runCustomAction(

@@ -18,7 +18,7 @@ import { agendaTimezone, formatWhen, isOptOut, normalizeForMatch, normalizeSched
 import { loadUndeliveredAnswers } from "@/services/ai-v2/agenda-event";
 import { loadResumeSignal, loadSignalNote, OPEN_QUESTION_TITLE_PREFIX } from "@/services/ai-v2/resume-context";
 import { maskSensitive } from "@/services/ai-v2/sensitive";
-import { CARD_BUTTON_ROW_SELECT, cardButtonDocuments, cardButtonDocumentsNote, loadCardButtonDocuments, repliesAfterCardButton } from "@/services/ai-v2/card-button-reply";
+import { CARD_BUTTON_ROW_SELECT, cardButtonDocuments, cardButtonDocumentsNote, loadCardButtonDocuments, loadCardButtonFailureNote, repliesAfterCardButton } from "@/services/ai-v2/card-button-reply";
 import { checkV2CostCap } from "@/services/ai-v2/cost-guard";
 import { unsupportedFigures } from "@/services/ai-v2/ground-reply";
 import { profilePromptSection } from "@/services/ai-v2/conversation-profile";
@@ -760,6 +760,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const rows = await prisma.message.findMany({ where: { conversationId: a.conversationId, isPrivate: false, messageType: { not: "note" } }, orderBy: { createdAt: "desc" }, take: 30, select: { direction: true, content: true, createdAt: true, ...(cardReply ? CARD_BUTTON_ROW_SELECT : {}) } });
   // Clique no botão do cartão: o documento já saiu depois dele. O clique vai só como mensagem atual e o envio, como fato (`systemFor`).
   let cardDocs: Array<{ id?: string; content?: string | null }> = cardReply ? cardButtonDocuments(rows, turnMessageIds) : [];
+  let cardFailure = cardReply ? await loadCardButtonFailureNote(a.conversationId, turnMessageIds) : "";
   const skip = new Set(cardDocs.length ? [...cardDocs.map((d) => d.id), ...turnMessageIds] : []);
   const messages: ModelMessage[] = rows.reverse().filter((m) => !skip.has(m.id)).map((m) => ({ role: m.direction === "out" ? "assistant" as const : "user" as const, content: m.content || "[mídia]" }));
   if (!cardDocs.length) while (messages.at(-1)?.role === "user") messages.pop();
@@ -789,6 +790,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     done.length || doubtful.length ? `Uma tentativa anterior deste mesmo turno já fez: ${JSON.stringify(done.filter((r) => r.ok).map((r) => r.action.type))}. Não repita.${doubtful.length ? ` Pode ter sido feito, sem confirmação: ${JSON.stringify(doubtful)}. Não afirme que foi feito.` : ""}` : "",
     told.length ? `Avisos que você já gravou para a equipe nesta conversa: ${JSON.stringify(told)}. Se perguntarem, confirme o que está aqui. Avise de novo só quando houver informação nova.` : "",
     cardButtonDocumentsNote(cardDocs),
+    cardFailure,
     a.queued ? "A equipe já foi avisada desta conversa e pode demorar. Continue atendendo normalmente." : "",
     conv.state.postponed ? "Esta pessoa já adiou a decisão antes nesta conversa." : "",
     stopped ? "Esta pessoa pediu para não receber mensagens. Só responda ao que ela perguntar, sem oferta." : "",
@@ -1058,7 +1060,10 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
       turnMessageIds.push(...cp.absorbedMessageIds);
       // O clique no botão do cartão pode ter chegado junto: o documento que ele enviou também é fato deste turno.
       const absorbedDocs = cardReply ? await loadCardButtonDocuments(a.conversationId, cp.absorbedMessageIds) : [];
-      if (absorbedDocs.length) { cardDocs = [...cardDocs, ...absorbedDocs.filter((d) => !cardDocs.some((c) => c.id === d.id))]; system = systemFor(true); }
+      const absorbedFailure = cardReply ? await loadCardButtonFailureNote(a.conversationId, cp.absorbedMessageIds) : "";
+      if (absorbedFailure) cardFailure = absorbedFailure;
+      if (absorbedDocs.length) cardDocs = [...cardDocs, ...absorbedDocs.filter((d) => !cardDocs.some((c) => c.id === d.id))];
+      if (absorbedDocs.length || absorbedFailure) system = systemFor(true);
       messages[messages.length - 1] = { role: "user", content: userMsg };
       rewrites += 1;
       if (cp.kind === "redo_all") {
