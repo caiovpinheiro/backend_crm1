@@ -140,8 +140,8 @@ async function finish(id: string, status: "SENT" | "CANCELLED" | "SKIPPED" | "FA
   templateName?: string | null;
   sentMessageId?: string | null;
   lastError?: string | null;
-} = {}): Promise<void> {
-  await db.$executeRawUnsafe(
+} = {}): Promise<number> {
+  return db.$executeRawUnsafe(
     `UPDATE "ai_v2_scheduled_sends"
         SET "status" = $2, "outcome" = $3, "sentVia" = $4, "templateName" = $5, "sentMessageId" = $6,
             "lastError" = $7,
@@ -223,12 +223,27 @@ export async function claimAgendaRow(id: string): Promise<boolean> {
 
 /** SENDING parado (processo caiu no meio) → FAILED. Não reenvia. */
 export async function failStaleSending(now: Date): Promise<number> {
-  return db.$executeRawUnsafe(
+  const events = await failStaleEvents(now);
+  return events + await db.$executeRawUnsafe(
     `UPDATE "ai_v2_scheduled_sends"
         SET "status" = 'FAILED', "outcome" = 'interrupted', "lastError" = 'envio interrompido; não reenviado', "updatedAt" = now()
       WHERE "status" = 'SENDING' AND "updatedAt" < $1`,
     new Date(now.getTime() - AGENDA_SENDING_LEASE_MS),
   );
+}
+
+/** Evento interrompido no meio do envio: além de FAILED, vira tarefa (pode ter saído ou não). */
+async function failStaleEvents(now: Date): Promise<number> {
+  // raw-sql-revisado: worker de sistema cross-tenant; muda só linhas da própria agenda paradas em SENDING e devolve cada uma com a sua organização, usada na tarefa; lê motivo/resposta (pode ter dado pessoal) para a tarefa da mesma org
+  const rows = await db.$queryRawUnsafe<AgendaRow[]>(
+    `UPDATE "ai_v2_scheduled_sends" /* stale_events */
+        SET "status" = 'FAILED', "outcome" = 'interrupted', "lastError" = 'envio interrompido; não reenviado', "updatedAt" = now()
+      WHERE "kind" = 'event' AND "status" = 'SENDING' AND "updatedAt" < $1
+      RETURNING "id","organizationId","conversationId","contactId","agentId","agentUserId","kind","dealId","dueAt","reason","resumeContext","createdAt"`,
+    new Date(now.getTime() - AGENDA_SENDING_LEASE_MS),
+  );
+  for (const row of rows) await taskForUnsentEvent(row, "interrupted");
+  return rows.length;
 }
 
 // ───────────────────────── planejamento da régua ─────────────────────────
@@ -293,10 +308,16 @@ async function listRecentlyChangedConversations(agents: PlanAgent[], since: Date
 /** Agente com `resume` também retoma depois de mensagem de automação (segunda consulta, só para eles). */
 async function listAllPlanCandidates(now: Date, agents: PlanAgent[], conversationIds: string[] | null): Promise<PlanCandidate[]> {
   const own = await listPlanCandidates(now, agents, conversationIds);
-  const resume = new Set((await listResumeAgents()).map((a) => a.userId));
-  const withResume = agents.filter((a) => resume.has(a.userId));
-  if (withResume.length === 0) return own;
-  return [...own, ...(await listPlanCandidates(now, withResume, conversationIds, true))];
+  // Falha só da parte de quem tem `resume` não derruba o planejamento dos demais.
+  try {
+    const resume = new Set((await listResumeAgents()).map((a) => a.userId));
+    const withResume = agents.filter((a) => resume.has(a.userId));
+    if (withResume.length === 0) return own;
+    return [...own, ...(await listPlanCandidates(now, withResume, conversationIds, true))];
+  } catch (err) {
+    log.warn({ err: err instanceof Error ? err.message : err }, "[ai-v2 agenda] âncora de automação falhou; segue sem ela");
+    return own;
+  }
 }
 
 /**
@@ -566,6 +587,7 @@ type ResumeState = { block: AgendaOutcome | null; askedTime: boolean; spaceMark:
  * a régua; pessoa da equipe responsável suspende tudo, fila só a régua.
  */
 async function readResumeState(t: ResumeTarget): Promise<ResumeState> {
+  // raw-sql-revisado: worker de sistema sem contexto de org; conversa por id E organizationId da linha; lê collectedVariables (pode ter dado pessoal) só para as marcas do gateway, sem gravar nem registrar
   const [r] = await db.$queryRawUnsafe<Array<{
     assigned_to_id: string | null; assigned_to_type: string | null; owner: string | null; vars: unknown; last_inbound_at: Date | null;
     queued: boolean | null; scheduled: boolean | null; open_question: boolean | null;
@@ -604,6 +626,7 @@ async function readResumeState(t: ResumeTarget): Promise<ResumeState> {
 
 /** A pessoa só mandou link, figurinha ou resposta automática: não abre régua. */
 async function onlyNoiseInbound(conversationId: string): Promise<boolean> {
+  // raw-sql-revisado: worker de sistema; conversationId vem da candidata já filtrada por org em listPlanCandidates; lê texto da pessoa só para classificar ruído em memória, sem gravar nem registrar
   const rows = await db.$queryRawUnsafe<Array<{ content: string | null; messageType: string | null }>>(
     `SELECT "content", "messageType" FROM "messages" /* resume_noise */
       WHERE "conversationId" = $1 AND "direction" = 'in' AND COALESCE("isPrivate", false) = false
@@ -617,6 +640,7 @@ async function onlyNoiseInbound(conversationId: string): Promise<boolean> {
 
 /** Turno do agente em andamento na conversa (parado há mais de 10 min não conta). */
 async function turnInProgress(row: Pick<AgendaRow, "conversationId" | "organizationId">, now: Date): Promise<boolean> {
+  // raw-sql-revisado: worker de sistema; filtra conversationId E organizationId da linha e devolve só contagem, sem dado pessoal
   const [r] = await db.$queryRawUnsafe<Array<{ n: number }>>(
     `SELECT COUNT(*)::int AS n FROM "conversation_turns" /* resume_turn */
       WHERE "conversationId" = $1 AND "organizationId" = $2 AND "status" IN ('RECEIVING','STABILIZING','READY','PROCESSING') AND "updatedAt" > $3`,
@@ -628,6 +652,7 @@ async function turnInProgress(row: Pick<AgendaRow, "conversationId" | "organizat
 }
 
 async function automationTimes(row: AgendaRow, now: Date, gapMinutes: number): Promise<{ lastAutomationAt: Date | null; nextAutomationAt: Date | null }> {
+  // raw-sql-revisado: worker de sistema; mensagens pela conversa da própria linha e automações por contactId E organizationId; devolve só horários, sem dado pessoal
   const [r] = await db.$queryRawUnsafe<Array<{ last_at: Date | null; next_at: Date | null }>>(
     `SELECT (SELECT MAX(m."createdAt") FROM "messages" m
               WHERE m."conversationId" = $1 AND m."direction" = 'out' AND m."authorType" = 'bot' AND m."aiAgentUserId" IS NULL
@@ -648,6 +673,7 @@ async function automationTimes(row: AgendaRow, now: Date, gapMinutes: number): P
 /** Etapa atual do negócio, para saber se a mesma régua ainda a cobre. */
 async function sequenceCoversDeal(row: AgendaRow, config: V2AgentConfig, sequenceId: string): Promise<boolean> {
   if (!row.dealId) return false;
+  // raw-sql-revisado: worker de sistema; negócio por id E organizationId da linha; devolve só etapa e funil, sem dado pessoal
   const [d] = await db.$queryRawUnsafe<Array<{ stage_id: string | null; stage_name: string | null; pipeline_name: string | null }>>(
     `SELECT d."stageId" AS stage_id, st."name" AS stage_name, p."name" AS pipeline_name
        FROM "deals" d /* resume_stage */
@@ -680,6 +706,7 @@ async function cancelStaleStageRows(agents: ResumeAgent[]): Promise<void> {
     const seq = (config.followUpSequences ?? []).find((s) => s.id === r.sequence_id);
     if (!seq || seq.stopOnStageChange === false) continue;
     if (matchSequence(config, { stageId: r.stage_id, stageName: r.stage_name, pipelineName: r.pipeline_name })?.id === seq.id) continue;
+    // raw-sql-revisado: worker de sistema; cancela por id linha PENDING já lida acima com agente, negócio e org casados, sem dado pessoal
     await db.$executeRawUnsafe(
       `UPDATE "ai_v2_scheduled_sends" SET "status" = 'CANCELLED', "outcome" = 'stage_changed', "cancelledAt" = now(), "updatedAt" = now()
         WHERE "id" = $1 AND "status" = 'PENDING'`,
@@ -706,16 +733,46 @@ async function teamTask(row: AgendaRow, config: V2AgentConfig, why: AgendaOutcom
       destination: config.handoff?.defaultDestination,
       type: "TASK",
       title,
-      content: `O agente não enviou a retomada (${why}).${detail ? ` Motivo: ${detail}` : ""}`,
+      content: why === "interrupted"
+        ? `O envio da retomada foi interrompido: confira na conversa se a mensagem saiu.${detail ? ` Motivo: ${detail}` : ""}`
+        : `O agente não enviou a retomada (${why}).${detail ? ` Motivo: ${detail}` : ""}`,
+      appendIfOpen: true,
     });
   } catch (err) {
     log.error({ id: row.id, organizationId: row.organizationId, err: err instanceof Error ? err.message : String(err) }, "[ai-v2 agenda] tarefa para a equipe falhou");
   }
 }
 
+/** Evento que termina sem mensagem só dispensa tarefa nestes casos. */
+const EVENT_WITHOUT_TASK = new Set<AgendaOutcome>(["client_replied", "opt_out", "deal_closed", "superseded", "agent_off"]);
+
+/** Evento que caiu fora do despacho normal (exceção, envio interrompido, retenção vencida) → tarefa. */
+async function taskForUnsentEvent(row: AgendaRow, why: AgendaOutcome): Promise<void> {
+  if (row.kind !== "event") return;
+  try {
+    // raw-sql-revisado: worker de sistema; agente por id E organizationId da linha; lê só a configuração, sem dado pessoal
+    const [agent] = await db.$queryRawUnsafe<Array<{ simpleConfig: unknown }>>(
+      `SELECT "simpleConfig" FROM "ai_agent_configs" WHERE "id" = $1 AND "organizationId" = $2`,
+      row.agentId,
+      row.organizationId,
+    );
+    // Configuração ilegível não impede a tarefa: sai sem destino e com o fuso padrão.
+    let config: V2AgentConfig;
+    try {
+      config = normalizeV2Config(agent?.simpleConfig);
+    } catch {
+      config = {} as V2AgentConfig;
+    }
+    const { withSystemContext } = await import("@/lib/webhook-context");
+    await withSystemContext(row.organizationId, () => teamTask(row, config, why));
+  } catch (err) {
+    log.error({ id: row.id, organizationId: row.organizationId, err: err instanceof Error ? err.message : String(err) }, "[ai-v2 agenda] tarefa do evento não enviado falhou");
+  }
+}
+
 /** Pessoa da equipe assumiu: retorno combinado e evento viram tarefa já nesta passada. */
 async function moveTeamRows(agents: ResumeAgent[], now: Date): Promise<void> {
-  // raw-sql-revisado: worker de sistema cross-tenant; restrito aos agentes com resume e às orgs deles
+  // raw-sql-revisado: worker de sistema cross-tenant; restrito aos agentes com resume e às orgs deles; lê motivo/pergunta/resposta (pode ter dado pessoal) para a tarefa ou o evento da mesma org
   const rows = await db.$queryRawUnsafe<Array<AgendaRow & { simpleConfig: unknown }>>(
     `SELECT x."id", x."organizationId", x."conversationId", x."contactId", x."agentId", x."agentUserId", x."kind", x."dealId",
             x."dueAt", x."reason", x."resumeContext", x."createdAt", a."simpleConfig"
@@ -743,7 +800,7 @@ async function moveTeamRows(agents: ResumeAgent[], now: Date): Promise<void> {
 
 /** Tarefa de dúvida concluída com comentário de pessoa → evento com a pergunta e a resposta. */
 async function createQuestionEvents(agents: ResumeAgent[], now: Date): Promise<void> {
-  // raw-sql-revisado: worker de sistema cross-tenant; restrito aos agentes com resume e às orgs deles
+  // raw-sql-revisado: worker de sistema cross-tenant; restrito aos agentes com resume e às orgs deles; lê motivo/pergunta/resposta (pode ter dado pessoal) para a tarefa ou o evento da mesma org
   const rows = await db.$queryRawUnsafe<Array<{
     task_id: string; title: string; answer: string | null; deal_id: string | null; conversation_id: string; contact_id: string; organization_id: string;
     agent_id: string; agent_user_id: string; simple_config: unknown; last_inbound_at: Date | null;
@@ -758,6 +815,12 @@ async function createQuestionEvents(agents: ResumeAgent[], now: Date): Promise<v
        JOIN "ai_simple_conversation_states" s ON s."collectedVariables"->'gateway'->'openQuestions' ? t."id"
        JOIN "conversations" c ON c."id" = s."conversationId" AND c."organizationId" = t."organizationId"
       WHERE t."completed" = true AND t."completedAt" > $1 AND t."createdById" = ANY($2::text[]) AND t."organizationId" = ANY($3::text[])
+        -- Só o que falta: já respondida por pessoa e ainda sem evento; a mais antiga primeiro (a resposta nova entra depois).
+        AND EXISTS (SELECT 1 FROM "activity_comments" k JOIN "users" w ON w."id" = k."authorId" AND w."type" <> 'AI'
+              WHERE k."activityId" = t."id" AND k."organizationId" = t."organizationId" AND k."deletedAt" IS NULL AND btrim(k."content") <> '')
+        AND NOT EXISTS (SELECT 1 FROM "ai_v2_scheduled_sends" x
+              WHERE x."organizationId" = t."organizationId" AND x."idempotencyKey" = 'evt:question:' || t."id")
+      ORDER BY t."completedAt" ASC
       LIMIT 50`,
     new Date(now.getTime() - DAY_MS),
     agents.map((a) => a.userId),
@@ -765,7 +828,7 @@ async function createQuestionEvents(agents: ResumeAgent[], now: Date): Promise<v
   );
   const answered = rows.filter((r) => r.answer?.trim());
   if (answered.length === 0) return;
-  const [{ withSystemContext }, { createEventSend, questionEventKey }, { OPEN_QUESTION_TITLE_PREFIX }] =
+  const [{ withSystemContext }, { createEventSend, questionEventKey, TEAM_ANSWER_PREFIX }, { OPEN_QUESTION_TITLE_PREFIX }] =
     await Promise.all([import("@/lib/webhook-context"), import("./agenda-event"), import("./resume-context")]);
   for (const r of answered) {
     const question = r.title.startsWith(OPEN_QUESTION_TITLE_PREFIX) ? r.title.slice(OPEN_QUESTION_TITLE_PREFIX.length) : r.title;
@@ -777,7 +840,7 @@ async function createQuestionEvents(agents: ResumeAgent[], now: Date): Promise<v
       dealId: r.deal_id,
       key: questionEventKey(r.task_id),
       reason: `A equipe respondeu a uma dúvida da pessoa: ${question}`,
-      resumeContext: `Resposta da equipe: ${r.answer!.trim()}`,
+      resumeContext: `${TEAM_ANSWER_PREFIX}${r.answer!.trim()}`,
       config: normalizeV2Config(r.simple_config),
       lastInboundAt: r.last_inbound_at,
       now,
@@ -836,19 +899,22 @@ export async function writeResume(args: {
     if (!apiKey) return failed("sem chave");
     const [{ generateWithTools }, { v2FastAuxModel }, { renderStopPoint }] =
       await Promise.all([import("@/services/ai/provider"), import("@/lib/ai-v2/models"), import("./resume-context")]);
+    // Mascarado antes de cortar: o corte não pode deixar metade de um dado passar.
+    const { maskSensitive } = await import("./sensitive");
+    const mask = (s: string) => maskSensitive(s).text;
     const label = (m: ResumeFacts["messages"][number]) =>
       m.direction === "in" ? "Cliente" : m.aiAgentUserId ? "Atendente" : m.authorType === "human" ? "Equipe" : "Automático";
     const history = facts.messages.filter((m) => m.content?.trim()).slice(-12)
-      .map((m) => `${label(m)}: ${String(m.content).slice(0, 500)}`).join("\n");
+      .map((m) => `${label(m)}: ${mask(String(m.content)).slice(0, 500)}`).join("\n");
     const block = renderStopPoint(point);
-    const input = [
+    const input = mask([
       `Fatos:\n${block}`,
       config.resume?.guidance ? `Orientação do negócio:\n${config.resume.guidance}` : "",
       config.objective ? `Objetivo do atendimento: ${config.objective}` : "",
       config.tone ? `Tom do atendente: ${config.tone}` : "",
-      purpose ? `Motivo da retomada: ${purpose.slice(0, 1500)}` : "",
+      purpose ? `Motivo da retomada: ${mask(purpose).slice(0, 4500)}` : "",
       `Conversa:\n${history || "(sem mensagens)"}`,
-    ].filter(Boolean).join("\n\n");
+    ].filter(Boolean).join("\n\n"));
     const model = v2FastAuxModel(config.model);
     const ask = (system: string, content: string, maxOutputTokens: number) =>
       generateWithTools({ model, apiKey, system, messages: [{ role: "user", content }] as never, temperature: 0.3, maxOutputTokens, maxSteps: 1 });
@@ -875,12 +941,6 @@ export async function writeResume(args: {
   } catch (err) {
     return failed(err instanceof Error ? err.message : "erro");
   }
-}
-
-/** Motivo do redator no registro: sem trecho citado (pode ser texto da pessoa), mascarado e curto. */
-async function loggedMotive(motivo: string): Promise<string> {
-  const { maskSensitive } = await import("./sensitive");
-  return maskSensitive(motivo.replace(/["“«][^"”»]*["”»]/g, "…")).text.slice(0, 200);
 }
 
 function turnRecord(
@@ -1009,8 +1069,10 @@ async function loadSnapshotData(row: AgendaRow, optOutDays: number) {
     row.agentId,
     row.organizationId,
   );
-  const exitKind = readGatewayState({ gateway: { exit: stateRow?.gw_exit } }).exit?.kind ?? null;
-  return { exitKind, conv: conv ?? null, state: state ?? null, departed, inbound, humanCount: human?.n ?? 0, automationLast24h: automation?.n ?? 0, deal: deal ?? null, sentLast24h: sent?.n ?? 0, lastSentAt: sent?.last_at ?? null, agent: agent ?? null };
+  const exit = readGatewayState({ gateway: { exit: stateRow?.gw_exit } }).exit ?? null;
+  const exitKind = exit?.kind ?? null;
+  const refusedAfterCreated = departed && exit?.kind === "farewell" && Date.parse(exit.inboundAt) > new Date(row.createdAt).getTime();
+  return { refusedAfterCreated, exitKind, conv: conv ?? null, state: state ?? null, departed, inbound, humanCount: human?.n ?? 0, automationLast24h: automation?.n ?? 0, deal: deal ?? null, sentLast24h: sent?.n ?? 0, lastSentAt: sent?.last_at ?? null, agent: agent ?? null };
 }
 
 /** Número dentro da lista de teste do agente (vazia = qualquer um). */
@@ -1137,6 +1199,20 @@ function autonomy(config: V2AgentConfig): "AUTONOMOUS" | "DRAFT" {
   return config.autonomyMode === "auto" ? "AUTONOMOUS" : "DRAFT";
 }
 
+/** A âncora do passo é mensagem de automação (robô sem agente de IA)? */
+async function anchoredOnAutomation(row: Pick<AgendaRow, "anchorMessageId" | "conversationId" | "organizationId">): Promise<boolean> {
+  if (!row.anchorMessageId) return false;
+  // raw-sql-revisado: worker de sistema; mensagem por id, pela conversa E organizationId da própria linha; devolve só se é de automação, sem dado pessoal
+  const [m] = await db.$queryRawUnsafe<Array<{ hit: number }>>(
+    `SELECT 1 AS hit FROM "messages" /* resume_off_anchor */
+      WHERE "id" = $1 AND "conversationId" = $2 AND "organizationId" = $3 AND "authorType" = 'bot' AND "aiAgentUserId" IS NULL`,
+    row.anchorMessageId,
+    row.conversationId,
+    row.organizationId,
+  );
+  return m?.hit === 1;
+}
+
 type DispatchResult = "sent" | "cancelled" | "skipped" | "rescheduled" | "failed";
 
 /** Uma linha vencida (já em SENDING). Exportado para os testes. */
@@ -1158,7 +1234,11 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
   const seq = row.kind === "followup" ? (config?.followUpSequences ?? []).find((s) => s.id === row.sequenceId) ?? null : null;
   const steps = seq ? sortedSteps(seq) : [];
   const isEnd = row.kind === "followup" && seq != null && row.stepIndex === steps.length;
-  const configured = row.kind === "event"
+  // Chave desligada: passo ancorado em mensagem de automação só existe por causa dela.
+  const leftover = !resumeOn && row.kind === "followup" && (await anchoredOnAutomation(row));
+  const configured = leftover
+    ? false
+    : row.kind === "event"
     ? resumeOn
     : row.kind === "scheduled"
     ? config?.scheduling?.enabled === true
@@ -1182,7 +1262,8 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     ? {
         block: (await readResumeState(target)).block,
         turnInProgress: await turnInProgress(row, now),
-        ...(row.kind === "followup" && !isEnd ? await automationTimes(row, now, gapMinutes) : {}),
+        ...((row.kind === "followup" && !isEnd) || row.kind === "event" ? await automationTimes(row, now, gapMinutes) : {}),
+        automationGapMinutes: gapMinutes,
       }
     : null;
   const stageCovered = !!resumeSnapshot && row.kind === "followup" && !!seq && !!data.deal && data.deal.stageId !== row.dealStageIdAtCreate
@@ -1215,6 +1296,7 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     optedOut: stopState === "stopped",
     // O "no fim" é ação sem mensagem (fechar, mover, etiquetar, transferir): segue; só o passo que envia mensagem cai.
     departed: data.departed && !isEnd && !spaceAttempt,
+    refusedAfterCreated: data.refusedAfterCreated,
     // O "no fim" não conta no teto de envios.
     sentLast24h: isEnd ? 0 : data.sentLast24h,
     automationSentLast24h: isEnd || config?.autoSend?.dailyCapCountsAutomations === false ? 0 : data.automationLast24h,
@@ -1246,6 +1328,7 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
         repliedToAgent: point.repliedToAgent, windowOpen: point.windowOpen,
       });
       if (row.kind === "followup") {
+        // raw-sql-revisado: worker de sistema; grava por id, na própria linha em SENDING, só o código do ponto de parada, sem dado pessoal
         await db.$executeRawUnsafe(`UPDATE "ai_v2_scheduled_sends" SET "reason" = $2 WHERE "id" = $1 AND "status" = 'SENDING'`, row.id, point.code);
       }
     } catch (err) {
@@ -1273,11 +1356,11 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
       stage: extra.closed ? "closed" : "active",
     }).catch(() => undefined);
   /** Não saiu (só com `resume`): registra, e o evento sem mensagem vira tarefa. */
-  const notSent = async (status: "CANCELLED" | "SKIPPED", outcome: AgendaOutcome): Promise<DispatchResult> => {
+  const notSent = async (status: "CANCELLED" | "SKIPPED", outcome: AgendaOutcome, promiseBroken = false): Promise<DispatchResult> => {
     traceStep("agenda", `${label} não enviada: ${outcome}`);
     const team = row.kind === "event"
-      ? ["writer_failed", "unproven_claim", "no_template", "send_failed", "with_team", "human", "template_already_sent"].includes(outcome)
-      : row.kind === "scheduled" && ["with_team", "human", "template_already_sent"].includes(outcome);
+      ? !EVENT_WITHOUT_TASK.has(outcome)
+      : row.kind === "scheduled" && (promiseBroken || ["with_team", "human", "template_already_sent"].includes(outcome));
     if (team) await teamTask(row, config!, outcome);
     await finish(row.id, status, { outcome });
     record.outcome = outcome;
@@ -1327,6 +1410,15 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     if (after > before || fresh.inbound.length > data.inbound.length) return { outcome: "client_replied" };
     if (fresh.humanCount > 0) return { outcome: "human" };
     if (fresh.conv?.assigned_to_id && fresh.conv.assigned_to_id !== row.agentUserId && fresh.conv.assigned_to_type === "AI") return { outcome: "other_agent" };
+    const dealStatus = (fresh.deal?.status ?? "").toUpperCase();
+    if (dealStatus === "WON" || dealStatus === "LOST") return { outcome: "deal_closed" };
+    // Etapa trocada enquanto o texto era escrito: vale a regra do disparo.
+    if (fresh.deal && data.deal && fresh.deal.stageId !== data.deal.stageId) {
+      const stops = row.kind === "followup"
+        ? !!seq && seq.stopOnStageChange !== false && !(await sequenceCoversDeal(row, config!, seq.id))
+        : row.kind === "scheduled" && config!.scheduling?.stopOnStageChange === true;
+      if (stops) return { outcome: "stage_changed" };
+    }
     const block = (await readResumeState(target)).block;
     if (block) return { outcome: block };
     if ((await contactStopState(row.organizationId, row.agentId, row.contactId)) === "stopped") return { outcome: "opt_out" };
@@ -1362,7 +1454,9 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     const changed = await recheck();
     if (changed) return abort(changed);
     record.outcome = "end_action";
-    return runEndAction(row, config, seq, data.conv.status, decision.via === "text", decision.reopen, vars, sendText, turnLog, traceStep);
+    const ended = await runEndAction(row, config, seq, data.conv.status, decision.via === "text", decision.reopen, vars, sendText, turnLog, traceStep, !!target);
+    // A pessoa respondeu enquanto a despedida saía: a ação final não acontece.
+    return ended === "superseded" ? abort((await recheck()) ?? { outcome: "client_replied" }) : ended;
   }
 
   if (decision.via === "text") {
@@ -1372,12 +1466,16 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
       const written: ResumeWrite = facts && point
         ? await writeResume({ config, agentConfigId: row.agentId, facts, point, purpose })
         : { ok: false, outcome: "writer_failed", motivo: "sem fatos da conversa" };
-      record.motivo = await loggedMotive(written.motivo);
       if (written.ok) text = written.text;
       else {
-        // Retorno combinado é promessa: sai o texto configurado. Sem nada novo para quem voltou a escrever, não sai.
+        // Retorno combinado é promessa: sai o texto configurado. Para quem voltou a escrever depois, não: o texto fixo ignora o que ela disse.
         const wroteSince = data.inbound.some((m) => new Date(m.createdAt).getTime() > createdAt.getTime());
-        if (row.kind !== "scheduled" || (written.outcome === "no_news" && wroteSince)) return notSent("SKIPPED", written.outcome);
+        if (row.kind !== "scheduled") return notSent("SKIPPED", written.outcome);
+        if (wroteSince) {
+          // Parar, negócio encerrado ou conversa ativa agora dispensam a tarefa; senão o retorno prometido vai para a equipe.
+          const changed = await recheck();
+          return changed ? abort(changed) : notSent("SKIPPED", written.outcome, true);
+        }
         record.writer = written.outcome;
         text = renderMessage(config.scheduling?.fallbackMessage?.trim() || SCHEDULE_FALLBACK_MESSAGE, vars, defaultFormatter());
       }
@@ -1415,6 +1513,7 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
 
   // Fora das 24 h (Meta): modelo aprovado.
   if (target) {
+    // raw-sql-revisado: worker de sistema; conversationId da própria linha, já conferida com organizationId em loadSnapshotData; devolve só contagem, sem dado pessoal
     const [sentTemplate] = await db.$queryRawUnsafe<Array<{ n: number }>>(
       `SELECT COUNT(*)::int AS n FROM "messages" /* resume_template */
         WHERE "conversationId" = $1 AND "direction" = 'out' AND "messageType" = 'template' AND "createdAt" > $2`,
@@ -1426,7 +1525,7 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
   // O modelo é escolhido pelo ponto de parada e pelo significado do sinal.
   const templatePurpose = [purpose, (point as StopPoint | null)?.code, (point as StopPoint | null)?.signal?.meaning].filter(Boolean).join(" — ");
   const candidates = templateCandidates({ step, autoSend: config.autoSend, agentTemplates: await agentTemplates(row.organizationId).catch(() => []) });
-  const chosen = await chooseTemplate(config, row.agentId, candidates, target ? templatePurpose : purpose);
+  const chosen = await chooseTemplate(config, row.agentId, candidates, target ? (await import("./sensitive")).maskSensitive(templatePurpose).text : purpose);
   if (!chosen) {
     record.outcome = "no_template";
     // O evento sem modelo sempre vira tarefa, mesmo com outra política de "sem modelo".
@@ -1491,6 +1590,7 @@ async function handleNoTemplate(row: AgendaRow, config: V2AgentConfig, label: st
         destination: config.handoff?.defaultDestination,
         type: "TASK",
         title: AGENDA_TASK_TITLE,
+        ...(row.kind === "event" ? { appendIfOpen: true } : {}),
         content: `${label} não enviada pelo agente: fora da janela de 24 h do WhatsApp e sem modelo aprovado.${purpose ? ` Motivo: ${purpose}` : ""}`,
       });
       deduped = task.deduped === true;
@@ -1544,7 +1644,8 @@ async function runEndAction(
   sendText: (text: string) => Promise<{ sent: boolean; reason?: string }>,
   turnLog: TurnLogFn,
   traceStep: TraceFn,
-): Promise<DispatchResult> {
+  stopIfSuperseded: boolean,
+): Promise<DispatchResult | "superseded"> {
   const end = seq.onEnd!;
   traceStep("agenda", `Follow-up "${seq.name || seq.id}" terminou sem resposta → ${end.action}`);
   let reply: string | undefined;
@@ -1554,14 +1655,22 @@ async function runEndAction(
     const message = end.message?.trim() ? renderMessage(end.message, vars, defaultFormatter()) : "";
     if (end.action === "close") {
       if (convStatus !== "RESOLVED") {
-        if (message && canText && (await sendText(message)).sent) reply = message;
+        if (message && canText) {
+          const res = await sendText(message);
+          if (stopIfSuperseded && res.reason === "superseded") return "superseded";
+          if (res.sent) reply = message;
+        }
         const { closeState } = await import("./engine");
         await closeState(row.organizationId, row.conversationId, row.agentId, row.dealId ?? undefined, config, undefined, "inactivity", row.contactId, {}, null);
       }
       executed.push({ action: { type: "close_conversation" }, ok: true });
     } else if (end.action === "handoff") {
       if (reopen) await reopenForAgent(row);
-      if (message && canText && (await sendText(message)).sent) reply = message;
+      if (message && canText) {
+        const res = await sendText(message);
+        if (stopIfSuperseded && res.reason === "superseded") return "superseded";
+        if (res.sent) reply = message;
+      }
       const { simpleHandoff } = await import("./handoff");
       const { handoffTurnRecord, handoffSlaMinutes, HANDOFF_FAILED } = await import("./handoff-outcome");
       const { handoffRoutingOptions } = await import("./handoff-options");
@@ -1647,7 +1756,8 @@ export async function processAgendaV2(now: Date = new Date()): Promise<{ planned
       // Vencida por leitura da etiqueta de parar que falhou (kill switch liberado): motivo próprio, sem culpar o kill switch.
       const byStopRead = gate.allowed && heldByStopRead(row);
       noteProactiveHoldExpired("agenda", byStopRead ? "stop_tag_unreadable" : gate.allowed ? "stopped" : gate.reason, row.organizationId);
-      await finish(row.id, "CANCELLED", { outcome: "proactive_hold_expired", lastError: byStopRead ? "retida pela leitura da etiqueta de parar que falhou, além da validade; não enviada" : "retida pelo kill switch além da validade; não enviada" }).catch(() => undefined);
+      const done = await finish(row.id, "CANCELLED", { outcome: "proactive_hold_expired", lastError: byStopRead ? "retida pela leitura da etiqueta de parar que falhou, além da validade; não enviada" : "retida pelo kill switch além da validade; não enviada" }).catch(() => 0);
+      if (done === 1) await taskForUnsentEvent(row, "proactive_hold_expired");
       cancelled++;
       continue;
     }
@@ -1669,7 +1779,9 @@ export async function processAgendaV2(now: Date = new Date()): Promise<{ planned
       }
       const msg = err instanceof Error ? err.message : String(err);
       log.warn({ id: row.id, err: msg }, "[ai-v2 agenda] envio falhou");
-      await finish(row.id, "FAILED", { outcome: "send_failed", lastError: msg }).catch(() => undefined);
+      const done = await finish(row.id, "FAILED", { outcome: "send_failed", lastError: msg }).catch(() => 0);
+      // 0 = a linha já tinha saído quando o erro veio: nada a pedir à equipe.
+      if (done === 1) await taskForUnsentEvent(row, "send_failed");
     }
   }
   if (planned + sent + cancelled > 0) log.info({ planejados: planned, enviados: sent, cancelados: cancelled }, "[ai-v2 agenda] resumo");

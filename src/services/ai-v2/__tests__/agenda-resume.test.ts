@@ -170,3 +170,12 @@ describe("conferência do texto e ruído", () => {
     expect(noise("oi")).toBe(false);
   });
 });
+
+describe("D10 endereço no texto do redator", () => {
+  it.each(["veja loja.pt", "veja tienda.mx/oferta", "veja loja.com.br", "chame em wa.me/123", "veja LOJA.DE", "veja ab.co/x", "www.site"])("D10 barra «%s», sem lista de países", (text) => {
+    expect(resumeTextProblem(text, [])).toBe("link");
+  });
+  it.each(["ok.me avise", "Combinado.Depois te explico", "Posso ajudar?"])("D10 não barra «%s»", (text) => {
+    expect(resumeTextProblem(text, [])).toBeNull();
+  });
+});

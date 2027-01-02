@@ -1709,6 +1709,7 @@ async function resumeTeamTask(args: StepResume, why: string): Promise<StepResult
     agentUserId: args.agentUserId,
     destination: args.config.handoff?.defaultDestination,
     content: `Retomada pendente: ${args.reason || "sem motivo informado"}\n\n${why}`,
+    appendIfOpen: true,
   });
   return { note: `Retomada não enviada (${why}); tarefa criada para a equipe.` };
 }

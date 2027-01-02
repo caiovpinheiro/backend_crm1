@@ -383,7 +383,7 @@ export function buildStopPoint(facts: ResumeFacts, now: Date): StopPoint {
     ...(facts.stageName ? { stage: clip(facts.stageName, 80) } : {}),
     ...(matched ? { signal: { id: matched.id, meaning: clip(matched.meaning, 300), followUp: matched.followUp } } : {}),
     ...(facts.note ? { signalNote: clip(maskSensitive(facts.note.content).text, 400) } : {}),
-    ...(last ? { lastInbound: { text: clip(last.content, 300), type: last.messageType ?? "text", ago: ago(last.createdAt, now) } } : {}),
+    ...(last ? { lastInbound: { text: clip(maskSensitive(last.content ?? "").text, 300), type: last.messageType ?? "text", ago: ago(last.createdAt, now) } } : {}),
     repliedToAgent: !!facts.firstAgentAt && !!facts.lastInboundAt && new Date(facts.lastInboundAt) > new Date(facts.firstAgentAt),
     offers: out.filter((m) => m.productId).slice(-3).map((m) => ({ text: firstLine(m.content, 120), ago: ago(m.createdAt, now) })),
     materialOpened: material.slice(-2).map((m) => firstLine(m.content, 120)),

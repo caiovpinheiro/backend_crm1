@@ -86,6 +86,26 @@ describe("createEventSend", () => {
     expect(await createEventSend({ ...base, key: "k3" })).toEqual({ ok: false, error: "event_busy" });
   });
 
+  const answer = (n: number) => ({ key: questionEventKey(`t${n}`), reason: `dúvida ${n}`, resumeContext: `Resposta da equipe: resposta ${n}` });
+
+  it("D3 duas respostas da equipe ficam num evento só, na ordem", async () => {
+    await createEventSend({ ...base, ...answer(1) });
+    await createEventSend({ ...base, ...answer(2) });
+    const open = state.rows.filter((r) => r.status === "PENDING");
+    expect(open).toHaveLength(1);
+    expect(open[0].resumeContext).toBe("Resposta da equipe: resposta 1\nResposta da equipe: resposta 2");
+    expect(open[0].reason).toContain("dúvida 1");
+  });
+
+  it("D3 evento de outro gatilho que substitui o da dúvida leva a resposta", async () => {
+    await createEventSend({ ...base, ...answer(1) });
+    await createEventSend({ ...base, key: "evt:c1:s1:n1" });
+    const open = state.rows.filter((r) => r.status === "PENDING");
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatchObject({ idempotencyKey: "evt:c1:s1:n1", resumeContext: "Resposta da equipe: resposta 1" });
+    expect(open[0].reason).toContain("devolvido para ajuste");
+  });
+
   it("sem nota, uma chave por dia no fuso do agente", () => {
     expect(stepEventKey({ conversationId: "c1", stepId: "s1", now: NOW, timeZone: "America/Sao_Paulo" })).toBe("evt:c1:s1:2027-01-05");
     expect(stepEventKey({ conversationId: "c1", stepId: "s1", now: new Date("2027-01-05T02:00:00Z"), timeZone: "America/Sao_Paulo" })).toBe("evt:c1:s1:2027-01-04");

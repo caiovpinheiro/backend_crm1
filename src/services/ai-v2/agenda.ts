@@ -72,13 +72,31 @@ export const RESUME_TEXT_MAX = 400;
 /** Cancelamentos por suspensão: consomem o passo, mas não encerram a régua da âncora. */
 const SUSPENSION_OUTCOMES = new Set(["signal_hold", "question_open", "scheduled_pending", "with_team", "stage_changed"]);
 
+/**
+ * Endereço no meio do texto, sem lista de sufixos de país: com esquema; ou
+ * domínio seguido de caminho; ou com três partes; ou com duas partes em que a
+ * primeira tem 3 letras ou mais ("ab.cd", sem espaço depois do ponto, é frase).
+ * O sufixo só vale todo minúsculo ou todo maiúsculo ("fim.Depois" é frase).
+ */
+const LINK_SCHEME_RE = /https?:|www\./i;
+const DOMAIN_SUFFIX = "(?:\\p{Ll}{2,}|\\p{Lu}{2,})(?![\\p{L}\\p{N}])";
+const LABEL = "[\\p{L}\\p{N}-]+";
+const DOMAIN_RE = new RegExp(
+  [
+    `${LABEL}(?:\\.${LABEL})*\\.${DOMAIN_SUFFIX}/`,
+    `${LABEL}(?:\\.${LABEL})+\\.${DOMAIN_SUFFIX}`,
+    `(?=[\\p{N}-]*\\p{L})[\\p{L}\\p{N}-]{3,}\\.${DOMAIN_SUFFIX}`,
+  ].map((p) => `(?<![\\p{L}\\p{N}.-])${p}`).join("|"),
+  "u",
+);
+
 /** Por que o texto do redator não pode sair (null = pode). Número só se estiver nas fontes. */
 export function resumeTextProblem(text: string, sources: Array<string | null | undefined>): "empty" | "too_long" | "link" | "address" | "number" | null {
   const t = text.trim();
   if (!t) return "empty";
   if (t.length > RESUME_TEXT_MAX) return "too_long";
-  if (/https?:|www\.|\b[\p{L}\p{N}-]+\.(?:com|net|org|io|app|br|ly|me|co)\b/iu.test(t)) return "link";
   if (t.includes("@")) return "address";
+  if (LINK_SCHEME_RE.test(t) || DOMAIN_RE.test(t)) return "link";
   const numbers = (s: string) => s.match(/\d+(?:[.,:]\d+)*/g) ?? [];
   const known = new Set(sources.flatMap((s) => numbers(s ?? "")));
   return numbers(t).some((n) => !known.has(n)) ? "number" : null;
@@ -459,8 +477,10 @@ export type AgendaSnapshot = {
   humanOutboundAfterAgent: boolean;
   /** A conversa está com outro agente de IA. */
   assignedToOtherAi?: boolean;
-  /** Só o gateway grava a marca: o cliente se despediu e não escreveu depois. Passo de régua que envia mensagem não sai. Ausente = como sempre. */
+  /** Só o gateway grava a marca: o cliente se despediu e não escreveu depois. Passo de régua que envia mensagem e evento não saem. Ausente = como sempre. */
   departed?: boolean;
+  /** Despedida ou recusa dita DEPOIS que a linha foi criada (só com `resume`): o retorno combinado caiu. */
+  refusedAfterCreated?: boolean;
   deal: { status: string | null; stageId: string | null } | null;
   dealStageIdAtCreate: string | null;
   stopOnStageChange: boolean;
@@ -484,6 +504,8 @@ export type AgendaSnapshot = {
     /** Última mensagem de automação e a próxima que ela já tem marcada. */
     lastAutomationAt?: Date | null;
     nextAutomationAt?: Date | null;
+    /** Espaço do evento depois da última automação. */
+    automationGapMinutes?: number;
   };
 };
 
@@ -498,8 +520,9 @@ export function decideAgendaSend(s: AgendaSnapshot): AgendaDecision {
   if (!conv) return { action: "cancel", outcome: "conversation_missing" };
   if (!s.agentActive || !s.configured) return { action: "cancel", outcome: "agent_off" };
   if (s.optedOut) return { action: "cancel", outcome: "opt_out" };
-  if (s.kind === "followup" && s.departed === true) return { action: "cancel", outcome: "client_departed" };
+  if (s.kind !== "scheduled" && s.departed === true) return { action: "cancel", outcome: "client_departed" };
   const resume = s.resume;
+  if (resume && s.kind === "scheduled" && s.refusedAfterCreated) return { action: "cancel", outcome: "client_departed" };
   const lastInbound = conv.lastInboundAt ? new Date(conv.lastInboundAt).getTime() : null;
   const inboundAge = lastInbound === null ? Number.POSITIVE_INFINITY : s.now.getTime() - lastInbound;
   let replied = s.kind === "followup" || s.kind === "event"
@@ -555,8 +578,15 @@ export function decideAgendaSend(s: AgendaSnapshot): AgendaDecision {
       if (at && new Date(at).getTime() + gap > earliest) earliest = new Date(at).getTime() + gap;
     }
   }
+  // Evento × automação que acabou de falar: o mesmo espaço mínimo, também com a pessoa na conversa.
+  const afterAutomation = resume && s.kind === "event" && resume.lastAutomationAt
+    ? new Date(resume.lastAutomationAt).getTime() + (resume.automationGapMinutes ?? 0) * MINUTE
+    : 0;
+  earliest = Math.max(earliest, afterAutomation);
   const live = s.kind === "event" && inboundAge <= 60 * MINUTE;
-  const slot = s.kind === "scheduled" || live ? s.now : nextAllowedSlot(new Date(earliest), s.window, s.timeZone);
+  const slot = s.kind === "scheduled" ? s.now
+    : live ? new Date(Math.max(s.now.getTime(), afterAutomation))
+    : nextAllowedSlot(new Date(earliest), s.window, s.timeZone);
   if (slot.getTime() > s.now.getTime()) return { action: "reschedule", at: slot };
   if (conv.channelKind === "baileys" || withinWhatsAppWindow(conv.lastInboundAt, s.now)) {
     return { action: "send", via: "text", reopen };

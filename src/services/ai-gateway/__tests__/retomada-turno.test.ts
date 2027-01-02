@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   sent: [] as string[], notes: [] as string[], actions: [] as any[], tasks: [] as any[], taskFails: false,
   state: {} as Record<string, any>, scheduled: null as null | { dueAt: Date; reason: string }, note: null as string | null, tags: [] as string[], templates: [] as any[],
+  events: [] as any[], repliedAfter: false,
   systems: [] as string[], toolSpecs: [] as string[], results: [] as any[], calls: 0, checkpoints: [] as any[],
   main: (async () => "Certo.") as (tools: any, last: string) => Promise<any>,
   conf: (_m: string): string => "OK",
@@ -16,12 +17,12 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     message: {
       findMany: async (q: any) => (q.where.isPrivate === true ? [] : [{ direction: "in", content: "oi", createdAt: new Date(1) }]),
-      findFirst: async () => null,
+      findFirst: async (q: any) => (h.repliedAfter && q.where.createdAt?.gt ? { id: "m", createdAt: new Date() } : null),
     },
     note: { findMany: async (q: any) => (q.where.OR && h.note ? [{ id: "n1", content: h.note, createdAt: new Date() }] : []) },
     contact: { findUnique: async () => ({ tags: h.tags.map((name) => ({ tag: { name } })), customFields: [] }) },
     deal: { findUnique: async () => null, findFirst: async () => null },
-    aIV2ScheduledSend: { findMany: async () => [], findFirst: async () => h.scheduled },
+    aIV2ScheduledSend: { findMany: async (q: any) => (q.where.kind === "event" ? h.events : []), findFirst: async () => h.scheduled },
     whatsAppTemplateConfig: { findMany: async () => h.templates },
     tag: { upsert: async () => ({}) },
   },
@@ -84,7 +85,7 @@ const followup = (days: number) => ({ consentimento: true, at: inDays(days), rea
 const decided = (leitura: Record<string, unknown>, estrategia: string, mensagem = "Tudo bem.") => ({ toolCalls: [{ toolName: "reply", args: { mensagem, estrategia, leitura: { momento: "avaliando", mudou: { houve: false, texto: "" }, criterio: "", objecao: "nenhuma", sinal_compra: "fraco", saida: "nenhuma", inconsistencia: { houve: false, texto: "" }, falta_saber: "", confianca: "alta", ...leitura } } }] });
 
 beforeEach(() => {
-  Object.assign(h, { sent: [], notes: [], actions: [], tasks: [], taskFails: false, state: {}, scheduled: null, note: null, tags: [], templates: [], systems: [], toolSpecs: [], results: [], calls: 0, checkpoints: [], main: async () => "Certo.", conf: () => "OK" });
+  Object.assign(h, { sent: [], notes: [], actions: [], tasks: [], taskFails: false, state: {}, scheduled: null, note: null, tags: [], templates: [], events: [], repliedAfter: false, systems: [], toolSpecs: [], results: [], calls: 0, checkpoints: [], main: async () => "Certo.", conf: () => "OK" });
 });
 
 describe("retorno no limite de dias", () => {
@@ -184,6 +185,24 @@ describe("retorno combinado pendente", () => {
     await run(sched(30));
     expect(h.actions).toEqual([{ type: "cancel_scheduled" }]);
     expect(h.results[0]).toMatchObject({ ok: true });
+  });
+});
+
+describe("resposta da equipe ainda não entregue", () => {
+  const pendingAnswer = () => [{ createdAt: new Date(Date.now() - DAY), reason: "A equipe respondeu a uma dúvida", resumeContext: "Resposta da equipe: sim, há atendimento aos sábados." }];
+
+  it("D3 quem escreve antes do envio recebe a resposta pelo turno", async () => {
+    h.events = pendingAnswer();
+    await run();
+    expect(h.systems[0]).toContain("ainda não recebeu");
+    expect(h.systems[0]).toContain("sim, há atendimento aos sábados.");
+  });
+
+  it("D3 depois que o agente respondeu, a resposta não volta ao contexto", async () => {
+    h.events = pendingAnswer();
+    h.repliedAfter = true;
+    await run();
+    expect(h.systems[0]).not.toContain("aos sábados");
   });
 });
 

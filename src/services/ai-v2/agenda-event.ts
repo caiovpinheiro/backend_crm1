@@ -14,6 +14,8 @@ import { agendaTimezone, nextAllowedSlot } from "./agenda";
 
 /** Pessoa que escreveu há até isto ainda está na conversa: o evento sai já. */
 export const EVENT_LIVE_CONVERSATION_MS = 60 * 60_000;
+/** Marca a resposta da equipe dentro do complemento do evento. */
+export const TEAM_ANSWER_PREFIX = "Resposta da equipe: ";
 
 type EventDelegate = {
   findFirst: (args: { where: Record<string, unknown>; select: Record<string, boolean> }) => Promise<{ id: string } | null>;
@@ -59,6 +61,7 @@ export type CreateEventSendResult =
  * - mesma `key` (em qualquer estado) = não grava de novo, devolve `deduped`;
  * - chave nova substitui o evento PENDENTE da conversa (`superseded`); se o
  *   anterior está sendo enviado agora, devolve `event_busy`;
+ * - resposta da equipe no evento substituído passa para o novo (nunca se perde);
  * - não toca em linhas `scheduled` nem `followup`;
  * - erro de banco diferente de chave repetida sobe para quem chamou.
  */
@@ -87,6 +90,14 @@ export async function createEventSend(args: {
     const deal = await prisma.deal.findUnique({ where: { id: args.dealId }, select: { stageId: true } }).catch(() => null);
     dealStageIdAtCreate = deal?.stageId ?? null;
   }
+  const prev = await store().findFirst({
+    where: { conversationId: args.conversationId, kind: "event", status: "PENDING" },
+    select: { reason: true, resumeContext: true },
+  }) as { reason?: string | null; resumeContext?: string | null } | null;
+  const carried = prev?.resumeContext?.startsWith(TEAM_ANSWER_PREFIX) ? prev : null;
+  const own = args.resumeContext?.slice(0, 1000);
+  const resumeContext = [carried?.resumeContext, own].filter(Boolean).join("\n") || null;
+  const reason = [args.reason, carried?.reason].filter(Boolean).join(" | ").slice(0, 500) || null;
   await store().updateMany({
     where: { conversationId: args.conversationId, kind: "event", status: "PENDING" },
     data: { status: "CANCELLED", outcome: "superseded", cancelledAt: now },
@@ -105,8 +116,8 @@ export async function createEventSend(args: {
         dealStageIdAtCreate,
         dueAt,
         requestedAt: now,
-        reason: args.reason.slice(0, 500) || null,
-        resumeContext: args.resumeContext?.slice(0, 1000) || null,
+        reason,
+        resumeContext,
         status: "PENDING",
         idempotencyKey: args.key,
       }),
@@ -117,4 +128,35 @@ export async function createEventSend(args: {
     const raced = await byKey();
     return raced ? { ok: true, id: raced.id, deduped: true } : { ok: false, error: "event_busy" };
   }
+}
+
+/**
+ * Respostas da equipe que a pessoa ainda não recebeu, para o turno normal:
+ * o evento está pendente, ou caiu porque ela escreveu. Depois que o agente
+ * responde a uma mensagem posterior à criação do evento, dá-se por entregue.
+ * Roda no contexto da org.
+ */
+export async function loadUndeliveredAnswers(args: { conversationId: string; agentUserId: string }): Promise<string[]> {
+  const { conversationId } = args;
+  const rows = await prisma.aIV2ScheduledSend.findMany({
+    where: {
+      conversationId,
+      kind: "event",
+      resumeContext: { startsWith: TEAM_ANSWER_PREFIX },
+      OR: [{ status: { in: ["PENDING", "SENDING"] } }, { status: "CANCELLED", outcome: "client_replied" }],
+    },
+    orderBy: { createdAt: "desc" },
+    take: 1,
+    select: { createdAt: true, reason: true, resumeContext: true },
+  });
+  const out: string[] = [];
+  for (const row of rows) {
+    const visible = { conversationId, isPrivate: false };
+    const inbound = await prisma.message.findFirst({ where: { ...visible, direction: "in", createdAt: { gt: row.createdAt } }, orderBy: { createdAt: "asc" }, select: { createdAt: true } });
+    const replied = inbound
+      ? await prisma.message.findFirst({ where: { ...visible, direction: "out", aiAgentUserId: args.agentUserId, createdAt: { gt: inbound.createdAt } }, select: { id: true } })
+      : null;
+    if (!replied) out.push([row.reason, row.resumeContext].filter(Boolean).join("\n"));
+  }
+  return out;
 }
