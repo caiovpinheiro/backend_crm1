@@ -232,7 +232,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `closure.newDemandBehavior` | vivo | Sim | Sim | Sim | closure.ts, diagnose.ts (decisao/log) |
 | config | `closure.ambiguousBehavior` | vivo | Sim | Sim | Sim | closure.ts, diagnose.ts (decisao/log) |
 | config | `closure.goodbyeMessage` | vivo | Sim | Sim | Sim | closure.ts, engine.ts +2 (decisao/log) |
-| config | `closure.lossReasons.enabled` | vivo | Sim | Parcial | Sim | loss-reason.ts (decisao) |
+| config | `closure.lossReasons.enabled` | vivo | Sim | Sim | Sim | loss-reason.ts (decisao) |
 | config | `closure.lossReasons.reasonIds` | vivo | Sim | Parcial | Sim | loss-reason.ts (decisao) |
 | config | `closure.returnToOriginStage` | vivo | Sim | Parcial | Sim | closure.ts (decisao) |
 | config | `closure.nextAutomationStepId` | vivo | Sim | Sim | Sim | automation-bridge.ts, engine.ts (decisao) |

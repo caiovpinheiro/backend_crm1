@@ -21,6 +21,7 @@ import { unsupportedFigures } from "@/services/ai-v2/ground-reply";
 import { profilePromptSection } from "@/services/ai-v2/conversation-profile";
 import { unwrapReplay } from "@/services/ai/tool-governor";
 import { actionStageNames, buildV2ToolSet, currentDateLine, describeAllowedFlows, emojiInstruction } from "@/services/ai-v2/llm";
+import { configuredLossReasons } from "@/services/ai-v2/loss-reason";
 import { logV2Turn } from "@/services/ai-v2/log";
 import { listV2ProductsByPrice, requestNextPriceOption } from "@/services/ai-v2/tools";
 import { createInternalNoteOnConversation } from "@/services/outbound-messaging";
@@ -515,8 +516,10 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   const cap = await checkV2CostCap({ config: a.config, agentId: a.agent.configId, organizationId: a.orgId, inputTokens: 0, outputTokens: 0 }).catch(() => ({ allowed: false }));
   if (!cap.allowed) return runGatewayFallback(a, "cost_cap");
 
-  const [apiKey, money, stages, flows, stopped] = await Promise.all([
+  const [apiKey, money, stages, flows, stopped, lossReasons] = await Promise.all([
     getAgentApiKey(a.agent.configId), orgMoney(a.orgId), actionStageNames(a.config, null), describeAllowedFlows(allowedFlowIdsFor(a.config)).catch(() => []), hasTag(a.orgId, a.contactId, a.stopTag).catch(() => "unreadable" as const),
+    // Motivos de perda que o agente pode gravar (configuração do agente; catálogo do funil). Sem configuração, lista vazia.
+    configuredLossReasons(a.config).then((rows) => rows.map((r) => r.label)).catch(() => [] as string[]),
   ]);
   // A lista de etapas vai no esquema da ferramenta, antes do sistema no prompt: a ordem tem de ser a mesma em todo turno (a consulta não ordena).
   const stageOrder = a.config.actionOptions?.stageIds ?? [];
@@ -619,7 +622,11 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     return r;
   });
   if (flows.length) add("send_form", "Envia um formulário deste negócio para o cliente preencher na conversa. O nome diz para que serve; siga as regras do negócio sobre quando enviar.", z.object({ form: z.enum(names(flows)) }), ({ form }) => act({ type: "send_whatsapp_flow", flowId: flows.find((f) => f.name === form)!.id }));
-  if (stages.length) add("move_stage", "Move o negócio para a etapa que corresponde ao ponto em que a conversa está. Use assim que a situação descrita nas regras do negócio acontecer, no mesmo turno.", z.object({ stage: z.enum(names(stages)) }), ({ stage }) => act({ type: "move_stage", stageId: stages.find((s) => s.name === stage)!.id }));
+  // Etapa de perda com motivos configurados: a ferramenta aceita o motivo, só da lista do agente. O executor confere de novo e grava o rótulo do catálogo.
+  const lostStages = lossReasons.length ? stages.filter((s) => s.lost).map((s) => s.name) : [];
+  if (stages.length) add("move_stage", "Move o negócio para a etapa que corresponde ao ponto em que a conversa está. Use assim que a situação descrita nas regras do negócio acontecer, no mesmo turno." + (lostStages.length ? ` Etapa de perda: ${lostStages.join("; ")}. Ao mover para ela, informe em reason o motivo da lista que corresponde ao que aconteceu.` : ""),
+    z.object({ stage: z.enum(names(stages)), ...(lostStages.length ? { reason: z.enum(lossReasons as [string, ...string[]]).optional() } : {}) }),
+    (x) => { const { stage, reason } = x as { stage: string; reason?: string }; return act({ type: "move_stage", stageId: stages.find((s) => s.name === stage)!.id, ...(reason && lostStages.includes(stage) && lossReasons.includes(reason) ? { lostReason: reason } : {}) }); });
   const fields = writableFieldsForGuide(a.config);
   if (fields.length) add("update_field", "Grava no cadastro uma informação que o cliente deu.", z.object({ field: z.enum(fields.map((f) => f.label) as [string, ...string[]]), value: z.string() }), ({ field, value }) => { const f = fields.find((x) => x.label === field)!; return act({ type: "update_field", entity: f.entity, field: f.key, value }); });
   const sch = schedulingGuideOptions(a.config);

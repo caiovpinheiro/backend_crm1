@@ -72,11 +72,12 @@ vi.mock("@/lib/money", async (orig) => ({ ...(await orig<object>()), orgMoney: a
 vi.mock("@/services/ai/agent-key", () => ({ getAgentApiKey: async () => "k", getAgentChatKey: async (_id: string, model: string, openaiKey?: string) => (model.startsWith("claude-") ? "k-anthropic" : openaiKey ?? "k") }));
 vi.mock("@/services/ai-v2/action-policy", () => ({ allowedFlowIdsFor: () => [], schedulingGuideOptions: () => (w.scheduling ? { laterDefaultHours: 2, maxDaysAhead: 7, window: "" } : null), writableFieldsForGuide: () => [] }));
 vi.mock("@/services/ai-v2/cost-guard", () => ({ checkV2CostCap: async () => ({ allowed: true }) }));
+vi.mock("@/services/ai-v2/loss-reason", () => ({ configuredLossReasons: async () => (((w as any).lossReasons ?? []) as string[]).map((label, i) => ({ id: `r${i}`, label })) }));
 vi.mock("@/services/ai-v2/llm", async () => {
   const { tool } = await import("ai"); const { z } = await import("zod"); const t = await import("@/services/ai-v2/tools");
   const { ToolCallGovernor, replayPayload } = await import("@/services/ai/tool-governor");
   return {
-    actionStageNames: async () => [{ id: "st-1", name: "Fechamento" }], describeAllowedFlows: async () => [], currentDateLine: () => "", emojiInstruction: () => "",
+    actionStageNames: async () => (w as any).stages ?? [{ id: "st-1", name: "Fechamento" }], describeAllowedFlows: async () => [], currentDateLine: () => "", emojiInstruction: () => "",
     // `w.governed`: a consulta passa pelo governador de verdade, como no motor: a repetição na mesma resposta volta embrulhada.
     buildV2ToolSet: ({ config, apiKey }: any) => {
       (w as any).toolKey = apiKey;
@@ -1959,5 +1960,54 @@ describe("limite de cartões por turno (productPolicy.maxItems)", () => {
     await runGatewayTurn(withCatalog());
     expect(sentCards()).toEqual(ids);
     expect(discarded()).toEqual([]);
+  });
+});
+
+describe("motivo de perda ao mover de etapa (closure.lossReasons do agente)", () => {
+  const STAGES = [{ id: "st-1", name: "Fechamento" }, { id: "st-x", name: "Encerrado sem negócio", lost: true }];
+  const REASONS = ["Motivo A", "Motivo B"];
+  const setup = (stages: unknown, reasons: string[]) => { (w as any).stages = stages; (w as any).lossReasons = reasons; };
+  const moves = () => w.actions.filter((x) => x.type === "move_stage");
+  /** Um passo do modelo que guarda o esquema da ferramenta e chama `move_stage` com `args`. */
+  const moving = (args: Record<string, unknown>, seen: { schema?: any; description?: string } = {}) => async ({ tools }: { tools: any }) => {
+    seen.schema = tools.move_stage.inputSchema; seen.description = tools.move_stage.description;
+    await tools.move_stage.execute(args, {});
+    return { text: "", inputTokens: 1, outputTokens: 1, toolCalls: [{ toolName: "reply", args: { leitura: LEIT, estrategia: "encerrar", mensagem: "Combinado, fico à disposição." }, result: undefined }] };
+  };
+  beforeEach(() => { delete (w as any).stages; delete (w as any).lossReasons; });
+
+  it("etapa de perda com motivos configurados: o motivo da lista vai na ação, e o esquema só aceita os da lista", async () => {
+    setup(STAGES, REASONS);
+    const seen: { schema?: any; description?: string } = {};
+    w.script.push(moving({ stage: "Encerrado sem negócio", reason: "Motivo B" }, seen));
+    await runGatewayTurn(inbound("não é o que procuro"));
+    expect(moves()).toEqual([{ type: "move_stage", stageId: "st-x", lostReason: "Motivo B" }]);
+    expect(seen.description).toContain("Encerrado sem negócio");
+    expect(seen.schema.safeParse({ stage: "Encerrado sem negócio", reason: "Motivo A" }).success).toBe(true);
+    expect(seen.schema.safeParse({ stage: "Encerrado sem negócio", reason: "inventado" }).success).toBe(false);
+    expect(seen.schema.safeParse({ stage: "Encerrado sem negócio" }).success).toBe(true);
+  });
+
+  it.each([
+    ["motivo fora da lista", "Encerrado sem negócio", "inventado"],
+    ["motivo em etapa que não é de perda", "Fechamento", "Motivo A"],
+  ])("%s: a etapa muda e nenhum motivo é gravado", async (_n, stage, reason) => {
+    setup(STAGES, REASONS);
+    w.script.push(moving({ stage, reason }));
+    await runGatewayTurn(inbound("pode seguir"));
+    expect(moves()).toEqual([{ type: "move_stage", stageId: stage === "Fechamento" ? "st-1" : "st-x" }]);
+  });
+
+  it.each([
+    ["sem motivos configurados", STAGES, [] as string[]],
+    ["sem etapa de perda na lista do agente", [{ id: "st-1", name: "Fechamento" }], REASONS],
+  ])("%s: a ferramenta fica como antes, sem o campo do motivo", async (_n, stages, reasons) => {
+    setup(stages, reasons);
+    const seen: { schema?: any; description?: string } = {};
+    w.script.push(moving({ stage: "Fechamento", reason: "Motivo A" }, seen));
+    await runGatewayTurn(inbound("pode seguir"));
+    expect(moves()).toEqual([{ type: "move_stage", stageId: "st-1" }]);
+    expect(Object.keys(seen.schema.shape)).toEqual(["stage"]);
+    expect(seen.description).not.toContain("Etapa de perda");
   });
 });
