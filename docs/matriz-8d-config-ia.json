@@ -1842,6 +1842,7 @@
     "src/services/__tests__/product-button-click.test.ts",
     "src/services/__tests__/small-table-caches.query-count.test.ts",
     "src/services/__tests__/whatsapp-flow-response-media.test.ts",
+    "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
@@ -7379,6 +7380,7 @@
     "log"
    ],
    "testes": [
+    "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/closure.test.ts",
     "src/services/ai-v2/__tests__/conferencia-aceita-config-ponta-a-ponta.test.ts",
@@ -7419,7 +7421,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/actions-executors.test.ts, src/services/ai-v2/__tests__/closure.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-gateway/__tests__/negociador-turno.test.ts, src/services/ai-v2/__tests__/actions-executors.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -7440,6 +7442,7 @@
     "log"
    ],
    "testes": [
+    "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
     "src/services/ai-v2/__tests__/engine-gateway-reinicio-real.test.ts",
     "src/services/ai-v2/__tests__/engine-gateway-reinicio.test.ts",
     "src/services/ai-v2/__tests__/engine.test.ts",
@@ -7452,7 +7455,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-v2/__tests__/engine-gateway-reinicio-real.test.ts, src/services/ai-v2/__tests__/engine-gateway-reinicio.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-gateway/__tests__/negociador-turno.test.ts, src/services/ai-v2/__tests__/engine-gateway-reinicio-real.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -7717,14 +7720,16 @@
    "papeis": [
     "decisao"
    ],
-   "testes": [],
+   "testes": [
+    "src/services/ai-gateway/__tests__/negociador-turno.test.ts"
+   ],
    "1_existencia": {
     "status": "Sim",
     "evidencia": "Schema zod: config.ts:505 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
-    "status": "Parcial",
-    "evidencia": "Há leitor, mas nenhum teste cita o campo. Correção do efeito não verificável estaticamente."
+    "status": "Sim",
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-gateway/__tests__/negociador-turno.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -7742,14 +7747,16 @@
    "papeis": [
     "decisao"
    ],
-   "testes": [],
+   "testes": [
+    "src/services/ai-gateway/__tests__/negociador-turno.test.ts"
+   ],
    "1_existencia": {
     "status": "Sim",
     "evidencia": "Schema zod: config.ts:93,206,254 (linhas candidatas por nome do campo)."
    },
    "2_implementacao": {
-    "status": "Parcial",
-    "evidencia": "Há leitor, mas nenhum teste cita o campo. Correção do efeito não verificável estaticamente."
+    "status": "Sim",
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-gateway/__tests__/negociador-turno.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
