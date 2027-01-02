@@ -44,6 +44,7 @@ vi.mock("@/services/user-preferences", () => ({
   getSidebarPreferenceBundle: vi.fn(),
   getDashboardPreferences: vi.fn(),
   getAppearancePreferences: vi.fn(),
+  getAsidesPreferences: vi.fn(),
 }));
 
 vi.mock("@/services/bootstrap-blocks", async (importOriginal) => {

@@ -498,4 +498,74 @@ export async function saveAppearancePreferences(
   return appearance;
 }
 
+// ── Asides (secoes das laterais: negocio, Inbox, Flow) ─────────────────
+// Escopo por usuario. Shape persistido: { items: [{ key, enabled, order }] }.
+// As chaves sao do frontend: sem catalogo e sem teto por papel. `null` =
+// nunca salvou (ou reset) — o frontend usa a ordem local/padrao.
+
+export interface AsideSectionPreference {
+  key: string;
+  enabled: boolean;
+  order: number;
+}
+
+export interface AsidesPreferences {
+  items: AsideSectionPreference[];
+}
+
+function parseAsides(raw: unknown): AsidesPreferences | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const items = (raw as { items?: unknown }).items;
+  if (!Array.isArray(items)) return null;
+  return {
+    items: items.filter(
+      (it): it is AsideSectionPreference =>
+        !!it &&
+        typeof it.key === "string" &&
+        typeof it.enabled === "boolean" &&
+        typeof it.order === "number",
+    ),
+  };
+}
+
+/** Ordem/visibilidade das secoes das laterais. `null` se nunca salvou. */
+export async function getAsidesPreferences(
+  userId: string,
+): Promise<AsidesPreferences | null> {
+  const pref = await prisma.userPreference.findUnique({
+    where: { userId },
+    select: { asides: true },
+  });
+  return parseAsides(pref?.asides);
+}
+
+/** Salva (upsert) as secoes. Atualiza apenas `asides`. */
+export async function saveAsidesPreferences(
+  userId: string,
+  items: AsideSectionPreference[],
+): Promise<AsidesPreferences> {
+  const asides: AsidesPreferences = {
+    items: items.map(({ key, enabled, order }) => ({ key, enabled, order })),
+  };
+  const asidesJson = asides as unknown as Prisma.InputJsonValue;
+
+  await prisma.userPreference.upsert({
+    where: { userId },
+    update: { asides: asidesJson },
+    create: { userId, asides: asidesJson },
+  });
+
+  return asides;
+}
+
+/** Zera `asides` — o frontend volta a ordem local/padrao. */
+export async function clearAsidesPreferences(userId: string): Promise<null> {
+  await prisma.userPreference.upsert({
+    where: { userId },
+    update: { asides: Prisma.DbNull },
+    create: { userId },
+  });
+  return null;
+}
+
 export { SIDEBAR_KEYS };
