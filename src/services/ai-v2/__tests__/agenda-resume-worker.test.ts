@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   stop: vi.fn(async () => "free" as "free" | "stopped" | "unknown"),
   close: vi.fn(async (..._a: unknown[]) => undefined),
   handoff: vi.fn(async (_a: Record<string, unknown>) => ({ ok: true })),
+  info: vi.fn((..._a: unknown[]) => undefined),
 }));
 
 /** O que cada consulta devolve; a chave é um trecho que a identifica (marcas antes dos trechos genéricos). */
@@ -79,7 +80,7 @@ vi.mock("@/services/ai-gateway/switch", async (orig) => ({ ...(await orig<object
 vi.mock("../engine", () => ({ closeState: mocks.close }));
 vi.mock("../handoff", () => ({ simpleHandoff: mocks.handoff }));
 vi.mock("@/lib/prisma", () => ({ prisma: { conversation: { updateMany: async () => ({ count: 1 }) } } }));
-vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
+vi.mock("@/lib/logger", () => ({ getLogger: () => ({ info: mocks.info, warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock("@/lib/webhook-context", () => ({ withSystemContext: async (_o: string, fn: () => Promise<unknown>) => fn() }));
 vi.mock("@/services/ai/agent-key", () => ({ tryGetAgentApiKey: async () => "chave-de-teste" }));
 vi.mock("@/services/ai/provider", () => ({ generateWithTools: mocks.generate }));
@@ -735,6 +736,51 @@ describe("N1 evento logo depois de uma automação", () => {
     expect(mocks.sendText).not.toHaveBeenCalled();
     expect(finished()).toBeNull();
     expect(mocks.exec.some((e) => e.sql.includes(`"status" = 'PENDING', "dueAt" = $2`) && (e.params[1] as Date).getTime() === NOW.getTime() + 9 * 60_000)).toBe(true);
+  });
+});
+
+describe("espaço do evento depois de automação", () => {
+  const MIN = 60_000;
+  const slow = (over: Row = {}) => ({ ...CONFIG, autoSend: { ...CONFIG.autoSend, minGapMinutes: 120 }, ...over });
+  const rescheduledIn = () => {
+    const e = mocks.exec.find((x) => x.sql.includes(`"status" = 'PENDING', "dueAt" = $2`));
+    return e ? ((e.params[1] as Date).getTime() - NOW.getTime()) / MIN : null;
+  };
+  const after = (min: number) => ({ automationAt: [{ last_at: ago(min * MIN), next_at: null }] });
+
+  it("sem o campo: o evento sai 10 min depois da automação, não 120, e o adiamento vai para o log", async () => {
+    setDb({ due: [eventRow()], ...after(2) }, slow());
+    await processAgendaV2(NOW);
+    expect(rescheduledIn()).toBe(8);
+    expect(mocks.info).toHaveBeenCalledWith(
+      { kind: "event", conv: "conv-1", why: "automation_gap", at: new Date(NOW.getTime() + 8 * MIN).toISOString() },
+      "[ai-v2 agenda] adiado",
+    );
+  });
+
+  it("com resume.eventGapMinutes = 1: sai 1 min depois", async () => {
+    setDb({ due: [eventRow()], ...after(0) }, slow({ resume: { enabled: true, eventGapMinutes: 1 } }));
+    await processAgendaV2(NOW);
+    expect(rescheduledIn()).toBe(1);
+  });
+
+  it("envio recente da própria agenda segura o evento só pelo espaço do evento", async () => {
+    setDb({ due: [eventRow()], sent24h: [{ n: 1, last_at: ago(11 * MIN) }] }, slow());
+    await processAgendaV2(NOW);
+    expect(rescheduledIn()).toBeNull();
+    expect(mocks.sendText).toHaveBeenCalled();
+  });
+
+  it("menor que 10 em autoSend.minGapMinutes continua valendo para o evento", async () => {
+    setDb({ due: [eventRow()], ...after(1) }, { ...CONFIG, autoSend: { ...CONFIG.autoSend, minGapMinutes: 3 } });
+    await processAgendaV2(NOW);
+    expect(rescheduledIn()).toBe(2);
+  });
+
+  it("a régua continua respeitando os 120 min, mesmo com o campo do evento", async () => {
+    setDb({ ...after(2) }, slow({ resume: { enabled: true, eventGapMinutes: 1 } }));
+    await processAgendaV2(NOW);
+    expect(rescheduledIn()).toBe(118);
   });
 });
 

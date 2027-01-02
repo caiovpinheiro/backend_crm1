@@ -67,6 +67,8 @@ export const RESUME_TURN_DEFER_MS = 2 * MINUTE;
 export const RESUME_ACTIVE_CONVERSATION_MS = 30 * MINUTE;
 /** Espaço mínimo quando `autoSend.minGapMinutes` não está configurado. */
 export const RESUME_DEFAULT_GAP_MIN = 10;
+/** Teto do espaço do envio por evento quando `resume.eventGapMinutes` não está configurado. */
+export const RESUME_EVENT_GAP_CAP_MIN = 10;
 /** Teto do texto escrito pelo redator. */
 export const RESUME_TEXT_MAX = 400;
 /** Cancelamentos por suspensão: consomem o passo, mas não encerram a régua da âncora. */
@@ -511,7 +513,7 @@ export type AgendaSnapshot = {
 
 export type AgendaDecision =
   | { action: "cancel"; outcome: AgendaOutcome }
-  | { action: "reschedule"; at: Date }
+  | { action: "reschedule"; at: Date; why?: "automation_gap" }
   | { action: "send"; via: "text" | "template"; reopen: boolean };
 
 /** O que fazer com uma linha vencida. Ordem: parar > horário > canal. */
@@ -572,22 +574,27 @@ export function decideAgendaSend(s: AgendaSnapshot): AgendaDecision {
     : s.now.getTime();
   // Régua × automação: o espaço mínimo conta também da última automação (e da que já está marcada).
   let earliest = notBefore;
+  let automationFloor = 0;
   if (resume && s.kind === "followup" && s.minGapMinutes) {
     const gap = s.minGapMinutes * MINUTE;
     for (const at of [resume.lastAutomationAt, resume.nextAutomationAt]) {
-      if (at && new Date(at).getTime() + gap > earliest) earliest = new Date(at).getTime() + gap;
+      if (at) automationFloor = Math.max(automationFloor, new Date(at).getTime() + gap);
     }
   }
   // Evento × automação que acabou de falar: o mesmo espaço mínimo, também com a pessoa na conversa.
   const afterAutomation = resume && s.kind === "event" && resume.lastAutomationAt
     ? new Date(resume.lastAutomationAt).getTime() + (resume.automationGapMinutes ?? 0) * MINUTE
     : 0;
-  earliest = Math.max(earliest, afterAutomation);
+  automationFloor = Math.max(automationFloor, afterAutomation);
+  earliest = Math.max(earliest, automationFloor);
   const live = s.kind === "event" && inboundAge <= 60 * MINUTE;
   const slot = s.kind === "scheduled" ? s.now
     : live ? new Date(Math.max(s.now.getTime(), afterAutomation))
     : nextAllowedSlot(new Date(earliest), s.window, s.timeZone);
-  if (slot.getTime() > s.now.getTime()) return { action: "reschedule", at: slot };
+  if (slot.getTime() > s.now.getTime()) {
+    const byAutomation = automationFloor > s.now.getTime() && automationFloor >= notBefore;
+    return { action: "reschedule", at: slot, ...(byAutomation ? { why: "automation_gap" as const } : {}) };
+  }
   if (conv.channelKind === "baileys" || withinWhatsAppWindow(conv.lastInboundAt, s.now)) {
     return { action: "send", via: "text", reopen };
   }

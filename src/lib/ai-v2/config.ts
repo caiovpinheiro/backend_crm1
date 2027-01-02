@@ -488,6 +488,7 @@ const resumeSchema = z.preprocess(
       z.array(z.string()),
     ),
     afterSpaceMinutes: z.number().int().min(60).max(43200).optional().catch(undefined),
+    eventGapMinutes: z.number().int().min(1).max(24 * 60).optional().catch(undefined),
   }).optional(),
 );
 

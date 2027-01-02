@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 460 | 407 | 44 | 9 | 0 |
+| Configuração (`normalizeV2Config`) | 461 | 408 | 44 | 9 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -485,6 +485,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `resume.signals[].followUp` | vivo | Sim | Sim | Sim | agenda-worker.ts, resume-context.ts (decisao) |
 | config | `resume.notePrefixes` | vivo | Sim | Sim | Sim | turn.ts, resume-context.ts +1 (decisao) |
 | config | `resume.afterSpaceMinutes` | vivo | Sim | Sim | Sim | agenda-worker.ts (decisao) |
+| config | `resume.eventGapMinutes` | vivo | Sim | Sim | Sim | agenda-worker.ts (decisao) |
 | config | `tabulation.enabled` | vivo | Sim | Sim | Sim | tabulation.ts (decisao) |
 | config | `tabulation.when` | vivo | Sim | Sim | Sim | tabulation.ts (decisao) |
 | config | `tabulation.required` | morto | Sim | Não | Não | nenhum |

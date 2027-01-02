@@ -145,10 +145,10 @@ describe("decisão do disparo com resume", () => {
   it("T6/F espaço mínimo contado da automação que falou e da que já está marcada", () => {
     const last = new Date(NOW.getTime() - 4 * MIN);
     expect(decideAgendaSend(snap({ minGapMinutes: 10, resume: { block: null, turnInProgress: false, lastAutomationAt: last } })))
-      .toEqual({ action: "reschedule", at: new Date(last.getTime() + 10 * MIN) });
+      .toEqual({ action: "reschedule", at: new Date(last.getTime() + 10 * MIN), why: "automation_gap" });
     const next = new Date(NOW.getTime() + 3 * MIN);
     expect(decideAgendaSend(snap({ minGapMinutes: 10, resume: { block: null, turnInProgress: false, nextAutomationAt: next } })))
-      .toEqual({ action: "reschedule", at: new Date(next.getTime() + 10 * MIN) });
+      .toEqual({ action: "reschedule", at: new Date(next.getTime() + 10 * MIN), why: "automation_gap" });
   });
 
   it("A evento com a pessoa na conversa sai mesmo fora da janela; sem ela, espera a janela", () => {

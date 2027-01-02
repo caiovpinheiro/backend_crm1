@@ -27,6 +27,7 @@ import {
   AGENT_CLOSE_REASONS,
   FOLLOWUP_STEP_FALLBACK_MESSAGE,
   RESUME_DEFAULT_GAP_MIN,
+  RESUME_EVENT_GAP_CAP_MIN,
   RESUME_TURN_DEFER_MS,
   SCHEDULE_FALLBACK_MESSAGE,
   agendaTimezone,
@@ -1258,12 +1259,14 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     ? { organizationId: row.organizationId, conversationId: row.conversationId, contactId: row.contactId, agentUserId: row.agentUserId, dealId: row.dealId, config, kind: row.kind, rowId: row.id }
     : null;
   const gapMinutes = config?.autoSend?.minGapMinutes || RESUME_DEFAULT_GAP_MIN;
+  // Evento tem espaço próprio: retoma logo depois do que o provocou, não no ritmo da régua.
+  const eventGapMinutes = config?.resume?.eventGapMinutes ?? Math.min(gapMinutes, RESUME_EVENT_GAP_CAP_MIN);
   const resumeSnapshot = target && config
     ? {
         block: (await readResumeState(target)).block,
         turnInProgress: await turnInProgress(row, now),
         ...((row.kind === "followup" && !isEnd) || row.kind === "event" ? await automationTimes(row, now, gapMinutes) : {}),
-        automationGapMinutes: gapMinutes,
+        automationGapMinutes: eventGapMinutes,
       }
     : null;
   const stageCovered = !!resumeSnapshot && row.kind === "followup" && !!seq && !!data.deal && data.deal.stageId !== row.dealStageIdAtCreate
@@ -1302,7 +1305,10 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     automationSentLast24h: isEnd || config?.autoSend?.dailyCapCountsAutomations === false ? 0 : data.automationLast24h,
     maxPerDay: config?.autoSend?.maxPerDay ?? 2,
     // Só entre lembretes: o "no fim" já tem prazo próprio contado do último envio.
-    minGapMinutes: isEnd ? undefined : resumeOn && row.kind === "followup" ? gapMinutes : config?.autoSend?.minGapMinutes,
+    minGapMinutes: isEnd ? undefined
+      : resumeOn && row.kind === "followup" ? gapMinutes
+      : row.kind === "event" ? config?.resume?.eventGapMinutes ?? (config?.autoSend?.minGapMinutes ? eventGapMinutes : undefined)
+      : config?.autoSend?.minGapMinutes,
     lastSentAt: data.lastSentAt,
     window: config?.autoSend?.sendWindow,
     timeZone: config ? agendaTimezone(config) : "America/Sao_Paulo",
@@ -1381,6 +1387,7 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
   if (decision.action === "reschedule") {
     if (heldByStopRead(row)) await rescheduleClearingStopReadMark(row.id, decision.at);
     else await reschedule(row.id, decision.at);
+    if (decision.why) log.info({ kind: row.kind, conv: row.conversationId, why: decision.why, at: decision.at.toISOString() }, "[ai-v2 agenda] adiado");
     return "rescheduled";
   }
   if (!config || !data.conv) {
