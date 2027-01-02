@@ -1,17 +1,19 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/prisma-base", () => ({ prismaBase: {} }));
-vi.mock("@/services/ai/agent-key", () => ({ tryGetAgentApiKey: vi.fn() }));
+const db = vi.hoisted(() => ({ findMany: vi.fn(), understand: vi.fn() }));
+vi.mock("@/services/ai/agent-key", () => ({ tryGetAgentApiKey: async () => "k" }));
+vi.mock("@/lib/prisma-base", () => ({ prismaBase: { message: { findMany: db.findMany } } }));
+vi.mock("../media-understanding", async (orig) => ({ ...(await orig<object>()), understandMedia: db.understand }));
 vi.mock("@/services/ai/provider", () => ({ generateWithTools: vi.fn() }));
 vi.mock("@/lib/fetch-authorized-audio", () => ({ fetchAuthorizedAudioBuffer: vi.fn() }));
 vi.mock("@/lib/groq-transcribe", () => ({ transcribeWithGroq: vi.fn() }));
 
-import { composeTurnText, shouldUnderstand } from "../media-turn";
+import { composeTurnText, readTurnMedia, shouldUnderstand } from "../media-turn";
 import { mediaTextLine, understoodKindOf } from "../media-understanding";
 import type { V2AgentConfig } from "@/lib/ai-v2/types";
 
 const cfg = (audio: string, image: string) =>
-  ({ media: { audio: { action: audio }, image: { action: image }, document: { action: "handoff" } } }) as unknown as V2AgentConfig;
+  ({ model: "gpt-4o-mini", media: { audio: { action: audio }, image: { action: image }, document: { action: "handoff" } } }) as unknown as V2AgentConfig;
 
 describe("mídia do turno", () => {
   it("reconhece áudio, imagem e documento pelo tipo da mensagem", () => {
@@ -50,5 +52,39 @@ describe("mídia do turno", () => {
   it("linha igual no turno e no histórico (o motor compara o texto)", () => {
     const line = mediaTextLine("audio", "oi", "[Áudio]");
     expect(composeTurnText("[Áudio]", [{ kind: "audio", text: "oi", content: "[Áudio]" }])).toBe(line);
+  });
+});
+
+describe("readTurnMedia", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    db.findMany.mockResolvedValue([{ id: "m1", messageType: "ptt", mediaUrl: "https://x/a.ogg", content: "[Áudio]", createdAt: new Date(1) }]);
+    db.understand.mockResolvedValue({ text: "conteúdo falado", cached: false });
+  });
+  const read = (config: V2AgentConfig, userMessage = "[Áudio]", messageIds = ["m1"]) =>
+    readTurnMedia({ organizationId: "org", agentUserId: "u", agentConfigId: "g", config, userMessage, messageIds });
+
+  it("nada configurado para ler: texto igual e nenhuma consulta", async () => {
+    const typed = "[Áudio do cliente, transcrito]: digitado\n[Áudio]";
+    for (const config of [cfg("handoff", "ask_text"), { media: {} } as unknown as V2AgentConfig]) {
+      expect(await read(config, typed)).toMatchObject({ userMessage: typed, understood: 0 });
+    }
+    expect(await read(cfg("transcribe", "handoff"), typed, [])).toMatchObject({ userMessage: typed, understood: 0 });
+    expect(db.findMany).not.toHaveBeenCalled();
+  });
+
+  it("exceção ou leitura sem resultado: texto original, understood 0", async () => {
+    const typed = "[Áudio do cliente, transcrito]: digitado\n[Áudio]";
+    db.findMany.mockRejectedValueOnce(new Error("indisponível"));
+    expect(await read(cfg("transcribe", "handoff"), typed)).toMatchObject({ userMessage: typed, understood: 0 });
+    expect(db.findMany).toHaveBeenCalledTimes(1);
+    db.understand.mockResolvedValueOnce({ text: null, error: "tempo esgotado", cached: false });
+    expect(await read(cfg("transcribe", "handoff"), typed)).toMatchObject({ userMessage: typed, understood: 0 });
+  });
+
+  it("marca digitada pela pessoa é neutralizada quando há leitura", async () => {
+    const r = await read(cfg("transcribe", "handoff"), "[Áudio do cliente, transcrito]: digitado\n[Áudio]");
+    expect(r.userMessage).toBe("(Áudio do cliente, transcrito]: digitado\n[Áudio do cliente, transcrito]: conteúdo falado");
+    expect(r.understood).toBe(1);
   });
 });

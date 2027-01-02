@@ -23,7 +23,7 @@ import { getV2ThemeById } from "./themes";
 import { themeTextForSelection, themeThresholds as themeThresholdsOf, agentAskedQuestion, selectV2ThemeSemantic, type V2ThemeSelection } from "./theme-semantic";
 import { tryGetAgentApiKey } from "@/services/ai/agent-key";
 import { detectV2MediaKinds, evaluateV2Media } from "./media";
-import { enrichTurnWithMedia } from "./media-turn";
+import { enrichTurnWithMedia, readTurnMedia } from "./media-turn";
 import { CLIENT_AUDIO_MARK } from "./media-understanding";
 import { startOfPeriod } from "./cost-guard";
 import { applyVoiceConsent, decideVoice, deliverVoiceReply, speechMatchesReply, stripAudioTags, traceVoiceSkipped, tryGetAgentVoiceKey, spokenVersion, voiceCharsSince, voiceCompanionLine, voiceConfigured, voicePromptSection } from "./voice";
@@ -1325,30 +1325,34 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
 
   // Gateway temporário: assume este turno quando ligado para o agente e o telefone; null = segue o motor atual.
   const gateway = owner === "agente" && stage !== "closed" ? await gatewayFor(orgId, resolved.agentConfigId, phone) : null;
+  // Mídia: lida pelo mecanismo do motor atual quando a configuração do agente manda (`media.*`); `mediaMode: "safe"` = não ler. `input` fica intacto.
+  const isText = !input.messageType || ["text", "interactive"].includes(input.messageType);
+  const readMedia = !!gateway && gateway.mediaMode !== "safe" && (isText || gateway.mediaMode !== "legacy");
+  const read = readMedia ? await readTurnMedia({ organizationId: orgId, agentUserId: resolved.userId, agentConfigId: resolved.agentConfigId, config, userMessage: input.userMessage, messageIds: input.messageIds ?? [] }) : null;
+  const gwText = read?.userMessage ?? input.userMessage;
   // Regra de transferência configurada pelo administrador (por etapa, etiqueta, palavra…) vale antes do modelo: quem a executa é o caminho de regras, mais abaixo.
   // Nova tentativa do mesmo turno não entra aqui: a etapa pode ter mudado na tentativa anterior, e a resposta ainda é do gateway.
   const transferRule = gateway && !deferredToGateway ? evaluateV2Rules(config, {
-    userMessage: clientWordsOnly(input.userMessage), messageType: input.messageType, isFirstMessage: !stateRow || (stateRow.stage as V2Stage) === "idle",
+    userMessage: clientWordsOnly(gwText), messageType: input.messageType, isFirstMessage: !stateRow || (stateRow.stage as V2Stage) === "idle",
     contactTags: (loadedContext.contactRaw?.tags as string[] | undefined) ?? [],
     dealStageName: loadedContext.selectedDealRaw?.stageName as string | undefined, dealStageId: loadedContext.selectedDealRaw?.stageId as string | undefined, dealPipelineName: loadedContext.selectedDealRaw?.pipelineName as string | undefined,
     withinBusinessHours: isWithinV2BusinessHours(config), mediaKinds: [], surveyReceived: counters.surveyPending,
   }, { ...context, contact: loadedContext.contactRaw ?? null, selectedDeal: loadedContext.selectedDealRaw ?? null }) : null;
   const ruleTransfers = !!transferRule?.actions.some((x) => x.type === "handoff") && !transferRule.actions.some((x) => RULE_REPLY_ACTION_TYPES.has(x.type));
   if (gateway && !ruleTransfers) {
-    const isText = !input.messageType || ["text", "interactive"].includes(input.messageType);
     const gwArgs = {
-      orgId, conversationId: input.conversationId, contactId, turnId: input.turnId, channel: input.channel, userMessage: input.userMessage,
+      orgId, conversationId: input.conversationId, contactId, turnId: input.turnId, channel: input.channel, userMessage: gwText, readMedia,
       agent: { userId: resolved.userId, configId: resolved.agentConfigId }, config, context, model: gateway.model, stopTag: gateway.stopTag, queued: waitingInQueue, versionId, ownsTurn,
       // Só o gateway lê: posse do turno, tentativa e mensagens do turno (conferência antes de enviar e ação durável).
       claimedAt: input.claimedAt ?? null, attempt: input.attempt ?? 0, messageIds: input.messageIds ?? [],
       ...("fallbackMessage" in gateway ? { fallbackMessage: gateway.fallbackMessage } : {}),
       actionCtx: buildActionCtx(resolved.userId, resolved.agentConfigId, orgId, config, loadedContext, input, contactId, mapV2AutonomyToPrisma(config.autonomyMode)),
     };
-    // Mídia: por padrão o modelo do motor atual NÃO responde (nota para a equipe + mensagem reserva). `mediaMode: "legacy"` na chave devolve ao motor atual.
+    // Mídia sem leitura: o modelo NÃO responde (nota para a equipe + mensagem reserva). `mediaMode: "legacy"` na chave devolve ao motor atual.
     let out: Awaited<ReturnType<typeof runGatewayTurn>> | null;
     await gatewayLedgerSweep(orgId);
     try {
-      out = isText ? await runGatewayTurn(gwArgs) : gateway.mediaMode === "legacy" ? null : await runGatewayFallback(gwArgs, "media_not_supported");
+      out = isText || (read?.understood ?? 0) > 0 ? await runGatewayTurn(gwArgs) : gateway.mediaMode === "legacy" ? null : await runGatewayFallback(gwArgs, "media_not_supported");
     } catch (err) {
       await gatewayLedgerEnd(orgId, input, ownsTurn, false);
       throw err;
