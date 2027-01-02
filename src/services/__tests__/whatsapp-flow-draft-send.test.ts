@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   flowFindFirst: vi.fn(),
   flowFindMany: vi.fn(),
   flowUpdate: vi.fn(),
+  screenFindMany: vi.fn(async (..._a: unknown[]): Promise<unknown[]> => []),
+  txFlowUpdate: vi.fn(),
 }));
 
 vi.mock("@/lib/org-settings", () => ({
@@ -33,12 +35,13 @@ vi.mock("@/lib/prisma", () => ({
       update: (...a: unknown[]) => mocks.flowUpdate(...a),
     },
     message: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+    whatsappFlowScreen: { findMany: (...a: unknown[]) => mocks.screenFindMany(...a) },
     $transaction: vi.fn(async (fn: (tx: unknown) => unknown) =>
       fn({
         whatsappFlowScreen: { deleteMany: vi.fn(), create: vi.fn(async () => ({ id: "s" })) },
         whatsappFlowField: { create: vi.fn(async () => ({ id: "f" })) },
         whatsappFlowFieldMapping: { create: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
-        whatsappFlowDefinition: { update: vi.fn() },
+        whatsappFlowDefinition: { update: (...a: unknown[]) => mocks.txFlowUpdate(...a) },
       }),
     ),
   },
@@ -51,7 +54,9 @@ import {
   getPublishedFlowForSend,
   linkFlowDefinitionToMeta,
   listPublishedFlowDefinitions,
+  flowStructureSignature,
   publishFlowDefinition,
+  replaceFlowDefinitionDraft,
   resolveFlowDefinitionForInbound,
 } from "@/services/whatsapp-flow-definitions";
 
@@ -82,6 +87,7 @@ beforeEach(() => {
   mocks.flowFindMany.mockReset();
   mocks.flowUpdate.mockReset();
   mocks.flowUpdate.mockResolvedValue({});
+  mocks.txFlowUpdate.mockReset();
 });
 
 describe("getPublishedFlowForSend / listPublishedFlowDefinitions", () => {
@@ -139,22 +145,40 @@ describe("resolveFlowDefinitionForInbound", () => {
 });
 
 describe("publishFlowDefinition", () => {
-  const client = (over: Partial<Record<"createFlow" | "publishFlow", ReturnType<typeof vi.fn>>>) =>
-    ({
+  type MetaFns = "createFlow" | "publishFlow" | "getFlowById" | "updateFlowJson";
+  const client = (over: Partial<Record<MetaFns, ReturnType<typeof vi.fn>>>) => {
+    const c = {
       createFlow: vi.fn(async () => ({ id: "m-new", success: true })),
       publishFlow: vi.fn(async () => ({ success: true })),
+      getFlowById: vi.fn(async () => ({ id: "m-old", status: "DRAFT", validation_errors: [] })),
+      updateFlowJson: vi.fn(async () => ({ success: true, validation_errors: [] })),
       ...over,
-    }) as unknown as MetaWhatsAppClient;
+    };
+    return c as unknown as MetaWhatsAppClient & typeof c;
+  };
+  const statuses = () => mocks.flowUpdate.mock.calls.map((c) => c[0].data?.status).filter(Boolean);
 
   it("cria sem publicar, grava o id e depois publica", async () => {
     mocks.flowFindFirst.mockResolvedValue(draftDef);
     const c = client({});
     const out = await publishFlowDefinition("def-1", c);
     expect(out.metaFlowId).toBe("m-new");
-    expect(c.createFlow).toHaveBeenCalledWith(expect.objectContaining({ publish: false }));
+    expect(c.createFlow).toHaveBeenCalledWith(
+      expect.objectContaining({ publish: false }),
+      expect.objectContaining({ timeoutMs: expect.any(Number) }),
+    );
     expect(mocks.flowUpdate.mock.calls[0][0].data).toMatchObject({ metaFlowId: "m-new" });
     expect(mocks.flowUpdate.mock.calls[0][0].data).not.toHaveProperty("status");
     expect(mocks.flowUpdate.mock.calls[1][0].data).toMatchObject({ status: "PUBLISHED" });
+  });
+
+  it("prazo total: create + publish nunca passam de 50 s somados", async () => {
+    mocks.flowFindFirst.mockResolvedValue(draftDef);
+    const c = client({});
+    await publishFlowDefinition("def-1", c);
+    const createMs = c.createFlow.mock.calls[0][1].timeoutMs as number;
+    const publishMs = c.publishFlow.mock.calls[0][1].timeoutMs as number;
+    expect(createMs + publishMs).toBeLessThanOrEqual(50_000);
   });
 
   it("publicação recusada: id fica gravado, definição continua rascunho", async () => {
@@ -164,11 +188,22 @@ describe("publishFlowDefinition", () => {
       message: "não publica",
       metaFlowId: "m-new",
     });
-    expect(mocks.flowUpdate).toHaveBeenCalledTimes(1);
+    expect(c.getFlowById).toHaveBeenCalled(); // conferiu antes de desistir
+    expect(statuses()).toEqual([]);
     expect(mocks.flowUpdate.mock.calls[0][0].data).toMatchObject({ metaFlowId: "m-new" });
   });
 
-  it("Flow JSON com erro: id gravado, sem tentar publicar", async () => {
+  it("publicação sem resposta (tempo esgotado), mas a Meta já publicou: marca PUBLISHED", async () => {
+    mocks.flowFindFirst.mockResolvedValue(draftDef);
+    const c = client({
+      publishFlow: vi.fn(async () => { throw new Error("timeout"); }),
+      getFlowById: vi.fn(async () => ({ id: "m-new", status: "PUBLISHED" })),
+    });
+    await expect(publishFlowDefinition("def-1", c)).resolves.toMatchObject({ metaFlowId: "m-new" });
+    expect(statuses()).toEqual(["PUBLISHED"]);
+  });
+
+  it("Flow JSON com erro na criação: id gravado, sem tentar publicar", async () => {
     mocks.flowFindFirst.mockResolvedValue(draftDef);
     const c = client({ createFlow: vi.fn(async () => ({ id: "m-new", validation_errors: [{ error: "x" }] })) });
     await expect(publishFlowDefinition("def-1", c)).rejects.toMatchObject({ metaFlowId: "m-new" });
@@ -176,13 +211,105 @@ describe("publishFlowDefinition", () => {
     expect(mocks.flowUpdate.mock.calls[0][0].data).toMatchObject({ metaFlowId: "m-new" });
   });
 
-  it("nova tentativa com id já gravado publica o mesmo flow, sem criar outro", async () => {
-    mocks.flowFindFirst.mockResolvedValue({ ...draftDef, metaFlowId: "m-old" });
-    const c = client({});
-    const out = await publishFlowDefinition("def-1", c);
-    expect(out.metaFlowId).toBe("m-old");
-    expect(c.createFlow).not.toHaveBeenCalled();
-    expect(c.publishFlow).toHaveBeenCalledWith("m-old");
+  it("sem tempo para publicar: para com o id gravado e pede nova tentativa", async () => {
+    mocks.flowFindFirst.mockResolvedValue(draftDef);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // A criação leva 47 s dos 50 s: não sobra o mínimo para publicar.
+      const c = client({
+        createFlow: vi.fn(async () => {
+          vi.setSystemTime(Date.now() + 47_000);
+          return { id: "m-new", success: true };
+        }),
+      });
+      await expect(publishFlowDefinition("def-1", c)).rejects.toMatchObject({ metaFlowId: "m-new" });
+      expect(c.publishFlow).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(mocks.flowUpdate.mock.calls[0][0].data).toMatchObject({ metaFlowId: "m-new" });
+  });
+
+  describe("nova tentativa (rascunho com id na Meta)", () => {
+    const savedDraft = { ...draftDef, metaFlowId: "m-old", metaJsonVersion: "7.0" };
+
+    it("já publicado na Meta: só marca, sem criar, subir nem publicar", async () => {
+      mocks.flowFindFirst.mockResolvedValue(savedDraft);
+      const c = client({ getFlowById: vi.fn(async () => ({ id: "m-old", status: "PUBLISHED" })) });
+      expect((await publishFlowDefinition("def-1", c)).metaFlowId).toBe("m-old");
+      expect(c.createFlow).not.toHaveBeenCalled();
+      expect(c.updateFlowJson).not.toHaveBeenCalled();
+      expect(c.publishFlow).not.toHaveBeenCalled();
+      expect(statuses()).toEqual(["PUBLISHED"]);
+    });
+
+    it("Meta acusa erro no JSON: sobe as telas atuais do CRM e publica o mesmo flow", async () => {
+      mocks.flowFindFirst.mockResolvedValue(savedDraft);
+      const c = client({
+        getFlowById: vi.fn(async () => ({ id: "m-old", status: "DRAFT", validation_errors: [{ error: "x" }] })),
+      });
+      await publishFlowDefinition("def-1", c);
+      expect(c.createFlow).not.toHaveBeenCalled();
+      expect(c.updateFlowJson).toHaveBeenCalledWith("m-old", expect.stringContaining('"screens"'), expect.anything());
+      expect(String(c.updateFlowJson.mock.calls[0][1])).toContain("Nome");
+      expect(c.publishFlow).toHaveBeenCalledWith("m-old", expect.anything());
+      expect(statuses()).toEqual(["PUBLISHED"]);
+    });
+
+    it("estrutura mudada no CRM (metaJsonVersion nulo): sobe antes de publicar", async () => {
+      mocks.flowFindFirst.mockResolvedValue({ ...savedDraft, metaJsonVersion: null });
+      const c = client({});
+      await publishFlowDefinition("def-1", c);
+      expect(c.updateFlowJson).toHaveBeenCalledTimes(1);
+      expect(mocks.flowUpdate.mock.calls[0][0].data).toMatchObject({ metaJsonVersion: expect.any(String) });
+      expect(c.publishFlow.mock.invocationCallOrder[0]).toBeGreaterThan(c.updateFlowJson.mock.invocationCallOrder[0]);
+    });
+
+    it("telas novas ainda com erro: não publica, continua rascunho", async () => {
+      mocks.flowFindFirst.mockResolvedValue({ ...savedDraft, metaJsonVersion: null });
+      const c = client({ updateFlowJson: vi.fn(async () => ({ success: true, validation_errors: [{ error: "y" }] })) });
+      await expect(publishFlowDefinition("def-1", c)).rejects.toMatchObject({
+        metaFlowId: "m-old",
+        validationErrors: [{ error: "y" }],
+      });
+      expect(c.publishFlow).not.toHaveBeenCalled();
+      expect(statuses()).toEqual([]);
+    });
+
+    it("sem erro e sem mudança no CRM: publica como está, sem sobrescrever o JSON da Meta", async () => {
+      mocks.flowFindFirst.mockResolvedValue(savedDraft);
+      const c = client({});
+      await publishFlowDefinition("def-1", c);
+      expect(c.updateFlowJson).not.toHaveBeenCalled();
+      expect(c.publishFlow).toHaveBeenCalledWith("m-old", expect.anything());
+    });
+  });
+});
+
+describe("replaceFlowDefinitionDraft — rascunho já na Meta", () => {
+  const input = (label: string) => ({
+    name: "Cadastro",
+    screens: [{ title: "Tela 1", fields: [{ fieldKey: "nome", label, fieldType: "TEXT", required: true, options: [] }] }],
+  });
+
+  it("estrutura mudada é gravada e marcada para subir; só mapeamento não marca", async () => {
+    mocks.flowFindFirst.mockResolvedValue({ id: "def-1", status: "DRAFT", metaFlowId: "m-1", flowCategory: "LEAD_GENERATION" });
+    mocks.screenFindMany.mockResolvedValue([
+      { title: "Tela 1", fields: [{ fieldKey: "nome", label: "Nome", fieldType: "TEXT", required: true, options: [] }] },
+    ]);
+
+    await replaceFlowDefinitionDraft("def-1", input("Nome completo"));
+    expect(mocks.txFlowUpdate.mock.calls[0][0].data).toMatchObject({ metaJsonVersion: null, name: "Cadastro" });
+
+    mocks.txFlowUpdate.mockClear();
+    await replaceFlowDefinitionDraft("def-1", input("Nome"));
+    expect(mocks.txFlowUpdate.mock.calls[0][0].data).not.toHaveProperty("metaJsonVersion");
+  });
+
+  it("assinatura ignora espaços e formato das opções", () => {
+    expect(
+      flowStructureSignature([{ title: " T ", fields: [{ fieldKey: "a", label: "A ", options: "x\ny" }] }]),
+    ).toBe(flowStructureSignature([{ title: "T", fields: [{ fieldKey: "a", label: "A", fieldType: "TEXT", required: false, options: ["x", "y"] }] }]));
   });
 });
 

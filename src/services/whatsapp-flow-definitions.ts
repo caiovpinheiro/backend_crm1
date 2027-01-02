@@ -305,8 +305,7 @@ export async function updatePublishedFlowMappings(
     },
   });
   if (!existing) throw new Error("Flow não encontrado.");
-  // Rascunho já na Meta (importado ou vinculado) também: a estrutura vem da Meta.
-  if (existing.status !== "PUBLISHED" && !(existing.status === "DRAFT" && existing.metaFlowId?.trim())) {
+  if (existing.status !== "PUBLISHED") {
     throw new Error("Mapeamento editável só em flows publicados. Use o editor de rascunho.");
   }
 
@@ -357,6 +356,33 @@ export async function updatePublishedFlowMappings(
   });
 }
 
+/** Assinatura do que vai para o FLOW_JSON (telas e campos, na ordem); mapeamento fica fora. */
+export function flowStructureSignature(
+  screens: Array<{
+    title?: string | null;
+    fields?: Array<{
+      fieldKey: string;
+      label: string;
+      fieldType?: string | null;
+      required?: boolean | null;
+      options?: unknown;
+    }>;
+  }>,
+): string {
+  return JSON.stringify(
+    screens.map((sc) => [
+      (sc.title ?? "").trim(),
+      (sc.fields ?? []).map((f) => [
+        f.fieldKey.trim(),
+        f.label.trim(),
+        (f.fieldType ?? "TEXT").trim(),
+        Boolean(f.required),
+        normalizeFieldOptions(f.options),
+      ]),
+    ]),
+  );
+}
+
 export async function replaceFlowDefinitionDraft(
   id: string,
   input: FlowDefinitionUpsertInput,
@@ -367,6 +393,18 @@ export async function replaceFlowDefinitionDraft(
     throw new Error("Só é possível editar a estrutura do flow em rascunho.");
   }
 
+  // Rascunho já na Meta: estrutura mudada no CRM fica marcada
+  // (`metaJsonVersion` nulo) para a próxima publicação subir as telas novas.
+  let structureChanged = false;
+  if (existing.metaFlowId?.trim()) {
+    const current = await prisma.whatsappFlowScreen.findMany({
+      where: { flowId: id },
+      orderBy: { sortOrder: "asc" },
+      include: { fields: { orderBy: { sortOrder: "asc" } } },
+    });
+    structureChanged = flowStructureSignature(current) !== flowStructureSignature(input.screens ?? []);
+  }
+
   await prisma.$transaction(async (tx) => {
     await tx.whatsappFlowScreen.deleteMany({ where: { flowId: id } });
     await tx.whatsappFlowDefinition.update({
@@ -374,6 +412,7 @@ export async function replaceFlowDefinitionDraft(
       data: {
         name: input.name.trim(),
         flowCategory: (input.flowCategory ?? existing.flowCategory).trim() || "LEAD_GENERATION",
+        ...(structureChanged ? { metaJsonVersion: null } : {}),
       },
     });
 
@@ -443,52 +482,97 @@ export type MetaCreateFlowResponse = {
 };
 
 /**
- * Publica o rascunho na Meta em dois passos: cria o flow (sem publicar) e
- * grava o `metaFlowId` na hora, depois publica. Se a publicação falha (Flow
- * JSON com erro, conta de teste que não publica…), a definição fica DRAFT
- * com o `metaFlowId` — o id não se perde, nova tentativa publica o mesmo
- * flow (não cria outro) e, com `whatsapp.flows.allowDraftSend`, o rascunho
- * pode ser enviado.
+ * Prazo total de uma publicação (criar + subir JSON + publicar + conferir).
+ * O gateway corta a requisição perto de 60 s (3×20 s já estourava, ver
+ * `createFlow`); sobra margem para o banco e a resposta.
  */
-export async function publishFlowDefinition(
-  id: string,
-  metaClient: MetaWhatsAppClient,
-): Promise<{ metaFlowId: string; validationErrors: unknown[] }> {
-  const full = await getFlowDefinitionById(id);
-  if (!full) throw new Error("Flow não encontrado.");
-  if (full.status !== "DRAFT") {
-    throw new Error("Flow já publicado ou arquivado.");
-  }
+export const FLOW_PUBLISH_BUDGET_MS = 50_000;
+/** Abaixo disto não vale começar outra chamada à Meta: devolve "tente de novo". */
+const FLOW_PUBLISH_MIN_CALL_MS = 4_000;
 
-  const existingMetaFlowId = full.metaFlowId?.trim() || null;
-  if (existingMetaFlowId) {
-    await publishExistingOnMeta(id, existingMetaFlowId, metaClient);
-    return { metaFlowId: existingMetaFlowId, validationErrors: [] };
-  }
+function publishDeadline(budgetMs: number) {
+  const end = Date.now() + budgetMs;
+  return {
+    /** Tempo para a próxima chamada, limitado a `capMs`; null = não dá tempo. */
+    slot(capMs: number): number | null {
+      const left = end - Date.now();
+      return left < FLOW_PUBLISH_MIN_CALL_MS ? null : Math.min(capMs, left);
+    },
+  };
+}
+type PublishDeadline = ReturnType<typeof publishDeadline>;
 
-  const screens: CrmFlowScreenInput[] = full.screens.map((s) => ({
+function flowPublishError(
+  message: string,
+  extra: { metaFlowId: string; validationErrors?: unknown[] },
+): Error {
+  return Object.assign(new Error(message), { validationErrors: [], ...extra });
+}
+
+function crmScreensForMeta(full: { screens: Array<{ title: string; fields: Array<{ fieldKey: string; label: string; fieldType: string; required: boolean; options?: unknown }> }> }): CrmFlowScreenInput[] {
+  return full.screens.map((s) => ({
     title: s.title,
     fields: s.fields.map((f) => ({
       fieldKey: f.fieldKey,
       label: f.label,
       fieldType: f.fieldType,
       required: f.required,
-      options: f.options ?? [],
+      options: normalizeFieldOptions(f.options),
     })),
   }));
+}
 
-  const flowJson = buildWaFlowJsonString({ screens });
+/**
+ * Publica o rascunho na Meta em dois passos: cria o flow (sem publicar) e
+ * grava o `metaFlowId` na hora, depois publica. Se a publicação falha (Flow
+ * JSON com erro, conta de teste que não publica, tempo esgotado…), a
+ * definição fica DRAFT com o `metaFlowId` — o id não se perde e, com
+ * `whatsapp.flows.allowDraftSend`, o rascunho pode ser enviado.
+ *
+ * Nova tentativa (rascunho que já tem `metaFlowId`) não cria outro flow:
+ * consulta a Meta (já publicado → só marca), sobe as telas atuais do CRM
+ * quando a Meta acusa erro no JSON ou a estrutura mudou no CRM depois da
+ * criação (`metaJsonVersion` nulo, ver `replaceFlowDefinitionDraft`) e
+ * publica. Flow corrigido direto na Meta, sem erro e sem mudança no CRM, é
+ * publicado como está (não é sobrescrito).
+ */
+export async function publishFlowDefinition(
+  id: string,
+  metaClient: MetaWhatsAppClient,
+  opts?: { budgetMs?: number },
+): Promise<{ metaFlowId: string; validationErrors: unknown[] }> {
+  const full = await getFlowDefinitionById(id);
+  if (!full) throw new Error("Flow não encontrado.");
+  if (full.status !== "DRAFT") {
+    throw new Error("Flow já publicado ou arquivado.");
+  }
+  const deadline = publishDeadline(opts?.budgetMs ?? FLOW_PUBLISH_BUDGET_MS);
+  const flowJson = buildWaFlowJsonString({ screens: crmScreensForMeta(full) });
+
+  const existingMetaFlowId = full.metaFlowId?.trim() || null;
+  if (existingMetaFlowId) {
+    await republishExistingOnMeta({
+      id,
+      metaFlowId: existingMetaFlowId,
+      crmChanged: !full.metaJsonVersion,
+      flowJson,
+      metaClient,
+      deadline,
+    });
+    return { metaFlowId: existingMetaFlowId, validationErrors: [] };
+  }
+
   const categories = [full.flowCategory.trim().toUpperCase() || "LEAD_GENERATION"];
   const baseName = full.name.slice(0, 512);
   const uniqueName = `${baseName} ${full.shortId ?? full.id.slice(-6)}`.trim().slice(0, 512);
 
   async function createOnMeta(name: string) {
-    return (await metaClient.createFlow({
-      name,
-      categories,
-      flow_json: flowJson,
-      publish: false,
-    })) as MetaCreateFlowResponse;
+    const timeoutMs = deadline.slot(30_000);
+    if (timeoutMs == null) throw new Error("Tempo esgotado antes de criar o Flow na Meta. Tente de novo.");
+    return (await metaClient.createFlow(
+      { name, categories, flow_json: flowJson, publish: false },
+      { timeoutMs },
+    )) as MetaCreateFlowResponse;
   }
 
   let raw: MetaCreateFlowResponse;
@@ -523,33 +607,127 @@ export async function publishFlowDefinition(
   });
 
   if (validationErrors.length) {
-    const err = new Error(
-      "A Meta criou o Flow em rascunho, mas o Flow JSON tem erros e não pode ser publicado. Veja validation_errors.",
+    throw flowPublishError(
+      "A Meta criou o Flow em rascunho, mas o Flow JSON tem erros e não pode ser publicado. Corrija e publique de novo. Veja validation_errors.",
+      { metaFlowId, validationErrors },
     );
-    Object.assign(err, { validationErrors, metaFlowId });
-    throw err;
   }
 
-  await publishExistingOnMeta(id, metaFlowId, metaClient);
+  await publishExistingOnMeta(id, metaFlowId, metaClient, deadline);
   return { metaFlowId, validationErrors };
 }
 
-/** Publica na Meta um flow que já tem id; falhou = continua DRAFT (o id fica gravado). */
-async function publishExistingOnMeta(
-  id: string,
+async function readMetaFlowState(
   metaFlowId: string,
   metaClient: MetaWhatsAppClient,
-): Promise<void> {
-  try {
-    await metaClient.publishFlow(metaFlowId);
-  } catch (e) {
-    if (e instanceof Error) Object.assign(e, { metaFlowId });
-    throw e;
-  }
+  timeoutMs: number,
+): Promise<{ status: string; validationErrors: unknown[] }> {
+  const detail = (await metaClient.getFlowById(metaFlowId, "id,status,validation_errors", {
+    timeoutMs,
+  })) as Record<string, unknown> | null;
+  return {
+    status: typeof detail?.status === "string" ? detail.status.trim().toUpperCase() : "",
+    validationErrors: Array.isArray(detail?.validation_errors) ? detail.validation_errors : [],
+  };
+}
+
+async function markFlowPublished(id: string): Promise<void> {
   await prisma.whatsappFlowDefinition.update({
     where: { id },
     data: { status: "PUBLISHED", publishedAt: new Date() },
   });
+}
+
+/** Nova tentativa de um rascunho que já tem id na Meta. */
+async function republishExistingOnMeta(args: {
+  id: string;
+  metaFlowId: string;
+  crmChanged: boolean;
+  flowJson: string;
+  metaClient: MetaWhatsAppClient;
+  deadline: PublishDeadline;
+}): Promise<void> {
+  const { id, metaFlowId, metaClient, deadline } = args;
+  const readMs = deadline.slot(8_000);
+  if (readMs == null) throw flowPublishError("Tempo esgotado. Publique de novo.", { metaFlowId });
+  let state: { status: string; validationErrors: unknown[] };
+  try {
+    state = await readMetaFlowState(metaFlowId, metaClient, readMs);
+  } catch (e) {
+    if (e instanceof Error) Object.assign(e, { metaFlowId });
+    throw e;
+  }
+  if (state.status === "PUBLISHED") {
+    await markFlowPublished(id);
+    return;
+  }
+  if (state.status && state.status !== "DRAFT") {
+    throw flowPublishError(
+      `O Flow está ${state.status} na Meta e não pode ser publicado daqui.`,
+      { metaFlowId },
+    );
+  }
+
+  if (args.crmChanged || state.validationErrors.length > 0) {
+    const uploadMs = deadline.slot(20_000);
+    if (uploadMs == null) throw flowPublishError("Tempo esgotado. Publique de novo.", { metaFlowId });
+    let upload: { validation_errors?: unknown[] };
+    try {
+      upload = await metaClient.updateFlowJson(metaFlowId, args.flowJson, { timeoutMs: uploadMs });
+    } catch (e) {
+      if (e instanceof Error) Object.assign(e, { metaFlowId });
+      throw e;
+    }
+    const validationErrors = Array.isArray(upload?.validation_errors) ? upload.validation_errors : [];
+    if (validationErrors.length) {
+      throw flowPublishError(
+        "A Meta recusou as telas atuais do Flow. Corrija e publique de novo. Veja validation_errors.",
+        { metaFlowId, validationErrors },
+      );
+    }
+    // As telas do CRM estão na Meta.
+    await prisma.whatsappFlowDefinition.update({
+      where: { id },
+      data: { metaJsonVersion: WA_FLOW_JSON_VERSION },
+    });
+  }
+
+  await publishExistingOnMeta(id, metaFlowId, metaClient, deadline);
+}
+
+/**
+ * Publica na Meta um flow que já tem id. Falhou ou esgotou o tempo: confere
+ * o status na Meta (a publicação pode ter entrado mesmo sem resposta) e, se
+ * já está PUBLISHED, marca. Senão continua DRAFT com o id gravado.
+ */
+async function publishExistingOnMeta(
+  id: string,
+  metaFlowId: string,
+  metaClient: MetaWhatsAppClient,
+  deadline: PublishDeadline,
+): Promise<void> {
+  const publishMs = deadline.slot(20_000);
+  if (publishMs == null) {
+    throw flowPublishError(
+      "A Meta demorou: o Flow ficou criado em rascunho (id gravado). Publique de novo.",
+      { metaFlowId },
+    );
+  }
+  try {
+    await metaClient.publishFlow(metaFlowId, { timeoutMs: publishMs });
+  } catch (e) {
+    const checkMs = deadline.slot(8_000);
+    if (checkMs != null) {
+      const state = await readMetaFlowState(metaFlowId, metaClient, checkMs).catch(() => null);
+      if (state?.status === "PUBLISHED") {
+        await markFlowPublished(id);
+        return;
+      }
+    }
+    if (e instanceof Error) Object.assign(e, { metaFlowId });
+    throw e;
+  }
+  await markFlowPublished(id);
 }
 
 const flowDefinitionInclude = {
@@ -1113,9 +1291,10 @@ export async function syncFlowFieldsFromMeta(
       order += 1;
     }
 
+    // As telas agora são as da Meta: nada pendente para subir.
     await tx.whatsappFlowDefinition.update({
       where: { id: flowDefinitionId },
-      data: { updatedAt: new Date() },
+      data: { updatedAt: new Date(), metaJsonVersion: WA_FLOW_JSON_VERSION },
     });
   });
 }
