@@ -136,7 +136,7 @@ describe("buildStopPoint", () => {
   });
 
   it("1.6 pediu tempo (adiamento e marca de espaço ativa)", () => {
-    expect(point(base(), { gateway: { postponed: true } }).code).toBe("asked_time");
+    expect(point(base(), { gateway: { postponed: true, read: { saida: "adiamento" } } }).code).toBe("asked_time");
     const inboundAt = before(200).toISOString();
     const p = point(base(), { gateway: { exit: { kind: "space", at: before(199).toISOString(), inboundAt } } });
     expect(p.code).toBe("asked_time");
@@ -144,6 +144,12 @@ describe("buildStopPoint", () => {
     // Marca velha (a pessoa escreveu depois) não conta.
     const old = point(base(), { gateway: { exit: { kind: "space", at: inboundAt, inboundAt: before(5000).toISOString() } } });
     expect(old.askedTime).toBe(false);
+  });
+
+  it("adiou antes, mas o último turno não foi adiamento: não conta como pediu tempo", () => {
+    const p = point(base(), { gateway: { postponed: true, read: { saida: "nenhuma" } } });
+    expect(p.askedTime).toBe(false);
+    expect(p.code).not.toBe("asked_time");
   });
 
   it("1.7 retorno combinado", () => {

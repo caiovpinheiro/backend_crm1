@@ -223,6 +223,28 @@ describe("leitura", () => {
     expect(h.toolSpecs[0]).toContain("reclama de insistência");
   });
 
+  it("a saída lida é a do último turno: adiamento não fica grudado", async () => {
+    h.main = async () => decided({ saida: "adiamento" }, "informar");
+    await run();
+    expect(h.state.gateway.read.saida).toBe("adiamento");
+    h.main = async () => decided({}, "informar");
+    await run();
+    expect(h.state.gateway.read.saida).toBe("nenhuma");
+    expect(h.state.gateway.postponed).toBe(true);
+    // Turno sem leitura também apaga a saída anterior.
+    h.main = async () => decided({ saida: "adiamento" }, "informar");
+    await run();
+    h.main = async () => "Certo.";
+    await run();
+    expect(h.state.gateway.read).not.toHaveProperty("saida");
+  });
+
+  it("chave desligada: a saída não é gravada", async () => {
+    h.main = async () => decided({ saida: "adiamento" }, "informar");
+    await run({ resume: undefined });
+    expect(h.state.gateway.read).not.toHaveProperty("saida");
+  });
+
   it("[D] chave desligada: encerrar não marca, e o sinal não é gravado", async () => {
     h.main = async () => decided({ momento: "saindo" }, "encerrar");
     await run({ resume: undefined });

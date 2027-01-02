@@ -254,7 +254,7 @@ const LEDGER_ACT = "act:";
 type LoadedState = { readable: boolean; collected: unknown; state: GatewayConvState; /** O que se decidiu, no início do turno, sobre os compromissos pendentes de um turno anterior. */ pendingDecision?: { turnId: string; promote: boolean };
   /** Compromissos de um turno anterior que talvez tenham sido ditos ao cliente, sem prova de envio nem de não envio: a equipe confere (nunca se concede). */ unproven?: Array<{ productId: string; finalPrice: number }> };
 /** O que o turno acumula e precisa ficar gravado MESMO se o turno terminar por falha, silêncio ou perda de posse. */
-type Flags = { noPriceNoted: string[]; teamNotified: string[]; newTerms: string[]; newDeclared: string[]; newRequests: string[]; inconsistencyNoted: boolean; postponed?: boolean; exit?: "despedida" | "space" | null; exitInboundAt?: string; read?: { momento?: string; criterio?: string; objecao?: string; limite?: number; sinal?: string }; /** tarefas de dúvida decisiva criadas neste turno */ openQuestions?: string[]; saved: boolean };
+type Flags = { noPriceNoted: string[]; teamNotified: string[]; newTerms: string[]; newDeclared: string[]; newRequests: string[]; inconsistencyNoted: boolean; postponed?: boolean; exit?: "despedida" | "space" | null; exitInboundAt?: string; read?: { momento?: string; criterio?: string; objecao?: string; limite?: number; sinal?: string; saida?: string }; /** tarefas de dúvida decisiva criadas neste turno */ openQuestions?: string[]; saved: boolean };
 type Spoken = Array<{ productId: string; commitment: Commitment }>;
 type Progress = { sent?: string; commitments?: Spoken; /** O pendente do turno continua sem resolução (envio sem prova, ou outra tentativa enviando): fica para a prova do turno seguinte. */ keepPending?: boolean; /** Condições que a mensagem em envio diz, e como provar que ela saiu (o envio pode lançar depois de a mensagem sair). */ inFlight?: { text: string; commitments: Spoken; prove: () => Promise<boolean> } };
 const union = (a: string[] | undefined, b: string[]) => [...new Set([...(a ?? []), ...b])];
@@ -267,7 +267,7 @@ function applyFlags(cur: GatewayConvState, f: Flags): GatewayConvState {
     postponed: cur.postponed || f.postponed || undefined,
     requests: [...(cur.requests ?? []), ...f.newRequests].slice(-5),
     ...(f.exit === undefined ? {} : { exit: f.exit ? { kind: f.exit === "space" ? "space" as const : "farewell" as const, at: new Date().toISOString(), inboundAt: f.exitInboundAt ?? new Date().toISOString() } : null }),
-    ...(f.read ? { read: { momento: f.read.momento ?? cur.read?.momento, criterio: f.read.criterio || cur.read?.criterio, objecao: f.read.objecao ?? cur.read?.objecao, ...((f.read.limite ?? cur.read?.limite) ? { limite: f.read.limite ?? cur.read?.limite } : {}), ...((f.read.sinal ?? cur.read?.sinal) ? { sinal: f.read.sinal ?? cur.read?.sinal } : {}), at: new Date().toISOString() } } : {}),
+    ...(f.read ? { read: { momento: f.read.momento ?? cur.read?.momento, criterio: f.read.criterio || cur.read?.criterio, objecao: f.read.objecao ?? cur.read?.objecao, ...((f.read.limite ?? cur.read?.limite) ? { limite: f.read.limite ?? cur.read?.limite } : {}), ...((f.read.sinal ?? cur.read?.sinal) ? { sinal: f.read.sinal ?? cur.read?.sinal } : {}), ...(f.read.saida ? { saida: f.read.saida } : {}), at: new Date().toISOString() } } : {}),
     // A dúvida nova entra no fim: ficam as mais recentes.
     ...(f.openQuestions?.length ? { openQuestions: union(cur.openQuestions, f.openQuestions).slice(-OPEN_QUESTIONS_MAX) } : {}),
   };
@@ -1091,7 +1091,8 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   flags.exit = saida === "despedida" || leaving ? "despedida" : gaveSpace ? "space" : null;
   if (flags.exit) flags.exitInboundAt = (await inboundRef()).toISOString();
   if (saida === "adiamento") flags.postponed = true;
-  if (read || turnLimit) flags.read = { momento: read?.momento, criterio: read?.criterio, objecao: read?.objecao, ...(turnLimit ? { limite: turnLimit } : {}), ...(resume && read?.sinal_compra ? { sinal: read.sinal_compra } : {}) };
+  // Com a retomada ligada, turno sem leitura também apaga a saída anterior.
+  if (read || turnLimit || (resume && conv.state.read?.saida)) flags.read = { momento: read?.momento, criterio: read?.criterio, objecao: read?.objecao, ...(turnLimit ? { limite: turnLimit } : {}), ...(resume && read?.sinal_compra ? { sinal: read.sinal_compra } : {}), ...(resume && saida ? { saida } : {}) };
   if (saida === "pediu_parar" && !stopRan) await stopNow();
   const incons = decision?.decision?.leitura.inconsistencia ?? decision?.partial.leitura?.inconsistencia;
   if (incons?.houve && !conv.state.inconsistencyNoted && (await tellTeam(`Cliente apontou incoerência em algo que o negócio enviou: ${incons.texto || "sem detalhe"}. Confirme com a equipe o que foi enviado.`))) flags.inconsistencyNoted = true;

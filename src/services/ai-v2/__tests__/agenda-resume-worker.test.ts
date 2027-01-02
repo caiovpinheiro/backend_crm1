@@ -86,6 +86,7 @@ import { planFollowUpsV2, processAgendaV2, resetAgendaPlanStateForTest, resetAge
 
 const NOW = new Date("2026-11-25T18:00:00.000Z");
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 const ago = (ms: number) => new Date(NOW.getTime() - ms);
 
 const SEQ = { id: "seq-1", name: "Sem resposta", dealStages: ["st-1"], steps: [{ after: 10, mode: "generated" }, { after: 120, mode: "generated" }] };
@@ -383,6 +384,20 @@ describe("planejamento e mudança de etapa", () => {
     setDb({ ...planning, resumeAgents: [] });
     expect(await planFollowUpsV2(NOW)).toBe(0);
     expect(inserted()).toHaveLength(0);
+  });
+
+  it.each([
+    ["adiou antes e voltou a conversar: régua normal", "nenhuma", 10],
+    ["adiou no último turno: uma tentativa no prazo maior", "adiamento", 3 * 24 * 60],
+  ])("1.6 %s", async (_n, saida, afterMin) => {
+    const config = { ...CONFIG, resume: { enabled: true, afterSpaceMinutes: 3 * 24 * 60 } };
+    setDb({ ...planning, anchorCandidates: [candidate({ simple_config: config })], resumeState: [state({ vars: { gateway: { postponed: true, read: { saida } } } })] }, config);
+    expect(await planFollowUpsV2(NOW)).toBe(1);
+    const anchorAt = (candidate().last_out_at as Date).getTime();
+    const dueAt = inserted()[0].params[12] as Date;
+    // O planejamento pode empurrar o horário para frente (janela, agora); o que difere é o prazo.
+    if (saida === "adiamento") expect(dueAt.getTime()).toBeGreaterThanOrEqual(anchorAt + afterMin * 60_000);
+    else expect(dueAt.getTime()).toBeLessThan(anchorAt + DAY);
   });
 
   it.each([

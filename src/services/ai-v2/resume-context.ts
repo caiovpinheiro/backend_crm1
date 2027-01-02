@@ -365,7 +365,8 @@ export function buildStopPoint(facts: ResumeFacts, now: Date): StopPoint {
   )].slice(-3);
 
   const byId = new Map(msgs.map((m) => [m.id, m]));
-  const askedTime = facts.gateway.postponed === true
+  // Só o último turno vale: `postponed` nunca é limpo e deixaria a pessoa "pedindo tempo" para sempre.
+  const askedTime = facts.gateway.read?.saida === "adiamento"
     || (facts.gateway.exit?.kind === "space" && exitMarkActive(facts.gateway.exit, facts.lastInboundAt));
   const interest = clip(
     Object.entries(facts.interest)

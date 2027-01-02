@@ -585,7 +585,7 @@ async function readResumeState(t: ResumeTarget): Promise<ResumeState> {
   );
   const gateway = readGatewayState(r?.vars);
   const spaceMark = gateway.exit?.kind === "space" && exitMarkActive(gateway.exit, r?.last_inbound_at ?? null);
-  const askedTime = spaceMark || gateway.postponed === true;
+  const askedTime = spaceMark || gateway.read?.saida === "adiamento";
   const withPerson = !!r?.assigned_to_id && r.assigned_to_id !== t.agentUserId && !!r.assigned_to_type && r.assigned_to_type !== "AI";
   const queued = !!r && !r.assigned_to_id && (r.queued === true || r.owner === "pessoa");
   let block: AgendaOutcome | null = null;
