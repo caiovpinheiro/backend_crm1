@@ -113,6 +113,15 @@ export function parseDecision(args: unknown): ParsedDecision {
   return { contract: "ok", problems: [], message, partial, ...(declared ? { declared } : {}), ...(lim ? { limit: lim } : {}), decision: { leitura: { momento, mudou, criterio: text(l.criterio).slice(0, 400), objecao, sinal_compra: sinal, saida, inconsistencia: incons, falta_saber: text(l.falta_saber).slice(0, 400), confianca }, estrategia, mensagem: message } };
 }
 
+/**
+ * A mensagem veio vazia e nada mais está quebrado além de campos da leitura ou da estratégia ("<campo> ausente ou inválido"):
+ * omitir um campo não desfaz o silêncio que o modelo escolheu. `saida` omitida também vale: a redação pedida depois não tem
+ * ferramentas nem muda a leitura, então não registraria pedido de parar; só mandaria mais um texto.
+ */
+export function onlyReadingProblems(problems: string[]): boolean {
+  return problems.includes("mensagem vazia") && problems.every((p) => p === "mensagem vazia" || / ausente ou inválido$/.test(p));
+}
+
 /** Objetos JSON de nível alto dentro de um texto (varredura com chaves e aspas; ignora o que não fecha). */
 function topLevelObjects(t: string): Array<{ start: number; end: number; value: unknown }> {
   const out: Array<{ start: number; end: number; value: unknown }> = [];

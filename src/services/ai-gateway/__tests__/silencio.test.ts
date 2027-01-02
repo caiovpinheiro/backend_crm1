@@ -8,7 +8,7 @@ const h = vi.hoisted(() => {
   const st = {
     outbound: [] as string[], notes: [] as string[], logs: [] as Array<Record<string, any>>, calls: [] as string[],
     agentNotes: [] as string[], privateMsgs: [] as string[], lastFacts: "", sendReason: "dup" as string,
-    done: [] as unknown[], tagged: false, tagThrows: false, tagCalls: 0, main: (_t: string, _s: any) => "" as string | Promise<string>, conf: (_m: string, _f: any) => "OK", reserve: "" as string | undefined,
+    done: [] as unknown[], tagged: false, tagThrows: false, tagCalls: 0, main: (_t: string, _s: any) => "" as any, conf: (_m: string, _f: any) => "OK", reserve: "" as string | undefined,
   };
   return st;
 });
@@ -69,8 +69,9 @@ vi.mock("@/services/ai/provider", () => ({
     }
     if (String(args.system).startsWith("Você confere uma mensagem de atendimento.")) return { text: "NAO", inputTokens: 1, outputTokens: 1 };
     h.calls.push("principal");
-    const text = await h.main(last, args.tools);
-    return { text, inputTokens: 1, outputTokens: 1 };
+    const out = await h.main(last, args.tools);
+    // Texto puro, ou o passo inteiro (texto + chamada da ferramenta final).
+    return { inputTokens: 1, outputTokens: 1, ...(typeof out === "string" ? { text: out } : out) };
   },
 }));
 
@@ -330,5 +331,45 @@ describe("quinta etapa: nenhum turno do gateway termina sem nota", () => {
       await runGatewayTurn(args());
       expect(h.notes).toEqual([]);
     }
+  });
+});
+
+describe("silêncio escolhido depois do cartão, com leitura incompleta", () => {
+  const AFTER = "Qualquer dúvida sobre o item, é só falar.";
+  const READ = { momento: "conhecendo", criterio: "", objecao: "nenhuma", sinal_compra: "nenhum", confianca: "alta" };
+  /** Um cartão enviado e a ferramenta final com `mensagem` vazia; a redação pedida depois responderia AFTER. */
+  const cardThen = (final: Record<string, unknown>, loose = "") => async (_t: string, tools: any) => {
+    if (h.calls.filter((c) => c === "principal").length > 1) return AFTER;
+    await tools.send_offer.execute({ productId: "a" }, {});
+    return { text: loose, toolCalls: [{ toolName: "reply", args: { mensagem: "", ...final } }] };
+  };
+  const turn = () => runGatewayTurn(args({ userMessage: "quero ver o item a" }, { productPolicy: { enabled: true, sendCard: true } }));
+  beforeEach(() => { Object.assign(h, { outbound: [], conf: () => "OK", sendReason: "dup" }); });
+
+  it.each([
+    ["mudou e inconsistencia", { leitura: { ...READ, saida: "nenhuma" }, estrategia: "informar" }, ["mudou", "inconsistencia"]],
+    ["saida e inconsistencia", { leitura: { ...READ, mudou: { houve: false } }, estrategia: "informar" }, ["saida", "inconsistencia"]],
+    ["estrategia", { leitura: { ...READ, saida: "nenhuma", mudou: { houve: false }, inconsistencia: { houve: false } } }, ["estrategia"]],
+  ])("campos omitidos (%s): nada sai depois do cartão, sem segunda redação, e a omissão fica registrada", async (_n, final, missing) => {
+    h.main = cardThen(final);
+    const out = await turn();
+    expect(h.calls.filter((c) => c === "principal")).toHaveLength(1);
+    expect(h.outbound).toEqual([]);
+    expect(out.sentReply).toBeUndefined();
+    expect(h.notes).toEqual([]);
+    expect(h.logs.at(-1)?.discardedActions).toContainEqual({ type: "no_reply", reason: "card_only" });
+    expect(h.logs.at(-1)?.llmOutput.gateway.contrato).toBe("broken");
+    expect(h.logs.at(-1)?.llmOutput.gateway.problemas).toEqual(missing.map((k) => `${k} ausente ou inválido`));
+  });
+
+  it.each([
+    ["sem a leitura inteira", { estrategia: "informar" }, ""],
+    ["texto fora da ferramenta", { leitura: { ...READ, saida: "nenhuma" }, estrategia: "informar" }, "Atendemos nesse dia."],
+    ["pediu para parar", { leitura: { ...READ, saida: "pediu_parar" }, estrategia: "encerrar" }, ""],
+  ])("outro problema (%s): continua pedindo a resposta", async (_n, final, loose) => {
+    h.main = cardThen(final, loose);
+    await turn();
+    expect(h.calls.filter((c) => c === "principal")).toHaveLength(2);
+    expect(h.outbound).toEqual([AFTER]);
   });
 });
