@@ -6,9 +6,11 @@ import { canViewStage, loadAuthzContext } from "@/lib/authz";
 import { funnelDealWhere, andDealWhere } from "@/lib/authz/funnel-visibility";
 import { requirePipelineScope } from "@/lib/authz/resource-policy";
 import {
+  BOARD_STALE_HEADER,
   boardEtagFreshness,
   boardEtagMatches,
   boardNotModified,
+  type BoardEtagInput,
   computeBoardEtag,
   withBoardEtag,
 } from "@/lib/cache/board-etag";
@@ -121,6 +123,18 @@ type BoardRequest = {
 };
 
 /**
+ * `X-Board-Stale`: `1` = o corpo que vale para o cliente é o último valor e há
+ * um novo sendo calculado (a tela pode pedir de novo em seguida, sem esperar o
+ * poll); `0` nos demais casos. Vai em TODO 200 e 304: no GET o navegador junta
+ * os cabeçalhos do 304 à resposta guardada, e um `1` antigo ficaria preso sem
+ * o `0` explícito. Exposto entre origens em `lib/browser-api-cors.ts`.
+ */
+function withStaleFlag(res: NextResponse, stale: boolean): NextResponse {
+  res.headers.set(BOARD_STALE_HEADER, stale ? "1" : "0");
+  return res;
+}
+
+/**
  * Caminho único do board (GET e POST): autorização, cache canônico e
  * resposta já serializada, com `Server-Timing` por fase.
  *
@@ -181,39 +195,40 @@ async function loadBoard(
         freshness: { activity: false, volatile: false },
       }),
     );
-    if (boardEtagMatches(request, etag)) return boardNotModified(request, etag, timing);
+    if (boardEtagMatches(request, etag)) {
+      return withStaleFlag(boardNotModified(request, etag, timing), false);
+    }
     const stages = (await getBoardStagesOnly(pipelineId)).filter((s) =>
       canViewStage(authz, s.id),
     );
-    return withBoardEtag(request, NextResponse.json(stages), etag);
+    return withStaleFlag(withBoardEtag(request, NextResponse.json(stages), etag), false);
   }
 
   const dealWhere = andDealWhere(visibility!.dealWhere, funnelDealWhere(authz));
-  const etag = await timing.time("etag", () =>
-    computeBoardEtag({
-      orgId,
+  const etagInput: BoardEtagInput = {
+    orgId,
+    pipelineId,
+    kind: "board",
+    variant: canonicalBoardVariant({
       pipelineId,
-      kind: "board",
-      variant: canonicalBoardVariant({
-        pipelineId,
-        visibilityWhere: dealWhere,
-        statusFilter: req.status,
-        advancedFilters: req.filters,
-        limitOptions: req.limit,
-        stageScope,
-      }),
-      freshness: boardEtagFreshness({
-        sortField: req.limit.sortField,
-        filters: canonicalBoardFilters(req.filters, pipelineId),
-      }),
+      visibilityWhere: dealWhere,
+      statusFilter: req.status,
+      advancedFilters: req.filters,
+      limitOptions: req.limit,
+      stageScope,
     }),
-  );
+    freshness: boardEtagFreshness({
+      sortField: req.limit.sortField,
+      filters: canonicalBoardFilters(req.filters, pipelineId),
+    }),
+  };
+  const etag = await timing.time("etag", () => computeBoardEtag(etagInput));
   if (boardEtagMatches(request, etag)) {
     log.debug({ method, pipelineId, timing: timing.toJSON() }, "[board] 304");
-    return boardNotModified(request, etag, timing);
+    return withStaleFlag(boardNotModified(request, etag, timing), false);
   }
 
-  const { json, source } = await getBoardJson(
+  const { json, source, stamp } = await getBoardJson(
     pipelineId,
     dealWhere,
     req.status,
@@ -222,9 +237,13 @@ async function loadBoard(
     {
       stageVisible: (stageId) => canViewStage(authz, stageId),
       stageScope,
+      volatile: etagInput.freshness.volatile,
       timing,
     },
   );
+  const stale = source === "stale";
+  // Do corpo que está saindo, não do estado atual (pode ser o último valor).
+  const servedEtag = await computeBoardEtag({ ...etagInput, stamp });
 
   const fields = {
     method,
@@ -237,7 +256,12 @@ async function loadBoard(
   if (timing.totalMs() >= SLOW_BOARD_LOG_MS) log.info(fields, "[board] lento");
   else log.debug(fields, "[board] tempos");
 
-  return withBoardEtag(
+  // O cliente já tem exatamente este corpo (último valor ainda em recálculo).
+  if (boardEtagMatches(request, servedEtag)) {
+    return withStaleFlag(boardNotModified(request, servedEtag, timing), stale);
+  }
+
+  const res = withBoardEtag(
     request,
     new NextResponse(json, {
       status: 200,
@@ -246,8 +270,9 @@ async function loadBoard(
         "Server-Timing": timing.header(),
       },
     }),
-    etag,
+    servedEtag,
   );
+  return withStaleFlag(res, stale);
 }
 
 function errorResponse(e: unknown, label: string): NextResponse {

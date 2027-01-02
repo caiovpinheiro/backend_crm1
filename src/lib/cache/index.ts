@@ -494,21 +494,26 @@ export async function wrapText(
   return { text, source: ran ? "miss" : "shared" };
 }
 
-/** Miss: um loader por chave neste processo (singleflight) + lock Redis. */
+/**
+ * Miss: um loader por chave neste processo (singleflight) + lock Redis.
+ * `flightKey` separa o cálculo da chave do valor: dois estados diferentes da
+ * mesma chave (versões, em `wrapTextSwr`) não podem dividir um cálculo.
+ */
 function loadShared<T>(
   key: CacheKey,
   ttlSec: number,
   loader: () => Promise<T>,
   accept: Accept<T>,
   store: ValueStore<T> = objectStore<T>(),
+  flightKey: string = key,
 ): Promise<T> {
-  const existing = inflight.get(key);
+  const existing = inflight.get(flightKey);
   if (existing) return existing as Promise<T>;
 
-  const pending = loadAndStore(key, ttlSec, loader, accept, store).finally(() => {
-    inflight.delete(key);
+  const pending = loadAndStore(key, ttlSec, loader, accept, store, flightKey).finally(() => {
+    inflight.delete(flightKey);
   });
-  inflight.set(key, pending);
+  inflight.set(flightKey, pending);
   return pending;
 }
 
@@ -518,8 +523,9 @@ async function loadAndStore<T>(
   loader: () => Promise<T>,
   accept: Accept<T>,
   store: ValueStore<T>,
+  flightKey: string,
 ): Promise<T> {
-  const lockKey = LOCK_PREFIX + key;
+  const lockKey = LOCK_PREFIX + flightKey;
   const client = getClient();
 
   if (client) {
@@ -665,7 +671,7 @@ export async function wrapSwr<T>(
     const age = Date.now() - cached.at;
     if (age < freshMs) return cached.v;
     if (age < hardTtlSec * 1000) {
-      revalidateInBackground(key, hardTtlSec, load);
+      revalidateInBackground(key, async () => set(key, await load(), hardTtlSec));
       return cached.v;
     }
   }
@@ -686,19 +692,83 @@ export async function peekSwr<T>(key: CacheKey): Promise<T | undefined> {
   return isSwrEnvelope<T>(cached) ? cached.v : undefined;
 }
 
-/** Fire-and-forget: nunca lança nem segura quem chamou. */
-function revalidateInBackground<T>(
+/** `stale`: do cache, vencido — o recálculo ficou em segundo plano. */
+export type TextSwrSource = TextCacheSource | "stale";
+
+export interface TextSwrOptions {
+  /** TTL da chave: depois disso o valor nem existe mais. */
+  ttlSec: number;
+  /**
+   * Identidade do cálculo (singleflight e lock). Inclua nela o que torna um
+   * cálculo inútil para outro pedido da mesma chave.
+   */
+  flightKey: string;
+  /**
+   * `fresh` = devolve; `stale` = devolve e recalcula por trás; `miss` = não
+   * serve, quem pediu espera o cálculo.
+   */
+  classify: (text: string) => "fresh" | "stale" | "miss";
+}
+
+/**
+ * Stale-while-revalidate para texto em que a validade sai do próprio valor
+ * (`classify`), não só da idade. Mesmo singleflight, lock e espera entre
+ * falhas do `wrapSwr`. Erro do loader nunca é gravado: quem esperava recebe o
+ * erro; em segundo plano, o último valor continua valendo.
+ */
+export async function wrapTextSwr(
   key: CacheKey,
-  hardTtlSec: number,
-  load: () => Promise<SwrEnvelope<T>>,
-): void {
-  if (swrRevalidating.has(key)) return;
+  options: TextSwrOptions,
+  loader: () => Promise<string>,
+): Promise<{ text: string; source: TextSwrSource }> {
+  const { ttlSec, flightKey, classify } = options;
+  const usable = (text: string): boolean => classify(text) !== "miss";
+
+  const cached = await getText(key);
+  const state = cached === undefined ? "miss" : classify(cached);
+  if (cached !== undefined && state === "fresh") return { text: cached, source: "hit" };
+  if (cached !== undefined && state === "stale") {
+    revalidateInBackground(flightKey, async () => setText(key, await loader(), ttlSec));
+    return { text: cached, source: "stale" };
+  }
+
+  // O valor venceu de vez enquanto este processo já o recalculava por trás:
+  // aproveita esse cálculo em vez de abrir outro igual.
+  const running = swrRevalidating.get(flightKey);
+  if (running) {
+    await running;
+    const after = await getText(key);
+    if (after !== undefined && usable(after)) return { text: after, source: "shared" };
+  }
+
+  let ran = false;
+  const text = await loadShared<string>(
+    key,
+    ttlSec,
+    async () => {
+      ran = true;
+      return loader();
+    },
+    usable,
+    { get: getText, set: setText },
+    flightKey,
+  );
+  return { text, source: ran ? "miss" : "shared" };
+}
+
+/**
+ * Fire-and-forget: nunca lança nem segura quem chamou. `refresh` calcula e
+ * grava; `key` é a identidade do cálculo.
+ */
+function revalidateInBackground(key: string, refresh: () => Promise<void>): void {
+  // Um cálculo desta chave já em andamento (inclusive com alguém esperando).
+  if (swrRevalidating.has(key) || inflight.has(key)) return;
   const retryAfter = swrRetryAfter.get(key);
   if (retryAfter !== undefined) {
     if (Date.now() < retryAfter) return;
     swrRetryAfter.delete(key);
   }
-  const run = revalidate(key, hardTtlSec, load)
+  const run = revalidate(key, refresh)
     .catch((err) => {
       // O valor vencido continua sendo servido até o teto.
       log.warn({ err, key }, "[cache] revalidação em segundo plano falhou");
@@ -710,11 +780,7 @@ function revalidateInBackground<T>(
   swrRevalidating.set(key, run);
 }
 
-async function revalidate<T>(
-  key: CacheKey,
-  hardTtlSec: number,
-  load: () => Promise<SwrEnvelope<T>>,
-): Promise<void> {
+async function revalidate(key: string, refresh: () => Promise<void>): Promise<void> {
   const lockKey = LOCK_PREFIX + key;
   const lockToken = newLockToken();
   const client = getClient();
@@ -735,7 +801,7 @@ async function revalidate<T>(
     }
   }
   try {
-    await set(key, await load(), hardTtlSec);
+    await refresh();
   } finally {
     if (acquired && client) {
       client
@@ -765,6 +831,7 @@ export const cache = {
   getText,
   setText,
   wrapText,
+  wrapTextSwr,
   del,
   delPattern,
   wrap,

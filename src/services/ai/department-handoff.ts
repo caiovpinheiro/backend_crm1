@@ -6,6 +6,7 @@
  * resolvido, ainda enfileira na fila de espera. Nenhum domínio de cliente.
  */
 
+import { withGroupedBoardWrites } from "@/lib/board-write-grouping";
 import { prisma } from "@/lib/prisma";
 import { getOrgIdOrThrow } from "@/lib/request-context";
 import { releaseConversationForHandoff } from "@/services/ai/handoff-release";
@@ -236,7 +237,11 @@ export async function executeGenericDepartmentHandoff(
         });
         dealId = latest?.id ?? null;
       }
-      if (dealId) await assignDealOwner(dealId, selectedUserId);
+      if (dealId) {
+        const alignedDealId = dealId;
+        // Repasse da IA: automático, o board agrupa a invalidação.
+        await withGroupedBoardWrites(() => assignDealOwner(alignedDealId, selectedUserId));
+      }
     } catch (e) {
       log.warn({ err: e }, "[department-handoff] align deal owner failed");
     }

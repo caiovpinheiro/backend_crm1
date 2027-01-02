@@ -29,6 +29,8 @@ const h = vi.hoisted(() => {
     /** Qualquer acesso ao Prisma (scoped ou base). */
     db: [] as string[],
     boardLoads: 0,
+    /** Card que o "banco" do board falso tem agora. */
+    card: "d1",
     columnLoads: 0,
     session: { id: "u-manager", role: "MANAGER", org: "org-a" },
     /** Settings `visibility.*` / `unassigned.*` da org. */
@@ -129,7 +131,10 @@ vi.mock("@/services/kanban-filters", () => ({
   parseAdvancedDealFilters: (raw: unknown) =>
     raw && typeof raw === "object" && !Array.isArray(raw) ? raw : undefined,
 }));
-vi.mock("@/services/deals", () => {
+vi.mock("@/services/deals", async () => {
+  // Uma vez só: a mesma instância que a rota usa (há teste com `resetModules`).
+  const { wrapBoardLastValue } = await import("@/lib/cache/board-last-value");
+  const { canonicalBoardVariant } = await import("@/services/board-cache-variant");
   class BoardColumnPageError extends Error {
     constructor(
       readonly code: string,
@@ -141,10 +146,38 @@ vi.mock("@/services/deals", () => {
   return {
     BoardColumnPageError,
     isValidDealStatus: (v: string) => ["OPEN", "WON", "LOST"].includes(v),
-    getBoardJson: vi.fn(async () => {
-      h.boardLoads += 1;
-      return { json: JSON.stringify([{ id: "st1", deals: [{ id: "d1" }] }]), source: "miss" };
-    }),
+    // Cache e chave de verdade (`board-last-value.ts`); só o cálculo é falso.
+    getBoardJson: vi.fn(
+      async (
+        pipelineId: string,
+        visibilityWhere: never,
+        statusFilter: never,
+        advancedFilters: never,
+        limitOptions: never,
+        opts: { stageScope?: string; volatile?: boolean },
+      ) => {
+        return wrapBoardLastValue(
+          {
+            orgId: h.session.org,
+            pipelineId,
+            variant: canonicalBoardVariant({
+              pipelineId,
+              visibilityWhere,
+              statusFilter,
+              advancedFilters,
+              limitOptions,
+              stageScope: opts.stageScope ?? null,
+            }),
+            ttlSec: 45,
+            volatile: opts.volatile ?? false,
+          },
+          async () => {
+            h.boardLoads += 1;
+            return JSON.stringify([{ id: "st1", deals: [{ id: h.card }] }]);
+          },
+        );
+      },
+    ),
     getBoardColumnPages: vi.fn(async () => {
       h.columnLoads += 1;
       return [{ stageId: "st1", deals: [], totalCount: 0, nextCursor: null, hasMore: false }];
@@ -156,7 +189,9 @@ import { GET, POST } from "@/app/api/pipelines/[id]/board/route";
 import { POST as POST_COLUMNS } from "@/app/api/pipelines/[id]/board/columns/route";
 import { noteBoardCardWrite, resetBoardCardWritesForTests } from "@/lib/board-card-writes";
 import { BOARD_ETAG_SAFETY_BUCKET_MS, computeBoardEtag } from "@/lib/cache/board-etag";
+import { writeBrowserApiCorsHeaders } from "@/lib/browser-api-cors";
 import {
+  invalidateBoardActivity,
   invalidateBoardData,
   invalidateOrgBoards,
   scheduleBoardInvalidationForMessages,
@@ -222,6 +257,7 @@ beforeEach(() => {
   h.redis.calls.length = 0;
   h.db.length = 0;
   h.boardLoads = 0;
+  h.card = "d1";
   h.columnLoads = 0;
   h.session = { id: "u-manager", role: "MANAGER", org: "org-a" };
   h.settings = new Map();
@@ -433,6 +469,159 @@ describe("outra réplica", () => {
     const replicaB = await import("@/lib/cache/keys");
     await replicaB.invalidateBoardActivity("org-a", PIPE);
     vi.setSystemTime(T0 + 5_000);
-    expect((await getBoard({ query, etag })).status).toBe(200);
+    // O 1º pedido ainda devolve o quadro que o cliente já tem (304 com o ETag
+    // dele) e recalcula por trás; o seguinte traz o novo.
+    expect((await getBoard({ query, etag })).headers.get("etag")).toBe(etag);
+    await vi.waitFor(async () => {
+      expect((await getBoard({ query, etag })).status).toBe(200);
+    });
+  });
+});
+
+describe("último valor: ETag do corpo que saiu", () => {
+  const LAST = { query: "sort=lastInteraction&direction=desc" };
+  const cardOf = async (res: Response) =>
+    ((await res.json()) as Array<{ deals: Array<{ id: string }> }>)[0]!.deals[0]!.id;
+  /** O recálculo por trás termina fora da requisição. */
+  const settle = (loads: number) =>
+    vi.waitFor(async () => {
+      expect(h.boardLoads).toBe(loads);
+      await new Promise((r) => setTimeout(r, 5));
+    });
+
+  it("depois de mensagem: 200 com o último quadro e o ETag DELE; o pedido seguinte recebe o novo, não 304", async () => {
+    const first = etagOf(await getBoard(LAST));
+    h.card = "d2";
+    vi.setSystemTime(T0 + 1_000);
+    await invalidateBoardActivity("org-a", PIPE);
+
+    // Cliente sem corpo nenhum: recebe o último, com o ETag do último.
+    const stale = await getBoard(LAST);
+    expect(stale.status).toBe(200);
+    expect(await cardOf(stale)).toBe("d1");
+    expect(etagOf(stale)).toBe(first);
+    await settle(2);
+
+    const next = await getBoard({ ...LAST, etag: etagOf(stale) });
+    expect(next.status).toBe(200);
+    expect(await cardOf(next)).toBe("d2");
+    expect(etagOf(next)).not.toBe(first);
+    expect((await getBoard({ ...LAST, etag: etagOf(next) })).status).toBe(304);
+  });
+
+  it("quem já tem o último quadro recebe 304 com o ETag dele enquanto o novo é calculado, e o novo em seguida", async () => {
+    const first = etagOf(await getBoard(LAST));
+    h.card = "d2";
+    vi.setSystemTime(T0 + 1_000);
+    await invalidateBoardActivity("org-a", PIPE);
+    const same = await getBoard({ ...LAST, etag: first });
+    expect(same.status).toBe(304);
+    expect(same.headers.get("etag")).toBe(first);
+    await settle(2);
+    const next = await getBoard({ ...LAST, etag: first });
+    expect(next.status).toBe(200);
+    expect(await cardOf(next)).toBe("d2");
+  });
+
+  it("mudança de card: a leitura seguinte espera e já traz o card novo", async () => {
+    const first = etagOf(await getBoard());
+    h.card = "d2";
+    await invalidateBoardData("org-a", PIPE);
+    const next = await getBoard({ etag: first });
+    expect(next.status).toBe(200);
+    expect(await cardOf(next)).toBe("d2");
+  });
+
+  it("perfil, filtro, funil e org diferentes nunca recebem o último valor um do outro", async () => {
+    h.settings = new Map([["visibility.MEMBER", "own"]]);
+    await getBoard();
+    h.card = "só-do-operador";
+    h.session = { id: "u-op", role: "MEMBER", org: "org-a" };
+    expect(await cardOf(await getBoard())).toBe("só-do-operador");
+    h.card = "outro-operador";
+    h.session = { id: "u-op2", role: "MEMBER", org: "org-a" };
+    expect(await cardOf(await getBoard())).toBe("outro-operador");
+    h.card = "filtrado";
+    h.session = { id: "u-manager", role: "MANAGER", org: "org-a" };
+    expect(await cardOf(await postBoard({ filters: { tagIds: ["t1"] } }))).toBe("filtrado");
+    h.card = "org-b";
+    h.session = { id: "u-manager", role: "MANAGER", org: "org-b" };
+    expect(await cardOf(await getBoard())).toBe("org-b");
+  });
+});
+
+describe("X-Board-Stale: a tela sabe que há um quadro novo por vir", () => {
+  const flag = (res: Response) => res.headers.get("x-board-stale");
+  const methods = {
+    GET: (etag?: string) => getBoard({ query: "sort=lastInteraction&direction=desc", etag }),
+    POST: (etag?: string) => postBoard({ status: "OPEN", sort: "lastInteraction", direction: "desc" }, etag),
+  };
+  const message = async () => {
+    vi.setSystemTime(T0 + 1_000);
+    await invalidateBoardActivity("org-a", PIPE);
+  };
+
+  describe.each(Object.entries(methods))("%s", (_method, load) => {
+    it("200 fresco = 0 (calculado agora e vindo do cache) e 304 pelo ETag atual = 0", async () => {
+      const miss = await load();
+      expect([miss.status, flag(miss)]).toEqual([200, "0"]);
+      const hit = await load();
+      expect([hit.status, flag(hit)]).toEqual([200, "0"]);
+      const same = await load(etagOf(hit));
+      expect([same.status, flag(same)]).toEqual([304, "0"]);
+      expect(h.boardLoads).toBe(1);
+    });
+
+    it("200 vencido = 1; o seguinte = 200 com 0; e o 304 depois dele leva o 0 explícito", async () => {
+      await load();
+      await message();
+      const stale = await load();
+      expect([stale.status, flag(stale)]).toEqual([200, "1"]);
+      await vi.waitFor(async () => {
+        const next = await load(etagOf(stale));
+        expect([next.status, flag(next)]).toEqual([200, "0"]);
+        const same = await load(etagOf(next));
+        expect([same.status, flag(same)]).toEqual([304, "0"]);
+      });
+      expect(h.boardLoads).toBe(2);
+    });
+
+    it("304 pelo ETag do corpo vencido = 1; depois 200 com 0", async () => {
+      const first = etagOf(await load());
+      await message();
+      const same = await load(first);
+      expect([same.status, flag(same)]).toEqual([304, "1"]);
+      await vi.waitFor(async () => {
+        const next = await load(first);
+        expect([next.status, flag(next)]).toEqual([200, "0"]);
+      });
+    });
+  });
+
+  it("view=stages nunca é último valor: 0; colunas não levam o cabeçalho", async () => {
+    const etag = await computeBoardEtag({
+      orgId: "org-a",
+      pipelineId: PIPE,
+      kind: "stages",
+      variant: JSON.stringify({ sv: "*" }),
+      freshness: { activity: false, volatile: false },
+    });
+    expect(flag(await getBoard({ query: "view=stages", etag }))).toBe("0");
+    const columns = { status: "OPEN", columns: [{ stageId: "st1", cursor: "c1", limit: 30 }] };
+    expect(flag(await postColumns(columns))).toBeNull();
+  });
+
+  it("exposto entre origens, junto com os que já estavam", () => {
+    const res = new Response(null);
+    writeBrowserApiCorsHeaders({ headers: new Headers() }, res, "https://acme.exemplo.test");
+    expect(res.headers.get("access-control-expose-headers")!.split(", ")).toEqual([
+      "Content-Disposition",
+      "Content-Length",
+      "Content-Range",
+      "Accept-Ranges",
+      "X-Export-Total",
+      "ETag",
+      "X-Board-Stale",
+    ]);
   });
 });
