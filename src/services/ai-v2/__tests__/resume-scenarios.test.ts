@@ -19,11 +19,13 @@ const h = vi.hoisted(() => {
       gateway: {} as Record<string, unknown>,
       rows: [] as Array<Record<string, unknown>>,
       agentConfig: {} as Record<string, unknown>,
+      deal: { status: "OPEN", stageId: "st-1" },
     },
     finished: [] as Array<{ status: unknown; outcome: unknown }>,
     sendText: vi.fn(async (_a: Record<string, unknown>) => ({ sent: true })),
     task: vi.fn(async (_a: Record<string, unknown>) => ({ id: "task-1" })),
     generate: vi.fn(async (_a: Record<string, unknown>) => ({ text: "" })),
+    sendTemplate: vi.fn(async (_a: Record<string, unknown>) => ({ ok: true, messageId: "msg-tpl" })),
   };
 });
 
@@ -39,6 +41,7 @@ vi.mock("@/lib/prisma", () => {
     list.sort((x, y) => x.createdAt.getTime() - y.createdAt.getTime());
     return a.orderBy?.createdAt === "desc" ? list.reverse() : list;
   };
+  const open = (r: Row, w: Row) => r.conversationId === w.conversationId && r.kind === w.kind && r.status === w.status;
   const record = async () => ({ tags: h.world.tags.map((name) => ({ tag: { name } })), customFields: [] });
   return {
     prisma: {
@@ -59,12 +62,20 @@ vi.mock("@/lib/prisma", () => {
       activity: { findMany: async () => [] },
       aIV2ScheduledSend: {
         findMany: async () => [],
-        findFirst: async (a: { where: { idempotencyKey?: string } }) =>
-          (a.where.idempotencyKey ? h.world.rows.find((r) => r.idempotencyKey === a.where.idempotencyKey) ?? null : null),
-        updateMany: async () => ({ count: 0 }),
+        findFirst: async (a: { where: Row }) =>
+          h.world.rows.find((r) => (a.where.idempotencyKey ? r.idempotencyKey === a.where.idempotencyKey : open(r, a.where))) ?? null,
+        updateMany: async (a: { where: Row; data: Row }) => {
+          const hit = h.world.rows.filter((r) => open(r, a.where));
+          hit.forEach((r) => Object.assign(r, a.data));
+          return { count: hit.length };
+        },
         create: async (a: { data: Row }) => {
-          h.world.rows.push({ ...a.data, createdAt: new Date() });
-          return { id: a.data.id };
+          const d = a.data;
+          if (h.world.rows.some((r) => r.idempotencyKey === d.idempotencyKey || open(r, { conversationId: d.conversationId, kind: d.kind, status: "PENDING" }))) {
+            throw Object.assign(new Error("dup"), { code: "P2002" });
+          }
+          h.world.rows.push({ ...d, createdAt: new Date() });
+          return { id: d.id };
         },
       },
     },
@@ -73,25 +84,39 @@ vi.mock("@/lib/prisma", () => {
 vi.mock("@/lib/prisma-base", () => ({
   prismaBase: {
     organizationSetting: { findFirst: async () => null },
-    $queryRawUnsafe: async (sql: string) => {
+    $queryRawUnsafe: async (sql: string, ...params: unknown[]) => {
       const lastIn = (h.world.messages as Msg[]).filter((m) => m.direction === "in").at(-1)?.createdAt ?? null;
       const has = (part: string) => sql.includes(part);
       if (has("/* resume_agents */")) return [{ userId: "ai-1", organizationId: "org-1" }];
       if (has("/* resume_state */")) return [{ assigned_to_id: "ai-1", assigned_to_type: "AI", owner: "agente", vars: { gateway: h.world.gateway }, last_inbound_at: lastIn, queued: false, scheduled: false, open_question: false }];
       if (has("/* resume_anchor */")) return [];
+      if (has("/* resume_automation */")) {
+        const auto = (h.world.messages as Msg[]).filter((m) => m.direction === "out" && m.authorType === "bot" && !m.aiAgentUserId).at(-1);
+        return [{ last_at: auto?.createdAt ?? null, next_at: null }];
+      }
       if (has("/* resume_")) return [];
       if (has("to_regclass")) return [{ ok: true }];
       if (has(`SELECT "userId", "organizationId", md5(`)) return [{ userId: "ai-1", organizationId: "org-1", sequences: "a" }];
       if (has("jsonb_typeof")) return [{ conversation_id: "conv-1", organization_id: "org-1", contact_id: "ct-1", agent_user_id: "ai-1", agent_config_id: "agent-1", simple_config: h.world.agentConfig, last_inbound_at: lastIn, last_out_id: "out-1", last_out_at: (h.world.messages as Msg[]).at(-1)!.createdAt, deal_id: "deal-1", deal_stage_id: "st-1", stage_name: null, pipeline_name: null }];
-      if (has(`WHERE "status" = 'PENDING' AND "dueAt" <= $1`)) return h.world.rows.filter((r) => r.status === "PENDING");
+      if (has(`WHERE "status" = 'PENDING' AND "dueAt" <= $1`)) return h.world.rows.filter((r) => r.status === "PENDING" && (r.dueAt as Date) <= (params[0] as Date)).map((r) => ({ ...r }));
+      if (has(`m."direction" = 'in'`)) return (h.world.messages as Msg[]).filter((m) => m.direction === "in" && m.createdAt > (params[2] as Date));
       if (has(`FROM "ai_agent_configs"`)) return [{ active: true, simpleConfig: h.world.agentConfig, userId: "ai-1" }];
       if (has(`LEFT JOIN "channels" ch`)) return [{ status: "OPEN", assigned_to_id: "ai-1", assigned_to_type: "AI", last_inbound_at: lastIn, channel: "whatsapp", provider: "META_CLOUD_API", contact_name: "Pessoa", contact_phone: "0000000000" }];
-      if (has(`FROM "deals" WHERE "id"`)) return [{ status: "OPEN", stageId: "st-1" }];
+      if (has(`FROM "deals" WHERE "id"`)) return [{ ...h.world.deal }];
       if (has(`SELECT "id" FROM "messages"`)) return [{ id: "msg-new" }];
       return [];
     },
     $executeRawUnsafe: async (sql: string, ...p: unknown[]) => {
-      if (sql.includes(`WHERE "id" = $1 AND "status" = 'SENDING'`) && sql.includes(`"outcome" = $3`)) h.finished.push({ status: p[1], outcome: p[2] });
+      const row = h.world.rows.find((r) => r.id === p[0]);
+      if (sql.includes(`SET "status" = 'SENDING'`)) {
+        if (row?.status !== "PENDING") return 0;
+        row.status = "SENDING";
+      } else if (sql.includes(`"status" = 'PENDING', "dueAt" = $2`)) {
+        if (row) Object.assign(row, { status: "PENDING", dueAt: p[1] });
+      } else if (sql.includes(`WHERE "id" = $1 AND "status" = 'SENDING'`) && sql.includes(`"outcome" = $3`)) {
+        if (row) row.status = p[1];
+        h.finished.push({ status: p[1], outcome: p[2] });
+      }
       return 1;
     },
   },
@@ -107,7 +132,7 @@ vi.mock("@/services/ai/turn-manager", () => ({ enqueueTurnForUnansweredInbound: 
 vi.mock("@/services/ai/agent-key", () => ({ tryGetAgentApiKey: async () => "chave-de-teste" }));
 vi.mock("@/services/ai/provider", () => ({ generateWithTools: h.generate }));
 vi.mock("../agent-task", () => ({ createAgentTask: h.task }));
-vi.mock("../actions", () => ({ sendV2TextMessage: h.sendText, sendV2WhatsappTemplate: vi.fn(), v2HumanBehavior: () => ({ simulateTyping: false }) }));
+vi.mock("../actions", () => ({ sendV2TextMessage: h.sendText, sendV2WhatsappTemplate: h.sendTemplate, v2HumanBehavior: () => ({ simulateTyping: false }) }));
 vi.mock("../log", () => ({ logV2Turn: async () => undefined }));
 vi.mock("../state", () => ({ upsertV2ConversationState: async () => ({}) }));
 
@@ -115,6 +140,7 @@ import { blankPreset } from "@/lib/ai-v2/config";
 import { executeStep } from "@/services/automation-executor";
 import { planFollowUpsV2, processAgendaV2, resetAgendaPlanStateForTest, resetAgendaTableCheckForTest } from "../agenda-worker";
 
+const sentTemplate = h.sendTemplate;
 const NOW = new Date("2026-11-25T18:00:00.000Z");
 const HOUR = 3_600_000;
 const ago = (hours: number) => new Date(NOW.getTime() - hours * HOUR);
@@ -165,7 +191,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetAgendaTableCheckForTest();
   resetAgendaPlanStateForTest();
-  Object.assign(h.world, { messages: [], tags: [], notes: [], gateway: {}, rows: [], agentConfig: CONFIG });
+  Object.assign(h.world, { messages: [], tags: [], notes: [], gateway: {}, rows: [], agentConfig: CONFIG, deal: { status: "OPEN", stageId: "st-1" } });
   h.finished.length = 0;
   writer(() => "Posso te explicar como seguir daqui?");
 });
@@ -288,6 +314,128 @@ describe("B etapa externa acompanhada pelo estado", () => {
     await processAgendaV2(NOW);
     expect(factsBlock()).toContain(`Sinal atual do negócio: ${RELEASED}`);
     expect(factsBlock()).not.toContain(RETURNED);
+    expect(h.sendText).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ───────────────────── significado do sinal no modelo aprovado ─────────────────────
+
+describe("fora das 24 h: o significado do sinal chega à escolha do modelo", () => {
+  const TEMPLATES = [{ name: "modelo_um", variables: [] }, { name: "modelo_dois", variables: [] }];
+  const chooserInput = () => String((h.generate.mock.calls.find((c) => String((c[0] as Row).system).startsWith("Escolha o modelo"))![0] as { messages: Array<{ content: string }> }).messages[0]!.content);
+  const arrange = (row: Row) => {
+    h.world.agentConfig = { ...CONFIG, autoSend: { templates: TEMPLATES } };
+    h.world.messages = [person(30, "ok"), agent(29, "Combinado.")];
+    h.world.tags = ["etapa-devolvida"];
+    h.world.rows = [row];
+    h.generate.mockImplementation(async () => ({ text: "2" }));
+  };
+
+  it.each([
+    ["lembrete", followUpRow()],
+    ["evento com motivo e resposta longos", { ...followUpRow(), kind: "event", sequenceId: null, stepIndex: null, anchorMessageId: null, anchorAt: null, reason: "motivo detalhado ".repeat(29), resumeContext: "complemento ".repeat(80) }],
+  ])("%s", async (_n, row) => {
+    arrange(row);
+    await processAgendaV2(NOW);
+    expect(chooserInput()).toContain(RETURNED);
+    expect(sentTemplate).toHaveBeenCalledWith(expect.objectContaining({ templateName: "modelo_dois" }));
+    expect(h.sendText).not.toHaveBeenCalled();
+  });
+});
+
+// ───────────────────── um caso adversarial por cenário ─────────────────────
+
+const transferStep = (stepId: string, reason = "Resultado da etapa externa") => executeStep(
+  "transfer_to_ai_agent",
+  { agentUserId: "ai-1", ownership: "conversation_only", replyNow: true, resumeIfIdle: true, resumeReason: reason, __stepId: stepId },
+  {
+    automationId: `auto-${stepId}`, automationName: "Fluxo", contactId: "ct-1", dealId: "deal-1", event: "tag_added", data: {}, contact: null, deal: null,
+    conversation: { id: "conv-1", assignedToId: null }, contactTagIds: [], contactTagNames: [], dealTagIds: [], dealTagNames: [],
+    contactCustomFields: {}, dealCustomFields: {}, depth: 0,
+  } as unknown as Parameters<typeof executeStep>[2],
+);
+const arrangeScenario = (name: string) => SCENARIOS.find((s) => s.name === name)!.arrange();
+const eventRow = (over: Row = {}): Row => ({
+  ...followUpRow(), id: "row-evt", kind: "event", sequenceId: null, stepIndex: null, anchorMessageId: null, anchorAt: null, reason: "Resultado da etapa externa", ...over,
+});
+/** Algo muda no mundo enquanto o texto é escrito. */
+const duringWriting = (change: () => void) => h.generate.mockImplementation(async () => {
+  change();
+  return { text: JSON.stringify({ enviar: true, motivo: "x", mensagem: "Podemos seguir?" }) };
+});
+const notSent = (outcome: string) => {
+  expect(h.sendText).not.toHaveBeenCalled();
+  expect(sentTemplate).not.toHaveBeenCalled();
+  expect(h.task).not.toHaveBeenCalled();
+  expect(h.finished).toEqual([{ status: "CANCELLED", outcome }]);
+};
+
+describe("adversarial por cenário", () => {
+  it("parou depois da oferta: a pessoa responde no instante do disparo", async () => {
+    arrangeScenario("parou depois da oferta");
+    h.world.rows = [followUpRow()];
+    duringWriting(() => h.world.messages.push(person(0, "voltei, tenho uma pergunta")));
+    await processAgendaV2(NOW);
+    notSent("client_replied");
+  });
+
+  it("nunca respondeu: o negócio é ganho durante a escrita", async () => {
+    arrangeScenario("nunca respondeu");
+    h.world.rows = [followUpRow()];
+    duringWriting(() => { h.world.deal.status = "WON"; });
+    await processAgendaV2(NOW);
+    notSent("deal_closed");
+  });
+
+  it("formulário pendente: pedido de parar depois do retorno combinado", async () => {
+    arrangeScenario("formulário pendente");
+    h.world.rows = [{ ...followUpRow(), kind: "scheduled", sequenceId: null, stepIndex: null, anchorMessageId: null, anchorAt: null, reason: "combinado" }];
+    h.world.messages.push(person(0.8, "pare de mandar mensagem"));
+    await processAgendaV2(NOW);
+    expect(h.generate).not.toHaveBeenCalled();
+    notSent("opt_out");
+  });
+
+  // Decisão aprovada (B.vi): mudança de etapa derruba o lembrete; o evento segue.
+  it("parou antes da oferta: a etapa muda com lembrete e evento pendentes", async () => {
+    arrangeScenario("parou antes da oferta");
+    h.world.rows = [followUpRow(), eventRow({ dealStageIdAtCreate: "st-1" })];
+    h.world.deal.stageId = "st-9";
+    await processAgendaV2(NOW);
+    expect(h.finished.map((f) => f.outcome)).toEqual(["stage_changed", null]);
+    expect(h.sendText).toHaveBeenCalledTimes(1);
+  });
+
+  it("etapa externa: duas automações disparam o mesmo resultado, uma depois da outra", async () => {
+    arrangeScenario("etapa externa pendente");
+    await transferStep("step-1");
+    await transferStep("step-2");
+    await transferStep("step-2");
+    expect(h.world.rows.map((r) => r.status)).toEqual(["CANCELLED", "PENDING"]);
+    await processAgendaV2(new Date());
+    await processAgendaV2(new Date());
+    expect(h.sendText).toHaveBeenCalledTimes(1);
+  });
+
+  it("etapa externa: duas automações disparam ao mesmo tempo: um envio só", async () => {
+    arrangeScenario("etapa externa pendente");
+    await Promise.all([transferStep("step-1"), transferStep("step-2")]);
+    expect(h.world.rows.filter((r) => r.status === "PENDING")).toHaveLength(1);
+    await processAgendaV2(new Date());
+    expect(h.sendText).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("automação envia texto e em seguida passa a conversa ao agente", () => {
+  it.each([["pessoa fora da conversa", 3], ["pessoa ainda na conversa", 0.05]])("%s: o agente espera o espaço mínimo", async (_n, personAt) => {
+    h.world.messages = [person(personAt, "ok"), message(0, { direction: "out", content: "Recebemos o seu envio.", authorType: "bot" })];
+    await transferStep("step-1");
+    await processAgendaV2(new Date());
+    expect(h.sendText).not.toHaveBeenCalled();
+    expect(h.world.rows[0]).toMatchObject({ status: "PENDING", dueAt: new Date(NOW.getTime() + 10 * 60_000) });
+    const later = new Date(NOW.getTime() + 10 * 60_000);
+    vi.setSystemTime(later);
+    await processAgendaV2(later);
     expect(h.sendText).toHaveBeenCalledTimes(1);
   });
 });

@@ -238,6 +238,27 @@ describe.skipIf(!LOCAL)("retomada com contexto: correções no Postgres local", 
     expect(await anchored(never)).toBe(0);
   });
 
+  it("fila de distribuição pendente: o lembrete não sai e o evento, que não vira mensagem, vira tarefa", async () => {
+    await cleanup();
+    const s = await seed("fila-pendente", { resume: true });
+    const { prismaBase } = await import("@/lib/prisma-base");
+    await prismaBase.conversation.update({ where: { id: s.conversationId }, data: { assignedToId: null } });
+    await prismaBase.distributionPending.create({ data: { organizationId: s.org, conversationId: s.conversationId, contactId: s.contactId, triggerSource: "teste" } });
+    const followup = await s.row("followup", "lembrete", { sequenceId: "seq-1", stepIndex: 0, dealStageIdAtCreate: s.stageId, dueAt: ago(60_000) });
+    // Canal sem envio possível: o evento não vira mensagem por motivo próprio, não pela fila.
+    const event = await s.row("event", "evento", { dueAt: ago(60_000), reason: "motivo do evento" });
+    await prismaBase.conversation.update({ where: { id: s.conversationId }, data: { channel: "outro" } });
+    mocks.sendText.mockClear();
+    await run();
+    const all = await s.rows();
+    expect(all.find((r) => r.id === followup.id)).toMatchObject({ status: "CANCELLED", outcome: "with_team" });
+    expect(all.find((r) => r.id === event.id)).toMatchObject({ status: "CANCELLED", outcome: "channel" });
+    expect(all.filter((r) => r.kind === "followup" && r.status === "PENDING")).toHaveLength(0);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(await prismaBase.activity.count({ where: { organizationId: s.org } })).toBe(1);
+    await prismaBase.distributionPending.deleteMany({ where: { organizationId: s.org } });
+  });
+
   it("isolamento: a varredura de uma organização não lê nem altera linhas da outra", async () => {
     await cleanup();
     const a = await seed("org-a", { resume: true });

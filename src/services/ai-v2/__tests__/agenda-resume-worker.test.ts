@@ -755,3 +755,87 @@ describe("D7 âncora de automação com falha", () => {
     expect(await planFollowUpsV2(NOW)).toBe(1);
   });
 });
+
+describe("fila de distribuição com a chave ligada", () => {
+  const inQueue = { resumeState: [state({ assigned_to_id: null, assigned_to_type: null, queued: true })], conv: [conv({ assigned_to_id: null, assigned_to_type: null })] };
+
+  it("lembrete não é planejado nem sai", async () => {
+    const candidate = { conversation_id: "conv-1", organization_id: "org-1", contact_id: "ct-1", agent_user_id: "ai-1", agent_config_id: "agent-1", simple_config: CONFIG, last_inbound_at: ago(HOUR), last_out_id: "out-1", last_out_at: ago(HOUR / 2), deal_id: "deal-1", deal_stage_id: "st-1", stage_name: null, pipeline_name: null };
+    setDb({ ...inQueue, planAgents: [{ userId: "ai-1", organizationId: "org-1", sequences: "a" }], candidates: [candidate] });
+    expect(await planFollowUpsV2(NOW)).toBe(0);
+    await processAgendaV2(NOW);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(finished()).toMatchObject({ status: "CANCELLED", outcome: "with_team" });
+    expect(mocks.task).not.toHaveBeenCalled();
+  });
+
+  // Decisão aprovada (B.vi): a fila bloqueia só a régua; evento e retorno são do agente e saem.
+  it.each([["evento", "event"], ["retorno combinado", "scheduled"]])("%s sai mesmo na fila", async (_n, kind) => {
+    setDb({ ...inQueue, due: [row({ kind, sequenceId: null, stepIndex: null, anchorMessageId: null, reason: "motivo" })] });
+    await processAgendaV2(NOW);
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+  });
+
+  it("evento na fila que não vira mensagem gera tarefa", async () => {
+    setDb({ ...inQueue, due: [row({ kind: "event", sequenceId: null, stepIndex: null, anchorMessageId: null, reason: "motivo" })] });
+    writer("", false);
+    await processAgendaV2(NOW);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(mocks.task).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** Erro de leitura na reconferência: nada sai, a linha volta a PENDING para a próxima tentativa. */
+describe("reconferência com leitura que falha", () => {
+  const retried = () => mocks.exec.filter((e) => e.sql.includes(`"status" = 'PENDING', "dueAt" = $2, "lastError" = $3`)).map((e) => (e.params[1] as Date).getTime());
+  const boom = () => { throw new Error("banco indisponível"); };
+  const breaks: Array<[string, () => void]> = [
+    ["etiqueta de parar", () => mocks.stop.mockImplementation(async () => "unknown")],
+    ["turno em andamento", () => { mocks.db.turns = boom; }],
+    ["conversa", () => { mocks.db.conv = boom; }],
+  ];
+
+  it.each(breaks)("%s ilegível depois da redação: adia, sem enviar nem falhar", async (_n, brk) => {
+    writerThen(brk);
+    await processAgendaV2(NOW);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(finished()).toBeNull();
+    expect(retried()).toEqual([NOW.getTime() + 120_000]);
+  });
+
+  it.each(breaks)("%s ilegível no último instante (abortIf): o envio é abortado e a linha adiada", async (_n, brk) => {
+    let aborted: boolean | null = null;
+    // Como o envio real: `abortIf` verdadeiro devolve `superseded`.
+    mocks.sendText.mockImplementation(async (a: Row) => {
+      brk();
+      aborted = await (a.humanBehavior as { abortIf: () => Promise<boolean> }).abortIf();
+      return aborted ? { sent: false, reason: "superseded" } : { sent: true };
+    });
+    await processAgendaV2(NOW);
+    expect(aborted).toBe(true);
+    expect(finished()).toBeNull();
+    expect(retried()).toEqual([NOW.getTime() + 120_000]);
+  });
+
+  it("falha passageira só no abortIf: adia em vez de cancelar como resposta da pessoa", async () => {
+    mocks.sendText.mockImplementation(async (a: Row) => {
+      mocks.stop.mockImplementationOnce(async () => "unknown");
+      return (await (a.humanBehavior as { abortIf: () => Promise<boolean> }).abortIf()) ? { sent: false, reason: "superseded" } : { sent: true };
+    });
+    await processAgendaV2(NOW);
+    expect(finished()).toBeNull();
+    expect(retried()).toHaveLength(1);
+  });
+
+  it("fim da régua com leitura que falha: a ação não executa e a linha espera", async () => {
+    setDb({ due: [row({ stepIndex: 2 })] }, { ...CONFIG, followUpSequences: [{ ...SEQ, onEnd: { action: "close", message: "Até mais." } }] });
+    mocks.sendText.mockImplementation(async (a: Row) => {
+      mocks.stop.mockImplementation(async () => "unknown");
+      return (await (a.humanBehavior as { abortIf: () => Promise<boolean> }).abortIf()) ? { sent: false, reason: "superseded" } : { sent: true };
+    });
+    await processAgendaV2(NOW);
+    expect(mocks.close).not.toHaveBeenCalled();
+    expect(finished()).toBeNull();
+    expect(retried()).toHaveLength(1);
+  });
+});
