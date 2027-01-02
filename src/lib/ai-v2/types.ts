@@ -262,6 +262,8 @@ export interface V2ResumeConfig {
   notePrefixes: string[];
   /** Pessoa pediu tempo sem data: uma tentativa depois deste prazo. */
   afterSpaceMinutes?: number;
+  /** Minutos depois de mensagem automática que o envio por evento espera. Ausente: o de `autoSend.minGapMinutes`, no máximo 10. */
+  eventGapMinutes?: number;
 }
 
 /** Como o assunto da conversa é reconhecido e trocado (opção com nome). */
