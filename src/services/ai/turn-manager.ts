@@ -26,6 +26,7 @@ import { Prisma, type ConversationTurn } from "@prisma/client";
 
 import { getOrgSetting } from "@/lib/org-settings";
 import { prisma } from "@/lib/prisma";
+import { probeInboundMedia } from "@/lib/ai-agents/media-placeholder";
 import { prismaBase } from "@/lib/prisma-base";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
 import { queueOnlyV2Agent, resolveV2AgentForConversation } from "@/services/ai-v2/agent-resolver";
@@ -720,7 +721,13 @@ export async function buildAggregatedText(
     if (!row) continue;
     if (row.authorType === "bot" || row.authorType === "system") continue;
     if (row.messageType === "note") continue;
-    const text = (row.content ?? "").trim();
+    let text = (row.content ?? "").trim();
+    // Mídia sem texto gravado: marcador pelo tipo, no formato `[tipo]` que
+    // `media-placeholder` reconhece (o mesmo que um dos canais grava).
+    if (!text) {
+      const kind = probeInboundMedia({ content: null, messageType: row.messageType }).kind;
+      if (kind === "audio" || kind === "image" || kind === "document") text = `[${row.messageType}]`;
+    }
     if (text) parts.push(text);
   }
   return parts.join("\n");
@@ -873,9 +880,12 @@ function turnChannelOf(ch: { type?: string | null; provider?: string | null } | 
  * nada ficou sem resposta, quando um turno em execução já leva essas
  * mensagens ou quando o contato está fora da lista permitida para IA.
  * Devolve o id do turno; null quando não enfileirou.
+ * `windowMinutes` deixa de fora o que é mais antigo que isso em relação à
+ * mensagem mais nova (sem ele, só o teto de quantidade).
  */
 export async function enqueueTurnForUnansweredInbound(
   conversationId: string,
+  opts?: { windowMinutes?: number },
 ): Promise<string | null> {
   const conv = await prisma.conversation.findUnique({
     where: { id: conversationId },
@@ -912,9 +922,15 @@ export async function enqueueTurnForUnansweredInbound(
     },
     orderBy: { createdAt: "desc" },
     take: UNANSWERED_INBOUND_LIMIT,
-    select: { id: true },
+    select: { id: true, createdAt: true },
   });
-  const ids = inbound.map((m) => m.id).reverse();
+  const cutoff = opts?.windowMinutes
+    ? (inbound[0]?.createdAt.getTime() ?? 0) - opts.windowMinutes * 60_000
+    : null;
+  const ids = inbound
+    .filter((m) => cutoff === null || m.createdAt.getTime() >= cutoff)
+    .map((m) => m.id)
+    .reverse();
   if (ids.length === 0) {
     logTurn("unanswered_skip_none", { conversationId });
     return null;
