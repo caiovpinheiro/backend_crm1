@@ -3156,6 +3156,7 @@
     "src/lib/ai-v2/__tests__/config-preco-objetivo.test.ts",
     "src/services/ai-gateway/__tests__/botao-do-cartao.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-patch.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
@@ -3198,6 +3199,7 @@
     "src/lib/ai-v2/__tests__/config-preco-objetivo.test.ts",
     "src/services/ai-gateway/__tests__/botao-do-cartao.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/card-button-reply.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
@@ -3459,6 +3461,7 @@
    ],
    "testes": [
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-validators-limite-desconto.test.ts",
     "src/services/ai-v2/__tests__/engine-gateway-reinicio-real.test.ts",
@@ -3471,7 +3474,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-gateway/__tests__/negociador-turno.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-gateway/__tests__/negociador-turno.test.ts, src/services/ai-gateway/__tests__/silencio.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -3499,6 +3502,7 @@
    "testes": [
     "src/services/ai-gateway/__tests__/botao-do-cartao.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/engine-gateway-reinicio-real.test.ts",
@@ -3535,6 +3539,7 @@
    "testes": [
     "src/lib/ai-v2/__tests__/config-preco-objetivo.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/engine-gateway-reinicio-real.test.ts",
@@ -5359,6 +5364,7 @@
     "src/services/__tests__/product-message-buttons.test.ts",
     "src/services/__tests__/product-messages-buttons.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions-executors.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
@@ -9204,6 +9210,7 @@
     "src/lib/ai-v2/__tests__/config-preco-objetivo.test.ts",
     "src/services/ai-gateway/__tests__/botao-do-cartao.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/card-button-reply.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
@@ -9248,6 +9255,7 @@
     "src/lib/ai-v2/__tests__/config-preco-objetivo.test.ts",
     "src/services/ai-gateway/__tests__/botao-do-cartao.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/card-button-reply.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
@@ -9490,6 +9498,7 @@
    ],
    "testes": [
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/config-apply-doors.test.ts",
     "src/services/ai-v2/__tests__/config-validators-limite-desconto.test.ts",
     "src/services/ai-v2/__tests__/engine-gateway-reinicio-real.test.ts",
@@ -9502,7 +9511,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-gateway/__tests__/negociador-turno.test.ts, src/services/ai-v2/__tests__/config-apply-doors.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/services/ai-gateway/__tests__/negociador-turno.test.ts, src/services/ai-gateway/__tests__/silencio.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -9525,6 +9534,7 @@
    "testes": [
     "src/services/ai-gateway/__tests__/botao-do-cartao.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/engine-gateway-reinicio-real.test.ts",
@@ -9561,6 +9571,7 @@
    "testes": [
     "src/lib/ai-v2/__tests__/config-preco-objetivo.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-v2/__tests__/actions.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/engine-gateway-reinicio-real.test.ts",
@@ -19852,6 +19863,7 @@
     "src/services/ai-gateway/__tests__/negociador-contas.test.ts",
     "src/services/ai-gateway/__tests__/negociador-estado.test.ts",
     "src/services/ai-gateway/__tests__/negociador-turno.test.ts",
+    "src/services/ai-gateway/__tests__/silencio.test.ts",
     "src/services/ai-gateway/__tests__/universal.test.ts",
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/agenda-worker.test.ts",
