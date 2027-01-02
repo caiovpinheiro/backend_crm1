@@ -16,6 +16,8 @@ import { allowedFlowIdsFor, schedulingGuideOptions, writableFieldsForGuide } fro
 import { executeV2Actions, sendV2TextMessage, v2HumanBehavior, type V2ActionContext, type V2ActionResult } from "@/services/ai-v2/actions";
 import { agendaTimezone, formatWhen, isOptOut, normalizeForMatch, normalizeSchedule, templateCandidates, withinWhatsAppWindow } from "@/services/ai-v2/agenda";
 import { loadUndeliveredAnswers } from "@/services/ai-v2/agenda-event";
+import { clientWordsOnly, getMediaTexts, mediaTextLine, neutralizeMediaMarks, understoodKindOf } from "@/services/ai-v2/media-understanding";
+import { readTurnMedia } from "@/services/ai-v2/media-turn";
 import { loadResumeSignal, loadSignalNote, OPEN_QUESTION_TITLE_PREFIX } from "@/services/ai-v2/resume-context";
 import { maskSensitive } from "@/services/ai-v2/sensitive";
 import { CARD_BUTTON_ROW_SELECT, cardButtonDocuments, cardButtonDocumentsNote, loadCardButtonDocuments, loadCardButtonFailureNote, repliesAfterCardButton } from "@/services/ai-v2/card-button-reply";
@@ -79,6 +81,8 @@ export type GatewayArgs = {
   attempt?: number;
   /** Mensagens do cliente que este turno responde (a hora da mais nova ancora a marca de despedida e a conferência de envio). */
   messageIds?: string[];
+  /** A mídia da conversa é lida (configuração do agente): vale para mensagem absorvida e para o histórico. */
+  readMedia?: boolean;
 };
 type Used = { toolName: string; args: unknown; result: unknown; replay?: boolean };
 
@@ -757,12 +761,21 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   tools[DECISION_TOOL] = decisionTool({ resume });
 
   const cardReply = repliesAfterCardButton(a.config);
-  const rows = await prisma.message.findMany({ where: { conversationId: a.conversationId, isPrivate: false, messageType: { not: "note" } }, orderBy: { createdAt: "desc" }, take: 30, select: { direction: true, content: true, createdAt: true, ...(cardReply ? CARD_BUTTON_ROW_SELECT : {}) } });
+  const rows = await prisma.message.findMany({ where: { conversationId: a.conversationId, isPrivate: false, messageType: { not: "note" } }, orderBy: { createdAt: "desc" }, take: 30, select: { direction: true, content: true, createdAt: true, ...(cardReply ? CARD_BUTTON_ROW_SELECT : {}), ...(a.readMedia ? { id: true, messageType: true } : {}) } });
+  // Mídia já lida entra no histórico com o conteúdo, como no motor atual.
+  const mediaRows = a.readMedia ? rows.filter((m) => m.direction === "in" && understoodKindOf(m.messageType)) : [];
+  const mediaTexts = mediaRows.length ? await getMediaTexts(a.orgId, mediaRows.map((m) => m.id)) : new Map<string, string>();
+  const historyText = (m: (typeof rows)[number]) => {
+    if (!a.readMedia) return m.content;
+    const kind = understoodKindOf(m.messageType);
+    const understood = kind ? mediaTexts.get(m.id) : undefined;
+    return kind && understood ? mediaTextLine(kind, understood, m.content) : m.direction === "out" ? m.content : neutralizeMediaMarks(m.content ?? "");
+  };
   // Clique no botão do cartão: o documento já saiu depois dele. O clique vai só como mensagem atual e o envio, como fato (`systemFor`).
   let cardDocs: Array<{ id?: string; content?: string | null }> = cardReply ? cardButtonDocuments(rows, turnMessageIds) : [];
   let cardFailure = cardReply ? await loadCardButtonFailureNote(a.conversationId, turnMessageIds) : "";
   const skip = new Set(cardDocs.length ? [...cardDocs.map((d) => d.id), ...turnMessageIds] : []);
-  const messages: ModelMessage[] = rows.reverse().filter((m) => !skip.has(m.id)).map((m) => ({ role: m.direction === "out" ? "assistant" as const : "user" as const, content: m.content || "[mídia]" }));
+  const messages: ModelMessage[] = rows.reverse().filter((m) => !skip.has(m.id)).map((m) => ({ role: m.direction === "out" ? "assistant" as const : "user" as const, content: historyText(m) || "[mídia]" }));
   if (!cardDocs.length) while (messages.at(-1)?.role === "user") messages.pop();
   messages.push({ role: "user", content: a.userMessage });
   // Mensagem de entrada com anúncio, no mesmo trecho da conversa lido acima; falha na leitura = turno segue sem a linha.
@@ -794,7 +807,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     a.queued ? "A equipe já foi avisada desta conversa e pode demorar. Continue atendendo normalmente." : "",
     conv.state.postponed ? "Esta pessoa já adiou a decisão antes nesta conversa." : "",
     stopped ? "Esta pessoa pediu para não receber mensagens. Só responda ao que ela perguntar, sem oferta." : "",
-    isOptOut(a.userMessage, a.config.autoSend?.optOutTerms) ? "A última mensagem traz um termo que este negócio trata como pedido para parar de receber mensagens. Se for isso, chame stop_messages; se ela só recusou um item ou uma condição, siga o atendimento." : "",
+    isOptOut(clientWordsOnly(a.userMessage), a.config.autoSend?.optOutTerms) ? "A última mensagem traz um termo que este negócio trata como pedido para parar de receber mensagens. Se for isso, chame stop_messages; se ela só recusou um item ou uma condição, siga o atendimento." : "",
     currentDateLine(agendaTimezone(a.config)), notices, adNote, ...resumeLines,
     `Cadastro: ${JSON.stringify({ contato: a.context.citableContact ?? null, negocio: a.context.citableDeal ?? null, etapa: a.context.selectedDealRaw?.["stage"] ?? null })}`,
   ]].map((part) => part.filter(Boolean).join("\n\n")).join(SYSTEM_CACHE_BREAK);
@@ -1056,7 +1069,10 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   if (a.turnId && (await a.ownsTurn())) {
     const cp = await checkpointBeforeSend({ turnId: a.turnId, organizationId: a.orgId, claimedAt: a.claimedAt, userMessage: userMsg, state: { executedActions: effects > 0 || done.some((r) => r.ok), sent: false } });
     if (cp.kind !== "keep") {
-      userMsg = cp.mergedUserMessage;
+      // Mídia que chegou durante o turno também é lida; sem leitura, o texto de sempre.
+      const absorbed = a.readMedia ? await readTurnMedia({ organizationId: a.orgId, agentUserId: a.agent.userId, agentConfigId: a.agent.configId, config: a.config, userMessage: cp.absorbedText, messageIds: cp.absorbedMessageIds }) : null;
+      const absorbedText = absorbed?.understood ? absorbed.userMessage : cp.absorbedText;
+      userMsg = absorbed?.understood ? [userMsg, absorbed.userMessage].filter((s) => s.trim()).join("\n") : cp.mergedUserMessage;
       turnMessageIds.push(...cp.absorbedMessageIds);
       // O clique no botão do cartão pode ter chegado junto: o documento que ele enviou também é fato deste turno.
       const absorbedDocs = cardReply ? await loadCardButtonDocuments(a.conversationId, cp.absorbedMessageIds) : [];
@@ -1077,7 +1093,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
         // Ação já executada: nada se repete; a mensagem é reescrita cobrindo as mensagens novas, com consulta ao que a pessoa pediu de novo.
         const afterCard = cardOnly;
         cardOnly = false;
-        reply = await ask([...(reply ? [{ role: "assistant" as const, content: reply }] : []), { role: "user", content: `[sistema] A pessoa escreveu mais enquanto você respondia: "${cp.absorbedText}". O que já foi consultado e feito neste turno (não repita): ${usedForRewrite()}. Se ela pediu algo novo (outro item, valor, condição), consulte agora antes de responder. Responda a tudo em uma só mensagem, chamando ${DECISION_TOOL}.` }], { only: lookupsAndReply(), main: true }).catch(() => reply);
+        reply = await ask([...(reply ? [{ role: "assistant" as const, content: reply }] : []), { role: "user", content: `[sistema] A pessoa escreveu mais enquanto você respondia: "${absorbedText}". O que já foi consultado e feito neste turno (não repita): ${usedForRewrite()}. Se ela pediu algo novo (outro item, valor, condição), consulte agora antes de responder. Responda a tudo em uma só mensagem, chamando ${DECISION_TOOL}.` }], { only: lookupsAndReply(), main: true }).catch(() => reply);
         // Mensagem nova da pessoa pede resposta; e redação cortada não serve.
         if (!reply && (afterCard || truncated)) reply = await answerNow();
       }

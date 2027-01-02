@@ -7,7 +7,10 @@ export const GATEWAY_KEY = "ai.gateway";
 export type GatewayAgent = {
   /** Lista de telefones atendidos. Ausente, nula ou vazia = NINGUÉM (a menos que `allPhones` seja true). */
   phones?: string[]; allPhones?: boolean; model?: string; stopTag?: string;
-  /** Mídia (áudio, imagem): "legacy" deixa o motor atual responder; o padrão é o caminho seguro (nota + mensagem reserva). */
+  /**
+   * Mídia (áudio, imagem, documento): ausente = vale `media.*` do agente (lida com "transcribe"/"describe"; sem leitura, caminho
+   * seguro: nota + mensagem reserva). "safe" gravado = não ler. "legacy" = o motor atual responde o turno de mídia.
+   */
   mediaMode?: "safe" | "legacy";
   /** Texto do caminho seguro, no lugar da mensagem reserva do agente. Presente mas que não seja texto não vazio = o caminho seguro grava só a nota. Não liga nem desliga o gateway. */
   fallbackMessage?: unknown;

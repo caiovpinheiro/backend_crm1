@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/prisma-base", () => ({ prismaBase: {} }));
+const db = vi.hoisted(() => ({ query: vi.fn(async (): Promise<unknown[]> => []) }));
+vi.mock("@/lib/prisma-base", () => ({ prismaBase: { $queryRawUnsafe: db.query } }));
 vi.mock("@/lib/fetch-authorized-audio", () => ({
   fetchAuthorizedAudioBuffer: vi.fn(async () => ({ buffer: Buffer.from("ogg"), contentType: "audio/ogg" })),
 }));
@@ -10,6 +11,7 @@ vi.mock("@/services/ai/provider", () => ({
   generateWithTools: vi.fn(async () => ({ text: "Tela com erro: senha expirada" })),
 }));
 
+import { fetchAuthorizedAudioBuffer } from "@/lib/fetch-authorized-audio";
 import { transcribeWithGroq } from "@/lib/groq-transcribe";
 import { generateWithTools, transcribeWithOpenAI } from "@/services/ai/provider";
 import { clientWordsOnly, isBareFileName, readDocumentText, understandMedia } from "../media-understanding";
@@ -43,6 +45,15 @@ describe("understandMedia", () => {
     const r = await understandMedia({ ...base, message: { ...base.message, messageType: "image" }, kind: "image", apiKey: "sk-agente" });
     expect(r.text).toContain("senha expirada");
     expect((generateWithTools as ReturnType<typeof vi.fn>).mock.calls[0][0].apiKey).toBe("sk-agente");
+  });
+
+  it("texto já salvo: não baixa nem transcreve de novo", async () => {
+    db.query.mockResolvedValueOnce([{ messageId: "m1", text: "texto salvo" }]);
+    const r = await understandMedia({ ...base, kind: "audio", apiKey: "sk-agente" });
+    expect(r).toEqual({ text: "texto salvo", cached: true });
+    expect(fetchAuthorizedAudioBuffer).not.toHaveBeenCalled();
+    expect(transcribeWithOpenAI).not.toHaveBeenCalled();
+    expect(transcribeWithGroq).not.toHaveBeenCalled();
   });
 });
 
