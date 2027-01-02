@@ -122,6 +122,24 @@ export async function upsertV2ConversationState(args: {
 }
 
 /**
+ * Troca de agente de IA: descarta o assunto gravado pelo agente anterior.
+ * `upsertV2ConversationState` não limpa (`themeId ?? existente`), e o assunto
+ * antigo travava a escolha do agente novo. Condicional e idempotente: só mexe
+ * se o estado ainda pertence ao agente anterior (nova tentativa do turno
+ * limpa de novo; estado já do agente novo não é tocado).
+ */
+export async function clearThemeOnAgentChange(args: { conversationId: string; previousAgentId: string }): Promise<void> {
+  await (prisma as unknown as {
+    aISimpleConversationState: {
+      updateMany: (a: { where: Record<string, unknown>; data: Record<string, unknown> }) => Promise<unknown>;
+    };
+  }).aISimpleConversationState.updateMany({
+    where: { conversationId: args.conversationId, agentId: args.previousAgentId },
+    data: { themeId: null },
+  });
+}
+
+/**
  * Estado "encerrado" do ticket anterior do mesmo contato, ainda dentro da
  * janela pós-encerramento. Encerrar (RESOLVED) faz a próxima mensagem do
  * cliente abrir um ticket NOVO — sem herdar, a janela pós-encerramento

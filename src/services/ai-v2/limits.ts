@@ -44,6 +44,10 @@ export interface V2Counters {
   waitOffer?: { at: string; labels: string[]; minutes?: number; state: "busy" | "unknown" | "closed"; answered?: "wait" | "later"; planned?: { type: string; id?: string } };
   /** Agente de IA que passou esta conversa para o atual — não devolver para ele (ping-pong). */
   receivedFromAgentId?: string;
+  /** Horas ISO dos saltos IA → IA desta conversa (as 10 últimas): base do teto de saltos por janela. */
+  aiHopAt?: string[];
+  /** Mensagens novas do cliente no agente atual desde que ele recebeu a conversa (libera o retorno). */
+  clientTurnsSinceReceived?: number;
   /** Áudio: o cliente aceitou ou recusou receber resposta por voz. */
   voiceConsent?: "granted" | "denied";
   /** Áudio: a pergunta de permissão já foi feita nesta conversa. */
@@ -116,6 +120,8 @@ export function parseV2Counters(raw: unknown): V2Counters {
     ...(r.noDestinationNoticeSent === true ? { noDestinationNoticeSent: true } : {}),
     ...parseWaitOffer(r.waitOffer),
     ...(typeof r.receivedFromAgentId === "string" && r.receivedFromAgentId ? { receivedFromAgentId: r.receivedFromAgentId } : {}),
+    ...(Array.isArray(r.aiHopAt) ? { aiHopAt: r.aiHopAt.filter((x): x is string => typeof x === "string").slice(-MAX_AI_HOPS_KEPT) } : {}),
+    ...(Number(r.clientTurnsSinceReceived) > 0 ? { clientTurnsSinceReceived: Number(r.clientTurnsSinceReceived) } : {}),
     ...(r.voiceConsent === "granted" || r.voiceConsent === "denied" ? { voiceConsent: r.voiceConsent } : {}),
     ...(r.voiceAsked === true ? { voiceAsked: true } : {}),
     ...(r.voiceClientAudio === true ? { voiceClientAudio: true } : {}),
@@ -124,6 +130,18 @@ export function parseV2Counters(raw: unknown): V2Counters {
       ? { pendingOptions: r.pendingOptions.filter((o): o is string => typeof o === "string").slice(0, 10) }
       : {}),
   };
+}
+
+/** Quantas horas de salto IA → IA ficam no estado. */
+export const MAX_AI_HOPS_KEPT = 10;
+
+/** Saltos IA → IA dentro da janela (minutos) que termina em `now` (ms). Horas inválidas não contam. */
+export function hopsInWindow(counters: V2Counters, windowMinutes: number, now: number): number {
+  const since = now - windowMinutes * 60_000;
+  return (counters.aiHopAt ?? []).filter((iso) => {
+    const t = Date.parse(iso);
+    return Number.isFinite(t) && t >= since && t <= now;
+  }).length;
 }
 
 // Os limites só valem depois que o contador andou: com limite 0 (aceito
