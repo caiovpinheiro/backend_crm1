@@ -444,6 +444,53 @@ const followUpSequencesSchema = z.preprocess(
   })).optional(),
 );
 
+/** Sinal inválido é descartado (volta null): um item errado não derruba os outros. */
+function resumeSignal(raw: unknown): Record<string, string> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const id = str(r.id), meaning = str(r.meaning), tag = str(r.tag), field = str(r.field), equals = str(r.equals);
+  if (!id || !meaning || !tag === !field || (equals && !field)) return null;
+  if (r.followUp !== undefined && r.followUp !== "allow" && r.followUp !== "hold") return null;
+  return {
+    id,
+    meaning,
+    ...(tag ? { tag } : { field }),
+    ...(equals ? { equals } : {}),
+    followUp: r.followUp === "hold" ? "hold" : "allow",
+  };
+}
+
+/**
+ * Retomada com contexto. Bloco que não é objeto = ausente; parte inválida cai
+ * no padrão (desligada), sem derrubar o resto da configuração.
+ */
+const resumeSchema = z.preprocess(
+  (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : undefined),
+  z.object({
+    enabled: z.boolean().catch(false).default(false),
+    guidance: z.string().trim().min(1).max(1200).optional().catch(undefined),
+    signals: z.preprocess(
+      (v) => (Array.isArray(v) ? v.map(resumeSignal).filter(Boolean).slice(0, 20) : []),
+      z.array(z.object({
+        id: z.string(),
+        tag: z.string().optional(),
+        field: z.string().optional(),
+        equals: z.string().optional(),
+        meaning: z.string(),
+        followUp: z.enum(["allow", "hold"]),
+      })),
+    ),
+    notePrefixes: z.preprocess(
+      (v) => (Array.isArray(v)
+        ? v.filter((p) => typeof p === "string" && p.trim().length >= 3 && p.trim().length <= 60).map((p) => (p as string).trim()).slice(0, 5)
+        : []),
+      z.array(z.string()),
+    ),
+    afterSpaceMinutes: z.number().int().min(60).max(43200).optional().catch(undefined),
+  }).optional(),
+);
+
 // Réguas de similaridade são opções com nome; os números ficam no motor
 // (services/ai-v2/similarity-presets).
 const themeRecognitionSchema = z.object({
@@ -877,6 +924,7 @@ export const v2AgentConfigSchema = z.object({
   autoSend: autoSendSchema,
   scheduling: schedulingSchema,
   followUpSequences: followUpSequencesSchema,
+  resume: resumeSchema,
   tabulation: tabulationSchema,
   themeRecognition: themeRecognitionSchema,
   knowledgeSearch: z.object({ preset: z.enum(["all", "related", "close"]).optional() }).optional(),

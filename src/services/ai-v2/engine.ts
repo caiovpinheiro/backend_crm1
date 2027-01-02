@@ -2034,7 +2034,8 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // que não é só cortesia ("voltei", uma pergunta): a retomada cai agora. Na
   // hora do envio ela já seria cancelada pela mesma regra, mas ficava como
   // pendente na agenda até lá. Se a pessoa pedir de novo, o modelo agenda.
-  if (input.userMessage.trim() && !isCourtesyOnly(input.userMessage)) {
+  // Com `resume` ligado o retorno não cai sozinho: é reavaliado no vencimento.
+  if (!config.resume?.enabled && input.userMessage.trim() && !isCourtesyOnly(input.userMessage)) {
     const cancelled = await import("./agenda-store")
       .then(({ cancelOpenScheduledSends }) => cancelOpenScheduledSends(input.conversationId, "client_replied"))
       .catch(() => 0);

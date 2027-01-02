@@ -60,7 +60,60 @@ export const DEFAULT_OPT_OUT_TERMS = [
 export const SCHEDULE_FALLBACK_MESSAGE = "Oi! Combinamos de retomar a nossa conversa agora. Podemos continuar?";
 export const FOLLOWUP_STEP_FALLBACK_MESSAGE = "Oi! Passando para saber se posso te ajudar a continuar. É só me responder por aqui.";
 
-export type AgendaKind = "scheduled" | "followup";
+// Retomada com contexto (`resume`): nada abaixo vale sem a chave ligada.
+/** Turno em andamento: a linha espera isto. */
+export const RESUME_TURN_DEFER_MS = 2 * MINUTE;
+/** Pessoa que escreveu há até isto ainda está na conversa (retorno combinado não sai por cima). */
+export const RESUME_ACTIVE_CONVERSATION_MS = 30 * MINUTE;
+/** Espaço mínimo quando `autoSend.minGapMinutes` não está configurado. */
+export const RESUME_DEFAULT_GAP_MIN = 10;
+/** Teto do texto escrito pelo redator. */
+export const RESUME_TEXT_MAX = 400;
+/** Cancelamentos por suspensão: consomem o passo, mas não encerram a régua da âncora. */
+const SUSPENSION_OUTCOMES = new Set(["signal_hold", "question_open", "scheduled_pending", "with_team", "stage_changed"]);
+
+/**
+ * Endereço no meio do texto, sem lista de sufixos de país: com esquema; ou
+ * domínio seguido de caminho; ou com três partes; ou com duas partes em que a
+ * primeira tem 3 letras ou mais ("ab.cd", sem espaço depois do ponto, é frase).
+ * O sufixo só vale todo minúsculo ou todo maiúsculo ("fim.Depois" é frase).
+ */
+const LINK_SCHEME_RE = /https?:|www\./i;
+const DOMAIN_SUFFIX = "(?:\\p{Ll}{2,}|\\p{Lu}{2,})(?![\\p{L}\\p{N}])";
+const LABEL = "[\\p{L}\\p{N}-]+";
+const DOMAIN_RE = new RegExp(
+  [
+    `${LABEL}(?:\\.${LABEL})*\\.${DOMAIN_SUFFIX}/`,
+    `${LABEL}(?:\\.${LABEL})+\\.${DOMAIN_SUFFIX}`,
+    `(?=[\\p{N}-]*\\p{L})[\\p{L}\\p{N}-]{3,}\\.${DOMAIN_SUFFIX}`,
+  ].map((p) => `(?<![\\p{L}\\p{N}.-])${p}`).join("|"),
+  "u",
+);
+
+/** Por que o texto do redator não pode sair (null = pode). Número só se estiver nas fontes. */
+export function resumeTextProblem(text: string, sources: Array<string | null | undefined>): "empty" | "too_long" | "link" | "address" | "number" | null {
+  const t = text.trim();
+  if (!t) return "empty";
+  if (t.length > RESUME_TEXT_MAX) return "too_long";
+  if (t.includes("@")) return "address";
+  if (LINK_SCHEME_RE.test(t) || DOMAIN_RE.test(t)) return "link";
+  const numbers = (s: string) => s.match(/\d+(?:[.,:]\d+)*/g) ?? [];
+  const known = new Set(sources.flatMap((s) => numbers(s ?? "")));
+  return numbers(t).some((n) => !known.has(n)) ? "number" : null;
+}
+
+const NOISE_URL_RE = /^(?:\s*(?:https?:\/\/|www\.)\S+)+\s*$/i;
+
+/** Mensagem que não conta como resposta da pessoa: só link, figurinha ou resposta automática. */
+export function isNoiseInbound(m: { content: string | null; messageType?: string | null }, automatedReply: (t: string | null) => boolean): boolean {
+  const type = m.messageType ?? "text";
+  if (type === "sticker") return true;
+  if (type !== "text") return false;
+  return NOISE_URL_RE.test(m.content ?? "") || automatedReply(m.content);
+}
+
+/** `event`: aconteceu algo no negócio, retome agora (`agenda-event.ts`). */
+export type AgendaKind = "scheduled" | "followup" | "event";
 
 export type AgendaOutcome =
   | "client_replied"
@@ -84,7 +137,18 @@ export type AgendaOutcome =
   | "late"
   | "interrupted"
   | "send_failed"
-  | "model_cancelled";
+  | "model_cancelled"
+  // Retomada com contexto (`resume`). SKIPPED:
+  | "no_news"
+  | "repeat"
+  | "unproven_claim"
+  | "writer_failed"
+  | "template_already_sent"
+  // CANCELLED:
+  | "scheduled_pending"
+  | "question_open"
+  | "signal_hold"
+  | "with_team";
 
 export function agendaTimezone(config: Pick<V2AgentConfig, "businessHours">): string {
   return config.businessHours?.timezone || "America/Sao_Paulo";
@@ -271,11 +335,13 @@ export type AgendaRowLite = {
   /** text | template | action ("no fim"). */
   sentVia?: string | null;
   sentAt?: Date | null;
+  dueAt?: Date | null;
 };
 
 export type FollowUpPlan =
   | { action: "plan"; stepIndex: number; dueAt: Date; end: boolean }
-  | { action: "skip"; stepIndex: number; end: boolean }
+  /** `dueAt` (só com `resume`): o horário que o passo teria; o seguinte é contado dele. */
+  | { action: "skip"; stepIndex: number; end: boolean; dueAt?: Date }
   | { action: "none"; why: string };
 
 /**
@@ -294,9 +360,12 @@ export function planFollowUp(args: {
   now: Date;
   window: V2BusinessHoursSlot[] | undefined;
   timeZone: string;
+  /** Agente com `resume`: passos contados em qualquer âncora, espaçamento preservado e atraso contado da janela. */
+  resume?: { minGapMinutes: number; askedTimeAfterMin?: number };
 }): FollowUpPlan {
   const steps = sortedSteps(args.sequence);
   if (steps.length === 0) return { action: "none", why: "no_steps" };
+  if (args.resume) return planResumeFollowUp(args, steps, args.resume);
   const mine = args.rows.filter((r) => r.anchorMessageId === args.anchorMessageId && (r.sequenceId ?? args.sequence.id) === args.sequence.id);
   if (mine.some((r) => r.status === "PENDING" || r.status === "SENDING")) return { action: "none", why: "open" };
   if (mine.some((r) => r.status === "CANCELLED" || r.status === "FAILED")) return { action: "none", why: "stopped" };
@@ -333,6 +402,54 @@ export function planFollowUp(args: {
   };
 }
 
+function planResumeFollowUp(
+  args: Parameters<typeof planFollowUp>[0],
+  steps: V2FollowUpSequenceStep[],
+  resume: { minGapMinutes: number; askedTimeAfterMin?: number },
+): FollowUpPlan {
+  const now = args.now.getTime();
+  const anchorAt = args.anchorAt.getTime();
+  const mine = args.rows.filter((r) => (r.sequenceId ?? args.sequence.id) === args.sequence.id);
+  if (mine.some((r) => r.status === "PENDING" || r.status === "SENDING")) return { action: "none", why: "open" };
+  if (mine.some((r) => r.anchorMessageId === args.anchorMessageId && (r.status === "FAILED" || (r.status === "CANCELLED" && !SUSPENSION_OUTCOMES.has(r.outcome ?? ""))))) {
+    return { action: "none", why: "stopped" };
+  }
+  const at = (r: AgendaRowLite): number => {
+    const d = r.sentAt ?? r.dueAt;
+    return d ? new Date(d).getTime() : anchorAt;
+  };
+  const schedule = (due: number, stepIndex: number, end: boolean): FollowUpPlan => {
+    const slot = nextAllowedSlot(new Date(due), args.window, args.timeZone);
+    if (slot.getTime() + AGENDA_LATE_GRACE_MS < now) return { action: "skip", stepIndex, end, dueAt: slot };
+    return { action: "plan", stepIndex, dueAt: nextAllowedSlot(new Date(Math.max(slot.getTime(), now)), args.window, args.timeZone), end };
+  };
+  // Pediu tempo: uma tentativa só, no prazo configurado, sem "no fim".
+  if (resume.askedTimeAfterMin) {
+    return mine.length > 0 ? { action: "none", why: "asked_time" } : schedule(anchorAt + resume.askedTimeAfterMin * MINUTE, 0, false);
+  }
+  const done = new Set(mine.map((r) => r.stepIndex));
+  const sentSinceInbound = args.rows.filter((r) => r.status === "SENT" && r.sentVia !== "action").length;
+  const noTemplate = mine.some((r) => r.outcome === "no_template");
+  const next = steps.findIndex((_, i) => !done.has(i));
+  const capped = sentSinceInbound >= Math.min(steps.length, MAX_FOLLOWUPS_SINCE_INBOUND);
+  const evaluated = mine.filter((r) => (r.stepIndex ?? 0) < steps.length);
+  const lastEvaluated = evaluated.length ? Math.max(...evaluated.map(at)) : null;
+  if (next >= 0 && !capped && !noTemplate) {
+    const due = next > 0 && lastEvaluated !== null
+      ? Math.max(lastEvaluated + (steps[next].after - steps[next - 1].after) * MINUTE, anchorAt + resume.minGapMinutes * MINUTE)
+      : anchorAt + steps[next].after * MINUTE;
+    return schedule(due, next, false);
+  }
+  const onEnd = args.sequence.onEnd;
+  if (!onEnd || onEnd.action === "none") return { action: "none", why: "finished" };
+  if (done.has(steps.length)) return { action: "none", why: "finished" };
+  const counted = evaluated.filter((r) => (r.status === "SENT" && r.sentVia !== "action") || r.outcome === "no_news");
+  if (counted.length === 0 && !noTemplate) return { action: "none", why: "nothing_sent" };
+  const lastStepAt = anchorAt + steps[steps.length - 1].after * MINUTE;
+  const base = Math.max(...counted.map(at), noTemplate ? (lastEvaluated ?? anchorAt) : lastStepAt);
+  return schedule(base + (onEnd.after ?? ON_END_DEFAULT_AFTER_MIN) * MINUTE, steps.length, true);
+}
+
 /** Até quando um passo adiado pelo teto (somando automações) espera, contado da criação. */
 export const AUTOMATION_DEFER_MAX_DAYS = 10;
 
@@ -360,8 +477,10 @@ export type AgendaSnapshot = {
   humanOutboundAfterAgent: boolean;
   /** A conversa está com outro agente de IA. */
   assignedToOtherAi?: boolean;
-  /** Só o gateway grava a marca: o cliente se despediu e não escreveu depois. Passo de régua que envia mensagem não sai. Ausente = como sempre. */
+  /** Só o gateway grava a marca: o cliente se despediu e não escreveu depois. Passo de régua que envia mensagem e evento não saem. Ausente = como sempre. */
   departed?: boolean;
+  /** Despedida ou recusa dita DEPOIS que a linha foi criada (só com `resume`): o retorno combinado caiu. */
+  refusedAfterCreated?: boolean;
   deal: { status: string | null; stageId: string | null } | null;
   dealStageIdAtCreate: string | null;
   stopOnStageChange: boolean;
@@ -377,6 +496,17 @@ export type AgendaSnapshot = {
   lastSentAt?: Date | null;
   window: V2BusinessHoursSlot[] | undefined;
   timeZone: string;
+  /** Só com `resume` ligado. Ausente = comportamento de sempre. */
+  resume?: {
+    /** Bloqueio lido agora (retorno combinado, dúvida aberta, sinal, equipe). */
+    block: AgendaOutcome | null;
+    turnInProgress: boolean;
+    /** Última mensagem de automação e a próxima que ela já tem marcada. */
+    lastAutomationAt?: Date | null;
+    nextAutomationAt?: Date | null;
+    /** Espaço do evento depois da última automação. */
+    automationGapMinutes?: number;
+  };
 };
 
 export type AgendaDecision =
@@ -390,11 +520,18 @@ export function decideAgendaSend(s: AgendaSnapshot): AgendaDecision {
   if (!conv) return { action: "cancel", outcome: "conversation_missing" };
   if (!s.agentActive || !s.configured) return { action: "cancel", outcome: "agent_off" };
   if (s.optedOut) return { action: "cancel", outcome: "opt_out" };
-  if (s.kind === "followup" && s.departed === true) return { action: "cancel", outcome: "client_departed" };
-  const replied = s.kind === "followup"
+  if (s.kind !== "scheduled" && s.departed === true) return { action: "cancel", outcome: "client_departed" };
+  const resume = s.resume;
+  if (resume && s.kind === "scheduled" && s.refusedAfterCreated) return { action: "cancel", outcome: "client_departed" };
+  const lastInbound = conv.lastInboundAt ? new Date(conv.lastInboundAt).getTime() : null;
+  const inboundAge = lastInbound === null ? Number.POSITIVE_INFINITY : s.now.getTime() - lastInbound;
+  let replied = s.kind === "followup" || s.kind === "event"
     ? s.inboundSinceCreated.length > 0
     : s.inboundSinceCreated.some((t) => !isCourtesyOnly(t));
+  // Retorno combinado com `resume`: só cai se a conversa está ativa agora; senão o redator decide com os fatos novos.
+  if (resume && s.kind === "scheduled") replied = replied && inboundAge <= RESUME_ACTIVE_CONVERSATION_MS;
   if (replied) return { action: "cancel", outcome: "client_replied" };
+  if (resume?.block) return { action: "cancel", outcome: resume.block };
   // Ter responsável humano (ou ter sido transferida) não para a régua: o
   // passo só cai se alguém da equipe falou com o cliente depois do agente.
   // Antes, toda conversa passada à equipe perdia os passos seguintes.
@@ -414,11 +551,13 @@ export function decideAgendaSend(s: AgendaSnapshot): AgendaDecision {
   }
   if (conv.channelKind === "other") return { action: "cancel", outcome: "channel" };
   if (!s.phoneAllowed) return { action: "cancel", outcome: "not_allowed" };
-  if (s.sentLast24h >= s.maxPerDay) return { action: "cancel", outcome: "daily_cap" };
+  // Com `resume`, o teto do dia não derruba retorno combinado nem evento.
+  const capExempt = !!resume && s.kind !== "followup";
+  if (!capExempt && s.sentLast24h >= s.maxPerDay) return { action: "cancel", outcome: "daily_cap" };
   // Automações e campanhas também falaram com o cliente hoje: somadas, batem
   // o teto. O passo não morre — fica para o dia seguinte.
   // Retorno combinado com a pessoa tem prioridade sobre automações e janela.
-  if (s.kind !== "scheduled" && s.sentLast24h + (s.automationSentLast24h ?? 0) >= s.maxPerDay) {
+  if (!capExempt && s.kind !== "scheduled" && s.sentLast24h + (s.automationSentLast24h ?? 0) >= s.maxPerDay) {
     // Adiar tem prazo: passo criado há mais de AUTOMATION_DEFER_MAX_DAYS
     // desiste (automação que fala todo dia não segura o passo para sempre).
     if (s.now.getTime() - s.createdAt.getTime() > AUTOMATION_DEFER_MAX_DAYS * 24 * 60 * 60 * 1000) {
@@ -426,11 +565,28 @@ export function decideAgendaSend(s: AgendaSnapshot): AgendaDecision {
     }
     return { action: "reschedule", at: nextAllowedSlot(new Date(s.now.getTime() + 24 * 60 * 60 * 1000), s.window, s.timeZone) };
   }
+  if (resume?.turnInProgress) return { action: "reschedule", at: new Date(s.now.getTime() + RESUME_TURN_DEFER_MS) };
   // Passos acumulados (ex.: na abertura da janela): sai um, o seguinte espera o espaço mínimo.
   const notBefore = s.minGapMinutes && s.lastSentAt
     ? Math.max(s.now.getTime(), new Date(s.lastSentAt).getTime() + s.minGapMinutes * MINUTE)
     : s.now.getTime();
-  const slot = s.kind === "scheduled" ? s.now : nextAllowedSlot(new Date(notBefore), s.window, s.timeZone);
+  // Régua × automação: o espaço mínimo conta também da última automação (e da que já está marcada).
+  let earliest = notBefore;
+  if (resume && s.kind === "followup" && s.minGapMinutes) {
+    const gap = s.minGapMinutes * MINUTE;
+    for (const at of [resume.lastAutomationAt, resume.nextAutomationAt]) {
+      if (at && new Date(at).getTime() + gap > earliest) earliest = new Date(at).getTime() + gap;
+    }
+  }
+  // Evento × automação que acabou de falar: o mesmo espaço mínimo, também com a pessoa na conversa.
+  const afterAutomation = resume && s.kind === "event" && resume.lastAutomationAt
+    ? new Date(resume.lastAutomationAt).getTime() + (resume.automationGapMinutes ?? 0) * MINUTE
+    : 0;
+  earliest = Math.max(earliest, afterAutomation);
+  const live = s.kind === "event" && inboundAge <= 60 * MINUTE;
+  const slot = s.kind === "scheduled" ? s.now
+    : live ? new Date(Math.max(s.now.getTime(), afterAutomation))
+    : nextAllowedSlot(new Date(earliest), s.window, s.timeZone);
   if (slot.getTime() > s.now.getTime()) return { action: "reschedule", at: slot };
   if (conv.channelKind === "baileys" || withinWhatsAppWindow(conv.lastInboundAt, s.now)) {
     return { action: "send", via: "text", reopen };

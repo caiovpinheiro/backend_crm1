@@ -3393,6 +3393,16 @@ describe("processV2Turn — correções do motor", () => {
     expect(agendaStoreMocks.cancelOpenScheduledSends).not.toHaveBeenCalled();
   });
 
+  it("com `resume` ligado o retorno combinado não cai quando a pessoa escreve", async () => {
+    const config = baseConfig({ resume: { enabled: true } } as Partial<V2AgentConfig>);
+    mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: config, active: true });
+    mocks.callLLM.mockResolvedValue(llmOut({ reply: "Certo, seguimos." }));
+    agendaStoreMocks.cancelOpenScheduledSends.mockClear();
+    await run("voltei");
+    expect(mocks.callLLM).toHaveBeenCalled();
+    expect(agendaStoreMocks.cancelOpenScheduledSends).not.toHaveBeenCalled();
+  });
+
   it("mensagem automática de empresa não recebe resposta", async () => {
     mocks.prismaAIAgentFindUnique.mockResolvedValue({ id: "agent-1", simpleConfig: baseConfig(), active: true });
     await run("Olá! Agradecemos seu contato. Em breve retornaremos. Nosso horário de atendimento é de segunda a sexta, das 8h às 18h.");

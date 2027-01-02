@@ -235,6 +235,35 @@ export interface V2FollowUpSequence {
   };
 }
 
+/**
+ * Sinal do negócio que a retomada reconhece: etiqueta OU campo (contato ou
+ * negócio). Os textos são do negócio; o código só compara.
+ */
+export interface V2ResumeSignal {
+  id: string;
+  tag?: string;
+  /** Id, nome ou rótulo do campo. */
+  field?: string;
+  /** Só com `field`. Ausente = campo preenchido. */
+  equals?: string;
+  /** O que o sinal quer dizer, entregue ao modelo. */
+  meaning: string;
+  /** "hold": enquanto o sinal casar, nada de lembrete. */
+  followUp: "allow" | "hold";
+}
+
+/** Retomada com contexto. Sem a chave ou sem `enabled`: comportamento anterior. */
+export interface V2ResumeConfig {
+  enabled: boolean;
+  guidance?: string;
+  /** Em ordem: vale o primeiro que casa. */
+  signals: V2ResumeSignal[];
+  /** Só notas que começam por um destes textos são lidas. Vazio = nenhuma. */
+  notePrefixes: string[];
+  /** Pessoa pediu tempo sem data: uma tentativa depois deste prazo. */
+  afterSpaceMinutes?: number;
+}
+
 /** Como o assunto da conversa é reconhecido e trocado (opção com nome). */
 export interface V2ThemeRecognitionConfig {
   /** "strict" rígido, "balanced" equilibrado (padrão), "loose" flexível. */
@@ -1155,6 +1184,8 @@ export interface V2AgentConfig {
   scheduling?: V2SchedulingConfig;
   /** Réguas de follow-up por etapa do negócio. */
   followUpSequences?: V2FollowUpSequence[];
+  /** Retomada com o ponto de parada da conversa. Desligada por padrão. */
+  resume?: V2ResumeConfig;
   /** Tabulação ao encerrar/transferir. */
   tabulation?: V2TabulationConfig;
   themeRecognition?: V2ThemeRecognitionConfig;

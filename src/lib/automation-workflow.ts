@@ -1166,6 +1166,10 @@ export function defaultStepConfig(stepType: string): Record<string, unknown> {
         ownership: "",
         // true = o agente responde já as mensagens do cliente sem resposta.
         replyNow: false,
+        // true = sem mensagem sem resposta, o agente retoma a conversa pela
+        // agenda (exige a retomada ligada no agente).
+        resumeIfIdle: false,
+        resumeReason: "",
       };
     case "execute_distribution":
       // distributionType opcional; departmentIds = pool opcional de departamentos.

@@ -13,7 +13,8 @@ const mocks = vi.hoisted(() => ({
   dealFindFirst: vi.fn(async (_a: unknown): Promise<{ ownerId: string | null } | null> => ({ ownerId: "owner-1" })),
   userFindFirst: vi.fn(async (_a: unknown): Promise<{ id: string } | null> => ({ id: "user-dest" })),
   contactFindFirst: vi.fn(async (_a: unknown): Promise<{ id: string } | null> => ({ id: "ct-1" })),
-  activityFindFirst: vi.fn(async (_a: unknown): Promise<{ id: string } | null> => null),
+  activityFindFirst: vi.fn(async (_a: unknown): Promise<{ id: string; description?: string } | null> => null),
+  update: vi.fn(async (_id: string, _data: unknown) => undefined),
   lockKeys: [] as string[],
 }));
 
@@ -33,6 +34,8 @@ vi.mock("@/lib/prisma-base", () => ({
       fn({ $queryRawUnsafe: async (_sql: string, key: string) => { mocks.lockKeys.push(key); return [{}]; } }),
   },
 }));
+
+vi.mock("@/services/activities", async (orig) => ({ ...(await orig<object>()), updateActivity: mocks.update }));
 
 import { runWithContext } from "@/lib/request-context";
 import { AGENT_TASK_DEFAULT_TITLE, AGENT_TASK_TITLE_MAX, agentTaskTitle, createAgentTask } from "../agent-task";
@@ -78,6 +81,17 @@ describe("createAgentTask", () => {
     }));
     // A checagem roda sob a trava da chave org+contato+agente.
     expect(mocks.lockKeys).toEqual(["agent-task:org-1:ct-1:ai-1"]);
+  });
+
+  it("D4 tarefa reaproveitada recebe o motivo novo, uma vez", async () => {
+    mocks.activityFindFirst.mockResolvedValue({ id: "act-aberta", description: "motivo antigo" });
+    await inOrg(() => createAgentTask({ ...base, title: "Título fixo", content: "motivo novo", appendIfOpen: true }));
+    expect(mocks.update).toHaveBeenCalledWith("act-aberta", { description: "motivo antigo\n\nmotivo novo" });
+    mocks.update.mockClear();
+    mocks.activityFindFirst.mockResolvedValue({ id: "act-aberta", description: "motivo antigo\n\nmotivo novo" });
+    await inOrg(() => createAgentTask({ ...base, title: "Título fixo", content: "motivo novo", appendIfOpen: true }));
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.activityCreate).not.toHaveBeenCalled();
   });
 
   it("contato ou negócio fora da org da sessão: não cria (nada de vínculo cruzado)", async () => {

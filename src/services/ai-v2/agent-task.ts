@@ -21,7 +21,7 @@ import { prisma } from "@/lib/prisma";
 import { prismaBase } from "@/lib/prisma-base";
 import { getOrgIdOrNull } from "@/lib/request-context";
 import type { V2Destination } from "@/lib/ai-v2/types";
-import { createActivity, isValidActivityType } from "@/services/activities";
+import { createActivity, isValidActivityType, updateActivity } from "@/services/activities";
 import type { ActivityType } from "@prisma/client";
 
 export const AGENT_TASK_TITLE_MAX = 120;
@@ -47,6 +47,8 @@ export type AgentTaskInput = {
   defaultType?: ActivityType;
   content: string;
   title?: string;
+  /** Tarefa igual já aberta: acrescenta o conteúdo novo a ela, para o motivo chegar à equipe. */
+  appendIfOpen?: boolean;
 };
 
 type Assignee = { userId: string | null; departmentId?: string };
@@ -90,10 +92,10 @@ async function assertTargetsInOrg(input: AgentTaskInput): Promise<void> {
 }
 
 /** Tarefa aberta igual (mesmo agente, contato e título), se houver. */
-async function openTwin(contactId: string, agentUserId: string, title: string): Promise<{ id: string } | null> {
+async function openTwin(contactId: string, agentUserId: string, title: string): Promise<{ id: string; description?: string | null } | null> {
   return prisma.activity.findFirst({
     where: { contactId, createdById: agentUserId, title, completed: false },
-    select: { id: true },
+    select: { id: true, description: true },
     orderBy: { createdAt: "desc" },
   });
 }
@@ -133,7 +135,12 @@ export async function createAgentTask(input: AgentTaskInput): Promise<{ id: stri
   const orgId = getOrgIdOrNull() ?? "";
   return withAgentTaskLock(`agent-task:${orgId}:${input.contactId}:${input.agentUserId}`, async () => {
     const twin = await openTwin(input.contactId, input.agentUserId, title);
-    if (twin) return { id: twin.id, deduped: true as const };
+    if (twin) {
+      if (input.appendIfOpen && content && !twin.description?.includes(content)) {
+        await updateActivity(twin.id, { description: [twin.description, content].filter(Boolean).join("\n\n") });
+      }
+      return { id: twin.id, deduped: true as const };
+    }
     const assignee = await resolveAssignee(input);
     try {
       return await createActivity({ ...base, ...assignee });

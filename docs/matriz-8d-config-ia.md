@@ -8,7 +8,7 @@ Verificação **estática** (texto do código). Prova ausência de leitor e o pa
 
 | Escopo | Valores | Vivos | Mortos | Parciais | Só log |
 |---|---|---|---|---|---|
-| Configuração (`normalizeV2Config`) | 450 | 397 | 44 | 9 | 0 |
+| Configuração (`normalizeV2Config`) | 460 | 407 | 44 | 9 | 0 |
 | Contrato de saída do LLM | 17 | 14 | 2 | 0 | 1 |
 
 ## Dimensões não verificáveis por código (NV)
@@ -93,16 +93,16 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `model` | vivo | Sim | Sim | Sim | route.ts, route.ts +17 (decisao/log/prompt) |
 | config | `responseBehavior` | parcial | Sim | Parcial | Parcial | agents.ts, llm.ts (decisao/prompt) |
 | config | `tone` | vivo | Sim | Sim | Sim | turn.ts, agenda-worker.ts +6 (decisao/log/prompt) |
-| config | `objective` | vivo | Sim | Sim | Sim | price.ts (decisao) |
+| config | `objective` | vivo | Sim | Sim | Sim | price.ts, agenda-worker.ts (decisao) |
 | config | `globalRules` | vivo | Sim | Sim | Sim | turn.ts, agents.ts +7 (decisao/log/prompt) |
 | config | `variables[].key` | vivo | Sim | Sim | Sim | route.ts, message-render.ts +7 (decisao/log/prompt) |
 | config | `variables[].value` | vivo | Sim | Sim | Sim | route.ts, message-render.ts +9 (decisao/log/prompt) |
-| config | `contextFields.contact[].key` | vivo | Sim | Sim | Sim | field-mask.ts, message-render.ts +7 (decisao/log/prompt) |
-| config | `contextFields.contact[].label` | vivo | Sim | Sim | Sim | field-mask.ts, message-render.ts +8 (decisao/log/prompt) |
+| config | `contextFields.contact[].key` | vivo | Sim | Sim | Sim | field-mask.ts, message-render.ts +8 (decisao/log/prompt) |
+| config | `contextFields.contact[].label` | vivo | Sim | Sim | Sim | field-mask.ts, message-render.ts +9 (decisao/log/prompt) |
 | config | `contextFields.contact[].permissions` | vivo | Sim | Sim | Sim | action-policy.ts, actions.ts +5 (decisao/log/prompt) |
 | config | `contextFields.contact[].mask` | vivo | Sim | Sim | Sim | field-mask.ts, context.ts +1 (decisao/prompt) |
-| config | `contextFields.deal[].key` | vivo | Sim | Sim | Sim | field-mask.ts, message-render.ts +8 (decisao/log/prompt) |
-| config | `contextFields.deal[].label` | vivo | Sim | Sim | Sim | route.ts, field-mask.ts +9 (decisao/log/prompt) |
+| config | `contextFields.deal[].key` | vivo | Sim | Sim | Sim | field-mask.ts, message-render.ts +9 (decisao/log/prompt) |
+| config | `contextFields.deal[].label` | vivo | Sim | Sim | Sim | route.ts, field-mask.ts +10 (decisao/log/prompt) |
 | config | `contextFields.deal[].permissions` | vivo | Sim | Sim | Sim | action-policy.ts, actions.ts +5 (decisao/log/prompt) |
 | config | `contextFields.deal[].mask` | vivo | Sim | Sim | Sim | field-mask.ts, context.ts +1 (decisao/prompt) |
 | config | `dealSelection` | vivo | Sim | Sim | Sim | context.ts, diagnose.ts +3 (decisao/log/prompt) |
@@ -172,7 +172,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `rules[].id` | vivo | Sim | Sim | Sim | route.ts, route.ts +41 (decisao/log/prompt) |
 | config | `rules[].name` | vivo | Sim | Sim | Sim | route.ts, route.ts +28 (decisao/log/prompt) |
 | config | `rules[].order` | vivo | Sim | Sim | Sim | diagnose.ts, rules.ts (decisao/log) |
-| config | `rules[].enabled` | vivo | Sim | Sim | Sim | route.ts, route.ts +15 (decisao/prompt) |
+| config | `rules[].enabled` | vivo | Sim | Sim | Sim | route.ts, route.ts +16 (decisao/prompt) |
 | config | `rules[].conditions[].type` | vivo | Sim | Sim | Sim | automation-change-diff.ts, automation-workflow.ts +6 (decisao) |
 | config | `rules[].conditions[].values` | vivo | Sim | Sim | Sim | automation-change-diff.ts, engine.ts +2 (decisao) |
 | config | `rules[].conditions[].field` | vivo | Sim | Sim | Sim | automation-workflow.ts, rules.ts +1 (decisao) |
@@ -187,7 +187,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `rules[].actions[].variable.value` | morto | Sim | Não | Não | nenhum |
 | config | `rules[].actions[].modelId` | vivo | Sim | Sim | Sim | actions.ts, engine.ts +3 (decisao/prompt) |
 | config | `rules[].actions[].releaseTo` | vivo | Sim | Sim | Sim | no-reply-release.ts (decisao) |
-| config | `handoff.defaultDestination` | vivo | Sim | Sim | Sim | turn.ts, actions.ts +8 (decisao/log) |
+| config | `handoff.defaultDestination` | vivo | Sim | Sim | Sim | turn.ts, actions.ts +9 (decisao/log) |
 | config | `handoff.message` | vivo | Sim | Sim | Sim | closure.ts, diagnose.ts +5 (decisao/log) |
 | config | `handoff.humanRequestKeywords` | vivo | Sim | Sim | Sim | config.ts#funcoes-auxiliares (decisao) |
 | config | `handoff.humanRequestWithSubject` | vivo | Sim | Sim | Sim | engine.ts, test-turn.ts (decisao) |
@@ -221,7 +221,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `handoff.waitEstimate.laterAction` | vivo | Sim | Sim | Sim | engine.ts, wait-estimate.ts (decisao) |
 | config | `handoff.waitEstimate.laterTabulationId` | vivo | Sim | Sim | Sim | engine.ts, wait-estimate.ts (decisao) |
 | config | `handoff.slaAlert.minutes` | vivo | Sim | Sim | Sim | engine.ts, handoff-outcome.ts +4 (decisao) |
-| config | `handoff.slaAlert.notify` | vivo | Sim | Sim | Sim | handoff-sla-worker.ts (decisao) |
+| config | `handoff.slaAlert.notify` | vivo | Sim | Sim | Sim | handoff-sla-worker.ts, automation-executor.ts (decisao) |
 | config | `handoff.departmentDistribution` | vivo | Sim | Sim | Sim | handoff-options.ts, handoff-readiness.ts +2 (decisao) |
 | config | `handoff.transferScope` | vivo | Sim | Sim | Sim | handoff-options.ts (decisao) |
 | config | `closure.summary.enabled` | vivo | Sim | Sim | Sim | summary.ts (decisao) |
@@ -449,7 +449,7 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `autoSend.templates[].variables` | vivo | Sim | Sim | Sim | agenda.ts, llm.ts (decisao/prompt) |
 | config | `autoSend.templates[].purpose` | vivo | Sim | Parcial | Sim | agenda.ts (decisao) |
 | config | `autoSend.autoPickTemplates` | vivo | Sim | Sim | Sim | agenda.ts (decisao) |
-| config | `autoSend.noTemplate` | vivo | Sim | Parcial | Sim | agenda-worker.ts (decisao) |
+| config | `autoSend.noTemplate` | vivo | Sim | Sim | Sim | turn.ts, agenda-worker.ts (decisao) |
 | config | `autoSend.optOutTerms` | vivo | Sim | Sim | Sim | turn.ts, agenda-worker.ts +2 (decisao) |
 | config | `autoSend.optOutDays` | vivo | Sim | Parcial | Sim | agenda-worker.ts (decisao) |
 | config | `scheduling.enabled` | vivo | Sim | Sim | Sim | action-policy.ts, agenda-worker.ts +1 (decisao) |
@@ -475,6 +475,16 @@ Colunas: 1 existência, 2 implementação, 5 influência. Dimensões 3, 4, 6, 7 
 | config | `followUpSequences[].onEnd.tag` | vivo | Sim | Sim | Sim | agenda-worker.ts (decisao) |
 | config | `followUpSequences[].onEnd.destination` | vivo | Sim | Parcial | Sim | agenda-worker.ts, handoff-options.ts (decisao) |
 | config | `followUpSequences[].onEnd.message` | vivo | Sim | Sim | Sim | agenda-worker.ts (decisao) |
+| config | `resume.enabled` | vivo | Sim | Sim | Sim | turn.ts, agenda-worker.ts +2 (decisao) |
+| config | `resume.guidance` | vivo | Sim | Sim | Sim | agenda-worker.ts, engine.ts (decisao) |
+| config | `resume.signals[].id` | vivo | Sim | Sim | Sim | agenda-worker.ts, resume-context.ts (decisao) |
+| config | `resume.signals[].tag` | vivo | Sim | Sim | Sim | resume-context.ts (decisao) |
+| config | `resume.signals[].field` | vivo | Sim | Sim | Sim | resume-context.ts (decisao) |
+| config | `resume.signals[].equals` | vivo | Sim | Sim | Sim | resume-context.ts (decisao) |
+| config | `resume.signals[].meaning` | vivo | Sim | Sim | Sim | turn.ts, agenda-worker.ts +1 (decisao) |
+| config | `resume.signals[].followUp` | vivo | Sim | Sim | Sim | agenda-worker.ts, resume-context.ts (decisao) |
+| config | `resume.notePrefixes` | vivo | Sim | Sim | Sim | turn.ts, resume-context.ts +1 (decisao) |
+| config | `resume.afterSpaceMinutes` | vivo | Sim | Sim | Sim | agenda-worker.ts (decisao) |
 | config | `tabulation.enabled` | vivo | Sim | Sim | Sim | tabulation.ts (decisao) |
 | config | `tabulation.when` | vivo | Sim | Sim | Sim | tabulation.ts (decisao) |
 | config | `tabulation.required` | morto | Sim | Não | Não | nenhum |

@@ -8,25 +8,25 @@ Gerado por `npx tsx scripts/raw-sql-inventory.ts --write`; o CI falha se este ar
 
 | Recorte | Chamadas | Arquivos |
 |---|---|---|
-| `src/` inteiro | 548 | 99 |
-| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 260 | 27 |
+| `src/` inteiro | 563 | 99 |
+| Motor de IA (`src/services/ai-v2`, `src/services/ai`) | 275 | 27 |
 
 | Classe | `src/` | Motor |
 |---|---|---|
-| org_no_texto | 297 | 117 |
-| sem_org_no_texto | 129 | 80 |
+| org_no_texto | 308 | 128 |
+| sem_org_no_texto | 133 | 84 |
 | catalogo_ou_ddl | 122 | 63 |
 
 | Via | Chamadas |
 |---|---|
-| cru | 539 |
+| cru | 554 |
 | involucro | 9 |
 
 | Método | Chamadas |
 |---|---|
 | $queryRaw | 174 |
-| $executeRawUnsafe | 167 |
-| $queryRawUnsafe | 155 |
+| $executeRawUnsafe | 169 |
+| $queryRawUnsafe | 168 |
 | $executeRaw | 43 |
 | queryRawForOrg | 9 |
 
@@ -36,10 +36,10 @@ Uma consulta pode ter mais de uma fonte, então a soma passa do total. `outro` =
 
 | Fonte (heurística) | `src/` | Motor |
 |---|---|---|
-| parametro | 69 | 50 |
-| outro | 66 | 37 |
+| parametro | 70 | 51 |
+| outro | 69 | 40 |
 | constante | 27 | 17 |
-| derivado_de_consulta | 18 | 14 |
+| derivado_de_consulta | 20 | 16 |
 | contexto | 14 | 11 |
 | gerado | 9 | 9 |
 | nenhum | 3 | 0 |
@@ -77,11 +77,26 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/app/api/webhooks/stripe/__tests__/stripe-db-kit.ts` | `waitEffectInFlight` | cru | `pg_stat_activity` | DDL/DML de teste em Postgres descartável com tabelas e06_* próprias; nunca roda em produção. |
 | `src/app/api/webhooks/stripe/route.ts` | `lockOrg` | cru | — | só pg_advisory_xact_lock por org; não lê nem grava tabela. |
 | `src/lib/board-invalidation.ts` | `primeMessageBoardScopes` | involucro | `deals`, `stages` | só ids de negócio e pipeline, filtro `organizationId` da org do lote e contatos dessa org (mesma consulta de `findMessageBoardScope`, agrupada por contato). |
+| `src/services/ai-v2/agenda-worker.ts` | `anchoredOnAutomation` | cru | `messages` | worker de sistema; mensagem por id, pela conversa E organizationId da própria linha; devolve só se é de automação, sem dado pessoal |
+| `src/services/ai-v2/agenda-worker.ts` | `automationTimes` | cru | `automation_contexts`, `messages` | worker de sistema; mensagens pela conversa da própria linha e automações por contactId E organizationId; devolve só horários, sem dado pessoal |
 | `src/services/ai-v2/agenda-worker.ts` | `cancelRepliedFollowUps` | cru | `ai_v2_scheduled_sends`, `conversations` | worker de sistema cross-tenant; só muda o estado de linhas PENDING da própria agenda, casando conversa e org, sem dado pessoal |
+| `src/services/ai-v2/agenda-worker.ts` | `cancelStaleStageRows` | cru | `ai_agent_configs`, `ai_v2_scheduled_sends`, `dealStageIdAtCreate`, `deals`, `pipelines`, `stages` | worker de sistema cross-tenant; restrito aos agentes com resume e às orgs deles |
+| `src/services/ai-v2/agenda-worker.ts` | `cancelStaleStageRows` | cru | `ai_v2_scheduled_sends` | worker de sistema; cancela por id linha PENDING já lida acima com agente, negócio e org casados, sem dado pessoal |
+| `src/services/ai-v2/agenda-worker.ts` | `createQuestionEvents` | cru | `activities`, `activity_comments`, `ai_agent_configs`, `ai_simple_conversation_states`, `ai_v2_scheduled_sends`, `conversations`, `users` | worker de sistema cross-tenant; restrito aos agentes com resume e às orgs deles; lê motivo/pergunta/resposta (pode ter dado pessoal) para a tarefa ou o evento da mesma org |
+| `src/services/ai-v2/agenda-worker.ts` | `dispatchAgendaRow` | cru | `messages` | worker de sistema; conversationId da própria linha, já conferida com organizationId em loadSnapshotData; devolve só contagem, sem dado pessoal |
+| `src/services/ai-v2/agenda-worker.ts` | `failStaleEvents` | cru | `ai_v2_scheduled_sends` | worker de sistema cross-tenant; muda só linhas da própria agenda paradas em SENDING e devolve cada uma com a sua organização, usada na tarefa; lê motivo/resposta (pode ter dado pessoal) para a tarefa da mesma org |
 | `src/services/ai-v2/agenda-worker.ts` | `holdAgendaRow` | cru | `ai_v2_scheduled_sends` | worker de sistema sem contexto de org; atualiza por id a própria linha já lida em listDue (mesmo padrão de reschedule), sem dado pessoal |
 | `src/services/ai-v2/agenda-worker.ts` | `listPlanAgents` | cru | `ai_agent_configs` | worker de sistema cross-tenant (como a consulta de candidatos logo abaixo); lê só id do usuário, org e o hash da régua dos agentes, sem dado pessoal |
 | `src/services/ai-v2/agenda-worker.ts` | `listRecentlyChangedConversations` | cru | `ai_v2_scheduled_sends`, `conversations`, `deals`, `messages` | worker de sistema cross-tenant; restrito às orgs dos agentes com régua e devolve só ids de conversa, sem dado pessoal |
+| `src/services/ai-v2/agenda-worker.ts` | `listResumeAgents` | cru | `ai_agent_configs` | worker de sistema cross-tenant; lê só id do usuário e org dos agentes, sem dado pessoal |
+| `src/services/ai-v2/agenda-worker.ts` | `loadFacts` | cru | `ai_v2_scheduled_sends` | worker de sistema; grava por id, na própria linha em SENDING, só o código do ponto de parada, sem dado pessoal |
+| `src/services/ai-v2/agenda-worker.ts` | `moveTeamRows` | cru | `ai_agent_configs`, `ai_v2_scheduled_sends`, `conversations`, `users` | worker de sistema cross-tenant; restrito aos agentes com resume e às orgs deles; lê motivo/pergunta/resposta (pode ter dado pessoal) para a tarefa ou o evento da mesma org |
+| `src/services/ai-v2/agenda-worker.ts` | `onlyNoiseInbound` | cru | `messages` | worker de sistema; conversationId vem da candidata já filtrada por org em listPlanCandidates; lê texto da pessoa só para classificar ruído em memória, sem gravar nem registrar |
+| `src/services/ai-v2/agenda-worker.ts` | `readResumeState` | cru | `activities`, `ai_simple_conversation_states`, `ai_v2_scheduled_sends`, `conversations`, `distribution_pending`, `users` | worker de sistema sem contexto de org; conversa por id E organizationId da linha; lê collectedVariables (pode ter dado pessoal) só para as marcas do gateway, sem gravar nem registrar |
 | `src/services/ai-v2/agenda-worker.ts` | `rescheduleClearingStopReadMark` | cru | `ai_v2_scheduled_sends` | worker de sistema sem contexto de org; atualiza por id a própria linha já lida em listDue (mesmo padrão de reschedule), sem dado pessoal |
+| `src/services/ai-v2/agenda-worker.ts` | `sequenceCoversDeal` | cru | `deals`, `pipelines`, `stages` | worker de sistema; negócio por id E organizationId da linha; devolve só etapa e funil, sem dado pessoal |
+| `src/services/ai-v2/agenda-worker.ts` | `taskForUnsentEvent` | cru | `ai_agent_configs` | worker de sistema; agente por id E organizationId da linha; lê só a configuração, sem dado pessoal |
+| `src/services/ai-v2/agenda-worker.ts` | `turnInProgress` | cru | `conversation_turns` | worker de sistema; filtra conversationId E organizationId da linha e devolve só contagem, sem dado pessoal |
 | `src/services/ai-v2/agent-task.ts` | `withAgentTaskLock` | cru | — | só pg_advisory_xact_lock(hashtext($1)); não lê nem grava tabela de nenhuma organização. |
 | `src/services/ai-v2/agents.ts` | `loadV2AgentPublishSnapshot` | cru | `ai_agent_configs` | filtra a linha do agente por id e "organizationId" (parâmetros $1 e $2). |
 | `src/services/ai-v2/agents.ts` | `publishV2AgentVersion` | cru | `ai_agent_configs` | trava a linha do agente filtrando por id e "organizationId" (parâmetros $1 e $2). |
@@ -161,7 +176,7 @@ Toda anotação `raw-sql-revisado:` e todo uso do invólucro aparecem aqui: são
 | `src/services/activity-outbox-metrics.ts` | 1 | 1 | 0 | 0 |  |
 | `src/services/activity-outbox.ts` | 7 | 4 | 3 | 0 |  |
 | `src/services/ai-v2/actions-report.ts` | 3 | 3 | 0 | 0 | sim |
-| `src/services/ai-v2/agenda-worker.ts` | 26 | 12 | 13 | 1 | sim |
+| `src/services/ai-v2/agenda-worker.ts` | 41 | 23 | 17 | 1 | sim |
 | `src/services/ai-v2/agent-task.ts` | 1 | 0 | 0 | 1 | sim |
 | `src/services/ai-v2/agents.ts` | 4 | 3 | 1 | 0 | sim |
 | `src/services/ai-v2/audit.ts` | 5 | 2 | 3 | 0 | sim |
@@ -233,16 +248,20 @@ Motor primeiro (G1 e G2), depois o resto. A linha atual está em `raw-sql-except
 
 | Arquivo | Função | Tipo | Tabelas | Dado pessoal | Fonte do id |
 |---|---|---|---|---|---|
+| `src/services/ai-v2/agenda-worker.ts` | `cancelStaleStageRows` | UPDATE | `ai_v2_scheduled_sends` | sim | outro |
 | `src/services/ai-v2/agenda-worker.ts` | `claimAgendaRow` | UPDATE | `ai_v2_scheduled_sends` | sim | parametro |
+| `src/services/ai-v2/agenda-worker.ts` | `dispatchAgendaRow` | SELECT | `messages` | sim | derivado_de_consulta, outro |
 | `src/services/ai-v2/agenda-worker.ts` | `failStaleSending` | UPDATE | `ai_v2_scheduled_sends` | sim | outro |
 | `src/services/ai-v2/agenda-worker.ts` | `finish` | UPDATE | `ai_v2_scheduled_sends` | sim | outro, parametro |
 | `src/services/ai-v2/agenda-worker.ts` | `followUpRowsSince` | SELECT | `ai_v2_scheduled_sends` | sim | outro, parametro |
 | `src/services/ai-v2/agenda-worker.ts` | `holdAgendaRow` | UPDATE | `ai_v2_scheduled_sends` | sim | outro, parametro |
 | `src/services/ai-v2/agenda-worker.ts` | `lastAgentMessageId` | SELECT | `messages` | sim | outro, parametro |
+| `src/services/ai-v2/agenda-worker.ts` | `loadFacts` | UPDATE | `ai_v2_scheduled_sends` | sim | derivado_de_consulta, outro |
 | `src/services/ai-v2/agenda-worker.ts` | `loadSnapshotData` | SELECT | `messages` | sim | derivado_de_consulta |
 | `src/services/ai-v2/agenda-worker.ts` | `loadSnapshotData` | SELECT | `messages` | sim | derivado_de_consulta, outro |
 | `src/services/ai-v2/agenda-worker.ts` | `loadSnapshotData` | SELECT | `ai_v2_scheduled_sends` | sim | derivado_de_consulta, outro |
 | `src/services/ai-v2/agenda-worker.ts` | `loadSnapshotData` | SELECT | `ai_simple_conversation_states` | sim | derivado_de_consulta |
+| `src/services/ai-v2/agenda-worker.ts` | `onlyNoiseInbound` | SELECT | `messages` | sim | parametro |
 | `src/services/ai-v2/agenda-worker.ts` | `reschedule` | UPDATE | `ai_v2_scheduled_sends` | sim | parametro |
 | `src/services/ai-v2/agenda-worker.ts` | `rescheduleClearingStopReadMark` | UPDATE | `ai_v2_scheduled_sends` | sim | parametro |
 | `src/services/ai-v2/agenda-worker.ts` | `writeAgendaMessage` | SELECT | `messages` | sim | parametro |

@@ -137,6 +137,8 @@ Pilotado pelo cliente: prompt/tom/abertura de cada agente, `routingScope` (é po
 
 Medição por conversa: `node dist/workers/audit-attendance.js --org <slug>`.
 
+Retomada contextual do agente (`resume`): fica atrás de `resume.enabled` (padrão desligado; sem a chave nada muda) e rótulos e significados do negócio (sinais, prefixos de nota, orientação) vêm só da configuração.
+
 ## Motor sem viés de produto
 
 Nunca escrever no código do motor de IA (`src/services/ai-v2`, `src/lib/ai-v2`, `src/services/ai`) vocabulário, regra comercial ou caso de um cliente ou nicho (curso, matrícula, mensalidade, plano X, nome de cliente…) — nem em prompt, regex, lista de palavras ou `if`. Tudo vira parâmetro de configuração com padrão neutro: termos do negócio ficam em `vocabulary` do agente (`src/lib/ai-v2/vocabulary.ts`); sem config, o mecanismo é neutro e seguro para qualquer negócio. Correção que um cliente precisa entra como capacidade genérica, nunca como texto do ramo. Teste-guarda: `src/services/ai-v2/__tests__/no-niche-vocabulary.test.ts` (a lista de termos vive só nele; comentário que cita um caso não conta).
