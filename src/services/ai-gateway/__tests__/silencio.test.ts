@@ -363,13 +363,15 @@ describe("silêncio escolhido depois do cartão, com leitura incompleta", () => 
   });
 
   it.each([
-    ["sem a leitura inteira", { estrategia: "informar" }, ""],
-    ["texto fora da ferramenta", { leitura: { ...READ, saida: "nenhuma" }, estrategia: "informar" }, "Atendemos nesse dia."],
-    ["pediu para parar", { leitura: { ...READ, saida: "pediu_parar" }, estrategia: "encerrar" }, ""],
-  ])("outro problema (%s): continua pedindo a resposta", async (_n, final, loose) => {
+    ["sem a leitura inteira", { estrategia: "informar" }, "", "outro problema de contrato"],
+    ["texto fora da ferramenta", { leitura: { ...READ, saida: "nenhuma" }, estrategia: "informar" }, "Atendemos nesse dia.", "texto fora da chamada final"],
+    ["pediu para parar", { leitura: { ...READ, saida: "pediu_parar" }, estrategia: "encerrar" }, "", "pessoa pediu para parar"],
+    ["mensagem ausente", { mensagem: undefined, leitura: { ...READ, saida: "nenhuma" }, estrategia: "informar" }, "", "mensagem ausente"],
+  ])("outro problema (%s): continua pedindo a resposta, e o registro diz por quê", async (_n, final, loose, why) => {
     h.main = cardThen(final, loose);
     await turn();
     expect(h.calls.filter((c) => c === "principal")).toHaveLength(2);
     expect(h.outbound).toEqual([AFTER]);
+    expect(h.logs.at(-1)?.llmOutput.gateway.respostaPedidaDepoisDoCartao).toBe(why);
   });
 });
