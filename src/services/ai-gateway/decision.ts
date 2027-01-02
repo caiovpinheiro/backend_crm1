@@ -68,10 +68,14 @@ export const decisionSchema = z.object({
   condicoes_ditas: z.array(z.object({ produto: z.string().describe("o id do produto, como a consulta devolveu"), opcao: z.string().optional().describe("o nome da opção, como a consulta devolveu") })).optional().describe(CONDICOES_DITAS),
 });
 
+/** Só com a retomada com contexto ligada: a reclamação de insistência também pede recuo. */
+const RESUME_STRATEGY_HINT = "dar_espaco ou encerrar também quando a pessoa reclama de insistência ou de excesso de mensagens.";
+const resumeDecisionSchema = decisionSchema.extend({ estrategia: z.string().optional().describe(`${list(ESTRATEGIA)}. ${RESUME_STRATEGY_HINT}`) });
+
 /** Ferramenta final: sem `execute`, o laço do modelo termina aqui e o motor lê os argumentos. */
-export const decisionTool = () => tool({
+export const decisionTool = (o: { resume?: boolean } = {}) => tool({
   description: "Entrega a resposta final: a sua leitura da pessoa, a estratégia escolhida e a mensagem. Chame uma única vez, por último, depois das consultas e ações. Só a mensagem chega à pessoa.",
-  inputSchema: decisionSchema,
+  inputSchema: o.resume ? resumeDecisionSchema : decisionSchema,
 });
 
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
