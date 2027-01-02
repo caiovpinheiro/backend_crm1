@@ -28,6 +28,7 @@ import {
   loadSignalNote,
   matchSignal,
   renderStopPoint,
+  stopMark,
   type ResumeFacts,
   type ResumeMessage,
 } from "../resume-context";
@@ -265,6 +266,18 @@ describe("buildStopPoint", () => {
   });
 });
 
+describe("stopMark", () => {
+  it("sem sinal é o código; dois sinais dão marcas diferentes", () => {
+    const plain = point(base());
+    expect(stopMark(plain)).toBe(plain.code);
+    const done = point(base(), { signalData: { tags: ["Etapa ok"], fields: {} } });
+    const free = point(base(), { signalData: { tags: ["Liberado"], fields: {} } });
+    expect(done.code).toBe(free.code);
+    expect(stopMark(done)).toBe("external_signal:done");
+    expect(stopMark(free)).toBe("external_signal:free");
+  });
+});
+
 describe("matchSignal", () => {
   it("vale o primeiro da lista; campo com e sem equals", () => {
     const data = { tags: ["liberado", "ETAPA OK"], fields: { andamento: "aberto" } };
@@ -320,6 +333,13 @@ describe("leitura", () => {
     expect(db.aIV2ScheduledSend.findFirst.mock.calls[0][0].where.id).toEqual({ not: "row-1" });
     const passed = loadV2Context.mock.calls[0][0].config.contextFields.contact.map((c: { key: string }) => c.key);
     expect(passed).not.toContain("phone");
+  });
+
+  it("cada tentativa traz régua, etapa e marca do ponto de parada", async () => {
+    const attempt = { sentAt: before(50), sentMessageId: "sent-1", sequenceId: "seq-1", dealStageIdAtCreate: "st-1", reason: "external_signal:started" };
+    db.aIV2ScheduledSend.findMany.mockResolvedValue([attempt]);
+    expect((await loadResumeFacts(args)).attempts).toEqual([attempt]);
+    expect(db.aIV2ScheduledSend.findMany.mock.calls[0][0].select).toMatchObject({ sequenceId: true, dealStageIdAtCreate: true, reason: true });
   });
 
   it("sem prefixo liberado, nenhuma nota é lida", async () => {

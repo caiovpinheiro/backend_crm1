@@ -5667,6 +5667,7 @@
     "src/services/ai-v2/__tests__/actions-report.test.ts",
     "src/services/ai-v2/__tests__/agenda-parar-leitura.test.ts",
     "src/services/ai-v2/__tests__/agenda-resume-sql.integration.test.ts",
+    "src/services/ai-v2/__tests__/agenda-resume-worker.test.ts",
     "src/services/ai-v2/__tests__/agent-task.integration.test.ts",
     "src/services/ai-v2/__tests__/config-policy.test.ts",
     "src/services/ai-v2/__tests__/engine-gateway-reinicio-real.test.ts",
@@ -17811,6 +17812,7 @@
    ],
    "testes": [
     "src/lib/ai-v2/__tests__/config-followup-prazo.test.ts",
+    "src/services/ai-v2/__tests__/agenda-resume-worker.test.ts",
     "src/services/ai-v2/__tests__/agenda.test.ts"
    ],
    "1_existencia": {
@@ -17819,7 +17821,7 @@
    },
    "2_implementacao": {
     "status": "Sim",
-    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/__tests__/config-followup-prazo.test.ts, src/services/ai-v2/__tests__/agenda.test.ts). Correção do efeito não provada estaticamente."
+    "evidencia": "Há leitor e teste que cita o campo (src/lib/ai-v2/__tests__/config-followup-prazo.test.ts, src/services/ai-v2/__tests__/agenda-resume-worker.test.ts). Correção do efeito não provada estaticamente."
    },
    "5_influencia": {
     "status": "Sim",
@@ -18078,6 +18080,7 @@
     "src/services/ai-gateway/__tests__/retomada-turno.test.ts",
     "src/services/ai-v2/__tests__/agenda-resume-off.test.ts",
     "src/services/ai-v2/__tests__/agenda-resume-sql.integration.test.ts",
+    "src/services/ai-v2/__tests__/agenda-resume-worker.test.ts",
     "src/services/ai-v2/__tests__/resume-context.test.ts"
    ],
    "1_existencia": {
@@ -18167,6 +18170,7 @@
     "src/services/ai-gateway/__tests__/retomada-turno.test.ts",
     "src/services/ai-v2/__tests__/agenda-resume-off.test.ts",
     "src/services/ai-v2/__tests__/agenda-resume-sql.integration.test.ts",
+    "src/services/ai-v2/__tests__/agenda-resume-worker.test.ts",
     "src/services/ai-v2/__tests__/resume-context.test.ts"
    ],
    "1_existencia": {

@@ -1317,7 +1317,7 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
   const loadFacts = async (): Promise<void> => {
     if (!target || !config || facts) return;
     try {
-      const { loadResumeFacts, buildStopPoint } = await import("./resume-context");
+      const { loadResumeFacts, buildStopPoint, stopMark } = await import("./resume-context");
       facts = await loadResumeFacts({
         organizationId: row.organizationId, conversationId: row.conversationId, contactId: row.contactId,
         agentUserId: row.agentUserId, dealId: row.dealId, config, excludeRowId: row.id,
@@ -1328,8 +1328,8 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
         repliedToAgent: point.repliedToAgent, windowOpen: point.windowOpen,
       });
       if (row.kind === "followup") {
-        // raw-sql-revisado: worker de sistema; grava por id, na própria linha em SENDING, só o código do ponto de parada, sem dado pessoal
-        await db.$executeRawUnsafe(`UPDATE "ai_v2_scheduled_sends" SET "reason" = $2 WHERE "id" = $1 AND "status" = 'SENDING'`, row.id, point.code);
+        // raw-sql-revisado: worker de sistema; grava por id, na própria linha em SENDING, só o código do ponto de parada (e o id do sinal configurado), sem dado pessoal
+        await db.$executeRawUnsafe(`UPDATE "ai_v2_scheduled_sends" SET "reason" = $2 WHERE "id" = $1 AND "status" = 'SENDING'`, row.id, stopMark(point));
       }
     } catch (err) {
       log.warn({ id: row.id, err: err instanceof Error ? err.message : String(err) }, "[ai-v2 agenda] fatos da retomada indisponíveis");
@@ -1478,6 +1478,14 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     let text: string;
     // Com `resume`, quem escreve é o redator (também no passo sem texto configurado): a régua nunca cai no texto genérico.
     if (target && (row.kind !== "followup" || step?.mode === "generated" || !step?.message?.trim())) {
+      // Régua sem fato novo desde o último passo enviado: não se pede outro texto ao modelo.
+      if (row.kind === "followup" && facts && point) {
+        const { nothingNewSince, stopMark } = await import("./resume-context");
+        if (nothingNewSince(facts, stopMark(point), { sequenceId: row.sequenceId, stageId: data.deal?.stageId ?? null })) {
+          record.writer = "not_called";
+          return notSent("SKIPPED", "no_news");
+        }
+      }
       const written: ResumeWrite = facts && point
         ? await writeResume({ config, agentConfigId: row.agentId, facts, point, purpose })
         : { ok: false, outcome: "writer_failed", motivo: "sem fatos da conversa" };
