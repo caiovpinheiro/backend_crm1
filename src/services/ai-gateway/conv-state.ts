@@ -15,12 +15,13 @@
  *   exit                 marca de despedida (`farewell`) ou de espaço dado pelo agente (`space`, só com a opção ligada): bloqueia retomada automática nova até o cliente escrever de novo
  *   read                 última leitura útil para a continuidade (critério, objeção, momento)
  *   requests             pedidos de condição registrados (os últimos)
+ *   openQuestions        ids das tarefas de dúvida decisiva ainda abertas (as 3 últimas; só com `resume` ligado)
  */
 
 export const GATEWAY_STATE_KEY = "gateway";
 
 export type ExitMark = { kind: "farewell" | "space"; /** Quando a marca foi gravada. */ at: string; /** Hora da última mensagem do cliente que o turno conhecia. A marca vale enquanto não houver mensagem mais nova. */ inboundAt: string };
-export type GatewayRead = { momento?: string; criterio?: string; objecao?: string; /** valor máximo que a pessoa disse poder pagar */ limite?: number; at?: string };
+export type GatewayRead = { momento?: string; criterio?: string; objecao?: string; /** valor máximo que a pessoa disse poder pagar */ limite?: number; /** sinal de compra lido (`leitura.sinal_compra`) */ sinal?: string; at?: string };
 /** Condição que o cliente já ouviu ou recebeu. Vale pelo VALOR gravado, não pelo nome da opção (mesmo formato do adendo da espec). */
 export type Commitment = { option: string | null; finalPrice: number; listPrice: number; discountPercent: number; at: string };
 /** `textHash`: impressão (hash, nunca o texto) da mensagem que o turno ia enviar; é o vínculo para provar, depois, que ESTA mensagem saiu. */
@@ -37,7 +38,10 @@ export type GatewayConvState = {
   exit?: ExitMark | null;
   read?: GatewayRead;
   requests?: string[];
+  openQuestions?: string[];
 };
+
+export const OPEN_QUESTIONS_MAX = 3;
 
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
 const strs = (x: unknown, max = 200): string[] => (Array.isArray(x) ? x.filter((v): v is string => typeof v === "string" && v.trim().length > 0).slice(0, max) : []);
@@ -72,8 +76,9 @@ export function readGatewayState(collectedVariables: unknown): GatewayConvState 
     ...(raw.inconsistencyNoted === true ? { inconsistencyNoted: true } : {}),
     ...(raw.postponed === true ? { postponed: true } : {}),
     ...(e && isExitKind(e.kind) && iso(e.at) && iso(e.inboundAt) ? { exit: { kind: e.kind, at: e.at, inboundAt: e.inboundAt } } : {}),
-    ...(read ? { read: { ...(typeof read.momento === "string" ? { momento: read.momento } : {}), ...(typeof read.criterio === "string" ? { criterio: read.criterio } : {}), ...(typeof read.objecao === "string" ? { objecao: read.objecao } : {}), ...(num(read.limite) && read.limite > 0 ? { limite: read.limite } : {}), ...(typeof read.at === "string" ? { at: read.at } : {}) } } : {}),
+    ...(read ? { read: { ...(typeof read.momento === "string" ? { momento: read.momento } : {}), ...(typeof read.criterio === "string" ? { criterio: read.criterio } : {}), ...(typeof read.objecao === "string" ? { objecao: read.objecao } : {}), ...(num(read.limite) && read.limite > 0 ? { limite: read.limite } : {}), ...(typeof read.sinal === "string" ? { sinal: read.sinal } : {}), ...(typeof read.at === "string" ? { at: read.at } : {}) } } : {}),
     ...(strs(raw.requests, 5).length ? { requests: strs(raw.requests, 5) } : {}),
+    ...(strs(raw.openQuestions).length ? { openQuestions: strs(raw.openQuestions).slice(-OPEN_QUESTIONS_MAX) } : {}),
   };
 }
 

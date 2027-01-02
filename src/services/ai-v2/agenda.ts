@@ -60,7 +60,8 @@ export const DEFAULT_OPT_OUT_TERMS = [
 export const SCHEDULE_FALLBACK_MESSAGE = "Oi! Combinamos de retomar a nossa conversa agora. Podemos continuar?";
 export const FOLLOWUP_STEP_FALLBACK_MESSAGE = "Oi! Passando para saber se posso te ajudar a continuar. É só me responder por aqui.";
 
-export type AgendaKind = "scheduled" | "followup";
+/** `event`: aconteceu algo no negócio, retome agora (`agenda-event.ts`). */
+export type AgendaKind = "scheduled" | "followup" | "event";
 
 export type AgendaOutcome =
   | "client_replied"
@@ -84,7 +85,18 @@ export type AgendaOutcome =
   | "late"
   | "interrupted"
   | "send_failed"
-  | "model_cancelled";
+  | "model_cancelled"
+  // Retomada com contexto (`resume`). SKIPPED:
+  | "no_news"
+  | "repeat"
+  | "unproven_claim"
+  | "writer_failed"
+  | "template_already_sent"
+  // CANCELLED:
+  | "scheduled_pending"
+  | "question_open"
+  | "signal_hold"
+  | "with_team";
 
 export function agendaTimezone(config: Pick<V2AgentConfig, "businessHours">): string {
   return config.businessHours?.timezone || "America/Sao_Paulo";
