@@ -1401,8 +1401,14 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     : seq?.name ?? "";
   const step = !isEnd && seq ? steps[row.stepIndex ?? 0] : null;
 
-  /** Reconferência logo antes do envio: algo mudou enquanto o texto era escrito? */
-  const recheck = async (): Promise<{ outcome: AgendaOutcome } | { defer: true } | null> => {
+  /** Alguma leitura da reconferência falhou: sem saber, nada sai. */
+  let recheckUnread = false;
+  const unread = (err?: unknown): { defer: true } => {
+    recheckUnread = true;
+    log.warn({ id: row.id, err: err instanceof Error ? err.message : err }, "[ai-v2 agenda] reconferência sem leitura; envio adiado");
+    return { defer: true };
+  };
+  const reread = async (): Promise<{ outcome: AgendaOutcome } | { defer: true } | null> => {
     if (!target) return null;
     const fresh = await loadSnapshotData(row, config!.autoSend?.optOutDays ?? 30);
     const before = data.conv?.last_inbound_at ? new Date(data.conv.last_inbound_at).getTime() : 0;
@@ -1421,12 +1427,19 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     }
     const block = (await readResumeState(target)).block;
     if (block) return { outcome: block };
-    if ((await contactStopState(row.organizationId, row.agentId, row.contactId)) === "stopped") return { outcome: "opt_out" };
+    const stopNow = await contactStopState(row.organizationId, row.agentId, row.contactId);
+    if (stopNow === "stopped") return { outcome: "opt_out" };
+    if (stopNow === "unknown") return unread();
     return (await turnInProgress(row, now)) ? { defer: true } : null;
   };
+  /** Reconferência logo antes do envio: algo mudou enquanto o texto era escrito? Nunca lança. */
+  const recheck = () => reread().catch(unread);
   const abort = async (why: { outcome: AgendaOutcome } | { defer: true }): Promise<DispatchResult> => {
     if ("outcome" in why) return notSent("CANCELLED", why.outcome);
-    await reschedule(row.id, new Date(now.getTime() + RESUME_TURN_DEFER_MS));
+    const at = new Date(now.getTime() + RESUME_TURN_DEFER_MS);
+    // Leitura que falha usa a retenção com validade: não tenta para sempre.
+    if (recheckUnread) await holdAgendaRow(row.id, at, agendaHoldSince(row) ?? now, true);
+    else await reschedule(row.id, at);
     return "rescheduled";
   };
 
@@ -1448,6 +1461,8 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     });
     return r.failed ? { sent: false, reason: r.failed } : r;
   };
+  /** O envio foi abortado no último instante: por quê. */
+  const superseded = async () => (await recheck()) ?? (recheckUnread ? { defer: true as const } : { outcome: "client_replied" as const });
   // "No fim" da régua.
   await loadFacts();
   if (isEnd && seq?.onEnd) {
@@ -1456,7 +1471,7 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     record.outcome = "end_action";
     const ended = await runEndAction(row, config, seq, data.conv.status, decision.via === "text", decision.reopen, vars, sendText, turnLog, traceStep, !!target);
     // A pessoa respondeu enquanto a despedida saía: a ação final não acontece.
-    return ended === "superseded" ? abort((await recheck()) ?? { outcome: "client_replied" }) : ended;
+    return ended === "superseded" ? abort(await superseded()) : ended;
   }
 
   if (decision.via === "text") {
@@ -1494,7 +1509,7 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     traceStep("agenda", `${label} → texto (dentro da janela de 24 h${channel === "baileys" ? " / WhatsApp QR" : ""})`);
     const res = await sendText(text);
     if (!res.sent && target && res.reason === "superseded") {
-      return abort((await recheck()) ?? { outcome: "client_replied" });
+      return abort(await superseded());
     }
     if (!res.sent) {
       record.outcome = "send_failed";
@@ -1523,7 +1538,8 @@ export async function dispatchAgendaRow(row: AgendaRow, now: Date): Promise<Disp
     if ((sentTemplate?.n ?? 0) > 0) return notSent("SKIPPED", "template_already_sent");
   }
   // O modelo é escolhido pelo ponto de parada e pelo significado do sinal.
-  const templatePurpose = [purpose, (point as StopPoint | null)?.code, (point as StopPoint | null)?.signal?.meaning].filter(Boolean).join(" — ");
+  // Vão na frente: a escolha corta o texto, e um motivo longo não pode tirar o sinal.
+  const templatePurpose = [(point as StopPoint | null)?.signal?.meaning, (point as StopPoint | null)?.code, purpose].filter(Boolean).join(" — ");
   const candidates = templateCandidates({ step, autoSend: config.autoSend, agentTemplates: await agentTemplates(row.organizationId).catch(() => []) });
   const chosen = await chooseTemplate(config, row.agentId, candidates, target ? (await import("./sensitive")).maskSensitive(templatePurpose).text : purpose);
   if (!chosen) {
