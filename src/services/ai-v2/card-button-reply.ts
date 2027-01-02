@@ -89,6 +89,53 @@ export async function loadCardButtonDocuments(conversationId: string, messageIds
   }
 }
 
+const CARD_BUTTON_FAILURE_PREFIX = "Botão do cartão sem resultado:";
+const CARD_BUTTON_UNCONFIRMED = "o envio do documento não foi confirmado";
+
+/** Texto da nota interna (equipe e agente; nunca vai à pessoa) quando o toque não gerou nada. */
+export function cardButtonFailureText(f: { buttonLabel: string; productName: string; document: boolean; unconfirmed: boolean }): string {
+  const what = f.document
+    ? f.unconfirmed ? CARD_BUTTON_UNCONFIRMED : "o documento não pôde ser entregue"
+    : "o que o botão faz não aconteceu";
+  const product = f.productName ? ` de ${JSON.stringify(f.productName)}` : "";
+  return `${CARD_BUTTON_FAILURE_PREFIX} a pessoa tocou no botão ${JSON.stringify(f.buttonLabel)} do cartão${product} e ${what}.`;
+}
+
+/** O fato da nota gravada depois de um clique deste turno, para o contexto do agente. Sem nota ou erro, "". */
+export async function loadCardButtonFailureNote(conversationId: string, messageIds: string[] | undefined): Promise<string> {
+  if (!messageIds?.length) return "";
+  try {
+    const clicks = await prisma.message.findMany({
+      where: { conversationId, id: { in: messageIds }, direction: "in", messageType: "interactive" },
+      select: { createdAt: true },
+    });
+    if (clicks.length === 0) return "";
+    const since = new Date(Math.min(...clicks.map((c) => new Date(c.createdAt).getTime())));
+    const notes = await prisma.message.findMany({
+      where: {
+        conversationId,
+        isPrivate: true,
+        messageType: "note",
+        senderName: CARD_BUTTON_SENDER,
+        content: { startsWith: CARD_BUTTON_FAILURE_PREFIX },
+        createdAt: { gte: since },
+      },
+      orderBy: { createdAt: "asc" },
+      take: 5,
+      select: { content: true },
+    });
+    if (notes.length === 0) return "";
+    const facts = [...new Set(notes.map((n) => n.content))].join(" ");
+    // Sem confirmação, o documento pode ter chegado: o agente não afirma nem um lado nem o outro.
+    const guidance = facts.includes(CARD_BUTTON_UNCONFIRMED)
+      ? "Não se sabe se esse envio chegou: não afirme que enviou nem que não chegou, e não prometa reenvio."
+      : "Nada foi enviado por esse toque até aqui: não diga que enviou nem prometa o envio.";
+    return `${facts} ${guidance}`;
+  } catch {
+    return "";
+  }
+}
+
 /** Fato neutro para o contexto do turno: o que o sistema já enviou pelo clique. Sem documento, "". */
 export function cardButtonDocumentsNote(docs: MessageRow[]): string {
   if (docs.length === 0) return "";

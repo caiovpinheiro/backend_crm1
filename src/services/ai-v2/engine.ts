@@ -35,7 +35,7 @@ import { actionValueAllowed, allowedActionTypes, allowedFlowIdsFor, allowedMessa
 
 export { mentionsHumanRequest };
 import { guardV2Output } from "./output-guard";
-import { CARD_BUTTON_ROW_SELECT, cardButtonDocuments, cardButtonDocumentsNote, isCardButtonDocument, loadCardButtonDocuments, repliesAfterCardButton } from "./card-button-reply";
+import { CARD_BUTTON_ROW_SELECT, cardButtonDocuments, cardButtonDocumentsNote, isCardButtonDocument, loadCardButtonDocuments, loadCardButtonFailureNote, repliesAfterCardButton } from "./card-button-reply";
 import { messageModelFilesOnly, messageModelModeFor } from "@/lib/ai-v2/message-model-mode";
 import { customSystemMessage, systemMessage } from "@/lib/ai-v2/system-messages";
 import { isDeferralText, isShortAckText } from "@/lib/ai-agents/tabulation-classify-policy";
@@ -1117,7 +1117,9 @@ async function processV2TurnInner(input: V2TurnInput): Promise<V2TurnResult> {
   // Clique numa opção da pergunta que o agente acabou de mandar é resposta,
   // mesmo com o mesmo rótulo do clique anterior: o agente perguntou de novo
   // ("você escolheu as duas, qual delas?") e o cliente respondeu.
-  if (!chosenOption && (input.messageType ?? "").toLowerCase() === "interactive" && (await isRepeatedInteractiveReply(input.conversationId, input.userMessage, input.messageIds, cardReply))) {
+  if (!chosenOption && (input.messageType ?? "").toLowerCase() === "interactive" && (await isRepeatedInteractiveReply(input.conversationId, input.userMessage, input.messageIds, cardReply))
+    // Toque no botão do cartão que não gerou nada nunca é descartado como repetido.
+    && !(cardReply && (await loadCardButtonFailureNote(input.conversationId, input.messageIds)))) {
     traceStep("opções", "Clique repetido na opção que acabou de ser respondida → sem novo turno");
     await logV2Turn({
       organizationId: orgId, conversationId: input.conversationId, agentId: resolved.agentConfigId, turnId: input.turnId,
@@ -4026,6 +4028,8 @@ async function callLLMWithTheme(
       rows = rows.filter((m) => !skip.has(m.id));
       themeInstructions = [themeInstructions, cardButtonDocumentsNote(cardDocs)].filter(Boolean).join("\n");
     }
+    const cardFailure = cardReply ? await loadCardButtonFailureNote(input.conversationId, input.messageIds) : "";
+    if (cardFailure) themeInstructions = [themeInstructions, cardFailure].filter(Boolean).join("\n");
     // Áudio/imagem já entendidos entram com o conteúdo, não com "[Áudio]".
     const mediaRows = rows.filter((m) => m.direction === "in" && understoodKindOf(m.messageType));
     const mediaTexts = mediaRows.length > 0 ? await getMediaTexts(mediaRows[0].organizationId, mediaRows.map((m) => m.id)) : new Map<string, string>();

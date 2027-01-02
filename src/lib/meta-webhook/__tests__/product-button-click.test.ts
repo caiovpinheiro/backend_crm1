@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => {
       $transaction: vi.fn(),
     },
     handleProductButtonClick: vi.fn(),
+    noteCardButtonFailure: vi.fn(),
     processSalesbotMessage: vi.fn(),
     contactHasPausedAutomation: vi.fn(),
     pausedAutomationConversationId: vi.fn(),
@@ -183,6 +184,7 @@ vi.mock("@/lib/shared-contact", () => ({
 }));
 vi.mock("@/services/product-button-click", () => ({
   handleProductButtonClick: mocks.handleProductButtonClick,
+  noteCardButtonFailure: mocks.noteCardButtonFailure,
 }));
 
 import { processMetaWebhookPayload } from "@/lib/meta-webhook/handler";
@@ -334,6 +336,26 @@ describe("webhook Meta — clique em botão de produto (pm:)", () => {
       expect(mocks.recordSkip).not.toHaveBeenCalled();
       expect(mocks.fireTrigger).not.toHaveBeenCalledWith("message_received", expect.anything());
       expect(mocks.processSalesbotMessage).not.toHaveBeenCalled();
+    });
+
+    it("nada saiu pelo toque: grava o fato e só então abre o turno do agente", async () => {
+      const order: string[] = [];
+      const failure = { buttonLabel: "Ver", productName: "Item X", document: true, unconfirmed: false };
+      mocks.agentReplies.mockResolvedValue(true);
+      click({ handled: true, actionsRun: [], errors: ["grade: falhou"], failure });
+      mocks.noteCardButtonFailure.mockImplementationOnce(async () => { order.push("fato"); });
+      mocks.onInboundMessageForAi.mockImplementationOnce(() => { order.push("turno"); });
+      await run();
+      expect(order).toEqual(["fato", "turno"]);
+      expect(mocks.noteCardButtonFailure).toHaveBeenCalledWith({ organizationId: "org-1", conversationId: "conv-1", failure });
+      expect(mocks.recordSkip).not.toHaveBeenCalled();
+    });
+
+    it("nada saiu e não há agente que responda: como antes, sem nota", async () => {
+      click({ handled: true, actionsRun: [], errors: [], failure: { buttonLabel: "Ver", productName: "", document: false, unconfirmed: false } });
+      await run();
+      expect(mocks.noteCardButtonFailure).not.toHaveBeenCalled();
+      expectSkipped();
     });
 
     it("desligada: skip product_button, agente não chamado", async () => {

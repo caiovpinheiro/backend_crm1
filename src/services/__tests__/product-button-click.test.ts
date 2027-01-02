@@ -330,12 +330,17 @@ describe("handleProductButtonClick", () => {
   it("botão inexistente: handled true, sem ações, mas registra o clique no negócio", async () => {
     setButtons([{ id: "outro", label: "X", kind: "grade" }]);
     const r = await handleProductButtonClick({ ...base, buttonTitle: "Falar", replyId: "pm:b9:prod1:deal1" });
-    expect(r).toEqual({ handled: true, actionsRun: [], errors: [] });
+    expect(r).toEqual({
+      handled: true,
+      actionsRun: [],
+      errors: [],
+      failure: { buttonLabel: "Falar", productName: "Curso X", document: false, unconfirmed: false },
+    });
     expect(m.dealEvent).toHaveBeenCalledWith(
       "deal1",
       null,
       "PRODUCT_BUTTON_CLICKED",
-      { buttonLabel: "Falar", productName: "Curso X", actions: [] },
+      { buttonLabel: "Falar", productName: "Curso X", actions: [], reason: "button_not_found" },
       { type: "SYSTEM", label: "Sistema" },
     );
   });
@@ -395,5 +400,72 @@ describe("handleProductButtonClick", () => {
     expect(m.enqueue).not.toHaveBeenCalled();
     expect(r.errors).toHaveLength(1);
     expect(r.actionsRun).toEqual([]);
+  });
+
+  describe("toque nunca fica sem resultado", () => {
+    const graph = (code: number, httpStatus = 400) =>
+      Object.assign(new Error("recusado"), { name: "MetaGraphError", code, httpStatus });
+    const document = () => {
+      setButtons([{ id: "b1", label: "Ver arquivo", kind: "grade" }]);
+      m.productFindFirst.mockResolvedValue({
+        name: "Item X",
+        courseConfig: { gradeUrl: "/api/storage/org1/automation-media/g.pdf", gradeFileName: "a.pdf" },
+      });
+    };
+    const click = () => handleProductButtonClick({ ...base, replyId: "pm:b1:prod1:deal1" });
+    const reason = () => m.dealEvent.mock.calls[0][3].reason as string;
+
+    it("ação que lança: motivo no evento, sem URL nem telefone, e failure", async () => {
+      document();
+      m.sendMediaById.mockRejectedValue(new Error("falhou para +55 11 99999-9999 em https://x.test/a.pdf"));
+      const r = await click();
+      expect(m.sendMediaById).toHaveBeenCalledTimes(1); // ambíguo: não reenvia
+      expect(reason()).toBe("grade:send: falhou para # em …");
+      expect(r.failure).toEqual({ buttonLabel: "Ver arquivo", productName: "Item X", document: true, unconfirmed: true });
+    });
+
+    it("arquivo ausente: tenta duas vezes, motivo sem caminho", async () => {
+      document();
+      m.readStored.mockResolvedValue(null);
+      const r = await click();
+      expect(m.readStored).toHaveBeenCalledTimes(2);
+      expect(reason()).toBe("grade: arquivo da grade não encontrado no storage");
+      expect(r.failure?.unconfirmed).toBe(false);
+    });
+
+    it("upload falha uma vez: o documento sai na segunda, sem motivo nem failure", async () => {
+      document();
+      m.uploadMedia.mockRejectedValueOnce(graph(131000, 500));
+      const r = await click();
+      expect(m.uploadMedia).toHaveBeenCalledTimes(2);
+      expect(m.sendMediaById).toHaveBeenCalledTimes(1);
+      expect(r).toEqual({ handled: true, actionsRun: ["grade"], errors: [], documentSent: true });
+      expect(reason()).toBeUndefined();
+    });
+
+    it("limite de taxa no envio: reenvia uma vez", async () => {
+      document();
+      m.sendMediaById.mockRejectedValueOnce(graph(131056));
+      const r = await click();
+      expect(m.sendMediaById).toHaveBeenCalledTimes(2);
+      expect(r.documentSent).toBe(true);
+    });
+
+    it("recusa definitiva: não reenvia e diz que não saiu", async () => {
+      document();
+      m.sendMediaById.mockRejectedValue(graph(131053));
+      const r = await click();
+      expect(m.sendMediaById).toHaveBeenCalledTimes(1);
+      expect(reason()).toBe("grade:send: meta_131053_http_400");
+      expect(r.failure?.unconfirmed).toBe(false);
+    });
+
+    it("documento saiu e só o registro falhou: não é failure", async () => {
+      document();
+      m.messageCreate.mockRejectedValueOnce(new Error("banco"));
+      const r = await click();
+      expect(r.failure).toBeUndefined();
+      expect(m.sendMediaById).toHaveBeenCalledTimes(1);
+    });
   });
 });
