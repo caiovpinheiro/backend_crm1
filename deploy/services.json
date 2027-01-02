@@ -1,0 +1,245 @@
+{
+  "_comentario": [
+    "Manifesto único dos serviços do backend (imagem única; o que muda é o APP_MODE).",
+    "Só NOMES de secrets; nunca valores. Lido por .github/scripts (jq) e por src/lib/deploy-integrity (TypeScript).",
+    "Testado contra docker-entrypoint.sh, scripts/build-workers.mjs e os SERVICE_VARS dos dois workflows (src/lib/deploy-integrity/manifest.test.ts).",
+    "wave: ordem de publicação desejada (1 = api, que migra; 4 = campaigns e distribution por último). Ainda NÃO imposta: só informativa nesta fatia.",
+    "heartbeat: o processo declara versão e sinal de vida (Redis). prod/dev.webhookSecret: nome do secret do Deploy Hook; required: o serviço existe e deve ter gatilho."
+  ],
+  "version": 1,
+  "repo": "caiovpinheiro/backend_crm1",
+  "imagePrefix": "ghcr.io/caiovpinheiro/backend_crm1",
+  "tags": {
+    "prod": [
+      "latest",
+      "digitalocean"
+    ],
+    "dev": [
+      "main",
+      "dev"
+    ]
+  },
+  "services": [
+    {
+      "name": "api",
+      "appMode": "api",
+      "wave": 1,
+      "queues": [],
+      "heartbeat": true,
+      "replicas": 1,
+      "stopGraceSec": 35,
+      "prod": {
+        "webhookSecret": "EASYPANEL_WEBHOOK_DO_API",
+        "required": true
+      },
+      "dev": {
+        "webhookSecret": "EASYPANEL_WEBHOOK_DEV",
+        "required": true
+      }
+    },
+    {
+      "name": "api-public",
+      "appMode": "api-public",
+      "wave": 2,
+      "queues": [],
+      "heartbeat": true,
+      "replicas": 1,
+      "stopGraceSec": 35,
+      "prod": {
+        "webhookSecret": "EASYPANEL_WEBHOOK_DO_API_PUBLIC",
+        "required": true
+      },
+      "dev": {
+        "webhookSecret": "EASYPANEL_WEBHOOK_DEV_API_PUBLIC",
+        "required": false
+      }
+    },
+    {
+      "name": "crm-mcp",
+      "appMode": "mcp",
+      "wave": 2,
+      "queues": [],
+      "heartbeat": true,
+      "replicas": 1,
+      "stopGraceSec": 35,
+      "prod": {
+        "webhookSecret": "WEBHOOK_DEPLOY_MCP",
+        "required": true
+      },
+      "dev": {
+        "webhookSecret": "EASYPANEL_WEBHOOK_DEV_MCP",
+        "required": false
+      }
+    },
+    {
+      "name": "worker-whatsapp",
+      "appMode": "worker-whatsapp",
+      "wave": 3,
+      "queues": [
+        "meta-attach",
+        "meta-outbound"
+      ],
+      "heartbeat": true,
+      "replicas": 1,
+      "stopGraceSec": 35,
+      "prod": {
+        "webhookSecret": "EASYPANEL_WEBHOOK_DO_WORKER_WHATSAPP",
+        "required": true
+      },
+      "dev": {
+        "webhookSecret": "EASYPANEL_WEBHOOK_DEV_WORKER_WHATSAPP",
+        "required": true
+      }
+    },
+    {
+      "name": "worker-meta-webhook",
+      "appMode": "worker-meta-webhook",
+      "wave": 3,
+      "queues": [
+        "meta-webhook-events"
+      ],
+      "heartbeat": true,
+      "replicas": 1,
+      "stopGraceSec": 35,
+      "prod": {
+        "webhookSecret": "EASYPANEL_WEBHOOK_DO_WORKER_META_WEBHOOK",
+        "required": true
+      },
+      "dev": {
+        "webhookSecret": "EASYPANEL_WEBHOOK_DEV_WORKER_META_WEBHOOK",
+        "required": true
+      }
+    },
+    {
+      "name": "worker-automations",
+      "appMode": "worker-automation",
+      "wave": 3,
+      "queues": [
+        "automation-jobs"
+      ],
+      "heartbeat": true,
+      "replicas": 1,
+      "stopGraceSec": 120,
+      "prod": {
+        "webhookSecret": "EASYPANEL_WEBHOOK_DO_WORKER_AUTOMATIONS",
+        "required": true
+      },
+      "dev": {
+        "webhookSecret": "EASYPANEL_WEBHOOK_DEV_WORKER_AUTOMATIONS",
+        "required": true
+      }
+    },
+    {
+      "name": "worker-leads",
+      "appMode": "worker-leads",
+      "wave": 3,
+      "queues": [
+        "leads-bulk"
+      ],
+      "heartbeat": true,
+      "replicas": 1,
+      "stopGraceSec": 120,
+      "prod": {
+        "webhookSecret": "EASYPANEL_WEBHOOK_DO_WORKER_LEADS",
+        "required": true
+      },
+      "dev": {
+        "webhookSecret": "EASYPANEL_WEBHOOK_DEV_WORKER_LEADS",
+        "required": true
+      }
+    },
+    {
+      "name": "worker-etl",
+      "appMode": "worker-etl",
+      "wave": 3,
+      "queues": [
+        "import-etl"
+      ],
+      "heartbeat": true,
+      "replicas": 1,
+      "stopGraceSec": 120,
+      "prod": {
+        "webhookSecret": "EASYPANEL_WEBHOOK_DO_WORKER_ETL",
+        "required": true
+      },
+      "dev": {
+        "webhookSecret": "EASYPANEL_WEBHOOK_DEV_WORKER_ETL",
+        "required": true
+      }
+    },
+    {
+      "name": "worker-baileys",
+      "appMode": "worker-baileys",
+      "wave": 3,
+      "queues": [
+        "baileys-control",
+        "baileys-outbound"
+      ],
+      "heartbeat": true,
+      "replicas": 1,
+      "stopGraceSec": 35,
+      "prod": {
+        "webhookSecret": "EASYPANEL_WEBHOOK_PROD_BAILEYS",
+        "required": true
+      },
+      "dev": {
+        "webhookSecret": "EASYPANEL_WEBHOOK_DEV_BAILEYS",
+        "required": true
+      }
+    },
+    {
+      "name": "worker-distribution",
+      "appMode": "worker-distribution",
+      "wave": 4,
+      "queues": [
+        "distribution-drain",
+        "distribution-execute"
+      ],
+      "heartbeat": true,
+      "replicas": 1,
+      "stopGraceSec": 35,
+      "prod": {
+        "webhookSecret": "EASYPANEL_WEBHOOK_DO_WORKER_DISTRIBUTION",
+        "required": true
+      },
+      "dev": {
+        "webhookSecret": "EASYPANEL_WEBHOOK_DEV_WORKER_DISTRIBUTION",
+        "required": false
+      }
+    },
+    {
+      "name": "worker-campaigns",
+      "appMode": "worker-campaigns",
+      "wave": 4,
+      "queues": [
+        "campaign-dispatch",
+        "campaign-send"
+      ],
+      "heartbeat": true,
+      "replicas": 1,
+      "stopGraceSec": 35,
+      "prod": {
+        "webhookSecret": "EASYPANEL_WEBHOOK_DO_WORKER_CAMPAIGNS",
+        "required": true
+      },
+      "dev": {
+        "webhookSecret": "EASYPANEL_WEBHOOK_DEV_WORKER_CAMPAIGNS",
+        "required": true
+      }
+    }
+  ],
+  "externalServices": [
+    {
+      "name": "frontend",
+      "repo": "caiovpinheiro/frontend_crm1",
+      "verify": "GET /api/app-revision = sha256(\"app-revision:\"+SHA)[:12] (próximo passo; não verificado nesta fatia)",
+      "prodWebhookSecret": "EASYPANEL_FRONT_DO"
+    },
+    {
+      "name": "proxy-smtp-contabo",
+      "repo": null,
+      "verify": "infraestrutura (microsocks), fora do pipeline",
+      "prodWebhookSecret": null
+    }
+  ]
+}
