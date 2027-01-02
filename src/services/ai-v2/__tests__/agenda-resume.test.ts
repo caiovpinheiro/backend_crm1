@@ -71,6 +71,14 @@ describe("passos da régua com resume", () => {
     expect(plan(anchor, now, [none(0), none(1), none(2)], { sequence: { ...SEQ, onEnd: { action: "close" } } })).toMatchObject({ action: "plan", stepIndex: 3, end: true });
   });
 
+  it("enviado + no_news chega ao \"no fim\", contado do último avaliado", () => {
+    const start = at("2026-11-26T09:00:00-03:00");
+    const none = (stepIndex: number, when: string): AgendaRowLite => ({ stepIndex, status: "SKIPPED", outcome: "no_news", anchorMessageId: "m-a", sequenceId: "seq-1", dueAt: at(when) });
+    const rows = [sent(0, at("2026-11-26T09:10:00-03:00")), none(1, "2026-11-26T11:00:00-03:00"), none(2, "2026-11-26T14:00:00-03:00")];
+    expect(plan(start, at("2026-11-26T14:00:00-03:00"), rows, { sequence: { ...SEQ, onEnd: { action: "close", after: 60 } } }))
+      .toMatchObject({ action: "plan", stepIndex: 3, end: true, dueAt: at("2026-11-26T15:00:00-03:00") });
+  });
+
   it("5.1/B passo cancelado por suspensão não encerra a régua; cancelado por outro motivo encerra", () => {
     const now = at("2026-11-26T09:00:00-03:00");
     const row = (outcome: string): AgendaRowLite => ({ stepIndex: 0, status: "CANCELLED", outcome, anchorMessageId: "m-a", sequenceId: "seq-1", dueAt: now });

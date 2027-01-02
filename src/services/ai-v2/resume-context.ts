@@ -142,7 +142,7 @@ export type ResumeFacts = {
   lastInboundAt: Date | null;
   channelKind: "meta" | "baileys" | "other";
   /** Envios da agenda desde a última mensagem da pessoa, do mais novo ao mais antigo. */
-  attempts: Array<{ sentAt: Date; sentMessageId: string | null }>;
+  attempts: Array<{ sentAt: Date; sentMessageId: string | null; sequenceId?: string | null; dealStageIdAtCreate?: string | null; reason?: string | null }>;
   scheduled: { dueAt: Date; reason: string | null } | null;
   gateway: GatewayConvState;
   /** Tarefas de dúvida ainda abertas. */
@@ -243,7 +243,7 @@ export async function loadResumeFacts(args: {
       where: { conversationId, status: "SENT", sentVia: { in: ["text", "template"] }, sentAt: { gt: lastInboundAt ?? new Date(0) } },
       orderBy: { sentAt: "desc" },
       take: 5,
-      select: { sentAt: true, sentMessageId: true },
+      select: { sentAt: true, sentMessageId: true, sequenceId: true, dealStageIdAtCreate: true, reason: true },
     }),
     questionIds.length ? prisma.activity.findMany({ where: { id: { in: questionIds }, completed: false }, select: { id: true, title: true } }) : Promise.resolve([]),
     loadInterest({ organizationId: args.organizationId, conversationId, contactId, dealId, config }),
@@ -261,7 +261,7 @@ export async function loadResumeFacts(args: {
     firstAgentAt: firstAgent?.createdAt ?? null,
     lastInboundAt,
     channelKind: provider === "BAILEYS_MD" ? "baileys" : ["whatsapp", "whatsapp_meta", "meta_whatsapp"].includes((conv?.channel ?? "").toLowerCase()) ? "meta" : "other",
-    attempts: attempts.flatMap((a) => (a.sentAt ? [{ sentAt: a.sentAt, sentMessageId: a.sentMessageId }] : [])),
+    attempts: attempts.flatMap((a) => (a.sentAt ? [{ ...a, sentAt: a.sentAt }] : [])),
     scheduled,
     gateway,
     openQuestions,
@@ -413,6 +413,28 @@ export function buildStopPoint(facts: ResumeFacts, now: Date): StopPoint {
     : !point.repliedToAgent ? "no_engagement"
     : "other";
   return { code, ...point };
+}
+
+/** Marca do ponto de parada gravada na linha da régua: com sinal, distingue um sinal do outro. */
+export function stopMark(point: Pick<StopPoint, "code" | "signal">): string {
+  return point.signal ? `${point.code}:${point.signal.id}` : point.code;
+}
+
+/** Nada aconteceu desde o último passo enviado desta régua. Campo ausente conta como diferente. */
+export function nothingNewSince(
+  facts: Pick<ResumeFacts, "attempts" | "note" | "messages">,
+  mark: string,
+  current: { sequenceId: string | null; stageId: string | null },
+): boolean {
+  const last = facts.attempts[0];
+  if (!last || !current.sequenceId) return false;
+  const after = (at: Date) => new Date(at).getTime() > new Date(last.sentAt).getTime();
+  return last.sequenceId === current.sequenceId
+    && last.dealStageIdAtCreate === current.stageId
+    && last.reason === mark
+    && !(facts.note && after(facts.note.createdAt))
+    // Saída sem agente de IA: automação, documento ou equipe.
+    && !facts.messages.some((m) => m.direction === "out" && !m.aiAgentUserId && after(m.createdAt));
 }
 
 // ───────────────────────── texto entregue ao modelo ─────────────────────────

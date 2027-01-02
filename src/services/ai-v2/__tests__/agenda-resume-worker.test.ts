@@ -236,6 +236,75 @@ describe("redator", () => {
   });
 });
 
+describe("retomada sem fato novo desde o último passo", () => {
+  const FIRST = "Para seguir com a melhor opção, só preciso saber se você já terminou a etapa anterior.";
+  const AGAIN = "Pra gente fechar certinho, só preciso confirmar se você já concluiu a etapa anterior.";
+  const attempt = (over: Row = {}) => ({ sentAt: ago(HOUR), sentMessageId: "try-1", sequenceId: "seq-1", dealStageIdAtCreate: "st-1", reason: "offer_seen", ...over });
+  const withAttempt = (over: Row = {}, extra: Row[] = []) => facts({
+    messages: [...(facts().messages as Row[]), message({ id: "try-1", content: FIRST, createdAt: ago(HOUR) }), ...extra],
+    attempts: [attempt()],
+    ...over,
+  });
+  const second = (over: Row = {}) => row({ stepIndex: 1, ...over });
+  beforeEach(() => {
+    mocks.facts.mockImplementation(async () => withAttempt());
+    writer(AGAIN);
+    setDb({ due: [second()] });
+  });
+
+  it("segunda tentativa sem fato novo: não chama o redator e vira no_news", async () => {
+    await processAgendaV2(NOW);
+    expect(mocks.generate).not.toHaveBeenCalled();
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(mocks.sendTemplate).not.toHaveBeenCalled();
+    expect(finished()).toMatchObject({ status: "SKIPPED", outcome: "no_news" });
+    expect(logged()).toMatchObject({ outcome: "no_news", writer: "not_called" });
+    expect(mocks.task).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["nota posterior", { note: { id: "n1", content: "registro novo", createdAt: ago(HOUR / 2) } }],
+    ["saída de automação posterior", { messages: [message({ id: "auto-1", content: "Aviso.", aiAgentUserId: null, createdAt: ago(HOUR / 2) })] }],
+    ["outro sinal com o mesmo código", {
+      signals: [{ id: "b", tag: "marca", meaning: "sinal de teste", followUp: "allow" }],
+      signalData: { tags: ["marca"], fields: {} },
+      attempts: [attempt({ reason: "external_signal:a" })],
+    }],
+    ["outra etapa", { attempts: [attempt({ dealStageIdAtCreate: "st-0" })] }],
+    ["outra régua", { attempts: [attempt({ sequenceId: "seq-2" })] }],
+    ["tentativa anterior de evento", { attempts: [attempt({ sequenceId: null, reason: "motivo do evento" })] }],
+  ])("com fato novo o redator é chamado: %s", async (_n, over) => {
+    mocks.facts.mockImplementation(async () => withAttempt(over as Row));
+    await processAgendaV2(NOW);
+    expect(mocks.generate).toHaveBeenCalled();
+    expect(mocks.sendText).toHaveBeenCalledWith(expect.objectContaining({ text: AGAIN }));
+  });
+
+  it.each(["event", "scheduled"])("%s não passa pela regra: chama o redator", async (kind) => {
+    mocks.facts.mockImplementation(async () => withAttempt({ attempts: [attempt({ sequenceId: null })] }));
+    setDb({ due: [row({ kind, sequenceId: null, stepIndex: null, anchorMessageId: null, reason: "motivo" })] });
+    await processAgendaV2(NOW);
+    expect(mocks.generate).toHaveBeenCalled();
+    expect(mocks.sendText).toHaveBeenCalledWith(expect.objectContaining({ text: AGAIN }));
+  });
+
+  it("passo com texto configurado sai mesmo sem fato novo", async () => {
+    const steps = [SEQ.steps[0], { after: 120, message: "Texto configurado do passo." }];
+    setDb({ due: [second()] }, { ...CONFIG, followUpSequences: [{ ...SEQ, steps }] });
+    await processAgendaV2(NOW);
+    expect(mocks.generate).not.toHaveBeenCalled();
+    expect(mocks.sendText).toHaveBeenCalledWith(expect.objectContaining({ text: "Texto configurado do passo." }));
+  });
+
+  it("sem resume, a segunda tentativa sai como hoje", async () => {
+    mocks.generate.mockImplementation(async () => ({ text: AGAIN }));
+    setDb({ due: [second()], resumeAgents: [], offAnchor: [] }, { ...CONFIG, resume: { enabled: false } });
+    await processAgendaV2(NOW);
+    expect(mocks.sendText).toHaveBeenCalledTimes(1);
+    expect(mocks.facts).not.toHaveBeenCalled();
+  });
+});
+
 describe("bloqueios e reconferência", () => {
   it.each([
     ["1.7/C retorno pendente", { scheduled: true }, "scheduled_pending"],
