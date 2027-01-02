@@ -1673,6 +1673,97 @@ async function resolveTransferConversationId(rt: RuntimeContext): Promise<string
 }
 
 /**
+ * `resumeIfIdle`: configuração do agente com a retomada ligada, ou null
+ * (chave ausente, desligada ou configuração ilegível).
+ */
+async function loadStepResumeConfig(simpleConfig: unknown) {
+  const { normalizeV2Config } = await import("@/lib/ai-v2/config");
+  try {
+    const config = normalizeV2Config(simpleConfig);
+    return config.resume?.enabled ? config : null;
+  } catch {
+    return null;
+  }
+}
+
+type StepResume = {
+  config: NonNullable<Awaited<ReturnType<typeof loadStepResumeConfig>>>;
+  agentId: string;
+  agentUserId: string;
+  conversationId: string;
+  contactId: string | null;
+  dealId: string | null;
+  reason: string;
+};
+
+/** Retomada que não pode sair sozinha vira tarefa para a equipe, nunca silêncio. */
+async function resumeTeamTask(args: StepResume, why: string): Promise<StepResult> {
+  if (!args.contactId) {
+    log.warn(`transfer_to_ai_agent: retomada sem contato, sem tarefa (${why})`);
+    return { note: `Retomada não enviada (${why}); sem contato para criar tarefa.` };
+  }
+  const { createAgentTask } = await import("@/services/ai-v2/agent-task");
+  await createAgentTask({
+    contactId: args.contactId,
+    dealId: args.dealId,
+    agentUserId: args.agentUserId,
+    destination: args.config.handoff?.defaultDestination,
+    content: `Retomada pendente: ${args.reason || "sem motivo informado"}\n\n${why}`,
+  });
+  return { note: `Retomada não enviada (${why}); tarefa criada para a equipe.` };
+}
+
+/**
+ * Depois de transferir: com mensagem da pessoa sem resposta, turno normal;
+ * sem ela, um evento na agenda (a chave segura o gatilho repetido).
+ */
+async function resumeAfterTransfer(
+  args: StepResume & { stepId: string; lastInboundAt: Date | null },
+): Promise<StepResult> {
+  const { conversationId } = args;
+  const { enqueueTurnForUnansweredInbound } = await import("@/services/ai/turn-manager");
+  if (await enqueueTurnForUnansweredInbound(conversationId)) {
+    return { note: "Agente vai responder agora a última mensagem do cliente." };
+  }
+  // Sem turno novo também quando já há um em andamento ou o contato está fora
+  // da lista do agente: havendo mensagem sem resposta, não se cria evento.
+  const visible = { conversationId, messageType: { not: "note" } };
+  const lastOut = await prisma.message.findFirst({
+    where: { ...visible, direction: "out", isPrivate: false },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true },
+  });
+  const unanswered = await prisma.message.findFirst({
+    where: { ...visible, direction: "in", authorType: "human", ...(lastOut ? { createdAt: { gt: lastOut.createdAt } } : {}) },
+    select: { id: true },
+  });
+  if (unanswered) return { note: "Há mensagem do cliente sem resposta: fica com o turno normal." };
+  if (!args.contactId) return resumeTeamTask(args, "conversa sem contato");
+
+  const [{ createEventSend, stepEventKey }, { loadSignalNote }, { agendaTimezone }] = await Promise.all([
+    import("@/services/ai-v2/agenda-event"),
+    import("@/services/ai-v2/resume-context"),
+    import("@/services/ai-v2/agenda"),
+  ]);
+  const note = await loadSignalNote({ contactId: args.contactId, dealId: args.dealId, prefixes: args.config.resume?.notePrefixes });
+  const now = new Date();
+  const event = await createEventSend({
+    conversationId,
+    contactId: args.contactId,
+    agentId: args.agentId,
+    agentUserId: args.agentUserId,
+    dealId: args.dealId,
+    key: stepEventKey({ conversationId, stepId: args.stepId, noteId: note?.id, now, timeZone: agendaTimezone(args.config) }),
+    reason: args.reason,
+    config: args.config,
+    lastInboundAt: args.lastInboundAt,
+    now,
+  });
+  if (!event.ok) return resumeTeamTask(args, "já havia outra retomada sendo enviada");
+  return { note: event.deduped ? "Retomada já registrada para este gatilho." : "Retomada registrada na agenda." };
+}
+
+/**
  * Responsável da conversa atual — sem fallback para dono do negócio.
  * Se o runtime já tem snapshot, usa `assignedToId` dele (null = sem dono).
  * Sem snapshot (gatilho de deal/contato), busca a conversa aberta mais recente.
@@ -3663,6 +3754,8 @@ export async function executeStep(
       // (contato e negócio ficam como estão); ausente = `target` como antes.
       // `replyNow` (padrão false): depois de atribuir, o agente responde já
       // as mensagens do cliente que ficaram sem resposta na conversa.
+      // `resumeIfIdle` (padrão false): sem mensagem sem resposta, o agente
+      // retoma a conversa pela agenda, com `resumeReason` como motivo.
       const agentUserId = readString(cfg, "agentUserId");
       if (!agentUserId) {
         throw new Error("transfer_to_ai_agent: agentUserId obrigatório");
@@ -3678,9 +3771,11 @@ export async function executeStep(
           name: true,
           aiAgentConfig: {
             select: {
+              id: true,
               active: true,
               archetype: true,
               enabledTools: true,
+              simpleConfig: true,
             },
           },
         },
@@ -3700,10 +3795,42 @@ export async function executeStep(
 
       const conversationOnly = readString(cfg, "ownership") === "conversation_only";
       const replyNow = readBoolean(cfg, "replyNow") === true;
+      const resumeIfIdle = readBoolean(cfg, "resumeIfIdle") === true;
+      const resumeConfig = resumeIfIdle
+        ? await loadStepResumeConfig(agentUser.aiAgentConfig.simpleConfig)
+        : null;
+      const resumeOff = resumeIfIdle && !resumeConfig ? "Retomada não está ligada neste agente." : "";
+      const done = (r: StepResult): StepResult =>
+        resumeOff ? { ...r, note: [r.note, resumeOff].filter(Boolean).join(" ") } : r;
       // Conversa do passo: a do evento ou, sem ela, a aberta mais recente do
       // contato. Só é buscada quando uma das opções novas precisa dela.
       const stepConversationId =
-        conversationOnly || replyNow ? await resolveTransferConversationId(rt) : null;
+        conversationOnly || replyNow || resumeConfig ? await resolveTransferConversationId(rt) : null;
+
+      let resume: (StepResume & { lastInboundAt: Date | null; assignedToTeam: boolean }) | null = null;
+      if (resumeConfig && stepConversationId) {
+        const conv = await prisma.conversation.findUnique({
+          where: { id: stepConversationId },
+          select: { contactId: true, lastInboundAt: true, assignedTo: { select: { type: true } } },
+        });
+        const reasonRaw = readString(cfg, "resumeReason") ?? "";
+        const reason = reasonRaw
+          ? await interpolateMessageVariables(reasonRaw, rt, asRecord(cfg["__variables"]) ?? undefined)
+          : "";
+        resume = {
+          config: resumeConfig,
+          agentId: agentUser.aiAgentConfig.id,
+          agentUserId,
+          conversationId: stepConversationId,
+          contactId: rt.contactId ?? conv?.contactId ?? null,
+          dealId: rt.dealId ?? readString(cfg, "dealId") ?? null,
+          reason: reason.trim().slice(0, 500),
+          lastInboundAt: conv?.lastInboundAt ?? null,
+          assignedToTeam: conv?.assignedTo?.type === "HUMAN",
+        };
+        // Pessoa da equipe responsável: não transfere e não envia.
+        if (resume.assignedToTeam) return resumeTeamTask(resume, "conversa com a equipe");
+      }
 
       if (conversationOnly) {
         if (!stepConversationId) {
@@ -3729,10 +3856,10 @@ export async function executeStep(
         }
       }
 
-      if (!replyNow) {
+      if (!replyNow && !resume) {
         // O agente fala na próxima mensagem do cliente, com as boas-vindas da
         // própria configuração; a saudação proativa era do motor antigo.
-        return {};
+        return done({});
       }
 
       // Responder agora. O turno entra pelo mesmo caminho do inbound e roda
@@ -3745,7 +3872,7 @@ export async function executeStep(
       // continua dono do próprio fim.
       if (!stepConversationId) {
         log.warn("transfer_to_ai_agent: replyNow sem conversa — agente responde na próxima mensagem");
-        return {};
+        return done({});
       }
       const assigned = await prisma.conversation.findUnique({
         where: { id: stepConversationId },
@@ -3755,15 +3882,20 @@ export async function executeStep(
         log.warn(
           `transfer_to_ai_agent: replyNow — conversa ${stepConversationId} não ficou com o agente ${agentUserId}; sem turno agora`,
         );
-        return {};
+        if (resume) return resumeTeamTask(resume, "a conversa não ficou com o agente");
+        return done({});
+      }
+      if (resume) {
+        const stepId = readString(cfg, "__stepId") ?? rt.automationId;
+        return resumeAfterTransfer({ ...resume, stepId });
       }
       const { enqueueTurnForUnansweredInbound } = await import("@/services/ai/turn-manager");
       const turnId = await enqueueTurnForUnansweredInbound(stepConversationId);
-      return {
+      return done({
         note: turnId
           ? "Agente vai responder agora a última mensagem do cliente."
           : "Nenhuma mensagem do cliente sem resposta: o agente fala na próxima.",
-      };
+      });
     }
     case "add_tag": {
       const targetContactId = rt.contactId ?? readString(cfg, "contactId");
