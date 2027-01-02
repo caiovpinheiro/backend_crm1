@@ -31,7 +31,7 @@ import { createAgentTask } from "@/services/ai-v2/agent-task";
 import { noticesForTurn, noticesPromptSection } from "@/services/ai-v2/notices";
 import { loadIndividualPrices, markPriceMissing, missingPrices, objectiveOf, revealedThisTurn, runWithGatewayPrices, strategyFromPolicy, unconfirmedPrices } from "./price";
 import { withOrgFromCtx } from "@/lib/prisma-helpers";
-import { DECISION_TOOL, decisionTool, engineInstructions, countQuestions, extractMessage, openingProblem, parseDecision, parseTextReply, type ParsedDecision } from "./decision";
+import { DECISION_TOOL, decisionTool, engineInstructions, countQuestions, extractMessage, openingProblem, onlyReadingProblems, parseDecision, parseTextReply, type ParsedDecision } from "./decision";
 import { readGatewayState, withGatewayState, type Commitment, type GatewayConvState } from "./conv-state";
 import { mergePresented, presentedForPrice, revealedNow, spokenDetail, textKey } from "./commitments";
 import { checkpointBeforeSend } from "./merge";
@@ -759,7 +759,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     const parsed = call ? parseDecision(call.args) : parseTextReply(r.text ?? "");
     if (parsed.limit) turnLimit = parsed.limit;
     const said = (call?.args as { mensagem?: unknown } | null | undefined)?.mensagem;
-    choseSilence = !truncated && typeof said === "string" && !said.trim() && !(r.text ?? "").trim() && parsed.problems.length === 1 && parsed.problems[0] === "mensagem vazia";
+    choseSilence = !truncated && typeof said === "string" && !said.trim() && !(r.text ?? "").trim() && onlyReadingProblems(parsed.problems);
     // Texto simples sem chamada, depois de uma decisão válida (ex.: reescrita pedida pelo conferente): vale o texto novo, a leitura anterior fica.
     if (call || parsed.contract !== "missing" || !decision) decision = parsed; else decision = { ...decision, message: parsed.message, declared: undefined };
     // Resposta cortada vale como vazia; a leitura da pessoa continua valendo.
@@ -1058,8 +1058,8 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     const save = () => stateSave(true, owns ? { stage: "active", owner: a.queued ? "pessoa" : "agente" } : {}, false);
     // Gravação que falha duas vezes não pode passar calada: o registro do turno leva o motivo.
     const saved = (await save()) || (await save());
-    // Vazio escolhido não é contrato quebrado: o motivo (`card_only`) já vai no registro.
-    if (decision) decision = { ...decision, contract: "ok", problems: [] };
+    // Vazio escolhido não é contrato quebrado: o motivo (`card_only`) já vai no registro. Campo omitido continua registrado.
+    if (decision) { const problems = decision.problems.filter((p) => p !== "mensagem vazia"); decision = { ...decision, contract: problems.length ? "broken" : "ok", problems }; }
     noteV2Fact("gatewayContract", decision?.contract ?? "none");
     await log(undefined, false, !owns ? "turn_lost" : saved ? undefined : "state_not_saved");
     return { handoff: false, closed: false };
