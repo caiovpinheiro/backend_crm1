@@ -490,7 +490,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     reply, handoff, error: error ?? (stopFailed ? "opt_out_not_saved" : undefined), latencyMs: Date.now() - t0, inputTokens: tokensIn, outputTokens: tokensOut,
     owner: "agente", stage: "active", versionId: a.versionId, toolCalls: used,
     // Leitura e estratégia ficam no registro do turno (nunca vão ao cliente). Contrato quebrado ou ausente também fica registrado.
-    ...(decision ? { llmOutput: { reply: reply ?? "", handoff, concluded: false, confirmed: null, outOfScope: false, sentiment: "neutral", collected: {}, reason: decision.decision?.estrategia ?? decision.partial.estrategia ?? "", actions: [], gateway: { contrato: decision.contract, ...(decision.problems.length ? { problemas: decision.problems } : {}), leitura: decision.decision?.leitura ?? decision.partial.leitura ?? null, estrategia: decision.decision?.estrategia ?? decision.partial.estrategia ?? null, reescritas: rewrites, ...(cacheRead || cacheWrite ? { cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite } : {}) } } as never } : {}),
+    ...(decision ? { llmOutput: { reply: reply ?? "", handoff, concluded: false, confirmed: null, outOfScope: false, sentiment: "neutral", collected: {}, reason: decision.decision?.estrategia ?? decision.partial.estrategia ?? "", actions: [], gateway: { contrato: decision.contract, ...(decision.problems.length ? { problemas: decision.problems } : {}), leitura: decision.decision?.leitura ?? decision.partial.leitura ?? null, estrategia: decision.decision?.estrategia ?? decision.partial.estrategia ?? null, reescritas: rewrites, ...(askedAfterCard ? { respostaPedidaDepoisDoCartao: askedAfterCard } : {}), ...(cacheRead || cacheWrite ? { cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite } : {}) } } as never } : {}),
   }).catch(() => undefined);
 
   // N1: a resposta final deste turno já saiu numa tentativa anterior (registro feito, ou, com a resposta em dúvida, a mensagem existe)? Então ANTES de chamar o modelo:
@@ -741,6 +741,10 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   let truncated = false;
   /** Silêncio com prova positiva: a última ida chamou a ferramenta final com `mensagem` de texto e vazia, sem outro problema de contrato e sem texto fora dela. */
   let choseSilence = false;
+  /** Por que a última ida, com mensagem vazia, não valeu como silêncio escolhido (só para o registro do turno). */
+  let silenceBlock: string | undefined;
+  /** Resposta pedida ao modelo depois de um cartão enviado: o motivo vai ao registro do turno. */
+  let askedAfterCard: string | undefined;
   const ask = async (extra: ModelMessage[], o: { noTools?: boolean; only?: ToolSet; main?: boolean } = {}) => {
     // Laço com ferramentas: o prazo cobre o laço inteiro (várias idas ao modelo). Tentativa que já consultou ou executou algo não recomeça do zero (repetiria ações); a falha cai na redação final com o que foi feito.
     const effectsAt = () => used.length + done.length;
@@ -760,6 +764,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
     if (parsed.limit) turnLimit = parsed.limit;
     const said = (call?.args as { mensagem?: unknown } | null | undefined)?.mensagem;
     choseSilence = !truncated && typeof said === "string" && !said.trim() && !(r.text ?? "").trim() && onlyReadingProblems(parsed.problems);
+    silenceBlock = choseSilence ? undefined : truncated ? "resposta cortada" : !call ? "sem chamada final" : typeof said !== "string" ? "mensagem ausente" : said.trim() ? undefined : (r.text ?? "").trim() ? "texto fora da chamada final" : "outro problema de contrato";
     // Texto simples sem chamada, depois de uma decisão válida (ex.: reescrita pedida pelo conferente): vale o texto novo, a leitura anterior fica.
     if (call || parsed.contract !== "missing" || !decision) decision = parsed; else decision = { ...decision, message: parsed.message, declared: undefined };
     // Resposta cortada vale como vazia; a leitura da pessoa continua valendo.
@@ -789,6 +794,7 @@ async function runGatewayTurnInner(a: GatewayArgs, progress: Progress, conv: Loa
   if (silent) { await log(undefined); return { handoff: false, closed: false }; }
   // Silêncio depois de um cartão enviado, só quando o modelo o escolheu: não se pede outra redação. Pedido de parar e pedido de pessoa seguem com resposta.
   cardOnly = !reply && choseSilence && !stopRan && !used.some((u) => u.toolName === "call_team") && (decision?.decision?.leitura ?? decision?.partial.leitura)?.saida !== "pediu_parar" && done.some((r) => r.ok && r.action.type === "send_product") && !owesText();
+  if (!reply && !cardOnly && done.some((r) => r.ok && r.action.type === "send_product")) askedAfterCard = !choseSilence ? silenceBlock ?? "mensagem não veio vazia" : stopRan ? "parada executada" : used.some((u) => u.toolName === "call_team") ? "pedido de pessoa" : (decision?.decision?.leitura ?? decision?.partial.leitura)?.saida === "pediu_parar" ? "pessoa pediu para parar" : "ação ou consulta ainda pedia texto";
   if (!reply && !cardOnly) reply = await answerNow();
 
   const clientText = messages.filter((m) => m.role === "user").map((m) => String(m.content)).join("\n");
