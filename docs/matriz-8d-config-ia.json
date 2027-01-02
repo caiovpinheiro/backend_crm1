@@ -2147,6 +2147,7 @@
     "src/services/ai-v2/__tests__/unsupported-claim-policy.test.ts",
     "src/services/ai-v2/__tests__/wait-estimate-engine.test.ts",
     "src/services/ai-v2/__tests__/wait-estimate-gaveta.test.ts",
+    "src/services/ai/__tests__/inbound-assign-media.test.ts",
     "src/services/privacy/contact-data-registry.test.ts",
     "src/services/privacy/contact-deletion.integration.test.ts",
     "src/test-setup/io-probe.ts"
@@ -13651,6 +13652,7 @@
     "src/services/ai-v2/__tests__/wait-estimate-gaveta.test.ts",
     "src/services/ai-v2/__tests__/wait-estimate.test.ts",
     "src/services/ai/__tests__/automation-precedence.test.ts",
+    "src/services/ai/__tests__/inbound-assign-media.test.ts",
     "src/services/ai/__tests__/llm-retry.test.ts",
     "src/services/ai/__tests__/ownership-protection.fixture.ts",
     "src/services/ai/__tests__/ownership-symmetry.test.ts",

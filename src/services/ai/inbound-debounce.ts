@@ -29,6 +29,7 @@ import {
 } from "@/lib/request-context";
 import { getOrgSetting } from "@/lib/org-settings";
 import { prisma } from "@/lib/prisma";
+import { probeInboundMedia } from "@/lib/ai-agents/media-placeholder";
 
 /** Teto temporal do lote de mensagens não respondidas, em minutos. */
 const DEFAULT_INBOUND_BATCH_WINDOW_MINUTES = 15;
@@ -184,6 +185,17 @@ export function kickAiAfterInboxAssign(args: {
   void (async () => {
     const run = async () => {
       try {
+        // Mídia pendente: o turno precisa dos ids das mensagens (é por eles
+        // que o motor sabe o tipo e lê o conteúdo), como no recebimento.
+        if (await hasUnansweredInboundMedia(args.conversationId)) {
+          const { enqueueTurnForUnansweredInbound } = await import(
+            "@/services/ai/turn-manager"
+          );
+          await enqueueTurnForUnansweredInbound(args.conversationId, {
+            windowMinutes: await resolveInboundBatchWindowMinutes(args.conversationId),
+          });
+          return;
+        }
         const text = await collectUnansweredInboundText(args.conversationId);
         if (text.trim()) {
           // Passa pelo entrypoint compartilhado: com AI_TURN_MANAGER=1 isso
@@ -216,6 +228,35 @@ export function kickAiAfterInboxAssign(args: {
 
 async function resolveInboundBatchWindowMinutes(_conversationId: string): Promise<number> {
   return DEFAULT_INBOUND_BATCH_WINDOW_MINUTES;
+}
+
+/** Há áudio, imagem ou documento sem resposta dentro da janela do lote? */
+async function hasUnansweredInboundMedia(conversationId: string): Promise<boolean> {
+  const windowMinutes = await resolveInboundBatchWindowMinutes(conversationId);
+  const lastOut = await prisma.message.findFirst({
+    where: { conversationId, direction: "out", isPrivate: false, messageType: { not: "note" } },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true },
+  });
+  const inbound = await prisma.message.findMany({
+    where: {
+      conversationId,
+      direction: "in",
+      ...(lastOut ? { createdAt: { gt: lastOut.createdAt } } : {}),
+    },
+    orderBy: { createdAt: "desc" },
+    take: 30,
+    select: { authorType: true, messageType: true, createdAt: true },
+  });
+  const fromClient = inbound.filter(
+    (m) => m.authorType !== "bot" && m.authorType !== "system" && m.messageType !== "note",
+  );
+  const cutoff = (fromClient[0]?.createdAt.getTime() ?? 0) - windowMinutes * 60_000;
+  return fromClient.some((m) => {
+    if (m.createdAt.getTime() < cutoff) return false;
+    const kind = probeInboundMedia({ content: null, messageType: m.messageType }).kind;
+    return kind === "audio" || kind === "image" || kind === "document";
+  });
 }
 
 /**
